@@ -279,6 +279,18 @@ struct McpServers {
 }
 
 #[derive(Deserialize)]
+struct McpBrowserSignIn {
+    id: String,
+    /// The page's `location.origin`, where the answer comes back.
+    origin: String,
+}
+
+#[derive(Deserialize)]
+struct OAuthPaste {
+    url: String,
+}
+
+#[derive(Deserialize)]
 struct SecretKey {
     key: String,
 }
@@ -469,6 +481,13 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("mcp_cancel_install", HostRpcAccess::Drive),
     ("mcp_uninstall_server", HostRpcAccess::Drive),
     ("mcp_start_server", HostRpcAccess::Drive),
+    // A sign-in for the browser that asks: its consent page goes back to it,
+    // and the answer to the owner API's callback (oauth_redirect.rs).
+    ("mcp_remote_sign_in_start", HostRpcAccess::Drive),
+    ("mcp_remote_sign_in_wait", HostRpcAccess::Drive),
+    ("mcp_remote_sign_in_cancel", HostRpcAccess::Drive),
+    ("mcp_remote_sign_out", HostRpcAccess::Drive),
+    ("oauth_sign_in_paste", HostRpcAccess::Drive),
     ("mcp_stop_server", HostRpcAccess::Drive),
     ("mcp_servers_save", HostRpcAccess::Drive),
     ("mcp_run_setup_command", HostRpcAccess::Drive),
@@ -912,6 +931,29 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
         "mcp_start_server" => {
             let a: McpLogs = parse(args)?;
             mcp_rpc::start_server(db, &mcp_root(e)?, e.mcp(), &a.id).await?;
+            Ok(Value::Null)
+        }
+        "mcp_remote_sign_in_start" => {
+            let a: McpBrowserSignIn = parse(args)?;
+            to_json(mcp_rpc::sign_in_start(db, &a.id, &a.origin).await?)
+        }
+        "mcp_remote_sign_in_wait" => {
+            let a: McpLogs = parse(args)?;
+            crate::mcp::oauth::wait_from_browser(&a.id).await?;
+            Ok(Value::Null)
+        }
+        "mcp_remote_sign_in_cancel" => {
+            let a: McpLogs = parse(args)?;
+            crate::mcp::oauth::cancel(&a.id);
+            Ok(Value::Null)
+        }
+        "mcp_remote_sign_out" => {
+            let a: McpLogs = parse(args)?;
+            to_json(mcp_rpc::sign_out(db, e.mcp(), &a.id).await?)
+        }
+        "oauth_sign_in_paste" => {
+            let a: OAuthPaste = parse(args)?;
+            crate::oauth_redirect::deliver_url(&a.url)?;
             Ok(Value::Null)
         }
         "secret_available" => to_json(crate::secrets::available().await),

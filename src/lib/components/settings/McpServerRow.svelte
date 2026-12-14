@@ -9,6 +9,7 @@
 	 */
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { mcpLog } from '#lib/reportLogs.ts';
+	import { pasteMcpSignIn } from '#lib/stores/mcpBrowserSignIn.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 	import {
@@ -157,6 +158,21 @@
 	const signedIn = $derived(isSignedIn(config));
 	let signingIn = $state(false);
 	let signInError = $state<string | null>(null);
+	/** Set when the service only takes a 127.0.0.1 redirect: paste the address back. */
+	let askPaste = $state(false);
+	let pasted = $state('');
+	let pasteError = $state<string | null>(null);
+
+	async function submitPaste(): Promise<void> {
+		pasteError = null;
+		try {
+			await pasteMcpSignIn(pasted);
+			askPaste = false;
+			pasted = '';
+		} catch (e) {
+			pasteError = errMessage(e);
+		}
+	}
 	let showOwnApp = $state(false);
 	const usesOwnApp = $derived(hasOwnApp(config));
 
@@ -164,8 +180,9 @@
 	async function signIn(): Promise<void> {
 		signInError = null;
 		signingIn = true;
+		askPaste = false;
 		try {
-			const next = await signInMcpServer(config);
+			const next = await signInMcpServer(config, () => (askPaste = true));
 			onchange(next);
 			await start(next);
 		} catch (e) {
@@ -174,6 +191,7 @@
 			if (signInError.includes('Your own app')) showOwnApp = true;
 		} finally {
 			signingIn = false;
+			askPaste = false;
 		}
 	}
 
@@ -350,6 +368,25 @@
 				Cancel
 			</button>
 		</p>
+		{#if askPaste}
+			<form
+				class="sign-in paste"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void submitPaste();
+				}}
+			>
+				<input
+					type="url"
+					bind:value={pasted}
+					placeholder="Address the sign-in tab ended on"
+					aria-label="Address the sign-in tab ended on"
+					title="This service only sends you back to 127.0.0.1, which this browser can't reach. After you allow access, copy the address from the tab's address bar."
+				/>
+				<button type="submit" disabled={!pasted.trim()}>Finish</button>
+			</form>
+			{#if pasteError}<p class="error">{pasteError}</p>{/if}
+		{/if}
 	{:else if runtime.signInNeeded}
 		<p class="sign-in">
 			{runtime.signInNeeded}
@@ -709,6 +746,14 @@
 		align-items: center;
 		gap: 0.5rem;
 		flex-wrap: wrap;
+	}
+	.paste {
+		display: flex;
+		gap: 0.4rem;
+	}
+	.paste input {
+		flex: 1;
+		min-width: 0;
 	}
 	.companion {
 		border-left: 3px solid var(--warning, #d97706);

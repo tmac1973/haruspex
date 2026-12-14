@@ -369,6 +369,17 @@ pub async fn start(
                 (true, false) => router.merge(legacy_meta),
                 (false, _) => router,
             };
+            // A browser's OAuth sign-in comes back here (oauth_redirect.rs):
+            // a provider's redirect carries no session, so this answers any
+            // address the API listens on; the sign-in's state guards it.
+            let router = if owner_access {
+                router.route(
+                    crate::oauth_redirect::CALLBACK_PATH,
+                    get(crate::oauth_redirect::callback),
+                )
+            } else {
+                router
+            };
             return router
                 .layer(axum::middleware::from_fn(inject_peer_ip))
                 .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

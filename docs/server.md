@@ -141,6 +141,13 @@ device change goes to the log with the id of the device that made it.
 If every administrator's device is gone, pair a new one with `--pair NAME
 --admin`.
 
+**Sign in** on a hosted MCP server (Settings → MCP servers) works from any
+device's browser: the service sends it back to the address that browser uses
+for the server, at `/oauth/callback`. A service that only takes a
+`127.0.0.1` redirect leaves the tab on a page that won't load, and the card
+asks for that address. Signing a calendar in to Google still needs the
+desktop app.
+
 ## What it runs
 
 It runs `run_python` in the same operating-system sandbox as the app (see

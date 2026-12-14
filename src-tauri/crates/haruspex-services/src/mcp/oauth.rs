@@ -233,6 +233,9 @@ const CALLBACK_PATH: &str = "/callback";
 /// How long the browser consent may take before the sign-in gives up.
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Longer for a browser elsewhere, which may have to copy an address back.
+const BROWSER_CONSENT_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// For discovery, registration and token requests. Shorter than the MCP
 /// transport's, since none of these runs a tool.
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -395,7 +398,8 @@ pub async fn sign_in(
     proxy_use: ProxyUse,
 ) -> Result<(), String> {
     let manager = manager(url, server_id, proxy, proxy_use).await?;
-    let (session, listener) = begin(manager, server_id, label).await?;
+    let (session, listener, _) = begin(manager, server_id, label, Back::Loopback).await?;
+    let listener = listener.ok_or("No port to listen on.")?;
 
     let (stop, stopped) = oneshot::channel();
     cancel(server_id);
@@ -449,15 +453,26 @@ async fn begin(
     mut manager: AuthorizationManager,
     server_id: &str,
     label: &str,
-) -> Result<(AuthorizationSession, TcpListener), String> {
+    back: Back,
+) -> Result<(AuthorizationSession, Option<TcpListener>, bool), String> {
     let own = load_client(server_id)
         .await?
         .filter(|c| c.source == ClientSource::User);
-    let (listener, port) = match own.as_ref().and_then(|c| c.port) {
-        Some(port) => (bind_fixed(port, label).await?, port),
-        None => bind_preferred(server_id, label).await?,
+    let fixed_port = own.as_ref().and_then(|c| c.port);
+    let (listener, port) = match (&back, fixed_port) {
+        (Back::Loopback, Some(port)) => (Some(bind_fixed(port, label).await?), port),
+        (Back::Loopback, None) => {
+            let (l, p) = bind_preferred(server_id, label).await?;
+            (Some(l), p)
+        }
+        // Nothing to bind: the browser that asked isn't on this computer.
+        (Back::Origin(_), port) => (None, port.unwrap_or_else(|| preferred_port(server_id))),
     };
-    let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
+    let loopback_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
+    let origin_uri = match &back {
+        Back::Origin(uri) => Some(uri.clone()),
+        Back::Loopback => None,
+    };
 
     let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
     // rmcp falls back to guessing endpoints from the URL. A server that
@@ -476,6 +491,7 @@ async fn begin(
         (None, Some(app)) => app.scopes.iter().map(|s| s.to_string()).collect(),
         _ => Vec::new(),
     };
+    let mut redirect_uri = loopback_uri.clone();
     let client = match (own, built_in) {
         (Some(client), _) => client,
         (None, Some(app)) => {
@@ -486,6 +502,25 @@ async fn begin(
                 source: ClientSource::BuiltIn,
             };
             save_client(server_id, &client).await?;
+            client
+        }
+        // A browser elsewhere: register its own address when the service
+        // lets apps register, ahead of the document, which only lists the
+        // loopback redirect.
+        (None, None) if can_register && origin_uri.is_some() => {
+            let uri = origin_uri.clone().unwrap_or_default();
+            let config = manager
+                .register_client(CLIENT_NAME, &uri, &[])
+                .await
+                .map_err(|e| describe(&e))?;
+            let client = ClientIdentity {
+                client_id: config.client_id,
+                client_secret: config.client_secret,
+                port: None,
+                source: ClientSource::Registered,
+            };
+            save_client(server_id, &client).await?;
+            redirect_uri = uri;
             client
         }
         (None, None) if takes_document => {
@@ -530,7 +565,112 @@ async fn begin(
     let session = AuthorizationSession::new(manager, request)
         .await
         .map_err(|(_, e)| describe(&e))?;
-    Ok((session, listener))
+    // The browser lands on a loopback page it can't load, and the user
+    // pastes that address back.
+    let paste = origin_uri.is_some_and(|o| o != redirect_uri);
+    Ok((session, listener, paste))
+}
+
+/// Where a sign-in's answer comes back.
+enum Back {
+    /// This computer's browser, to a loopback port bound here.
+    Loopback,
+    /// A browser elsewhere, to this redirect URI on the owner API
+    /// ([`crate::oauth_redirect`]).
+    Origin(String),
+}
+
+/// A sign-in a browser elsewhere started: the consent page for it to open,
+/// and whether it must paste back the address it ends on.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserSignIn {
+    pub authorization_url: String,
+    pub paste: bool,
+}
+
+/// How each browser sign-in ended, by server id, until its browser asks.
+type Outcomes = Mutex<HashMap<String, (u64, oneshot::Receiver<Result<(), String>>)>>;
+
+fn outcomes() -> &'static Outcomes {
+    static OUTCOMES: OnceLock<Outcomes> = OnceLock::new();
+    OUTCOMES.get_or_init(Default::default)
+}
+
+/// Start a sign-in for a browser on another device, whose page is at
+/// `origin`. Returns the consent page for that browser to open; the answer
+/// comes back to the owner API's callback (or as a pasted address), and
+/// [`wait_from_browser`] says how it ended. A second start for the same
+/// server ends the first, as in [`sign_in`].
+pub async fn start_from_browser(
+    server_id: &str,
+    url: &str,
+    label: &str,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+    origin: &str,
+) -> Result<BrowserSignIn, String> {
+    let redirect = crate::oauth_redirect::redirect_uri(origin)?;
+    let manager = manager(url, server_id, proxy, proxy_use).await?;
+    let (session, _, paste) = begin(manager, server_id, label, Back::Origin(redirect)).await?;
+    let authorization_url = session.get_authorization_url().to_string();
+    let answer =
+        crate::oauth_redirect::expect(&crate::oauth_redirect::state_of(&authorization_url)?);
+
+    let (stop, stopped) = oneshot::channel();
+    cancel(server_id);
+    let attempt = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+    pending()
+        .lock_or_recover()
+        .insert(server_id.to_string(), (attempt, stop));
+    let (done, outcome) = oneshot::channel();
+    outcomes()
+        .lock_or_recover()
+        .insert(server_id.to_string(), (attempt, outcome));
+
+    let (id, label) = (server_id.to_string(), label.to_string());
+    tokio::spawn(async move {
+        let result = async {
+            let redirect = tokio::select! {
+                got = tokio::time::timeout(BROWSER_CONSENT_TIMEOUT, answer) => match got {
+                    Ok(Ok(r)) => r,
+                    Ok(Err(_)) => return Err("Sign-in was cancelled.".to_string()),
+                    Err(_) => return Err("Sign-in timed out. Try again.".to_string()),
+                },
+                _ = stopped => return Err("Sign-in was cancelled.".to_string()),
+            };
+            let params = match redirect {
+                Redirect::Answer(params) => params,
+                Redirect::Denied => return Err("Sign-in was cancelled.".into()),
+                Redirect::Failed(e) => return Err(format!("{label} refused the sign-in: {e}")),
+            };
+            let code = params.get("code").map(String::as_str).unwrap_or_default();
+            let state = params.get("state").map(String::as_str).unwrap_or_default();
+            session
+                .handle_callback_with_issuer(code, state, params.get("iss").map(String::as_str))
+                .await
+                .map(|_| ())
+                .map_err(|e| describe(&e))
+        }
+        .await;
+        finish_attempt(&id, attempt);
+        let _ = done.send(result);
+    });
+    Ok(BrowserSignIn {
+        authorization_url,
+        paste,
+    })
+}
+
+/// How the browser sign-in for `server_id` ended, once it has.
+pub async fn wait_from_browser(server_id: &str) -> Result<(), String> {
+    let outcome = outcomes().lock_or_recover().remove(server_id);
+    match outcome {
+        Some((_, rx)) => rx
+            .await
+            .unwrap_or_else(|_| Err("Sign-in was cancelled.".to_string())),
+        None => Err("No sign-in is waiting for this server.".into()),
+    }
 }
 
 /// Haruspex's client ID metadata document, served from the website
@@ -1168,10 +1308,12 @@ mod tests {
             .await
             .unwrap();
         let id = format!("live-linear-{}", uuid::Uuid::new_v4());
-        let begun = begin(manager, &id, "Linear").await;
+        let begun = begin(manager, &id, "Linear", Back::Loopback).await;
         let kept = load_client(&id).await;
         delete_client(&id).await.unwrap();
-        let (session, listener) = begun.unwrap();
+        let (session, listener, paste) = begun.unwrap();
+        let listener = listener.unwrap();
+        assert!(!paste);
         // Linear fetches client ID metadata documents, so nothing is
         // registered and nothing kept.
         assert!(kept.unwrap().is_none());
@@ -1189,6 +1331,30 @@ mod tests {
         assert!(params.contains_key("state"));
     }
 
+    /// For a browser on another device, Linear (which takes both a document
+    /// and a registration) gets a registration for that browser's HTTPS
+    /// address on a private network, and the consent URL comes back to it:
+    /// no loopback, nothing to paste. Registers one throwaway client.
+    /// `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches mcp.linear.app"]
+    async fn live_linear_registers_a_browsers_own_address() {
+        const URL: &str = "https://mcp.linear.app/mcp";
+        let id = format!("live-linear-origin-{}", uuid::Uuid::new_v4());
+        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
+        let redirect = crate::oauth_redirect::redirect_uri("https://192.168.1.50:8788").unwrap();
+        let begun = begin(manager, &id, "Linear", Back::Origin(redirect.clone())).await;
+        let kept = load_client(&id).await;
+        delete_client(&id).await.unwrap();
+        let (session, listener, paste) = begun.unwrap();
+        assert!(listener.is_none());
+        assert!(!paste);
+        assert_eq!(kept.unwrap().unwrap().source, ClientSource::Registered);
+        let consent = url::Url::parse(session.get_authorization_url()).unwrap();
+        let params: HashMap<_, _> = consent.query_pairs().into_owned().collect();
+        assert_eq!(params["redirect_uri"], redirect);
+    }
+
     /// A server that registers clients but fetches no metadata documents
     /// (Stripe) gets a registration for this sign-in's port, which is kept.
     /// Registers one throwaway client. `cargo test oauth::tests::live -- --ignored`.
@@ -1198,10 +1364,10 @@ mod tests {
         const URL: &str = "https://mcp.stripe.com";
         let id = format!("live-stripe-{}", uuid::Uuid::new_v4());
         let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
-        let begun = begin(manager, &id, "Stripe").await;
+        let begun = begin(manager, &id, "Stripe", Back::Loopback).await;
         let kept = load_client(&id).await;
         delete_client(&id).await.unwrap();
-        let (session, _listener) = begun.unwrap();
+        let (session, _listener, _) = begun.unwrap();
         let kept = kept.unwrap().expect("the registered client was not kept");
         assert_eq!(kept.source, ClientSource::Registered);
         assert_ne!(kept.client_id, CLIENT_METADATA_URL);
@@ -1219,7 +1385,10 @@ mod tests {
         const URL: &str = "https://mcp.asana.com/v2/mcp";
         let id = format!("live-asana-{}", uuid::Uuid::new_v4());
         let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
-        let err = begin(manager, &id, "Asana").await.err().unwrap();
+        let err = begin(manager, &id, "Asana", Back::Loopback)
+            .await
+            .err()
+            .unwrap();
         assert_eq!(err, needs_own_app("Asana"));
         assert!(load_client(&id).await.unwrap().is_none());
     }

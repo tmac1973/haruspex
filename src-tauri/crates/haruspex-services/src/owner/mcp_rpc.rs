@@ -328,6 +328,39 @@ pub async fn start_server(
     supervisor.start(spawn).await
 }
 
+/// Start a stored remote server's sign-in for a browser at `origin`, with
+/// the stored proxy. See `mcp::oauth::start_from_browser`.
+pub async fn sign_in_start(
+    db: &Database,
+    id: &str,
+    origin: &str,
+) -> Result<crate::mcp::oauth::BrowserSignIn, String> {
+    let (config, all) = stored(db, id)?;
+    let url = config
+        .remote_url()
+        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    crate::mcp::oauth::start_from_browser(
+        &config.id,
+        url,
+        &config.label,
+        all.proxy.as_ref(),
+        config.proxy_use,
+        origin,
+    )
+    .await
+}
+
+/// Stop a stored remote server and end its sign-in, as the window's
+/// Sign out does. Returns whether the service revoked it.
+pub async fn sign_out(db: &Database, supervisor: &McpSupervisor, id: &str) -> Result<bool, String> {
+    let (config, all) = stored(db, id)?;
+    let url = config
+        .remote_url()
+        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    let _ = supervisor.stop(&config.id).await;
+    crate::mcp::oauth::sign_out(&config.id, url, all.proxy.as_ref(), config.proxy_use).await
+}
+
 /// Run a stored catalog server's setup command, step `step` of its entry.
 /// The arguments are the catalog's: a browser names the step, not what runs.
 pub async fn run_setup_step(

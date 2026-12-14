@@ -42,6 +42,7 @@ pub mod memory;
 pub mod models;
 pub mod net_util;
 pub mod notebook_files;
+pub mod oauth_redirect;
 pub mod orphans;
 pub mod owner;
 pub mod pixel_digits;
