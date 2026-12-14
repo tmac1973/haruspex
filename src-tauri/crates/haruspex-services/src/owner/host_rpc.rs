@@ -859,7 +859,7 @@ async fn call(
         "notebook_backup_stage" => {
             let (id, path) = staging::reserve_in(&staging_dir(e)?, "backup.zip");
             let counts = crate::notebook_files::backup::create_in(
-                db,
+                &user()?,
                 crate::notebook_files::dir(&e.data_dir()?)?,
                 path.to_string_lossy().into_owned(),
             )
@@ -869,7 +869,7 @@ async fn call(
         "notebook_backup_inspect_upload" => {
             let a: Upload = parse(args)?;
             let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
-            crate::notebook_files::backup::inspect(db, path.to_string_lossy().into_owned())
+            crate::notebook_files::backup::inspect(&user()?, path.to_string_lossy().into_owned())
                 .await
                 .and_then(to_json)
         }
@@ -878,7 +878,7 @@ async fn call(
             let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
             let data = e.data_dir()?;
             let result = crate::notebook_files::backup::restore_in(
-                db,
+                &user()?,
                 crate::notebook_files::dir(&data)?,
                 &data,
                 path.to_string_lossy().into_owned(),
@@ -1072,11 +1072,11 @@ async fn call(
             Ok(Value::Null)
         }
         "notebook_semantic_status" => {
-            to_json(crate::notebook_files::semantic_status(db, embed_dir(e)?).await?)
+            to_json(crate::notebook_files::semantic_status(&user()?, embed_dir(e)?).await?)
         }
         "notebook_embed_pending" => {
             let a: EmbedPending = parse(args)?;
-            to_json(crate::notebook_files::embed_pending(db, embed_dir(e)?, a.limit).await?)
+            to_json(crate::notebook_files::embed_pending(&user()?, embed_dir(e)?, a.limit).await?)
         }
         "agent_feedback_list" => to_json(
             crate::agent_feedback::list(crate::agent_feedback::feedback_dir_in(&e.data_dir()?))

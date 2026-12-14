@@ -553,7 +553,12 @@ async fn notebook_turn(
     )));
     let scratch = dir.path().join("notebook_work");
     core.set_notebook_work_root(scratch.clone());
-    let nb = core.db.notebook_create("Speakers", &[]).unwrap();
+    let nb = core
+        .scopes
+        .local()
+        .db
+        .notebook_create("Speakers", &[])
+        .unwrap();
     let card = haruspex_core::db::NewCard {
         kind: "text".into(),
         title: "Shortlist".into(),
@@ -561,7 +566,9 @@ async fn notebook_turn(
         meta: "{}".into(),
         rows: None,
     };
-    core.db
+    core.scopes
+        .local()
+        .db
         .notebook_card_add(&nb.id, None, &card, "{}")
         .unwrap();
     use haruspex_core::settings::{put_section_value, SettingsSection};

@@ -3,7 +3,7 @@
 //! why the hash is never the host).
 
 use crate::blob_cache::is_valid_hash;
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::protocol_util::empty;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
@@ -28,5 +28,5 @@ pub fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// A kept file's type and bytes, by an already validated hash.
 pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
     let dir = super::dir(app).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    super::load_in(&app.state::<Database>(), &dir, hash)
+    super::load_in(&app.state::<UserDb>(), &dir, hash)
 }

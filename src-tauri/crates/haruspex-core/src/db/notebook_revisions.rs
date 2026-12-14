@@ -108,7 +108,7 @@ pub(super) fn record_revision(
     Ok(())
 }
 
-impl Database {
+impl UserDb {
     /// A card's revisions, newest first. Each is the state before the
     /// change made by its `source`.
     pub fn notebook_card_history(&self, card_id: &str) -> Result<Vec<CardHistoryEntry>, String> {
@@ -217,8 +217,8 @@ mod tests {
     const USER: &str = r#"{"kind":"user"}"#;
     const CHAT: &str = r#"{"kind":"chat","ref":"c1","label":"Speakers"}"#;
 
-    fn setup() -> (Database, NotebookCard) {
-        let db = Database::open_in_memory();
+    fn setup() -> (UserDb, NotebookCard) {
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let c = db
             .notebook_card_add(
@@ -237,7 +237,7 @@ mod tests {
         (db, c)
     }
 
-    fn edit(db: &Database, id: &str, body: &str, source: &str) -> NotebookCard {
+    fn edit(db: &UserDb, id: &str, body: &str, source: &str) -> NotebookCard {
         let v = {
             let conn = db.conn();
             card_required(&conn, id).unwrap().version

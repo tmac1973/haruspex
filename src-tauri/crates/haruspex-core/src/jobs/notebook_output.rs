@@ -114,7 +114,7 @@ fn job_name(job: &JobWithSteps) -> &str {
 }
 
 /// The cards with every row read: a notebook's cards carry only the first few.
-fn with_all_rows(db: &Database, cards: Vec<NotebookCard>) -> Result<Vec<NotebookCard>, String> {
+fn with_all_rows(db: &UserDb, cards: Vec<NotebookCard>) -> Result<Vec<NotebookCard>, String> {
     cards
         .into_iter()
         .map(|mut c| {
@@ -128,7 +128,7 @@ fn with_all_rows(db: &Database, cards: Vec<NotebookCard>) -> Result<Vec<Notebook
 
 /// Apply `steps`; the cards they touched.
 fn apply(
-    db: &Database,
+    db: &UserDb,
     notebook_id: &str,
     steps: &[NotebookStep],
     source: &str,
@@ -172,10 +172,8 @@ fn apply(
 /// Bring the job's notebook up to date with this run, or make it when the
 /// job has none yet (or it was deleted) and remember it on the job. If a card
 /// changed while this read it, it reads and tries once more.
-/// The first pair is the instance's tables (settings, notebooks for now) and the
-/// job's owner's.
 fn update_kept(
-    (db, user): (&Database, &UserDb),
+    user: &UserDb,
     job: &JobWithSteps,
     run_id: i64,
     result: &Value,
@@ -197,14 +195,14 @@ fn update_kept(
         .map(str::trim)
         .filter(|id| !id.is_empty());
     for attempt in 0.. {
-        let detail = kept_id.and_then(|id| db.notebook_get(id).ok());
+        let detail = kept_id.and_then(|id| user.notebook_get(id).ok());
         let Some(detail) = detail.filter(|d| d.notebook.deleted_at.is_none()) else {
             let steps = (kind.update)(&[], result, when);
             if steps.is_empty() {
                 return Ok(None);
             }
-            let notebook = db.notebook_create(job_name(job), &[])?;
-            let touched = apply(db, &notebook.id, &steps, &source)?;
+            let notebook = user.notebook_create(job_name(job), &[])?;
+            let touched = apply(user, &notebook.id, &steps, &source)?;
             notebook_changed(
                 bus,
                 &notebook.id,
@@ -223,9 +221,9 @@ fn update_kept(
             .into_iter()
             .filter(|c| c.deleted_at.is_none())
             .collect();
-        let cards = with_all_rows(db, live)?;
+        let cards = with_all_rows(user, live)?;
         let steps = (kind.update)(&cards, result, when);
-        match apply(db, &detail.notebook.id, &steps, &source) {
+        match apply(user, &detail.notebook.id, &steps, &source) {
             Ok(touched) => {
                 if !touched.is_empty() {
                     let ids: Vec<&str> = touched.iter().map(String::as_str).collect();
@@ -268,7 +266,7 @@ pub fn save_run_results(
     match mode_of(&config) {
         Mode::Off => Ok(None),
         Mode::One => Ok(
-            update_kept((db, user), job, run_id, result, &kind, &when, bus)?.map(
+            update_kept(user, job, run_id, result, &kind, &when, bus)?.map(
                 |(notebook, created)| {
                     let message = if created {
                         format!(
@@ -291,9 +289,9 @@ pub fn save_run_results(
                 return Ok(None);
             }
             let title = format!("{} · {when}", job_name(job));
-            let notebook = db.notebook_create(&title, &[])?;
+            let notebook = user.notebook_create(&title, &[])?;
             let steps: Vec<NotebookStep> = cards.into_iter().map(NotebookStep::Add).collect();
-            let touched = apply(db, &notebook.id, &steps, &source(job, run_id))?;
+            let touched = apply(user, &notebook.id, &steps, &source(job, run_id))?;
             let ids: Vec<&str> = touched.iter().map(String::as_str).collect();
             notebook_changed(bus, &notebook.id, &ids);
             Ok(Some(Saved {

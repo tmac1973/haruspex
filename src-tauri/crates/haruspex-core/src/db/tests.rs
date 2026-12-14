@@ -4641,9 +4641,10 @@ fn an_older_database_learns_the_chart_card_kind_and_keeps_its_cards() {
         meta: "{}".into(),
         rows: None,
     };
-    db.notebook_card_add("n", None, &chart, r#"{"kind":"user"}"#)
+    db.user()
+        .notebook_card_add("n", None, &chart, r#"{"kind":"user"}"#)
         .unwrap();
-    let nb = db.notebook_get("n").unwrap();
+    let nb = db.user().notebook_get("n").unwrap();
     assert_eq!(nb.cards.len(), 2);
     assert_eq!(nb.cards[0].row_count, 1, "the table kept its row");
 

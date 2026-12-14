@@ -121,7 +121,7 @@ fn content_hash(chunks: &[String]) -> String {
     crate::hash_util::sha256_bytes(chunks.join("\u{1e}").as_bytes())
 }
 
-impl Database {
+impl UserDb {
     /// Live cards whose embeddings are missing or out of date, in no order.
     fn notebook_stale_cards(
         &self,
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn tables_chunk_with_their_header() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let rows: Vec<String> = (0..45).map(|i| format!(r#"{{"a":"item {i}"}}"#)).collect();
         let c = db
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn unchanged_cards_are_skipped_and_edits_re_embed() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let c = db
             .notebook_card_add(&nb.id, None, &text("battery life"), USER)
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn finds_by_meaning_and_skips_trash() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("Speakers", &[]).unwrap();
         let c = db
             .notebook_card_add(

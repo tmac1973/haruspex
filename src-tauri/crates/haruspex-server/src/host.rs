@@ -309,7 +309,6 @@ impl OwnerHost for ServerHost {
     fn media(&self) -> Result<DataMedia, String> {
         let s = self.s();
         Ok(DataMedia::new(
-            s.db.clone(),
             s.core.scopes.clone(),
             s.folders.data.clone(),
             s.folders.cache.clone(),

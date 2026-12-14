@@ -6,7 +6,7 @@
 //! the folders of notebooks that are gone.
 
 use crate::blob_cache;
-use crate::db::Database;
+use crate::db::UserDb;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
@@ -23,7 +23,7 @@ pub use haruspex_core::chat::notebook::{
 /// Remove the scratch folders of notebooks that no longer exist (purged,
 /// or never there), and anything else in the root. Run at startup, after
 /// the Trash purge.
-pub fn sweep(db: &Database, root: &Path) -> Result<(), String> {
+pub fn sweep(db: &UserDb, root: &Path) -> Result<(), String> {
     let entries = std::fs::read_dir(root).map_err(|e| format!("Could not scan {root:?}: {e}"))?;
     let names: Vec<(String, PathBuf)> = entries
         .flatten()
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn sweep_keeps_live_notebooks_and_removes_the_rest() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("Keep", &[]).unwrap();
         let root = temp_dir("nb-work-sweep");
         let kept = dir_for(&root, &nb.id).unwrap();

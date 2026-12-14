@@ -354,11 +354,12 @@ async fn cancelling_during_a_sample_marks_the_run_and_that_step_cancelled() {
 // ── Saving to a notebook ────────────────────────────────────────────────
 
 fn notebook_of(h: &Harness, id: &str) -> haruspex_core::db::notebooks::NotebookDetail {
-    h.db.notebook_get(id).unwrap()
+    h.user.notebook_get(id).unwrap()
 }
 
 fn rows_of(h: &Harness, card_id: &str) -> Vec<Value> {
-    h.db.notebook_rows_get(card_id, 0, 100)
+    h.user
+        .notebook_rows_get(card_id, 0, 100)
         .unwrap()
         .iter()
         .map(|r| serde_json::from_str(&r.cells).unwrap())
@@ -474,5 +475,5 @@ async fn a_run_that_does_not_ask_saves_nothing() {
     let run = run_job(&h, job_id).await;
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     assert!(result_of(&run).get("savedToNotebook").is_none());
-    assert!(h.db.notebook_list(false).unwrap().is_empty());
+    assert!(h.user.notebook_list(false).unwrap().is_empty());
 }

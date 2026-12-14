@@ -73,7 +73,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let cfg = ctx.type_config();
     let text = |key: &str| cfg.get(key).and_then(Value::as_str).unwrap_or_default();
     let detail = ctx
-        .core
+        .scope
         .db
         .notebook_get(text("notebookId"))
         .map_err(|_| GONE.to_string())?;

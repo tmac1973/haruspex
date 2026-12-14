@@ -117,7 +117,7 @@ pub(super) fn index_notebook_title(
     Ok(())
 }
 
-impl Database {
+impl UserDb {
     /// Keyword search over live notebooks and cards, best first.
     pub fn notebook_search_keyword(
         &self,
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn finds_titles_text_and_table_cells() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("Speakers", &[]).unwrap();
         let text = db
             .notebook_card_add(
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn renaming_reindexes_the_title() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("Old", &[]).unwrap();
         db.notebook_update(&nb.id, Some("Fresh"), None, None)
             .unwrap();

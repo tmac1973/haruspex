@@ -11,16 +11,14 @@ use serde_json::Value;
 
 use super::server::{Audio, Images, StoredImage};
 use super::staging;
-use crate::db::{Database, ImageRow, UserDb};
+use crate::db::{ImageRow, UserDb};
 use crate::{audio_cache, image_cache, notebook_files, voices};
 use haruspex_core::scope::UserScopes;
 
 /// The app's files, by the folders they live in.
 #[derive(Clone)]
 pub struct DataMedia {
-    /// Notebook files' rows.
-    db: Database,
-    /// The image and audio caches' rows, each user's own.
+    /// The image and audio caches' and notebook files' rows, each user's own.
     scopes: UserScopes,
     /// The app data directory: `images/`, `audio/`, `notebook_files/`,
     /// `voices/`.
@@ -30,9 +28,8 @@ pub struct DataMedia {
 }
 
 impl DataMedia {
-    pub fn new(db: Database, scopes: UserScopes, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
+    pub fn new(scopes: UserScopes, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
         DataMedia {
-            db,
             scopes,
             data_dir,
             cache_dir,
@@ -65,9 +62,9 @@ impl DataMedia {
         image_cache::load_in(&self.user(user)?, &dir, hash).ok()
     }
 
-    fn notebook_file(&self, hash: &str) -> Option<(String, Vec<u8>)> {
+    fn notebook_file(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
         let dir = self.notebook_dir().ok()?;
-        notebook_files::load_in(&self.db, &dir, hash).ok()
+        notebook_files::load_in(&self.user(user)?, &dir, hash).ok()
     }
 
     fn audio(&self, user: Option<&str>, hash: &str) -> Option<(String, PathBuf)> {
@@ -87,7 +84,9 @@ impl haruspex_core::http_api::MediaResolver for DataMedia {
             "audio" => self
                 .audio(user, id)
                 .and_then(|(mime, path)| read(&path).map(|b| (b, mime))),
-            "notebook-files" => self.notebook_file(id).map(|(mime, bytes)| (bytes, mime)),
+            "notebook-files" => self
+                .notebook_file(user, id)
+                .map(|(mime, bytes)| (bytes, mime)),
             "voices" => {
                 let root = voices::voices_dir_in(&self.data_dir);
                 voices::reference_path(&root, id)
@@ -166,7 +165,7 @@ impl Images for DataMedia {
     /// attachments) up to 25 MB.
     fn bytes(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
         self.image(user, hash).or_else(|| {
-            self.notebook_file(hash)
+            self.notebook_file(user, hash)
                 .filter(|(_, b)| b.len() <= notebook_files::MAX_SHARED_BYTES)
         })
     }
@@ -217,13 +216,13 @@ mod tests {
     fn media(name: &str) -> (DataMedia, TestDir, TestDir) {
         let data = temp_dir(&format!("{name}_data"));
         let cache = temp_dir(&format!("{name}_cache"));
-        let db = Database::open_in_memory();
+        let db = haruspex_core::db::Database::open_in_memory();
         let scopes = UserScopes::new(
             std::sync::Arc::new(db.clone()),
             haruspex_core::events::EventBus::default(),
             data.to_path_buf(),
         );
-        let m = DataMedia::new(db, scopes, data.to_path_buf(), cache.to_path_buf());
+        let m = DataMedia::new(scopes, data.to_path_buf(), cache.to_path_buf());
         (m, data, cache)
     }
 

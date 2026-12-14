@@ -4,7 +4,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::db::notebooks::NotebookCard;
-use crate::db::Database;
+use crate::db::UserDb;
 
 /// The `chart` argument's schema.
 pub(super) fn chart_arg_schema() -> Value {
@@ -29,7 +29,7 @@ pub(super) fn chart_arg_schema() -> Value {
 }
 
 pub(super) fn build_chart_meta(
-    db: &Database,
+    db: &UserDb,
     notebook_id: &str,
     chart_arg: &Value,
 ) -> Result<String, String> {

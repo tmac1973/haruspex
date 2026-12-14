@@ -611,7 +611,6 @@ pub fn run() {
             {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    let db = handle.state::<Database>();
                     let user = handle.state::<haruspex_core::db::UserDb>();
                     match image_cache::cache_dir(&handle) {
                         Ok(dir) => {
@@ -623,12 +622,12 @@ pub fn run() {
                     }
                     // Notebook Trash older than 30 days, then the files
                     // nothing refers to any more.
-                    if let Err(e) = db.purge_notebook_trash(time_util::now_ms()) {
+                    if let Err(e) = user.purge_notebook_trash(time_util::now_ms()) {
                         log::warn!("notebook trash purge failed: {}", e);
                     }
                     match notebook_files::dir(&handle) {
                         Ok(dir) => {
-                            if let Err(e) = notebook_files::sweep(&db, &dir) {
+                            if let Err(e) = notebook_files::sweep(&user, &dir) {
                                 log::warn!("notebook file sweep failed: {}", e);
                             }
                         }
@@ -636,7 +635,7 @@ pub fn run() {
                     }
                     match notebook_files::work::root(&handle) {
                         Ok(root) => {
-                            if let Err(e) = notebook_files::work::sweep(&db, &root) {
+                            if let Err(e) = notebook_files::work::sweep(&user, &root) {
                                 log::warn!("notebook work folder sweep failed: {}", e);
                             }
                         }

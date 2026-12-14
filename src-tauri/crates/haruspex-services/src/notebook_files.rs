@@ -8,7 +8,7 @@ pub use haruspex_core::notebook_files::*;
 pub mod backup;
 
 use crate::blob_cache;
-use crate::db::Database;
+use crate::db::UserDb;
 use axum::http::StatusCode;
 use log::warn;
 use serde::Serialize;
@@ -19,7 +19,7 @@ const MAX_IMPORT_ROWS: usize = 5000;
 
 /// A kept file's type and bytes, by an already validated hash, from the
 /// store at `dir`.
-pub fn load_in(db: &Database, dir: &Path, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
+pub fn load_in(db: &UserDb, dir: &Path, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
     let mime = match db.notebook_file_mime(hash) {
         Ok(Some(m)) => m,
         Ok(None) => return Err(StatusCode::NOT_FOUND),
@@ -33,7 +33,7 @@ pub fn load_in(db: &Database, dir: &Path, hash: &str) -> Result<(String, Vec<u8>
 }
 
 /// Remove files nothing refers to any more. Run after the Trash purge.
-pub fn sweep(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn sweep(db: &UserDb, dir: &Path) -> Result<(), String> {
     blob_cache::remove_strays(dir, &db.notebook_referenced_hashes()?, "notebook file");
     Ok(())
 }
@@ -114,7 +114,7 @@ fn sheets_of<RS: std::io::Read + std::io::Seek>(
 
 /// Embed up to `limit` changed cards with the model in `embed_dir`; returns
 /// how many still wait.
-pub async fn embed_pending(db: &Database, embed_dir: PathBuf, limit: i64) -> Result<i64, String> {
+pub async fn embed_pending(db: &UserDb, embed_dir: PathBuf, limit: i64) -> Result<i64, String> {
     let db = db.clone();
     let dir = embed_dir;
     tokio::task::spawn_blocking(move || {
@@ -144,7 +144,7 @@ pub struct NotebookSemanticStatus {
 
 /// Whether the model in `embed_dir` is there, and how many cards wait.
 pub async fn semantic_status(
-    db: &Database,
+    db: &UserDb,
     embed_dir: PathBuf,
 ) -> Result<NotebookSemanticStatus, String> {
     let db = db.clone();

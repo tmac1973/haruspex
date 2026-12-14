@@ -163,7 +163,7 @@ pub async fn notebook_file_save_as(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::UserDb;
     use crate::test_util::temp_dir;
 
     #[test]
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn sweep_keeps_what_revisions_still_use() {
         let dir = temp_dir("nbfiles-sweep");
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let kept = store_bytes(&dir, b"old version").unwrap();
         let stray = store_bytes(&dir, b"nobody").unwrap();
         let nb = db.notebook_create("N", &[]).unwrap();
