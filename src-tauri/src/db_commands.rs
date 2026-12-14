@@ -271,7 +271,7 @@ pub async fn db_replace_job_steps(
 
 #[tauri::command]
 pub async fn db_create_prompt(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     input: SavedPromptInput,
 ) -> Result<i64, String> {
     let db = state.inner().clone();
@@ -279,15 +279,13 @@ pub async fn db_create_prompt(
 }
 
 #[tauri::command]
-pub async fn db_list_prompts(
-    state: tauri::State<'_, Database>,
-) -> Result<Vec<SavedPrompt>, String> {
+pub async fn db_list_prompts(state: tauri::State<'_, UserDb>) -> Result<Vec<SavedPrompt>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.list_prompts()).await
 }
 
 #[tauri::command]
-pub async fn db_delete_prompt(state: tauri::State<'_, Database>, id: i64) -> Result<(), String> {
+pub async fn db_delete_prompt(state: tauri::State<'_, UserDb>, id: i64) -> Result<(), String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.delete_prompt(id)).await
 }

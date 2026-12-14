@@ -185,16 +185,18 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("chat.db")).unwrap());
-    db.insert_memory(
-        "User prefers dark mode charts",
-        "preference",
-        &[],
-        "none",
-        None,
-        "manual",
-        100,
-    )
-    .unwrap();
+    haruspex_core::db::UserDb::open(&dir.path().join("chat.db"))
+        .unwrap()
+        .insert_memory(
+            "User prefers dark mode charts",
+            "preference",
+            &[],
+            "none",
+            None,
+            "manual",
+            100,
+        )
+        .unwrap();
 
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db.clone(),
@@ -363,16 +365,18 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("chat_mm.db")).unwrap());
-    db.insert_memory(
-        "SECRET_SHOULD_NOT_RECALL",
-        "fact",
-        &[],
-        "none",
-        None,
-        "manual",
-        100,
-    )
-    .unwrap();
+    haruspex_core::db::UserDb::open(&dir.path().join("chat_mm.db"))
+        .unwrap()
+        .insert_memory(
+            "SECRET_SHOULD_NOT_RECALL",
+            "fact",
+            &[],
+            "none",
+            None,
+            "manual",
+            100,
+        )
+        .unwrap();
     haruspex_core::settings::put_section_value(
         &db,
         haruspex_core::settings::SettingsSection::Inference,

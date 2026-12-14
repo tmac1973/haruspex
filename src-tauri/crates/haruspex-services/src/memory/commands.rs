@@ -17,10 +17,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Run a database operation on the blocking thread pool.
-async fn on_pool<T, F>(db: Database, f: F) -> Result<T, String>
+async fn on_pool<T, F>(db: UserDb, f: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(Database) -> Result<T, String> + Send + 'static,
+    F: FnOnce(UserDb) -> Result<T, String> + Send + 'static,
 {
     tokio::task::spawn_blocking(move || f(db))
         .await
@@ -28,10 +28,10 @@ where
 }
 
 /// Run memory work off the main thread, with the model cache dir.
-async fn on_pool_with_model<T, F>(dir: PathBuf, db: Database, f: F) -> Result<T, String>
+async fn on_pool_with_model<T, F>(dir: PathBuf, db: UserDb, f: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(Database, PathBuf) -> Result<T, String> + Send + 'static,
+    F: FnOnce(UserDb, PathBuf) -> Result<T, String> + Send + 'static,
 {
     tokio::task::spawn_blocking(move || f(db, dir))
         .await
@@ -68,7 +68,7 @@ pub async fn memory_unload_model() -> Result<(), String> {
 /// Embed and store one fact. Returns the new memory's id.
 pub async fn memory_add(
     cache_dir: PathBuf,
-    state: &Database,
+    state: &UserDb,
     content: String,
     category: String,
     source_conversation_id: Option<String>,
@@ -101,7 +101,7 @@ pub async fn memory_add(
 /// similar. The dedupe check extraction runs per candidate fact.
 pub async fn memory_find_similar(
     cache_dir: PathBuf,
-    state: &Database,
+    state: &UserDb,
     content: String,
     threshold: f32,
 ) -> Result<Option<MemoryHit>, String> {
@@ -116,7 +116,7 @@ pub async fn memory_find_similar(
 /// Pairs of stored memories that read alike, most alike first: the
 /// candidates for Settings → Memory's tidy-up.
 pub async fn memory_similar_pairs(
-    state: &Database,
+    state: &UserDb,
     min_similarity: f32,
     limit: usize,
 ) -> Result<Vec<MemoryPair>, String> {
@@ -131,7 +131,7 @@ pub async fn memory_similar_pairs(
 /// every id in `delete_ids` is removed.
 pub async fn memory_merge(
     cache_dir: PathBuf,
-    state: &Database,
+    state: &UserDb,
     keep_id: String,
     delete_ids: Vec<String>,
     content: String,
@@ -174,13 +174,13 @@ pub async fn memory_extract_cancel(service: &Arc<ChatTurnService>) -> Result<(),
 }
 
 /// Record that a memory was seen again — bumps recency and use count.
-pub async fn memory_touch(state: &Database, id: String) -> Result<(), String> {
+pub async fn memory_touch(state: &UserDb, id: String) -> Result<(), String> {
     let db = state.clone();
     on_pool(db, move |db| db.touch_memory(&id, now_ms())).await
 }
 
 pub async fn memory_list(
-    state: &Database,
+    state: &UserDb,
     offset: i64,
     limit: i64,
     filter: Option<String>,
@@ -192,7 +192,7 @@ pub async fn memory_list(
     .await
 }
 
-pub async fn memory_count(state: &Database) -> Result<i64, String> {
+pub async fn memory_count(state: &UserDb) -> Result<i64, String> {
     let db = state.clone();
     on_pool(db, move |db| db.count_memories()).await
 }
@@ -202,7 +202,7 @@ pub async fn memory_count(state: &Database) -> Result<i64, String> {
 /// and then show the new one.
 pub async fn memory_update(
     cache_dir: PathBuf,
-    state: &Database,
+    state: &UserDb,
     id: String,
     content: String,
 ) -> Result<bool, String> {
@@ -214,18 +214,18 @@ pub async fn memory_update(
     .await
 }
 
-pub async fn memory_delete(state: &Database, id: String) -> Result<bool, String> {
+pub async fn memory_delete(state: &UserDb, id: String) -> Result<bool, String> {
     let db = state.clone();
     on_pool(db, move |db| db.delete_memory(&id)).await
 }
 
-pub async fn memory_delete_all(state: &Database) -> Result<i64, String> {
+pub async fn memory_delete_all(state: &UserDb) -> Result<i64, String> {
     let db = state.clone();
     on_pool(db, move |db| db.delete_all_memories()).await
 }
 
 pub async fn conversation_memory_cursor(
-    state: &Database,
+    state: &UserDb,
     conversation_id: String,
 ) -> Result<MemoryCursor, String> {
     let db = state.clone();
@@ -233,7 +233,7 @@ pub async fn conversation_memory_cursor(
 }
 
 pub async fn conversation_set_memory_enabled(
-    state: &Database,
+    state: &UserDb,
     conversation_id: String,
     enabled: bool,
 ) -> Result<(), String> {

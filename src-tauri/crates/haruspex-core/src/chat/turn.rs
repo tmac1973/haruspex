@@ -408,8 +408,7 @@ impl ChatTurnService {
         // allowlist) is neither given the owner's memories nor read for new
         // ones, since what a guest says is not a fact about the owner. A
         // notebook's chat is created incognito, so it is skipped here too.
-        let conv_mem_enabled = self
-            .core
+        let conv_mem_enabled = scope
             .db
             .get_memory_cursor(&conv_id)
             .map(|c| c.memory_enabled)
@@ -565,7 +564,7 @@ impl ChatTurnService {
             // Recall runs here, off the caller: it embeds the query.
             let recalled = match mem_embedder {
                 Some(embedder) => {
-                    recall_for_turn(&core.db, embedder, recall_query, context_size).await
+                    recall_for_turn(&scope.db, embedder, recall_query, context_size).await
                 }
                 None => Vec::new(),
             };

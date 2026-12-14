@@ -46,7 +46,7 @@ fn read_meta_with_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryMeta
     })
 }
 
-impl Database {
+impl UserDb {
     /// Store one fact. Returns its id.
     ///
     /// `id` is generated here rather than by the caller so the frontend never

@@ -512,7 +512,7 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            match build_home_snapshot(&state.core.db, &user_db!(state, role)) {
+            match build_home_snapshot(&user_db!(state, role)) {
                 Ok(snap) => (StatusCode::OK, Json(json!(snap))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),

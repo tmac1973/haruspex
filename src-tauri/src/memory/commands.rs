@@ -40,7 +40,7 @@ pub async fn memory_unload_model() -> Result<(), String> {
 #[tauri::command]
 pub async fn memory_add(
     app: AppHandle,
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     content: String,
     category: String,
     source_conversation_id: Option<String>,
@@ -62,7 +62,7 @@ pub async fn memory_add(
 #[tauri::command]
 pub async fn memory_find_similar(
     app: AppHandle,
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     content: String,
     threshold: f32,
 ) -> Result<Option<MemoryHit>, String> {
@@ -79,7 +79,7 @@ pub async fn memory_find_similar(
 /// candidates for Settings → Memory's tidy-up.
 #[tauri::command]
 pub async fn memory_similar_pairs(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     min_similarity: f32,
     limit: usize,
 ) -> Result<Vec<MemoryPair>, String> {
@@ -91,7 +91,7 @@ pub async fn memory_similar_pairs(
 #[tauri::command]
 pub async fn memory_merge(
     app: AppHandle,
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     keep_id: String,
     delete_ids: Vec<String>,
     content: String,
@@ -127,13 +127,13 @@ pub async fn memory_extract_cancel(
 
 /// Record that a memory was seen again — bumps recency and use count.
 #[tauri::command]
-pub async fn memory_touch(state: tauri::State<'_, Database>, id: String) -> Result<(), String> {
+pub async fn memory_touch(state: tauri::State<'_, UserDb>, id: String) -> Result<(), String> {
     haruspex_services::memory::commands::memory_touch(&state, id).await
 }
 
 #[tauri::command]
 pub async fn memory_list(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     offset: i64,
     limit: i64,
     filter: Option<String>,
@@ -142,7 +142,7 @@ pub async fn memory_list(
 }
 
 #[tauri::command]
-pub async fn memory_count(state: tauri::State<'_, Database>) -> Result<i64, String> {
+pub async fn memory_count(state: tauri::State<'_, UserDb>) -> Result<i64, String> {
     haruspex_services::memory::commands::memory_count(&state).await
 }
 
@@ -152,7 +152,7 @@ pub async fn memory_count(state: tauri::State<'_, Database>) -> Result<i64, Stri
 #[tauri::command]
 pub async fn memory_update(
     app: AppHandle,
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     content: String,
 ) -> Result<bool, String> {
@@ -161,18 +161,18 @@ pub async fn memory_update(
 }
 
 #[tauri::command]
-pub async fn memory_delete(state: tauri::State<'_, Database>, id: String) -> Result<bool, String> {
+pub async fn memory_delete(state: tauri::State<'_, UserDb>, id: String) -> Result<bool, String> {
     haruspex_services::memory::commands::memory_delete(&state, id).await
 }
 
 #[tauri::command]
-pub async fn memory_delete_all(state: tauri::State<'_, Database>) -> Result<i64, String> {
+pub async fn memory_delete_all(state: tauri::State<'_, UserDb>) -> Result<i64, String> {
     haruspex_services::memory::commands::memory_delete_all(&state).await
 }
 
 #[tauri::command]
 pub async fn conversation_memory_cursor(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
 ) -> Result<MemoryCursor, String> {
     haruspex_services::memory::commands::conversation_memory_cursor(&state, conversation_id).await
@@ -180,7 +180,7 @@ pub async fn conversation_memory_cursor(
 
 #[tauri::command]
 pub async fn conversation_set_memory_enabled(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
     enabled: bool,
 ) -> Result<(), String> {
