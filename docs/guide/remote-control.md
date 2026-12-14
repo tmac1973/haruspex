@@ -29,7 +29,7 @@ The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns
 
 With either of the last two, open the address shown under **Open on your other computer** on that computer. Those computers can do everything a device can, except change settings: tick **Let them change settings** to allow that too (scripts only; see `remote-control-api`). Devices with a token work in every mode.
 
-Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (scripts only, or on haruspex-server every setting; off for a new device). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
+Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (off for a new device, which then sees Settings without changing it; on haruspex-server, every setting). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
 
 ## Use it from a browser
 
