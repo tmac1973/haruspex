@@ -98,10 +98,6 @@ fn staging_dir(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
     staging::dir_in(&env.cache_dir()?)
 }
 
-fn voices_root(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
-    Ok(crate::voices::voices_dir_in(&env.data_dir()?))
-}
-
 fn embed_dir(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
     Ok(crate::memory::embedder::cache_dir(&env.data_dir()?))
 }
@@ -670,6 +666,19 @@ async fn call(
     let db = e.db();
     // The caller's own tables: their cached pictures and sounds.
     let user = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
+    // The caller's own folder: their voices, notebook files and caches.
+    let user_dir = || {
+        e.scopes()
+            .get(caller.user_id.as_deref())
+            .map(|s| s.paths.root)
+    };
+    let voices_root = || user_dir().map(|d| crate::voices::voices_dir_in(&d));
+    // The media tools as the caller: what they make is theirs.
+    let media = || {
+        e.scopes()
+            .get(caller.user_id.as_deref())
+            .map(|s| e.media_host().for_scope(&s))
+    };
     // The caller, whose background tasks are the ones they reach.
     let who = caller.user_id.as_deref();
     match cmd {
@@ -764,12 +773,8 @@ async fn call(
         "image_test_generation" => {
             let a: CallId = parse(args)?;
             to_json(
-                crate::host_tools::media::image::test_generation(
-                    &e.media_host(),
-                    (db, &user()?),
-                    &a.id,
-                )
-                .await?,
+                crate::host_tools::media::image::test_generation(&media()?, (db, &user()?), &a.id)
+                    .await?,
             )
         }
         "image_test_stop" => {
@@ -780,9 +785,9 @@ async fn call(
         "music_test_stop" => to_json(crate::host_tools::media::test_runs::stop(
             crate::host_tools::media::test_runs::MUSIC,
         )),
-        "music_test_generation" => to_json(
-            crate::host_tools::media::music::test_clip(&e.media_host(), (db, &user()?)).await?,
-        ),
+        "music_test_generation" => {
+            to_json(crate::host_tools::media::music::test_clip(&media()?, (db, &user()?)).await?)
+        }
         "openrouter_key_status" => {
             let a: KeyOnly = parse(args)?;
             openrouter_key_status(db, &a.api_key).await
@@ -829,7 +834,7 @@ async fn call(
             crate::image_models::image_upscaler_delete(e.models()).await?;
             Ok(Value::Null)
         }
-        "voices_list" => to_json(crate::voices::list(&voices_root(e)?)),
+        "voices_list" => to_json(crate::voices::list(&voices_root()?)),
         "image_rehydrate_local" => {
             let a: RehydrateLocal = parse(args)?;
             crate::image_cache::store::rehydrate_local(&user()?, &a.conversation_id, &a.hashes)
@@ -837,18 +842,18 @@ async fn call(
         }
         "voice_set_ref_text" => {
             let a: VoiceRefText = parse(args)?;
-            crate::voices::set_ref_text(&voices_root(e)?, &a.id, &a.ref_text).and_then(to_json)
+            crate::voices::set_ref_text(&voices_root()?, &a.id, &a.ref_text).and_then(to_json)
         }
         "voice_delete" => {
             let a: VoiceId = parse(args)?;
-            crate::voices::delete(&voices_root(e)?, &a.id).map(|()| Value::Null)
+            crate::voices::delete(&voices_root()?, &a.id).map(|()| Value::Null)
         }
         "voice_add_upload" => {
             let a: VoiceAddUpload = parse(args)?;
             let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
             let voice = crate::voices::add_file(
                 &e.media_host().transcriber,
-                &voices_root(e)?,
+                &voices_root()?,
                 path.to_string_lossy().into_owned(),
                 a.name,
                 a.consent,
@@ -862,7 +867,7 @@ async fn call(
             let (id, path) = staging::reserve_in(&staging_dir(e)?, "backup.zip");
             let counts = crate::notebook_files::backup::create_in(
                 &user()?,
-                crate::notebook_files::dir(&e.data_dir()?)?,
+                crate::notebook_files::dir(&user_dir()?)?,
                 path.to_string_lossy().into_owned(),
             )
             .await?;
@@ -878,7 +883,7 @@ async fn call(
         "notebook_backup_restore_upload" => {
             let a: RestoreUpload = parse(args)?;
             let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
-            let data = e.data_dir()?;
+            let data = user_dir()?;
             let result = crate::notebook_files::backup::restore_in(
                 &user()?,
                 crate::notebook_files::dir(&data)?,
@@ -1114,7 +1119,7 @@ async fn call(
         "audio_cache_clear" => {
             crate::audio_cache::clear_unlinked(
                 &user()?,
-                &crate::audio_cache::cache_dir_in(&e.data_dir()?)?,
+                &crate::audio_cache::cache_dir_in(&user_dir()?)?,
             )?;
             Ok(Value::Null)
         }

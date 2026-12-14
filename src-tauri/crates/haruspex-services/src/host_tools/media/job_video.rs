@@ -61,7 +61,7 @@ pub fn host(
 ) -> haruspex_core::HostFor<dyn haruspex_core::job_video::JobVideoHost> {
     Arc::new(move |scope: &UserScope| {
         Arc::new(AppJobVideo::new(
-            host.for_user(scope.user_id()),
+            host.for_scope(scope),
             db.clone(),
             scope.db.clone(),
         )) as Arc<dyn haruspex_core::job_video::JobVideoHost>

@@ -715,19 +715,16 @@ pub fn notebook_changed(bus: &crate::events::EventBus, notebook_id: &str, card_i
 // ── notebook_add_card ────────────────────────────────────────────────────
 
 /// `notebook_add_card`. An attachment or image card keeps its file in the
-/// notebook file store under `data_dir` (`crate::notebook_files`), the folder
-/// the desktop keeps them in.
+/// turn's user's notebook file store (`crate::notebook_files`).
 pub struct NotebookAddCardTool {
-    data_dir: std::path::PathBuf,
     python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
 }
 
 impl NotebookAddCardTool {
     pub fn new(
-        data_dir: std::path::PathBuf,
         python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
     ) -> Self {
-        Self { data_dir, python }
+        Self { python }
     }
 
     /// The file an attachment or image card keeps: `path` in the working
@@ -754,7 +751,7 @@ impl NotebookAddCardTool {
                 .user_db
                 .as_ref()
                 .ok_or("Pictures can be kept only in a user's turn.")?;
-            return crate::notebook_files::store_from_image(user, &self.data_dir, &hash);
+            return crate::notebook_files::store_from_image(user, &user_root(ctx)?, &hash);
         }
         let path = text_arg(args, "path");
         if path.trim().is_empty() {
@@ -762,10 +759,19 @@ impl NotebookAddCardTool {
         }
         let resolved = crate::tools::native::fs::resolve_path(path.trim(), ctx.workdir.as_deref())?;
         crate::notebook_files::store_named_path(
-            &crate::notebook_files::dir(&self.data_dir)?,
+            &crate::notebook_files::dir(&user_root(ctx)?)?,
             &resolved,
         )
     }
+}
+
+/// The turn's user's data folder, where their notebook files and cached
+/// pictures are.
+fn user_root(ctx: &ToolExecContext) -> Result<std::path::PathBuf, String> {
+    ctx.user_paths
+        .as_ref()
+        .map(|p| p.root.clone())
+        .ok_or_else(|| "Files can be kept only in a user's turn.".to_string())
 }
 
 /// A cached picture's hash, as an image tool's URL carries it.

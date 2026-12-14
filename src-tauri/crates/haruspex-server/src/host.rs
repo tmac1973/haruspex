@@ -187,6 +187,8 @@ impl HostRpcEnv for ServerHost {
         let s = self.s();
         MediaHost {
             data_dir: Ok(s.folders.data.clone()),
+            // Each turn and job names its user's (`MediaHost::for_turn`).
+            user_dir: None,
             events: Some(s.events.clone()),
             tasks: Some(s.tasks.clone()),
             video_tasks: Some(s.video_tasks.clone()),
@@ -310,7 +312,6 @@ impl OwnerHost for ServerHost {
         let s = self.s();
         Ok(DataMedia::new(
             s.core.scopes.clone(),
-            s.folders.data.clone(),
             s.folders.cache.clone(),
         ))
     }

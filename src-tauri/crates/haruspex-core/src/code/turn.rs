@@ -544,7 +544,7 @@ impl CodeTurnService {
                 .and_then(|host| host.powershell(&repo_path)),
         });
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
-            &self.core.data_dir,
+            Some(&scope.paths.skills()),
             Some(&repo_path),
             Some(&self.core.db),
         );

@@ -54,6 +54,8 @@ pub struct AgentRuntime<'a> {
     pub db: Option<Arc<Database>>,
     /// The turn's user's tables.
     pub user_db: Option<crate::db::UserDb>,
+    /// The turn's user's folders.
+    pub user_paths: Option<crate::scope::UserPaths>,
 }
 
 /// The tools the turn's external delegate hosts for it, less any the turn
@@ -269,6 +271,7 @@ pub async fn run_agent_loop(
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
         user_db: runtime.user_db.clone(),
+        user_paths: runtime.user_paths.clone(),
         bus: runtime.bus.clone(),
         redactor: runtime.redactor.clone(),
         screen: runtime.screen.clone(),

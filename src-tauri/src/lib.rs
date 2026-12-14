@@ -574,10 +574,6 @@ pub fn run() {
                     )),
                     Err(e) => log::warn!("memory is off: no app data dir: {}", e),
                 }
-                match notebook_files::work::root(app.handle()) {
-                    Ok(root) => core_arc.set_notebook_work_root(root),
-                    Err(e) => log::warn!("notebook work folder unavailable: {}", e),
-                }
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::command_host(
                         app.handle(),

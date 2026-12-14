@@ -15,6 +15,8 @@ pub fn media_host(app: &tauri::AppHandle) -> MediaHost {
             .path()
             .app_data_dir()
             .map_err(|e| format!("Failed to resolve app data dir: {}", e)),
+        // The desktop's one user's folder is the app's.
+        user_dir: None,
         events: app
             .try_state::<haruspex_core::events::EventBus>()
             .map(|bus| bus.inner().clone()),

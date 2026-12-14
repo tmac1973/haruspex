@@ -44,18 +44,14 @@ pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
 /// The app's files for the owner API: the caches, notebook files, saved
 /// voices and staged transfers (`haruspex_services::owner::media`).
 pub fn data_media(app: &AppHandle) -> Result<DataMedia, String> {
-    let paths = app.path();
-    let data = paths
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
-    let cache = paths
+    let cache = app
+        .path()
         .app_cache_dir()
         .map_err(|e| format!("No cache folder: {e}"))?;
     Ok(DataMedia::new(
         app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
             .scopes
             .clone(),
-        data,
         cache,
     ))
 }

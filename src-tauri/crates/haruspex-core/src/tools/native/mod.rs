@@ -104,10 +104,10 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(interaction::ShellRunCommandTool));
     let memory_embedder = reg.memory_embedder_slot();
     reg.register_native(Arc::new(memory::RememberThisTool::new(memory_embedder)));
-    reg.register_native(Arc::new(skills::LoadSkillTool::new(data_dir.clone())));
-    reg.register_native(Arc::new(skills::ReadSkillFileTool::new(data_dir.clone())));
-    reg.register_native(Arc::new(skills::CreateSkillTool::new(data_dir.clone())));
-    reg.register_native(Arc::new(skills::UpdateSkillTool::new(data_dir.clone())));
+    reg.register_native(Arc::new(skills::LoadSkillTool::new()));
+    reg.register_native(Arc::new(skills::ReadSkillFileTool::new()));
+    reg.register_native(Arc::new(skills::CreateSkillTool::new()));
+    reg.register_native(Arc::new(skills::UpdateSkillTool::new()));
     reg.register_native(Arc::new(skills::WriteAgentsMdTool));
     reg.register_native(Arc::new(python::RunPythonTool::new(python.clone())));
     reg.register_native(Arc::new(python::ResetPythonTool::new(python.clone())));
@@ -121,7 +121,6 @@ pub fn default_tool_registry_full(
     )));
     reg.register_native(Arc::new(notebooks::NotebookCreateTool));
     reg.register_native(Arc::new(notebooks::NotebookAddCardTool::new(
-        data_dir.clone(),
         notebook_python.clone(),
     )));
     reg.register_native(Arc::new(notebooks::NotebookEditCardTool::new(

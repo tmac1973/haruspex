@@ -523,14 +523,14 @@ pub fn hosts(
     (
         Arc::new(move |scope: &UserScope| {
             Arc::new(AppJobSound {
-                host: sound_host.for_user(scope.user_id()),
+                host: sound_host.for_scope(scope),
                 db: sound_db.clone(),
                 user: scope.db.clone(),
             }) as Arc<dyn JobSoundHost>
         }),
         Arc::new(move |scope: &UserScope| {
             Arc::new(AppJobMedia {
-                host: host.for_user(scope.user_id()),
+                host: host.for_scope(scope),
                 db: db.clone(),
                 user: scope.db.clone(),
             }) as Arc<dyn JobMediaHost>

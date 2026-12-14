@@ -7,7 +7,7 @@
 //!
 //! Restoring checks each file against its name before keeping it. A
 //! Replace restore writes a backup of what's here first, into
-//! `<app_data>/notebook_backups/`, since it can't be undone otherwise.
+//! the user's `notebook_backups/`, since it can't be undone otherwise.
 
 use crate::blob_cache;
 use crate::db::{BackupNotebook, RestoreCounts, RestoreMode, UserDb};
@@ -288,7 +288,7 @@ pub async fn inspect(db: &UserDb, path: String) -> Result<BackupInfo, String> {
 }
 
 /// Restore the backup at `path` into `files_dir`. A replace first saves what
-/// is there now under `data_dir/notebook_backups`.
+/// is there now under `data_dir/notebook_backups` (`data_dir`: the user's).
 pub async fn restore_in(
     db: &UserDb,
     files_dir: PathBuf,

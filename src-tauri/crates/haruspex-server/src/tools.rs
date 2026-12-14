@@ -139,14 +139,6 @@ pub fn wire(host: &ServerHost) {
     s.core.set_memory_embedder(Arc::new(
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),
     ));
-    match haruspex_services::blob_cache::cache_dir_in(
-        &s.folders.data,
-        "notebook_work",
-        "notebook work",
-    ) {
-        Ok(root) => s.core.set_notebook_work_root(root),
-        Err(e) => log::warn!("[server] notebook work folder unavailable: {e}"),
-    }
     s.core.set_notifier(Arc::new(LogNotifier));
 
     // Research by email's inbox watchers. The app's window syncs them when a

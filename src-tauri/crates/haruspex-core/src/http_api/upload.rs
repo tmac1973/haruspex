@@ -19,10 +19,12 @@ pub const MAX_UPLOAD_BYTES: usize = 201 * 1_048_576;
 
 /// What the host does with an upload of each kind.
 pub trait UploadResolver: Send + Sync {
-    /// Take `bytes` (named `name`, of type `mime`) as `kind` and give back
-    /// what the page needs. `None` when the host has no such kind.
+    /// Take `bytes` (named `name`, of type `mime`) as `kind` for `user` (the
+    /// caller; none for the instance's own user) and give back what the page
+    /// needs. `None` when the host has no such kind.
     fn upload(
         &self,
+        user: Option<&str>,
         kind: &str,
         name: &str,
         mime: &str,
@@ -34,7 +36,14 @@ pub trait UploadResolver: Send + Sync {
 pub struct NoUploads;
 
 impl UploadResolver for NoUploads {
-    fn upload(&self, _: &str, _: &str, _: &str, _: Vec<u8>) -> Option<Result<Value, String>> {
+    fn upload(
+        &self,
+        _: Option<&str>,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Option<Result<Value, String>> {
         None
     }
 }
@@ -97,8 +106,11 @@ pub async fn post_upload(
     let mime = header_text(&headers, "x-mime");
     let resolver: Arc<dyn UploadResolver> = state.uploads.clone();
     let bytes = body.to_vec();
-    let result =
-        tokio::task::spawn_blocking(move || resolver.upload(&kind, &name, &mime, bytes)).await;
+    let user = role.user_id().map(str::to_string);
+    let result = tokio::task::spawn_blocking(move || {
+        resolver.upload(user.as_deref(), &kind, &name, &mime, bytes)
+    })
+    .await;
     match result {
         Ok(Some(Ok(value))) => (StatusCode::OK, Json(value)).into_response(),
         Ok(Some(Err(msg))) => {

@@ -163,20 +163,20 @@ fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
 ///
 /// Where two folders hold a skill of the same name, the first of these wins:
 /// a trusted project's (`.agents/skills`, `.claude/skills`), the user's
-/// (`<data_dir>/skills`, which the shipped skills are copied into), the
-/// shared `~/.agents/skills`, then Settings → Skills' extra folders. A skill
-/// switched off there is left out.
+/// (`user_skills`, `scope::UserPaths::skills`, which the shipped skills are
+/// copied into), the shared `~/.agents/skills`, then Settings → Skills'
+/// extra folders. A skill switched off there is left out.
 pub fn list_skill_catalog(
-    data_dir: &Path,
+    user_skills: Option<&Path>,
     workdir: Option<&Path>,
     db: Option<&Database>,
 ) -> Vec<SkillCatalogEntry> {
-    list_skill_catalog_for(data_dir, workdir, db, home_dir().as_deref())
+    list_skill_catalog_for(user_skills, workdir, db, home_dir().as_deref())
 }
 
 /// [`list_skill_catalog`] for a user whose home folder is `home`.
 fn list_skill_catalog_for(
-    data_dir: &Path,
+    user_skills: Option<&Path>,
     workdir: Option<&Path>,
     db: Option<&Database>,
     home: Option<&Path>,
@@ -187,7 +187,9 @@ fn list_skill_catalog_for(
         scan_skills_dir(&root.join(".agents").join("skills"), true, &mut entries);
         scan_skills_dir(&root.join(".claude").join("skills"), true, &mut entries);
     }
-    scan_skills_dir(&data_dir.join("skills"), false, &mut entries);
+    if let Some(dir) = user_skills {
+        scan_skills_dir(dir, false, &mut entries);
+    }
     if let Some(home) = home {
         scan_skills_dir(&home.join(".agents").join("skills"), false, &mut entries);
     }
@@ -221,21 +223,26 @@ pub fn render_skills_prompt_section(entries: &[SkillCatalogEntry]) -> Option<Str
     Some(lines.join("\n"))
 }
 
-fn find_skill_dir(data_dir: &Path, ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
+/// The turn's user's skills folder, when the turn has a user.
+fn user_skills(ctx: &ToolExecContext) -> Option<PathBuf> {
+    ctx.user_paths.as_ref().map(crate::scope::UserPaths::skills)
+}
+
+fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
     let valid = validate_skill_name(name).ok()?;
-    list_skill_catalog(data_dir, ctx.workdir.as_deref(), ctx.db.as_deref())
+    let user = user_skills(ctx);
+    list_skill_catalog(user.as_deref(), ctx.workdir.as_deref(), ctx.db.as_deref())
         .into_iter()
         .find(|entry| entry.name == valid)
         .map(|entry| entry.dir)
 }
 
-pub struct LoadSkillTool {
-    data_dir: PathBuf,
-}
+#[derive(Default)]
+pub struct LoadSkillTool;
 
 impl LoadSkillTool {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -269,7 +276,7 @@ impl NativeTool for LoadSkillTool {
         let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'name'");
         };
-        let Some(dir) = find_skill_dir(&self.data_dir, ctx, name) else {
+        let Some(dir) = find_skill_dir(ctx, name) else {
             return ToolOutput::err(format!("Error: skill '{name}' not found"));
         };
         match std::fs::read_to_string(dir.join("SKILL.md")) {
@@ -279,13 +286,12 @@ impl NativeTool for LoadSkillTool {
     }
 }
 
-pub struct ReadSkillFileTool {
-    data_dir: PathBuf,
-}
+#[derive(Default)]
+pub struct ReadSkillFileTool;
 
 impl ReadSkillFileTool {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -323,7 +329,7 @@ impl NativeTool for ReadSkillFileTool {
         let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'path'");
         };
-        let Some(dir) = find_skill_dir(&self.data_dir, ctx, skill) else {
+        let Some(dir) = find_skill_dir(ctx, skill) else {
             return ToolOutput::err(format!("Error: skill '{skill}' not found"));
         };
         let resolved = match crate::tools::native::fs::resolve_path(rel, Some(&dir)) {
@@ -365,7 +371,6 @@ fn is_project_scope(args: &Value) -> bool {
 }
 
 async fn write_skill_approved(
-    data_dir: &Path,
     ctx: &ToolExecContext,
     name: &str,
     content: &str,
@@ -382,7 +387,10 @@ async fn write_skill_approved(
         };
         wd.join(".agents").join("skills")
     } else {
-        data_dir.join("skills")
+        let Some(dir) = user_skills(ctx) else {
+            return ToolOutput::err("Error: a user skill can be saved only in a user's turn");
+        };
+        dir
     };
     let dir = root.join(&valid);
     let target = dir.join("SKILL.md");
@@ -431,12 +439,12 @@ async fn write_skill_approved(
     }
 }
 
-pub struct CreateSkillTool {
-    data_dir: PathBuf,
-}
+#[derive(Default)]
+pub struct CreateSkillTool;
+
 impl CreateSkillTool {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -478,24 +486,16 @@ impl NativeTool for CreateSkillTool {
         let Some(content) = render_skill_markdown(name, &args) else {
             return ToolOutput::err("Error: missing required argument 'body' or 'content'");
         };
-        write_skill_approved(
-            &self.data_dir,
-            ctx,
-            name,
-            &content,
-            is_project_scope(&args),
-            false,
-        )
-        .await
+        write_skill_approved(ctx, name, &content, is_project_scope(&args), false).await
     }
 }
 
-pub struct UpdateSkillTool {
-    data_dir: PathBuf,
-}
+#[derive(Default)]
+pub struct UpdateSkillTool;
+
 impl UpdateSkillTool {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -537,15 +537,7 @@ impl NativeTool for UpdateSkillTool {
         let Some(content) = render_skill_markdown(name, &args) else {
             return ToolOutput::err("Error: missing required argument 'body' or 'content'");
         };
-        write_skill_approved(
-            &self.data_dir,
-            ctx,
-            name,
-            &content,
-            is_project_scope(&args),
-            true,
-        )
-        .await
+        write_skill_approved(ctx, name, &content, is_project_scope(&args), true).await
     }
 }
 
@@ -674,7 +666,8 @@ mod tests {
     #[test]
     fn a_repository_nobody_has_trusted_adds_no_skills() {
         let (_tmp, data, repo, db) = fixture();
-        let listed = list_skill_catalog_for(&data, Some(&repo), Some(&db), None);
+        let listed =
+            list_skill_catalog_for(Some(&data.join("skills")), Some(&repo), Some(&db), None);
         assert_eq!(names(&listed), [("weather", "the user's")]);
         assert_eq!(trusted_project_root(Some(&db), &repo), None);
 
@@ -684,7 +677,7 @@ mod tests {
             json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": false } } }),
         );
         assert_eq!(
-            list_skill_catalog_for(&data, Some(&repo), Some(&db), None).len(),
+            list_skill_catalog_for(Some(&data.join("skills")), Some(&repo), Some(&db), None).len(),
             1
         );
     }
@@ -715,7 +708,8 @@ mod tests {
         // From a folder inside the repository, too.
         let inside = repo.join("src");
         std::fs::create_dir(&inside).unwrap();
-        let listed = list_skill_catalog_for(&data, Some(&inside), Some(&db), None);
+        let listed =
+            list_skill_catalog_for(Some(&data.join("skills")), Some(&inside), Some(&db), None);
         assert_eq!(
             names(&listed),
             [("deploy", "the repo's"), ("weather", "the repo's")]
@@ -745,7 +739,8 @@ mod tests {
                 "disabled": ["noisy"]
             }),
         );
-        let listed = list_skill_catalog_for(&data, None, Some(&db), Some(&home));
+        let listed =
+            list_skill_catalog_for(Some(&data.join("skills")), None, Some(&db), Some(&home));
         // The user's own folder wins over the shared one, and that over an extra one.
         assert_eq!(
             names(&listed),
@@ -755,5 +750,54 @@ mod tests {
                 ("weather", "the user's")
             ]
         );
+    }
+
+    /// A turn's context with `root` as its user's folder (none: no user).
+    fn turn(db: &Database, root: Option<&Path>) -> ToolExecContext {
+        ToolExecContext {
+            descriptor: None,
+            user_images: Vec::new(),
+            user_audio: Vec::new(),
+            session_id: "c".into(),
+            turn_id: "t".into(),
+            profile: crate::tools::ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: None,
+            interaction: std::sync::Arc::new(crate::tools::HeadlessInteractionDelegate),
+            external: None,
+            screen: std::sync::Arc::new(crate::tools::NoopScreenCaptureService),
+            db: Some(std::sync::Arc::new(db.clone())),
+            user_db: None,
+            user_paths: root.map(|root| crate::scope::UserPaths {
+                root: root.to_path_buf(),
+            }),
+            bus: crate::events::EventBus::default(),
+            redactor: crate::secrets::SecretRedactor::new(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_loads_its_own_users_skills() {
+        let (tmp, data, _repo, db) = fixture();
+        let other = tmp.path().join("other");
+        write_skill(&other.join("skills"), "gardening", "someone else's");
+        let load = |name: &str| json!({ "name": name });
+
+        let mine = LoadSkillTool
+            .execute(load("weather"), &turn(&db, Some(&data)))
+            .await;
+        assert!(!mine.is_error, "{}", mine.content);
+        assert!(mine.content.contains("the user's"));
+        let theirs = LoadSkillTool
+            .execute(load("gardening"), &turn(&db, Some(&data)))
+            .await;
+        assert!(theirs.is_error);
+        let nobody = LoadSkillTool
+            .execute(load("weather"), &turn(&db, None))
+            .await;
+        assert!(nobody.is_error);
     }
 }

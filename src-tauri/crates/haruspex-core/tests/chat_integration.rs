@@ -555,8 +555,8 @@ async fn notebook_turn(
         db,
         dir.path().join("models"),
     )));
+    // The desktop user's scratch folders, under the data folder.
     let scratch = dir.path().join("notebook_work");
-    core.set_notebook_work_root(scratch.clone());
     let nb = core
         .scopes
         .local()

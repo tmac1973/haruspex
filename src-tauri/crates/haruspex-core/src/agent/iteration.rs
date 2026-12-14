@@ -646,6 +646,7 @@ mod camera_gate_tests {
             screen: Arc::new(NoopScreenCaptureService),
             db: Some(db),
             user_db: None,
+            user_paths: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             cancel: CancellationToken::new(),

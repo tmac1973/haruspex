@@ -109,7 +109,6 @@ pub struct HaruspexCore {
     job_sound: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobSoundHost>>>>,
     job_media: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobMediaHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
-    notebook_work_root: Arc<RwLock<Option<PathBuf>>>,
 }
 
 impl HaruspexCore {
@@ -173,7 +172,6 @@ impl HaruspexCore {
             job_sound: Arc::new(RwLock::new(None)),
             job_media: Arc::new(RwLock::new(None)),
             model_judges: Arc::new(RwLock::new(None)),
-            notebook_work_root: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -309,19 +307,6 @@ impl HaruspexCore {
         Some(make(user))
     }
 
-    /// Where each notebook's scratch folder lives (`<root>/<notebook id>`):
-    /// the folder a notebook's chat works in when the user picked none.
-    pub fn set_notebook_work_root(&self, root: PathBuf) {
-        if let Ok(mut guard) = self.notebook_work_root.write() {
-            *guard = Some(root);
-        }
-    }
-
-    /// The notebook scratch folders' root; `None` in a core with no host for them.
-    pub fn notebook_work_root(&self) -> Option<PathBuf> {
-        self.notebook_work_root.read().ok().and_then(|g| g.clone())
-    }
-
     /// The host's video and audio commands, for a job that cuts and renders, made for each run's owner.
     pub fn set_job_media(&self, make: HostFor<dyn crate::job_media::JobMediaHost>) {
         if let Ok(mut guard) = self.job_media.write() {
@@ -387,6 +372,7 @@ impl HaruspexCore {
     pub fn agent_runtime(&self) -> AgentRuntime<'_> {
         AgentRuntime {
             user_db: Some(self.scopes.local().db),
+            user_paths: Some(self.scopes.local().paths),
             ..self.agent_runtime_on(&self.events)
         }
     }
@@ -396,6 +382,7 @@ impl HaruspexCore {
     fn agent_runtime_for<'a>(&'a self, scope: &'a crate::scope::UserScope) -> AgentRuntime<'a> {
         AgentRuntime {
             user_db: Some(scope.db.clone()),
+            user_paths: Some(scope.paths.clone()),
             ..self.agent_runtime_on(&scope.events)
         }
     }
@@ -411,6 +398,7 @@ impl HaruspexCore {
             screen: self.screen.clone(),
             db: Some(self.db.clone()),
             user_db: None,
+            user_paths: None,
         }
     }
 

@@ -265,6 +265,7 @@ mod tests {
             screen: Arc::new(NoopScreenCaptureService),
             db: None,
             user_db: None,
+            user_paths: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             cancel: CancellationToken::new(),
