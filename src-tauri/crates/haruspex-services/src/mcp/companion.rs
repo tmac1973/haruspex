@@ -27,6 +27,7 @@
 //! sidecar code that shares the vocabulary — to describe something that is not a
 //! process state at all. The process is genuinely fine.
 
+use super::types::McpCallOutcome;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -66,6 +67,36 @@ pub async fn probe_tcp(host: &str, port: u16) -> bool {
     )
 }
 
+/// Reduce a probe call to success or an error message.
+///
+/// A server may report a failure two ways: as a protocol error, or as a
+/// finished call with its own `isError` flag set and the reason in its text
+/// content. Godot's bridge does the second, so treating every finished call as
+/// a success read a disconnected editor as connected.
+pub fn tool_probe_outcome(called: Result<McpCallOutcome, String>) -> Result<(), String> {
+    match called? {
+        McpCallOutcome::Complete {
+            is_error: true,
+            content,
+            ..
+        } => {
+            let text: Vec<&str> = content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.get("text").and_then(|t| t.as_str()))
+                .collect();
+            Err(if text.is_empty() {
+                content.to_string()
+            } else {
+                text.join("\n")
+            })
+        }
+        McpCallOutcome::Complete { .. } => Ok(()),
+        McpCallOutcome::InputRequired { .. } => Err("the probe tool asked for input".to_string()),
+    }
+}
+
 /// Classify the result of a `tool`-kind probe.
 ///
 /// Three outcomes, and they are not two: an error naming the declared
@@ -90,6 +121,42 @@ pub fn classify_tool_probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn complete(is_error: bool, text: &str) -> Result<McpCallOutcome, String> {
+        Ok(McpCallOutcome::Complete {
+            content: serde_json::json!([{ "type": "text", "text": text }]),
+            structured_content: None,
+            is_error,
+        })
+    }
+
+    #[test]
+    fn a_tool_error_result_carries_its_text_into_the_classifier() {
+        let called = tool_probe_outcome(complete(
+            true,
+            "BRIDGE_DISCONNECTED: Godot is not connected to the bridge.",
+        ));
+        assert_eq!(
+            classify_tool_probe(called, "BRIDGE_DISCONNECTED", "open Godot"),
+            CompanionStatus::Disconnected {
+                hint: "open Godot".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_clean_finished_call_is_a_success_and_a_question_is_not() {
+        assert_eq!(tool_probe_outcome(complete(false, "scene: main")), Ok(()));
+        assert!(tool_probe_outcome(Ok(McpCallOutcome::InputRequired {
+            requests: vec![],
+            request_state: None,
+        }))
+        .is_err());
+        assert_eq!(
+            tool_probe_outcome(Err("transport closed".into())),
+            Err("transport closed".into())
+        );
+    }
 
     #[test]
     fn a_clean_tool_result_means_the_app_is_attached() {

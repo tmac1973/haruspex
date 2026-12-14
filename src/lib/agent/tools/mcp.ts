@@ -269,7 +269,12 @@ async function callRounds(
 			return toolResult(toolError(`${descriptor.name} failed: ${errMessage(e)}`));
 		}
 
-		if (outcome.type === 'complete') return done(outcome);
+		if (outcome.type === 'complete') {
+			// A server may report failure as a finished call with `isError` set
+			// (Godot's bridge does): that is a failure too, for re-probing.
+			if (outcome.isError) onToolFailure?.(serverId);
+			return done(outcome);
+		}
 
 		// The server asked something. Answering needs a person.
 		const answers = await answerInputRequests(outcome.requests, entry, ctx);

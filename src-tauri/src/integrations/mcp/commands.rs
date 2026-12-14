@@ -603,10 +603,9 @@ pub async fn mcp_probe_companion(
                 .ok_or_else(|| format!("no catalog entry named '{entry_id}'"))?;
             catalog::validate_probe_tool(entry, &annotations)?;
 
-            let called = supervisor
-                .call_tool(&id, tool, None, None, None)
-                .await
-                .map(|_| ());
+            let called = companion::tool_probe_outcome(
+                supervisor.call_tool(&id, tool, None, None, None).await,
+            );
             companion::classify_tool_probe(called, disconnected_error, &companion.hint)
         }
     };
