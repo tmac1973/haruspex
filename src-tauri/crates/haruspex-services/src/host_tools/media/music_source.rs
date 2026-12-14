@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::tools::ToolExecContext;
 
 use crate::fs_tools::path::resolve_in_workdir;
@@ -192,7 +192,7 @@ pub async fn resolve_song(
     raw: &str,
     what: &str,
     ctx: &ToolExecContext,
-    db: &Database,
+    db: &InstanceDb,
     audio_dir: &Path,
 ) -> Result<Song, String> {
     let (name, bytes, file) = read_song(raw, what, ctx, &super::user_of(ctx)?, audio_dir)?;
@@ -253,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_attached_song_is_read_from_the_cache_by_its_number() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let cache = crate::test_util::temp_dir("music_source_attached");
         let store = |bytes: &[u8]| {
             crate::audio_cache::store::store_bytes(
@@ -313,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_is_read_from_the_working_folder() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let cache = crate::test_util::temp_dir("music_source_file");
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("songs")).unwrap();

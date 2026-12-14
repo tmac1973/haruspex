@@ -1,5 +1,5 @@
 //! Notebook tools: list, read, search, make and change the user's notebooks
-//! (the Notebooks tab), straight on `Database`.
+//! (the Notebooks tab), straight on `InstanceDb`.
 //!
 //! The same tools as `src/lib/agent/tools/notebook.ts` and
 //! `notebook-table.ts`: flat arguments, tables in and out as CSV with a
@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 
 use crate::db::notebook_rows::RowOp;
 use crate::db::notebooks::{NotebookCard, NotebookDetail, NotebookSummary};
-use crate::db::{Database, NewCard, UserDb};
+use crate::db::{InstanceDb, NewCard, UserDb};
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolExecContext, ToolMeta, ToolModeProfile};
 use crate::tools::ToolDefinition;
@@ -76,7 +76,7 @@ fn db_of(ctx: &ToolExecContext) -> Result<&UserDb, String> {
 }
 
 /// The instance's settings.
-fn settings_of(ctx: &ToolExecContext) -> Result<&Database, String> {
+fn settings_of(ctx: &ToolExecContext) -> Result<&InstanceDb, String> {
     ctx.db
         .as_deref()
         .ok_or_else(|| "Notebooks are not available here.".to_string())
@@ -525,7 +525,7 @@ impl NotebookSearchTool {
     /// The embedder to search with, when semantic search should run.
     fn semantic_embedder(
         &self,
-        settings: &Database,
+        settings: &InstanceDb,
     ) -> Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
         if !semantic_search_on(settings) {
             return None;
@@ -535,7 +535,7 @@ impl NotebookSearchTool {
 }
 
 /// Settings → Notebooks → Semantic search. Off when never saved.
-fn semantic_search_on(db: &Database) -> bool {
+fn semantic_search_on(db: &InstanceDb) -> bool {
     use crate::settings::{get_section_value, section_for_app_key};
     get_section_value(db, section_for_app_key("notebooks"))
         .ok()

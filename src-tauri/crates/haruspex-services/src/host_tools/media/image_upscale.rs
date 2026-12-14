@@ -31,7 +31,7 @@ use super::{
     api_key, cache_url, failed, owner_of, prepare_save, read_picture, save_image_in, saved_line,
     setting, trimmed, TurnMedia,
 };
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 
 /// The longest edge a result may have: a 16 MP picture stays inside the cache.
 pub const MAX_EDGE: u32 = 4096;
@@ -138,12 +138,12 @@ pub fn read_upscalers(saved: Option<&Value>) -> Vec<Upscaler> {
 }
 
 /// The upscalers that are on, with their API keys read.
-async fn upscalers_with_keys(db: &Database) -> Vec<Upscaler> {
+async fn upscalers_with_keys(db: &InstanceDb) -> Vec<Upscaler> {
     upscalers_on(db, "imageUpscalers").await
 }
 
 /// The upscalers in the `key` list that are on, with their API keys read.
-pub async fn upscalers_on(db: &Database, key: &str) -> Vec<Upscaler> {
+pub async fn upscalers_on(db: &InstanceDb, key: &str) -> Vec<Upscaler> {
     let mut on: Vec<Upscaler> = read_upscalers(setting(db, key).as_ref())
         .into_iter()
         .filter(|u| !u.disabled)
@@ -167,7 +167,7 @@ pub fn model_upscales(entry: &Entry) -> bool {
 
 /// `upscale_image` can run here: an upscaler is on, or an image model that
 /// may upscale (`anyEntryCan('upscale')`).
-pub fn can_upscale(db: &Database) -> bool {
+pub fn can_upscale(db: &InstanceDb) -> bool {
     read_upscalers(setting(db, "imageUpscalers").as_ref())
         .iter()
         .any(|u| !u.disabled)
@@ -1129,7 +1129,7 @@ mod tests {
         saved: Value,
     ) -> (Env, haruspex_core::events::EventReceiver) {
         use haruspex_core::settings::{put_section_value, section_for_app_key};
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         put_section_value(&db, section_for_app_key("imageModels"), &saved).unwrap();
         let bus = haruspex_core::events::EventBus::default();
         let heard = bus.subscribe();

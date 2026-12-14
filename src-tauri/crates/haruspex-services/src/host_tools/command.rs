@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::settings::{get_section_value, section_for_app_key};
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedPort, ProtectedTargets};
@@ -27,7 +27,7 @@ const DEFAULT_MEMORY_LIMIT_PERCENT: u8 = 50;
 pub type WatchSink = std::sync::Arc<dyn Fn(BgWatch) -> bool + Send + Sync>;
 
 pub struct OsCommandHost {
-    db: Database,
+    db: InstanceDb,
     bg: CodeBgManager,
     /// The binary's own folders, which an unattended command may not name.
     own: Vec<OwnDir>,
@@ -39,7 +39,7 @@ impl OsCommandHost {
     /// `own` lists the binary's folders; `watch` passes on a background
     /// command a turn asked to watch.
     pub fn new(
-        db: Database,
+        db: InstanceDb,
         bg: CodeBgManager,
         own: Vec<OwnDir>,
         home: Option<std::path::PathBuf>,

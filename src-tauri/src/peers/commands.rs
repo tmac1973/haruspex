@@ -13,7 +13,7 @@ use super::client::probe;
 use super::manager::{AppEmit, PeerManager, PeerStatus, PeersConfig};
 use super::mdns::{FoundPeer, Mdns};
 use super::PeerProbe;
-use crate::db::{Database, PeerLists};
+use crate::db::{InstanceDb, PeerLists};
 
 /// Read a computer's certificate fingerprint and identity, to show the owner
 /// before trusting it. Sends no credentials.
@@ -30,7 +30,7 @@ pub async fn peer_probe(address: String, port: u16) -> Result<PeerProbe, String>
 pub async fn peers_apply(
     app: AppHandle,
     manager: State<'_, PeerManager>,
-    db: State<'_, Database>,
+    db: State<'_, InstanceDb>,
     config: PeersConfig,
 ) -> Result<(), String> {
     let ids: Vec<String> = config.peers.iter().map(|p| p.instance_id.clone()).collect();
@@ -71,7 +71,7 @@ pub fn peers_found(mdns: State<'_, Mdns>) -> Vec<FoundPeer> {
 /// A computer's last-known session and chat lists, if any were kept.
 #[tauri::command]
 pub async fn peer_lists_get(
-    db: State<'_, Database>,
+    db: State<'_, InstanceDb>,
     peer_id: String,
 ) -> Result<Option<PeerLists>, String> {
     let db = db.inner().clone();
@@ -83,7 +83,7 @@ pub async fn peer_lists_get(
 /// Keep a computer's lists as last seen. Arrays only, within limits.
 #[tauri::command]
 pub async fn peer_lists_save(
-    db: State<'_, Database>,
+    db: State<'_, InstanceDb>,
     peer_id: String,
     sessions: Value,
     chats: Value,

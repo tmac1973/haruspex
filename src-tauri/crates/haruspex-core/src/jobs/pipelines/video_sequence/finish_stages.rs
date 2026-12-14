@@ -28,7 +28,7 @@ use super::spec::{project_format, SequenceSpec, REPORT_FILE};
 use super::stage_error::StageError;
 use super::stages::{ASSEMBLE, RENDER, REPORT, SOUND};
 use super::step_marks::StepMarks;
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::job_media::{MusicPlace, SongRequest, Sound};
 use crate::settings::{get_section_value, section_for_app_key};
 
@@ -48,7 +48,7 @@ pub struct VideoPrefs {
 }
 
 /// Settings → Video editing's format and encoder, or their defaults.
-pub fn video_prefs(db: &Database) -> VideoPrefs {
+pub fn video_prefs(db: &InstanceDb) -> VideoPrefs {
     let text = |key: &str, default: &str| {
         get_section_value(db, section_for_app_key(key))
             .ok()

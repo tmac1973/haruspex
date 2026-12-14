@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
@@ -105,7 +105,7 @@ struct RepoTrust {
 }
 
 impl SkillsConfig {
-    fn load(db: Option<&Database>) -> Self {
+    fn load(db: Option<&InstanceDb>) -> Self {
         db.and_then(|db| {
             get_section_value(db, section_for_app_key("skills"))
                 .ok()
@@ -130,7 +130,7 @@ fn project_root(workdir: &Path) -> &Path {
 /// instructions. A cloned repository's `AGENTS.md` and skills are a
 /// stranger's text: until the user answers, and after a "no", no turn reads
 /// them.
-pub fn trusted_project_root(db: Option<&Database>, workdir: &Path) -> Option<PathBuf> {
+pub fn trusted_project_root(db: Option<&InstanceDb>, workdir: &Path) -> Option<PathBuf> {
     let root = project_root(workdir);
     // A repo in a WSL distro is trusted under its `wsl:<distro>:<path>` key,
     // as the window stores it (`repoKey`).
@@ -169,7 +169,7 @@ fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
 pub fn list_skill_catalog(
     user_skills: Option<&Path>,
     workdir: Option<&Path>,
-    db: Option<&Database>,
+    db: Option<&InstanceDb>,
 ) -> Vec<SkillCatalogEntry> {
     list_skill_catalog_for(user_skills, workdir, db, home_dir().as_deref())
 }
@@ -178,7 +178,7 @@ pub fn list_skill_catalog(
 fn list_skill_catalog_for(
     user_skills: Option<&Path>,
     workdir: Option<&Path>,
-    db: Option<&Database>,
+    db: Option<&InstanceDb>,
     home: Option<&Path>,
 ) -> Vec<SkillCatalogEntry> {
     let config = SkillsConfig::load(db);
@@ -629,7 +629,7 @@ mod tests {
         .unwrap();
     }
 
-    fn save_skills_config(db: &Database, config: Value) {
+    fn save_skills_config(db: &InstanceDb, config: Value) {
         put_section_value(
             db,
             section_for_app_key("skills"),
@@ -640,7 +640,7 @@ mod tests {
 
     /// A data folder with one user skill, a repository with a project skill of
     /// its own and one that shadows the user's, and an empty database.
-    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Database) {
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, InstanceDb) {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let repo = tmp.path().join("repo");
@@ -652,7 +652,7 @@ mod tests {
             "the repo's",
         );
         write_skill(&repo.join(".claude").join("skills"), "deploy", "the repo's");
-        let db = Database::open(&tmp.path().join("skills.db")).unwrap();
+        let db = InstanceDb::open(&tmp.path().join("skills.db")).unwrap();
         (tmp, data, repo, db)
     }
 
@@ -753,7 +753,7 @@ mod tests {
     }
 
     /// A turn's context with `root` as its user's folder (none: no user).
-    fn turn(db: &Database, root: Option<&Path>) -> ToolExecContext {
+    fn turn(db: &InstanceDb, root: Option<&Path>) -> ToolExecContext {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),

@@ -99,7 +99,7 @@ pub fn valid_user_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-impl Database {
+impl InstanceDb {
     /// Whether this server has users, which makes it multi-user.
     pub fn has_users(&self) -> Result<bool, String> {
         self.conn()
@@ -387,8 +387,8 @@ fn refuse_no_admin(conn: &rusqlite::Connection) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn db() -> Database {
-        Database::open_in_memory()
+    fn db() -> InstanceDb {
+        InstanceDb::open_in_memory()
     }
 
     #[test]

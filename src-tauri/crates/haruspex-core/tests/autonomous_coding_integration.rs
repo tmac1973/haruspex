@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use haruspex_core::db::{Database, JobRunWithSteps, UserDb};
+use haruspex_core::db::{InstanceDb, JobRunWithSteps, UserDb};
 use haruspex_core::events::{ChecklistEntry, CoreEvent};
 use haruspex_core::jobs::pipelines::autonomous_coding::loop_state::{
     parse_todo_plan, render_todo_plan, LoopPlan, PhaseInfo, PhaseVerify, TaskItem, TaskStatus,
@@ -593,7 +593,7 @@ async fn run(opts: Opts) -> Ended {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let db = Arc::new(Database::open(&dir.path().join("jobs.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("jobs.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db.clone(),
         dir.path().join("models"),

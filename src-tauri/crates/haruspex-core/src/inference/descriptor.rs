@@ -758,7 +758,7 @@ pub fn saved_model_facts(
 
 /// The Settings backend, from the settings in `db`.
 pub fn resolve_descriptor_from_db(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     secrets: &dyn SecretStore,
 ) -> BackendDescriptor {
     resolve_override_from_db(db, secrets, None)
@@ -774,7 +774,7 @@ pub fn resolve_descriptor_from_db(
 /// model, and the window's hosted tools tell the model a picture follows when
 /// the window thinks it can see.
 pub fn resolve_override_from_db(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     secrets: &dyn SecretStore,
     ov: Option<&BackendOverride>,
 ) -> BackendDescriptor {
@@ -1037,8 +1037,8 @@ mod tests {
     }
 
     /// Settings with the session's server saved, its model probed as `vision`.
-    fn db_with_saved_model(mode: &str, vision: bool) -> crate::db::Database {
-        let db = crate::db::Database::open_in_memory();
+    fn db_with_saved_model(mode: &str, vision: bool) -> crate::db::InstanceDb {
+        let db = crate::db::InstanceDb::open_in_memory();
         crate::settings::put_section_value(
             &db,
             crate::settings::SettingsSection::Inference,
@@ -1081,7 +1081,7 @@ mod tests {
     /// this looked for it under a name Settings never wrote.
     #[test]
     fn the_settings_backend_takes_its_key_from_its_saved_server() {
-        let db = crate::db::Database::open_in_memory();
+        let db = crate::db::InstanceDb::open_in_memory();
         crate::settings::put_section_value(
             &db,
             crate::settings::SettingsSection::Inference,
@@ -1112,7 +1112,7 @@ mod tests {
 
     #[test]
     fn a_local_backend_from_settings_sends_the_llama_server_key() {
-        let db = crate::db::Database::open_in_memory();
+        let db = crate::db::InstanceDb::open_in_memory();
         crate::settings::put_section_value(
             &db,
             crate::settings::SettingsSection::Inference,

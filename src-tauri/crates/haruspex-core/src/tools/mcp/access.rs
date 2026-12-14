@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::McpToolBridge;
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{get_section_value, SettingsSection};
 
 /// The turn an MCP tool list is for.
@@ -100,7 +100,7 @@ impl McpServerSettings {
 
 /// The configured servers, as Settings → MCP servers stores them. A server
 /// whose entry does not parse is left out.
-pub fn read_mcp_servers(db: &Database) -> Vec<McpServerSettings> {
+pub fn read_mcp_servers(db: &InstanceDb) -> Vec<McpServerSettings> {
     let section = get_section_value(db, SettingsSection::Integrations)
         .ok()
         .flatten();
@@ -119,7 +119,7 @@ pub fn read_mcp_servers(db: &Database) -> Vec<McpServerSettings> {
 }
 
 /// Settings → General → Lean mode.
-fn lean_mode(db: &Database) -> bool {
+fn lean_mode(db: &InstanceDb) -> bool {
     get_section_value(db, SettingsSection::Ui)
         .ok()
         .flatten()
@@ -225,7 +225,7 @@ fn connected_tools(bridge: &dyn McpToolBridge) -> Vec<ConnectedMcpTool> {
 /// what a window would name for it in `HostTurnOptions::mcp_tools`, from the
 /// same settings. Empty without a bridge.
 pub fn turn_mcp_tools(
-    db: &Database,
+    db: &InstanceDb,
     bridge: Option<&dyn McpToolBridge>,
     scope: &McpTurnScope,
 ) -> HashSet<String> {
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn settings_are_read_from_the_integrations_section() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("s.db")).unwrap();
+        let db = InstanceDb::open(&dir.path().join("s.db")).unwrap();
         assert!(read_mcp_servers(&db).is_empty());
         crate::settings::put_section_value(
             &db,

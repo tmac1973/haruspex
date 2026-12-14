@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{load_typed, save_typed, CreatedFilesRecord, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::registry::ToolModeProfile;
@@ -111,14 +111,14 @@ fn key_of(path: &Path) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-fn load(db: &Database) -> Store {
+fn load(db: &InstanceDb) -> Store {
     load_typed::<CreatedFilesRecord>(db, SettingsSection::CreatedFiles)
         .map(|r| r.scopes)
         .unwrap_or_default()
 }
 
 /// Change the record, and save it.
-fn change(db: &Database, f: impl FnOnce(&mut Store)) {
+fn change(db: &InstanceDb, f: impl FnOnce(&mut Store)) {
     let _one = RECORD.lock_or_recover();
     let mut store = load(db);
     f(&mut store);
@@ -134,7 +134,7 @@ fn change(db: &Database, f: impl FnOnce(&mut Store)) {
 }
 
 /// Where `path` stands for `scope`.
-pub fn status(db: &Database, scope: &str, path: &Path) -> Status {
+pub fn status(db: &InstanceDb, scope: &str, path: &Path) -> Status {
     if !path.is_file() {
         return Status::Missing;
     }
@@ -153,7 +153,7 @@ pub fn status(db: &Database, scope: &str, path: &Path) -> Status {
 }
 
 /// Record `path` as `scope`'s, holding what is in it now.
-pub fn note(db: &Database, scope: &str, path: &Path) -> Result<(), String> {
+pub fn note(db: &InstanceDb, scope: &str, path: &Path) -> Result<(), String> {
     let key = key_of(path)?;
     let hash = hash_file(path)?;
     change(db, |s| {
@@ -168,7 +168,7 @@ pub fn note(db: &Database, scope: &str, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn forget(db: &Database, scope: &str, key: &str) {
+fn forget(db: &InstanceDb, scope: &str, key: &str) {
     change(db, |s| {
         if let Some(files) = s.get_mut(scope) {
             files.remove(key);
@@ -181,7 +181,7 @@ fn forget(db: &Database, scope: &str, key: &str) {
 /// hash. A file someone else made, or one the user changed, stays theirs.
 /// With no `db` or no scope, `write` runs alone.
 pub async fn track_write<T, E>(
-    db: Option<&Database>,
+    db: Option<&InstanceDb>,
     scope: Option<&str>,
     path: &Path,
     write: impl Future<Output = Result<T, E>>,
@@ -202,7 +202,7 @@ pub async fn track_write<T, E>(
 /// The job run a task is part of: what [`in_run`] gave it.
 #[derive(Clone)]
 struct RunScope {
-    db: Arc<Database>,
+    db: Arc<InstanceDb>,
     scope: String,
 }
 
@@ -213,7 +213,7 @@ tokio::task_local! {
 /// Run `fut` as job run `run_id`: the files its pipeline writes itself
 /// (asset sheets, models, plans, a sequence's clips) are recorded as the
 /// run's, as its tools' are. A task `fut` spawns is not part of the run.
-pub async fn in_run<F: Future>(db: Arc<Database>, run_id: i64, fut: F) -> F::Output {
+pub async fn in_run<F: Future>(db: Arc<InstanceDb>, run_id: i64, fut: F) -> F::Output {
     RUN.scope(
         RunScope {
             db,
@@ -271,7 +271,7 @@ pub fn track_run_write_now<T, E>(
 /// where making one needs a chmod the share won't do), the file goes to
 /// `fallback` instead, so a delete is still never for good.
 pub fn delete(
-    db: &Database,
+    db: &InstanceDb,
     scope: &str,
     path: &Path,
     shown: &str,
@@ -300,7 +300,7 @@ pub fn system_trash(path: &Path) -> Result<(), String> {
 /// Move or rename `from` to `to`, when `from` is `scope`'s. `to` may only
 /// replace a file that is `scope`'s too.
 pub fn rename(
-    db: &Database,
+    db: &InstanceDb,
     scope: &str,
     from: &Path,
     to: &Path,
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn a_file_is_the_scopes_while_it_holds_what_it_wrote() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = dir.path().join("a.md");
         assert_eq!(status(&db, "chat:1", &a), Status::Missing);
         fs::write(&a, "draft").unwrap();
@@ -430,7 +430,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_records_a_new_file_and_leaves_one_it_didnt_make() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
         fs::write(&b, "the user's").unwrap();
         let write = |p: PathBuf, text: &'static str| async move {
@@ -455,7 +455,7 @@ mod tests {
     #[tokio::test]
     async fn a_runs_own_writes_are_the_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open_in_memory());
+        let db = Arc::new(InstanceDb::open_in_memory());
         let a = dir.path().join("sheet.png");
         let outside = dir.path().join("loose.png");
         in_run(db.clone(), 7, async {
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn delete_refuses_what_isnt_the_scopes() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = dir.path().join("a.md");
         fs::write(&a, "theirs").unwrap();
         let aside = dir.path().join(SET_ASIDE);
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn a_refusal_names_the_run_or_session() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = dir.path().join("a.md");
         fs::write(&a, "theirs").unwrap();
         let aside = dir.path().join(SET_ASIDE);
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn delete_uses_the_trash_and_forgets_the_file() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = dir.path().join("a.md");
         fs::write(&a, "draft").unwrap();
         note(&db, "chat:1", &a).unwrap();
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn delete_sets_the_file_aside_when_the_trash_refuses() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = dir.path().join("a.md");
         fs::write(&a, "draft").unwrap();
         note(&db, "chat:1", &a).unwrap();
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn rename_moves_the_record_with_the_file() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let (a, b) = (dir.path().join("a.md"), dir.path().join("sub/b.md"));
         fs::write(&a, "draft").unwrap();
         note(&db, "chat:1", &a).unwrap();
@@ -568,7 +568,7 @@ mod tests {
     #[test]
     fn rename_wont_replace_a_file_that_isnt_the_scopes() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
         fs::write(&a, "draft").unwrap();
         fs::write(&b, "the user's").unwrap();

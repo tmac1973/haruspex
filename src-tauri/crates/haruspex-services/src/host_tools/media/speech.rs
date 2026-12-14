@@ -16,7 +16,7 @@ use super::{
     api_key, cache_url, failed, minutes_and_seconds, owner_of, prepare_save, save_cached_audio,
     text_setting, trimmed, SaveTarget, TurnMedia,
 };
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 
 const MIN_SPEED: f64 = 0.5;
 const MAX_SPEED: f64 = 2.0;
@@ -319,7 +319,7 @@ pub fn answer(args: &SpeechArgs, made: &Spoken, url: &str, saved: Option<&str>) 
 }
 
 /// The engine Settings → Audio → Speech engine picks.
-pub fn engine_of(db: &Database) -> Engine {
+pub fn engine_of(db: &InstanceDb) -> Engine {
     if text_setting(db, "speechBackendKind") == "llama-server" {
         Engine::Server
     } else {
@@ -350,7 +350,7 @@ async fn speak(
 /// stretching with the video tools `overrides` names.
 pub async fn speak_for(
     host: &MediaHost,
-    (db, user): (&Database, &UserDb),
+    (db, user): (&InstanceDb, &UserDb),
     args: &SpeechArgs,
     engine: Engine,
     (conversation_id, code_session_id): (Option<String>, Option<String>),

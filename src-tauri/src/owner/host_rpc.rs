@@ -10,7 +10,7 @@ pub use haruspex_services::owner::host_rpc::*;
 use haruspex_core::models::DownloadProgress;
 use tauri::{AppHandle, Manager};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
 use crate::integrations::mcp::core_bridge::SupervisorMcpBridge;
@@ -30,8 +30,8 @@ pub fn app_host_rpc(app: &AppHandle) -> EnvHostRpc {
 }
 
 impl HostRpcEnv for AppEnv {
-    fn db(&self) -> &Database {
-        self.0.state::<Database>().inner()
+    fn db(&self) -> &InstanceDb {
+        self.0.state::<InstanceDb>().inner()
     }
     fn scopes(&self) -> &haruspex_core::scope::UserScopes {
         &self

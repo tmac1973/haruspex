@@ -3,8 +3,8 @@
 //! A [`UserScope`] is one user's view of the instance: their tables
 //! ([`UserDb`]), their folders, and an event bus that stamps what it
 //! publishes with them. [`UserScopes`] hands one out for a server user, or
-//! the desktop's single one. Per-user tables have no method on the instance's
-//! [`Database`], so code that reaches someone's data has had to say whose.
+//! the desktop's single one. Per-user tables have no method on
+//! [`InstanceDb`], so code that reaches someone's data has to say whose.
 //!
 //! On the desktop, and on a server with no users, every scope is the data
 //! folder's file and folder. A server with users gives each one
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::sync_util::LockExt;
 
-use crate::db::{Database, UserDb};
+use crate::db::{InstanceDb, UserDb};
 use crate::events::EventBus;
 
 /// One user's tables, folders and events.
@@ -104,7 +104,7 @@ struct UserFiles {
 /// Hands out each user's scope.
 #[derive(Clone)]
 pub struct UserScopes {
-    db: Arc<Database>,
+    db: Arc<InstanceDb>,
     events: EventBus,
     data_dir: PathBuf,
     /// Set on a server whose users have files of their own
@@ -116,7 +116,7 @@ pub struct UserScopes {
 impl UserScopes {
     /// Every scope over the data folder's file and folder: the desktop, and
     /// a server with no users.
-    pub fn new(db: Arc<Database>, events: EventBus, data_dir: PathBuf) -> Self {
+    pub fn new(db: Arc<InstanceDb>, events: EventBus, data_dir: PathBuf) -> Self {
         Self {
             db,
             events,
@@ -128,7 +128,7 @@ impl UserScopes {
     /// Each server user in `users/<id>/` of their own (`user_files`), their
     /// folder made ready by `prepare` the first time it opens.
     pub fn with_user_files(
-        db: Arc<Database>,
+        db: Arc<InstanceDb>,
         events: EventBus,
         data_dir: PathBuf,
         prepare: Option<PrepareUser>,
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn the_desktops_one_user_shares_the_instances_file() {
-        let db = Arc::new(Database::open_in_memory());
+        let db = Arc::new(InstanceDb::open_in_memory());
         let scopes = UserScopes::new(db.clone(), EventBus::default(), "/data".into());
         let local = scopes.local();
         assert!(local.db.same_file_as(&db));
@@ -288,7 +288,7 @@ mod tests {
     fn a_users_scope_stamps_what_it_publishes() {
         let bus = EventBus::default();
         let mut rx = bus.subscribe();
-        let scopes = UserScopes::new(Arc::new(Database::open_in_memory()), bus, "/d".into());
+        let scopes = UserScopes::new(Arc::new(InstanceDb::open_in_memory()), bus, "/d".into());
         let ann = scopes.get(Some("ann")).unwrap();
         assert_eq!(ann.user_id(), Some("ann"));
         ann.events.publish(CoreEvent::TurnError {
@@ -308,7 +308,7 @@ mod tests {
     /// A server with Ann (admin, first) and Bob, each in their own folder;
     /// `prepared` counts the folders made ready.
     fn server(dir: &std::path::Path) -> (UserScopes, String, String, Arc<Mutex<Vec<PathBuf>>>) {
-        let db = Arc::new(Database::open(&dir.join("haruspex.db")).unwrap());
+        let db = Arc::new(InstanceDb::open(&dir.join("haruspex.db")).unwrap());
         let ann = db.create_user("ann", "h", true, 1).unwrap().id;
         let bob = db.create_user("bob", "h", false, 2).unwrap().id;
         let prepared: Arc<Mutex<Vec<PathBuf>>> = Arc::default();

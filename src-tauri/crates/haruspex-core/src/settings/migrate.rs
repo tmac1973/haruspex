@@ -8,7 +8,7 @@ use base64::Engine;
 use log::{info, warn};
 use serde_json::{Map, Value};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::file_util::copy_file;
 use crate::settings::sections::{
     partition_legacy_app_settings, BackgroundPrefs, CreatedFilesRecord, InstanceIdentityRecord,
@@ -40,7 +40,7 @@ pub struct MigrationReport {
 ///
 /// Idempotent: if `app_settings` already has a row at `schema_version >=
 /// CURRENT_SCHEMA_VERSION`, this returns immediately without touching disk.
-pub fn migrate_legacy_files(data_dir: &Path, db: &Database) -> Result<MigrationReport, String> {
+pub fn migrate_legacy_files(data_dir: &Path, db: &InstanceDb) -> Result<MigrationReport, String> {
     if let Some(ver) = db.settings_max_schema_version()? {
         if ver >= CURRENT_SCHEMA_VERSION {
             return Ok(MigrationReport {

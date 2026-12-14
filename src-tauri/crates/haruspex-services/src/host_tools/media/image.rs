@@ -33,7 +33,7 @@ use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
     trimmed, TurnMedia,
 };
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 
 /// The image backend this module speaks to.
 pub const TOOLCHEST: &str = "llama-toolchest";
@@ -183,7 +183,7 @@ fn caps_of(caps: &Value) -> ImageCapabilities {
 }
 
 /// The backends of the image models that are on.
-pub fn backends_on(db: &Database) -> Vec<String> {
+pub fn backends_on(db: &InstanceDb) -> Vec<String> {
     read_entries(setting(db, "imageModels").as_ref())
         .into_iter()
         .filter(|entry| !entry.disabled)
@@ -1163,7 +1163,7 @@ pub struct Env {
     pub openrouter_base: String,
     /// Where what paid pictures cost is counted (`generation_spend`), and
     /// what a model can do is kept; `None` in a test.
-    pub db: Option<Database>,
+    pub db: Option<InstanceDb>,
     /// Where a window hears that Settings changed; `None` in a test.
     pub events: Option<haruspex_core::events::EventBus>,
 }
@@ -1290,7 +1290,7 @@ pub async fn route(
 
 /// Every image model in Settings, each one that is on and runs here with
 /// its API key read.
-pub async fn entries_with_keys(db: &Database) -> Vec<Entry> {
+pub async fn entries_with_keys(db: &InstanceDb) -> Vec<Entry> {
     let mut all = read_entries(setting(db, "imageModels").as_ref());
     for entry in all
         .iter_mut()
@@ -1303,7 +1303,7 @@ pub async fn entries_with_keys(db: &Database) -> Vec<Entry> {
 
 /// What a drawing in the app waits on: the real intervals, Settings →
 /// Network's proxy, and the app's bundled engine.
-pub fn app_env(host: &MediaHost, db: &Database) -> Env {
+pub fn app_env(host: &MediaHost, db: &InstanceDb) -> Env {
     Env {
         poll: POLL,
         retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
@@ -1364,7 +1364,7 @@ pub const TEST_PROMPT: &str = "a red apple on a plain background";
 /// Its hash. It is kept in `user`'s cache (whoever pressed Test).
 pub async fn test_generation(
     host: &MediaHost,
-    (db, user): (&Database, &UserDb),
+    (db, user): (&InstanceDb, &UserDb),
     id: &str,
 ) -> Result<String, String> {
     let saved = setting(db, "imageModels");
@@ -1795,7 +1795,7 @@ mod tests {
     #[tokio::test]
     async fn a_picture_is_kept_in_the_cache_and_saved_where_the_call_said() {
         use super::super::SaveTarget;
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("media_image_cache");
         let folder = crate::test_util::temp_dir("media_image_folder");
@@ -2303,7 +2303,7 @@ mod tests {
         *fake.polls.lock().unwrap() = vec![done(), done()];
         let url = serve(fake.clone()).await;
         let down = dead().await;
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let saved = json!({ "imageModels": [
             { "id": "d", "name": "Down", "backend": TOOLCHEST, "url": down },
             { "id": "m", "name": "Ming", "backend": TOOLCHEST, "url": url }

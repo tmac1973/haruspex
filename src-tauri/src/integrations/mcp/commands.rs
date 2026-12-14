@@ -51,7 +51,7 @@ pub fn spawn_tools_changed_bridge(app: AppHandle) -> tokio::sync::mpsc::Unbounde
 /// [`haruspex_services::mcp::autostart::start_enabled`].
 pub async fn auto_start_enabled_servers(
     app: AppHandle,
-    db: crate::db::Database,
+    db: crate::db::InstanceDb,
     supervisor: McpSupervisor,
     bridge: std::sync::Arc<super::core_bridge::SupervisorMcpBridge>,
 ) {

@@ -38,7 +38,7 @@ impl InstanceIdentity {
 
     /// Read the id kept in SQLite `app_settings` (`instance_identity`), or
     /// generate and persist a new UUIDv4.
-    pub fn load_from_db(db: &crate::db::Database) -> Self {
+    pub fn load_from_db(db: &crate::db::InstanceDb) -> Self {
         let id =
             haruspex_core::settings::load_typed::<haruspex_core::settings::InstanceIdentityRecord>(
                 db,

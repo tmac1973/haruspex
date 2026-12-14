@@ -4,7 +4,7 @@ use super::core_bridge::SupervisorMcpBridge;
 use super::install::spawn_config_for;
 use super::process::McpSupervisor;
 use super::server_config::McpServerConfig;
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::proxy::ProxyConfig;
 use crate::sidecar_util::SidecarStatus;
 use serde_json::Value;
@@ -14,7 +14,7 @@ use std::path::Path;
 /// `SettingsSection::Integrations` (`integrations.mcp.servers`) so MCP tools
 /// are available in tray/headless mode before any WebView window opens.
 pub async fn start_enabled(
-    db: &Database,
+    db: &InstanceDb,
     servers_root: &Path,
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
@@ -67,7 +67,7 @@ pub struct SavedServers {
 
 /// The servers and proxy stored in SQLite (`integrations.mcp.servers`,
 /// `proxy`). An entry that doesn't parse is left out.
-pub fn saved(db: &Database) -> SavedServers {
+pub fn saved(db: &InstanceDb) -> SavedServers {
     let Some(integrations) = haruspex_core::settings::get_section_value(
         db,
         haruspex_core::settings::SettingsSection::Integrations,

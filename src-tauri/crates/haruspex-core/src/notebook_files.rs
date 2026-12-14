@@ -264,7 +264,7 @@ pub fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::InstanceDb;
 
     #[test]
     fn a_file_is_kept_once_by_its_content() {
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn a_picture_the_image_tools_made_is_kept_as_a_notebook_file() {
         let tmp = tempfile::tempdir().unwrap();
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let png = b"\x89PNG not really";
         let hash = crate::hash_util::sha256_bytes(png);
         std::fs::create_dir_all(tmp.path().join("images")).unwrap();

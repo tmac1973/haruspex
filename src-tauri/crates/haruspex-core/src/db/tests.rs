@@ -3,10 +3,10 @@ use crate::db::types::{EngineStatDelta, SearchFailureKind};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
-fn test_db() -> Database {
+fn test_db() -> InstanceDb {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    let db = Database {
+    let db = InstanceDb {
         conn: Arc::new(Mutex::new(conn)),
     };
     db.migrate().unwrap();
@@ -1066,7 +1066,7 @@ fn existing_jobs_default_to_research_type() {
     assert_eq!(db.user().get_job(id).unwrap().job_type, "research");
 }
 
-fn job_with_steps(db: &Database, name: &str, prompts: &[&str]) -> i64 {
+fn job_with_steps(db: &InstanceDb, name: &str, prompts: &[&str]) -> i64 {
     let job_id = db.user().create_job(&sample_job_input(name)).unwrap();
     let steps: Vec<JobStepInput> = prompts.iter().map(|p| step(p)).collect();
     db.user().replace_job_steps(job_id, &steps).unwrap();
@@ -2248,7 +2248,7 @@ fn img(hash: &str, url: &str, bytes: i64) -> ImageRow {
 
 /// Force a known `last_used_at` so eviction order is deterministic rather than
 /// dependent on how fast the test machine inserts rows.
-fn set_used_at(db: &Database, hash: &str, at: i64) {
+fn set_used_at(db: &InstanceDb, hash: &str, at: i64) {
     let conn = db.conn.lock().unwrap();
     conn.execute(
         "UPDATE images SET last_used_at = ?1 WHERE hash = ?2",
@@ -3247,7 +3247,7 @@ fn code_session_seen_marks_fall_back_to_the_last_saved_turn() {
         .user()
         .create_code_session(dir.path(), None, None)
         .unwrap();
-    let mark = |db: &Database| db.user().code_session_seen_marks().unwrap()[0].seen;
+    let mark = |db: &InstanceDb| db.user().code_session_seen_marks().unwrap()[0].seen;
     assert_eq!(mark(&db), s.updated_at);
     db.user()
         .set_code_session_seen(&s.id, Some(7), None)
@@ -3373,7 +3373,7 @@ fn an_older_code_sessions_table_gains_the_seen_columns_and_the_notice_table() {
         INSERT INTO code_sessions VALUES ('old', 't', '/r', NULL, NULL, '{}', NULL, NULL, 1, 5);",
     )
     .unwrap();
-    let db = Database {
+    let db = InstanceDb {
         conn: Arc::new(Mutex::new(conn)),
     };
     db.migrate().unwrap();
@@ -3404,7 +3404,7 @@ fn message(role: &str, content: &str) -> MessageInput {
     }
 }
 
-fn contents(db: &Database, id: &str) -> Vec<String> {
+fn contents(db: &InstanceDb, id: &str) -> Vec<String> {
     db.user()
         .get_conversation(id)
         .unwrap()
@@ -3616,7 +3616,7 @@ fn update_last_message_steps_touches_only_the_newest_message_of_that_conversatio
         .unwrap();
 }
 
-fn memory(db: &Database, content: &str, axis: usize) -> String {
+fn memory(db: &InstanceDb, content: &str, axis: usize) -> String {
     db.user()
         .insert_memory(
             content,
@@ -3630,7 +3630,7 @@ fn memory(db: &Database, content: &str, axis: usize) -> String {
         .unwrap()
 }
 
-fn memory_contents(db: &Database) -> Vec<String> {
+fn memory_contents(db: &InstanceDb) -> Vec<String> {
     let mut all: Vec<String> = db
         .user()
         .list_memories(0, 100, None)
@@ -3717,7 +3717,7 @@ fn a_failed_delete_rolls_the_whole_merge_back() {
     );
 }
 
-fn card_ids(db: &Database) -> Vec<String> {
+fn card_ids(db: &InstanceDb) -> Vec<String> {
     db.user()
         .list_home_cards()
         .unwrap()
@@ -3920,7 +3920,7 @@ fn email_request(job_id: i64, message_id: &str, thread_id: &str) -> NewEmailRequ
     }
 }
 
-fn set_email_request_times(db: &Database, id: i64, at: i64) {
+fn set_email_request_times(db: &InstanceDb, id: i64, at: i64) {
     db.conn
         .lock()
         .unwrap()
@@ -4229,7 +4229,7 @@ fn github_request(job_id: i64, comment_id: i64, state: &str) -> NewGitHubRequest
     }
 }
 
-fn set_github_request_times(db: &Database, id: i64, at: i64) {
+fn set_github_request_times(db: &InstanceDb, id: i64, at: i64) {
     db.conn
         .lock()
         .unwrap()
@@ -4585,7 +4585,7 @@ fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {
     )
 }
 
-fn pr_session(db: &Database) -> String {
+fn pr_session(db: &InstanceDb) -> String {
     db.user()
         .create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
         .unwrap()
@@ -4810,7 +4810,7 @@ fn an_older_database_learns_the_chart_card_kind_and_keeps_its_cards() {
          INSERT INTO notebook_rows (id, card_id, position, cells) VALUES ('r', 't', 1, '{}');",
     )
     .unwrap();
-    let db = Database {
+    let db = InstanceDb {
         conn: Arc::new(Mutex::new(conn)),
     };
     db.migrate().unwrap();

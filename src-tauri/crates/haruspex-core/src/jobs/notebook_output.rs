@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::db::notebook_rows::RowOp;
 use crate::db::notebooks::{NotebookCard, NotebookSummary};
-use crate::db::{Database, JobWithSteps, NewCard, UserDb};
+use crate::db::{InstanceDb, JobWithSteps, NewCard, UserDb};
 use crate::events::EventBus;
 use crate::jobs::pipelines::audit::notebook as audit;
 use crate::settings::{get_section_value, SettingsSection};
@@ -92,7 +92,7 @@ pub struct Saved {
     pub message: String,
 }
 
-fn ui_flag(db: &Database, key: &str, default: bool) -> bool {
+fn ui_flag(db: &InstanceDb, key: &str, default: bool) -> bool {
     get_section_value(db, SettingsSection::Ui)
         .ok()
         .flatten()
@@ -243,7 +243,7 @@ fn update_kept(
 /// `None` when nothing was to be saved: the type has no cards, the setting is
 /// off, the Notebooks tab or lean mode rules it out, or the result was empty.
 pub fn save_run_results(
-    db: &Database,
+    db: &InstanceDb,
     user: &UserDb,
     bus: &EventBus,
     job: &JobWithSteps,

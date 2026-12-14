@@ -51,7 +51,7 @@ or \"verbatim claims about deployment latency\". Each call processes one URL; \
 put the calls for several sources in one response.";
 
 /// Settings → Chat → Custom instructions, when there are some.
-fn custom_system_prompt(db: &crate::db::Database) -> Option<String> {
+fn custom_system_prompt(db: &crate::db::InstanceDb) -> Option<String> {
     get_section_value(db, SettingsSection::Inference)
         .ok()
         .flatten()

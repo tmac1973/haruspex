@@ -56,7 +56,7 @@ const MIN_REPORT_CHARS: usize = 20;
 pub const NO_REPORT_NUDGE: &str = "Your last reply had no report. Give it now: what you found or changed, with file paths and line numbers, and anything you could not settle.";
 
 /// Settings → Code → Subtask steps, clamped to 5–200; 25 when unset.
-pub fn subtask_max_rounds(db: &crate::db::Database) -> u32 {
+pub fn subtask_max_rounds(db: &crate::db::InstanceDb) -> u32 {
     code_setting(db, "codeSubtaskMaxRounds")
         .and_then(|v| v.as_f64())
         .filter(|n| n.is_finite())
@@ -64,7 +64,7 @@ pub fn subtask_max_rounds(db: &crate::db::Database) -> u32 {
         .map_or(SUBTASK_MAX_ROUNDS, |n| n as u32)
 }
 
-fn code_setting(db: &crate::db::Database, key: &str) -> Option<Value> {
+fn code_setting(db: &crate::db::InstanceDb, key: &str) -> Option<Value> {
     get_section_value(db, section_for_app_key(key))
         .ok()
         .flatten()
@@ -198,7 +198,7 @@ fn write_refusal(ctx: &ToolExecContext) -> Option<&'static str> {
 
 /// Whether this turn's `delegate` offers mode write (Settings → Code →
 /// Subtasks → Read and write, in a session that may write).
-pub fn offers_write(db: &crate::db::Database, read_only: bool) -> bool {
+pub fn offers_write(db: &crate::db::InstanceDb, read_only: bool) -> bool {
     !read_only && code_setting(db, "codeSubtasks").is_some_and(|v| v.as_str() == Some("write"))
 }
 
@@ -1158,7 +1158,7 @@ mod tests {
 
     #[test]
     fn the_steps_setting_is_clamped() {
-        let db = crate::db::Database::open_in_memory();
+        let db = crate::db::InstanceDb::open_in_memory();
         assert_eq!(subtask_max_rounds(&db), 25);
         for (value, want) in [
             (json!(40), 40),

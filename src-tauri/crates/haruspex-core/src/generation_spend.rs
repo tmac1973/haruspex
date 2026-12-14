@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{load_typed, save_typed, SettingsSection};
 use crate::sync_util::LockExt;
 
@@ -93,7 +93,7 @@ fn amount(v: f64) -> f64 {
 
 /// Read the count, change it, and save it. A count that was never saved
 /// begins now, and is saved, so its start stays put.
-fn change(db: &Database, f: impl FnOnce(&mut GenerationSpend)) -> GenerationSpend {
+fn change(db: &InstanceDb, f: impl FnOnce(&mut GenerationSpend)) -> GenerationSpend {
     let _one = COUNT.lock_or_recover();
     let kept = load_typed::<GenerationSpend>(db, SettingsSection::GenerationSpend);
     let unsaved = kept.is_none();
@@ -109,13 +109,13 @@ fn change(db: &Database, f: impl FnOnce(&mut GenerationSpend)) -> GenerationSpen
 }
 
 /// The count as it stands.
-pub fn spend(db: &Database) -> GenerationSpend {
+pub fn spend(db: &InstanceDb) -> GenerationSpend {
     change(db, |_| {})
 }
 
 /// `made` pictures or clips that cost `usd` together, or that came with no
 /// price (`None`).
-pub fn record(db: &Database, what: SpendKind, made: u32, usd: Option<f64>) -> GenerationSpend {
+pub fn record(db: &InstanceDb, what: SpendKind, made: u32, usd: Option<f64>) -> GenerationSpend {
     change(db, |s| {
         if made == 0 {
             return;
@@ -133,13 +133,13 @@ pub fn record(db: &Database, what: SpendKind, made: u32, usd: Option<f64>) -> Ge
 }
 
 /// Start the count again from now.
-pub fn reset(db: &Database) -> GenerationSpend {
+pub fn reset(db: &InstanceDb) -> GenerationSpend {
     change(db, |s| *s = fresh())
 }
 
 /// Add a count kept elsewhere (the window's, from before the count lived
 /// here). It began at the earlier of the two starts.
-pub fn adopt(db: &Database, earlier: &GenerationSpend) -> GenerationSpend {
+pub fn adopt(db: &InstanceDb, earlier: &GenerationSpend) -> GenerationSpend {
     change(db, |s| {
         s.usd += amount(earlier.usd);
         s.pictures += earlier.pictures;
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn a_count_begins_once_and_adds_what_was_made() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let first = spend(&db);
         assert_eq!((first.usd, first.pictures, first.clips), (0.0, 0, 0));
         // Its start is saved, so it doesn't move.
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn nothing_made_or_a_bad_price_adds_nothing() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         record(&db, SpendKind::Picture, 0, Some(1.0));
         let s = record(&db, SpendKind::Picture, 1, Some(f64::NAN));
         assert_eq!((s.usd, s.pictures, s.unpriced), (0.0, 1, 1));
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_reset_starts_from_nothing() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         record(&db, SpendKind::Clip, 1, Some(0.5));
         let s = reset(&db);
         assert_eq!((s.usd, s.clips, s.unpriced), (0.0, 0, 0));
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn the_windows_count_is_added_from_its_earlier_start() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         record(&db, SpendKind::Clip, 1, Some(0.5));
         let windows = GenerationSpend {
             usd: 1.25,

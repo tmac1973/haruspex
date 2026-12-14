@@ -5,15 +5,15 @@
 
 use std::path::Path;
 
-use haruspex_services::db::Database;
+use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::clients::Clients;
 use haruspex_services::owner::users::Users;
 
 use crate::backup::{lock, prompt_hidden, DATABASE};
 
-fn open(data: &Path) -> Result<(std::fs::File, Database), String> {
+fn open(data: &Path) -> Result<(std::fs::File, InstanceDb), String> {
     let held = lock(data)?;
-    let db = Database::open(&data.join(DATABASE))
+    let db = InstanceDb::open(&data.join(DATABASE))
         .map_err(|e| format!("Can't open the database in {}: {e}", data.display()))?;
     Ok((held, db))
 }
@@ -120,7 +120,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         {
-            let db = Database::open(&data.join(DATABASE)).unwrap();
+            let db = InstanceDb::open(&data.join(DATABASE)).unwrap();
             let clients = Clients::load_from_db(db).unwrap();
             clients.create("Old phone", &Scope::ALL, None).unwrap();
         }
@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(said, "Added bob.");
         assert!(add(data, "BOB", false, Some(&pw)).is_err());
 
-        let db = Database::open(&data.join(DATABASE)).unwrap();
+        let db = InstanceDb::open(&data.join(DATABASE)).unwrap();
         let ann = Users::new(db.clone()).by_name("ann").unwrap();
         let devices = Clients::load_from_db(db).unwrap().list();
         assert_eq!(devices[0].user_id.as_deref(), Some(ann.id.as_str()));
@@ -147,7 +147,7 @@ mod tests {
         assert!(reset_password(data, "ann", Some(&password_file(data, "short"))).is_err());
         reset_password(data, "Ann", Some(&password_file(data, "another one"))).unwrap();
         assert!(reset_password(data, "nobody", Some(&password_file(data, "whatever1"))).is_err());
-        let db = Database::open(&data.join(DATABASE)).unwrap();
+        let db = InstanceDb::open(&data.join(DATABASE)).unwrap();
         let users = Users::new(db);
         assert!(users.sign_in("ann", "another one").is_some());
         assert!(users.sign_in("ann", "long enough").is_none());

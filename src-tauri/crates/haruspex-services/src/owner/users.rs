@@ -11,7 +11,7 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::Argon2;
 use sha2::{Digest, Sha256};
 
-use crate::db::{Database, User};
+use crate::db::{InstanceDb, User};
 use crate::hash_util::{hex, random_hex};
 use crate::time_util::now_secs;
 
@@ -78,11 +78,11 @@ fn decoy_hash() -> &'static str {
 /// A server's users, over its database.
 #[derive(Clone)]
 pub struct Users {
-    db: Database,
+    db: InstanceDb,
 }
 
 impl Users {
-    pub fn new(db: Database) -> Self {
+    pub fn new(db: InstanceDb) -> Self {
         Users { db }
     }
 
@@ -224,7 +224,7 @@ mod tests {
     use super::*;
 
     fn users() -> Users {
-        Users::new(Database::open_in_memory())
+        Users::new(InstanceDb::open_in_memory())
     }
 
     #[test]

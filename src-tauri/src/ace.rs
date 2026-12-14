@@ -16,7 +16,7 @@ pub async fn ace_json(call: ComfyCall) -> Result<serde_json::Value, ComfyError> 
 #[tauri::command]
 pub async fn ace_upload(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
+    db: tauri::State<'_, crate::db::InstanceDb>,
     call: ComfyCall,
     files: Vec<crate::comfy::UploadFile>,
 ) -> Result<serde_json::Value, ComfyError> {

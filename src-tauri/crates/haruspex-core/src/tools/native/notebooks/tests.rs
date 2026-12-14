@@ -14,7 +14,7 @@ use crate::events::EventBus;
 use crate::secrets::SecretRedactor;
 use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService};
 
-fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolExecContext {
+fn ctx_for(db: &Arc<InstanceDb>, session: &str, profile: ToolModeProfile) -> ToolExecContext {
     ToolExecContext {
         descriptor: None,
         user_images: Vec::new(),
@@ -102,7 +102,7 @@ fn search_tool() -> NotebookSearchTool {
     NotebookSearchTool::new(Default::default())
 }
 
-fn chat(db: &Arc<Database>) -> ToolExecContext {
+fn chat(db: &Arc<InstanceDb>) -> ToolExecContext {
     ctx_for(db, "conv-1", ToolModeProfile::Chat)
 }
 
@@ -332,7 +332,7 @@ async fn run(tool: &dyn NativeTool, args: Value, ctx: &ToolExecContext) -> ToolO
 }
 
 /// A notebook "Speakers" with a table card; returns (notebook id, card id, row ids).
-async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
+async fn seeded(db: &Arc<InstanceDb>) -> (String, String, Vec<String>) {
     let nb = db
         .user()
         .notebook_create("Speakers", &["audio".to_string()])
@@ -352,7 +352,7 @@ async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
 
 #[tokio::test]
 async fn the_tools_work_on_the_turns_users_notebooks() {
-    let instance = Arc::new(Database::open_in_memory());
+    let instance = Arc::new(InstanceDb::open_in_memory());
     let ann = crate::db::UserDb::open_in_memory();
     let mut ctx = ctx_for(&instance, "c1", ToolModeProfile::Chat);
     ctx.user_db = Some(ann.clone());
@@ -369,7 +369,7 @@ async fn the_tools_work_on_the_turns_users_notebooks() {
 
 #[tokio::test]
 async fn finds_a_notebook_by_id_or_exact_title() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let a = db.user().notebook_create("Trip", &[]).unwrap();
     assert_eq!(resolve_notebook(&db.user(), &a.id).unwrap().id, a.id);
     assert_eq!(resolve_notebook(&db.user(), " trip ").unwrap().id, a.id);
@@ -379,7 +379,7 @@ async fn finds_a_notebook_by_id_or_exact_title() {
     assert!(clash.contains(&a.id) && clash.contains(&b.id) && clash.ends_with(". Use an id."));
     let none = resolve_notebook(&db.user(), "Budget").unwrap_err();
     assert!(none.starts_with("No notebook \"Budget\". Notebooks: Trip ("));
-    let empty = Arc::new(Database::open_in_memory());
+    let empty = Arc::new(InstanceDb::open_in_memory());
     assert_eq!(
         resolve_notebook(&empty.user(), "Budget").unwrap_err(),
         "No notebook \"Budget\". Notebooks: none yet."
@@ -388,7 +388,7 @@ async fn finds_a_notebook_by_id_or_exact_title() {
 
 #[tokio::test]
 async fn adds_a_table_and_reads_it_back_as_csv() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (nb, card, rows) = seeded(&db).await;
     let ctx = chat(&db);
 
@@ -446,7 +446,7 @@ async fn adds_a_table_and_reads_it_back_as_csv() {
 
 #[tokio::test]
 async fn changes_one_row_with_one_update() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (_, card, rows) = seeded(&db).await;
     let out = run(
         &NotebookTableRowsTool,
@@ -472,7 +472,7 @@ async fn changes_one_row_with_one_update() {
 
 #[tokio::test]
 async fn adds_and_deletes_rows_and_refuses_unknown_columns() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (_, card, rows) = seeded(&db).await;
     let ctx = chat(&db);
     let out = run(
@@ -516,7 +516,7 @@ async fn adds_and_deletes_rows_and_refuses_unknown_columns() {
 
 #[tokio::test]
 async fn refuses_rows_on_a_card_that_is_not_a_table() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let nb = db.user().notebook_create("Notes", &[]).unwrap();
     let ctx = chat(&db);
     run(
@@ -549,7 +549,7 @@ async fn refuses_rows_on_a_card_that_is_not_a_table() {
 
 #[test]
 fn re_reads_once_on_a_clash_then_gives_up() {
-    let db = Database::open_in_memory();
+    let db = InstanceDb::open_in_memory();
     let nb = db.user().notebook_create("N", &[]).unwrap();
     let new = NewCard {
         kind: "text".into(),
@@ -585,7 +585,7 @@ fn re_reads_once_on_a_clash_then_gives_up() {
 
 #[tokio::test]
 async fn changes_columns_and_keeps_what_a_column_carries() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (_, card, rows) = seeded(&db).await;
     let ctx = chat(&db);
     let out = run(
@@ -636,7 +636,7 @@ async fn changes_columns_and_keeps_what_a_column_carries() {
 
 #[tokio::test]
 async fn edits_moves_and_deletes_cards() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let ctx = chat(&db);
     let made = run(
         &NotebookCreateTool,
@@ -744,7 +744,7 @@ async fn edits_moves_and_deletes_cards() {
 
 #[tokio::test]
 async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (nb, table, _) = seeded(&db).await;
     let ctx = chat(&db);
     let out = run(
@@ -816,7 +816,7 @@ async fn read_card(ctx: &ToolExecContext, card: String) -> String {
 
 #[tokio::test]
 async fn reading_a_chart_gives_the_numbers_it_draws() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let ctx = chat(&db);
     let nb = db.user().notebook_create("Money", &[]).unwrap().id;
     let table = run(
@@ -893,13 +893,13 @@ async fn reading_a_chart_gives_the_numbers_it_draws() {
 
 // ── Where a change came from ─────────────────────────────────────────────
 
-fn source(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> Value {
+fn source(db: &Arc<InstanceDb>, session: &str, profile: ToolModeProfile) -> Value {
     serde_json::from_str(&source_of(&ctx_for(db, session, profile))).unwrap()
 }
 
 #[tokio::test]
 async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let nb = db.user().notebook_create("Monitors", &[]).unwrap();
     assert_eq!(
         source(&db, &format!("notebook-{}", nb.id), ToolModeProfile::Chat),
@@ -939,7 +939,7 @@ async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
 
 #[tokio::test]
 async fn every_write_tells_the_window_which_notebook_and_card_changed() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let (nb, card, rows) = seeded(&db).await;
     let ctx = chat(&db);
     let mut events = ctx.bus.subscribe();
@@ -1003,7 +1003,7 @@ impl crate::memory_embedder::MemoryEmbedder for LoudEmbedder {
 
 #[tokio::test]
 async fn search_finds_by_meaning_when_semantic_search_is_on() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let ctx = chat(&db);
     let made = run(&NotebookCreateTool, json!({"title": "Room notes"}), &ctx).await;
     assert!(!made.is_error, "{}", made.content);
@@ -1045,7 +1045,7 @@ async fn search_finds_by_meaning_when_semantic_search_is_on() {
 
 #[tokio::test]
 async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let data = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("report.pdf"), b"%PDF-1.7 tiny").unwrap();
@@ -1125,7 +1125,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
 #[tokio::test]
 async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output() {
     use super::python_card::RESULT_MARK;
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     let ctx = chat(&db);
     let nb = db.user().notebook_create("Speakers", &[]).unwrap().id;
     let table = run(
@@ -1196,7 +1196,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
 
 #[tokio::test]
 async fn a_python_card_is_saved_but_not_run_with_python_off() {
-    let db = Arc::new(Database::open_in_memory());
+    let db = Arc::new(InstanceDb::open_in_memory());
     crate::settings::put_section_value(
         &db,
         crate::settings::SettingsSection::Integrations,

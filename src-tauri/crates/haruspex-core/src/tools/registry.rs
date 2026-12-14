@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::events::EventBus;
 use crate::inference::ModelCapabilityTier;
 use crate::secrets::SecretRedactor;
@@ -63,7 +63,7 @@ pub struct ToolExecContext {
     /// it runs is checked with the user first.
     pub read_only: bool,
     pub workdir: Option<PathBuf>,
-    pub db: Option<Arc<Database>>,
+    pub db: Option<Arc<InstanceDb>>,
     /// The turn's user's tables (`scope::UserScope::db`).
     pub user_db: Option<crate::db::UserDb>,
     /// The turn's user's folders: their notebook files, skills, voices and

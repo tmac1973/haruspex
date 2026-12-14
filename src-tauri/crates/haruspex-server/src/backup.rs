@@ -641,7 +641,7 @@ mod tests {
     use super::*;
 
     fn instance(dir: &Path) {
-        let db = haruspex_core::db::Database::open(&dir.join(DATABASE)).unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dir.join(DATABASE)).unwrap();
         db.user().create_conversation("c1", "Kept").unwrap();
         std::fs::create_dir_all(dir.join("notebook_files/nb")).unwrap();
         std::fs::write(dir.join("notebook_files/nb/page.md"), "hello").unwrap();
@@ -652,7 +652,7 @@ mod tests {
     }
 
     fn conversations(dir: &Path) -> Vec<String> {
-        let db = haruspex_core::db::Database::open(&dir.join(DATABASE)).unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dir.join(DATABASE)).unwrap();
         db.user()
             .list_conversations()
             .unwrap()
@@ -701,7 +701,7 @@ mod tests {
         std::fs::write(theirs.join("images/a"), "png").unwrap();
         std::fs::write(src.path().join("users/layout.json"), "{}").unwrap();
         // Held open, as the running server holds it.
-        let live = haruspex_core::db::Database::open(&theirs.join(DATABASE)).unwrap();
+        let live = haruspex_core::db::InstanceDb::open(&theirs.join(DATABASE)).unwrap();
         live.user().create_conversation("c2", "Theirs").unwrap();
 
         let out = tempfile::tempdir().unwrap();
@@ -739,7 +739,7 @@ mod tests {
         backup(src.path(), &file, false, None).unwrap();
 
         let dst = tempfile::tempdir().unwrap();
-        let db = haruspex_core::db::Database::open(&dst.path().join(DATABASE)).unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
         db.user().create_conversation("x", "Replaced").unwrap();
         drop(db);
         std::fs::create_dir_all(dst.path().join("models")).unwrap();
@@ -810,7 +810,7 @@ mod tests {
             tar.into_inner().unwrap().finish().unwrap();
         }
         let dst = tempfile::tempdir().unwrap();
-        let db = haruspex_core::db::Database::open(&dst.path().join(DATABASE)).unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
         db.user().create_conversation("x", "Mine").unwrap();
         drop(db);
         let err = restore(dst.path(), &file, Some("wrong")).err().unwrap();

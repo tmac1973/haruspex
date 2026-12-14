@@ -21,7 +21,7 @@ mod users;
 use std::sync::Arc;
 
 use haruspex_core::events::EventBus;
-use haruspex_services::db::Database;
+use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::api::{self, OwnerApi};
 use haruspex_services::owner::clients::Scope;
 use host::{Server, ServerHost};
@@ -278,7 +278,7 @@ fn python_runner(
 async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String> {
     let data = folders.data.clone();
     haruspex_services::secrets::init(data.clone());
-    let db = Database::open(&data.join("haruspex.db"))
+    let db = InstanceDb::open(&data.join("haruspex.db"))
         .map_err(|e| format!("Failed to initialize database: {e}"))?;
     // With users, each has `users/<id>/` of their own: the first start with
     // them moves what is here to the first admin.

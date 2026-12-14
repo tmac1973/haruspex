@@ -91,7 +91,7 @@ mod whisper;
 pub use haruspex_core::wsl_path;
 
 use audio::AudioRecorder;
-use db::Database;
+use db::InstanceDb;
 use inference_queue::InferenceQueue;
 use integrations::mcp::{McpInstaller, McpSupervisor};
 use power::PowerInhibitor;
@@ -191,7 +191,7 @@ pub fn run() {
             // full disk before an upgrade's backup) ends startup with a
             // dialog saying why, not a silent exit. Nothing else has
             // started yet, so the dialog's button just ends the process.
-            let database = match Database::open(&db_path) {
+            let database = match InstanceDb::open(&db_path) {
                 Ok(db) => db,
                 Err(e) => {
                     log::error!("[startup] Failed to initialize database: {e}");
@@ -379,7 +379,7 @@ pub fn run() {
             app.manage(preview_watches);
             app.manage(fs_tools::created::CreatedFiles::from_db(database.clone()));
             // The proxy records search stats through the StatSink trait
-            // (audit A3); Database is a cloneable handle to one shared
+            // (audit A3); InstanceDb is a cloneable handle to one shared
             // connection, so both managed states hit the same SQLite file.
             app.manage(database);
 
@@ -471,7 +471,7 @@ pub fn run() {
             // A turn no window started reads Settings → MCP servers itself, and
             // the catalog's default tools through the bridge.
             if let Ok(root) = integrations::mcp::install::servers_root(app.handle()) {
-                mcp_bridge.set_defaults_source(app.state::<Database>().inner().clone(), root);
+                mcp_bridge.set_defaults_source(app.state::<InstanceDb>().inner().clone(), root);
             }
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
@@ -500,11 +500,11 @@ pub fn run() {
                     )
                     .with_media(
                         host_tools::media::media_host(app.handle()),
-                        app.state::<Database>().inner().clone(),
+                        app.state::<InstanceDb>().inner().clone(),
                     )
                     .with_check3d(host_tools::check3d::headless(
                         app.handle().clone(),
-                        app.state::<Database>().inner().clone(),
+                        app.state::<InstanceDb>().inner().clone(),
                     ))
                     .with_office(host_tools::office::office_host(app.handle())),
                 );
@@ -558,15 +558,15 @@ pub fn run() {
                 )));
                 core_arc.set_job_images(host_tools::media::job_images::host(
                     host_tools::media::media_host(app.handle()),
-                    app.state::<Database>().inner().clone(),
+                    app.state::<InstanceDb>().inner().clone(),
                 ));
                 core_arc.set_job_video(host_tools::media::job_video::host(
                     host_tools::media::media_host(app.handle()),
-                    app.state::<Database>().inner().clone(),
+                    app.state::<InstanceDb>().inner().clone(),
                 ));
                 let (sound, media) = host_tools::media::job_media::hosts(
                     host_tools::media::media_host(app.handle()),
-                    app.state::<Database>().inner().clone(),
+                    app.state::<InstanceDb>().inner().clone(),
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
@@ -579,13 +579,13 @@ pub fn run() {
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::command_host(
                         app.handle(),
-                        app.state::<Database>().inner().clone(),
+                        app.state::<InstanceDb>().inner().clone(),
                     ),
                 ));
             }
             {
                 let mcp_app = app.handle().clone();
-                let mcp_db = app.state::<Database>().inner().clone();
+                let mcp_db = app.state::<InstanceDb>().inner().clone();
                 let mcp_sup = mcp_supervisor.clone();
                 let mcp_br = mcp_bridge.clone();
                 tauri::async_runtime::spawn(async move {
@@ -652,7 +652,7 @@ pub fn run() {
                     }
                 });
                 let srv_app = app.handle().clone();
-                let srv_db = app.state::<Database>().inner().clone();
+                let srv_db = app.state::<InstanceDb>().inner().clone();
                 // What guests do, for Settings → Guest chat and the sidebar.
                 remote::activity::start(app.handle().clone());
                 // Guest chat, if Settings has it on: started here, so it is

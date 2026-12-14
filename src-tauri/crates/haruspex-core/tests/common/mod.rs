@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use haruspex_core::db::{Database, JobInput, JobRunWithSteps, JobStepInput, UserDb};
+use haruspex_core::db::{InstanceDb, JobInput, JobRunWithSteps, JobStepInput, UserDb};
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
@@ -197,7 +197,7 @@ pub async fn spawn_mock_llm(
 /// A database, a core, a runner pointed at a scripted model, and a folder.
 pub struct Harness {
     pub dir: tempfile::TempDir,
-    pub db: Arc<Database>,
+    pub db: Arc<InstanceDb>,
     /// The instance's own user's tables, where the jobs are.
     pub user: UserDb,
     pub core: Arc<HaruspexCore>,
@@ -229,7 +229,7 @@ pub async fn harness_with(
 ) -> Harness {
     let (descriptor, llm) = spawn_mock_llm(script, fallback, delay_ms).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("jobs.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("jobs.db")).unwrap());
     let mut config = HaruspexCoreConfig::headless(db.clone(), dir.path().join("models"));
     configure(&mut config);
     let core = Arc::new(HaruspexCore::new(config));

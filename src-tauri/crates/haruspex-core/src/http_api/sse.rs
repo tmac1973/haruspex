@@ -48,7 +48,7 @@ pub fn event_stream(
     bus: EventBus,
     role: Role,
     last_event_id: Option<u64>,
-    db: Option<std::sync::Arc<crate::db::Database>>,
+    db: Option<std::sync::Arc<crate::db::InstanceDb>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = bus.subscribe();
     let current = bus.last_seq();
@@ -58,7 +58,7 @@ pub fn event_stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::Database>>) -> bool {
+fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::InstanceDb>>) -> bool {
     let Some(db) = db else {
         return false;
     };
@@ -77,7 +77,7 @@ fn async_stream(
     role: Role,
     emit_initial_resync: bool,
     initial_seq: u64,
-    db: Option<std::sync::Arc<crate::db::Database>>,
+    db: Option<std::sync::Arc<crate::db::InstanceDb>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     futures_util::stream::unfold(
         (

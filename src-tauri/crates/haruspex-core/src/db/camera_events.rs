@@ -168,7 +168,7 @@ fn filter_sql(f: &CameraEventFilter, sql: &mut String, values: &mut Vec<Value>) 
     ));
 }
 
-impl Database {
+impl InstanceDb {
     /// Add an event, without its thumbnail; its id.
     pub fn insert_camera_event(&self, e: &NewCameraEvent) -> Result<i64, String> {
         let conn = self.conn();
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn events_list_newest_first_and_filter() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = db
             .insert_camera_event(&event("kitchen", 1_000, "hello"))
             .unwrap();
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn search_finds_transcript_words() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let parcel = db
             .insert_camera_event(&event("door", 1_000, "Hi, I've got a parcel for you."))
             .unwrap();
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn deleting_returns_the_thumbnails() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let old = db.insert_camera_event(&event("door", 1_000, "")).unwrap();
         let new = db.insert_camera_event(&event("door", 9_000, "")).unwrap();
         let other = db.insert_camera_event(&event("hall", 9_000, "")).unwrap();
@@ -558,11 +558,11 @@ mod tests {
 
     #[test]
     fn captions_are_saved_searchable_and_leave_the_pending_list() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let a = db.insert_camera_event(&event("door", 2_000, "")).unwrap();
         let b = db.insert_camera_event(&event("door", 1_000, "")).unwrap();
         let c = db.insert_camera_event(&event("door", 3_000, "")).unwrap();
-        let pending = |db: &Database| {
+        let pending = |db: &InstanceDb| {
             db.pending_camera_events(10)
                 .unwrap()
                 .into_iter()
@@ -599,7 +599,7 @@ mod tests {
 
     #[test]
     fn a_judgement_saves_with_the_caption_and_is_searchable() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let id = db.insert_camera_event(&event("hall", 1_000, "")).unwrap();
         let row = &db.list_camera_events(&all()).unwrap()[0];
         assert_eq!(row.alert_level, None);
@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn hour_counts_leave_out_room_checks_and_other_cameras() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         db.insert_camera_event(&event("hall", 1_000, "")).unwrap();
         db.insert_camera_event(&event("door", 1_000, "")).unwrap();
         db.insert_camera_event(&NewCameraEvent {
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn an_older_two_column_index_is_widened_and_refilled() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let id = db
             .insert_camera_event(&event("hall", 1_000, "a parcel came"))
             .unwrap();

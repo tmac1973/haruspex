@@ -41,7 +41,7 @@ use super::{
     trimmed, SaveTarget, TurnMedia,
 };
 use crate::video::binaries::BinaryOverrides;
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 
 pub const SECTION: &str = "Settings → Video generation";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
@@ -172,7 +172,7 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
 }
 
 /// The backends of the video models that are on.
-pub fn backends_on(db: &Database) -> Vec<String> {
+pub fn backends_on(db: &InstanceDb) -> Vec<String> {
     read_entries(setting(db, "videoModels").as_ref())
         .into_iter()
         .filter(|entry| !entry.disabled)
@@ -182,7 +182,7 @@ pub fn backends_on(db: &Database) -> Vec<String> {
 
 /// The video models that are on, in order, each that runs here with its API
 /// key read.
-pub async fn entries_on(db: &Database) -> Vec<Entry> {
+pub async fn entries_on(db: &InstanceDb) -> Vec<Entry> {
     let mut on: Vec<Entry> = read_entries(setting(db, "videoModels").as_ref())
         .into_iter()
         .filter(|e| !e.disabled)
@@ -199,7 +199,7 @@ pub struct Env {
     /// How often a job is asked how it is doing.
     pub poll: Duration,
     /// Settings.
-    pub db: Database,
+    pub db: InstanceDb,
     /// The caches' rows: the tables of the user the clip is made for.
     pub user: UserDb,
     /// The audio cache, which keeps clips and speech.
@@ -215,7 +215,7 @@ pub struct Env {
 }
 
 /// The app's caches and Settings → Video editing's tools.
-pub fn app_env(host: &MediaHost, db: &Database, user: &UserDb) -> Result<Env, String> {
+pub fn app_env(host: &MediaHost, db: &InstanceDb, user: &UserDb) -> Result<Env, String> {
     let overrides = serde_json::json!({
         "ffmpeg": text_setting(db, "videoFfmpegPath"),
         "ffprobe": text_setting(db, "videoFfprobePath"),
@@ -1525,7 +1525,7 @@ mod tests {
     }
 
     /// The kept `videoModels` list.
-    fn kept(db: &Database) -> Vec<Value> {
+    fn kept(db: &InstanceDb) -> Vec<Value> {
         setting(db, "videoModels")
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()

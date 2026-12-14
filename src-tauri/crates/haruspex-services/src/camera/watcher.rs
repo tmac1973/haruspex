@@ -16,7 +16,7 @@
 use super::capture::{self, Platform};
 use super::detect::{self, Closed, Detector, Reading, Step, Timings, Trigger};
 use super::{shared, ActiveHours, CameraConfig, CameraSource, Credentials};
-use crate::db::{Database, NewCameraEvent};
+use crate::db::{InstanceDb, NewCameraEvent};
 use crate::sync_util::LockExt;
 use crate::video::binaries::{resolve_tool, BinaryOverrides, Tool};
 use crate::video::transcribe::Transcriber;
@@ -652,7 +652,7 @@ pub fn folder_name(id: &str) -> String {
 /// Log a closed event: insert the row, then write its thumbnail to
 /// `<events_dir>/<camera_id>/<id>.jpg` and record where. Returns the id.
 pub fn store_event(
-    db: &Database,
+    db: &InstanceDb,
     events_dir: &Path,
     event: &NewCameraEvent,
     thumb: Option<&[u8]>,
@@ -674,7 +674,7 @@ pub fn store_event(
 
 /// Delete the events that started more than `days` before `now` (epoch ms),
 /// and their thumbnails; how many thumbnails went.
-pub fn purge_old(db: &Database, days: u32, now: i64) -> Result<usize, String> {
+pub fn purge_old(db: &InstanceDb, days: u32, now: i64) -> Result<usize, String> {
     let cutoff = now - i64::from(days.max(1)) * 86_400_000;
     let thumbs = db.purge_camera_events_before(cutoff)?;
     Ok(remove_files(&thumbs))
@@ -760,7 +760,7 @@ pub type EmitFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 /// watchers or their events changed (`camera://watchers`, `camera://event`).
 #[derive(Clone)]
 pub struct WatcherHost {
-    pub db: Database,
+    pub db: InstanceDb,
     pub data_dir: Option<PathBuf>,
     pub transcriber: Transcriber,
     pub emit: EmitFn,
@@ -1204,7 +1204,7 @@ mod tests {
 
     #[test]
     fn an_event_is_stored_with_its_thumbnail_and_purged_with_it() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let dir = temp_dir("camera_events_store");
         let day = 86_400_000;
         let now = 100 * day;
@@ -1292,7 +1292,7 @@ mod tests {
         // The recording's files are gone once read.
         assert!(!dir.join("event.wav").exists() && !dir.join("event.jpg").exists());
         // And it is logged with the thumbnail.
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let thumb = shared::fit_jpeg(jpeg, THUMB_WIDTH).unwrap();
         let row = NewCameraEvent {
             trigger: event.closed.trigger.as_str().into(),

@@ -185,7 +185,7 @@ pub const TOKEN_PREFIX: &str = "hsx_";
 pub struct Clients {
     /// None in tests that don't care about the disk.
     path: Option<PathBuf>,
-    db: Option<crate::db::Database>,
+    db: Option<crate::db::InstanceDb>,
     inner: Mutex<Inner>,
 }
 
@@ -219,7 +219,7 @@ impl Clients {
     }
 
     /// Load from SQLite `app_settings` (`owner_clients` section).
-    pub fn load_from_db(db: crate::db::Database) -> Result<Self, String> {
+    pub fn load_from_db(db: crate::db::InstanceDb) -> Result<Self, String> {
         let clients = match haruspex_core::settings::get_section_value(
             &db,
             haruspex_core::settings::SettingsSection::OwnerClients,
@@ -240,7 +240,11 @@ impl Clients {
         Self::with(None, None, Vec::new())
     }
 
-    fn with(path: Option<PathBuf>, db: Option<crate::db::Database>, clients: Vec<Stored>) -> Self {
+    fn with(
+        path: Option<PathBuf>,
+        db: Option<crate::db::InstanceDb>,
+        clients: Vec<Stored>,
+    ) -> Self {
         Clients {
             path,
             db,

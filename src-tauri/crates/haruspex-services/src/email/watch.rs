@@ -226,7 +226,7 @@ fn plan(running: &HashMap<i64, String>, wanted: &HashMap<i64, String>) -> (Vec<i
 }
 
 /// The watchers the saved Research by email jobs and email accounts call for.
-pub fn saved_entries(db: &crate::db::Database, user: &UserDb) -> Vec<EmailWatchEntry> {
+pub fn saved_entries(db: &crate::db::InstanceDb, user: &UserDb) -> Vec<EmailWatchEntry> {
     let jobs: Vec<(i64, serde_json::Value)> = user
         .list_jobs()
         .unwrap_or_default()
@@ -310,7 +310,7 @@ impl EmailWatch {
     pub fn start_from_database(
         &self,
         host: &EmailWatchHost,
-        db: &crate::db::Database,
+        db: &crate::db::InstanceDb,
         user: &UserDb,
     ) {
         let entries = saved_entries(db, user);
@@ -324,7 +324,7 @@ impl EmailWatch {
     pub fn sync_from_database(
         &self,
         host: &EmailWatchHost,
-        db: &crate::db::Database,
+        db: &crate::db::InstanceDb,
         user: &UserDb,
     ) {
         self.set(host, saved_entries(db, user));
@@ -425,7 +425,7 @@ impl UserEmailWatches {
     pub fn sync_all(
         &self,
         scopes: &UserScopes,
-        db: &crate::db::Database,
+        db: &crate::db::InstanceDb,
         host: impl Fn(&UserScope) -> EmailWatchHost,
     ) {
         let scopes = scopes.all();

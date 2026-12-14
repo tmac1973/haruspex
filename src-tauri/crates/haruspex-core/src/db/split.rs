@@ -62,7 +62,7 @@ pub const USER_TABLES: &[&str] = &[
 /// once that table is, never row by row.
 const EXTERNAL_INDEXES: &[&str] = &["camera_events_fts"];
 
-impl Database {
+impl InstanceDb {
     /// Write a copy of the whole file to `dest`, which must not exist yet.
     pub(crate) fn copy_into(&self, dest: &Path) -> Result<(), String> {
         let dest = dest
@@ -109,7 +109,7 @@ mod tests {
 
     /// The tables a fresh file has, less SQLite's own and the full-text
     /// indexes' storage.
-    fn tables(db: &Database) -> Vec<String> {
+    fn tables(db: &InstanceDb) -> Vec<String> {
         let conn = db.conn();
         let mut stmt = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn every_table_is_the_instances_or_a_users() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         for table in tables(&db) {
             let instance = INSTANCE_TABLES.contains(&table.as_str());
             let user = USER_TABLES.contains(&table.as_str());
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_copy_keeps_everything_and_clearing_empties_only_the_named_tables() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("haruspex.db")).unwrap();
+        let db = InstanceDb::open(&dir.path().join("haruspex.db")).unwrap();
         db.user().create_conversation("c1", "Hello").unwrap();
         db.user()
             .save_message("c1", "user", "find the needle", None, None, None)
@@ -163,7 +163,7 @@ mod tests {
 
         let copy_path = dir.path().join("copy.db");
         db.copy_into(&copy_path).unwrap();
-        let copy = Database::open(&copy_path).unwrap();
+        let copy = InstanceDb::open(&copy_path).unwrap();
         assert_eq!(copy.user().list_conversations().unwrap().len(), 1);
 
         copy.clear_tables(INSTANCE_TABLES).unwrap();

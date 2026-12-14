@@ -3,7 +3,7 @@
 
 pub use haruspex_services::feedback::*;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::server::LlamaServer;
 use crate::tts::TtsEngine;
 use crate::whisper::WhisperServer;
@@ -16,7 +16,7 @@ pub async fn get_diagnostics(
     whisper: tauri::State<'_, WhisperServer>,
     tts: tauri::State<'_, TtsEngine>,
     web: tauri::State<'_, crate::proxy::WebHandles>,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
 ) -> Result<Diagnostics, ()> {
     Ok(diagnostics(
         env!("CARGO_PKG_VERSION"),

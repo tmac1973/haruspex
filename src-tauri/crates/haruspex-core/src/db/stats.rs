@@ -35,7 +35,7 @@ fn local_day(now_ms: i64) -> String {
     at.format("%Y-%m-%d").to_string()
 }
 
-impl Database {
+impl InstanceDb {
     /// UPSERT a single engine's stats row with the given delta. Runs as
     /// two statements (INSERT-OR-IGNORE then UPDATE) under the connection
     /// Mutex, so other writers can't race in between. The failure column
@@ -312,7 +312,7 @@ impl Database {
 /// db→proxy. The two `record_*` methods are fire-and-forget per the trait
 /// contract: persistence failures are logged but never propagate, because
 /// a transient DB error shouldn't break the search itself.
-impl StatSink for Database {
+impl StatSink for InstanceDb {
     fn record_engine(&self, engine: &str, delta: &EngineStatDelta) {
         if let Err(e) = self.update_engine_stat(engine, delta) {
             warn!("Failed to persist lifetime stats for {}: {}", engine, e);

@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 /// the remote server, the audio recorder or the search stats down for the
 /// rest of the session. The data behind these locks is plain in-memory state
 /// that is never left half-written in a way worse than losing the feature,
-/// so recovering the guard is the better failure. `db::Database::conn` made
+/// so recovering the guard is the better failure. `db::InstanceDb::conn` made
 /// the same call for the SQLite handle.
 pub trait LockExt<T> {
     fn lock_or_recover(&self) -> MutexGuard<'_, T>;

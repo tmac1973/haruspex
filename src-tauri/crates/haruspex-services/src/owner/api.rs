@@ -16,7 +16,7 @@ use super::pairing::PairingCodes;
 use super::server::{self, Dispatch, Running};
 use super::tls;
 use super::trust::{self, OwnerAccess, Trust};
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::sync_util::LockExt;
 
 /// What [`reconcile`] needs from the program it runs in.
@@ -53,7 +53,7 @@ pub struct OwnerApi {
     /// Where the HTTPS certificate is kept (`tls.rs`) when file-backed (tests).
     tls_path: Option<PathBuf>,
     /// Unified SQLite settings handle when DB-backed (production).
-    db: Option<Database>,
+    db: Option<InstanceDb>,
     /// The running server's certificate: its fingerprint and PEM.
     served: Mutex<Option<(String, String)>>,
     /// Which Haruspex this is, for `/api/v1/health` (`identity.rs`).
@@ -135,7 +135,7 @@ impl OwnerApi {
         }
     }
 
-    pub fn from_db(db: Database) -> Self {
+    pub fn from_db(db: InstanceDb) -> Self {
         let identity = Arc::new(InstanceIdentity::load_from_db(&db));
         let clients = Clients::load_from_db(db.clone()).map(Arc::new);
         if let Err(e) = &clients {

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use haruspex_services::host_tools::check3d::server::HelperAssets;
 
 /// [`HeadlessCheck3d`] on the app's helper scripts.
-pub fn headless(app: tauri::AppHandle, db: haruspex_core::db::Database) -> HeadlessCheck3d {
+pub fn headless(app: tauri::AppHandle, db: haruspex_core::db::InstanceDb) -> HeadlessCheck3d {
     HeadlessCheck3d::new(Arc::new(AppAssets { app }), db)
 }
 

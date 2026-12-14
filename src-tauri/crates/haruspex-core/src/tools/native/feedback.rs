@@ -124,7 +124,7 @@ impl NativeTool for HaruspexFeedbackTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::InstanceDb;
     use crate::events::EventBus;
     use crate::secrets::SecretRedactor;
     use crate::settings::put_section_value;
@@ -135,7 +135,7 @@ mod tests {
     #[tokio::test]
     async fn writes_jsonl_when_enabled_and_refuses_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open(&dir.path().join("fb.db")).unwrap());
+        let db = Arc::new(InstanceDb::open(&dir.path().join("fb.db")).unwrap());
         let tool = HaruspexFeedbackTool::new(dir.path().to_path_buf());
         let ctx = ToolExecContext {
             descriptor: None,

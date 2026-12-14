@@ -23,7 +23,7 @@ use super::{
     trimmed, SaveTarget, TurnMedia,
 };
 use crate::comfy::{ComfyCall, ComfyError};
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
@@ -813,7 +813,7 @@ async fn keep_song(
 /// (whoever pressed Test).
 pub async fn test_clip(
     host: &MediaHost,
-    (db, user): (&Database, &UserDb),
+    (db, user): (&InstanceDb, &UserDb),
 ) -> Result<String, String> {
     let kind = text_setting(db, "musicBackendKind");
     if kind != TOOLCHEST && kind != super::music_ace::ACE_SERVER {
@@ -1498,7 +1498,7 @@ mod tests {
         let fake = Fake::default();
         *fake.polls.lock().unwrap() = vec![done()];
         let server = serve(fake.clone()).await;
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("media_song_cache");
         let folder = crate::test_util::temp_dir("media_song_folder");
@@ -1645,7 +1645,7 @@ mod tests {
         *fake.polls.lock().unwrap() = vec![done()];
         *fake.tasks.lock().unwrap() = vec!["text2music".into(), "repaint".into()];
         let server = serve(fake.clone()).await;
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let cache = crate::test_util::temp_dir("media_job_song_cache");
         let cancel = CancellationToken::new();
 
@@ -1729,7 +1729,7 @@ mod tests {
             api_key: var("HARUSPEX_MUSIC_TOOLCHEST_KEY", ""),
         };
         let model = var("HARUSPEX_MUSIC_TOOLCHEST_MODEL", "ace-xl");
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let cache = crate::test_util::temp_dir("live_job_song");
         let cancel = CancellationToken::new();
         let (_, tasks) = ready_instance_tasks(&server, &model).await.unwrap();

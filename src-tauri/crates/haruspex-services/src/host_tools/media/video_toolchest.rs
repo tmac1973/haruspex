@@ -928,7 +928,7 @@ pub mod fake {
     use serde_json::{json, Value};
 
     use super::super::video::{Entry, Env, Owner};
-    use haruspex_core::db::Database;
+    use haruspex_core::db::InstanceDb;
 
     /// What the server answers, and what it was sent.
     #[derive(Clone, Default)]
@@ -1079,7 +1079,7 @@ pub mod fake {
     }
 
     pub fn caches() -> Caches {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         db.user().create_conversation("chat-1", "Chat").unwrap();
         let audio = crate::test_util::temp_dir("video_audio_cache");
         let image = crate::test_util::temp_dir("video_image_cache");

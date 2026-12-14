@@ -106,7 +106,7 @@ fn owner_config_from_settings(remote: &Value) -> Option<OwnerApiConfig> {
 /// start with no window, where no page will ask for it. A window that opens
 /// later asks again with the same settings, which restarts nothing.
 pub async fn owner_api_start_from_settings(app: AppHandle) {
-    let db = app.state::<crate::db::Database>().inner().clone();
+    let db = app.state::<crate::db::InstanceDb>().inner().clone();
     let remote = match get_section_value(&db, SettingsSection::Remote) {
         Ok(Some(remote)) => remote,
         Ok(None) => return,

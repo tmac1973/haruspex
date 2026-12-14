@@ -1,7 +1,9 @@
-//! SQLite persistence for conversations, search stats, jobs, and job runs.
+//! SQLite persistence: the instance's file ([`InstanceDb`]) and each user's
+//! ([`UserDb`]). Every file has the whole schema; `split` says which tables
+//! each fills.
 //!
-//! Split by domain: this module owns the shared types, the `Database`
-//! handle, schema migration, and the small `chrono_now` helper. The
+//! Split by domain: this module owns the shared types, both handles, schema
+//! migration, and the small `chrono_now` helper. The
 //! per-domain method impls live in sibling files (`conversations`,
 //! `stats`, `jobs`, `runs`), the Tauri command wrappers in `commands`,
 //! and the test suite in `tests`. All are children of this module, so
@@ -472,7 +474,7 @@ pub struct MemoryCursor {
 }
 
 /// Lock a connection, recovering from a poisoned mutex (see
-/// [`Database::conn`]).
+/// [`InstanceDb::conn`]).
 fn lock_conn(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
     conn.lock().unwrap_or_else(|poisoned| {
         log::warn!("recovered from a poisoned DB connection mutex");
@@ -480,14 +482,15 @@ fn lock_conn(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
     })
 }
 
-/// One user's tables: their chats and the media those link to, and, as
-/// #1782 moves them, the rest of what is theirs. Reached only through a
+/// One user's tables: their chats, Code sessions, media, jobs, notebooks,
+/// memories and the rest of what is theirs (`split::USER_TABLES`). Reached
+/// only through a
 /// [`crate::scope::UserScope`], so a query for someone's data can't forget
-/// whose it is: [`Database`] has no method for these tables.
+/// whose it is: [`InstanceDb`] has no method for these tables.
 ///
-/// Every file has the whole schema. On the desktop, and on a server until
-/// each user has a file of their own, it is the same connection as the
-/// instance's [`Database`].
+/// On the desktop, and on a server with no users, it is the same connection
+/// as the [`InstanceDb`]. A server with users opens one for each user, in
+/// `users/<id>/haruspex.db` (`crate::user_files`).
 #[derive(Clone)]
 pub struct UserDb {
     conn: Arc<Mutex<Connection>>,
@@ -496,26 +499,26 @@ pub struct UserDb {
 impl UserDb {
     /// The user tables of `db`'s file: the desktop's one user, whose data
     /// shares the instance's file. Only [`crate::scope::UserScopes`] makes one.
-    pub(crate) fn over(db: &Database) -> UserDb {
+    pub(crate) fn over(db: &InstanceDb) -> UserDb {
         UserDb {
             conn: db.conn.clone(),
         }
     }
 
-    /// Open (or create) a user's own file at `db_path`, as [`Database::open`]
+    /// Open (or create) a user's own file at `db_path`, as [`InstanceDb::open`]
     /// does.
     pub fn open(db_path: &Path) -> Result<UserDb, String> {
-        Database::open(db_path).map(|db| UserDb { conn: db.conn })
+        InstanceDb::open(db_path).map(|db| UserDb { conn: db.conn })
     }
 
     /// An in-memory file with the schema applied, for tests.
     pub fn open_in_memory() -> UserDb {
         UserDb {
-            conn: Database::open_in_memory().conn,
+            conn: InstanceDb::open_in_memory().conn,
         }
     }
 
-    /// Run a blocking closure on Tokio's blocking pool, as [`Database::run`].
+    /// Run a blocking closure on Tokio's blocking pool, as [`InstanceDb::run`].
     pub async fn run<F, T>(&self, f: F) -> Result<T, String>
     where
         F: FnOnce(&UserDb) -> Result<T, String> + Send + 'static,
@@ -533,25 +536,28 @@ impl UserDb {
 
     /// Whether `other` is the same file, for a test that holds the desktop's
     /// one-file layout.
-    pub fn same_file_as(&self, other: &Database) -> bool {
+    pub fn same_file_as(&self, other: &InstanceDb) -> bool {
         Arc::ptr_eq(&self.conn, &other.conn)
     }
 }
 
-/// Cloneable handle to the single SQLite connection. Cloning shares the
-/// connection (and its mutex), so the same instance can be managed as
-/// Tauri state *and* registered as the proxy's `StatSink`.
+/// The instance's own file: its settings, users, search statistics, camera
+/// events and peer lists (`split::INSTANCE_TABLES`), and on the desktop
+/// everything else too, through [`UserDb`]. A cloneable handle to one
+/// SQLite connection: cloning shares the connection (and its mutex), so the
+/// same handle can be managed as Tauri state *and* registered as the
+/// proxy's `StatSink`.
 #[derive(Clone)]
-pub struct Database {
+pub struct InstanceDb {
     conn: Arc<Mutex<Connection>>,
 }
 
-impl Database {
+impl InstanceDb {
     /// An in-memory database with the schema applied, for tests.
-    pub fn open_in_memory() -> Database {
+    pub fn open_in_memory() -> InstanceDb {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        let db = Database {
+        let db = InstanceDb {
             conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().unwrap();
@@ -609,7 +615,7 @@ impl Database {
     /// async callers never stall the runtime executor.
     pub async fn run<F, T>(&self, f: F) -> Result<T, String>
     where
-        F: FnOnce(&Database) -> Result<T, String> + Send + 'static,
+        F: FnOnce(&InstanceDb) -> Result<T, String> + Send + 'static,
         T: Send + 'static,
     {
         let db = self.clone();

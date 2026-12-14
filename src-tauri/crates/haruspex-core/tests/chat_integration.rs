@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -184,7 +184,7 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
     .await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("chat.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("chat.db")).unwrap());
     haruspex_core::db::UserDb::open(&dir.path().join("chat.db"))
         .unwrap()
         .insert_memory(
@@ -272,7 +272,7 @@ async fn an_ephemeral_turn_stops_when_cancelled_by_its_request_id() {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("eph.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("eph.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -319,7 +319,7 @@ async fn compaction_persists_to_sqlite() {
     let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Summary of earlier turns.")).await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("compact.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("compact.db")).unwrap());
     // The desktop user's chats, in the same file.
     let user = haruspex_core::db::UserDb::open(&dir.path().join("compact.db")).unwrap();
     user.create_conversation("conv-c", "Compact test").unwrap();
@@ -364,7 +364,7 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Checked image.")).await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("chat_mm.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("chat_mm.db")).unwrap());
     haruspex_core::db::UserDb::open(&dir.path().join("chat_mm.db"))
         .unwrap()
         .insert_memory(
@@ -471,7 +471,7 @@ async fn first_request(
 ) -> Value {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("chat_host.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("chat_host.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -550,7 +550,7 @@ async fn notebook_turn(
 ) -> (Vec<Value>, String, std::path::PathBuf, tempfile::TempDir) {
     let (base_url, recorded) = spawn_mock_llm(script).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("notebook_chat.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("notebook_chat.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -673,7 +673,7 @@ async fn a_notebook_turn_works_in_the_folder_picked_for_it() {
 async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("defer.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("defer.db")).unwrap());
     haruspex_core::settings::put_section_value(
         &db,
         haruspex_core::settings::SettingsSection::Ui,
@@ -834,7 +834,7 @@ async fn mcp_turn(
 ) -> Vec<Value> {
     let (base_url, recorded) = spawn_mock_llm(script).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("mcp.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("mcp.db")).unwrap());
     haruspex_core::settings::put_section_value(
         &db,
         haruspex_core::settings::SettingsSection::Integrations,
@@ -949,7 +949,7 @@ async fn a_turn_that_defers_holds_each_mcp_server_back_until_it_is_loaded() {
 async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
     let (base_url, _recorded) = spawn_mock_llm(|_, _| sse_text("Hello, Ann.")).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("chat.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("chat.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db.clone(),
         dir.path().join("models"),
