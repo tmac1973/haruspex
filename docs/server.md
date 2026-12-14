@@ -114,7 +114,7 @@ approve, but not change settings.
 | `--web DIR`       | `RESOURCES/build`                                                                  |
 | `--port N`        | Settings → Remote control's port, else 8788                                        |
 | `--bind-all`      | Settings → Remote control's choice, else this computer only                        |
-| `--admin`         | with `--pair`: the device administers the server; with `add-user`: the user does    |
+| `--admin`         | with `--pair`: the device administers the server; with `add-user`: the user does   |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
