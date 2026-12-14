@@ -244,7 +244,9 @@ pub fn dispatch(
             }
             match code_svc.send_turn_with_denied_tools(
                 req,
-                Some(Arc::new(state.web_interaction.clone())),
+                Some(Arc::new(crate::http_api::web_interaction::interaction_for(
+                    state, role,
+                ))),
                 None,
                 denied,
             ) {

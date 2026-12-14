@@ -58,12 +58,19 @@ pub fn users_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(USERS_DIR)
 }
 
+/// Whether `id` has the shape of a user id (a lowercase hyphenated UUID),
+/// so it is safe to join to a path.
+pub fn is_user_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == id)
+}
+
 /// `users/<id>/` in `data_dir`; an error for an id that isn't one of ours,
 /// so nothing but a user id is ever joined to the path.
 pub fn user_dir(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
-    match uuid::Uuid::parse_str(id) {
-        Ok(parsed) if parsed.hyphenated().to_string() == id => Ok(users_dir(data_dir).join(id)),
-        _ => Err(format!("{id} is not a user id.")),
+    if is_user_id(id) {
+        Ok(users_dir(data_dir).join(id))
+    } else {
+        Err(format!("{id} is not a user id."))
     }
 }
 

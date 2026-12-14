@@ -19,13 +19,24 @@ use crate::tools::{
     UserQuestionRequest,
 };
 
-type PendingPrompts = Arc<Mutex<HashMap<String, (String, oneshot::Sender<Result<Value, String>>)>>>;
+/// A prompt waiting for its answer: the session that asked, the user whose
+/// turn it is, and where the answer goes.
+struct Pending {
+    session_id: String,
+    user: Option<Arc<str>>,
+    tx: oneshot::Sender<Result<Value, String>>,
+}
+
+type PendingPrompts = Arc<Mutex<HashMap<String, Pending>>>;
 
 /// Manages pending web-client interactive prompts for `/api/v1/prompts/reply`.
+/// Each turn gets the handle of the user it runs for ([`Self::for_user`]):
+/// its prompts reach only that user's clients, and only they may answer.
 #[derive(Clone)]
 pub struct WebInteractionDelegate {
     bus: EventBus,
     pending: PendingPrompts,
+    user: Option<Arc<str>>,
 }
 
 impl WebInteractionDelegate {
@@ -33,20 +44,22 @@ impl WebInteractionDelegate {
         Self {
             bus,
             pending: Arc::new(Mutex::new(HashMap::new())),
+            user: None,
         }
     }
 
-    /// Return the owning `session_id` recorded when `prompt_id` was issued,
-    /// without removing it (used for authorization checks before resolving).
-    pub fn prompt_session_id(&self, prompt_id: &str) -> Option<String> {
-        self.pending
-            .lock_or_recover()
-            .get(prompt_id)
-            .map(|(sid, _)| sid.clone())
+    /// The handle for `user`'s turns, sharing the pending prompts.
+    pub fn for_user(&self, user: Option<&str>) -> Self {
+        Self {
+            bus: self.bus.for_user(user),
+            pending: self.pending.clone(),
+            user: user.map(Arc::from),
+        }
     }
 
     /// Resolve a pending prompt by `prompt_id` from `POST /api/v1/prompts/reply`,
-    /// verifying that `role` is authorized for the prompt's real owning session.
+    /// verifying that `role` may answer it: a guest only in their own
+    /// conversation, a signed-in user only in their own turns.
     pub fn resolve_for_role(
         &self,
         prompt_id: &str,
@@ -54,45 +67,29 @@ impl WebInteractionDelegate {
         payload: Value,
     ) -> Result<bool, axum::http::StatusCode> {
         let mut guard = self.pending.lock_or_recover();
-        let Some((real_session_id, _)) = guard.get(prompt_id) else {
+        let Some(pending) = guard.get(prompt_id) else {
             return Ok(false);
         };
-        if !role.can_answer_prompt(real_session_id) {
+        if !role.can_answer_prompt(&pending.session_id) {
             return Err(axum::http::StatusCode::FORBIDDEN);
         }
-        if let Some((real_sid, tx)) = guard.remove(prompt_id) {
-            drop(guard);
-            let _ = tx.send(Ok(payload));
-            self.bus.publish(CoreEvent::PromptResolved {
-                session_id: real_sid,
+        if let (Some(answering), true) = (role.user_id(), role.is_owner()) {
+            if pending.user.as_deref() != Some(answering) {
+                return Err(axum::http::StatusCode::FORBIDDEN);
+            }
+        }
+        let Some(pending) = guard.remove(prompt_id) else {
+            return Ok(false);
+        };
+        drop(guard);
+        let _ = pending.tx.send(Ok(payload));
+        self.bus
+            .for_user(pending.user.as_deref())
+            .publish(CoreEvent::PromptResolved {
+                session_id: pending.session_id,
                 prompt_id: prompt_id.to_string(),
             });
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
-    /// Resolve a pending prompt by `prompt_id` (requires matching `session_id`).
-    pub fn resolve(&self, prompt_id: &str, session_id: &str, payload: Value) -> bool {
-        let mut guard = self.pending.lock_or_recover();
-        let matches_session = guard
-            .get(prompt_id)
-            .is_some_and(|(sid, _)| sid == session_id);
-        if !matches_session {
-            return false;
-        }
-        if let Some((real_sid, tx)) = guard.remove(prompt_id) {
-            drop(guard);
-            let _ = tx.send(Ok(payload));
-            self.bus.publish(CoreEvent::PromptResolved {
-                session_id: real_sid,
-                prompt_id: prompt_id.to_string(),
-            });
-            true
-        } else {
-            false
-        }
+        Ok(true)
     }
 
     async fn ask_web(
@@ -104,9 +101,14 @@ impl WebInteractionDelegate {
     ) -> Result<Value, String> {
         let prompt_id = format!("web-prompt-{}", uuid::Uuid::new_v4());
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock_or_recover()
-            .insert(prompt_id.clone(), (session_id.to_string(), tx));
+        self.pending.lock_or_recover().insert(
+            prompt_id.clone(),
+            Pending {
+                session_id: session_id.to_string(),
+                user: self.user.clone(),
+                tx,
+            },
+        );
 
         self.bus.publish(CoreEvent::PromptRequest {
             session_id: session_id.to_string(),
@@ -173,6 +175,23 @@ impl InteractionDelegate for WebInteractionDelegate {
     }
 }
 
+/// The prompts handle for a turn `role` starts: a signed-in user's own, and
+/// otherwise the user whose scope such a turn runs in (`UserScopes::local`,
+/// the first admin on a server with users), so no prompt goes to everyone.
+pub(crate) fn interaction_for(
+    state: &crate::http_api::routes::HttpApiState,
+    role: &crate::http_api::auth::Role,
+) -> WebInteractionDelegate {
+    let own = role.is_owner().then(|| role.user_id()).flatten();
+    match own {
+        Some(user) => state.web_interaction.for_user(Some(user)),
+        None => {
+            let local = state.core.scopes.local();
+            state.web_interaction.for_user(local.user_id())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +229,42 @@ mod tests {
             }
             other => panic!("expected the prompt to be withdrawn, got {other:?}"),
         }
+    }
+
+    fn owner(user: Option<&str>) -> crate::http_api::auth::Role {
+        crate::http_api::auth::Role::Owner {
+            scopes: crate::http_api::auth::OwnerScopes::ALL,
+            device_id: None,
+            user_id: user.map(str::to_string),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_user_whose_turn_asked_may_answer() {
+        let bus = EventBus::new(16);
+        let mut events = bus.subscribe();
+        let shared = WebInteractionDelegate::new(bus);
+        let anns = shared.for_user(Some("ann"));
+        let asking = tokio::spawn(async move {
+            anns.ask_web("s1", "ask_user", json!({}), CancellationToken::new())
+                .await
+        });
+        let asked = events.recv().await.expect("the prompt is published");
+        assert_eq!(asked.user_id.as_deref(), Some("ann"));
+        let CoreEvent::PromptRequest { prompt_id, .. } = asked.event else {
+            panic!("expected the prompt, got {:?}", asked.event);
+        };
+
+        assert_eq!(
+            shared.resolve_for_role(&prompt_id, &owner(Some("bob")), json!("no")),
+            Err(axum::http::StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            shared.resolve_for_role(&prompt_id, &owner(Some("ann")), json!("yes")),
+            Ok(true)
+        );
+        assert_eq!(asking.await.unwrap(), Ok(json!("yes")));
+        let resolved = events.recv().await.expect("the answer is published");
+        assert_eq!(resolved.user_id.as_deref(), Some("ann"));
     }
 }

@@ -184,9 +184,10 @@ pub(crate) fn guest_turn_gate(
 /// The questions and approvals of a turn sent over HTTP: a guest's go
 /// through [`GuestInteraction`].
 pub(crate) fn turn_delegate(state: &HttpApiState, role: &Role) -> Arc<dyn InteractionDelegate> {
+    let delegate = crate::http_api::web_interaction::interaction_for(state, role);
     if role.is_owner() {
-        Arc::new(state.web_interaction.clone())
+        Arc::new(delegate)
     } else {
-        Arc::new(GuestInteraction::new(state.web_interaction.clone()))
+        Arc::new(GuestInteraction::new(delegate))
     }
 }

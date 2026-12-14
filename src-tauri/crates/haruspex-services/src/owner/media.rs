@@ -21,7 +21,8 @@ pub struct DataMedia {
     /// Each user's tables and folders: their image and audio caches
     /// (`images/`, `audio/`), notebook files and saved voices.
     scopes: UserScopes,
-    /// The app cache directory: `browser-transfers/`.
+    /// The app cache directory: `browser-transfers/` (each user's in
+    /// `browser-transfers/users/<id>/`).
     cache_dir: PathBuf,
 }
 
@@ -30,8 +31,9 @@ impl DataMedia {
         DataMedia { scopes, cache_dir }
     }
 
-    fn staging_dir(&self) -> Result<PathBuf, String> {
-        staging::dir_in(&self.cache_dir)
+    /// `user`'s own staging folder.
+    fn staging_dir(&self, user: Option<&str>) -> Result<PathBuf, String> {
+        staging::user_dir_in(&self.cache_dir, user)
     }
 
     /// `user`'s scope; `None` when it can't be opened (logged).
@@ -92,7 +94,7 @@ impl haruspex_core::http_api::MediaResolver for DataMedia {
                 .voice(user, id)
                 .map(|bytes| (bytes, "audio/wav".to_string())),
             "staged" => self
-                .staging_dir()
+                .staging_dir(user)
                 .and_then(|dir| staging::path_in(&dir, id))
                 .ok()
                 .and_then(|path| read(&path))
@@ -123,7 +125,7 @@ impl haruspex_core::http_api::UploadResolver for DataMedia {
             )),
             "notebook-sheets" => Some(to_json(notebook_files::read_sheets_from_bytes(bytes))),
             "staged" => Some(to_json(
-                self.staging_dir()
+                self.staging_dir(user)
                     .and_then(|dir| staging::put_in(&dir, name, &bytes))
                     .map(|id| serde_json::json!({ "id": id })),
             )),
@@ -309,5 +311,28 @@ mod tests {
         assert!(m.load_media(None, "video", &hash).is_none());
         assert!(m.file(None, &hash).is_none());
         assert!(m.upload(None, "other", "x", "", Vec::new()).is_none());
+    }
+
+    #[test]
+    fn a_users_staged_file_is_theirs_alone() {
+        let (m, _data, _cache) = media("staged_per_user");
+        let ann = "6f1c2a4e-0b7d-4c3e-9a51-2d8e7f6b1c90";
+        let bob = "0d3b9f7a-5c2e-4e81-b6a4-7f9c1e2d3a45";
+        let up = m
+            .upload(
+                Some(ann),
+                "staged",
+                "notes.md",
+                "text/markdown",
+                b"mine".to_vec(),
+            )
+            .unwrap()
+            .unwrap();
+        let id = up["id"].as_str().unwrap();
+        assert_eq!(m.load_media(Some(ann), "staged", id).unwrap().0, b"mine");
+        assert!(m.load_media(Some(bob), "staged", id).is_none());
+        assert!(m.load_media(None, "staged", id).is_none());
+        // Nothing but a user id becomes a folder.
+        assert!(m.load_media(Some("../x"), "staged", id).is_none());
     }
 }

@@ -1,4 +1,9 @@
 //! `/api/v1/events` SSE stream with role-based event filtering and `Last-Event-ID` resync.
+//!
+//! A signed-in user gets their own events and the instance's (which carry no
+//! user: settings, downloads, resyncs), never another user's. Events are
+//! stamped where they are published (`EventBus::for_user`, through each
+//! user's `scope::UserScope`).
 
 use std::convert::Infallible;
 
@@ -8,10 +13,14 @@ use futures_util::stream::Stream;
 use crate::events::{CoreEvent, EventBus};
 use crate::http_api::auth::Role;
 
-/// True if `event` is permitted to be delivered to a client with `role`.
-pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
+/// True if `event`, stamped with `user` (the user whose work it is), is
+/// permitted to be delivered to a client with `role`.
+pub fn event_visible_to(event: &CoreEvent, user: Option<&str>, role: &Role) -> bool {
     match role {
-        Role::Owner { .. } => true,
+        Role::Owner {
+            user_id: Some(me), ..
+        } => user.is_none_or(|whose| whose == me),
+        Role::Owner { user_id: None, .. } => true,
         Role::Guest {
             conversation_id, ..
         } => match event {
@@ -102,7 +111,7 @@ fn async_stream(
             }
             loop {
                 let next = rx.recv().await?;
-                if !event_visible_to_role(&next.event, &role) {
+                if !event_visible_to(&next.event, next.user_id.as_deref(), &role) {
                     continue;
                 }
                 if matches!(
@@ -137,13 +146,37 @@ mod tests {
         let ev = CoreEvent::TaskChanged {
             task: serde_json::json!({ "id": "t1", "owner": "chat:c1" }),
         };
-        assert!(event_visible_to_role(&ev, &Role::owner_all()));
+        assert!(event_visible_to(&ev, None, &Role::owner_all()));
         let guest = Role::Guest {
             conversation_id: "c1".into(),
             allowed_tools: vec![],
             guest_id: None,
             name: None,
         };
-        assert!(!event_visible_to_role(&ev, &guest));
+        assert!(!event_visible_to(&ev, None, &guest));
+    }
+
+    #[test]
+    fn a_user_gets_their_own_events_and_the_instances_but_no_one_elses() {
+        let turn = CoreEvent::TokenDelta {
+            session_id: "c1".into(),
+            turn_id: "t1".into(),
+            delta: "hi".into(),
+            provisional: false,
+        };
+        let settings = CoreEvent::SettingsChanged {
+            section: "ui".into(),
+        };
+        let ann = Role::Owner {
+            scopes: crate::http_api::auth::OwnerScopes::ALL,
+            device_id: None,
+            user_id: Some("ann".into()),
+        };
+        assert!(event_visible_to(&turn, Some("ann"), &ann));
+        assert!(!event_visible_to(&turn, Some("bob"), &ann));
+        assert!(event_visible_to(&settings, None, &ann));
+        // The desktop's owner, and a server's own token, are no one in
+        // particular and get everything.
+        assert!(event_visible_to(&turn, Some("bob"), &Role::owner_all()));
     }
 }
