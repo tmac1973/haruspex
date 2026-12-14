@@ -6,10 +6,14 @@
 //! whole dependency surface, so it is explicit rather than clever: an override
 //! first, then a per-OS candidate list, then *verification* — running
 //! `--version` and requiring Chromium-family output, because a file existing is
-//! not evidence it runs.
+//! not evidence it runs. On Windows the version comes from the executable's
+//! version resource instead: Chrome there ignores `--version` and opens a
+//! browser window.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
+#[cfg(not(windows))]
 use std::time::Duration;
 
 /// A browser we found and confirmed runs.
@@ -18,7 +22,8 @@ use std::time::Duration;
 pub struct DetectedBrowser {
     /// Absolute path to the executable we would launch.
     pub path: String,
-    /// First line of `--version`, e.g. "Google Chrome 151.0.7922.137".
+    /// Its version, e.g. "Google Chrome 151.0.7922.137": the first line of
+    /// `--version`, or on Windows the executable's product name and version.
     pub version: String,
     /// True when this came from the settings override or the env var, so the
     /// UI can explain a choice the user might not remember making.
@@ -44,6 +49,7 @@ pub type DetectionResult = Result<DetectedBrowser, BrowserDetectionFailure>;
 
 /// Long enough for a cold binary on a slow disk, short enough that a wrapper
 /// script waiting on a missing snap doesn't hang the Settings page.
+#[cfg(not(windows))]
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Substrings that mark `--version` output as Chromium-family. Firefox and
@@ -146,14 +152,39 @@ fn windows_program_candidates() -> Vec<PathBuf> {
     out
 }
 
-/// Run `--version` and return its first line when the binary answers as a
-/// Chromium-family browser.
+/// The browser's version, e.g. "Google Chrome 151.0.7922.137", when the
+/// binary is a Chromium-family browser.
+pub fn verify(path: &Path) -> Result<String, String> {
+    #[cfg(windows)]
+    let version = version_resource(path)?;
+    #[cfg(not(windows))]
+    let version = run_version(path)?;
+    chromium_version(path, version)
+}
+
+/// `version`, when it names a Chromium-family browser.
+fn chromium_version(path: &Path, version: String) -> Result<String, String> {
+    if version.is_empty() {
+        return Err(format!("{} reported no version", path.display()));
+    }
+    if !CHROMIUM_MARKERS.iter().any(|m| version.contains(m)) {
+        return Err(format!(
+            "{} is not a Chromium-based browser (reported \"{}\")",
+            path.display(),
+            version
+        ));
+    }
+    Ok(version)
+}
+
+/// The first line `--version` prints.
 ///
 /// This is the step that makes detection trustworthy. A `chromium` on `PATH`
 /// can be a wrapper script pointing at a snap that isn't installed, which
 /// exists, is executable, and hangs — hence the timeout and the marker check
 /// rather than trusting the filename.
-pub fn verify(path: &Path) -> Result<String, String> {
+#[cfg(not(windows))]
+fn run_version(path: &Path) -> Result<String, String> {
     let mut child = Command::new(path)
         .arg("--version")
         .stdout(std::process::Stdio::piped())
@@ -179,24 +210,67 @@ pub fn verify(path: &Path) -> Result<String, String> {
     let output = child
         .wait_with_output()
         .map_err(|e| format!("{} failed: {}", path.display(), e))?;
-    let version = String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .next()
         .unwrap_or_default()
         .trim()
-        .to_string();
+        .to_string())
+}
 
-    if version.is_empty() {
-        return Err(format!("{} reported no version", path.display()));
+/// "<ProductName> <ProductVersion>" from the executable's version resource,
+/// read without running it.
+#[cfg(windows)]
+fn version_resource(path: &Path) -> Result<String, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    if !path.is_file() {
+        return Err(format!("could not run {}: no such file", path.display()));
     }
-    if !CHROMIUM_MARKERS.iter().any(|m| version.contains(m)) {
-        return Err(format!(
-            "{} is not a Chromium-based browser (reported \"{}\")",
-            path.display(),
-            version
-        ));
+    let file = wide(path.as_os_str());
+    let none = || format!("{} has no version information", path.display());
+    let mut ignored = 0u32;
+    // SAFETY: `file` is NUL-terminated; the buffer is the size the call asked for.
+    let size = unsafe { GetFileVersionInfoSizeW(file.as_ptr(), &mut ignored) };
+    if size == 0 {
+        return Err(none());
     }
-    Ok(version)
+    let mut block = vec![0u8; size as usize];
+    if unsafe { GetFileVersionInfoW(file.as_ptr(), 0, size, block.as_mut_ptr().cast()) } == 0 {
+        return Err(none());
+    }
+    // One value from the block: a pointer into it and a length.
+    let query = |key: &str| -> Option<(*const u8, u32)> {
+        let key = wide(std::ffi::OsStr::new(key));
+        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: `block` outlives every pointer read from it here.
+        let ok = unsafe { VerQueryValueW(block.as_ptr().cast(), key.as_ptr(), &mut ptr, &mut len) };
+        (ok != 0 && !ptr.is_null() && len > 0).then_some((ptr as *const u8, len))
+    };
+    let (ptr, len) = query("\\VarFileInfo\\Translation").ok_or_else(none)?;
+    if len < 4 {
+        return Err(none());
+    }
+    // SAFETY: at least one (language, code page) pair, as `len` says.
+    let (lang, page) = unsafe {
+        let pair = ptr as *const u16;
+        (pair.read_unaligned(), pair.add(1).read_unaligned())
+    };
+    let text = |name: &str| -> Option<String> {
+        let (ptr, len) = query(&format!("\\StringFileInfo\\{lang:04x}{page:04x}\\{name}"))?;
+        // SAFETY: `len` UTF-16 units, the last of them usually the NUL.
+        let units = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
+        let s = String::from_utf16_lossy(units);
+        Some(s.trim_end_matches('\0').trim().to_string())
+    };
+    let product = text("ProductName").unwrap_or_default();
+    let version = text("ProductVersion").unwrap_or_default();
+    Ok(format!("{product} {version}").trim().to_string())
 }
 
 /// Resolve an executable name against `PATH`.
@@ -286,6 +360,39 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_must_name_a_chromium_browser() {
+        let p = Path::new("browser");
+        for ok in [
+            "Google Chrome 151.0.7922.137",
+            "Microsoft Edge 150.0",
+            "Chromium 153.0",
+            "Brave Browser 1.80",
+        ] {
+            assert_eq!(chromium_version(p, ok.into()).as_deref(), Ok(ok));
+        }
+        assert!(chromium_version(p, "Mozilla Firefox 140.0".into())
+            .unwrap_err()
+            .contains("not a Chromium"));
+        assert!(chromium_version(p, String::new())
+            .unwrap_err()
+            .contains("no version"));
+    }
+
+    /// Read from the file, never run: Notepad would open a window.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_version_comes_from_the_file() {
+        let notepad = Path::new(r"C:\Windows\System32\notepad.exe");
+        let err = verify(notepad).expect_err("notepad is not a browser");
+        assert!(
+            err.contains("not a Chromium") && err.contains("Microsoft"),
+            "{err}"
+        );
+        let me = std::env::current_exe().unwrap();
+        assert!(verify(&me).unwrap_err().contains("no version information"));
+    }
 
     /// A binary that exists and runs is not necessarily a browser we can drive.
     #[test]
