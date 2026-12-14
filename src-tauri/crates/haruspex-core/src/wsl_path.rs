@@ -137,17 +137,6 @@ pub fn resolve_in_share(distro: &str, root: &str, rel: &str) -> Result<std::path
     Ok(share_path(distro, &real))
 }
 
-/// No console window for `wsl.exe` from the GUI app.
-#[cfg(windows)]
-fn no_window(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn no_window(_cmd: &mut std::process::Command) {}
-
 /// `realpath -m` inside `distro`: symlinks resolved, missing components
 /// allowed. Blocking.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -156,7 +145,7 @@ fn realpath_lenient(distro: &str, linux: &str) -> Result<String, String> {
     cmd.args(["-d", distro, "--exec", "realpath", "-m", "--", linux])
         .env("WSL_UTF8", "1")
         .stdin(std::process::Stdio::null());
-    no_window(&mut cmd);
+    crate::no_window::apply(&mut cmd);
     let out = cmd
         .output()
         .map_err(|e| format!("Couldn't run wsl.exe: {e}"))?;

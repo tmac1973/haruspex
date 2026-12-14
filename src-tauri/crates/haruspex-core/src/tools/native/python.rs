@@ -46,6 +46,13 @@ pub const MAX_PYTHON_TIMEOUT_SECS: u64 = 300;
 /// Default cap on stdout and stderr captured per invocation (256 KB each).
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
+/// `program`, with no console window of its own on Windows.
+fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    crate::no_window::apply(cmd.as_std_mut());
+    cmd
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -176,7 +183,9 @@ impl PythonSandboxConfig {
 
 /// Discover a `uv` binary on `PATH` or common user install locations (`~/.local/bin/uv`, `~/.cargo/bin/uv`).
 pub fn discover_uv_binary() -> Option<PathBuf> {
-    if std::process::Command::new("uv")
+    let mut probe = std::process::Command::new("uv");
+    crate::no_window::apply(&mut probe);
+    if probe
         .arg("--version")
         .output()
         .map(|o| o.status.success())
@@ -255,7 +264,7 @@ impl UvPythonSandboxRunner {
                         if let Some(uv) = &self.cfg.uv_path {
                             let uv_ok = uv.is_file() || uv.as_os_str() == "uv";
                             if uv_ok {
-                                let status = Command::new(uv)
+                                let status = hidden(uv)
                                     .arg("pip")
                                     .arg("install")
                                     .arg("--python")
@@ -277,14 +286,14 @@ impl UvPythonSandboxRunner {
                         if let Some(parent) = self.cfg.venv_dir.parent() {
                             let _ = tokio::fs::create_dir_all(parent).await;
                         }
-                        let venv_status = Command::new(uv)
+                        let venv_status = hidden(uv)
                             .arg("venv")
                             .arg(&self.cfg.venv_dir)
                             .status()
                             .await;
                         if matches!(venv_status, Ok(s) if s.success()) && venv_py.is_file() {
                             if self.cfg.install_core_packages {
-                                let status = Command::new(uv)
+                                let status = hidden(uv)
                                     .arg("pip")
                                     .arg("install")
                                     .arg("--python")
@@ -305,7 +314,7 @@ impl UvPythonSandboxRunner {
                     // The interpreter itself, as it names itself: `python3` on
                     // PATH may be a script that runs it (a pyenv or asdf
                     // shim), whose target is in a folder the sandbox hides.
-                    let out = Command::new(candidate)
+                    let out = hidden(candidate)
                         .args(["-c", "import sys; print(sys.executable)"])
                         .output()
                         .await;
@@ -633,6 +642,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             cmd = wrapper.wrap_command(cmd, &cwd, &scratch, isolate_network)?;
             cmd.current_dir(&cwd);
         }
+        crate::no_window::apply(cmd.as_std_mut());
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -808,7 +818,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             // The system Python a build without uv falls back to is not ours to change.
             return Err("Packages can't be installed: Haruspex's own Python is not set up.".into());
         };
-        let mut install = Command::new(uv);
+        let mut install = hidden(uv);
         install
             .args(uv_install_args(&venv_python, packages))
             .stdin(Stdio::null())

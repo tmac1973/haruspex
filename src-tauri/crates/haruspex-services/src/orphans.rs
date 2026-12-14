@@ -228,7 +228,9 @@ pub fn pid_command(pid: u32) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 pub fn pid_command(pid: u32) -> Option<String> {
+    use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("powershell")
+        .creation_flags(crate::process_util::CREATE_NO_WINDOW)
         .args([
             "-NoProfile",
             "-NonInteractive",
