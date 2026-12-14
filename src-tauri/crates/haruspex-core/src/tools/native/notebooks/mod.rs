@@ -211,7 +211,9 @@ fn source_of(ctx: &ToolExecContext) -> String {
             ToolModeProfile::Shell => set("shell", None, None),
             _ if session.is_empty() => set("chat", None, None),
             _ => {
-                let title = db
+                let title = ctx
+                    .user_db
+                    .as_ref()
                     .and_then(|d| d.get_conversation(session).ok())
                     .map(|c| c.title);
                 set("chat", Some(session.to_string()), title);

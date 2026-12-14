@@ -25,7 +25,7 @@ pub use auth::{
     TokenRedeemer, TokenValidator, CSRF_HEADER, LOGIN_LIFETIME_SECS,
 };
 pub use guests::{GuestInfo, GuestRefusal, GuestTrust, Guests, GUEST_TOOLS};
-pub use host_rpc::{HostRpc, HostRpcAccess, HostRpcFuture, NoHostRpc};
+pub use host_rpc::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture, NoHostRpc};
 pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
 pub use rpc_shell::ShellPtyBridge;

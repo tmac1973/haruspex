@@ -7,7 +7,7 @@
 use std::sync::{Arc, Weak};
 
 use haruspex_core::events::CoreEvent;
-use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcFuture};
+use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
 use haruspex_services::owner::clients::{Clients, Scope};
@@ -90,9 +90,9 @@ impl HostRpc for ServerHostRpc {
         self.services.access(cmd)
     }
 
-    fn call(&self, cmd: &str, args: Value) -> HostRpcFuture {
+    fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
         if !COMMANDS.contains(&cmd) {
-            return self.services.call(cmd, args);
+            return self.services.call(cmd, args, caller);
         }
         let host = self.host.clone();
         let cmd = cmd.to_string();

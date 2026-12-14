@@ -69,7 +69,10 @@ impl HaruspexCoreConfig {
 /// or owned directly by headless daemons / tests.
 pub struct HaruspexCore {
     pub data_dir: PathBuf,
+    /// The instance's own tables. A user's are reached through `scopes`.
     pub db: Arc<Database>,
+    /// Each user's tables, folders and events (`scope`).
+    pub scopes: crate::scope::UserScopes,
     pub models: ModelManager,
     pub events: EventBus,
     pub queue: Arc<InferenceQueue>,
@@ -125,9 +128,15 @@ impl HaruspexCore {
                 python_data_dir.clone(),
             )
         }));
+        let scopes = crate::scope::UserScopes::new(
+            cfg.db.clone(),
+            cfg.events.clone(),
+            python_data_dir.clone(),
+        );
         Self {
             data_dir: python_data_dir,
             db: cfg.db,
+            scopes,
             models,
             events: cfg.events,
             queue: cfg.queue,
@@ -173,7 +182,8 @@ impl HaruspexCore {
     /// sandbox's hold on working folders no session names any more.
     pub async fn forget_python_sessions(&self, session_ids: Vec<String>) {
         let db = self.db.clone();
-        let in_use = tokio::task::spawn_blocking(move || python_folders_in_use(&db))
+        let users: Vec<_> = self.scopes.all().into_iter().map(|s| s.db).collect();
+        let in_use = tokio::task::spawn_blocking(move || python_folders_in_use(&db, &users))
             .await
             .unwrap_or_default();
         self.python.forget_sessions(&session_ids, in_use).await;
@@ -348,11 +358,23 @@ impl HaruspexCore {
         self.desktop_interaction.read().ok().and_then(|g| g.clone())
     }
 
+    /// The agent's runtime for the instance's own user.
     pub fn agent_runtime(&self) -> AgentRuntime<'_> {
-        self.agent_runtime_on(&self.events)
+        AgentRuntime {
+            user_db: Some(self.scopes.local().db),
+            ..self.agent_runtime_on(&self.events)
+        }
     }
 
-    /// The agent's runtime, publishing on `bus`: a user's handle for their turn.
+    /// The agent's runtime for `scope`'s turn: its events carry the user,
+    /// and its tools reach their data.
+    fn agent_runtime_for<'a>(&'a self, scope: &'a crate::scope::UserScope) -> AgentRuntime<'a> {
+        AgentRuntime {
+            user_db: Some(scope.db.clone()),
+            ..self.agent_runtime_on(&scope.events)
+        }
+    }
+
     fn agent_runtime_on<'a>(&'a self, bus: &'a crate::events::EventBus) -> AgentRuntime<'a> {
         AgentRuntime {
             client: &self.inference,
@@ -363,6 +385,7 @@ impl HaruspexCore {
             calibrations: &self.calibrations,
             screen: self.screen.clone(),
             db: Some(self.db.clone()),
+            user_db: None,
         }
     }
 
@@ -376,9 +399,8 @@ impl HaruspexCore {
         cancel: CancellationToken,
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
-        // The turn's events are its user's (none on the desktop).
-        let bus = self.events.for_user(config.user_id.as_deref());
-        let runtime = self.agent_runtime_on(&bus);
+        let scope = config.scope.clone().unwrap_or_else(|| self.scopes.local());
+        let runtime = self.agent_runtime_for(&scope);
         let config = self.without_switched_off_tools(config);
         run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
     }
@@ -438,9 +460,8 @@ impl HaruspexCore {
         cancel: CancellationToken,
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
-        // The turn's events are its user's (none on the desktop).
-        let bus = self.events.for_user(config.user_id.as_deref());
-        let runtime = self.agent_runtime_on(&bus);
+        let scope = config.scope.clone().unwrap_or_else(|| self.scopes.local());
+        let runtime = self.agent_runtime_for(&scope);
         let config = self.without_switched_off_tools(config);
         run_ephemeral_turn(
             config,
@@ -458,17 +479,19 @@ impl HaruspexCore {
 /// The working folders that chats and Code sessions still name, which keep
 /// their Python sandbox grants. A WSL session's root is a Linux path that
 /// Windows Python never runs in.
-fn python_folders_in_use(db: &crate::db::Database) -> Vec<std::path::PathBuf> {
+fn python_folders_in_use(
+    db: &crate::db::Database,
+    users: &[crate::db::UserDb],
+) -> Vec<std::path::PathBuf> {
     let code = db
         .list_code_sessions()
         .unwrap_or_default()
         .into_iter()
         .filter(|s| s.wsl_distro.is_none())
         .map(|s| s.root);
-    let chats = db
-        .list_conversations()
-        .unwrap_or_default()
-        .into_iter()
+    let chats = users
+        .iter()
+        .flat_map(|u| u.list_conversations().unwrap_or_default())
         .filter_map(|c| c.working_dir);
     code.chain(chats)
         .filter(|p| !p.trim().is_empty())

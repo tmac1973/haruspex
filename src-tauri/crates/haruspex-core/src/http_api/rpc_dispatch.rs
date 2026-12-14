@@ -1,6 +1,7 @@
 //! Typed `POST /api/v1/rpc/{cmd}` dispatcher directly on `HttpApiState`
 //! enforcing `Role::Owner` vs `Role::Guest` RBAC per command.
 
+use crate::http_api::rpc_util::user_db;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -458,7 +459,7 @@ pub async fn handle_rpc(
             if !role.can_access_conversation(&parsed.id) {
                 return forbidden();
             }
-            match state.core.db.get_conversation(&parsed.id) {
+            match user_db!(state, role).get_conversation(&parsed.id) {
                 Ok(conv) => (StatusCode::OK, Json(json!(conv))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -511,7 +512,7 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            match build_home_snapshot(&state.core.db) {
+            match build_home_snapshot(&state.core.db, &user_db!(state, role)) {
                 Ok(snap) => (StatusCode::OK, Json(json!(snap))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -521,7 +522,7 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            match state.core.db.list_conversations() {
+            match user_db!(state, role).list_conversations() {
                 Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -547,7 +548,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.core.db.create_conversation(&parsed.id, &parsed.title) {
+            match user_db!(state, role).create_conversation(&parsed.id, &parsed.title) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -561,7 +562,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.core.db.delete_conversation(&parsed.id) {
+            match user_db!(state, role).delete_conversation(&parsed.id) {
                 Ok(()) => {
                     let core = state.core.clone();
                     tokio::spawn(async move { core.forget_python_sessions(vec![parsed.id]).await });
@@ -579,7 +580,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.core.db.search_conversations(&parsed.query) {
+            match user_db!(state, role).search_conversations(&parsed.query) {
                 Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -593,7 +594,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.core.db.save_message(
+            match user_db!(state, role).save_message(
                 &parsed.conversation_id,
                 &parsed.role,
                 &parsed.content,
@@ -614,7 +615,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.core.db.rename_conversation(&parsed.id, &parsed.title) {
+            match user_db!(state, role).rename_conversation(&parsed.id, &parsed.title) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -628,10 +629,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state
-                .core
-                .db
-                .replace_messages(&parsed.conversation_id, &parsed.messages)
+            match user_db!(state, role).replace_messages(&parsed.conversation_id, &parsed.messages)
             {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
@@ -646,11 +644,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state
-                .core
-                .db
-                .truncate_messages(&parsed.conversation_id, parsed.keep)
-            {
+            match user_db!(state, role).truncate_messages(&parsed.conversation_id, parsed.keep) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -664,9 +658,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state
-                .core
-                .db
+            match user_db!(state, role)
                 .update_last_message_steps(&parsed.conversation_id, parsed.steps.as_deref())
             {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
@@ -678,8 +670,9 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
-            let ids = conversation_ids(&state.core.db);
-            match state.core.db.clear_all_conversations() {
+            let db = user_db!(state, role);
+            let ids = conversation_ids(&db);
+            match db.clear_all_conversations() {
                 Ok(()) => {
                     let core = state.core.clone();
                     tokio::spawn(async move { core.forget_python_sessions(ids).await });
@@ -698,11 +691,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state
-                .core
-                .db
-                .set_conversation_unread(&parsed.id, parsed.unread)
-            {
+            match user_db!(state, role).set_conversation_unread(&parsed.id, parsed.unread) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -727,11 +716,7 @@ pub async fn handle_rpc(
                     Err(msg) => return forbidden_msg(msg),
                 }
             };
-            match state
-                .core
-                .db
-                .set_conversation_working_dir(&parsed.id, &safe_path)
-            {
+            match user_db!(state, role).set_conversation_working_dir(&parsed.id, &safe_path) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -747,7 +732,7 @@ pub async fn handle_rpc(
             };
             match state
                 .chat
-                .compact_conversation(&parsed.conversation_id)
+                .compact_conversation(&parsed.conversation_id, role.user_id())
                 .await
             {
                 Ok(summary) => (StatusCode::OK, Json(json!(summary))).into_response(),
@@ -1018,7 +1003,10 @@ pub async fn handle_rpc(
                 if access == crate::http_api::HostRpcAccess::Admin {
                     log::info!("[api] device {device}: {cmd}");
                 }
-                return match state.host_rpc.call(cmd.as_str(), args).await {
+                let caller = crate::http_api::HostRpcCaller {
+                    user_id: role.user_id().map(str::to_string),
+                };
+                return match state.host_rpc.call(cmd.as_str(), args, caller).await {
                     Ok(value) => (StatusCode::OK, Json(value)).into_response(),
                     Err(e) => {
                         redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response()
@@ -1038,7 +1026,8 @@ pub async fn handle_rpc(
                 return resp;
             }
             if let Some(resp) =
-                crate::http_api::rpc_notebooks::dispatch(&state, cmd.as_str(), args.clone()).await
+                crate::http_api::rpc_notebooks::dispatch(&state, &role, cmd.as_str(), args.clone())
+                    .await
             {
                 return resp;
             }
@@ -1062,7 +1051,7 @@ pub async fn handle_rpc(
 }
 
 /// Every chat's id, for what goes with them when they're all cleared.
-fn conversation_ids(db: &crate::db::Database) -> Vec<String> {
+fn conversation_ids(db: &crate::db::UserDb) -> Vec<String> {
     db.list_conversations()
         .unwrap_or_default()
         .into_iter()

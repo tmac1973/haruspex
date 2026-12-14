@@ -389,10 +389,11 @@ pub struct AgentTurnConfig {
     pub job_scope: Option<std::sync::Arc<crate::tools::native::job_scope::JobTurnScope>>,
     /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
     pub skill_docs: std::collections::HashMap<String, String>,
-    /// The server user the turn is for: its events are stamped with them
-    /// ([`crate::events::EventBus::for_user`]). None on the desktop, on a
-    /// server with no users, and for the instance's own turns (jobs).
-    pub user_id: Option<String>,
+    /// Whose turn it is: its events are stamped with them, and its tools
+    /// reach their data. None is the instance's own user
+    /// ([`crate::scope::UserScopes::local`]): the desktop's, a server's with
+    /// no users, and the instance's own turns (jobs, for now).
+    pub scope: Option<crate::scope::UserScope>,
 }
 
 /// What only the host that starts a turn decides for it: the Desktop window,
@@ -465,8 +466,13 @@ impl AgentTurnConfig {
             write_guard: None,
             job_scope: None,
             skill_docs: std::collections::HashMap::new(),
-            user_id: None,
+            scope: None,
         }
+    }
+
+    /// The server user the turn is for, if any.
+    pub fn user_id(&self) -> Option<&str> {
+        self.scope.as_ref().and_then(|s| s.user_id())
     }
 
     /// True if `tool_name` is allowed by `denied_tools`, `mcp_allowlist` and `tool_allowlist`.

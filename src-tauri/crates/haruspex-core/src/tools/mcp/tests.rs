@@ -155,6 +155,7 @@ fn ctx(user: Arc<User>, db: Option<Arc<Database>>, workdir: Option<&Path>) -> To
         read_only: false,
         workdir: workdir.map(Path::to_path_buf),
         db,
+        user_db: None,
         bus: EventBus::new(4),
         redactor: SecretRedactor::new(),
         screen: Arc::new(NoopScreenCaptureService),

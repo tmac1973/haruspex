@@ -632,8 +632,8 @@ impl CodeTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
-        cfg.user_id = req.user_id.clone();
-        let turn_user = cfg.user_id.clone();
+        cfg.scope = Some(self.core.scopes.get(req.user_id.as_deref())?);
+        let turn_user = req.user_id.clone();
         cfg.defer_tools = Some(defer_tools);
         cfg.read_only = req.read_only;
         cfg.workdir = Some(repo_path.clone());

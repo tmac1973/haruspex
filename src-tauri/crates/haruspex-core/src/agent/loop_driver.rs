@@ -52,6 +52,8 @@ pub struct AgentRuntime<'a> {
     pub calibrations: &'a TokenCalibrationMap,
     pub screen: Arc<dyn ScreenCaptureService>,
     pub db: Option<Arc<Database>>,
+    /// The turn's user's tables.
+    pub user_db: Option<crate::db::UserDb>,
 }
 
 /// The tools the turn's external delegate hosts for it, less any the turn
@@ -266,6 +268,7 @@ pub async fn run_agent_loop(
         read_only: config.read_only,
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
+        user_db: runtime.user_db.clone(),
         bus: runtime.bus.clone(),
         redactor: runtime.redactor.clone(),
         screen: runtime.screen.clone(),

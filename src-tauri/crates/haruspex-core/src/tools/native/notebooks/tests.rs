@@ -30,6 +30,7 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
         external: None,
         screen: Arc::new(NoopScreenCaptureService),
         db: Some(db.clone()),
+        user_db: None,
         bus: EventBus::default(),
         redactor: SecretRedactor::new(),
         cancel: CancellationToken::new(),

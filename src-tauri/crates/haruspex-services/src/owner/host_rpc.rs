@@ -21,7 +21,7 @@
 //! browser uploads to `/api/v1/upload/staged` first, or downloads from
 //! `/api/v1/media/staged/{id}` after.
 
-use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcFuture};
+use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -590,10 +590,10 @@ impl HostRpc for EnvHostRpc {
         COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a)
     }
 
-    fn call(&self, cmd: &str, args: Value) -> HostRpcFuture {
+    fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
         let env = self.0.clone();
         let cmd = cmd.to_string();
-        Box::pin(async move { call(env, &cmd, args).await })
+        Box::pin(async move { call(env, &cmd, args, caller).await })
     }
 }
 
@@ -658,7 +658,12 @@ async fn llama_server_action(env: &dyn HostRpcEnv, action: &str) -> Result<Value
     }
 }
 
-async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value, String> {
+async fn call(
+    env: Arc<dyn HostRpcEnv>,
+    cmd: &str,
+    args: Value,
+    caller: HostRpcCaller,
+) -> Result<Value, String> {
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
     match cmd {
@@ -1023,7 +1028,12 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
         }
         "memory_extract_now" => {
             let a: LeftChat = parse(args)?;
-            crate::memory::commands::memory_extract_now(e.chat_turns(), a.conversation_id).await?;
+            crate::memory::commands::memory_extract_now(
+                e.chat_turns(),
+                caller.user_id.as_deref(),
+                a.conversation_id,
+            )
+            .await?;
             Ok(Value::Null)
         }
         "memory_extract_cancel" => {

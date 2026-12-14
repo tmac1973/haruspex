@@ -189,6 +189,30 @@ impl Drop for EphemeralEntry {
     }
 }
 
+/// Who started a turn: the window, or a browser and the server user in it.
+#[derive(Clone, Debug, Default)]
+pub struct TurnCaller {
+    /// From a browser, not the window.
+    pub remote: bool,
+    /// The server user, if any.
+    pub user_id: Option<String>,
+}
+
+impl TurnCaller {
+    /// The desktop's window.
+    pub fn window() -> Self {
+        Self::default()
+    }
+
+    /// A browser, for `user_id` (none on a server with no users).
+    pub fn browser(user_id: Option<&str>) -> Self {
+        Self {
+            remote: true,
+            user_id: user_id.map(str::to_string),
+        }
+    }
+}
+
 impl ChatTurnService {
     pub fn new(core: Arc<HaruspexCore>) -> Self {
         let test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>> =
@@ -349,12 +373,13 @@ impl ChatTurnService {
         extras: TurnExtras,
     ) -> Result<ChatTurnAck, String> {
         let TurnExtras { done, step_limit } = extras;
+        let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let conv_id = req.conversation_id.clone();
         let images = req.images.clone().unwrap_or_default();
         let stored_user_content = encode_stored_message_content(&req.content, &images);
         // Ensure conversation exists before saving the user message, avoiding
         // duplicate user rows when the caller already persisted the turn.
-        let already_saved = match self.core.db.get_conversation(&conv_id) {
+        let already_saved = match scope.db.get_conversation(&conv_id) {
             Ok(existing) => existing
                 .messages
                 .last()
@@ -365,12 +390,12 @@ impl ChatTurnService {
                 .unwrap_or(false),
             Err(_) => {
                 let title: String = req.content.chars().take(60).collect();
-                self.core.db.create_conversation(&conv_id, &title)?;
+                scope.db.create_conversation(&conv_id, &title)?;
                 false
             }
         };
         if !already_saved {
-            self.core
+            scope
                 .db
                 .save_message(&conv_id, "user", &stored_user_content, None, None, None)?;
         }
@@ -461,7 +486,7 @@ impl ChatTurnService {
             system_prompt.push_str(DEEP_RESEARCH_HINT);
         }
 
-        let conv = self.core.db.get_conversation(&conv_id)?;
+        let conv = scope.db.get_conversation(&conv_id)?;
         let recall_query = {
             let mut user_texts: Vec<String> = conv
                 .messages
@@ -491,7 +516,7 @@ impl ChatTurnService {
 
         let mut cfg = AgentTurnConfig::new(conv_id.clone(), turn_id.clone(), descriptor.clone());
         cfg.profile = ToolModeProfile::Chat;
-        cfg.user_id = req.user_id.clone();
+        cfg.scope = Some(scope.clone());
         cfg.defer_tools = Some(defer_tools);
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
@@ -548,8 +573,8 @@ impl ChatTurnService {
             if !recalled.is_empty() {
                 // Shown while the answer streams; the saved answer carries
                 // the same step.
-                core.events
-                    .for_user(cfg.user_id.as_deref())
+                scope
+                    .events
                     .publish(recall_step_event(&conv_id_clone, &turn_id_clone, &recalled));
             }
             let result = core
@@ -571,7 +596,7 @@ impl ChatTurnService {
                     } else {
                         serde_json::to_string(&steps).ok()
                     };
-                    let _ = core.db.save_message(
+                    let _ = scope.db.save_message(
                         &conv_id_clone,
                         "assistant",
                         &turn_res.final_answer,
@@ -580,7 +605,7 @@ impl ChatTurnService {
                         steps_json.as_deref(),
                     );
                     if mem_enabled {
-                        mem_scheduler.note_turn_finished(&conv_id_clone);
+                        mem_scheduler.note_turn_finished(scope.user_id(), &conv_id_clone);
                     }
                 }
             }
@@ -601,8 +626,8 @@ impl ChatTurnService {
     /// Start a turn in a notebook's own chat. It is told which notebook it is
     /// in and what that holds now, works in the folder the user picked for
     /// the notebook's chat or else its scratch folder, and is held to
-    /// Settings → Notebooks → Max steps. `remote`: the turn comes from a
-    /// browser, which always gets a limit.
+    /// Settings → Notebooks → Max steps; a turn from a browser always gets a
+    /// limit.
     pub fn send_notebook_turn(
         &self,
         notebook_id: &str,
@@ -610,9 +635,15 @@ impl ChatTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
         host: HostTurnOptions,
-        remote: bool,
+        from: TurnCaller,
     ) -> Result<ChatTurnAck, String> {
-        let conversation_id = self.core.db.conversation_for_notebook(notebook_id)?;
+        let TurnCaller { remote, user_id } = from;
+        let conversation_id = self
+            .core
+            .scopes
+            .get(user_id.as_deref())?
+            .db
+            .conversation_for_notebook(notebook_id)?;
         let detail = self.core.db.notebook_get(notebook_id)?;
         let ui = get_section_value(&self.core.db, SettingsSection::Ui)
             .ok()
@@ -636,7 +667,7 @@ impl ChatTurnService {
             .collect::<Vec<_>>()
             .join("\n\n");
         let req = ChatSendTurnRequest {
-            user_id: None,
+            user_id,
             denied_tools: Default::default(),
             conversation_id,
             content,
@@ -662,8 +693,13 @@ impl ChatTurnService {
     }
 
     /// Compact older turns of `conversation_id` into a leading summary message.
-    pub async fn compact_conversation(&self, conversation_id: &str) -> Result<String, String> {
-        let conv = self.core.db.get_conversation(conversation_id)?;
+    pub async fn compact_conversation(
+        &self,
+        conversation_id: &str,
+        user_id: Option<&str>,
+    ) -> Result<String, String> {
+        let scope = self.core.scopes.get(user_id)?;
+        let conv = scope.db.get_conversation(conversation_id)?;
         let turns: Vec<ChatMessage> = conv
             .messages
             .iter()
@@ -730,7 +766,7 @@ impl ChatTurnService {
                 steps: None,
             });
         }
-        self.core.db.replace_messages(conversation_id, &new_msgs)?;
+        scope.db.replace_messages(conversation_id, &new_msgs)?;
         Ok(summary_text)
     }
 

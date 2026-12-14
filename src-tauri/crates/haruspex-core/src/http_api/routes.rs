@@ -1,6 +1,7 @@
 //! Unified Axum HTTP/SSE router operating directly on `Arc<HaruspexCore>`
 //! for Owner Web UI, Guest-scoped Web UI, and 2-hop Rust↔Rust peer routing.
 
+use crate::http_api::rpc_util::user_db;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -354,7 +355,7 @@ async fn get_home(
         )
             .into_response();
     }
-    match build_home_snapshot(&state.core.db) {
+    match build_home_snapshot(&state.core.db, &user_db!(state, role)) {
         Ok(snap) => (StatusCode::OK, Json(json!(snap))).into_response(),
         Err(e) => {
             redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
@@ -374,7 +375,7 @@ async fn list_conversations(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    let all = match state.core.db.list_conversations() {
+    let all = match user_db!(state, role).list_conversations() {
         Ok(v) => v,
         Err(e) => {
             return redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
@@ -404,7 +405,7 @@ async fn get_conversation(
     if !role.can_access_conversation(&id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
-    match state.core.db.get_conversation(&id) {
+    match user_db!(state, role).get_conversation(&id) {
         Ok(conv) => (StatusCode::OK, Json(json!(conv))).into_response(),
         Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
     }

@@ -1489,7 +1489,7 @@ mod tests {
         *fake.polls.lock().unwrap() = vec![done()];
         let server = serve(fake.clone()).await;
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("media_song_cache");
         let folder = crate::test_util::temp_dir("media_song_folder");
 

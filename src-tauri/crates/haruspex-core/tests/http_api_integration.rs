@@ -150,7 +150,12 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
         }
     }
 
-    fn call(&self, cmd: &str, args: Value) -> haruspex_core::http_api::HostRpcFuture {
+    fn call(
+        &self,
+        cmd: &str,
+        args: Value,
+        _: haruspex_core::http_api::HostRpcCaller,
+    ) -> haruspex_core::http_api::HostRpcFuture {
         let cmd = cmd.to_string();
         Box::pin(async move {
             if args.get("fail").is_some() {
@@ -209,13 +214,15 @@ async fn spawn_api_node_from(
 ) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("api.db")).unwrap());
-    db.create_conversation("owner-conv", "Owner Chat").unwrap();
-    db.create_conversation("guest-conv", "Guest Chat").unwrap();
-
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
     )));
+    let user = core.scopes.local().db;
+    user.create_conversation("owner-conv", "Owner Chat")
+        .unwrap();
+    user.create_conversation("guest-conv", "Guest Chat")
+        .unwrap();
     let chat = Arc::new(ChatTurnService::new(core.clone()));
     chat.set_test_descriptor(Some(mock_descriptor(llm_url.to_string())));
     let jobs = Arc::new(JobRunner::new(core.clone()));
@@ -389,7 +396,12 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
 
     // Wait for assistant reply to commit with "Got: blue".
     for _ in 0..100 {
-        let conv = core.db.get_conversation("guest-conv").unwrap();
+        let conv = core
+            .scopes
+            .local()
+            .db
+            .get_conversation("guest-conv")
+            .unwrap();
         if conv.messages.iter().any(|m| m.role == "assistant") {
             assert!(conv.messages.last().unwrap().content.contains("Got: blue"));
             break;
@@ -1033,7 +1045,7 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .await
         .unwrap();
     assert_eq!(unread.status(), StatusCode::OK);
-    let listed = core.db.list_conversations().unwrap();
+    let listed = core.scopes.local().db.list_conversations().unwrap();
     assert!(listed.iter().any(|c| c.id == "owner-conv" && c.unread));
 }
 
@@ -1138,7 +1150,7 @@ async fn guest_chat_link_cookie_chats_names_and_limits() {
         .await
         .unwrap();
     assert_eq!(sent.status(), StatusCode::OK);
-    let saved = core.db.get_conversation(&conv).unwrap();
+    let saved = core.scopes.local().db.get_conversation(&conv).unwrap();
     assert_eq!(saved.title, "Ana: hello there");
     // Another chat is not this guest's; a long message is refused.
     let other = as_guest(reqwest::Method::POST, "/api/v1/rpc/chat_send_turn", &cookie)

@@ -17,8 +17,11 @@ pub struct HomeDashboardSnapshot {
 }
 
 /// Build a consolidated Home dashboard snapshot directly from SQLite.
-pub fn build_home_snapshot(db: &Database) -> Result<HomeDashboardSnapshot, String> {
-    let conversations = db.list_conversations().unwrap_or_default();
+pub fn build_home_snapshot(
+    db: &Database,
+    user: &crate::db::UserDb,
+) -> Result<HomeDashboardSnapshot, String> {
+    let conversations = user.list_conversations().unwrap_or_default();
     let jobs = db.list_jobs().unwrap_or_default();
     let code_sessions = db.list_code_sessions().unwrap_or_default();
     let memory_count = db.count_memories().unwrap_or(0);
@@ -37,8 +40,9 @@ mod tests {
     #[test]
     fn builds_home_snapshot_from_in_memory_db() {
         let db = Database::open_in_memory();
-        db.create_conversation("c1", "Hello").unwrap();
-        let snap = build_home_snapshot(&db).unwrap();
+        let user = crate::db::UserDb::over(&db);
+        user.create_conversation("c1", "Hello").unwrap();
+        let snap = build_home_snapshot(&db, &user).unwrap();
         assert_eq!(snap.conversations.len(), 1);
         assert_eq!(snap.memory_count, 0);
     }

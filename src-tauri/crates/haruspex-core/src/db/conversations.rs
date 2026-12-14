@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::params;
 
-impl Database {
+impl UserDb {
     pub fn list_conversations(&self) -> Result<Vec<ConversationSummary>, String> {
         let conn = self.conn();
         let mut stmt = conn

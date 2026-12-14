@@ -1079,7 +1079,7 @@ pub mod fake {
 
     pub fn caches() -> Caches {
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         let audio = crate::test_util::temp_dir("video_audio_cache");
         let image = crate::test_util::temp_dir("video_image_cache");
         Caches {

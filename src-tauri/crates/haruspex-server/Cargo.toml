@@ -27,5 +27,6 @@ url = "2.5.8"
 libc = "0.2.183"
 
 [dev-dependencies]
+haruspex-core = { path = "../haruspex-core", features = ["test-util"] }
 tempfile = "3"
 haruspex-services = { path = "../haruspex-services", features = ["test-util"] }

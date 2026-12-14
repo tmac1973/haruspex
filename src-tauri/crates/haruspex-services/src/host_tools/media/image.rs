@@ -1792,7 +1792,7 @@ mod tests {
     async fn a_picture_is_kept_in_the_cache_and_saved_where_the_call_said() {
         use super::super::SaveTarget;
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("media_image_cache");
         let folder = crate::test_util::temp_dir("media_image_folder");
 

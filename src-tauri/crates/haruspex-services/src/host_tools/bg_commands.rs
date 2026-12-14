@@ -176,6 +176,7 @@ mod tests {
             external: None,
             screen: Arc::new(NoopScreenCaptureService),
             db: None,
+            user_db: None,
             bus: haruspex_core::events::EventBus::default(),
             redactor: haruspex_core::secrets::SecretRedactor::new(),
             cancel: haruspex_core::inference::CancellationToken::new(),

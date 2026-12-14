@@ -490,7 +490,7 @@ mod tests {
         let dump = db.notebook_backup_dump().unwrap();
         db.notebook_update(&id, Some("Changed"), None, None)
             .unwrap();
-        db.conversation_for_notebook(&id).unwrap();
+        db.user().conversation_for_notebook(&id).unwrap();
         let other = db.notebook_create("Newer", &[]).unwrap();
         let counts = db
             .notebook_backup_load(&dump, RestoreMode::Replace, 42)

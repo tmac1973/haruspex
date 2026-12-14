@@ -28,10 +28,10 @@ fn migration_creates_tables() {
 #[test]
 fn create_and_list_conversations() {
     let db = test_db();
-    db.create_conversation("id1", "First chat").unwrap();
-    db.create_conversation("id2", "Second chat").unwrap();
+    db.user().create_conversation("id1", "First chat").unwrap();
+    db.user().create_conversation("id2", "Second chat").unwrap();
 
-    let convs = db.list_conversations().unwrap();
+    let convs = db.user().list_conversations().unwrap();
     assert_eq!(convs.len(), 2);
     let ids: Vec<&str> = convs.iter().map(|c| c.id.as_str()).collect();
     assert!(ids.contains(&"id1"));
@@ -41,13 +41,15 @@ fn create_and_list_conversations() {
 #[test]
 fn save_and_get_messages() {
     let db = test_db();
-    db.create_conversation("c1", "Test").unwrap();
-    db.save_message("c1", "user", "Hello", None, None, None)
+    db.user().create_conversation("c1", "Test").unwrap();
+    db.user()
+        .save_message("c1", "user", "Hello", None, None, None)
         .unwrap();
-    db.save_message("c1", "assistant", "Hi there!", None, None, None)
+    db.user()
+        .save_message("c1", "assistant", "Hi there!", None, None, None)
         .unwrap();
 
-    let conv = db.get_conversation("c1").unwrap();
+    let conv = db.user().get_conversation("c1").unwrap();
     assert_eq!(conv.messages.len(), 2);
     assert_eq!(conv.messages[0].role, "user");
     assert_eq!(conv.messages[0].content, "Hello");
@@ -59,15 +61,17 @@ fn save_and_get_messages() {
 #[test]
 fn cascade_delete() {
     let db = test_db();
-    db.create_conversation("c1", "Test").unwrap();
-    db.save_message("c1", "user", "msg1", None, None, None)
+    db.user().create_conversation("c1", "Test").unwrap();
+    db.user()
+        .save_message("c1", "user", "msg1", None, None, None)
         .unwrap();
-    db.save_message("c1", "assistant", "msg2", None, None, None)
+    db.user()
+        .save_message("c1", "assistant", "msg2", None, None, None)
         .unwrap();
 
-    db.delete_conversation("c1").unwrap();
+    db.user().delete_conversation("c1").unwrap();
 
-    let convs = db.list_conversations().unwrap();
+    let convs = db.user().list_conversations().unwrap();
     assert_eq!(convs.len(), 0);
 
     // Messages should be gone too
@@ -81,33 +85,37 @@ fn cascade_delete() {
 #[test]
 fn rename_conversation() {
     let db = test_db();
-    db.create_conversation("c1", "Old title").unwrap();
-    db.rename_conversation("c1", "New title").unwrap();
+    db.user().create_conversation("c1", "Old title").unwrap();
+    db.user().rename_conversation("c1", "New title").unwrap();
 
-    let convs = db.list_conversations().unwrap();
+    let convs = db.user().list_conversations().unwrap();
     assert_eq!(convs[0].title, "New title");
 }
 
 #[test]
 fn conversation_unread_round_trips() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
-    assert!(!db.list_conversations().unwrap()[0].unread);
+    db.user().create_conversation("c1", "Chat").unwrap();
+    assert!(!db.user().list_conversations().unwrap()[0].unread);
 
-    db.set_conversation_unread("c1", true).unwrap();
-    assert!(db.list_conversations().unwrap()[0].unread);
+    db.user().set_conversation_unread("c1", true).unwrap();
+    assert!(db.user().list_conversations().unwrap()[0].unread);
 
-    db.set_conversation_unread("c1", false).unwrap();
-    assert!(!db.list_conversations().unwrap()[0].unread);
+    db.user().set_conversation_unread("c1", false).unwrap();
+    assert!(!db.user().list_conversations().unwrap()[0].unread);
 }
 
 #[test]
 fn conversation_working_dir_is_adopted_once_then_kept() {
     let db = test_db();
-    db.create_conversation("old", "Old").unwrap();
-    db.create_conversation("new", "New").unwrap();
-    db.create_conversation("api", "Made over the API").unwrap();
-    db.set_conversation_working_dir("new", "/mine").unwrap();
+    db.user().create_conversation("old", "Old").unwrap();
+    db.user().create_conversation("new", "New").unwrap();
+    db.user()
+        .create_conversation("api", "Made over the API")
+        .unwrap();
+    db.user()
+        .set_conversation_working_dir("new", "/mine")
+        .unwrap();
     // A chat saved before each had a folder of its own.
     db.conn()
         .execute(
@@ -116,7 +124,8 @@ fn conversation_working_dir_is_adopted_once_then_kept() {
         )
         .unwrap();
     let dir = |id: &str| {
-        db.list_conversations()
+        db.user()
+            .list_conversations()
             .unwrap()
             .into_iter()
             .find(|c| c.id == id)
@@ -125,85 +134,101 @@ fn conversation_working_dir_is_adopted_once_then_kept() {
     };
     assert_eq!(dir("old"), None);
 
-    db.adopt_conversation_working_dir("/shared").unwrap();
+    db.user().adopt_conversation_working_dir("/shared").unwrap();
     assert_eq!(dir("old").as_deref(), Some("/shared"));
     assert_eq!(dir("new").as_deref(), Some("/mine"));
     // A chat made now starts with no folder and isn't given the old one.
     assert_eq!(dir("api").as_deref(), Some(""));
 
-    db.set_conversation_working_dir("old", "").unwrap();
-    db.adopt_conversation_working_dir("/later").unwrap();
+    db.user().set_conversation_working_dir("old", "").unwrap();
+    db.user().adopt_conversation_working_dir("/later").unwrap();
     assert_eq!(dir("old").as_deref(), Some(""));
 }
 
 #[test]
 fn clear_all() {
     let db = test_db();
-    db.create_conversation("c1", "Chat 1").unwrap();
-    db.create_conversation("c2", "Chat 2").unwrap();
-    db.save_message("c1", "user", "msg", None, None, None)
+    db.user().create_conversation("c1", "Chat 1").unwrap();
+    db.user().create_conversation("c2", "Chat 2").unwrap();
+    db.user()
+        .save_message("c1", "user", "msg", None, None, None)
         .unwrap();
 
-    db.clear_all_conversations().unwrap();
+    db.user().clear_all_conversations().unwrap();
 
-    assert_eq!(db.list_conversations().unwrap().len(), 0);
+    assert_eq!(db.user().list_conversations().unwrap().len(), 0);
 }
 
 #[test]
 fn chat_search_finds_what_was_said_not_tool_results() {
     let db = test_db();
-    db.create_conversation("soup", "Dinner").unwrap();
-    db.create_conversation("bike", "Repairs").unwrap();
-    db.save_message("soup", "user", "Ideas for a lentil soup?", None, None, None)
+    db.user().create_conversation("soup", "Dinner").unwrap();
+    db.user().create_conversation("bike", "Repairs").unwrap();
+    db.user()
+        .save_message("soup", "user", "Ideas for a lentil soup?", None, None, None)
         .unwrap();
-    db.save_message(
-        "soup",
-        "assistant",
-        "Try red lentils with cumin.",
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    db.save_message("bike", "user", "My chain skips", None, None, None)
+    db.user()
+        .save_message(
+            "soup",
+            "assistant",
+            "Try red lentils with cumin.",
+            None,
+            None,
+            None,
+        )
         .unwrap();
-    db.save_message(
-        "bike",
-        "tool",
-        "lentil soup recipe page",
-        None,
-        Some("t1"),
-        None,
-    )
-    .unwrap();
+    db.user()
+        .save_message("bike", "user", "My chain skips", None, None, None)
+        .unwrap();
+    db.user()
+        .save_message(
+            "bike",
+            "tool",
+            "lentil soup recipe page",
+            None,
+            Some("t1"),
+            None,
+        )
+        .unwrap();
 
     // A prefix of each word; every word must match.
-    assert_eq!(db.search_conversations("lent").unwrap(), ["soup"]);
-    assert_eq!(db.search_conversations("red cumin").unwrap(), ["soup"]);
-    assert!(db.search_conversations("red chain").unwrap().is_empty());
+    assert_eq!(db.user().search_conversations("lent").unwrap(), ["soup"]);
+    assert_eq!(
+        db.user().search_conversations("red cumin").unwrap(),
+        ["soup"]
+    );
+    assert!(db
+        .user()
+        .search_conversations("red chain")
+        .unwrap()
+        .is_empty());
     // Quotes and stars are only separators, never FTS syntax.
-    assert_eq!(db.search_conversations("\"chain*\"").unwrap(), ["bike"]);
-    assert!(db.search_conversations("  ").unwrap().is_empty());
+    assert_eq!(
+        db.user().search_conversations("\"chain*\"").unwrap(),
+        ["bike"]
+    );
+    assert!(db.user().search_conversations("  ").unwrap().is_empty());
 
-    db.delete_conversation("soup").unwrap();
-    assert!(db.search_conversations("lentil").unwrap().is_empty());
-    db.clear_all_conversations().unwrap();
-    assert!(db.search_conversations("chain").unwrap().is_empty());
+    db.user().delete_conversation("soup").unwrap();
+    assert!(db.user().search_conversations("lentil").unwrap().is_empty());
+    db.user().clear_all_conversations().unwrap();
+    assert!(db.user().search_conversations("chain").unwrap().is_empty());
 }
 
 #[test]
 fn chat_search_indexes_chats_saved_before_it_existed() {
     let db = test_db();
-    db.create_conversation("old", "Old chat").unwrap();
-    db.save_message("old", "user", "kayak routes", None, None, None)
+    db.user().create_conversation("old", "Old chat").unwrap();
+    db.user()
+        .save_message("old", "user", "kayak routes", None, None, None)
         .unwrap();
     {
         let conn = db.conn.lock().unwrap();
         conn.execute("DELETE FROM messages_fts", []).unwrap();
     }
-    assert!(db.search_conversations("kayak").unwrap().is_empty());
+    assert!(db.user().search_conversations("kayak").unwrap().is_empty());
     db.migrate().unwrap();
-    assert_eq!(db.search_conversations("kayak").unwrap(), ["old"]);
+    assert_eq!(db.user().search_conversations("kayak").unwrap(), ["old"]);
 }
 
 #[test]
@@ -1416,8 +1441,8 @@ fn recover_orphan_runs_preserves_existing_finished_at() {
 #[test]
 fn save_message_with_tool_calls() {
     let db = test_db();
-    db.create_conversation("c1", "Test").unwrap();
-    db.save_message(
+    db.user().create_conversation("c1", "Test").unwrap();
+    db.user().save_message(
             "c1",
             "assistant",
             "",
@@ -1426,17 +1451,18 @@ fn save_message_with_tool_calls() {
             None,
         )
         .unwrap();
-    db.save_message(
-        "c1",
-        "tool",
-        "search results here",
-        None,
-        Some("call_1"),
-        None,
-    )
-    .unwrap();
+    db.user()
+        .save_message(
+            "c1",
+            "tool",
+            "search results here",
+            None,
+            Some("call_1"),
+            None,
+        )
+        .unwrap();
 
-    let conv = db.get_conversation("c1").unwrap();
+    let conv = db.user().get_conversation("c1").unwrap();
     assert_eq!(conv.messages.len(), 2);
     assert!(conv.messages[0].tool_calls.is_some());
     assert_eq!(conv.messages[1].tool_call_id.as_deref(), Some("call_1"));
@@ -1563,7 +1589,7 @@ fn memory_insert_and_list_round_trips() {
 #[test]
 fn deleting_the_source_conversation_keeps_the_memory() {
     let db = test_db();
-    db.create_conversation("conv-1", "Chat").unwrap();
+    db.user().create_conversation("conv-1", "Chat").unwrap();
     db.insert_memory(
         "Lives in Toronto",
         "fact",
@@ -1575,7 +1601,7 @@ fn deleting_the_source_conversation_keeps_the_memory() {
     )
     .unwrap();
 
-    db.delete_conversation("conv-1").unwrap();
+    db.user().delete_conversation("conv-1").unwrap();
 
     assert_eq!(db.count_memories().unwrap(), 1);
     assert_eq!(
@@ -1944,7 +1970,8 @@ fn list_filters_by_content_substring() {
 #[test]
 fn list_resolves_the_source_conversation_title() {
     let db = test_db();
-    db.create_conversation("conv-1", "Editor preferences")
+    db.user()
+        .create_conversation("conv-1", "Editor preferences")
         .unwrap();
     db.insert_memory(
         "Prefers tabs.",
@@ -1960,7 +1987,7 @@ fn list_resolves_the_source_conversation_title() {
     let rows = db.list_memories(0, 10, None).unwrap();
     assert_eq!(rows[0].source_title.as_deref(), Some("Editor preferences"));
 
-    db.delete_conversation("conv-1").unwrap();
+    db.user().delete_conversation("conv-1").unwrap();
     let after = db.list_memories(0, 10, None).unwrap();
     assert_eq!(
         after.len(),
@@ -1975,7 +2002,8 @@ fn list_resolves_the_source_conversation_title() {
 #[test]
 fn search_leaves_the_source_title_unresolved() {
     let db = test_db();
-    db.create_conversation("conv-1", "Editor preferences")
+    db.user()
+        .create_conversation("conv-1", "Editor preferences")
         .unwrap();
     db.insert_memory(
         "Prefers tabs.",
@@ -2001,7 +2029,7 @@ fn search_leaves_the_source_title_unresolved() {
 #[test]
 fn memory_cursor_defaults_to_enabled_and_unextracted() {
     let db = test_db();
-    db.create_conversation("conv-1", "Chat").unwrap();
+    db.user().create_conversation("conv-1", "Chat").unwrap();
 
     let cursor = db.get_memory_cursor("conv-1").unwrap();
     assert!(cursor.memory_enabled);
@@ -2023,7 +2051,7 @@ fn memory_cursor_of_a_missing_conversation_reads_as_disabled() {
 #[test]
 fn memory_enabled_flag_persists_both_ways() {
     let db = test_db();
-    db.create_conversation("conv-1", "Chat").unwrap();
+    db.user().create_conversation("conv-1", "Chat").unwrap();
 
     db.set_memory_enabled("conv-1", false).unwrap();
     assert!(!db.get_memory_cursor("conv-1").unwrap().memory_enabled);
@@ -2038,7 +2066,7 @@ fn memory_enabled_flag_persists_both_ways() {
 #[test]
 fn the_watermark_advances_but_never_retreats() {
     let db = test_db();
-    db.create_conversation("conv-1", "Chat").unwrap();
+    db.user().create_conversation("conv-1", "Chat").unwrap();
 
     db.set_memory_extracted_to("conv-1", 12).unwrap();
     assert_eq!(
@@ -2139,8 +2167,8 @@ fn reinserting_the_same_bytes_keeps_the_first_provenance() {
 #[test]
 fn deleting_a_conversation_orphans_only_its_own_images() {
     let db = test_db();
-    db.create_conversation("c1", "One").unwrap();
-    db.create_conversation("c2", "Two").unwrap();
+    db.user().create_conversation("c1", "One").unwrap();
+    db.user().create_conversation("c2", "Two").unwrap();
 
     let solo = "c".repeat(64);
     let shared = "d".repeat(64);
@@ -2155,7 +2183,7 @@ fn deleting_a_conversation_orphans_only_its_own_images() {
 
     assert!(db.unreferenced_image_hashes().unwrap().is_empty());
 
-    db.delete_conversation("c1").unwrap();
+    db.user().delete_conversation("c1").unwrap();
 
     // The cascade unlinked c1's rows; only the image nothing else references
     // is now collectable.
@@ -2178,7 +2206,7 @@ fn deleting_a_conversation_orphans_only_its_own_images() {
 #[test]
 fn linking_the_same_image_twice_is_a_no_op() {
     let db = test_db();
-    db.create_conversation("c1", "One").unwrap();
+    db.user().create_conversation("c1", "One").unwrap();
     let hash = "e".repeat(64);
     db.insert_image(&img(&hash, "https://e.com/x.jpg", 10))
         .unwrap();
@@ -2186,7 +2214,7 @@ fn linking_the_same_image_twice_is_a_no_op() {
     db.link_image("c1", &hash).unwrap();
     db.link_image("c1", &hash).unwrap();
 
-    db.delete_conversation("c1").unwrap();
+    db.user().delete_conversation("c1").unwrap();
     assert_eq!(db.unreferenced_image_hashes().unwrap(), vec![hash]);
 }
 
@@ -2219,7 +2247,7 @@ fn eviction_takes_least_recently_used_until_under_cap() {
 #[test]
 fn eviction_ignores_whether_an_image_is_referenced() {
     let db = test_db();
-    db.create_conversation("c1", "One").unwrap();
+    db.user().create_conversation("c1", "One").unwrap();
     let hash = "f".repeat(64);
     db.insert_image(&img(&hash, "https://e.com/x.jpg", 100))
         .unwrap();
@@ -2286,7 +2314,7 @@ fn touching_nothing_is_not_an_error() {
 #[test]
 fn a_lookup_miss_yields_nothing_to_rehydrate_from() {
     let db = test_db();
-    db.create_conversation("c1", "One").unwrap();
+    db.user().create_conversation("c1", "One").unwrap();
     let hash = "a1".repeat(32);
     db.insert_image(&img(&hash, "https://e.com/known.jpg", 10))
         .unwrap();
@@ -3124,7 +3152,8 @@ fn message(role: &str, content: &str) -> MessageInput {
 }
 
 fn contents(db: &Database, id: &str) -> Vec<String> {
-    db.get_conversation(id)
+    db.user()
+        .get_conversation(id)
         .unwrap()
         .messages
         .into_iter()
@@ -3135,20 +3164,23 @@ fn contents(db: &Database, id: &str) -> Vec<String> {
 #[test]
 fn replace_messages_swaps_the_whole_list_in_order() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
-    db.create_conversation("c2", "Other").unwrap();
-    db.save_message("c1", "user", "old", None, None, None)
+    db.user().create_conversation("c1", "Chat").unwrap();
+    db.user().create_conversation("c2", "Other").unwrap();
+    db.user()
+        .save_message("c1", "user", "old", None, None, None)
         .unwrap();
-    db.save_message("c2", "user", "untouched", None, None, None)
+    db.user()
+        .save_message("c2", "user", "untouched", None, None, None)
         .unwrap();
 
     let mut tool = message("tool", "result");
     tool.tool_call_id = Some("call-1".into());
     tool.steps = Some("[1]".into());
-    db.replace_messages("c1", &[message("user", "new"), tool])
+    db.user()
+        .replace_messages("c1", &[message("user", "new"), tool])
         .unwrap();
 
-    let conv = db.get_conversation("c1").unwrap();
+    let conv = db.user().get_conversation("c1").unwrap();
     assert_eq!(conv.messages.len(), 2);
     assert_eq!(conv.messages[0].content, "new");
     assert_eq!(conv.messages[0].sort_order, 1);
@@ -3162,9 +3194,10 @@ fn replace_messages_swaps_the_whole_list_in_order() {
 #[test]
 fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
+    db.user().create_conversation("c1", "Chat").unwrap();
     for text in ["q1", "a1", "q2", "a2", "q3", "a3"] {
-        db.save_message("c1", "user", text, None, None, None)
+        db.user()
+            .save_message("c1", "user", text, None, None, None)
             .unwrap();
     }
     let input = |text: &str| message("user", text);
@@ -3172,15 +3205,21 @@ fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
     // Fully extracted: compacted to three messages, still fully extracted,
     // and the next message (sort_order 4) is read.
     db.set_memory_extracted_to("c1", 6).unwrap();
-    db.replace_messages("c1", &[input("summary"), input("q3"), input("a3")])
+    db.user()
+        .replace_messages("c1", &[input("summary"), input("q3"), input("a3")])
         .unwrap();
     assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 3);
-    db.save_message("c1", "user", "q4", None, None, None)
+    db.user()
+        .save_message("c1", "user", "q4", None, None, None)
         .unwrap();
-    assert_eq!(db.get_conversation("c1").unwrap().messages[3].sort_order, 4);
+    assert_eq!(
+        db.user().get_conversation("c1").unwrap().messages[3].sort_order,
+        4
+    );
 
     // Partly extracted: every kept message is offered again.
-    db.replace_messages("c1", &[input("summary"), input("q4")])
+    db.user()
+        .replace_messages("c1", &[input("summary"), input("q4")])
         .unwrap();
     assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, -1);
 }
@@ -3188,47 +3227,52 @@ fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
 #[test]
 fn truncate_messages_keeps_the_first_n_and_lowers_the_memory_watermark() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
-    db.create_conversation("c2", "Other").unwrap();
+    db.user().create_conversation("c1", "Chat").unwrap();
+    db.user().create_conversation("c2", "Other").unwrap();
     for text in ["q1", "a1", "q2", "a2"] {
-        db.save_message("c1", "user", text, None, None, None)
+        db.user()
+            .save_message("c1", "user", text, None, None, None)
             .unwrap();
     }
-    db.save_message("c2", "user", "untouched", None, None, None)
+    db.user()
+        .save_message("c2", "user", "untouched", None, None, None)
         .unwrap();
     db.set_memory_extracted_to("c1", 4).unwrap();
 
-    db.truncate_messages("c1", 2).unwrap();
+    db.user().truncate_messages("c1", 2).unwrap();
     assert_eq!(contents(&db, "c1"), ["q1", "a1"]);
     assert_eq!(contents(&db, "c2"), ["untouched"]);
     assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 2);
 
     // The next message takes sort_order 3: above the watermark, so memory
     // still reads it.
-    db.save_message("c1", "user", "q2 again", None, None, None)
+    db.user()
+        .save_message("c1", "user", "q2 again", None, None, None)
         .unwrap();
-    let conv = db.get_conversation("c1").unwrap();
+    let conv = db.user().get_conversation("c1").unwrap();
     assert_eq!(conv.messages[2].sort_order, 3);
 
     // A watermark already below the cut stays where it is.
-    db.truncate_messages("c1", 3).unwrap();
+    db.user().truncate_messages("c1", 3).unwrap();
     assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 2);
 
-    db.truncate_messages("c1", 0).unwrap();
+    db.user().truncate_messages("c1", 0).unwrap();
     assert!(contents(&db, "c1").is_empty());
     assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 0);
 
-    db.replace_messages("c1", &[]).unwrap();
+    db.user().replace_messages("c1", &[]).unwrap();
     assert!(contents(&db, "c1").is_empty());
 }
 
 #[test]
 fn a_failed_insert_leaves_the_old_messages() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
-    db.save_message("c1", "user", "first", None, None, None)
+    db.user().create_conversation("c1", "Chat").unwrap();
+    db.user()
+        .save_message("c1", "user", "first", None, None, None)
         .unwrap();
-    db.save_message("c1", "assistant", "second", None, None, None)
+    db.user()
+        .save_message("c1", "assistant", "second", None, None, None)
         .unwrap();
     db.conn
         .lock()
@@ -3240,6 +3284,7 @@ fn a_failed_insert_leaves_the_old_messages() {
         .unwrap();
 
     let err = db
+        .user()
         .replace_messages(
             "c1",
             &[message("user", "fine"), message("assistant", "boom")],
@@ -3252,19 +3297,24 @@ fn a_failed_insert_leaves_the_old_messages() {
 #[test]
 fn update_last_message_steps_touches_only_the_newest_message_of_that_conversation() {
     let db = test_db();
-    db.create_conversation("c1", "Chat").unwrap();
-    db.create_conversation("c2", "Other").unwrap();
-    db.save_message("c1", "user", "q", None, None, None)
+    db.user().create_conversation("c1", "Chat").unwrap();
+    db.user().create_conversation("c2", "Other").unwrap();
+    db.user()
+        .save_message("c1", "user", "q", None, None, None)
         .unwrap();
-    db.save_message("c1", "assistant", "a", None, None, None)
+    db.user()
+        .save_message("c1", "assistant", "a", None, None, None)
         .unwrap();
-    db.save_message("c2", "assistant", "other", None, None, None)
+    db.user()
+        .save_message("c2", "assistant", "other", None, None, None)
         .unwrap();
 
-    db.update_last_message_steps("c1", Some(r#"[{"kind":"image"}]"#))
+    db.user()
+        .update_last_message_steps("c1", Some(r#"[{"kind":"image"}]"#))
         .unwrap();
     let steps = |id: &str| -> Vec<Option<String>> {
-        db.get_conversation(id)
+        db.user()
+            .get_conversation(id)
             .unwrap()
             .messages
             .into_iter()
@@ -3274,11 +3324,13 @@ fn update_last_message_steps_touches_only_the_newest_message_of_that_conversatio
     assert_eq!(steps("c1"), [None, Some(r#"[{"kind":"image"}]"#.into())]);
     assert_eq!(steps("c2"), [None]);
 
-    db.update_last_message_steps("c1", None).unwrap();
+    db.user().update_last_message_steps("c1", None).unwrap();
     assert_eq!(steps("c1"), [None, None]);
     // A conversation with no messages is not an error.
-    db.create_conversation("c3", "Empty").unwrap();
-    db.update_last_message_steps("c3", Some("[]")).unwrap();
+    db.user().create_conversation("c3", "Empty").unwrap();
+    db.user()
+        .update_last_message_steps("c3", Some("[]"))
+        .unwrap();
 }
 
 fn memory(db: &Database, content: &str, axis: usize) -> String {

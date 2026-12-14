@@ -201,7 +201,7 @@ mod tests {
 
     fn setup(name: &str) -> (Database, TestDir) {
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 
@@ -305,10 +305,10 @@ mod tests {
     #[test]
     fn storing_the_same_bytes_twice_links_both() {
         let (db, dir) = setup("audio-twice");
-        db.create_conversation("chat-2", "Other").unwrap();
+        db.user().create_conversation("chat-2", "Other").unwrap();
         let hash = store(&db, &dir, b"same", Some("chat-1"), None);
         store(&db, &dir, b"same", Some("chat-2"), None);
-        db.delete_conversation("chat-1").unwrap();
+        db.user().delete_conversation("chat-1").unwrap();
         sweep_orphans(&db, &dir, later()).unwrap();
         assert!(db.audio_by_hash(&hash).unwrap().is_some(), "still chat-2's");
     }

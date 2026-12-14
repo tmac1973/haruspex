@@ -61,7 +61,7 @@ pub async fn chat_compact(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     conversation_id: String,
 ) -> Result<String, String> {
-    service.compact_conversation(&conversation_id).await
+    service.compact_conversation(&conversation_id, None).await
 }
 
 #[tauri::command]
@@ -93,7 +93,17 @@ pub async fn notebook_chat_send(
 ) -> Result<ChatTurnAck, String> {
     let (external, host) = DesktopTurnOptions::for_turn(desktop, external.inner(), &window);
     let remote = remote.unwrap_or(false);
-    service.send_notebook_turn(&notebook_id, content, None, external, host, remote)
+    service.send_notebook_turn(
+        &notebook_id,
+        content,
+        None,
+        external,
+        host,
+        haruspex_core::chat::turn::TurnCaller {
+            remote,
+            user_id: None,
+        },
+    )
 }
 
 #[tauri::command]
@@ -203,7 +213,7 @@ pub async fn core_reset_python(
 pub fn home_snapshot(
     core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
 ) -> Result<haruspex_core::services::home::HomeDashboardSnapshot, String> {
-    haruspex_core::services::home::build_home_snapshot(&core.db)
+    haruspex_core::services::home::build_home_snapshot(&core.db, &core.scopes.local().db)
 }
 
 /// The subfolders of a host folder, for the folder picker a browser uses in

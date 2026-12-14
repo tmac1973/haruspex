@@ -74,7 +74,10 @@ pub async fn notebook_purge(state: Db<'_>, id: String) -> Result<(), String> {
 
 /// The id of the conversation a notebook's agent chat is kept in.
 #[tauri::command]
-pub async fn notebook_conversation(state: Db<'_>, notebook_id: String) -> Result<String, String> {
+pub async fn notebook_conversation(
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
+    notebook_id: String,
+) -> Result<String, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.conversation_for_notebook(&notebook_id)).await
 }

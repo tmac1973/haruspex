@@ -27,13 +27,16 @@ pub const QUIET_DELAY: Duration = Duration::from_secs(120);
 /// Resolves the model a pass runs on, when it runs.
 pub type DescriptorFn = Arc<dyn Fn() -> BackendDescriptor + Send + Sync>;
 
+/// A conversation, and the server user it belongs to (none on the desktop).
+type ConvKey = (Option<String>, String);
+
 #[derive(Default)]
 struct State {
     /// Each conversation's pending quiet timer, with the number that tells a
     /// timer it has been replaced.
-    timers: HashMap<String, (u64, CancellationToken)>,
+    timers: HashMap<ConvKey, (u64, CancellationToken)>,
     next_timer: u64,
-    queued: VecDeque<String>,
+    queued: VecDeque<ConvKey>,
     running: bool,
     /// Cancels the pass that is running, when memory is switched off.
     current: Option<CancellationToken>,
@@ -68,8 +71,10 @@ impl MemoryExtractionScheduler {
         *self.inner.quiet.lock_or_recover() = delay;
     }
 
-    /// A turn ended in `conversation_id`: (re)start its quiet timer.
-    pub fn note_turn_finished(&self, conversation_id: &str) {
+    /// A turn ended in `user_id`'s `conversation_id`: (re)start its quiet
+    /// timer.
+    pub fn note_turn_finished(&self, user_id: Option<&str>, conversation_id: &str) {
+        let key: ConvKey = (user_id.map(str::to_string), conversation_id.to_string());
         if self.inner.core.active_memory_embedder().is_none() {
             return;
         }
@@ -79,55 +84,43 @@ impl MemoryExtractionScheduler {
             let mut state = self.inner.state.lock_or_recover();
             state.next_timer += 1;
             let id = state.next_timer;
-            if let Some((_, old)) = state
-                .timers
-                .insert(conversation_id.to_string(), (id, token.clone()))
-            {
+            if let Some((_, old)) = state.timers.insert(key.clone(), (id, token.clone())) {
                 old.cancel();
             }
             id
         };
         let this = self.clone();
-        let conversation_id = conversation_id.to_string();
         tokio::spawn(async move {
             tokio::select! {
                 _ = token.cancelled() => {}
                 _ = tokio::time::sleep(delay) => {
                     let mine = {
                         let mut state = this.inner.state.lock_or_recover();
-                        let mine = state
-                            .timers
-                            .get(&conversation_id)
-                            .is_some_and(|(t, _)| *t == id);
+                        let mine = state.timers.get(&key).is_some_and(|(t, _)| *t == id);
                         if mine {
-                            state.timers.remove(&conversation_id);
+                            state.timers.remove(&key);
                         }
                         mine
                     };
                     if mine {
-                        this.enqueue(conversation_id);
+                        this.enqueue(key);
                     }
                 }
             }
         });
     }
 
-    /// The user left `conversation_id`: distil it now rather than after the
-    /// quiet delay.
-    pub fn extract_now(&self, conversation_id: &str) {
+    /// The user left their `conversation_id`: distil it now rather than
+    /// after the quiet delay.
+    pub fn extract_now(&self, user_id: Option<&str>, conversation_id: &str) {
         if self.inner.core.active_memory_embedder().is_none() {
             return;
         }
-        if let Some((_, timer)) = self
-            .inner
-            .state
-            .lock_or_recover()
-            .timers
-            .remove(conversation_id)
-        {
+        let key: ConvKey = (user_id.map(str::to_string), conversation_id.to_string());
+        if let Some((_, timer)) = self.inner.state.lock_or_recover().timers.remove(&key) {
             timer.cancel();
         }
-        self.enqueue(conversation_id.to_string());
+        self.enqueue(key);
     }
 
     /// Stop everything pending, and the pass that is running. Called when
@@ -150,11 +143,11 @@ impl MemoryExtractionScheduler {
         !state.running && state.queued.is_empty() && state.timers.is_empty()
     }
 
-    fn enqueue(&self, conversation_id: String) {
+    fn enqueue(&self, key: ConvKey) {
         let start = {
             let mut state = self.inner.state.lock_or_recover();
-            if !state.queued.contains(&conversation_id) {
-                state.queued.push_back(conversation_id);
+            if !state.queued.contains(&key) {
+                state.queued.push_back(key);
             }
             !std::mem::replace(&mut state.running, true)
         };
@@ -183,7 +176,15 @@ impl MemoryExtractionScheduler {
                 (next, cancel)
             };
             let descriptor = (self.inner.descriptor)();
-            let result = extract_memories(&self.inner.core, descriptor, &next, cancel).await;
+            let (user_id, conversation_id) = next;
+            let result = extract_memories(
+                &self.inner.core,
+                descriptor,
+                user_id.as_deref(),
+                &conversation_id,
+                cancel,
+            )
+            .await;
             if let Some(why) = result.skipped {
                 log::debug!("memory extraction skipped: {why:?}");
             }

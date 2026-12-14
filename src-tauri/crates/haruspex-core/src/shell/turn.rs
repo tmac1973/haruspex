@@ -262,7 +262,7 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
-        cfg.user_id = req.user_id.clone();
+        cfg.scope = Some(self.core.scopes.get(req.user_id.as_deref())?);
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         // Settings → Shell → Max steps; none when it is off (the default).
         cfg.max_iterations = step_limit(&self.core.db, SHELL_STEP_LIMIT);

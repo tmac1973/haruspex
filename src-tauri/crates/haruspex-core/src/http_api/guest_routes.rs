@@ -152,12 +152,21 @@ pub(crate) fn guest_turn_gate(
             "Too many messages right now. Try again in a minute.",
         ));
     }
-    if state.core.db.get_conversation(conversation_id).is_err() {
+    if state
+        .core
+        .scopes
+        .local()
+        .db
+        .get_conversation(conversation_id)
+        .is_err()
+    {
         let who = g.name(&guest_id).unwrap_or_else(|| "Guest".to_string());
         let start: String = content.chars().take(50).collect();
         let title = format!("{who}: {}", start.trim());
         state
             .core
+            .scopes
+            .local()
             .db
             .create_conversation(conversation_id, &title)
             .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, &e))?;

@@ -471,6 +471,73 @@ pub struct MemoryCursor {
     pub memory_extracted_to: i64,
 }
 
+/// Lock a connection, recovering from a poisoned mutex (see
+/// [`Database::conn`]).
+fn lock_conn(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    conn.lock().unwrap_or_else(|poisoned| {
+        log::warn!("recovered from a poisoned DB connection mutex");
+        poisoned.into_inner()
+    })
+}
+
+/// One user's tables: their chats and the media those link to, and, as
+/// #1782 moves them, the rest of what is theirs. Reached only through a
+/// [`crate::scope::UserScope`], so a query for someone's data can't forget
+/// whose it is: [`Database`] has no method for these tables.
+///
+/// Every file has the whole schema. On the desktop, and on a server until
+/// each user has a file of their own, it is the same connection as the
+/// instance's [`Database`].
+#[derive(Clone)]
+pub struct UserDb {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl UserDb {
+    /// The user tables of `db`'s file: the desktop's one user, whose data
+    /// shares the instance's file. Only [`crate::scope::UserScopes`] makes one.
+    pub(crate) fn over(db: &Database) -> UserDb {
+        UserDb {
+            conn: db.conn.clone(),
+        }
+    }
+
+    /// Open (or create) a user's own file at `db_path`, as [`Database::open`]
+    /// does.
+    pub fn open(db_path: &Path) -> Result<UserDb, String> {
+        Database::open(db_path).map(|db| UserDb { conn: db.conn })
+    }
+
+    /// An in-memory file with the schema applied, for tests.
+    pub fn open_in_memory() -> UserDb {
+        UserDb {
+            conn: Database::open_in_memory().conn,
+        }
+    }
+
+    /// Run a blocking closure on Tokio's blocking pool, as [`Database::run`].
+    pub async fn run<F, T>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&UserDb) -> Result<T, String> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| format!("Database task failed: {e}"))?
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        lock_conn(&self.conn)
+    }
+
+    /// Whether `other` is the same file, for a test that holds the desktop's
+    /// one-file layout.
+    pub fn same_file_as(&self, other: &Database) -> bool {
+        Arc::ptr_eq(&self.conn, &other.conn)
+    }
+}
+
 /// Cloneable handle to the single SQLite connection. Cloning shares the
 /// connection (and its mutex), so the same instance can be managed as
 /// Tauri state *and* registered as the proxy's `StatSink`.
@@ -560,10 +627,7 @@ impl Database {
     /// valid across a panic — rusqlite `Transaction`s roll back on unwind —
     /// so we recover the guard instead of cascading.
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|poisoned| {
-            log::warn!("recovered from a poisoned DB connection mutex");
-            poisoned.into_inner()
-        })
+        lock_conn(&self.conn)
     }
 
     /// Run `f` on the connection while holding its lock.
@@ -572,6 +636,13 @@ impl Database {
         f: impl FnOnce(&Connection) -> Result<T, String>,
     ) -> Result<T, String> {
         f(&self.conn())
+    }
+
+    /// This file's user tables, for a test of one file. Tests only: real
+    /// code reaches a user's tables through their `scope::UserScope`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn user(&self) -> UserDb {
+        UserDb::over(self)
     }
 
     /// Bring the schema up to date. Every change here bumps
