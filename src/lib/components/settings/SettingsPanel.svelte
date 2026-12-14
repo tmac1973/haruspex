@@ -29,7 +29,11 @@
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
-	import { canChangeSettings, isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
+	import {
+		canChangeSettings,
+		isAdminSession,
+		personalSettingsOnly
+	} from '#lib/stores/sessionRole.svelte.ts';
 	import { getSettingsNav, settingsNavHandled } from '#lib/stores/settingsNav.svelte.ts';
 	import { mcpAttentionCount } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -296,8 +300,25 @@
 	/** Sections that only show things, open to a device that can't change settings. */
 	const READ_ONLY_OPEN: ReadonlySet<Category> = new Set<Category>(['feedback', 'licences']);
 
+	/**
+	 * Sections where a server user keeps settings of their own: open to them
+	 * without the Settings scope, with what the whole server shares switched
+	 * off inside (`InstanceOnly`).
+	 */
+	const PERSONAL_OPEN: ReadonlySet<Category> = new Set<Category>([
+		'general',
+		'chat',
+		'memory',
+		'notebooks',
+		'code'
+	]);
+
 	/** A device paired without Settings sees the section, but every control is off. */
-	const readOnly = $derived(!canChangeSettings() && !READ_ONLY_OPEN.has(activeCategory));
+	const readOnly = $derived(
+		!canChangeSettings() &&
+			!READ_ONLY_OPEN.has(activeCategory) &&
+			!(personalSettingsOnly() && PERSONAL_OPEN.has(activeCategory))
+	);
 </script>
 
 <div class="settings-header">

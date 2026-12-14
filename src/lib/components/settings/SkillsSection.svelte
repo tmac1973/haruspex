@@ -11,6 +11,7 @@
 	 * Skills Haruspex ships sit in the user's folder like any other, labelled,
 	 * with Restore to undo an edit or bring back a deleted one.
 	 */
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
@@ -286,32 +287,34 @@
 	{/if}
 </section>
 
-<section class="settings-section">
-	<h2>Other skill folders</h2>
-	<p class="help">Also read skills from these folders.</p>
-	{#if config.extraDirs.length > 0}
-		<ul class="plain-list">
-			{#each config.extraDirs as dir (dir)}
-				<li>
-					<code>{dir}</code>
-					<button class="btn btn-small" onclick={() => removeFolder(dir)}>Remove</button>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-	<div class="actions">
-		<button class="btn btn-small" onclick={() => addFolder()}>Add folder…</button>
-		{#if !config.extraDirs.includes(CLAUDE_SKILLS)}
-			<button
-				class="btn btn-small"
-				onclick={() => addFolder(CLAUDE_SKILLS)}
-				title="Skills installed for Claude Code. Some may expect Claude Code's own tools."
-			>
-				Add {CLAUDE_SKILLS}
-			</button>
+<InstanceOnly>
+	<section class="settings-section">
+		<h2>Other skill folders</h2>
+		<p class="help">Also read skills from these folders.</p>
+		{#if config.extraDirs.length > 0}
+			<ul class="plain-list">
+				{#each config.extraDirs as dir (dir)}
+					<li>
+						<code>{dir}</code>
+						<button class="btn btn-small" onclick={() => removeFolder(dir)}>Remove</button>
+					</li>
+				{/each}
+			</ul>
 		{/if}
-	</div>
-</section>
+		<div class="actions">
+			<button class="btn btn-small" onclick={() => addFolder()}>Add folder…</button>
+			{#if !config.extraDirs.includes(CLAUDE_SKILLS)}
+				<button
+					class="btn btn-small"
+					onclick={() => addFolder(CLAUDE_SKILLS)}
+					title="Skills installed for Claude Code. Some may expect Claude Code's own tools."
+				>
+					Add {CLAUDE_SKILLS}
+				</button>
+			{/if}
+		</div>
+	</section>
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Repos</h2>

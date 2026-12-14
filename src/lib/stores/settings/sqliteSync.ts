@@ -9,7 +9,8 @@
 import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
+import { isAdminSession, personalSettingsOnly } from '#lib/stores/sessionRole.svelte.ts';
+import { personalPart } from '#lib/stores/settings/personalKeys.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -239,6 +240,23 @@ async function flushSections(): Promise<void> {
 }
 
 /**
+ * What of a section this browser sends: a browser leaves out what core keeps
+ * on the computer, unless it administers a server with no window, where it
+ * stands in for the window; a server user without the Settings scope keeps
+ * only their own keys, and core leaves out the rest.
+ */
+function sendablePart(
+	section: Record<string, unknown>,
+	remoteBrowser: boolean,
+	ownOnly: boolean
+): Record<string, unknown> {
+	const kept = remoteBrowser
+		? Object.fromEntries(Object.entries(section).filter(([k]) => !isDesktopOnlyKey(k)))
+		: section;
+	return ownOnly ? personalPart(kept) : kept;
+}
+
+/**
  * Persist only the sections whose serialized payload changed between `prev`
  * and `next` to SQLite `app_settings`.
  */
@@ -247,27 +265,18 @@ export function persistDirtySections(
 	next: Record<string, unknown>
 ): void {
 	if (!canSyncSqlite()) return;
-	// A browser leaves out what core keeps on the computer, unless it
-	// administers a server with no window, where it stands in for the window.
 	const remoteBrowser = !isTauriRuntime() && !isAdminSession();
+	const ownOnly = personalSettingsOnly();
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
 	let queued = false;
 	for (const section of Object.keys(nextParts) as FrontendSettingsSection[]) {
 		if (remoteBrowser && section === 'remote') continue;
-		const sectionNext = remoteBrowser
-			? Object.fromEntries(Object.entries(nextParts[section]).filter(([k]) => !isDesktopOnlyKey(k)))
-			: nextParts[section];
-		const sectionPrev =
-			prevParts && remoteBrowser
-				? Object.fromEntries(
-						Object.entries(prevParts[section]).filter(([k]) => !isDesktopOnlyKey(k))
-					)
-				: (prevParts?.[section] ?? null);
-		const nextJson = JSON.stringify(sectionNext);
-		const prevJson = sectionPrev ? JSON.stringify(sectionPrev) : null;
-		if (nextJson !== prevJson) {
-			pendingSections.set(section, sectionNext);
+		const sent = sendablePart(nextParts[section], remoteBrowser, ownOnly);
+		if (ownOnly && Object.keys(sent).length === 0) continue;
+		const before = prevParts ? sendablePart(prevParts[section], remoteBrowser, ownOnly) : null;
+		if (JSON.stringify(sent) !== (before ? JSON.stringify(before) : null)) {
+			pendingSections.set(section, sent);
 			queued = true;
 		}
 	}

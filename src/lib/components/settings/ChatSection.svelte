@@ -3,6 +3,7 @@
 	 * Settings → Chat: what only the Chat tab uses. Was Settings → Agent, whose
 	 * shared model defaults now live in Settings → Inference → Model defaults.
 	 */
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import {
 		clampStepLimit,
 		getSettings,
@@ -124,16 +125,22 @@
 			onkeydown={(e) => e.key === 'Enter' && persistChatMaxIterations()}
 		/>
 	</label>
-	<label
-		class="toggle-row"
-		title="Lets a follow-up question use the raw page contents and search results from the most recent turn. Older tool results are still dropped, and the conversation may be summarized sooner."
-	>
-		<input type="checkbox" checked={keepRecentToolResults} onchange={toggleKeepRecentToolResults} />
-		<div>
-			<strong>Keep tool results from the previous turn in context</strong>
-			<span>Follow-ups can use what the last turn found, at the cost of more context.</span>
-		</div>
-	</label>
+	<InstanceOnly>
+		<label
+			class="toggle-row"
+			title="Lets a follow-up question use the raw page contents and search results from the most recent turn. Older tool results are still dropped, and the conversation may be summarized sooner."
+		>
+			<input
+				type="checkbox"
+				checked={keepRecentToolResults}
+				onchange={toggleKeepRecentToolResults}
+			/>
+			<div>
+				<strong>Keep tool results from the previous turn in context</strong>
+				<span>Follow-ups can use what the last turn found, at the cost of more context.</span>
+			</div>
+		</label>
+	</InstanceOnly>
 </section>
 
 <section class="settings-section">
@@ -173,85 +180,88 @@
 	</div>
 </section>
 
-<section class="settings-section">
-	<h2>Python Sandbox</h2>
-	<label
-		class="toggle-row"
-		title={'The model runs Python on this computer in a sandbox that reaches only ' +
-			'its working folder (run_python / install_package / reset_python). numpy, ' +
-			'pandas, matplotlib, scipy, pillow, openpyxl, python-docx and requests are ' +
-			'installed; install_package adds others. Charts show in the chat, and files ' +
-			'written from Python land in your working directory.'}
-	>
-		<input type="checkbox" checked={sandboxEnabled} onchange={toggleSandboxEnabled} />
-		<div>
-			<strong>Enable Python sandbox</strong>
-			<span>Lets the model run Python in a sandbox.</span>
-		</div>
-	</label>
-
-	{#if sandboxEnabled}
-		<div class="search-provider">
-			<label for="sandbox-approval">Approval prompt:</label>
-			<select
-				id="sandbox-approval"
-				value={sandboxApproval}
-				onchange={(e) =>
-					setSandboxApproval(
-						(e.target as HTMLSelectElement).value as 'off' | 'once-per-chat' | 'every-run'
-					)}
-			>
-				<option value="off">Off — run code without asking</option>
-				<option value="once-per-chat">Once per chat (recommended)</option>
-				<option value="every-run">Every run — review each script</option>
-			</select>
-		</div>
-		<p class="hint">
-			Code runs locally in your browser's WebView, isolated from the host filesystem except where it
-			explicitly writes (those writes flush to your working directory after the script finishes).
-			The prompt is your gate; "off" only makes sense if you fully trust the model on this machine.
-		</p>
-
-		<div class="search-provider">
-			<label for="sandbox-net">Network access:</label>
-			<select
-				id="sandbox-net"
-				value={sandboxNetAccess}
-				onchange={(e) =>
-					setSandboxNetAccess((e.target as HTMLSelectElement).value as SandboxNetAccess)}
-			>
-				<option value="internet">Internet only</option>
-				<option value="lan">Internet and local network</option>
-				<option value="all">Everything, including this computer</option>
-			</select>
-		</div>
-		<p
-			class="hint"
-			title="This computer includes Haruspex's own model, speech and remote-access servers."
+<InstanceOnly>
+	<section class="settings-section">
+		<h2>Python Sandbox</h2>
+		<label
+			class="toggle-row"
+			title={'The model runs Python on this computer in a sandbox that reaches only ' +
+				'its working folder (run_python / install_package / reset_python). numpy, ' +
+				'pandas, matplotlib, scipy, pillow, openpyxl, python-docx and requests are ' +
+				'installed; install_package adds others. Charts show in the chat, and files ' +
+				'written from Python land in your working directory.'}
 		>
-			What Python code may connect to. Uses the network proxy in Settings → Network.
-		</p>
+			<input type="checkbox" checked={sandboxEnabled} onchange={toggleSandboxEnabled} />
+			<div>
+				<strong>Enable Python sandbox</strong>
+				<span>Lets the model run Python in a sandbox.</span>
+			</div>
+		</label>
 
-		<div class="search-provider">
-			<label for="sandbox-timeout">Execution timeout (seconds):</label>
-			<input
-				id="sandbox-timeout"
-				type="number"
-				min="5"
-				max="300"
-				step="5"
-				value={sandboxTimeoutSeconds}
-				onchange={(e) => setSandboxTimeout(Number((e.target as HTMLInputElement).value))}
-			/>
-		</div>
-		<p
-			class="hint"
-			title="Raise it for long installs or simulations. 5–300 seconds; 60 by default."
-		>
-			How long one run_python or install_package call may take before it is stopped.
-		</p>
-	{/if}
-</section>
+		{#if sandboxEnabled}
+			<div class="search-provider">
+				<label for="sandbox-approval">Approval prompt:</label>
+				<select
+					id="sandbox-approval"
+					value={sandboxApproval}
+					onchange={(e) =>
+						setSandboxApproval(
+							(e.target as HTMLSelectElement).value as 'off' | 'once-per-chat' | 'every-run'
+						)}
+				>
+					<option value="off">Off — run code without asking</option>
+					<option value="once-per-chat">Once per chat (recommended)</option>
+					<option value="every-run">Every run — review each script</option>
+				</select>
+			</div>
+			<p class="hint">
+				Code runs locally in your browser's WebView, isolated from the host filesystem except where
+				it explicitly writes (those writes flush to your working directory after the script
+				finishes). The prompt is your gate; "off" only makes sense if you fully trust the model on
+				this machine.
+			</p>
+
+			<div class="search-provider">
+				<label for="sandbox-net">Network access:</label>
+				<select
+					id="sandbox-net"
+					value={sandboxNetAccess}
+					onchange={(e) =>
+						setSandboxNetAccess((e.target as HTMLSelectElement).value as SandboxNetAccess)}
+				>
+					<option value="internet">Internet only</option>
+					<option value="lan">Internet and local network</option>
+					<option value="all">Everything, including this computer</option>
+				</select>
+			</div>
+			<p
+				class="hint"
+				title="This computer includes Haruspex's own model, speech and remote-access servers."
+			>
+				What Python code may connect to. Uses the network proxy in Settings → Network.
+			</p>
+
+			<div class="search-provider">
+				<label for="sandbox-timeout">Execution timeout (seconds):</label>
+				<input
+					id="sandbox-timeout"
+					type="number"
+					min="5"
+					max="300"
+					step="5"
+					value={sandboxTimeoutSeconds}
+					onchange={(e) => setSandboxTimeout(Number((e.target as HTMLInputElement).value))}
+				/>
+			</div>
+			<p
+				class="hint"
+				title="Raise it for long installs or simulations. 5–300 seconds; 60 by default."
+			>
+				How long one run_python or install_package call may take before it is stopped.
+			</p>
+		{/if}
+	</section>
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Pictures in answers</h2>

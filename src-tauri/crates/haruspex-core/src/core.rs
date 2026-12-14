@@ -341,12 +341,22 @@ impl HaruspexCore {
         self.tools.set_memory_embedder(embedder);
     }
 
-    /// The embedder, when memory should do anything right now: Settings →
-    /// Memory is on, the host set an embedder, and its model is on disk.
+    /// The embedder, when memory should do anything right now for the
+    /// instance's own user ([`Self::active_memory_embedder_for`]).
     pub fn active_memory_embedder(
         &self,
     ) -> Option<Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
-        crate::memory_embedder::active_embedder(&self.db, &self.tools.memory_embedder_slot())
+        self.active_memory_embedder_for(&self.scopes.local().db)
+    }
+
+    /// The embedder, when memory should do anything right now for `user`:
+    /// their Settings → Memory is on, the host set an embedder, and its
+    /// model is on disk.
+    pub fn active_memory_embedder_for(
+        &self,
+        user: &crate::db::UserDb,
+    ) -> Option<Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
+        crate::memory_embedder::active_embedder(&self.db, user, &self.tools.memory_embedder_slot())
     }
 
     /// The host's judge of 3D models, for the models job.
@@ -437,9 +447,13 @@ impl HaruspexCore {
         use crate::tools::settings_gates::{
             code_helpers_switched_off, families_switched_off, tools_without_a_backend,
         };
+        let user = config
+            .scope
+            .as_ref()
+            .map_or_else(|| self.scopes.local().db, |s| s.db.clone());
         let mut off = self
             .tools
-            .names_in_families(&families_switched_off(&self.db));
+            .names_in_families(&families_switched_off(&self.db, Some(&user)));
         off.extend(
             tools_without_a_backend(&self.db)
                 .into_iter()
@@ -458,21 +472,17 @@ impl HaruspexCore {
                     .is_some_and(|defs| defs.iter().any(|d| d.function.name == name))
         };
         // A Code session that chose its own helpers has those.
-        let user = config
-            .scope
-            .as_ref()
-            .map_or_else(|| self.scopes.local().db, |s| s.db.clone());
         let chosen = (config.profile == crate::tools::ToolModeProfile::Code)
             .then(|| crate::tools::settings_gates::session_helpers(&user, &config.session_id))
             .flatten();
         off.extend(
-            code_helpers_switched_off(&self.db, chosen.as_deref(), named)
+            code_helpers_switched_off(&self.db, Some(&user), chosen.as_deref(), named)
                 .into_iter()
                 .map(String::from),
         );
         // `remember_this` is offered only while memory works, as in the
         // window (`memoryWritable`).
-        if self.active_memory_embedder().is_none() {
+        if self.active_memory_embedder_for(&user).is_none() {
             off.insert("remember_this".to_string());
         }
         config.switched_off_tools = off;

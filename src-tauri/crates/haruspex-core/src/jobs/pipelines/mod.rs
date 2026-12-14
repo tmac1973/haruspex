@@ -32,7 +32,7 @@ use crate::events::CoreEvent;
 use crate::inference::{BackendDescriptor, ModelCapabilityTier, SamplingParams, SamplingSource};
 use crate::jobs::chain_model::ModelColumns;
 use crate::jobs::output::JobRunOutput;
-use crate::settings::{get_section_value, SettingsSection};
+use crate::settings::SettingsSection;
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
 use crate::tools::native::job_scope::JobTurnScope;
@@ -448,9 +448,14 @@ impl PipelineContext {
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
         cfg.scope = Some(self.scope.clone());
-        let inference = get_section_value(&self.core.db, SettingsSection::Inference)
-            .ok()
-            .flatten();
+        // Thinking and effort are the job's owner's own (`settings::personal`).
+        let inference = crate::settings::personal::get_section_value_for(
+            &self.core.db,
+            &self.scope.db,
+            SettingsSection::Inference,
+        )
+        .ok()
+        .flatten();
         let policy = reasoning_policy(self.job.model_advanced.as_deref(), inference.as_ref());
         if let Some(on) = policy.thinking {
             cfg.thinking_enabled = on;

@@ -42,6 +42,7 @@ pub fn load(
     user_skills: &Path,
     workdir: &Path,
     db: &InstanceDb,
+    user: &crate::db::UserDb,
     name: &str,
 ) -> Result<PlanningSkill, String> {
     let fail = |why: String| {
@@ -49,7 +50,7 @@ pub fn load(
             "Couldn't read the planning skill \"{name}\": {why}. Pick another in the job editor, or none."
         )
     };
-    let entry = list_skill_catalog(Some(user_skills), Some(workdir), Some(db))
+    let entry = list_skill_catalog(Some(user_skills), Some(workdir), Some(db), Some(user))
         .into_iter()
         .find(|e| e.name == name)
         .ok_or_else(|| fail(format!("no skill named \"{name}\"")))?;

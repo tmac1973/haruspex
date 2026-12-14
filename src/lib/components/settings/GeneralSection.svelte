@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import {
 		getSettings,
 		updateSettings,
@@ -56,8 +57,10 @@
 	];
 </script>
 
-<LeanModeSetting />
-<DeferToolsSetting />
+<InstanceOnly>
+	<LeanModeSetting />
+	<DeferToolsSetting />
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Home tab</h2>
@@ -95,11 +98,13 @@
 	</label>
 </section>
 
-<KeepAwakeSetting />
+<InstanceOnly>
+	<KeepAwakeSetting />
 
-{#if isTauriRuntime()}
-	<BackgroundSetting />
-{/if}
+	{#if isTauriRuntime()}
+		<BackgroundSetting />
+	{/if}
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Theme</h2>

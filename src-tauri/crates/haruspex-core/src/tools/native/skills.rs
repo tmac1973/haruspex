@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::db::InstanceDb;
+use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
@@ -105,15 +105,19 @@ struct RepoTrust {
 }
 
 impl SkillsConfig {
-    fn load(db: Option<&InstanceDb>) -> Self {
-        db.and_then(|db| {
-            get_section_value(db, section_for_app_key("skills"))
+    /// Settings → Skills as `user` set it, or the instance's without one.
+    fn load(db: Option<&InstanceDb>, user: Option<&UserDb>) -> Self {
+        let skills = match (db, user) {
+            (Some(db), Some(user)) => crate::settings::personal::value_for(db, user, "skills"),
+            (Some(db), None) => get_section_value(db, section_for_app_key("skills"))
                 .ok()
                 .flatten()
-        })
-        .and_then(|section| section.get("skills").cloned())
-        .and_then(|skills| serde_json::from_value(skills).ok())
-        .unwrap_or_default()
+                .and_then(|section| section.get("skills").cloned()),
+            (None, _) => None,
+        };
+        skills
+            .and_then(|skills| serde_json::from_value(skills).ok())
+            .unwrap_or_default()
     }
 }
 
@@ -130,13 +134,17 @@ fn project_root(workdir: &Path) -> &Path {
 /// instructions. A cloned repository's `AGENTS.md` and skills are a
 /// stranger's text: until the user answers, and after a "no", no turn reads
 /// them.
-pub fn trusted_project_root(db: Option<&InstanceDb>, workdir: &Path) -> Option<PathBuf> {
+pub fn trusted_project_root(
+    db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
+    workdir: &Path,
+) -> Option<PathBuf> {
     let root = project_root(workdir);
     // A repo in a WSL distro is trusted under its `wsl:<distro>:<path>` key,
     // as the window stores it (`repoKey`).
     let key =
         crate::wsl_path::share_key(root).unwrap_or_else(|| root.to_string_lossy().into_owned());
-    SkillsConfig::load(db)
+    SkillsConfig::load(db, user)
         .trusted_repos
         .get(&key)
         .is_some_and(|answer| answer.trusted)
@@ -170,8 +178,9 @@ pub fn list_skill_catalog(
     user_skills: Option<&Path>,
     workdir: Option<&Path>,
     db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
 ) -> Vec<SkillCatalogEntry> {
-    list_skill_catalog_for(user_skills, workdir, db, home_dir().as_deref())
+    list_skill_catalog_for(user_skills, workdir, db, user, home_dir().as_deref())
 }
 
 /// [`list_skill_catalog`] for a user whose home folder is `home`.
@@ -179,11 +188,12 @@ fn list_skill_catalog_for(
     user_skills: Option<&Path>,
     workdir: Option<&Path>,
     db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
     home: Option<&Path>,
 ) -> Vec<SkillCatalogEntry> {
-    let config = SkillsConfig::load(db);
+    let config = SkillsConfig::load(db, user);
     let mut entries = Vec::new();
-    if let Some(root) = workdir.and_then(|wd| trusted_project_root(db, wd)) {
+    if let Some(root) = workdir.and_then(|wd| trusted_project_root(db, user, wd)) {
         scan_skills_dir(&root.join(".agents").join("skills"), true, &mut entries);
         scan_skills_dir(&root.join(".claude").join("skills"), true, &mut entries);
     }
@@ -231,10 +241,15 @@ fn user_skills(ctx: &ToolExecContext) -> Option<PathBuf> {
 fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
     let valid = validate_skill_name(name).ok()?;
     let user = user_skills(ctx);
-    list_skill_catalog(user.as_deref(), ctx.workdir.as_deref(), ctx.db.as_deref())
-        .into_iter()
-        .find(|entry| entry.name == valid)
-        .map(|entry| entry.dir)
+    list_skill_catalog(
+        user.as_deref(),
+        ctx.workdir.as_deref(),
+        ctx.db.as_deref(),
+        ctx.user_db.as_ref(),
+    )
+    .into_iter()
+    .find(|entry| entry.name == valid)
+    .map(|entry| entry.dir)
 }
 
 #[derive(Default)]
@@ -666,10 +681,15 @@ mod tests {
     #[test]
     fn a_repository_nobody_has_trusted_adds_no_skills() {
         let (_tmp, data, repo, db) = fixture();
-        let listed =
-            list_skill_catalog_for(Some(&data.join("skills")), Some(&repo), Some(&db), None);
+        let listed = list_skill_catalog_for(
+            Some(&data.join("skills")),
+            Some(&repo),
+            Some(&db),
+            None,
+            None,
+        );
         assert_eq!(names(&listed), [("weather", "the user's")]);
-        assert_eq!(trusted_project_root(Some(&db), &repo), None);
+        assert_eq!(trusted_project_root(Some(&db), None, &repo), None);
 
         // A "no" is the same as never having been asked.
         save_skills_config(
@@ -677,7 +697,14 @@ mod tests {
             json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": false } } }),
         );
         assert_eq!(
-            list_skill_catalog_for(Some(&data.join("skills")), Some(&repo), Some(&db), None).len(),
+            list_skill_catalog_for(
+                Some(&data.join("skills")),
+                Some(&repo),
+                Some(&db),
+                None,
+                None
+            )
+            .len(),
             1
         );
     }
@@ -691,11 +718,11 @@ mod tests {
         );
         let share = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
         assert_eq!(
-            trusted_project_root(Some(&db), share),
+            trusted_project_root(Some(&db), None, share),
             Some(share.to_path_buf())
         );
         let other = Path::new(r"\\wsl.localhost\Debian\home\tim\proj");
-        assert_eq!(trusted_project_root(Some(&db), other), None);
+        assert_eq!(trusted_project_root(Some(&db), None, other), None);
     }
 
     #[test]
@@ -708,13 +735,18 @@ mod tests {
         // From a folder inside the repository, too.
         let inside = repo.join("src");
         std::fs::create_dir(&inside).unwrap();
-        let listed =
-            list_skill_catalog_for(Some(&data.join("skills")), Some(&inside), Some(&db), None);
+        let listed = list_skill_catalog_for(
+            Some(&data.join("skills")),
+            Some(&inside),
+            Some(&db),
+            None,
+            None,
+        );
         assert_eq!(
             names(&listed),
             [("deploy", "the repo's"), ("weather", "the repo's")]
         );
-        assert_eq!(trusted_project_root(Some(&db), &inside), Some(repo));
+        assert_eq!(trusted_project_root(Some(&db), None, &inside), Some(repo));
     }
 
     #[test]
@@ -739,8 +771,13 @@ mod tests {
                 "disabled": ["noisy"]
             }),
         );
-        let listed =
-            list_skill_catalog_for(Some(&data.join("skills")), None, Some(&db), Some(&home));
+        let listed = list_skill_catalog_for(
+            Some(&data.join("skills")),
+            None,
+            Some(&db),
+            None,
+            Some(&home),
+        );
         // The user's own folder wins over the shared one, and that over an extra one.
         assert_eq!(
             names(&listed),

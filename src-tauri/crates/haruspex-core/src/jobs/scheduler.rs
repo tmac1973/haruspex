@@ -57,9 +57,10 @@ fn card_uses_existing_job(card_config: &str) -> bool {
 /// email and GitHub requests always run: their answers go out by email or to
 /// GitHub, so nobody needs the card to see them.
 pub fn is_paused_with_home(db: &InstanceDb, user: &UserDb, job: &JobSummary) -> bool {
-    if ui_flag(db, "homeTab", true)
-        || matches!(job.job_type.as_str(), "email_research" | "github_requests")
-    {
+    let home_tab = crate::settings::personal::value_for(db, user, "homeTab")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if home_tab || matches!(job.job_type.as_str(), "email_research" | "github_requests") {
         return false;
     }
     match user.list_home_cards() {

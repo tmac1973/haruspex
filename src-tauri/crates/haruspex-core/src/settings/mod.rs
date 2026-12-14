@@ -6,6 +6,7 @@
 //! transactional SQLite table.
 
 pub mod migrate;
+pub mod personal;
 pub mod remote_policy;
 pub mod sections;
 pub mod step_limit;

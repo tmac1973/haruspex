@@ -192,8 +192,12 @@ pub fn offered_backend(
         return None;
     }
     let chosen = crate::tools::settings_gates::session_helpers(user, session_id);
-    let off =
-        crate::tools::settings_gates::code_helpers_switched_off(db, chosen.as_deref(), |_| false);
+    let off = crate::tools::settings_gates::code_helpers_switched_off(
+        db,
+        Some(user),
+        chosen.as_deref(),
+        |_| false,
+    );
     if off.contains(&DELEGATE_3D) {
         return None;
     }

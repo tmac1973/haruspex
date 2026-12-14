@@ -7,6 +7,7 @@
 	 * user needs in order to answer the question the toggle is asking, not an
 	 * interruption after they have answered it.
 	 */
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { onMount } from 'svelte';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { cancelAllExtraction } from '#lib/agent/memory/scheduler.ts';
@@ -126,38 +127,41 @@
 	<MemoryList bind:this={list} />
 {/if}
 
-{#if status !== 'ready'}
-	<section class="settings-section">
-		<h2>Embedding model</h2>
-		<p class="help">
-			Memory needs a small embedding model (~65 MB, BGE-small-en-v1.5, quantized) to tell which
-			remembered facts are relevant to what you are asking. It is downloaded once from Hugging Face
-			and then runs entirely on this machine. Nothing is downloaded until you press the button.
-		</p>
+<InstanceOnly>
+	{#if status !== 'ready'}
+		<section class="settings-section">
+			<h2>Embedding model</h2>
+			<p class="help">
+				Memory needs a small embedding model (~65 MB, BGE-small-en-v1.5, quantized) to tell which
+				remembered facts are relevant to what you are asking. It is downloaded once from Hugging
+				Face and then runs entirely on this machine. Nothing is downloaded until you press the
+				button.
+			</p>
 
-		{#if status === 'downloading'}
-			<p class="help downloading">Downloading… this happens once.</p>
-		{:else}
-			<button type="button" class="btn" onclick={download} disabled={busy}>
-				{status === 'error' ? 'Try the download again' : 'Download embedding model'}
-			</button>
-		{/if}
+			{#if status === 'downloading'}
+				<p class="help downloading">Downloading… this happens once.</p>
+			{:else}
+				<button type="button" class="btn" onclick={download} disabled={busy}>
+					{status === 'error' ? 'Try the download again' : 'Download embedding model'}
+				</button>
+			{/if}
 
-		{#if status === 'error' && error}
-			<p class="help error-line">Download failed: {error}</p>
-		{/if}
+			{#if status === 'error' && error}
+				<p class="help error-line">Download failed: {error}</p>
+			{/if}
 
-		{#if getSettings().memoryEnabled}
-			<!-- Settings can arrive on a machine the weights never did. Say so
+			{#if getSettings().memoryEnabled}
+				<!-- Settings can arrive on a machine the weights never did. Say so
 			     plainly rather than leaving a switch that reads "on" while
 			     nothing is being remembered. -->
-			<p class="help error-line">
-				Memory is switched on but the model is missing on this machine, so nothing is being
-				remembered or recalled. Download it to resume.
-			</p>
-		{/if}
-	</section>
-{/if}
+				<p class="help error-line">
+					Memory is switched on but the model is missing on this machine, so nothing is being
+					remembered or recalled. Download it to resume.
+				</p>
+			{/if}
+		</section>
+	{/if}
+</InstanceOnly>
 
 <style>
 	.status-line {

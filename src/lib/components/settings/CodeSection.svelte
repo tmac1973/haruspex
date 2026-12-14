@@ -4,6 +4,7 @@
 	 * in the Shell's Full access. The keys predate the Code tab and kept their
 	 * names when they moved here from Settings → Shell.
 	 */
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import {
 		clampStepLimit,
 		getSettings,
@@ -75,25 +76,27 @@
 	}
 </script>
 
-<section class="settings-section">
-	<h2>run_command timeout</h2>
-	<label
-		class="row"
-		title="The model can set a longer limit for a slow build or test. Servers and watchers should run in the background instead. 5–1800 seconds."
-	>
-		<input
-			type="number"
-			min="5"
-			max="1800"
-			step="5"
-			bind:value={codeRunCommandTimeoutSecs}
-			onblur={persistTimeout}
-			onkeydown={(e) => e.key === 'Enter' && persistTimeout()}
-		/>
-		<span>seconds</span>
-	</label>
-	<p class="help">How long one command may run before it is stopped.</p>
-</section>
+<InstanceOnly>
+	<section class="settings-section">
+		<h2>run_command timeout</h2>
+		<label
+			class="row"
+			title="The model can set a longer limit for a slow build or test. Servers and watchers should run in the background instead. 5–1800 seconds."
+		>
+			<input
+				type="number"
+				min="5"
+				max="1800"
+				step="5"
+				bind:value={codeRunCommandTimeoutSecs}
+				onblur={persistTimeout}
+				onkeydown={(e) => e.key === 'Enter' && persistTimeout()}
+			/>
+			<span>seconds</span>
+		</label>
+		<p class="help">How long one command may run before it is stopped.</p>
+	</section>
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Max steps per task</h2>
@@ -127,106 +130,116 @@
 	</p>
 </section>
 
-<section class="settings-section">
-	<h2>Auto-fix tries</h2>
-	<label
-		class="row"
-		title="With Auto-fix on for a session's pull request, a failed check or a merge conflict wakes the session to fix it. After this many turns at one problem, Auto-fix turns itself off and tells you. Comments don't count. 1–10."
-	>
-		<input
-			type="number"
-			min="1"
-			max="10"
-			bind:value={codePrFixTries}
-			onblur={persistFixTries}
-			onkeydown={(e) => e.key === 'Enter' && persistFixTries()}
-		/>
-		<span>turns</span>
-	</label>
-	<p class="help">How many times Auto-fix tries one problem before it stops.</p>
-</section>
-
-<section class="settings-section">
-	<h2>Subtasks</h2>
-	<label
-		class="row"
-		title="The agent can hand a self-contained part of a task to a sub-agent that starts with a fresh context and reports back. Several run at once when Settings → Inference → Parallel streams allows it. Read-only sub-agents read and search. With Read and write, a sub-agent can also change files in its own copy of the project (git repositories only), and its changes are applied when it finishes. Sub-agents never ask you anything; their commands follow the session's approval rules. Autonomous coding jobs use read-only sub-agents under this setting too."
-	>
-		<select bind:value={codeSubtasks} onchange={persistSubtasks}>
-			<option value="off">Off</option>
-			<option value="read">Read only</option>
-			<option value="write">Read and write</option>
-		</select>
-	</label>
-	<p class="help">Let the agent hand parts of a task to sub-agents.</p>
-</section>
-
-{#if codeSubtasks !== 'off'}
+<InstanceOnly>
 	<section class="settings-section">
-		<h2>Subtask steps</h2>
+		<h2>Auto-fix tries</h2>
 		<label
 			class="row"
-			title="Each model call a sub-agent makes is a step. At the limit it stops and reports what it has. Raise it if subtasks run out before they finish. The 3D delegate has its own limit in Settings → Code → Helpers → 3D. 5–200."
+			title="With Auto-fix on for a session's pull request, a failed check or a merge conflict wakes the session to fix it. After this many turns at one problem, Auto-fix turns itself off and tells you. Comments don't count. 1–10."
 		>
 			<input
 				type="number"
-				min="5"
-				max="200"
-				step="5"
-				bind:value={codeSubtaskMaxRounds}
-				onblur={persistSubtaskRounds}
-				onkeydown={(e) => e.key === 'Enter' && persistSubtaskRounds()}
+				min="1"
+				max="10"
+				bind:value={codePrFixTries}
+				onblur={persistFixTries}
+				onkeydown={(e) => e.key === 'Enter' && persistFixTries()}
 			/>
-			<span>steps</span>
+			<span>turns</span>
 		</label>
-		<p class="help">How many steps a subtask takes before it has to report.</p>
+		<p class="help">How many times Auto-fix tries one problem before it stops.</p>
 	</section>
-{/if}
+</InstanceOnly>
+
+<InstanceOnly>
+	<section class="settings-section">
+		<h2>Subtasks</h2>
+		<label
+			class="row"
+			title="The agent can hand a self-contained part of a task to a sub-agent that starts with a fresh context and reports back. Several run at once when Settings → Inference → Parallel streams allows it. Read-only sub-agents read and search. With Read and write, a sub-agent can also change files in its own copy of the project (git repositories only), and its changes are applied when it finishes. Sub-agents never ask you anything; their commands follow the session's approval rules. Autonomous coding jobs use read-only sub-agents under this setting too."
+		>
+			<select bind:value={codeSubtasks} onchange={persistSubtasks}>
+				<option value="off">Off</option>
+				<option value="read">Read only</option>
+				<option value="write">Read and write</option>
+			</select>
+		</label>
+		<p class="help">Let the agent hand parts of a task to sub-agents.</p>
+	</section>
+</InstanceOnly>
+
+<InstanceOnly>
+	{#if codeSubtasks !== 'off'}
+		<section class="settings-section">
+			<h2>Subtask steps</h2>
+			<label
+				class="row"
+				title="Each model call a sub-agent makes is a step. At the limit it stops and reports what it has. Raise it if subtasks run out before they finish. The 3D delegate has its own limit in Settings → Code → Helpers → 3D. 5–200."
+			>
+				<input
+					type="number"
+					min="5"
+					max="200"
+					step="5"
+					bind:value={codeSubtaskMaxRounds}
+					onblur={persistSubtaskRounds}
+					onkeydown={(e) => e.key === 'Enter' && persistSubtaskRounds()}
+				/>
+				<span>steps</span>
+			</label>
+			<p class="help">How many steps a subtask takes before it has to report.</p>
+		</section>
+	{/if}
+</InstanceOnly>
 
 <HelpersSection />
 
-<section class="settings-section">
-	<h2>Background log size</h2>
-	<label
-		class="row"
-		title="Each command the agent starts in the background in the Code tab keeps its output in a log. Past this size the oldest output is dropped. Applies to commands started after a change. 1–1024 MB."
-	>
-		<input
-			type="number"
-			min="1"
-			max="1024"
-			step="1"
-			bind:value={codeBgLogCapMb}
-			onblur={persistLogCap}
-			onkeydown={(e) => e.key === 'Enter' && persistLogCap()}
-		/>
-		<span>MB per process</span>
-	</label>
-	<p class="help">The most output a background process keeps.</p>
-</section>
-
-{#if powershell?.store_pwsh}
+<InstanceOnly>
 	<section class="settings-section">
-		<h2>PowerShell 7 from the Microsoft Store</h2>
+		<h2>Background log size</h2>
 		<label
-			class="toggle-row"
-			title="Windows runs the Store's PowerShell 7 outside Haruspex's control: Stop and the time limit may leave what a command started running, and Settings → Shell → Memory limit doesn't apply. Off, commands in a Windows folder run in Windows PowerShell 5.1. To have both, install PowerShell 7 with: winget install Microsoft.PowerShell"
+			class="row"
+			title="Each command the agent starts in the background in the Code tab keeps its output in a log. Past this size the oldest output is dropped. Applies to commands started after a change. 1–1024 MB."
 		>
 			<input
-				type="checkbox"
-				bind:checked={codeStorePowershell}
-				onchange={() => void persistStorePowershell()}
+				type="number"
+				min="1"
+				max="1024"
+				step="1"
+				bind:value={codeBgLogCapMb}
+				onblur={persistLogCap}
+				onkeydown={(e) => e.key === 'Enter' && persistLogCap()}
 			/>
-			<span>Run commands in a Windows folder with it instead of Windows PowerShell 5.1</span>
+			<span>MB per process</span>
 		</label>
-		<p class="help">
-			Stop and the memory limit don't fully reach it. <code>
-				winget install Microsoft.PowerShell
-			</code>
-			gives you PowerShell 7 without that.
-		</p>
+		<p class="help">The most output a background process keeps.</p>
 	</section>
-{/if}
+</InstanceOnly>
+
+<InstanceOnly>
+	{#if powershell?.store_pwsh}
+		<section class="settings-section">
+			<h2>PowerShell 7 from the Microsoft Store</h2>
+			<label
+				class="toggle-row"
+				title="Windows runs the Store's PowerShell 7 outside Haruspex's control: Stop and the time limit may leave what a command started running, and Settings → Shell → Memory limit doesn't apply. Off, commands in a Windows folder run in Windows PowerShell 5.1. To have both, install PowerShell 7 with: winget install Microsoft.PowerShell"
+			>
+				<input
+					type="checkbox"
+					bind:checked={codeStorePowershell}
+					onchange={() => void persistStorePowershell()}
+				/>
+				<span>Run commands in a Windows folder with it instead of Windows PowerShell 5.1</span>
+			</label>
+			<p class="help">
+				Stop and the memory limit don't fully reach it. <code>
+					winget install Microsoft.PowerShell
+				</code>
+				gives you PowerShell 7 without that.
+			</p>
+		</section>
+	{/if}
+</InstanceOnly>
 
 <section class="settings-section">
 	<h2>Additional system prompt</h2>
@@ -240,17 +253,19 @@
 	<p class="help">Your own instructions for every Code session.</p>
 </section>
 
-<section class="settings-section danger" class:enabled={codeAutoApprove}>
-	<h2>Auto-approve commands</h2>
-	<label
-		class="toggle-row"
-		title="When off, a command the risk check flags (sudo, destructive deletes, a pipe to a shell) asks first. A command that reaches outside the project always asks."
-	>
-		<input type="checkbox" bind:checked={codeAutoApprove} onchange={persistAutoApprove} />
-		<span>Run risk-flagged commands without prompting</span>
-	</label>
-	<p class="help">Only turn this on if you fully trust the model on this machine.</p>
-</section>
+<InstanceOnly>
+	<section class="settings-section danger" class:enabled={codeAutoApprove}>
+		<h2>Auto-approve commands</h2>
+		<label
+			class="toggle-row"
+			title="When off, a command the risk check flags (sudo, destructive deletes, a pipe to a shell) asks first. A command that reaches outside the project always asks."
+		>
+			<input type="checkbox" bind:checked={codeAutoApprove} onchange={persistAutoApprove} />
+			<span>Run risk-flagged commands without prompting</span>
+		</label>
+		<p class="help">Only turn this on if you fully trust the model on this machine.</p>
+	</section>
+</InstanceOnly>
 
 <style>
 	section.danger.enabled {
