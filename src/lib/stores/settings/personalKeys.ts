@@ -27,6 +27,7 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'thinkingEnabled',
 	'reasoningEffort',
 	'reasoningEffortDefaulted',
+	'integrations',
 	'memoryEnabled',
 	'memoryConfirmWrites',
 	'ttsVoice',

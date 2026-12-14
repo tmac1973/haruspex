@@ -1210,6 +1210,7 @@ mod tests {
             email_address: "a@example.com".into(),
             password: "pw".into(),
             password_ref: None,
+            secret_owner: None,
             imap_host: "127.0.0.1".into(),
             imap_port: port,
             imap_tls: TlsMode::Implicit,

@@ -1080,6 +1080,7 @@ pub async fn handle_rpc(
                 }
                 let caller = crate::http_api::HostRpcCaller {
                     user_id: role.user_id().map(str::to_string),
+                    admin: role.is_admin(),
                 };
                 return match state.host_rpc.call(cmd.as_str(), args, caller).await {
                     Ok(value) => (StatusCode::OK, Json(value)).into_response(),

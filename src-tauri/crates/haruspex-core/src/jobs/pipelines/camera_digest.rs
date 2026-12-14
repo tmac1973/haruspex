@@ -482,7 +482,7 @@ fn alert_route(ctx: &PipelineContext) -> Result<(Value, Vec<String>), &'static s
     }
     let wanted = alerts.get("accountId").and_then(Value::as_str);
     let on = |a: &Value, key: &str| a.get(key).and_then(Value::as_bool) == Some(true);
-    configured_email_accounts(db)
+    configured_email_accounts(&ctx.core.db, &ctx.scope.db, ctx.scope.user_id())
         .into_iter()
         .find(|a| {
             wanted.is_some()

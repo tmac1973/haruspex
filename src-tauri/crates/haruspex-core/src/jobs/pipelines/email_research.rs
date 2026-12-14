@@ -410,7 +410,7 @@ fn account_text<'v>(account: &'v Value, key: &str) -> &'v str {
 
 /// The account a run uses, or why it can't.
 fn account_for(ctx: &PipelineContext, config: &Config) -> Result<Value, String> {
-    let account = configured_email_accounts(&ctx.core.db)
+    let account = configured_email_accounts(&ctx.core.db, &ctx.scope.db, ctx.scope.user_id())
         .into_iter()
         .find(|a| account_text(a, "id") == config.account_id)
         .ok_or("The email account was removed — Settings → Integrations → Email.")?;

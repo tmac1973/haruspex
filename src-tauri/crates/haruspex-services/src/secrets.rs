@@ -806,6 +806,19 @@ pub fn check_ref(key: &str, namespace: &str) -> Result<(), String> {
     }
 }
 
+pub use haruspex_core::secrets::{is_personal, owned_key, PERSONAL_NAMESPACES};
+
+/// Where a key a browser names is kept, for the server user `user` calling:
+/// a personal one under their prefix; any other only for an admin, since it
+/// is everyone's. On the desktop and a server with no users, as it is.
+pub fn key_for_caller(user: Option<&str>, admin: bool, key: &str) -> Result<String, String> {
+    check_key(key)?;
+    if user.is_some() && !is_personal(key) && !admin {
+        return Err("Only an admin can change this: it applies to everyone on this server.".into());
+    }
+    owned_key(user, key)
+}
+
 /// The kinds of secret, by key prefix. One namespace per kind, so a webview
 /// bug cannot overwrite an entry it does not own, and a fixed list, so a key
 /// the app does not use cannot be written at all.
@@ -981,6 +994,43 @@ mod tests {
 
     use super::*;
     use crate::test_util::temp_dir;
+
+    const ANN: &str = "0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80";
+
+    #[test]
+    fn a_users_passwords_are_kept_under_their_prefix() {
+        assert_eq!(owned_key(None, "email:e1").unwrap(), "email:e1");
+        assert_eq!(
+            owned_key(Some(ANN), "email:e1").unwrap(),
+            format!("u:{ANN}:email:e1")
+        );
+        assert_eq!(
+            owned_key(Some(ANN), "dav:d1").unwrap(),
+            format!("u:{ANN}:dav:d1")
+        );
+        // The instance's own secrets are everyone's.
+        assert_eq!(owned_key(Some(ANN), "proxy:pw").unwrap(), "proxy:pw");
+        assert!(owned_key(Some("../x"), "email:e1").is_err());
+    }
+
+    #[test]
+    fn a_user_changes_only_their_own_secrets() {
+        assert_eq!(
+            key_for_caller(Some(ANN), false, "email:e1").unwrap(),
+            format!("u:{ANN}:email:e1")
+        );
+        assert!(key_for_caller(Some(ANN), false, "apikey:k1").is_err());
+        assert_eq!(
+            key_for_caller(Some(ANN), true, "apikey:k1").unwrap(),
+            "apikey:k1"
+        );
+        // A browser can't name a prefixed key itself.
+        assert!(key_for_caller(Some(ANN), true, &format!("u:{ANN}:email:e1")).is_err());
+        assert_eq!(
+            key_for_caller(None, false, "apikey:k1").unwrap(),
+            "apikey:k1"
+        );
+    }
 
     #[test]
     fn a_secret_stays_known_once_it_leaves_the_cache() {

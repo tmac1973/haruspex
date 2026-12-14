@@ -338,6 +338,27 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             user_files,
         },
     ));
+    {
+        // The email and calendar accounts from before there were users go to
+        // the first admin. The secret store blocks; keep it off the runtime's
+        // threads.
+        let core = core.clone();
+        let data = data.clone();
+        tokio::task::spawn_blocking(move || {
+            let Some(admin) = haruspex_core::user_files::first_admin(&data)? else {
+                return Ok(());
+            };
+            let admin_db = core.scopes.get(Some(&admin))?.db;
+            haruspex_core::settings::personal::give_accounts(
+                &core.db,
+                &admin,
+                &admin_db,
+                &*core.secrets,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
     haruspex_core::jobs::recover_orphan_runs(&core.scopes);
     let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
     let scheduler = Arc::new(haruspex_core::jobs::JobScheduler::new(

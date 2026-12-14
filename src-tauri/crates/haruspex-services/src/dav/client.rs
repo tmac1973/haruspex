@@ -712,6 +712,7 @@ mod tests {
             contacts_url: None,
             has_calendars: None,
             has_contacts: None,
+            secret_owner: None,
         };
         let client = DavClient::new(&account, None).expect("a client");
 

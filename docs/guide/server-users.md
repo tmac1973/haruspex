@@ -42,9 +42,12 @@ Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, noteb
 
 Everyone has some settings of their own, in Settings → General (theme, highlight color, reply format, the Home and Notebooks tabs), Settings → Chat and Settings → Code (the additional system prompt, max steps, Code helpers), Settings → Memory and Settings → Notebooks. Controls that apply to the whole server are greyed out for people who aren't admins.
 
+Email and calendar accounts are yours alone. Nobody else sees them, and their passwords are kept apart from everyone else's. Accounts that were set up before the server had users now belong to the first admin.
+
 Until you change one, it follows the server's. When an admin changes the look, the tabs, step limits, thinking, memory or the voice, that becomes the default for everyone who hasn't chosen their own. An admin's system prompts stay theirs.
 
 ## What it doesn't do yet
 
 - Keep people's files apart. A Code turn can read and edit any folder the server can reach, and a job that runs commands runs them as the server. Give accounts only to people you would share one login with.
-- Give each person their own API keys, MCP servers, email and calendar accounts, or shell.
+- Give each person their own API keys, MCP servers or shell. Only admins add MCP servers.
+- Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

@@ -27,6 +27,11 @@ pub struct HostRpcCaller {
     /// The server user, for a command that works on their data. None on the
     /// desktop and on a server with no users.
     pub user_id: Option<String>,
+    /// Whether the caller's device is an administrator's
+    /// ([`crate::http_api::Role::is_admin`]): for a command that is open to
+    /// every user but changes something of the instance's for an admin, such
+    /// as `secret_set` with a key that isn't a user's own.
+    pub admin: bool,
 }
 
 pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
