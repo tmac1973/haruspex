@@ -72,10 +72,7 @@ pub async fn receive(
             Some(_) => "Sign-in did not finish. You can close this tab and try again in Haruspex.",
             None => "",
         };
-        let body = format!(
-            "<!doctype html><meta charset=utf-8><title>Haruspex</title>\
-             <p style=\"font:16px system-ui;margin:3em\">{page}</p>"
-        );
+        let body = self::page(page);
         let reply = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
              Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -86,6 +83,14 @@ pub async fn receive(
             return Ok(outcome);
         }
     }
+}
+
+/// The small page a redirect lands on, saying how the sign-in went.
+pub fn page(text: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Haruspex</title>\
+         <p style=\"font:16px system-ui;margin:3em\">{text}</p>"
+    )
 }
 
 /// The redirect in a request target, `None` when it is not the redirect.

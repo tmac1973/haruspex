@@ -28,6 +28,7 @@ import { getSettings, mcpServersSaved, startableMcpServers } from '#lib/stores/s
 import { forgetMcpSecrets } from '#lib/stores/mcpSecrets.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { signInFromBrowser } from '#lib/stores/mcpBrowserSignIn.ts';
 import { sleep } from '#lib/utils/async.ts';
 
 /** Everything the UI knows about one server right now. */
@@ -96,10 +97,17 @@ export function isSignedIn(config: McpServerConfig): boolean {
  * removing the server deletes its tokens. Rejects when the sign-in failed or
  * was cancelled; the row shows why.
  */
-export async function signInMcpServer(config: McpServerConfig): Promise<McpServerConfig> {
+export async function signInMcpServer(
+	config: McpServerConfig,
+	onPaste?: () => void
+): Promise<McpServerConfig> {
 	patch(config.id, { busy: true });
 	try {
-		await invoke('mcp_remote_sign_in', { config, proxy: getSettings().proxy });
+		if (isTauriRuntime()) {
+			await invoke('mcp_remote_sign_in', { config, proxy: getSettings().proxy });
+		} else {
+			await signInFromBrowser(config.id, onPaste);
+		}
 	} finally {
 		patch(config.id, { busy: false });
 	}
@@ -109,7 +117,7 @@ export async function signInMcpServer(config: McpServerConfig): Promise<McpServe
 
 /** Stop a sign-in that is waiting for the browser. */
 export function cancelMcpSignIn(serverId: string): void {
-	void invoke('mcp_remote_sign_in_cancel', { id: serverId }).catch((e: unknown) =>
+	void callRpc('mcp_remote_sign_in_cancel', { id: serverId }).catch((e: unknown) =>
 		console.warn('mcp: could not cancel a sign-in:', errMessage(e))
 	);
 }
@@ -123,10 +131,9 @@ export async function signOutMcpServer(
 	config: McpServerConfig
 ): Promise<{ next: McpServerConfig; revoked: boolean }> {
 	await stopMcpServer(config.id);
-	const revoked = await invoke<boolean>('mcp_remote_sign_out', {
-		config,
-		proxy: getSettings().proxy
-	});
+	const revoked = isTauriRuntime()
+		? await invoke<boolean>('mcp_remote_sign_out', { config, proxy: getSettings().proxy })
+		: await callRpc<boolean>('mcp_remote_sign_out', { id: config.id });
 	const storedSecrets = (config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY);
 	return { next: { ...config, storedSecrets }, revoked };
 }
