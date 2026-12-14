@@ -1594,6 +1594,38 @@ fn powershell_scripts() -> PathBuf {
     std::env::temp_dir().join("haruspex-ps")
 }
 
+/// What every Node a sandboxed Windows command starts loads first: it stops a
+/// child spawn that would hang there, on a Node whose libuv can't make
+/// pipes inside an AppContainer (#1763).
+#[cfg(any(windows, test))]
+const NODE_GUARD: &str = include_str!("command_sandbox_node_guard.cjs");
+
+/// [`NODE_GUARD`] written where the command can read it, and the
+/// `NODE_OPTIONS` that loads it. `None` if it can't be written; Node then
+/// runs without it.
+#[cfg(windows)]
+fn node_guard() -> Option<(PathBuf, OsString)> {
+    let dir = std::env::temp_dir().join("haruspex-node");
+    let file = dir.join("sandbox-guard.cjs");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(NODE_GUARD) {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::write(&file, NODE_GUARD).ok()?;
+    }
+    Some((dir, node_options(&file)))
+}
+
+/// `NODE_OPTIONS` that loads `guard` first. Node reads a backslash inside
+/// its quotes as an escape, so a Windows path's are doubled.
+#[cfg(any(windows, test))]
+fn node_options(guard: &Path) -> OsString {
+    let quoted = guard
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("--require \"{quoted}\"").into()
+}
+
 /// Connects this module to `haruspex-core`'s
 /// [`haruspex_core::tools::native::python::PythonCommandWrapper`].
 pub struct OsPythonCommandWrapper {
@@ -1774,6 +1806,10 @@ fn wrap(
     let scripts = powershell_scripts();
     let _ = std::fs::create_dir_all(&scripts);
     shared_readable.push(scripts);
+    let guard = node_guard();
+    if let Some((dir, _)) = &guard {
+        shared_readable.push(dir.clone());
+    }
     let mut writable = vec![cwd.clone()];
     writable.extend(git_write);
     let launch = Launch {
@@ -1806,6 +1842,9 @@ fn wrap(
         } else {
             env.push(("PATH".into(), value.clone()));
         }
+    }
+    if let Some((_, options)) = guard {
+        env.push(("NODE_OPTIONS".into(), options));
     }
     helper_command(Kind::Command, &launch, env).map_err(|e| format!("Network sandbox: {e}"))
 }
@@ -2404,6 +2443,119 @@ not a variable\n";
         assert_eq!(kept("Path"), cfg!(windows));
         assert!(kept("PATH"));
         assert!(!kept("Path_TOKEN"));
+    }
+
+    /// The guard, loaded the way the sandbox loads it, on a Node that says
+    /// its libuv is 1.52: piped spawns stop at once, the rest still run.
+    #[test]
+    fn the_node_guard_stops_only_spawns_that_would_hang() {
+        let Ok(version) = std::process::Command::new("node").arg("--version").output() else {
+            eprintln!("skipped: no node on PATH");
+            return;
+        };
+        assert!(version.status.success());
+        let dir = tempfile::tempdir().unwrap();
+        // A space, and on Unix a backslash, as a Windows path has.
+        let folder = dir.path().join(if cfg!(windows) {
+            "a folder"
+        } else {
+            r"a \folder"
+        });
+        std::fs::create_dir_all(&folder).unwrap();
+        let guard = folder.join("guard.cjs");
+        std::fs::write(&guard, NODE_GUARD).unwrap();
+        let old = folder.join("old-libuv.cjs");
+        std::fs::write(
+            &old,
+            "Object.defineProperty(process, 'versions', \
+             { value: { ...process.versions, uv: '1.52.1' } });\n",
+        )
+        .unwrap();
+        let script = dir.path().join("spawns.mjs");
+        std::fs::write(
+            &script,
+            r#"import { spawnSync, execFileSync, exec, fork, spawn } from 'node:child_process';
+const node = process.execPath;
+const t = (name, f) => {
+	try {
+		f();
+		console.log(name, 'ran');
+	} catch (e) {
+		console.log(name, e.code);
+	}
+};
+t('spawnSync', () => spawnSync(node, ['-e', '1']));
+t('spawnSync inherit', () => spawnSync(node, ['-e', '1'], { stdio: 'inherit' }));
+t('spawnSync ignore', () => spawnSync(node, { stdio: 'ignore' }));
+t('spawnSync stderr piped', () => spawnSync(node, ['-e', '1'], { stdio: ['inherit', 'inherit', 'pipe'] }));
+t('execFileSync', () => execFileSync(node, ['-e', '1']));
+t('exec', () => exec('node -e 1'));
+t('fork', () => fork(process.argv[1], { stdio: 'inherit' }));
+t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
+"#,
+        )
+        .unwrap();
+        let mut options = node_options(&old);
+        options.push(" ");
+        options.push(node_options(&guard));
+        let out = std::process::Command::new("node")
+            .arg(&script)
+            .env("NODE_OPTIONS", options)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stopped = "EHARUSPEXSANDBOXPIPE";
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            [
+                &format!("spawnSync {stopped}"),
+                "spawnSync inherit ran",
+                "spawnSync ignore ran",
+                &format!("spawnSync stderr piped {stopped}"),
+                &format!("execFileSync {stopped}"),
+                &format!("exec {stopped}"),
+                &format!("fork {stopped}"),
+                "spawn inherit ran",
+            ]
+        );
+    }
+
+    /// On a libuv that makes pipes in an AppContainer, the guard does nothing.
+    #[test]
+    fn the_node_guard_leaves_a_fixed_node_alone() {
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipped: no node on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join("guard.cjs");
+        std::fs::write(&guard, NODE_GUARD).unwrap();
+        let out = std::process::Command::new("node")
+            .args([
+                "-e",
+                "Object.defineProperty(process, 'versions', \
+                 { value: { ...process.versions, uv: '1.53.0' } });\
+                 require(process.argv[1]);\
+                 console.log(require('child_process').spawnSync(process.execPath, ['-e', '1']).status)",
+            ])
+            .arg(&guard)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "0",
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
@@ -3961,6 +4113,69 @@ function writing($p) { { Set-Content -LiteralPath $p -Value x -ErrorAction Stop 
             "it runs",
             "stderr: {stderr}"
         );
+    }
+
+    /// `npm test` running `node --test`, which starts each test file in a
+    /// child with piped stdio: on a Node whose libuv hangs on that in an
+    /// AppContainer, the guard stops it at once and says why (#1763); on a
+    /// fixed Node, it passes. A child that shares the console runs either way.
+    #[tokio::test]
+    async fn node_child_processes_end_rather_than_hang() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let exe = std::env::var_os("HARUSPEX_APP_EXE").expect("HARUSPEX_APP_EXE");
+        let _ = WINDOWS_HELPER.set(PathBuf::from(exe));
+        let dir = tempfile::tempdir().unwrap();
+        let proj = crate::file_util::strip_verbatim(&std::fs::canonicalize(dir.path()).unwrap());
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::write(
+            proj.join("package.json"),
+            r#"{"name":"t","version":"1.0.0","scripts":{"test":"node --test"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            proj.join("a.test.js"),
+            "require('node:test')('one', () => {});\n",
+        )
+        .unwrap();
+        let script = format!(
+            "{POWERSHELL_LOCATION}\n\
+$real = Get-Command node.exe -All | ? {{ (Get-Item $_.Source).Length -gt 1MB }} | Select-Object -First 1\n\
+$env:PATH = (Split-Path $real.Source) + ';' + $env:PATH\n\
+node -e \"require('child_process').spawnSync(process.execPath, ['-e', 'console.log(1+1)'], {{ stdio: 'inherit' }})\"\n\
+npm.cmd test 2>&1\n\
+\"npm exit $LASTEXITCODE\""
+        );
+        let mut cmd = tokio::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]);
+        let mut cmd = sandboxed(cmd, &proj.to_string_lossy(), CommandSandbox::NoNetwork).unwrap();
+        cmd.current_dir(&proj).stdin(std::process::Stdio::null());
+        let out = tokio::time::timeout(std::time::Duration::from_secs(90), cmd.output())
+            .await
+            .expect("node's children ended rather than hung")
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stdout.lines().next().map(str::trim),
+            Some("2"),
+            "{stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("EHARUSPEXSANDBOXPIPE") || stdout.contains("npm exit 0"),
+            "{stdout}{stderr}"
+        );
+        if stdout.contains("EHARUSPEXSANDBOXPIPE") {
+            assert!(stdout.contains("libuv 1.53"), "{stdout}");
+        }
     }
 
     #[tokio::test]
