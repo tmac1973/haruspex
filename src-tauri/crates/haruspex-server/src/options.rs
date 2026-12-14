@@ -25,6 +25,9 @@ usage: haruspex-server [options]
   --web DIR         the built web client (default: RESOURCES/build)
   --port N          the HTTPS port (default: Settings → Remote control's, else 8788)
   --bind-all        listen on every network, not just this computer
+  --workspaces DIR  where each user's own folder is made, DIR/<name>, the
+                    only folders someone who isn't an admin works in
+                    (default: /srv/haruspex)
   --pair NAME       add a device and print a link that pairs a browser with it
                     (a server with no users only)
   --admin           with --pair: the device administers the server (every
@@ -69,6 +72,8 @@ pub struct Options {
     /// `add-user` and `reset-password`: where the password is.
     pub password_file: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
+    /// Where users' own folders are made (`workspaces`).
+    pub workspaces: Option<PathBuf>,
     pub resources: Option<PathBuf>,
     pub web: Option<PathBuf>,
     pub port: Option<u16>,
@@ -100,6 +105,7 @@ impl Options {
             match arg.as_str() {
                 "--data-dir" => o.data_dir = Some(value("--data-dir")?.into()),
                 "--resources" => o.resources = Some(value("--resources")?.into()),
+                "--workspaces" => o.workspaces = Some(value("--workspaces")?.into()),
                 "--web" => o.web = Some(value("--web")?.into()),
                 "--port" => {
                     let v = value("--port")?;
@@ -143,7 +149,13 @@ impl Options {
             o.command,
             Command::AddUser(_) | Command::ResetPassword(_) | Command::Users
         );
-        if !serving && (o.pair.is_some() || o.port.is_some() || o.bind_all || o.web.is_some()) {
+        if !serving
+            && (o.pair.is_some()
+                || o.port.is_some()
+                || o.bind_all
+                || o.web.is_some()
+                || o.workspaces.is_some())
+        {
             return Err(
                 "backup, restore and the user commands take only --data-dir and their own options"
                     .into(),
@@ -196,6 +208,10 @@ impl Options {
             .or_else(|| resources.as_ref().map(|r| r.join("build")))
             .filter(|w| w.join("index.html").is_file());
         Ok(Folders {
+            workspaces: self
+                .workspaces
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(haruspex_core::workspaces::DEFAULT_BASE)),
             cache: data.join("cache"),
             data,
             resources,

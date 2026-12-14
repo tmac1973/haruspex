@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     "user_set_admin",
     "user_set_password",
     "user_remove",
+    "user_set_folders",
 ];
 
 /// The services' host commands, and the administrator's on top.
@@ -52,6 +53,13 @@ struct CreateArgs {
 #[derive(Deserialize)]
 struct IdArgs {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct SetFoldersArgs {
+    id: String,
+    /// The folders beyond their own the user may work in.
+    folders: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -134,6 +142,11 @@ async fn call(
             if let Some(id) = removed {
                 forget_user(&host.0.core.scopes, &host.0.folders.data, &id);
             }
+            if cmd == "user_add" {
+                if let Some(workspaces) = &host.0.core.workspaces {
+                    workspaces.prepare(&host.0.db)?;
+                }
+            }
             if cmd == "user_add" && !host.0.core.scopes.has_user_files() {
                 log::info!(
                     "[admin] users get data of their own at the next start; until then they \
@@ -142,12 +155,41 @@ async fn call(
             }
             Ok(out)
         }
+        "user_set_folders" => {
+            let a: SetFoldersArgs = parse(args)?;
+            to_json(set_folders(host, a)?)
+        }
         // The page sends what it wants, but the server always serves, and the
         // command line's port and --bind-all win: it goes by the saved
         // settings, as at start.
         "owner_api_apply" => apply(host, owner).await,
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Settings → Users → Folders: the folders beyond their own a user may work
+/// in. Each must be one a remote client may name as a working folder.
+fn set_folders(host: &ServerHost, a: SetFoldersArgs) -> Result<haruspex_core::db::User, String> {
+    let mut folders = Vec::new();
+    for raw in a.folders.iter().map(|f| f.trim()).filter(|f| !f.is_empty()) {
+        let canon =
+            haruspex_core::tools::native::fs::validate_remote_workdir(raw, &host.0.folders.data)?;
+        let canon = canon.to_string_lossy().into_owned();
+        if !folders.contains(&canon) {
+            folders.push(canon);
+        }
+    }
+    let patch = haruspex_core::db::UserPatch {
+        workspace_roots: Some(folders),
+        ..Default::default()
+    };
+    let user = host.0.db.update_user(&a.id, &patch)?;
+    log::info!(
+        "[admin] {} may also work in {:?}",
+        user.name,
+        user.workspace_roots
+    );
+    Ok(user)
 }
 
 /// Settings → Remote control → Users. Hashing a password takes a while, so

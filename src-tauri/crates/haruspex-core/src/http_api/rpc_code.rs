@@ -109,10 +109,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            let safe_root = match crate::tools::native::fs::validate_remote_workdir(
-                &a.root,
-                &state.core.data_dir,
-            ) {
+            let safe_root = match state.core.folder_for(role.user_id(), &a.root) {
                 Ok(p) => p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(
@@ -159,10 +156,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            let safe_root = match crate::tools::native::fs::validate_remote_workdir(
-                &a.root,
-                &state.core.data_dir,
-            ) {
+            let safe_root = match state.core.folder_for(role.user_id(), &a.root) {
                 Ok(p) => p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(
@@ -223,10 +217,7 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             req.user_id = role.user_id().map(str::to_string);
-            match crate::tools::native::fs::validate_remote_workdir(
-                &req.repo_root,
-                &state.core.data_dir,
-            ) {
+            match state.core.folder_for(role.user_id(), &req.repo_root) {
                 Ok(p) => req.repo_root = p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(

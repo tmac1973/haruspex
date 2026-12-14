@@ -13,6 +13,7 @@
 		listUsers,
 		removeUser,
 		setUserAdmin,
+		setUserFolders,
 		setUserPassword,
 		type User
 	} from '#lib/owner/users.ts';
@@ -33,6 +34,9 @@
 	let resetting = $state<string | null>(null);
 	let resetPassword = $state('');
 	let removing = $state<User | null>(null);
+	/** The user whose extra folders are being edited, one per line. */
+	let foldering = $state<string | null>(null);
+	let foldersText = $state('');
 	let notice = $state<string | null>(null);
 
 	const me = $derived(sessionUserId());
@@ -103,6 +107,17 @@
 		}
 	}
 
+	async function saveFolders(user: User): Promise<void> {
+		const folders = foldersText
+			.split('\n')
+			.map((f) => f.trim())
+			.filter(Boolean);
+		if (await act(() => setUserFolders(user.id, folders))) {
+			foldering = null;
+			notice = `Saved ${user.name}'s folders.`;
+		}
+	}
+
 	function confirmRemove(): void {
 		const user = removing!;
 		removing = null;
@@ -144,6 +159,19 @@
 						Admin
 					</label>
 					<span class="spacer"></span>
+					{#if !user.admin}
+						<button
+							class="btn btn-small"
+							title="The server folders they may work in besides their own. Admins work anywhere."
+							disabled={busy}
+							onclick={() => {
+								foldering = foldering === user.id ? null : user.id;
+								foldersText = user.workspaceRoots.join('\n');
+							}}
+						>
+							Folders…
+						</button>
+					{/if}
 					<button
 						class="btn btn-small"
 						title="Give them a new password. Every browser they're signed in on is signed out."
@@ -163,6 +191,38 @@
 					>
 						Remove
 					</button>
+					{#if foldering === user.id}
+						<form
+							class="made reset"
+							onsubmit={(e) => {
+								e.preventDefault();
+								void saveFolders(user);
+							}}
+						>
+							<div class="field">
+								<label
+									for="user-folders-{user.id}"
+									title="Folders on the server, one per line. Their own folder needs no line."
+								>
+									More folders for {user.name}
+								</label>
+								<textarea
+									id="user-folders-{user.id}"
+									rows="3"
+									spellcheck="false"
+									placeholder="/srv/shared"
+									bind:value={foldersText}></textarea>
+							</div>
+							<div class="row">
+								<button class="btn btn-small btn-primary" type="submit" disabled={busy}>
+									Save
+								</button>
+								<button class="btn btn-small" type="button" onclick={() => (foldering = null)}>
+									Cancel
+								</button>
+							</div>
+						</form>
+					{/if}
 					{#if resetting === user.id}
 						<form
 							class="made reset"

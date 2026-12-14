@@ -376,6 +376,14 @@ impl JobRunner {
         if is_paused_by_lean(db, &job.job_type) {
             return Err("Lean mode pauses this job type.".into());
         }
+        // A job saved before its user was held to their folders may name
+        // another: it doesn't run there.
+        let core = &self.shared.core;
+        if let Some(roots) = core.roots_for(scope.user_id())? {
+            if !job.working_dir.trim().is_empty() {
+                crate::workspaces::check_folder(&job.working_dir, &core.data_dir, Some(&roots))?;
+            }
+        }
         let step_prompts = plan_step_prompts(&job)?;
         let run_id = scope.db.create_job_run(job_id, trigger, &step_prompts)?;
 

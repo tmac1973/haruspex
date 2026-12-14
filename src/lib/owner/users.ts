@@ -34,3 +34,12 @@ export async function setUserPassword(id: string, password: string): Promise<voi
 export async function removeUser(id: string): Promise<void> {
 	await callRpc<null>('user_remove', { id });
 }
+
+/**
+ * The folders on the server a user who isn't an admin may work in beyond
+ * their own (`workspaces` in core). Each must exist; the server keeps them
+ * canonical.
+ */
+export function setUserFolders(id: string, folders: string[]): Promise<User> {
+	return callRpc<User>('user_set_folders', { id, folders });
+}

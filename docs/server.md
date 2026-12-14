@@ -17,6 +17,8 @@ sha256sum -c haruspex-server-*.tar.gz.sha256
 sudo mkdir -p /opt/haruspex-server
 sudo tar -xzf haruspex-server-*.tar.gz -C /opt/haruspex-server --strip-components=1
 sudo useradd --system --home-dir /var/lib/haruspex-server --shell /usr/sbin/nologin haruspex
+# Where each user's own folder goes, once the server has users (`--workspaces`).
+sudo install -d -o haruspex -g haruspex /srv/haruspex
 sudo cp /opt/haruspex-server/haruspex-server.service /etc/systemd/system/
 ```
 
@@ -107,14 +109,15 @@ The link works for 10 minutes. Each run with `--pair` adds another device.
 it the administrator (see below). Without it the device can read, drive and
 approve, but not change settings.
 
-| Option            | Default                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------- |
-| `--data-dir DIR`  | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                        |
-| `--resources DIR` | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/` |
-| `--web DIR`       | `RESOURCES/build`                                                                  |
-| `--port N`        | Settings → Remote control's port, else 8788                                        |
-| `--bind-all`      | Settings → Remote control's choice, else this computer only                        |
-| `--admin`         | with `--pair`: the device administers the server; with `add-user`: the user does   |
+| Option             | Default                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| `--data-dir DIR`   | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                        |
+| `--resources DIR`  | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/` |
+| `--web DIR`        | `RESOURCES/build`                                                                  |
+| `--port N`         | Settings → Remote control's port, else 8788                                        |
+| `--bind-all`       | Settings → Remote control's choice, else this computer only                        |
+| `--admin`          | with `--pair`: the device administers the server; with `add-user`: the user does   |
+| `--workspaces DIR` | `/srv/haruspex`: each user's own folder is `DIR/<name>`                            |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
@@ -226,10 +229,23 @@ admin. Adding an account from a browser still waits on Settings →
 Integrations working there. MCP servers stay the server's: installing,
 saving, starting, stopping and signing them in is for admins.
 
-Data apart isn't a sandbox. A Code turn can still read and edit any folder
-the server can, and a job type that runs commands (autonomous coding) runs
-them as the server. Give accounts only to people you'd trust with the
-server's own login.
+Someone who isn't an admin works only in their own folders: `DIR/<name>`
+under `--workspaces` (`/srv/haruspex` unless you name another; the server
+makes it at start and when you add them), and any more you give them in
+Settings → Users → Folders… (`core::workspaces`). A chat's or Code session's
+working folder, a job's, Python's and the folder picker are held to them,
+and so is `<folder>-worktrees` beside one, where Code puts a repository's
+worktrees. The file tools stay inside their turn's working folder and Python
+sees only its own, so that keeps the agent in them too. A job saved with
+another folder before doesn't run. Admins work in any folder a remote client
+may name, as before. Make sure the server's account can write
+`--workspaces`; a folder it can't make is logged, and that user then has
+only the folders you give them.
+
+Folders aren't a full sandbox. A job type that runs commands (autonomous
+coding) still runs them as the server, and the server's account can read
+everything every user has. Give accounts only to people you'd trust with
+the server's own login.
 
 **Sign in** on a hosted MCP server (Settings → MCP servers) works from any
 device's browser: the service sends it back to the address that browser uses
