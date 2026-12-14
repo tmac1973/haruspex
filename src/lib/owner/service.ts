@@ -74,8 +74,13 @@ export function listOwnerClients(): Promise<OwnerClient[]> {
 	return callRpc<OwnerClient[]>('owner_clients_list');
 }
 
-export function createOwnerClient(name: string, scopes: Scope[]): Promise<CreatedOwnerClient> {
-	return callRpc<CreatedOwnerClient>('owner_client_create', { name, scopes });
+/** Add a device; on a server with users it belongs to `userId`. */
+export function createOwnerClient(
+	name: string,
+	scopes: Scope[],
+	userId: string | null = null
+): Promise<CreatedOwnerClient> {
+	return callRpc<CreatedOwnerClient>('owner_client_create', { name, scopes, userId });
 }
 
 export function revokeOwnerClient(id: string): Promise<boolean> {

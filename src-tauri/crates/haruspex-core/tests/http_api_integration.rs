@@ -1512,3 +1512,146 @@ async fn an_owner_sends_pictures_larger_than_the_servers_body_limit() {
         .unwrap();
     assert_eq!(not_json.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }
+
+/// One user, `ann` with `long enough`, whose sign-ins are kept here.
+#[derive(Default)]
+struct OneUser {
+    signed_in: std::sync::Mutex<Vec<String>>,
+}
+
+impl OneUser {
+    fn role() -> haruspex_core::http_api::Role {
+        haruspex_core::http_api::Role::owner_all().for_user(Some("ann-id".into()))
+    }
+}
+
+impl haruspex_core::http_api::PasswordLogin for OneUser {
+    fn enabled(&self) -> bool {
+        true
+    }
+    fn sign_in(
+        &self,
+        name: &str,
+        password: &str,
+    ) -> Option<(String, haruspex_core::http_api::Role)> {
+        (name == "ann" && password == "long enough").then(|| {
+            let token = format!("hsu_{}", self.signed_in.lock().unwrap().len());
+            self.signed_in.lock().unwrap().push(token.clone());
+            (token, Self::role())
+        })
+    }
+    fn sign_out(&self, token: &str) {
+        self.signed_in.lock().unwrap().retain(|t| t != token);
+    }
+}
+
+impl haruspex_core::http_api::TokenValidator for OneUser {
+    fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+        self.signed_in
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t == candidate)
+            .then(Self::role)
+    }
+}
+
+#[tokio::test]
+async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
+    let llm_url = spawn_mock_llm().await;
+    let peer = "192.0.2.7".parse().unwrap();
+    let (_dir, api_url, _core, auth) = spawn_api_node_from(&llm_url, Some(peer)).await;
+    let client = reqwest::Client::new();
+    let login = |name: &str, password: &str| {
+        client
+            .post(format!("{api_url}/api/v1/auth/login"))
+            .header("X-Haruspex", "1")
+            .json(&json!({ "name": name, "password": password }))
+            .send()
+    };
+
+    // No users: nothing to sign in as, and the page isn't offered a form.
+    assert_eq!(
+        login("ann", "long enough").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let anon: Value = client
+        .get(format!("{api_url}/api/v1/session"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(anon["passwordLogin"], false);
+
+    let users = Arc::new(OneUser::default());
+    auth.set_password_login(Some(users.clone()));
+    auth.set_token_validator(Some(users.clone()));
+    let anon: Value = client
+        .get(format!("{api_url}/api/v1/session"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(anon["passwordLogin"], true);
+
+    let wrong = login("ann", "wrong").await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    assert!(set_cookie(&wrong, "haruspex_session").is_none());
+
+    let ok = login("ann", "long enough").await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let set = set_cookie(&ok, "haruspex_session").unwrap();
+    assert!(set.contains("Max-Age=2592000"), "{set}");
+    assert!(
+        set.contains("HttpOnly") && set.contains("SameSite=Strict"),
+        "{set}"
+    );
+    let role: Value = ok.json().await.unwrap();
+    assert_eq!(role["user_id"], "ann-id");
+    let cookie = cookie_pair(&set);
+
+    // Each page load sets the cookie for another 30 days.
+    let again = client
+        .get(format!("{api_url}/api/v1/session"))
+        .header("Cookie", &cookie)
+        .header("X-Haruspex", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::OK);
+    assert!(set_cookie(&again, "haruspex_session")
+        .unwrap()
+        .contains("Max-Age=2592000"));
+
+    // Signing out ends the sign-in on the server, not only in the browser.
+    let out = client
+        .post(format!("{api_url}/api/v1/auth/logout"))
+        .header("Cookie", &cookie)
+        .header("X-Haruspex", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(out.status(), StatusCode::OK);
+    assert!(users.signed_in.lock().unwrap().is_empty());
+    let gone = client
+        .get(format!("{api_url}/api/v1/session"))
+        .header("Cookie", &cookie)
+        .header("X-Haruspex", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), StatusCode::UNAUTHORIZED);
+
+    // Wrong passwords count toward the address's throttle.
+    for _ in 0..12 {
+        let _ = login("ann", "wrong").await.unwrap();
+    }
+    assert_eq!(
+        login("ann", "long enough").await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

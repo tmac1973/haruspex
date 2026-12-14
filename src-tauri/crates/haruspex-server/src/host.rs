@@ -345,4 +345,10 @@ impl OwnerHost for ServerHost {
     }
 
     fn set_engine(&self, _on: bool) {}
+
+    fn users(&self) -> Option<Arc<haruspex_services::owner::users::Users>> {
+        Some(Arc::new(haruspex_services::owner::users::Users::new(
+            self.s().db.clone(),
+        )))
+    }
 }

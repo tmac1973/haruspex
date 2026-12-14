@@ -10,7 +10,11 @@
 	import { onMount } from 'svelte';
 	import { loggedFallback } from '#lib/debugLog.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
-	import { isAdminSession, sessionDeviceId } from '#lib/stores/sessionRole.svelte.ts';
+	import {
+		isAdminSession,
+		sessionDeviceId,
+		sessionUserId
+	} from '#lib/stores/sessionRole.svelte.ts';
 
 	import { getLinkQr, qrPath, type QrMatrix } from '#lib/remote/api.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -195,7 +199,7 @@
 	async function add(): Promise<void> {
 		error = null;
 		try {
-			await show(await createOwnerClient(newName, newScopes));
+			await show(await createOwnerClient(newName, newScopes, sessionUserId()));
 			adding = false;
 			newName = '';
 			newScopes = [...DEFAULT_SCOPES];

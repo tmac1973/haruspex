@@ -46,9 +46,23 @@ struct SteerShellArgs {
 
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
 /// when disabled, every shell command returns `403 Forbidden`.
-pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+pub fn dispatch(
+    state: &HttpApiState,
+    role: &crate::http_api::Role,
+    cmd: &str,
+    args: Value,
+) -> Option<axum::response::Response> {
     if !cmd.starts_with("shell_") {
         return None;
+    }
+    if !role.may_use_shell() {
+        return Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "The shell on this server is for admins." })),
+            )
+                .into_response(),
+        );
     }
     if !is_remote_shell_allowed(state) {
         return Some(

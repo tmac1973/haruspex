@@ -137,6 +137,11 @@ pub struct OwnerClient {
     pub created_at: i64,
     #[ts(type = "number | null")]
     pub last_seen: Option<i64>,
+    /// The server user it belongs to (`db::users`). None on the desktop and
+    /// on a server with no users.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -146,6 +151,8 @@ struct Stored {
     scopes: Vec<Scope>,
     created_at: i64,
     last_seen: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_id: Option<String>,
     /// Hex SHA-256 of the token.
     token_hash: String,
 }
@@ -158,6 +165,7 @@ impl Stored {
             scopes: self.scopes.clone(),
             created_at: self.created_at,
             last_seen: self.last_seen,
+            user_id: self.user_id.clone(),
         }
     }
 }
@@ -270,8 +278,14 @@ impl Clients {
         inner.clients.iter().map(Stored::public).collect()
     }
 
-    /// Add a device. The token is returned here and nowhere else, ever.
-    pub fn create(&self, name: &str, scopes: &[Scope]) -> Result<(OwnerClient, String), String> {
+    /// Add a device, belonging to `user_id` on a server with users. The
+    /// token is returned here and nowhere else, ever.
+    pub fn create(
+        &self,
+        name: &str,
+        scopes: &[Scope],
+        user_id: Option<&str>,
+    ) -> Result<(OwnerClient, String), String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("give the device a name".into());
@@ -294,6 +308,7 @@ impl Clients {
             scopes,
             created_at: now_secs(),
             last_seen: None,
+            user_id: user_id.map(String::from),
             token_hash: hash(&token),
         };
         let client = stored.public();
@@ -326,6 +341,35 @@ impl Clients {
         inner.clients.retain(|c| c.id != id);
         let removed = inner.clients.len() != before;
         if removed {
+            self.save(&mut inner)?;
+        }
+        Ok(removed)
+    }
+
+    /// Give every device that belongs to nobody to `user_id`: a server's
+    /// first admin gets the devices paired before it had users. How many.
+    pub fn bind_unowned(&self, user_id: &str) -> Result<usize, String> {
+        let mut inner = self.inner.lock_or_recover();
+        let mut bound = 0;
+        for c in inner.clients.iter_mut().filter(|c| c.user_id.is_none()) {
+            c.user_id = Some(user_id.to_string());
+            bound += 1;
+        }
+        if bound > 0 {
+            self.save(&mut inner)?;
+        }
+        Ok(bound)
+    }
+
+    /// Remove every device of a user who is gone. How many.
+    pub fn revoke_user(&self, user_id: &str) -> Result<usize, String> {
+        let mut inner = self.inner.lock_or_recover();
+        let before = inner.clients.len();
+        inner
+            .clients
+            .retain(|c| c.user_id.as_deref() != Some(user_id));
+        let removed = before - inner.clients.len();
+        if removed > 0 {
             self.save(&mut inner)?;
         }
         Ok(removed)
@@ -382,7 +426,7 @@ mod tests {
     #[test]
     fn a_new_device_authenticates_with_its_token() {
         let clients = Clients::in_memory();
-        let (client, token) = clients.create("Phone", &Scope::ALL).unwrap();
+        let (client, token) = clients.create("Phone", &Scope::ALL, None).unwrap();
         assert!(token.starts_with(TOKEN_PREFIX));
         let seen = clients.authenticate(&token).unwrap();
         assert_eq!(seen.id, client.id);
@@ -392,7 +436,7 @@ mod tests {
     #[test]
     fn a_wrong_or_revoked_token_does_not() {
         let clients = Clients::in_memory();
-        let (client, token) = clients.create("Phone", &[Scope::Read]).unwrap();
+        let (client, token) = clients.create("Phone", &[Scope::Read], None).unwrap();
         assert!(clients.authenticate("hsx_00").is_none());
         assert!(clients.authenticate("").is_none());
         assert!(clients.revoke(&client.id).unwrap());
@@ -403,7 +447,7 @@ mod tests {
     #[test]
     fn a_new_token_replaces_the_old_one() {
         let clients = Clients::in_memory();
-        let (client, old) = clients.create("Phone", &Scope::ALL).unwrap();
+        let (client, old) = clients.create("Phone", &Scope::ALL, None).unwrap();
         let (_, new) = clients.rotate(&client.id).unwrap();
         assert!(clients.authenticate(&old).is_none());
         assert_eq!(clients.authenticate(&new).unwrap().id, client.id);
@@ -411,10 +455,31 @@ mod tests {
     }
 
     #[test]
+    fn the_first_admin_gets_the_unowned_devices_and_a_gone_user_loses_theirs() {
+        let clients = Clients::in_memory();
+        let (old, _) = clients.create("Old phone", &Scope::ALL, None).unwrap();
+        let (bob, bob_token) = clients
+            .create("Bob's", &[Scope::Read], Some("bob"))
+            .unwrap();
+        assert_eq!(bob.user_id.as_deref(), Some("bob"));
+        assert_eq!(clients.bind_unowned("ann").unwrap(), 1);
+        assert_eq!(clients.bind_unowned("ann").unwrap(), 0);
+        let owners: Vec<_> = clients
+            .list()
+            .into_iter()
+            .map(|c| (c.id, c.user_id))
+            .collect();
+        assert!(owners.contains(&(old.id, Some("ann".into()))));
+        assert_eq!(clients.revoke_user("bob").unwrap(), 1);
+        assert!(clients.authenticate(&bob_token).is_none());
+        assert_eq!(clients.list().len(), 1);
+    }
+
+    #[test]
     fn two_devices_have_their_own_tokens() {
         let clients = Clients::in_memory();
-        let (a, ta) = clients.create("Laptop", &[Scope::Read]).unwrap();
-        let (b, tb) = clients.create("Phone", &[Scope::Drive]).unwrap();
+        let (a, ta) = clients.create("Laptop", &[Scope::Read], None).unwrap();
+        let (b, tb) = clients.create("Phone", &[Scope::Drive], None).unwrap();
         assert_ne!(ta, tb);
         assert_eq!(clients.authenticate(&ta).unwrap().id, a.id);
         assert_eq!(clients.authenticate(&tb).unwrap().id, b.id);
@@ -425,7 +490,7 @@ mod tests {
         let dir = crate::test_util::temp_dir("owner_clients");
         let path = dir.join("owner-clients.json");
         let clients = Clients::load(path.clone()).unwrap();
-        let (client, token) = clients.create("Phone", &Scope::ALL).unwrap();
+        let (client, token) = clients.create("Phone", &Scope::ALL, None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains(&token));
         assert!(text.contains(&clients.stored_hashes()[&client.id]));
@@ -437,10 +502,10 @@ mod tests {
     #[test]
     fn a_device_needs_a_name_and_a_permission() {
         let clients = Clients::in_memory();
-        assert!(clients.create("  ", &Scope::ALL).is_err());
-        assert!(clients.create("Phone", &[]).is_err());
+        assert!(clients.create("  ", &Scope::ALL, None).is_err());
+        assert!(clients.create("Phone", &[], None).is_err());
         let (c, _) = clients
-            .create("Phone", &[Scope::Approve, Scope::Read, Scope::Read])
+            .create("Phone", &[Scope::Approve, Scope::Read, Scope::Read], None)
             .unwrap();
         assert_eq!(c.scopes, vec![Scope::Read, Scope::Approve]);
     }

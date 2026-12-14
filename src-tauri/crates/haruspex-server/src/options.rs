@@ -14,6 +14,9 @@ pub const USAGE: &str = "\
 usage: haruspex-server [options]
        haruspex-server backup FILE [--with-models] [--passphrase-file F] [--data-dir DIR]
        haruspex-server restore FILE [--passphrase-file F] [--data-dir DIR]
+       haruspex-server add-user NAME [--admin] [--password-file F] [--data-dir DIR]
+       haruspex-server reset-password NAME [--password-file F] [--data-dir DIR]
+       haruspex-server users [--data-dir DIR]
 
   --data-dir DIR    where the database, models and caches live
                     (default: $HARUSPEX_DATA_DIR, else ~/.local/share/haruspex-server)
@@ -23,8 +26,10 @@ usage: haruspex-server [options]
   --port N          the HTTPS port (default: Settings → Remote control's, else 8788)
   --bind-all        listen on every network, not just this computer
   --pair NAME       add a device and print a link that pairs a browser with it
+                    (a server with no users only)
   --admin           with --pair: the device administers the server (every
-                    setting, the devices and Remote control)
+                    setting, the devices and Remote control); with add-user:
+                    the user does
   -h, --help        show this
 
 backup writes the instance (database, notebooks, pictures, sounds, voices,
@@ -33,7 +38,14 @@ installs and caches are left out; --with-models adds the models. Saved
 secrets go in encrypted with a passphrase from --passphrase-file,
 $HARUSPEX_BACKUP_PASSPHRASE or a prompt; with none they're left out.
 restore puts FILE back. Stop the server first. What it replaces is moved
-to restore-previous-<time>/ in the data folder.";
+to restore-previous-<time>/ in the data folder.
+
+add-user gives the server a user, who signs in with a name and password.
+The first user is always an admin, and gets the devices paired before it;
+from then on nobody gets in without signing in as someone. reset-password
+gives a user a new password and signs out their browsers. The password
+comes from --password-file, $HARUSPEX_PASSWORD or a prompt. users lists
+them. Stop the server first.";
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -42,6 +54,9 @@ pub enum Command {
     Serve,
     Backup(PathBuf),
     Restore(PathBuf),
+    AddUser(String),
+    ResetPassword(String),
+    Users,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -51,13 +66,16 @@ pub struct Options {
     pub with_models: bool,
     /// `backup` and `restore`: where the passphrase for saved secrets is.
     pub passphrase_file: Option<PathBuf>,
+    /// `add-user` and `reset-password`: where the password is.
+    pub password_file: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub resources: Option<PathBuf>,
     pub web: Option<PathBuf>,
     pub port: Option<u16>,
     pub bind_all: bool,
     pub pair: Option<String>,
-    /// `--pair`'s device gets Settings, which on a server administers it.
+    /// `--pair`'s device gets Settings, which on a server administers it;
+    /// `add-user`'s user is an admin.
     pub admin: bool,
     pub help: bool,
 }
@@ -97,6 +115,7 @@ impl Options {
                 "--admin" => o.admin = true,
                 "--with-models" => o.with_models = true,
                 "--passphrase-file" => o.passphrase_file = Some(value("--passphrase-file")?.into()),
+                "--password-file" => o.password_file = Some(value("--password-file")?.into()),
                 "backup" | "restore" if o.command == Command::Serve => {
                     let file: PathBuf = value(&arg)?.into();
                     o.command = if arg == "backup" {
@@ -105,26 +124,47 @@ impl Options {
                         Command::Restore(file)
                     };
                 }
+                "add-user" | "reset-password" if o.command == Command::Serve => {
+                    let name = value(&arg)?;
+                    o.command = if arg == "add-user" {
+                        Command::AddUser(name)
+                    } else {
+                        Command::ResetPassword(name)
+                    };
+                }
+                "users" if o.command == Command::Serve => o.command = Command::Users,
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }
         let serving = o.command == Command::Serve;
+        let backing_up = matches!(o.command, Command::Backup(_) | Command::Restore(_));
+        let user_cmd = matches!(
+            o.command,
+            Command::AddUser(_) | Command::ResetPassword(_) | Command::Users
+        );
         if !serving && (o.pair.is_some() || o.port.is_some() || o.bind_all || o.web.is_some()) {
             return Err(
-                "backup and restore take only --data-dir, --with-models and --passphrase-file"
+                "backup, restore and the user commands take only --data-dir and their own options"
                     .into(),
             );
         }
-        if serving && (o.with_models || o.passphrase_file.is_some()) {
+        if !backing_up && (o.with_models || o.passphrase_file.is_some()) {
             return Err("--with-models and --passphrase-file go with backup or restore".into());
         }
         if matches!(o.command, Command::Restore(_)) && o.with_models {
             return Err("--with-models goes with backup".into());
         }
-        if o.admin && o.pair.is_none() {
-            return Err("--admin goes with --pair NAME".to_string());
+        if o.password_file.is_some()
+            && !matches!(o.command, Command::AddUser(_) | Command::ResetPassword(_))
+        {
+            return Err("--password-file goes with add-user or reset-password".into());
         }
+        let admin_fits = o.pair.is_some() || matches!(o.command, Command::AddUser(_));
+        if o.admin && !admin_fits {
+            return Err("--admin goes with --pair NAME or add-user NAME".to_string());
+        }
+        debug_assert!(serving || backing_up || user_cmd);
         Ok(o)
     }
 
@@ -292,6 +332,33 @@ mod tests {
         assert!(Options::parse(args(&["backup", "b", "--pair", "x"])).is_err());
         assert!(Options::parse(args(&["restore", "b", "--with-models"])).is_err());
         assert!(Options::parse(args(&["--with-models"])).is_err());
+    }
+
+    #[test]
+    fn the_user_commands_take_a_name_and_their_own_options() {
+        let o = Options::parse(args(&[
+            "add-user",
+            "ann",
+            "--admin",
+            "--password-file",
+            "p",
+        ]))
+        .unwrap();
+        assert_eq!(o.command, Command::AddUser("ann".into()));
+        assert!(o.admin);
+        assert_eq!(o.password_file.as_deref(), Some(std::path::Path::new("p")));
+        let o = Options::parse(args(&["reset-password", "ann"])).unwrap();
+        assert_eq!(o.command, Command::ResetPassword("ann".into()));
+        assert_eq!(
+            Options::parse(args(&["users"])).unwrap().command,
+            Command::Users
+        );
+        assert!(Options::parse(args(&["add-user"])).is_err());
+        assert!(Options::parse(args(&["users", "--admin"])).is_err());
+        assert!(Options::parse(args(&["reset-password", "ann", "--admin"])).is_err());
+        assert!(Options::parse(args(&["add-user", "ann", "--pair", "x"])).is_err());
+        assert!(Options::parse(args(&["--password-file", "p"])).is_err());
+        assert!(Options::parse(args(&["add-user", "a", "--with-models"])).is_err());
     }
 
     #[test]

@@ -1204,7 +1204,35 @@ impl Database {
                 schema_version INTEGER NOT NULL,
                 payload TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
-            );",
+            );
+
+            -- A server's users (db/users.rs). None on the desktop, or on a
+            -- server that has only paired devices. `workspace_roots` is a
+            -- JSON array of folders.
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                admin INTEGER NOT NULL DEFAULT 0,
+                shell TEXT NOT NULL DEFAULT 'off',
+                workspace_roots TEXT NOT NULL DEFAULT '[]',
+                created_at INTEGER NOT NULL,
+                password_changed_at INTEGER NOT NULL
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name ON users(name COLLATE NOCASE);
+
+            -- Browsers signed in with a password, by the SHA-256 of their
+            -- cookie's token.
+            CREATE TABLE IF NOT EXISTS user_logins (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id);",
         )
         .map_err(|e| format!("Migration failed: {}", e))?;
 
@@ -1570,6 +1598,7 @@ pub mod settings;
 mod stats;
 mod tasks;
 pub mod types;
+pub mod users;
 pub mod vector;
 
 pub use api_key_refs::ApiKeyReference;
@@ -1588,6 +1617,7 @@ pub use images::ImageRow;
 pub use notebook_backup::{BackupNotebook, RestoreCounts, RestoreMode};
 pub use notebooks::NewCard;
 pub use peer_lists::PeerLists;
+pub use users::{ShellAccess, User, UserPatch};
 
 #[cfg(test)]
 mod tests;

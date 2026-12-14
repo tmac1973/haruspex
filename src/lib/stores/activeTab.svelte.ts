@@ -1,5 +1,6 @@
 import { persistItem } from '#lib/persist.ts';
 import { getLiveSettings } from '#lib/stores/settings.ts';
+import { mayUseShell } from '#lib/stores/sessionRole.svelte.ts';
 
 export type ActiveTab = 'home' | 'chat' | 'notebooks' | 'jobs' | 'shell' | 'code';
 
@@ -21,7 +22,11 @@ export function visibleTabs(): ActiveTab[] {
 	const s = getLiveSettings();
 	if (s.leanMode) return ['chat', 'jobs'];
 	return mainTabs().filter(
-		(t) => (t !== 'home' || s.homeTab) && (t !== 'notebooks' || s.notebooksTab)
+		(t) =>
+			(t !== 'home' || s.homeTab) &&
+			(t !== 'notebooks' || s.notebooksTab) &&
+			// On a server with users the shell is an admin's.
+			(t !== 'shell' || mayUseShell())
 	);
 }
 

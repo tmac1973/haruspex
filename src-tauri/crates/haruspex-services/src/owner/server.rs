@@ -135,6 +135,10 @@ pub struct Services {
     /// The owner API's own routes answer this computer only: Remote control
     /// listens locally while guest chat opens the port.
     pub owner_local_only: bool,
+    /// The server's users (`users.rs`); none in the desktop app. Once there
+    /// is one, everyone signs in as somebody: a device belongs to a user, and
+    /// a trusted computer, which is nobody, gets nothing.
+    pub users: Option<Arc<super::users::Users>>,
 }
 
 #[derive(Clone)]
@@ -150,6 +154,7 @@ struct AppState {
     /// This computer's hostname, for the `Host` check on token-less requests.
     own_name: Option<Arc<str>>,
     identity: Arc<InstanceIdentity>,
+    users: Option<Arc<super::users::Users>>,
     /// Turns true on shutdown, which ends every event stream.
     stopping: watch::Receiver<bool>,
 }
@@ -199,34 +204,50 @@ pub async fn start(
             trust: services.trust,
             own_name: super::trust::system_hostname().map(Arc::from),
             identity: services.identity,
+            users: services.users,
         };
         if let Some(core_state) = core_api {
             /// A device's role: its scopes, and its id for the log. With
             /// `administers` (a server with no window), Settings makes it
-            /// the administrator.
+            /// the administrator. On a server with users it is its user's,
+            /// with Settings only for an admin's; `None` for one that
+            /// belongs to nobody there.
             fn role_of_client(
                 client: &super::clients::OwnerClient,
                 administers: bool,
-            ) -> haruspex_core::http_api::Role {
-                let read = client.scopes.contains(&super::clients::Scope::Read);
-                let drive = client.scopes.contains(&super::clients::Scope::Drive);
-                let approve = client.scopes.contains(&super::clients::Scope::Approve);
-                let settings = client.scopes.contains(&super::clients::Scope::Settings);
-                haruspex_core::http_api::Role::owner_device(
-                    haruspex_core::http_api::OwnerScopes {
-                        read: read || drive || approve || settings,
-                        drive,
-                        approve,
-                        settings,
-                        admin: settings && administers,
-                    },
-                    client.id.clone(),
+                users: Option<&super::users::Users>,
+            ) -> Option<haruspex_core::http_api::Role> {
+                let (scopes, user_id) = match users.filter(|u| u.any()) {
+                    Some(users) => {
+                        let user = client.user_id.as_deref().and_then(|id| users.get(id));
+                        let scopes = super::users::device_scopes(&client.scopes, user.as_ref())?;
+                        (scopes, user.map(|u| u.id))
+                    }
+                    None => (client.scopes.clone(), None),
+                };
+                let read = scopes.contains(&super::clients::Scope::Read);
+                let drive = scopes.contains(&super::clients::Scope::Drive);
+                let approve = scopes.contains(&super::clients::Scope::Approve);
+                let settings = scopes.contains(&super::clients::Scope::Settings);
+                Some(
+                    haruspex_core::http_api::Role::owner_device(
+                        haruspex_core::http_api::OwnerScopes {
+                            read: read || drive || approve || settings,
+                            drive,
+                            approve,
+                            settings,
+                            admin: settings && administers,
+                        },
+                        client.id.clone(),
+                    )
+                    .for_user(user_id),
                 )
             }
             let administers = core_state.auth.settings_administers();
             struct OwnerTrustChecker {
                 trust: Arc<Trust>,
                 own_name: Option<Arc<str>>,
+                users: Option<Arc<super::users::Users>>,
             }
             impl haruspex_core::http_api::PeerTrustChecker for OwnerTrustChecker {
                 fn trusted_role(
@@ -234,7 +255,11 @@ pub async fn start(
                     peer_ip: IpAddr,
                     headers: &HeaderMap,
                 ) -> Option<haruspex_core::http_api::Role> {
-                    if !self.trust.trusts_cached(peer_ip) {
+                    // A trusted computer is no one, and on a server with
+                    // users everyone is someone.
+                    if self.users.as_ref().is_some_and(|u| u.any())
+                        || !self.trust.trusts_cached(peer_ip)
+                    {
                         return None;
                     }
                     let host = headers
@@ -262,18 +287,44 @@ pub async fn start(
             struct OwnerTokenValidator {
                 clients: Arc<Clients>,
                 administers: bool,
+                users: Option<Arc<super::users::Users>>,
             }
             impl haruspex_core::http_api::TokenValidator for OwnerTokenValidator {
                 fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
-                    self.clients
-                        .authenticate(candidate)
-                        .map(|client| role_of_client(&client, self.administers))
+                    // A browser signed in with a password.
+                    if let Some(user) = self.users.as_ref().and_then(|u| u.signed_in(candidate)) {
+                        return Some(super::users::user_role(&user, self.administers));
+                    }
+                    let client = self.clients.authenticate(candidate)?;
+                    role_of_client(&client, self.administers, self.users.as_deref())
+                }
+            }
+            struct OwnerPasswordLogin {
+                users: Arc<super::users::Users>,
+                administers: bool,
+            }
+            impl haruspex_core::http_api::PasswordLogin for OwnerPasswordLogin {
+                fn enabled(&self) -> bool {
+                    self.users.any()
+                }
+                fn sign_in(
+                    &self,
+                    name: &str,
+                    password: &str,
+                ) -> Option<(String, haruspex_core::http_api::Role)> {
+                    let (token, user) = self.users.sign_in(name, password)?;
+                    log::info!("[owner] {} signed in", user.name);
+                    Some((token, super::users::user_role(&user, self.administers)))
+                }
+                fn sign_out(&self, token: &str) {
+                    self.users.sign_out(token);
                 }
             }
             struct OwnerPairingRedeemer {
                 pairing: Arc<PairingCodes>,
                 clients: Arc<Clients>,
                 administers: bool,
+                users: Option<Arc<super::users::Users>>,
             }
             impl haruspex_core::http_api::TokenRedeemer for OwnerPairingRedeemer {
                 fn redeem(
@@ -284,7 +335,8 @@ pub async fn start(
                     // Re-verify the underlying device token so revoked devices cannot
                     // redeem an old pairing code, and inherit the device's exact scopes.
                     let client = self.clients.authenticate(&tok)?;
-                    Some((tok, role_of_client(&client, self.administers)))
+                    let role = role_of_client(&client, self.administers, self.users.as_deref())?;
+                    Some((tok, role))
                 }
             }
 
@@ -294,12 +346,14 @@ pub async fn start(
                     .set_peer_trust(Some(Arc::new(OwnerTrustChecker {
                         trust: state.trust.clone(),
                         own_name: state.own_name.clone(),
+                        users: state.users.clone(),
                     })));
                 core_state
                     .auth
                     .set_token_validator(Some(Arc::new(OwnerTokenValidator {
                         clients: state.clients.clone(),
                         administers,
+                        users: state.users.clone(),
                     })));
                 core_state
                     .auth
@@ -307,12 +361,20 @@ pub async fn start(
                         pairing: state.pairing.clone(),
                         clients: state.clients.clone(),
                         administers,
+                        users: state.users.clone(),
                     })));
+                core_state
+                    .auth
+                    .set_password_login(state.users.clone().map(|users| {
+                        Arc::new(OwnerPasswordLogin { users, administers })
+                            as Arc<dyn haruspex_core::http_api::PasswordLogin>
+                    }));
             } else {
                 // Guest chat alone: nobody becomes an owner.
                 core_state.auth.set_peer_trust(None);
                 core_state.auth.set_token_validator(None);
                 core_state.auth.set_token_redeemer(None);
+                core_state.auth.set_password_login(None);
             }
 
             async fn inject_peer_ip(
@@ -508,11 +570,16 @@ async fn authorise_with(
             None => None,
         },
     };
-    if let Some(client) = token.as_deref().and_then(|t| state.clients.authenticate(t)) {
+    let users = state.users.as_deref().filter(|u| u.any());
+    if let Some(client) = token
+        .as_deref()
+        .and_then(|t| signed_in_client(state, users, t))
+    {
         return Ok(client);
     }
-    // No token, or one that no longer works: a trusted computer needs none.
-    if state.trust.trusts(ip).await {
+    // No token, or one that no longer works: a trusted computer needs none,
+    // unless the server has users.
+    if users.is_none() && state.trust.trusts(ip).await {
         if !has_header {
             return Err((StatusCode::FORBIDDEN, "missing X-Haruspex header"));
         }
@@ -536,6 +603,36 @@ async fn authorise_with(
     Err((StatusCode::UNAUTHORIZED, "a device token is needed"))
 }
 
+/// The device, or signed-in user, a token is. On a server with users a
+/// device is its user's, with Settings only for an admin's.
+fn signed_in_client(
+    state: &AppState,
+    users: Option<&super::users::Users>,
+    token: &str,
+) -> Option<OwnerClient> {
+    let Some(users) = users else {
+        return state.clients.authenticate(token);
+    };
+    if let Some(user) = users.signed_in(token) {
+        let scopes = super::users::user_scopes(&user, true);
+        return Some(OwnerClient {
+            id: format!("user:{}", user.id),
+            name: user.name,
+            scopes: Scope::ALL
+                .into_iter()
+                .filter(|s| scopes.settings || *s != Scope::Settings)
+                .collect(),
+            created_at: user.created_at,
+            last_seen: None,
+            user_id: Some(user.id),
+        });
+    }
+    let mut client = state.clients.authenticate(token)?;
+    let user = client.user_id.as_deref().and_then(|id| users.get(id));
+    client.scopes = super::users::device_scopes(&client.scopes, user.as_ref())?;
+    Some(client)
+}
+
 /// A computer let in without a token: everything a device may do, and
 /// settings only when Settings → Remote control lets them.
 fn trusted_client(ip: IpAddr, settings: bool) -> OwnerClient {
@@ -548,6 +645,7 @@ fn trusted_client(ip: IpAddr, settings: bool) -> OwnerClient {
             .collect(),
         created_at: 0,
         last_seen: None,
+        user_id: None,
     }
 }
 
@@ -1251,6 +1349,10 @@ mod tests {
     }
 
     async fn serve() -> Harness {
+        serve_with(None).await
+    }
+
+    async fn serve_with(users: Option<Arc<crate::owner::users::Users>>) -> Harness {
         let (events, _) = broadcast::channel(4);
         let stub = Arc::new(Stub {
             events,
@@ -1280,6 +1382,7 @@ mod tests {
             core_api: None,
             owner_access: true,
             owner_local_only: false,
+            users,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1302,7 +1405,7 @@ mod tests {
 
     impl Harness {
         fn token(&self, scopes: &[Scope]) -> String {
-            self.clients.create("Test", scopes).unwrap().1
+            self.clients.create("Test", scopes, None).unwrap().1
         }
 
         async fn op(&self, token: &str, body: Value) -> reqwest::Response {
@@ -2018,6 +2121,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn on_a_server_with_users_everyone_signs_in_as_someone() {
+        use crate::owner::trust::{AccessMode, OwnerAccess};
+        let users = Arc::new(crate::owner::users::Users::new(
+            crate::db::Database::open_in_memory(),
+        ));
+        let h = serve_with(Some(users.clone())).await;
+        h.trust.set(OwnerAccess {
+            mode: AccessMode::Lan,
+            trusted_settings: true,
+            ..Default::default()
+        });
+        let op = |token: Option<String>, kind: &str| {
+            let mut req = h
+                .http
+                .post(format!("{}/api/v1/op", h.base))
+                .header("X-Haruspex", "1")
+                .json(&json!({ "type": kind, "id": "s", "text": "hi" }));
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            req.send()
+        };
+        // No users yet: the trusted network gets in, as ever.
+        assert_eq!(op(None, "session.send").await.unwrap().status(), 200);
+
+        let ann = users.add("ann", "long enough", true).unwrap();
+        let bob = users.add("bob", "long enough", false).unwrap();
+        // Now nobody is somebody: the trusted network is refused.
+        assert_eq!(op(None, "session.send").await.unwrap().status(), 401);
+
+        // A device that belongs to nobody gets nothing.
+        let unowned = h.token(&Scope::ALL);
+        assert_eq!(
+            op(Some(unowned), "session.send").await.unwrap().status(),
+            401
+        );
+        // A non-admin's device keeps all but Settings; an admin's keeps it.
+        let bobs = h
+            .clients
+            .create("Bob's", &Scope::ALL, Some(&bob.id))
+            .unwrap()
+            .1;
+        assert_eq!(
+            op(Some(bobs.clone()), "session.send")
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(op(Some(bobs), "settings.get").await.unwrap().status(), 403);
+        let anns = h
+            .clients
+            .create("Ann's", &Scope::ALL, Some(&ann.id))
+            .unwrap()
+            .1;
+        assert_eq!(op(Some(anns), "settings.get").await.unwrap().status(), 200);
+
+        // A browser signed in with a password, as its cookie carries it.
+        let (bob_login, _) = users.sign_in("bob", "long enough").unwrap();
+        let r = h
+            .http
+            .post(format!("{}/api/v1/op", h.base))
+            .header("X-Haruspex", "1")
+            .header("Cookie", format!("haruspex_session={bob_login}"))
+            .json(&json!({ "type": "session.send", "id": "s", "text": "hi" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(
+            op(Some(bob_login), "settings.get").await.unwrap().status(),
+            403
+        );
+        h.running.stop();
+    }
+
+    #[tokio::test]
     async fn anyone_on_the_network_includes_this_computer() {
         use crate::owner::trust::{AccessMode, OwnerAccess};
         let h = serve().await;
@@ -2064,6 +2244,7 @@ mod tests {
             core_api: None,
             owner_access: true,
             owner_local_only: false,
+            users: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());

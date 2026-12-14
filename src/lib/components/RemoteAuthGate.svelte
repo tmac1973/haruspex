@@ -1,15 +1,31 @@
 <script lang="ts">
-	import { authenticateRemoteToken, getSessionRole } from '#lib/stores/sessionRole.svelte.ts';
+	import {
+		authenticateRemoteToken,
+		getSessionRole,
+		signInWithPassword
+	} from '#lib/stores/sessionRole.svelte.ts';
 
 	let token = $state('');
+	let name = $state('');
+	let password = $state('');
 	let submitting = $state(false);
+	/** A token or invite code instead of a name and password. */
+	let useToken = $state(false);
 	let role = $derived(getSessionRole());
+	/** The server has users: they sign in with a name and password. */
+	let passwordForm = $derived(
+		role.status === 'unauthenticated' && role.passwordLogin === true && !useToken
+	);
 
 	async function onSubmit(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
 		submitting = true;
 		try {
-			await authenticateRemoteToken(token);
+			if (passwordForm) {
+				if (await signInWithPassword(name, password)) password = '';
+			} else {
+				await authenticateRemoteToken(token);
+			}
 		} finally {
 			submitting = false;
 		}
@@ -19,20 +35,53 @@
 <main class="auth-gate">
 	<form class="auth-card" onsubmit={onSubmit}>
 		<h1>Connect to Haruspex</h1>
-		<p class="subtitle">Enter your Owner access token or Guest invite code to continue.</p>
-		<input
-			type="password"
-			bind:value={token}
-			placeholder="Access token or invite code"
-			autocomplete="current-password"
-			disabled={submitting}
-		/>
+		{#if passwordForm}
+			<p class="subtitle">Sign in to this server.</p>
+			<input
+				type="text"
+				bind:value={name}
+				placeholder="Name"
+				autocomplete="username"
+				autocapitalize="none"
+				spellcheck="false"
+				disabled={submitting}
+			/>
+			<input
+				type="password"
+				bind:value={password}
+				placeholder="Password"
+				autocomplete="current-password"
+				disabled={submitting}
+			/>
+		{:else}
+			<p class="subtitle">Enter your Owner access token or Guest invite code to continue.</p>
+			<input
+				type="password"
+				bind:value={token}
+				placeholder="Access token or invite code"
+				autocomplete="current-password"
+				disabled={submitting}
+			/>
+		{/if}
 		{#if role.status === 'unauthenticated' && role.error}
 			<p class="error" role="alert">{role.error}</p>
 		{/if}
-		<button type="submit" disabled={submitting || !token.trim()}>
+		<button
+			type="submit"
+			disabled={submitting || (passwordForm ? !name.trim() || !password : !token.trim())}
+		>
 			{submitting ? 'Connecting…' : 'Sign in'}
 		</button>
+		{#if role.status === 'unauthenticated' && role.passwordLogin}
+			<button
+				type="button"
+				class="switch"
+				title="A device's token, or a guest chat's invite code"
+				onclick={() => (useToken = !useToken)}
+			>
+				{useToken ? 'Use a name and password' : 'Use a token or invite code'}
+			</button>
+		{/if}
 	</form>
 </main>
 
@@ -86,6 +135,14 @@
 		color: #fff;
 		font-weight: 600;
 		cursor: pointer;
+	}
+	button.switch {
+		background: none;
+		color: inherit;
+		font-weight: 400;
+		font-size: 0.85rem;
+		opacity: 0.75;
+		padding: 0.25rem;
 	}
 	button:disabled {
 		opacity: 0.5;

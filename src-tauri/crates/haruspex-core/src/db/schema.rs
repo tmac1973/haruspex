@@ -22,7 +22,7 @@ use rusqlite::Connection;
 /// The schema this build writes. Bump it with every change to
 /// `Database::migrate`, then run
 /// `UPDATE_SCHEMA_SNAPSHOT=1 cargo test -p haruspex-core schema_snapshot`.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// How many pre-upgrade copies to keep in `backups/`.
 const KEEP_BACKUPS: usize = 3;

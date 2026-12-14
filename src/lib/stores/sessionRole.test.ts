@@ -8,6 +8,9 @@ import {
 	canChangeSettings,
 	logoutRemoteSession,
 	sessionDeviceId,
+	sessionUserId,
+	mayUseShell,
+	signInWithPassword,
 	resolveSessionRole,
 	startGuestNewChat
 } from '#lib/stores/sessionRole.svelte.ts';
@@ -32,7 +35,13 @@ describe('sessionRole store', () => {
 		globalThis.fetch = fetchMock as unknown as typeof fetch;
 
 		const role = await resolveSessionRole();
-		expect(role).toEqual({ status: 'owner', admin: false, settings: true, deviceId: null });
+		expect(role).toEqual({
+			status: 'owner',
+			admin: false,
+			settings: true,
+			deviceId: null,
+			userId: null
+		});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -49,17 +58,90 @@ describe('sessionRole store', () => {
 			)
 			.mockResolvedValueOnce(new Response(null, { status: 200 })) as unknown as typeof fetch;
 
-		expect(await resolveSessionRole()).toEqual({ status: 'unauthenticated', error: null });
+		expect(await resolveSessionRole()).toEqual({
+			status: 'unauthenticated',
+			error: null,
+			passwordLogin: false
+		});
 		expect(await authenticateRemoteToken('owner-tok-123')).toBe(true);
 		expect(getSessionRole()).toEqual({
 			status: 'owner',
 			admin: false,
 			settings: true,
-			deviceId: null
+			deviceId: null,
+			userId: null
 		});
 
 		await logoutRemoteSession();
-		expect(getSessionRole()).toEqual({ status: 'unauthenticated', error: null });
+		expect(getSessionRole()).toEqual({
+			status: 'unauthenticated',
+			error: null,
+			passwordLogin: false
+		});
+	});
+
+	it('signs a user in with a name and password, and back to the form on sign-out', async () => {
+		__setTransportRuntimeForTest('browser');
+		const json = (body: unknown, status = 200) =>
+			new Response(JSON.stringify(body), {
+				status,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(json({ error: 'Unauthorized', passwordLogin: true }, 401))
+			.mockResolvedValueOnce(json({ error: 'Wrong name or password' }, 401))
+			.mockResolvedValueOnce(
+				json({
+					role: 'owner',
+					scopes: { read: true, drive: true, approve: true, settings: false, admin: false },
+					user_id: 'bob-id'
+				})
+			)
+			.mockResolvedValueOnce(json({ ok: true }));
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+		expect(await resolveSessionRole()).toMatchObject({ passwordLogin: true });
+		expect(await signInWithPassword('bob', 'nope')).toBe(false);
+		expect(getSessionRole()).toEqual({
+			status: 'unauthenticated',
+			error: 'Wrong name or password',
+			passwordLogin: true
+		});
+		expect(await signInWithPassword(' bob ', 'long enough')).toBe(true);
+		expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/auth/login');
+		expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({
+			name: 'bob',
+			password: 'long enough'
+		});
+		expect(sessionUserId()).toBe('bob-id');
+		expect(canChangeSettings()).toBe(false);
+		// The shell runs as the server's account: a non-admin user doesn't get it.
+		expect(mayUseShell()).toBe(false);
+
+		await logoutRemoteSession();
+		expect(getSessionRole()).toEqual({
+			status: 'unauthenticated',
+			error: null,
+			passwordLogin: true
+		});
+	});
+
+	it('gives the shell to an admin user and to anyone on a server without users', async () => {
+		__setTransportRuntimeForTest('browser');
+		const owner = (extra: Record<string, unknown>) =>
+			new Response(JSON.stringify({ role: 'owner', ...extra }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValueOnce(owner({ scopes: { admin: true, settings: true }, user_id: 'ann' }))
+			.mockResolvedValueOnce(owner({ device_id: 'dev' })) as unknown as typeof fetch;
+		await resolveSessionRole();
+		expect(mayUseShell()).toBe(true);
+		await resolveSessionRole();
+		expect(mayUseShell()).toBe(true);
 	});
 
 	it('knows a device that administers a server, and which device it is', async () => {
@@ -79,7 +161,8 @@ describe('sessionRole store', () => {
 			status: 'owner',
 			admin: true,
 			settings: true,
-			deviceId: 'dev-1'
+			deviceId: 'dev-1',
+			userId: null
 		});
 		expect(isAdminSession()).toBe(true);
 		expect(sessionDeviceId()).toBe('dev-1');
@@ -164,7 +247,8 @@ describe('sessionRole store', () => {
 		) as unknown as typeof fetch;
 		expect(await resolveSessionRole()).toEqual({
 			status: 'unauthenticated',
-			error: 'Too many people are connected. Try again later.'
+			error: 'Too many people are connected. Try again later.',
+			passwordLogin: false
 		});
 	});
 });

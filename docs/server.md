@@ -98,6 +98,9 @@ cargo build --release -p haruspex-server
 ./target/release/haruspex-server --resources target/release --web ../build --pair laptop --admin
 ```
 
+On a server with users (see Users below), add an admin with `add-user`
+instead of `--pair`.
+
 `--pair NAME` adds a device and prints a link that pairs a browser with it.
 The link works for 10 minutes. Each run with `--pair` adds another device.
 `--admin` gives the device the Settings permission, which on a server makes
@@ -111,7 +114,7 @@ approve, but not change settings.
 | `--web DIR`       | `RESOURCES/build`                                                                  |
 | `--port N`        | Settings → Remote control's port, else 8788                                        |
 | `--bind-all`      | Settings → Remote control's choice, else this computer only                        |
-| `--admin`         | with `--pair`: the device administers the server                                   |
+| `--admin`         | with `--pair`: the device administers the server; with `add-user`: the user does   |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
@@ -140,6 +143,42 @@ device change goes to the log with the id of the device that made it.
 
 If every administrator's device is gone, pair a new one with `--pair NAME
 --admin`.
+
+## Users
+
+A server can have users, each signing in with a name and a password. Add
+them with the server stopped:
+
+```bash
+haruspex-server add-user ann --admin
+haruspex-server add-user bob
+haruspex-server users
+haruspex-server reset-password bob
+```
+
+The password comes from `--password-file F`, `$HARUSPEX_PASSWORD` or a
+prompt, and needs at least 8 characters. It is kept as an argon2id hash.
+The first user is always an admin, and takes over every device paired
+before there were users, so nothing that worked stops working.
+
+Once a server has a user, nobody gets in without being someone:
+
+- A browser shows a name and password form. A sign-in lasts 30 days from
+  the last time the page was opened, and ends at once on **Sign out**, a new
+  password, or when the user is removed. Wrong passwords count toward the
+  same one-minute lockout as wrong tokens.
+- Every device belongs to a user. A device an admin adds in Settings →
+  Remote control is the admin's own. `--pair` is refused.
+- Trusted computers ("These computers", "My whole network") get nothing:
+  a computer is no one in particular.
+- Only admins change settings and use the Shell tab, which runs as the
+  server's own account. Everyone else sees Settings read-only, and has no
+  Shell tab.
+
+Users don't have their own data yet. Everyone still sees every chat,
+notebook, Code session and job, and Code's `run_command` can reach any
+folder the server can. Give accounts only to people you'd share one login
+with, until per-user data lands (#1782).
 
 **Sign in** on a hosted MCP server (Settings → MCP servers) works from any
 device's browser: the service sends it back to the address that browser uses

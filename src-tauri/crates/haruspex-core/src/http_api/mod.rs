@@ -20,8 +20,9 @@ pub mod upload;
 pub mod web_interaction;
 
 pub use auth::{
-    build_clear_session_cookie, build_session_cookie, cross_site, AuthConfig, OwnerScopes, PeerIp,
-    PeerTrustChecker, Role, TokenRedeemer, TokenValidator, CSRF_HEADER,
+    build_clear_session_cookie, build_login_cookie, build_session_cookie, cross_site,
+    session_cookie, AuthConfig, OwnerScopes, PasswordLogin, PeerIp, PeerTrustChecker, Role,
+    TokenRedeemer, TokenValidator, CSRF_HEADER, LOGIN_LIFETIME_SECS,
 };
 pub use guests::{GuestInfo, GuestRefusal, GuestTrust, Guests, GUEST_TOOLS};
 pub use host_rpc::{HostRpc, HostRpcAccess, HostRpcFuture, NoHostRpc};

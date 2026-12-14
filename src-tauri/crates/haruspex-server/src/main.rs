@@ -16,6 +16,7 @@ mod backup;
 mod host;
 mod options;
 mod tools;
+mod users;
 
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ fn main() {
     }
     haruspex_services::app_log::init();
     if options.command != options::Command::Serve {
-        if let Err(e) = backup_or_restore(&options) {
+        if let Err(e) = one_off(&options) {
             log::error!("{e}");
             eprintln!("haruspex-server: {e}");
             std::process::exit(1);
@@ -62,10 +63,23 @@ fn main() {
     }
 }
 
-/// `haruspex-server backup FILE` and `restore FILE`.
-fn backup_or_restore(options: &Options) -> Result<(), String> {
+/// `haruspex-server backup FILE`, `restore FILE` and the user commands.
+fn one_off(options: &Options) -> Result<(), String> {
     let data = options.folders()?.data;
     match &options.command {
+        options::Command::AddUser(name) => {
+            std::fs::create_dir_all(&data)
+                .map_err(|e| format!("Can't create {}: {e}", data.display()))?;
+            println!(
+                "{}",
+                users::add(&data, name, options.admin, options.password_file.as_deref())?
+            );
+        }
+        options::Command::ResetPassword(name) => println!(
+            "{}",
+            users::reset_password(&data, name, options.password_file.as_deref())?
+        ),
+        options::Command::Users => println!("{}", users::list(&data)?),
         options::Command::Backup(file) => {
             let pass = backup::passphrase(options.passphrase_file.as_deref(), true)?;
             let r = backup::backup(&data, file, options.with_models, pass.as_deref())?;
@@ -137,12 +151,19 @@ async fn run(options: Options) -> Result<(), String> {
         log::info!("[server] certificate SHA-256 {fingerprint}");
     }
     if let Some(name) = &options.pair {
+        if server.db.has_users()? {
+            return Err(
+                "This server has users: sign in with a name and password, and add \
+                 devices in Settings → Remote control."
+                    .into(),
+            );
+        }
         let scopes: &[Scope] = if options.admin {
             &Scope::ALL
         } else {
             &[Scope::Read, Scope::Drive, Scope::Approve]
         };
-        let created = api::create_client(&owner, name, scopes)?;
+        let created = api::create_client(&owner, name, scopes, None)?;
         println!(
             "Open https://{}:{}/#pair={} within 10 minutes to pair a browser as \"{name}\".",
             status
