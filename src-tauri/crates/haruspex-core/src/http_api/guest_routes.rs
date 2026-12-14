@@ -172,7 +172,12 @@ pub(crate) fn guest_turn_gate(
             .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
     }
     // A guest's chat is never remembered.
-    let _ = state.core.db.set_memory_enabled(conversation_id, false);
+    let _ = state
+        .core
+        .scopes
+        .local()
+        .db
+        .set_memory_enabled(conversation_id, false);
     Ok(())
 }
 

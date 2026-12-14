@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::params;
 
-impl Database {
+impl UserDb {
     pub fn create_prompt(&self, input: &SavedPromptInput) -> Result<i64, String> {
         let conn = self.conn();
         let now = chrono_now();

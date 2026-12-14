@@ -1539,21 +1539,22 @@ fn save_message_with_tool_calls() {
 fn prompt_catalog_crud() {
     let db = test_db();
     let id = db
+        .user()
         .create_prompt(&SavedPromptInput {
             name: "My dup audit".to_string(),
             scope: "audit".to_string(),
             prompt: "look for duplication".to_string(),
         })
         .unwrap();
-    let all = db.list_prompts().unwrap();
+    let all = db.user().list_prompts().unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].id, id);
     assert_eq!(all[0].name, "My dup audit");
     assert_eq!(all[0].scope, "audit");
     assert_eq!(all[0].prompt, "look for duplication");
 
-    db.delete_prompt(id).unwrap();
-    assert!(db.list_prompts().unwrap().is_empty());
+    db.user().delete_prompt(id).unwrap();
+    assert!(db.user().list_prompts().unwrap().is_empty());
 }
 
 #[test]
@@ -1637,6 +1638,7 @@ fn blend(t: f32) -> Vec<f32> {
 fn memory_insert_and_list_round_trips() {
     let db = test_db();
     let id = db
+        .user()
         .insert_memory(
             "Prefers tabs over spaces",
             "preference",
@@ -1648,7 +1650,7 @@ fn memory_insert_and_list_round_trips() {
         )
         .unwrap();
 
-    let rows = db.list_memories(0, 10, None).unwrap();
+    let rows = db.user().list_memories(0, 10, None).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, id);
     assert_eq!(rows[0].content, "Prefers tabs over spaces");
@@ -1657,7 +1659,7 @@ fn memory_insert_and_list_round_trips() {
     // A new memory is as fresh as it will ever be.
     assert_eq!(rows[0].created_at, rows[0].last_seen_at);
     assert_eq!(rows[0].use_count, 0);
-    assert_eq!(db.count_memories().unwrap(), 1);
+    assert_eq!(db.user().count_memories().unwrap(), 1);
 }
 
 /// The memory must outlive its source conversation — deleting a chat cannot
@@ -1667,22 +1669,23 @@ fn memory_insert_and_list_round_trips() {
 fn deleting_the_source_conversation_keeps_the_memory() {
     let db = test_db();
     db.user().create_conversation("conv-1", "Chat").unwrap();
-    db.insert_memory(
-        "Lives in Toronto",
-        "fact",
-        &axis_vector(0),
-        MODEL,
-        Some("conv-1"),
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "Lives in Toronto",
+            "fact",
+            &axis_vector(0),
+            MODEL,
+            Some("conv-1"),
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
     db.user().delete_conversation("conv-1").unwrap();
 
-    assert_eq!(db.count_memories().unwrap(), 1);
+    assert_eq!(db.user().count_memories().unwrap(), 1);
     assert_eq!(
-        db.list_memories(0, 10, None).unwrap()[0]
+        db.user().list_memories(0, 10, None).unwrap()[0]
             .source_conversation_id
             .as_deref(),
         Some("conv-1")
@@ -1692,30 +1695,34 @@ fn deleting_the_source_conversation_keeps_the_memory() {
 #[test]
 fn search_ranks_by_similarity_and_returns_top_k() {
     let db = test_db();
-    db.insert_memory(
-        "exact",
-        "fact",
-        &blend(0.0),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "close",
-        "fact",
-        &blend(0.25),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory("far", "fact", &blend(0.9), MODEL, None, "extracted", 1_000)
+    db.user()
+        .insert_memory(
+            "exact",
+            "fact",
+            &blend(0.0),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "close",
+            "fact",
+            &blend(0.25),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory("far", "fact", &blend(0.9), MODEL, None, "extracted", 1_000)
         .unwrap();
 
     let hits = db
+        .user()
         .search_memories(&blend(0.0), MODEL, 2, 0.0, 1_000)
         .unwrap();
 
@@ -1728,28 +1735,31 @@ fn search_ranks_by_similarity_and_returns_top_k() {
 #[test]
 fn search_applies_the_minimum_similarity() {
     let db = test_db();
-    db.insert_memory(
-        "same",
-        "fact",
-        &axis_vector(0),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "orthogonal",
-        "fact",
-        &axis_vector(1),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "same",
+            "fact",
+            &axis_vector(0),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "orthogonal",
+            "fact",
+            &axis_vector(1),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
     let hits = db
+        .user()
         .search_memories(&axis_vector(0), MODEL, 10, 0.5, 1_000)
         .unwrap();
 
@@ -1763,28 +1773,31 @@ fn search_applies_the_minimum_similarity() {
 #[test]
 fn search_ignores_rows_embedded_by_another_model() {
     let db = test_db();
-    db.insert_memory(
-        "current",
-        "fact",
-        &axis_vector(0),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "legacy",
-        "fact",
-        &axis_vector(0),
-        "older-model",
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "current",
+            "fact",
+            &axis_vector(0),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "legacy",
+            "fact",
+            &axis_vector(0),
+            "older-model",
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
     let hits = db
+        .user()
         .search_memories(&axis_vector(0), MODEL, 10, 0.0, 1_000)
         .unwrap();
 
@@ -1803,48 +1816,54 @@ fn recency_breaks_ties_without_overturning_relevance() {
     let year_ms = 365i64 * 86_400_000;
     let now = 10 * year_ms;
 
-    db.insert_memory(
-        "old but exact",
-        "fact",
-        &blend(0.0),
-        MODEL,
-        None,
-        "extracted",
-        now - 5 * year_ms,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "old but exact",
+            "fact",
+            &blend(0.0),
+            MODEL,
+            None,
+            "extracted",
+            now - 5 * year_ms,
+        )
+        .unwrap();
     // blend(0.75) is ~0.32 similar to blend(0.0) — under the floor, so no
     // amount of freshness can lift it past a five-year-old exact match.
-    db.insert_memory(
-        "fresh but far weaker",
-        "fact",
-        &blend(0.75),
-        MODEL,
-        None,
-        "extracted",
-        now,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "fresh but far weaker",
+            "fact",
+            &blend(0.75),
+            MODEL,
+            None,
+            "extracted",
+            now,
+        )
+        .unwrap();
     let hits = db
+        .user()
         .search_memories(&blend(0.0), MODEL, 10, 0.0, now)
         .unwrap();
     assert_eq!(hits[0].memory.content, "old but exact");
 
     // Same similarity, different age → the fresher one wins.
     let db2 = test_db();
-    db2.insert_memory(
-        "stale",
-        "fact",
-        &blend(0.0),
-        MODEL,
-        None,
-        "extracted",
-        now - 5 * year_ms,
-    )
-    .unwrap();
-    db2.insert_memory("recent", "fact", &blend(0.0), MODEL, None, "extracted", now)
+    db2.user()
+        .insert_memory(
+            "stale",
+            "fact",
+            &blend(0.0),
+            MODEL,
+            None,
+            "extracted",
+            now - 5 * year_ms,
+        )
+        .unwrap();
+    db2.user()
+        .insert_memory("recent", "fact", &blend(0.0), MODEL, None, "extracted", now)
         .unwrap();
     let hits2 = db2
+        .user()
         .search_memories(&blend(0.0), MODEL, 10, 0.0, now)
         .unwrap();
     assert_eq!(hits2[0].memory.content, "recent");
@@ -1853,31 +1872,34 @@ fn recency_breaks_ties_without_overturning_relevance() {
 #[test]
 fn search_bumps_usage_on_the_rows_it_returns() {
     let db = test_db();
-    db.insert_memory(
-        "used",
-        "fact",
-        &axis_vector(0),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "unused",
-        "fact",
-        &axis_vector(1),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-
-    db.search_memories(&axis_vector(0), MODEL, 10, 0.5, 5_000)
+    db.user()
+        .insert_memory(
+            "used",
+            "fact",
+            &axis_vector(0),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "unused",
+            "fact",
+            &axis_vector(1),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
         .unwrap();
 
-    let rows = db.list_memories(0, 10, None).unwrap();
+    db.user()
+        .search_memories(&axis_vector(0), MODEL, 10, 0.5, 5_000)
+        .unwrap();
+
+    let rows = db.user().list_memories(0, 10, None).unwrap();
     let used = rows.iter().find(|m| m.content == "used").unwrap();
     let unused = rows.iter().find(|m| m.content == "unused").unwrap();
     assert_eq!(used.use_count, 1);
@@ -1891,34 +1913,38 @@ fn search_bumps_usage_on_the_rows_it_returns() {
 #[test]
 fn find_similar_returns_the_best_match_without_bumping_usage() {
     let db = test_db();
-    db.insert_memory(
-        "near duplicate",
-        "fact",
-        &blend(0.05),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "unrelated",
-        "fact",
-        &axis_vector(4),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "near duplicate",
+            "fact",
+            &blend(0.05),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "unrelated",
+            "fact",
+            &axis_vector(4),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
     let hit = db
+        .user()
         .find_similar(&blend(0.0), MODEL, 0.9, 2_000)
         .unwrap()
         .expect("a near-duplicate should match");
     assert_eq!(hit.memory.content, "near duplicate");
 
     assert!(db
+        .user()
         .list_memories(0, 10, None)
         .unwrap()
         .iter()
@@ -1928,17 +1954,19 @@ fn find_similar_returns_the_best_match_without_bumping_usage() {
 #[test]
 fn find_similar_is_none_below_the_threshold() {
     let db = test_db();
-    db.insert_memory(
-        "unrelated",
-        "fact",
-        &axis_vector(4),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "unrelated",
+            "fact",
+            &axis_vector(4),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
     assert!(db
+        .user()
         .find_similar(&axis_vector(0), MODEL, 0.9, 2_000)
         .unwrap()
         .is_none());
@@ -1951,6 +1979,7 @@ fn find_similar_is_none_below_the_threshold() {
 fn updating_content_replaces_the_vector_too() {
     let db = test_db();
     let id = db
+        .user()
         .insert_memory(
             "old wording",
             "fact",
@@ -1963,14 +1992,17 @@ fn updating_content_replaces_the_vector_too() {
         .unwrap();
 
     assert!(db
+        .user()
         .update_memory_content(&id, "new wording", &axis_vector(3), MODEL)
         .unwrap());
 
     assert!(db
+        .user()
         .search_memories(&axis_vector(0), MODEL, 10, 0.5, 2_000)
         .unwrap()
         .is_empty());
     let hits = db
+        .user()
         .search_memories(&axis_vector(3), MODEL, 10, 0.5, 2_000)
         .unwrap();
     assert_eq!(hits.len(), 1);
@@ -1981,6 +2013,7 @@ fn updating_content_replaces_the_vector_too() {
 fn delete_and_clear_report_what_they_removed() {
     let db = test_db();
     let id = db
+        .user()
         .insert_memory(
             "a",
             "fact",
@@ -1991,51 +2024,54 @@ fn delete_and_clear_report_what_they_removed() {
             1_000,
         )
         .unwrap();
-    db.insert_memory(
-        "b",
-        "fact",
-        &axis_vector(1),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "b",
+            "fact",
+            &axis_vector(1),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
-    assert!(db.delete_memory(&id).unwrap());
+    assert!(db.user().delete_memory(&id).unwrap());
     assert!(
-        !db.delete_memory(&id).unwrap(),
+        !db.user().delete_memory(&id).unwrap(),
         "second delete removes nothing"
     );
-    assert_eq!(db.delete_all_memories().unwrap(), 1);
-    assert_eq!(db.count_memories().unwrap(), 0);
+    assert_eq!(db.user().delete_all_memories().unwrap(), 1);
+    assert_eq!(db.user().count_memories().unwrap(), 0);
 }
 
 #[test]
 fn list_filters_by_content_substring() {
     let db = test_db();
-    db.insert_memory(
-        "prefers dark mode",
-        "preference",
-        &axis_vector(0),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    db.insert_memory(
-        "lives in Toronto",
-        "fact",
-        &axis_vector(1),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "prefers dark mode",
+            "preference",
+            &axis_vector(0),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    db.user()
+        .insert_memory(
+            "lives in Toronto",
+            "fact",
+            &axis_vector(1),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
-    let hits = db.list_memories(0, 10, Some("Toronto")).unwrap();
+    let hits = db.user().list_memories(0, 10, Some("Toronto")).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].content, "lives in Toronto");
 }
@@ -2050,22 +2086,23 @@ fn list_resolves_the_source_conversation_title() {
     db.user()
         .create_conversation("conv-1", "Editor preferences")
         .unwrap();
-    db.insert_memory(
-        "Prefers tabs.",
-        "preference",
-        &axis_vector(0),
-        MODEL,
-        Some("conv-1"),
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "Prefers tabs.",
+            "preference",
+            &axis_vector(0),
+            MODEL,
+            Some("conv-1"),
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
-    let rows = db.list_memories(0, 10, None).unwrap();
+    let rows = db.user().list_memories(0, 10, None).unwrap();
     assert_eq!(rows[0].source_title.as_deref(), Some("Editor preferences"));
 
     db.user().delete_conversation("conv-1").unwrap();
-    let after = db.list_memories(0, 10, None).unwrap();
+    let after = db.user().list_memories(0, 10, None).unwrap();
     assert_eq!(
         after.len(),
         1,
@@ -2082,18 +2119,20 @@ fn search_leaves_the_source_title_unresolved() {
     db.user()
         .create_conversation("conv-1", "Editor preferences")
         .unwrap();
-    db.insert_memory(
-        "Prefers tabs.",
-        "preference",
-        &axis_vector(0),
-        MODEL,
-        Some("conv-1"),
-        "extracted",
-        1_000,
-    )
-    .unwrap();
+    db.user()
+        .insert_memory(
+            "Prefers tabs.",
+            "preference",
+            &axis_vector(0),
+            MODEL,
+            Some("conv-1"),
+            "extracted",
+            1_000,
+        )
+        .unwrap();
 
     let hits = db
+        .user()
         .search_memories(&axis_vector(0), MODEL, 5, 0.5, 2_000)
         .unwrap();
     assert!(hits[0].memory.source_title.is_none());
@@ -2108,7 +2147,7 @@ fn memory_cursor_defaults_to_enabled_and_unextracted() {
     let db = test_db();
     db.user().create_conversation("conv-1", "Chat").unwrap();
 
-    let cursor = db.get_memory_cursor("conv-1").unwrap();
+    let cursor = db.user().get_memory_cursor("conv-1").unwrap();
     assert!(cursor.memory_enabled);
     // -1, because sort_order starts at 0 and 0 would mean "the first message
     // is already done".
@@ -2120,7 +2159,7 @@ fn memory_cursor_defaults_to_enabled_and_unextracted() {
 #[test]
 fn memory_cursor_of_a_missing_conversation_reads_as_disabled() {
     let db = test_db();
-    let cursor = db.get_memory_cursor("never-existed").unwrap();
+    let cursor = db.user().get_memory_cursor("never-existed").unwrap();
     assert!(!cursor.memory_enabled);
     assert_eq!(cursor.memory_extracted_to, -1);
 }
@@ -2130,11 +2169,21 @@ fn memory_enabled_flag_persists_both_ways() {
     let db = test_db();
     db.user().create_conversation("conv-1", "Chat").unwrap();
 
-    db.set_memory_enabled("conv-1", false).unwrap();
-    assert!(!db.get_memory_cursor("conv-1").unwrap().memory_enabled);
+    db.user().set_memory_enabled("conv-1", false).unwrap();
+    assert!(
+        !db.user()
+            .get_memory_cursor("conv-1")
+            .unwrap()
+            .memory_enabled
+    );
 
-    db.set_memory_enabled("conv-1", true).unwrap();
-    assert!(db.get_memory_cursor("conv-1").unwrap().memory_enabled);
+    db.user().set_memory_enabled("conv-1", true).unwrap();
+    assert!(
+        db.user()
+            .get_memory_cursor("conv-1")
+            .unwrap()
+            .memory_enabled
+    );
 }
 
 /// Two extraction passes can overlap — an idle timer firing as the user
@@ -2145,21 +2194,30 @@ fn the_watermark_advances_but_never_retreats() {
     let db = test_db();
     db.user().create_conversation("conv-1", "Chat").unwrap();
 
-    db.set_memory_extracted_to("conv-1", 12).unwrap();
+    db.user().set_memory_extracted_to("conv-1", 12).unwrap();
     assert_eq!(
-        db.get_memory_cursor("conv-1").unwrap().memory_extracted_to,
+        db.user()
+            .get_memory_cursor("conv-1")
+            .unwrap()
+            .memory_extracted_to,
         12
     );
 
-    db.set_memory_extracted_to("conv-1", 4).unwrap();
+    db.user().set_memory_extracted_to("conv-1", 4).unwrap();
     assert_eq!(
-        db.get_memory_cursor("conv-1").unwrap().memory_extracted_to,
+        db.user()
+            .get_memory_cursor("conv-1")
+            .unwrap()
+            .memory_extracted_to,
         12
     );
 
-    db.set_memory_extracted_to("conv-1", 30).unwrap();
+    db.user().set_memory_extracted_to("conv-1", 30).unwrap();
     assert_eq!(
-        db.get_memory_cursor("conv-1").unwrap().memory_extracted_to,
+        db.user()
+            .get_memory_cursor("conv-1")
+            .unwrap()
+            .memory_extracted_to,
         30
     );
 }
@@ -2492,30 +2550,37 @@ fn a_jobs_inline_key_becomes_a_reference_and_nothing_else_changes() {
 fn neighbors_are_the_closest_first_and_dont_count_as_used() {
     let db = test_db();
     let near = db
+        .user()
         .insert_memory("near", "fact", &blend(0.1), MODEL, None, "extracted", 1_000)
         .unwrap();
-    db.insert_memory("mid", "fact", &blend(0.4), MODEL, None, "extracted", 1_000)
+    db.user()
+        .insert_memory("mid", "fact", &blend(0.4), MODEL, None, "extracted", 1_000)
         .unwrap();
-    db.insert_memory(
-        "far",
-        "fact",
-        &axis_vector(2),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap();
-    let hits = db.neighbors(&blend(0.0), MODEL, 5, 0.5, 2_000).unwrap();
+    db.user()
+        .insert_memory(
+            "far",
+            "fact",
+            &axis_vector(2),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap();
+    let hits = db
+        .user()
+        .neighbors(&blend(0.0), MODEL, 5, 0.5, 2_000)
+        .unwrap();
     let names: Vec<&str> = hits.iter().map(|h| h.memory.content.as_str()).collect();
     assert_eq!(names, ["near", "mid"]);
     assert_eq!(
-        db.neighbors(&blend(0.0), MODEL, 1, 0.5, 2_000)
+        db.user()
+            .neighbors(&blend(0.0), MODEL, 1, 0.5, 2_000)
             .unwrap()
             .len(),
         1
     );
-    let listed = db.list_memories(0, 10, None).unwrap();
+    let listed = db.user().list_memories(0, 10, None).unwrap();
     let near_row = listed.iter().find(|m| m.id == near).unwrap();
     assert_eq!(near_row.use_count, 0);
 }
@@ -2529,10 +2594,11 @@ fn similar_pairs_find_lookalikes_most_alike_first() {
         ("a3", blend(0.3)),
         ("other", axis_vector(3)),
     ] {
-        db.insert_memory(name, "fact", &v, MODEL, None, "extracted", 1_000)
+        db.user()
+            .insert_memory(name, "fact", &v, MODEL, None, "extracted", 1_000)
             .unwrap();
     }
-    let pairs = db.similar_pairs(MODEL, 0.8, 10).unwrap();
+    let pairs = db.user().similar_pairs(MODEL, 0.8, 10).unwrap();
     let named: Vec<(String, String)> = pairs
         .iter()
         .map(|p| (p.a.content.clone(), p.b.content.clone()))
@@ -2540,7 +2606,7 @@ fn similar_pairs_find_lookalikes_most_alike_first() {
     assert_eq!(named[0], ("a".into(), "a2".into()));
     assert!(named.iter().all(|(x, y)| x != "other" && y != "other"));
     assert!(pairs.windows(2).all(|w| w[0].similarity >= w[1].similarity));
-    assert_eq!(db.similar_pairs(MODEL, 0.8, 1).unwrap().len(), 1);
+    assert_eq!(db.user().similar_pairs(MODEL, 0.8, 1).unwrap().len(), 1);
 }
 
 #[test]
@@ -3391,11 +3457,17 @@ fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
 
     // Fully extracted: compacted to three messages, still fully extracted,
     // and the next message (sort_order 4) is read.
-    db.set_memory_extracted_to("c1", 6).unwrap();
+    db.user().set_memory_extracted_to("c1", 6).unwrap();
     db.user()
         .replace_messages("c1", &[input("summary"), input("q3"), input("a3")])
         .unwrap();
-    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 3);
+    assert_eq!(
+        db.user()
+            .get_memory_cursor("c1")
+            .unwrap()
+            .memory_extracted_to,
+        3
+    );
     db.user()
         .save_message("c1", "user", "q4", None, None, None)
         .unwrap();
@@ -3408,7 +3480,13 @@ fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
     db.user()
         .replace_messages("c1", &[input("summary"), input("q4")])
         .unwrap();
-    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, -1);
+    assert_eq!(
+        db.user()
+            .get_memory_cursor("c1")
+            .unwrap()
+            .memory_extracted_to,
+        -1
+    );
 }
 
 #[test]
@@ -3424,12 +3502,18 @@ fn truncate_messages_keeps_the_first_n_and_lowers_the_memory_watermark() {
     db.user()
         .save_message("c2", "user", "untouched", None, None, None)
         .unwrap();
-    db.set_memory_extracted_to("c1", 4).unwrap();
+    db.user().set_memory_extracted_to("c1", 4).unwrap();
 
     db.user().truncate_messages("c1", 2).unwrap();
     assert_eq!(contents(&db, "c1"), ["q1", "a1"]);
     assert_eq!(contents(&db, "c2"), ["untouched"]);
-    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 2);
+    assert_eq!(
+        db.user()
+            .get_memory_cursor("c1")
+            .unwrap()
+            .memory_extracted_to,
+        2
+    );
 
     // The next message takes sort_order 3: above the watermark, so memory
     // still reads it.
@@ -3441,11 +3525,23 @@ fn truncate_messages_keeps_the_first_n_and_lowers_the_memory_watermark() {
 
     // A watermark already below the cut stays where it is.
     db.user().truncate_messages("c1", 3).unwrap();
-    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 2);
+    assert_eq!(
+        db.user()
+            .get_memory_cursor("c1")
+            .unwrap()
+            .memory_extracted_to,
+        2
+    );
 
     db.user().truncate_messages("c1", 0).unwrap();
     assert!(contents(&db, "c1").is_empty());
-    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 0);
+    assert_eq!(
+        db.user()
+            .get_memory_cursor("c1")
+            .unwrap()
+            .memory_extracted_to,
+        0
+    );
 
     db.user().replace_messages("c1", &[]).unwrap();
     assert!(contents(&db, "c1").is_empty());
@@ -3521,20 +3617,22 @@ fn update_last_message_steps_touches_only_the_newest_message_of_that_conversatio
 }
 
 fn memory(db: &Database, content: &str, axis: usize) -> String {
-    db.insert_memory(
-        content,
-        "fact",
-        &axis_vector(axis),
-        MODEL,
-        None,
-        "extracted",
-        1_000,
-    )
-    .unwrap()
+    db.user()
+        .insert_memory(
+            content,
+            "fact",
+            &axis_vector(axis),
+            MODEL,
+            None,
+            "extracted",
+            1_000,
+        )
+        .unwrap()
 }
 
 fn memory_contents(db: &Database) -> Vec<String> {
     let mut all: Vec<String> = db
+        .user()
         .list_memories(0, 100, None)
         .unwrap()
         .into_iter()
@@ -3552,11 +3650,13 @@ fn merge_memories_keeps_one_with_the_new_text_and_deletes_the_rest() {
     let c = memory(&db, "tea person", 2);
     memory(&db, "unrelated", 4);
 
-    db.merge_memories(&a, &[b, c], "Drinks tea daily", &axis_vector(3), MODEL)
+    db.user()
+        .merge_memories(&a, &[b, c], "Drinks tea daily", &axis_vector(3), MODEL)
         .unwrap();
     assert_eq!(memory_contents(&db), ["Drinks tea daily", "unrelated"]);
     // Re-embedded with the merged text's vector.
     let hits = db
+        .user()
         .search_memories(&axis_vector(3), MODEL, 10, 0.5, 2_000)
         .unwrap();
     assert_eq!(hits.len(), 1);
@@ -3569,6 +3669,7 @@ fn merge_memories_refuses_to_delete_the_one_it_keeps() {
     let a = memory(&db, "likes tea", 0);
     let b = memory(&db, "drinks tea", 1);
     let err = db
+        .user()
         .merge_memories(&a, &[b, a.clone()], "merged", &axis_vector(3), MODEL)
         .unwrap_err();
     assert!(err.contains("can't also be deleted"), "{err}");
@@ -3580,6 +3681,7 @@ fn merge_memories_into_a_missing_memory_deletes_nothing() {
     let db = test_db();
     let b = memory(&db, "drinks tea", 1);
     let err = db
+        .user()
         .merge_memories("mem-gone", &[b], "merged", &axis_vector(3), MODEL)
         .unwrap_err();
     assert!(err.contains("no longer exists"), "{err}");
@@ -3605,6 +3707,7 @@ fn a_failed_delete_rolls_the_whole_merge_back() {
         .unwrap();
 
     let err = db
+        .user()
         .merge_memories(&a, &[b, c], "merged", &axis_vector(3), MODEL)
         .unwrap_err();
     assert!(err.contains("Memory delete failed"), "{err}");

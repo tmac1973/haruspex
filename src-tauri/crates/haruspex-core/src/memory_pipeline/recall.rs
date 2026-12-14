@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::memory_embedder::{embed_one, MemoryEmbedder};
 use crate::time_util::now_ms;
 
@@ -114,7 +114,7 @@ pub fn build_recall_query(user_message: &str, prior_user_turns: &[String]) -> St
 /// Memories to give this turn, or none. Never fails the turn: the user asked
 /// for an answer, not for memory.
 pub async fn recall_for_turn(
-    db: &Database,
+    db: &UserDb,
     embedder: Arc<dyn MemoryEmbedder>,
     query: String,
     context_size: u32,

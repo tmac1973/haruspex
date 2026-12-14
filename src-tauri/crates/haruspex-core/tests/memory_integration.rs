@@ -250,7 +250,12 @@ fn fixture(base_url: String, context_size: u32, embedder: Option<Arc<TableEmbedd
     }
 }
 
-fn store(db: &Database, embedder: &TableEmbedder, content: &str, origin: &str) -> String {
+fn store(
+    db: &haruspex_core::db::UserDb,
+    embedder: &TableEmbedder,
+    content: &str,
+    origin: &str,
+) -> String {
     db.insert_memory(
         content,
         "fact",
@@ -331,14 +336,14 @@ async fn recall_puts_only_similar_memories_in_the_latest_user_message() {
     let (base_url, recorded) = spawn_mock_llm(|_| sse_text("Here is your chart.")).await;
     let embedder = recall_embedder();
     let f = fixture(base_url, 65_536, Some(embedder.clone()));
-    store(&f.db, &embedder, "Prefers dark mode charts.", "extracted");
+    store(&f.user, &embedder, "Prefers dark mode charts.", "extracted");
     store(
-        &f.db,
+        &f.user,
         &embedder,
         "Plots in Python with matplotlib.",
         "extracted",
     );
-    store(&f.db, &embedder, "Owns a cat.", "explicit");
+    store(&f.user, &embedder, "Owns a cat.", "explicit");
     let mut rx = f.core.events.subscribe();
 
     f.svc
@@ -400,26 +405,28 @@ async fn recall_keeps_to_its_budget_and_skips_incognito_and_guest_turns() {
     let f = fixture(base_url, 4_096, Some(embedder.clone()));
     let long = "Prefers dark mode charts, ".to_string() + &"with thin gridlines, ".repeat(10);
     let long_python = "Plots in Python, ".to_string() + &"with seaborn themes, ".repeat(10);
-    f.db.insert_memory(
-        &long,
-        "fact",
-        &embedder.vector(&long),
-        MODEL,
-        None,
-        "extracted",
-        0,
-    )
-    .unwrap();
-    f.db.insert_memory(
-        &long_python,
-        "fact",
-        &embedder.vector(&long_python),
-        MODEL,
-        None,
-        "extracted",
-        0,
-    )
-    .unwrap();
+    f.user
+        .insert_memory(
+            &long,
+            "fact",
+            &embedder.vector(&long),
+            MODEL,
+            None,
+            "extracted",
+            0,
+        )
+        .unwrap();
+    f.user
+        .insert_memory(
+            &long_python,
+            "fact",
+            &embedder.vector(&long_python),
+            MODEL,
+            None,
+            "extracted",
+            0,
+        )
+        .unwrap();
 
     f.svc
         .send_turn(chat_request("conv-b", "A chart please"), None, None)
@@ -431,7 +438,7 @@ async fn recall_keeps_to_its_budget_and_skips_incognito_and_guest_turns() {
 
     // Incognito.
     f.user.create_conversation("conv-i", "Incognito").unwrap();
-    f.db.set_memory_enabled("conv-i", false).unwrap();
+    f.user.set_memory_enabled("conv-i", false).unwrap();
     f.svc
         .send_turn(chat_request("conv-i", "A chart please"), None, None)
         .unwrap();
@@ -537,10 +544,10 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
     .await;
     let embedder = extraction_embedder();
     let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
-    let tabs = store(&f.db, &embedder, "Prefers tabs over spaces.", "extracted");
-    let haruspex = store(&f.db, &embedder, "Is building Haruspex.", "extracted");
-    let fridays = store(&f.db, &embedder, "Deploys on Fridays.", "explicit");
-    store(&f.db, &embedder, "Owns a cat.", "extracted");
+    let tabs = store(&f.user, &embedder, "Prefers tabs over spaces.", "extracted");
+    let haruspex = store(&f.user, &embedder, "Is building Haruspex.", "extracted");
+    let fridays = store(&f.user, &embedder, "Deploys on Fridays.", "explicit");
+    store(&f.user, &embedder, "Owns a cat.", "extracted");
 
     save_exchanges(&f.user, "conv-x", 2);
     f.user
@@ -582,7 +589,7 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
     assert!(!transcript.contains("hunter2"));
     assert_eq!(tool_names(&extraction_request), vec!["submit_memories"]);
 
-    let all = f.db.list_memories(0, 50, None).unwrap();
+    let all = f.user.list_memories(0, 50, None).unwrap();
     let by_id = |id: &str| all.iter().find(|m| m.id == id).unwrap().clone();
     // A repeat bumps the stored memory.
     assert_eq!(by_id(&tabs).use_count, 1);
@@ -592,10 +599,11 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
         by_id(&haruspex).content,
         "Is building Haruspex, a Tauri desktop app."
     );
-    let hit =
-        f.db.find_similar(&embedder.vector("a Tauri desktop app"), MODEL, 0.999, 0)
-            .unwrap()
-            .unwrap();
+    let hit = f
+        .user
+        .find_similar(&embedder.vector("a Tauri desktop app"), MODEL, 0.999, 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(hit.memory.id, haruspex);
     // The user's own memory is only matched.
     assert_eq!(by_id(&fridays).content, "Deploys on Fridays.");
@@ -608,10 +616,11 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
         let m = all.iter().find(|m| m.content == content).unwrap();
         assert_eq!(m.origin, "extracted");
         assert_eq!(m.source_conversation_id.as_deref(), Some("conv-x"));
-        let found =
-            f.db.find_similar(&embedder.vector(key), MODEL, 0.999, 0)
-                .unwrap()
-                .unwrap();
+        let found = f
+            .user
+            .find_similar(&embedder.vector(key), MODEL, 0.999, 0)
+            .unwrap()
+            .unwrap();
         assert_eq!(found.memory.id, m.id);
     }
     assert!(!all.iter().any(|m| m.content == "tiny"));
@@ -629,7 +638,8 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
         .max()
         .unwrap();
     assert_eq!(
-        f.db.get_memory_cursor("conv-x")
+        f.user
+            .get_memory_cursor("conv-x")
             .unwrap()
             .memory_extracted_to,
         last_answer
@@ -644,6 +654,42 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
     )
     .await;
     assert_eq!(again.skipped, Some(ExtractionSkip::TooShort));
+}
+
+#[tokio::test]
+async fn a_users_extraction_says_whose_memory_changed() {
+    let candidates = json!([{ "content": "Speaks French fluently.", "category": "fact" }]);
+    let (base_url, _) = spawn_mock_llm(move |body| {
+        if system_text(body).contains("memory extractor") {
+            sse_tool("x1", "submit_memories", json!({ "memories": candidates }))
+        } else {
+            sse_text("Nothing to review.")
+        }
+    })
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url.clone(), 32_768, Some(embedder));
+    let ann = f.core.scopes.get(Some("ann")).unwrap();
+    save_exchanges(&ann.db, "conv-ann", 2);
+
+    let mut rx = f.core.events.subscribe();
+    let result = extract_memories(
+        &f.core,
+        descriptor(base_url, 32_768),
+        Some("ann"),
+        "conv-ann",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(result.added, 1, "{result:?}");
+    assert_eq!(ann.db.count_memories().unwrap(), 1);
+    let mut whose = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if matches!(ev.event, CoreEvent::MemoryChanged {}) {
+            whose.push(ev.user_id);
+        }
+    }
+    assert_eq!(whose, vec![Some("ann".to_string())]);
 }
 
 #[tokio::test]
@@ -662,7 +708,7 @@ async fn a_failed_review_stores_the_facts_as_new() {
     .await;
     let embedder = extraction_embedder();
     let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
-    store(&f.db, &embedder, "Is building Haruspex.", "extracted");
+    store(&f.user, &embedder, "Is building Haruspex.", "extracted");
     save_exchanges(&f.user, "conv-f", 2);
 
     let result = extract_memories(
@@ -674,7 +720,7 @@ async fn a_failed_review_stores_the_facts_as_new() {
     )
     .await;
     assert_eq!(result.added, 1, "{result:?}");
-    assert_eq!(f.db.count_memories().unwrap(), 2);
+    assert_eq!(f.user.count_memories().unwrap(), 2);
 }
 
 #[tokio::test]
@@ -690,7 +736,7 @@ async fn extraction_skips_incognito_short_and_inactive_conversations() {
     };
 
     save_exchanges(&f.user, "conv-incognito", 3);
-    f.db.set_memory_enabled("conv-incognito", false).unwrap();
+    f.user.set_memory_enabled("conv-incognito", false).unwrap();
     assert_eq!(
         run("conv-incognito").await.skipped,
         Some(ExtractionSkip::Incognito)
@@ -731,7 +777,8 @@ async fn extraction_skips_incognito_short_and_inactive_conversations() {
     assert_eq!(run("conv-ok").await, ExtractionResult::default());
     assert_eq!(memory_changes(&mut rx), 0, "nothing stored, nothing to say");
     assert_eq!(
-        f.db.get_memory_cursor("conv-ok")
+        f.user
+            .get_memory_cursor("conv-ok")
             .unwrap()
             .memory_extracted_to,
         4
@@ -779,7 +826,7 @@ async fn a_chat_is_distilled_after_its_quiet_delay_or_when_left() {
         .unwrap();
     wait_for_answers(&f.user, "conv-q", 2).await;
     assert_eq!(extraction_calls(&recorded), 0);
-    let db = f.db.clone();
+    let db = f.user.clone();
     wait_until(|| db.count_memories().unwrap() == 1, "the quiet-delay pass").await;
     assert_eq!(extraction_calls(&recorded), 1);
     let sched = f.svc.memory_scheduler().clone();
@@ -854,7 +901,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
         .unwrap();
     wait_for_answers(&f.user, "conv-m", 1).await;
 
-    let all = f.db.list_memories(0, 10, None).unwrap();
+    let all = f.user.list_memories(0, 10, None).unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].content, "Speaks French fluently.");
     assert_eq!(all[0].origin, "explicit");
@@ -862,10 +909,11 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
         all[0].last_seen_at >= before,
         "stored with now, not a constant"
     );
-    let found =
-        f.db.find_similar(&embedder.vector("Speaks French"), MODEL, 0.999, 0)
-            .unwrap()
-            .unwrap();
+    let found = f
+        .user
+        .find_similar(&embedder.vector("Speaks French"), MODEL, 0.999, 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(found.memory.id, all[0].id);
     assert_eq!(memory_changes(&mut rx), 1);
 
@@ -874,7 +922,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
         .send_turn(chat_request("conv-m", "Remember it again"), None, None)
         .unwrap();
     wait_for_answers(&f.user, "conv-m", 2).await;
-    let all = f.db.list_memories(0, 10, None).unwrap();
+    let all = f.user.list_memories(0, 10, None).unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].use_count, 1);
     let tool_result = recorded
@@ -925,6 +973,6 @@ async fn remember_this_is_not_offered_or_run_while_memory_is_off() {
     wait_for_answers(&f.user, "conv-off", 1).await;
     let first = recorded.lock().unwrap()[0].clone();
     assert!(!tool_names(&first).contains(&"remember_this".to_string()));
-    assert_eq!(f.db.count_memories().unwrap(), 0);
+    assert_eq!(f.user.count_memories().unwrap(), 0);
     assert_eq!(embedder.calls.load(Ordering::SeqCst), 0);
 }

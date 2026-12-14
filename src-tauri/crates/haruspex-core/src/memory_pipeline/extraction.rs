@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::stored::{decode_stored_message_content, forced_tool_args};
 use crate::agent::AgentTurnConfig;
 use crate::core::HaruspexCore;
-use crate::db::{DbMessage, MemoryHit};
+use crate::db::{DbMessage, MemoryHit, UserDb};
 use crate::inference::BackendDescriptor;
 use crate::memory_embedder::{embed_one, MemoryEmbedder};
 use crate::memory_pipeline::prompts::{
@@ -358,10 +358,11 @@ pub async fn extract_memories(
             return ExtractionResult::skipped(ExtractionSkip::Failed);
         }
     };
+    let user = &scope.db;
     let Some(embedder) = core.active_memory_embedder() else {
         return ExtractionResult::skipped(ExtractionSkip::Inactive);
     };
-    let cursor = match core.db.get_memory_cursor(conversation_id) {
+    let cursor = match user.get_memory_cursor(conversation_id) {
         Ok(c) => c,
         Err(e) => {
             log::warn!("memory extraction: reading the cursor failed: {e}");
@@ -419,6 +420,7 @@ pub async fn extract_memories(
 
     let result = store_candidates(
         core,
+        user,
         &embedder,
         descriptor,
         candidates,
@@ -429,7 +431,7 @@ pub async fn extract_memories(
 
     // Only now: a crash before this point re-reads the same turns next time,
     // which dedupe absorbs. A failure here means the same.
-    if let Err(e) = core.db.set_memory_extracted_to(conversation_id, high_water) {
+    if let Err(e) = user.set_memory_extracted_to(conversation_id, high_water) {
         log::warn!("memory extraction: advancing the watermark failed: {e}");
     }
     log::info!(
@@ -439,7 +441,8 @@ pub async fn extract_memories(
         result.merged
     );
     if result.added + result.merged > 0 {
-        core.events
+        scope
+            .events
             .publish(crate::events::CoreEvent::MemoryChanged {});
     }
     result
@@ -448,6 +451,7 @@ pub async fn extract_memories(
 /// Store the candidates that are actually new.
 async fn store_candidates(
     core: &HaruspexCore,
+    user: &UserDb,
     embedder: &Arc<dyn MemoryEmbedder>,
     descriptor: BackendDescriptor,
     candidates: Vec<SubmittedMemory>,
@@ -467,9 +471,9 @@ async fn store_candidates(
             }
         };
         let now = now_ms();
-        match core.db.find_similar(&vector, &model, DEDUPE_THRESHOLD, now) {
+        match user.find_similar(&vector, &model, DEDUPE_THRESHOLD, now) {
             Ok(Some(existing)) => {
-                match core.db.touch_memory(&existing.memory.id, now) {
+                match user.touch_memory(&existing.memory.id, now) {
                     Ok(()) => result.deduped += 1,
                     Err(e) => log::warn!("memory extraction: touch failed: {e}"),
                 }
@@ -481,13 +485,12 @@ async fn store_candidates(
                 continue;
             }
         }
-        let neighbors = core
-            .db
+        let neighbors = user
             .neighbors(&vector, &model, NEIGHBORS, REVIEW_SIMILARITY, now)
             .unwrap_or_default();
         if neighbors.is_empty() {
             add_candidate(
-                core,
+                user,
                 &model,
                 &candidate,
                 &vector,
@@ -505,6 +508,7 @@ async fn store_candidates(
     if !to_review.is_empty() {
         apply_review(
             core,
+            user,
             embedder,
             &model,
             descriptor,
@@ -519,14 +523,14 @@ async fn store_candidates(
 }
 
 fn add_candidate(
-    core: &HaruspexCore,
+    user: &UserDb,
     model: &str,
     candidate: &SubmittedMemory,
     vector: &[f32],
     conversation_id: &str,
     result: &mut ExtractionResult,
 ) {
-    match core.db.insert_memory(
+    match user.insert_memory(
         &candidate.content,
         &candidate.category,
         vector,
@@ -546,6 +550,7 @@ fn add_candidate(
 #[allow(clippy::too_many_arguments)]
 async fn apply_review(
     core: &HaruspexCore,
+    user: &UserDb,
     embedder: &Arc<dyn MemoryEmbedder>,
     model: &str,
     descriptor: BackendDescriptor,
@@ -575,7 +580,7 @@ async fn apply_review(
     for (item, decision) in items.iter().zip(decisions) {
         let now = now_ms();
         match decision {
-            Decision::Same { id } => match core.db.touch_memory(&id, now) {
+            Decision::Same { id } => match user.touch_memory(&id, now) {
                 Ok(()) => result.deduped += 1,
                 Err(e) => log::warn!("memory extraction: touch failed: {e}"),
             },
@@ -587,17 +592,16 @@ async fn apply_review(
                         continue;
                     }
                 };
-                let updated = core
-                    .db
+                let updated = user
                     .update_memory_content(&id, &content, &vector, model)
-                    .and_then(|_| core.db.touch_memory(&id, now));
+                    .and_then(|_| user.touch_memory(&id, now));
                 match updated {
                     Ok(()) => result.merged += 1,
                     Err(e) => log::warn!("memory extraction: update failed: {e}"),
                 }
             }
             Decision::New => add_candidate(
-                core,
+                user,
                 model,
                 &item.candidate,
                 &item.vector,

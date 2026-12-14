@@ -213,7 +213,7 @@ pub async fn core_reset_python(
 pub fn home_snapshot(
     core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
 ) -> Result<haruspex_core::services::home::HomeDashboardSnapshot, String> {
-    haruspex_core::services::home::build_home_snapshot(&core.db, &core.scopes.local().db)
+    haruspex_core::services::home::build_home_snapshot(&core.scopes.local().db)
 }
 
 /// The subfolders of a host folder, for the folder picker a browser uses in

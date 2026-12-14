@@ -1012,17 +1012,17 @@ async fn call(
         "memory_model_present" => {
             to_json(crate::memory::commands::memory_model_present(embed_dir(e)?).await?)
         }
-        "memory_count" => to_json(crate::memory::commands::memory_count(db).await?),
+        "memory_count" => to_json(crate::memory::commands::memory_count(&user()?).await?),
         "memory_list" => {
             let a: MemoryPage = parse(args)?;
             let page =
-                crate::memory::commands::memory_list(db, a.offset, a.limit, a.filter).await?;
+                crate::memory::commands::memory_list(&user()?, a.offset, a.limit, a.filter).await?;
             to_json(page)
         }
         "memory_similar_pairs" => {
             let a: MemoryPairs = parse(args)?;
             let pairs =
-                crate::memory::commands::memory_similar_pairs(db, a.min_similarity, a.limit)
+                crate::memory::commands::memory_similar_pairs(&user()?, a.min_similarity, a.limit)
                     .await?;
             to_json(pairs)
         }
@@ -1051,19 +1051,20 @@ async fn call(
         "memory_update" => {
             let a: MemoryEdit = parse(args)?;
             let changed =
-                crate::memory::commands::memory_update(embed_dir(e)?, db, a.id, a.content).await?;
+                crate::memory::commands::memory_update(embed_dir(e)?, &user()?, a.id, a.content)
+                    .await?;
             to_json(changed)
         }
         "memory_delete" => {
             let a: VoiceId = parse(args)?;
-            to_json(crate::memory::commands::memory_delete(db, a.id).await?)
+            to_json(crate::memory::commands::memory_delete(&user()?, a.id).await?)
         }
-        "memory_delete_all" => to_json(crate::memory::commands::memory_delete_all(db).await?),
+        "memory_delete_all" => to_json(crate::memory::commands::memory_delete_all(&user()?).await?),
         "memory_merge" => {
             let a: MemoryMerge = parse(args)?;
             crate::memory::commands::memory_merge(
                 embed_dir(e)?,
-                db,
+                &user()?,
                 a.keep_id,
                 a.delete_ids,
                 a.content,
@@ -1167,13 +1168,14 @@ async fn call(
         "conversation_memory_cursor" => {
             let a: ConversationMemory = parse(args)?;
             to_json(
-                crate::memory::commands::conversation_memory_cursor(db, a.conversation_id).await?,
+                crate::memory::commands::conversation_memory_cursor(&user()?, a.conversation_id)
+                    .await?,
             )
         }
         "conversation_set_memory_enabled" => {
             let a: ConversationMemory = parse(args)?;
             crate::memory::commands::conversation_set_memory_enabled(
-                db,
+                &user()?,
                 a.conversation_id,
                 a.enabled,
             )
