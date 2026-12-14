@@ -289,6 +289,7 @@ async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -
             max_iterations: None,
             title: None,
             checkpoint_at: None,
+            name_from: None,
         },
         None,
         None,
@@ -352,6 +353,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
             max_iterations: None,
             title: None,
             checkpoint_at: None,
+            name_from: None,
         },
         None,
         None,
@@ -438,6 +440,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 max_iterations: Some(4),
                 title: None,
                 checkpoint_at: None,
+                name_from: None,
             },
             None,
             None,
@@ -557,6 +560,7 @@ fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSen
         max_iterations: None,
         title: Some(format!("{session}'s session")),
         checkpoint_at: Some(4),
+        name_from: None,
     }
 }
 
@@ -1462,4 +1466,98 @@ async fn background_is_refused_outside_a_code_session() {
         out.content,
         "Error: Background subtasks are not available here; leave background off."
     );
+}
+
+/// Send one turn in a new session, naming it from `name_from`, and return
+/// the events core sent until it named the session or gave up waiting.
+async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String, Vec<String>) {
+    let (base_url, _recorded) = spawn_mock_llm(|_, req| {
+        let system = req["messages"][0]["content"].as_str().unwrap_or_default();
+        if system.starts_with("You name coding sessions") {
+            sse_text("Title: \"Fix the build.\"")
+        } else {
+            sse_text("Done.")
+        }
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let row = db
+        .create_code_session(&dir.path().to_string_lossy(), None, None)
+        .unwrap();
+    if !title_before.is_empty() {
+        let patch = haruspex_core::db::code_sessions::CodeSessionMetaPatch {
+            title: Some(title_before.into()),
+            ..Default::default()
+        };
+        db.update_code_session_meta(&row.id, &patch).unwrap();
+    }
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    svc.send_turn(
+        CodeSendTurnRequest {
+            session_id: row.id.clone(),
+            repo_root: dir.path().to_string_lossy().into_owned(),
+            content: "the build fails".into(),
+            thinking_enabled: Some(false),
+            reasoning_effort: None,
+            images: None,
+            history: None,
+            read_only: false,
+            custom_instructions: None,
+            max_iterations: None,
+            title: None,
+            checkpoint_at: None,
+            name_from: name_from.map(String::from),
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let mut renamed = Vec::new();
+    let mut complete_at = None;
+    for i in 0..150 {
+        while let Some(ev) = rx.try_recv() {
+            match ev.event {
+                CoreEvent::CodeSessionRenamed { session_id, title } if session_id == row.id => {
+                    renamed.push(title)
+                }
+                CoreEvent::TurnComplete { .. } => complete_at = Some(i),
+                _ => {}
+            }
+        }
+        // Named, or the turn has been over for a while with no name.
+        if !renamed.is_empty() || complete_at.is_some_and(|at| i > at + 15) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let title = db.load_code_session(&row.id).unwrap().title;
+    (title, renamed)
+}
+
+#[tokio::test]
+async fn core_names_a_code_session_after_its_first_turn() {
+    let (title, renamed) = name_a_session("", Some("fix the build")).await;
+    assert_eq!(title, "Fix the build");
+    assert_eq!(renamed, vec!["Fix the build".to_string()]);
+
+    // A slash command saved as the title is no name.
+    let (title, _) = name_a_session("/init", Some("fix the build")).await;
+    assert_eq!(title, "Fix the build");
+
+    // A name the user gave stays.
+    let (title, renamed) = name_a_session("Lint fixes", Some("fix the build")).await;
+    assert_eq!(title, "Lint fixes");
+    assert!(renamed.is_empty());
+
+    // A turn that names nothing leaves the session unnamed.
+    let (title, renamed) = name_a_session("", None).await;
+    assert_eq!(title, "");
+    assert!(renamed.is_empty());
 }

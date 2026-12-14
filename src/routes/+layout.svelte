@@ -46,6 +46,7 @@
 	import { initChatStore } from '#lib/stores/chat.svelte.ts';
 	import { initMemory } from '#lib/stores/memory.svelte.ts';
 	import { watchCoreMemoryChanges } from '#lib/stores/memoryWatch.ts';
+	import { watchCoreSessionTitles } from '#lib/stores/code/titleWatch.ts';
 	import { watchCoreTaskChanges } from '#lib/tasks/watch.ts';
 	import { migrateEmailSecrets } from '#lib/stores/emailSecrets.ts';
 	import { migrateDavSecrets } from '#lib/stores/davSecrets.ts';
@@ -249,6 +250,8 @@
 	onMount(() => void initMemory());
 	// A count shown anywhere follows the memories core saves on its own.
 	onMount(() => watchCoreMemoryChanges());
+	// Core names a Code session after its first turn.
+	onMount(() => watchCoreSessionTitles());
 	// A browser follows background tasks over core's events.
 	onMount(() => watchCoreTaskChanges());
 	// Background tasks report progress and their end as events; every window

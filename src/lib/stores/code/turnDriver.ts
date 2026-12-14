@@ -1,4 +1,4 @@
-import { messageText, type BackendOverride, type ChatMessage, type Usage } from '#lib/api.ts';
+import { messageText, type ChatMessage, type Usage } from '#lib/api.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
@@ -13,7 +13,7 @@ import {
 import { takeNotices } from '#lib/tasks/notices.ts';
 import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
-import { folderExists, updateCodeSessionMeta } from '#lib/code/db.ts';
+import { folderExists } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
@@ -21,7 +21,7 @@ import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { branchSeen } from '#lib/code/git.ts';
 import { createWriteGuard, type TurnWriteGuard } from '#lib/code/folders.ts';
-import { isSlashCommand, nameSession, skillNamingText } from '#lib/code/sessionTitle.ts';
+import { isSlashCommand, skillNamingText } from '#lib/code/sessionTitle.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
@@ -63,22 +63,6 @@ export function countSessionCall(
 		prices: () => catalogPrices(getOpenRouterCatalog(), descriptor.modelId)
 	};
 	host.totals = addSessionCall(host.totals, usage, session, { subagent, ownModel });
-}
-
-/** Name the session from its first message once its first turn completes. */
-export async function nameSessionFromFirstMessage(
-	host: CodeSessionHost,
-	message: string
-): Promise<void> {
-	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
-	const title = await nameSession(message, backend);
-	if (host.title || !title) return;
-	try {
-		await updateCodeSessionMeta(host.id, { title });
-		if (!host.title) host.title = title;
-	} catch (e) {
-		logDebug('code', 'saving the title failed', { id: host.id, error: errMessage(e) });
-	}
 }
 
 function resolveFirstTurnName(
@@ -150,10 +134,13 @@ export async function sendToSession(
 	}
 	const body = opts.skill ? renderSlashMessage(opts.skill, trimmed) : trimmed;
 	const namesFrom = resolveFirstTurnName(host, trimmed, opts.skill);
+	// Core names the session when this turn ends (`code::session_title`),
+	// and says so with `codeSessionRenamed`.
 	if (namesFrom) host.named = true;
+	host.nameFrom = namesFrom;
 	const sent = await runSessionTurn(host, userMessage(body, images), { typed: true });
-	if (namesFrom && sent) await nameSessionFromFirstMessage(host, namesFrom);
-	else if (namesFrom) host.named = false;
+	host.nameFrom = null;
+	if (namesFrom && !sent) host.named = false;
 }
 
 /** Deliver waiting watched commands, background tasks, and PR auto-fix events. */

@@ -4,6 +4,7 @@
 
 pub mod compaction;
 pub mod delegate_3d;
+pub mod session_title;
 pub mod subtask_write;
 pub mod subtasks;
 pub mod turn;

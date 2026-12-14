@@ -96,10 +96,6 @@ vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) =>
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: mocks.withInferenceSlot
 }));
-vi.mock('#lib/code/sessionTitle.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/code/sessionTitle.ts')>()),
-	nameSession: async () => 'Fix the average'
-}));
 vi.mock('#lib/agent/tools/index.ts', () => ({ getDisplayLabel: () => 'tool' }));
 vi.mock('#lib/skills/project.ts', () => ({
 	shellProject: async () => ({ root: null, agentsMd: null })

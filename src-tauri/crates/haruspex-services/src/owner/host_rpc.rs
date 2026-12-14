@@ -438,6 +438,13 @@ struct ServerAction {
     action: String,
 }
 
+/// The chat the user left, to distil now (`memory_extract_now`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeftChat {
+    conversation_id: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ConversationMemory {
@@ -505,6 +512,7 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("memory_similar_pairs", HostRpcAccess::Read),
     ("memory_download_model", HostRpcAccess::Drive),
     ("memory_unload_model", HostRpcAccess::Drive),
+    ("memory_extract_now", HostRpcAccess::Drive),
     ("memory_extract_cancel", HostRpcAccess::Drive),
     ("memory_update", HostRpcAccess::Drive),
     ("memory_delete", HostRpcAccess::Drive),
@@ -1011,6 +1019,11 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
         }
         "memory_unload_model" => {
             crate::memory::commands::memory_unload_model().await?;
+            Ok(Value::Null)
+        }
+        "memory_extract_now" => {
+            let a: LeftChat = parse(args)?;
+            crate::memory::commands::memory_extract_now(e.chat_turns(), a.conversation_id).await?;
             Ok(Value::Null)
         }
         "memory_extract_cancel" => {

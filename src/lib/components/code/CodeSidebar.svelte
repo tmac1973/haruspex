@@ -26,6 +26,7 @@
 	import { peerViews, showsCodeSection } from '#lib/peers/store.svelte.ts';
 	import { titleMatches } from '#lib/chat/search.ts';
 	import { onClaimsChanged, openSessionIds } from '#lib/code/claims.ts';
+	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { worktreeOffer, worktreeOutcome } from '#lib/code/folders.ts';
 	import {
 		deleteSession,
@@ -83,6 +84,12 @@
 			stop?.();
 		};
 	});
+	// Core named a session, maybe one no page has open.
+	$effect(() =>
+		registerCoreEventListener((event) => {
+			if (event.type === 'codeSessionRenamed') void refresh();
+		})
+	);
 	let collapsedRoots = $state<Record<string, boolean>>({});
 
 	let open = $state(getSettings().codeSidebarOpen);

@@ -141,6 +141,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	turnDone: Promise<void> | null = null;
 	cutCleanup: (() => void) | null = null;
 	named = false;
+	nameFrom: string | null = null;
 	closed = false;
 	flushing = false;
 	noticesHeld = false;

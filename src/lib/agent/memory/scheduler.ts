@@ -3,10 +3,10 @@
  * pass itself (`memory_pipeline::MemoryExtractionScheduler`): two minutes
  * after a chat's last turn, one pass at a time. The window adds what only it
  * knows: that the user left a chat, so it can be distilled now, and that
- * memory was switched off, so nothing pending runs afterwards.
+ * memory was switched off, so nothing pending runs afterwards. Both work from
+ * a browser too, through the owner API.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { callRpc } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -19,7 +19,7 @@ import { errMessage } from '#lib/utils/error.ts';
  */
 export function noteConversationLeft(conversationId: string | null): void {
 	if (!conversationId || !getSettings().memoryEnabled) return;
-	void invoke('memory_extract_now', { conversationId }).catch((e: unknown) =>
+	void callRpc('memory_extract_now', { conversationId }).catch((e: unknown) =>
 		logDebug('memory', 'asking for an extraction pass failed', { error: errMessage(e) })
 	);
 }

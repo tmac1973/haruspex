@@ -183,6 +183,13 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable, type = "number")]
     pub checkpoint_at: Option<i64>,
+    /// What to name a session that has no name yet, once this turn ends:
+    /// the first message, or the skill it ran
+    /// (`code::session_title`). Core names it, so a page that closed
+    /// mid-turn still gets one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub name_from: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -698,6 +705,11 @@ impl CodeTurnService {
             )));
         }
 
+        let naming = req
+            .name_from
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .map(|from| (cfg.descriptor.clone(), from));
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
@@ -717,6 +729,16 @@ impl CodeTurnService {
                 Ok(done) => (done.stop_reason, None),
                 Err(e) => (None, Some(e.to_string())),
             };
+            // However the turn ended: a turn that failed still had a first
+            // message, and the call falls back to it.
+            if let Some((descriptor, from)) = naming {
+                tokio::spawn(crate::code::session_title::name_session(
+                    core.clone(),
+                    descriptor,
+                    sid.clone(),
+                    from,
+                ));
+            }
             *end.lock_or_recover() = Some(TurnEnd {
                 stop_reason,
                 error,

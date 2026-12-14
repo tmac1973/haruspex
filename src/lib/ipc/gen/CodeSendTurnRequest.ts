@@ -16,4 +16,11 @@ title?: string | null,
  * files the turn changes are saved under it, for Rewind. Without it the
  * turn keeps none.
  */
-checkpointAt?: number, };
+checkpointAt?: number, 
+/**
+ * What to name a session that has no name yet, once this turn ends:
+ * the first message, or the skill it ran
+ * (`code::session_title`). Core names it, so a page that closed
+ * mid-turn still gets one.
+ */
+nameFrom?: string | null, };

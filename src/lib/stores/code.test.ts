@@ -209,7 +209,6 @@ const db = vi.hoisted(() => {
 const mocks = vi.hoisted(() => ({
 	chatCompletion: vi.fn(),
 	withInferenceSlot: vi.fn(),
-	nameSession: vi.fn(),
 	watchHandlers: new Map<string, () => void>(),
 	completedWatches: [] as { id: string }[],
 	takeCodeWatches: vi.fn((owner: string): unknown[] => {
@@ -258,10 +257,6 @@ vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) =>
 );
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: mocks.withInferenceSlot
-}));
-vi.mock('#lib/code/sessionTitle.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/code/sessionTitle.ts')>()),
-	nameSession: mocks.nameSession
 }));
 vi.mock('#lib/agent/tools/index.ts', () => ({ getDisplayLabel: () => 'tool' }));
 vi.mock('#lib/skills/project.ts', () => ({
@@ -341,6 +336,7 @@ import {
 	isSessionApproved
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import { noteSessionRenamed } from '#lib/stores/code/titleWatch.ts';
 import { STOPPED_CALL_RESULT } from '#lib/stores/code/coreOutcome.ts';
 import {
 	answer,
@@ -354,6 +350,9 @@ import {
 } from '#lib/testing/coreCode.ts';
 
 const turns = vi.mocked(runLiveCoreCodeTurn);
+
+/** What each turn asked core to name the session from, in order. */
+let namedFrom: (string | null)[] = [];
 
 /** What the session had to tell the model with its last turn. */
 function lastNotice(): string | null {
@@ -373,14 +372,18 @@ beforeEach(async () => {
 	for (const s of [...getOpenSessions()]) await closeSession(s.id);
 	db.reset();
 	vi.mocked(invoke).mockReset();
-	turns.mockReset().mockImplementation(answers('ok'));
+	namedFrom = [];
+	const ok = answers('ok');
+	turns.mockReset().mockImplementation((host, ...rest) => {
+		namedFrom.push(host.nameFrom);
+		return ok(host, ...rest);
+	});
 	mocks.withInferenceSlot
 		.mockReset()
 		.mockImplementation(async (o: { onAdmitted?: () => void }, fn: () => Promise<unknown>) => {
 			o.onAdmitted?.();
 			return fn();
 		});
-	mocks.nameSession.mockReset().mockResolvedValue('Find where x lives');
 	mocks.completedWatches = [];
 	mocks.consumeWatches.mockReset();
 	mocks.clearCodeWatches.mockReset();
@@ -416,7 +419,6 @@ describe('a Code session', () => {
 		expect(again).not.toBe(s);
 		expect(again.messages).toEqual(s.messages);
 		expect(again.messageSteps).toEqual(s.messageSteps);
-		expect(again.title).toBe('Find where x lives');
 	});
 
 	it('opens a session with an empty thread as an empty session', async () => {
@@ -435,21 +437,16 @@ describe('a Code session', () => {
 		expect(getOpenSessions()).toHaveLength(2);
 	});
 
-	it('names itself once, after its first turn, on its own backend', async () => {
-		const backend = { baseUrl: 'http://box:8080', modelId: 'qwen' };
-		const s = await newSession('/proj', { backend });
+	it('asks core to name it from its first message, once', async () => {
+		const s = await newSession('/proj');
 		await s.send('fix the build');
-		expect(mocks.nameSession).toHaveBeenCalledTimes(1);
-		expect(mocks.nameSession).toHaveBeenCalledWith('fix the build', backend);
-		expect(turns).toHaveBeenCalledTimes(1);
-		expect(s.title).toBe('Find where x lives');
-		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
+		expect(namedFrom).toEqual(['fix the build']);
+		expect(s.nameFrom).toBeNull();
 		await s.send('something else');
-		expect(mocks.nameSession).toHaveBeenCalledTimes(1);
-		expect(s.title).toBe('Find where x lives');
+		expect(namedFrom).toEqual(['fix the build', null]);
 	});
 
-	it('names itself from the skill when its first turn runs one', async () => {
+	it('asks core to name it from the skill when its first turn runs one', async () => {
 		const skill = (name: string) =>
 			({
 				name,
@@ -463,46 +460,25 @@ describe('a Code session', () => {
 			}) as SkillDoc;
 		const s = await newSession('/proj');
 		await s.send('/init', { skill: skill('init') });
-		expect(mocks.nameSession).toHaveBeenCalledExactlyOnceWith('Run the init skill', null);
-		expect(s.title).toBe('Find where x lives');
-		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
-
 		const t = await newSession('/proj');
 		await t.send('/review the diff', { skill: skill('review') });
-		expect(mocks.nameSession).toHaveBeenLastCalledWith('Run the review skill: the diff', null);
+		expect(namedFrom).toEqual(['Run the init skill', 'Run the review skill: the diff']);
 	});
 
-	it('stays unnamed while it has only had slash commands that ran no skill', async () => {
+	it('names nothing from slash commands that ran no skill', async () => {
 		const s = await newSession('/proj');
 		await s.send('/init');
 		await s.send('  /review the diff');
-		expect(mocks.nameSession).not.toHaveBeenCalled();
-		expect(s.title).toBe('');
-		expect(db.rows.get(s.id)!.title).toBe('');
 		await s.send('now add a test');
-		expect(mocks.nameSession).toHaveBeenCalledExactlyOnceWith('now add a test', null);
-		expect(s.title).toBe('Find where x lives');
+		expect(namedFrom).toEqual([null, null, 'now add a test']);
 	});
 
-	it('never overwrites a name the user gave it', async () => {
+	it('asks for no name once the user gave it one', async () => {
 		const s = await newSession('/proj');
 		await s.rename('Lint fixes');
 		await s.send('fix the lint');
-		expect(mocks.nameSession).not.toHaveBeenCalled();
+		expect(namedFrom).toEqual([null]);
 		expect(s.title).toBe('Lint fixes');
-	});
-
-	it('keeps a rename made while the naming call runs', async () => {
-		const s = await newSession('/proj');
-		let answerName!: (t: string) => void;
-		mocks.nameSession.mockReturnValueOnce(new Promise<string>((r) => (answerName = r)));
-		const sending = s.send('fix the lint');
-		await vi.waitFor(() => expect(mocks.nameSession).toHaveBeenCalled());
-		await s.rename('Mine');
-		answerName('Model title');
-		await sending;
-		expect(s.title).toBe('Mine');
-		expect(db.rows.get(s.id)!.title).toBe('Mine');
 	});
 
 	it('treats a saved title from a slash command as no title', async () => {
@@ -512,8 +488,17 @@ describe('a Code session', () => {
 		const again = (await openSession(s.id))!;
 		expect(again.title).toBe('');
 		await again.send('add a readme');
-		expect(mocks.nameSession).toHaveBeenCalledExactlyOnceWith('add a readme', null);
-		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
+		expect(namedFrom).toEqual(['add a readme']);
+	});
+
+	it('shows the name core gave it, unless it has one by then', async () => {
+		const s = await newSession('/proj');
+		noteSessionRenamed(s.id, 'Fix the build');
+		expect(s.title).toBe('Fix the build');
+		expect(s.named).toBe(true);
+		noteSessionRenamed(s.id, 'Something else');
+		expect(s.title).toBe('Fix the build');
+		noteSessionRenamed('not-open', 'Whatever');
 	});
 
 	it('keeps steering sent before core takes the turn, and gives it to core then', async () => {
