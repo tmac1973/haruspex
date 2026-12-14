@@ -275,10 +275,20 @@ impl Role {
     }
 }
 
+/// When an attempt failed, and the fingerprint of its credential if it had one.
+type Failure = (Instant, Option<u64>);
+
 /// Per-IP sliding-window throttle for failed authentication attempts.
+///
+/// A failure may carry a fingerprint of the credential that failed, and one
+/// already counted in the window isn't counted again: a page with a stale
+/// cookie makes several calls at once, every load, and each brings the same
+/// cookie. Someone guessing brings a new credential each time, so each still
+/// counts.
 #[derive(Clone, Default)]
 struct AuthThrottle {
-    failures: Arc<Mutex<HashMap<IpAddr, Vec<Instant>>>>,
+    failures: Arc<Mutex<HashMap<IpAddr, Vec<Failure>>>>,
+    keys: std::collections::hash_map::RandomState,
 }
 
 impl AuthThrottle {
@@ -290,7 +300,7 @@ impl AuthThrottle {
         let Some(times) = map.get_mut(&ip) else {
             return false;
         };
-        times.retain(|t| now.duration_since(*t) < THROTTLE_WINDOW);
+        times.retain(|(t, _)| now.duration_since(*t) < THROTTLE_WINDOW);
         let blocked = times.len() >= THROTTLE_MAX_FAILURES;
         if times.is_empty() {
             map.remove(&ip);
@@ -298,14 +308,37 @@ impl AuthThrottle {
         blocked
     }
 
-    fn record_failure(&self, ip: IpAddr) {
+    fn record_failure(&self, ip: IpAddr, credential: Option<u64>) {
         let now = Instant::now();
         let Ok(mut map) = self.failures.lock() else {
             return;
         };
         let times = map.entry(ip).or_default();
-        times.retain(|t| now.duration_since(*t) < THROTTLE_WINDOW);
-        times.push(now);
+        times.retain(|(t, _)| now.duration_since(*t) < THROTTLE_WINDOW);
+        if credential.is_some() && times.iter().any(|(_, c)| *c == credential) {
+            return;
+        }
+        times.push((now, credential));
+    }
+
+    /// The credentials a request brought, as one fingerprint.
+    fn fingerprint(&self, headers: &HeaderMap) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut h = self.keys.build_hasher();
+        for v in headers.get_all(header::AUTHORIZATION) {
+            v.as_bytes().hash(&mut h);
+        }
+        for v in headers.get_all(header::COOKIE) {
+            for pair in v.to_str().unwrap_or("").split(';') {
+                if let Some((k, val)) = pair.split_once('=') {
+                    let k = k.trim();
+                    if k == SESSION_COOKIE || k == crate::http_api::guests::GUEST_COOKIE {
+                        (k, val.trim()).hash(&mut h);
+                    }
+                }
+            }
+        }
+        h.finish()
     }
 }
 
@@ -453,9 +486,19 @@ impl AuthConfig {
         peer_ip.is_some_and(|ip| self.throttle.is_blocked(ip))
     }
 
+    /// Count a failed attempt: a wrong token handed in, or a wrong password.
     pub fn record_auth_failure(&self, peer_ip: Option<IpAddr>) {
         if let Some(ip) = peer_ip {
-            self.throttle.record_failure(ip);
+            self.throttle.record_failure(ip, None);
+        }
+    }
+
+    /// Count a request whose credentials (Bearer token, session or guest
+    /// cookie) were wrong, once per credential in the window.
+    pub fn record_credential_failure(&self, peer_ip: Option<IpAddr>, headers: &HeaderMap) {
+        if let Some(ip) = peer_ip {
+            let fingerprint = self.throttle.fingerprint(headers);
+            self.throttle.record_failure(ip, Some(fingerprint));
         }
     }
 
@@ -527,7 +570,7 @@ impl AuthConfig {
     ) -> Result<Role, StatusCode> {
         let result = self.authenticate_request_quiet(headers, peer_ip, require_csrf_header);
         if result == Err(StatusCode::UNAUTHORIZED) && brings_credential(headers) {
-            self.record_auth_failure(peer_ip);
+            self.record_credential_failure(peer_ip, headers);
         }
         result
     }
@@ -751,12 +794,35 @@ mod tests {
         // Guessing still locks it out, by token or by cookie.
         for i in 0..THROTTLE_MAX_FAILURES {
             let h = if i % 2 == 0 {
-                with(header::AUTHORIZATION, "Bearer hsx_guess")
+                with(header::AUTHORIZATION, &format!("Bearer hsx_guess{i}"))
             } else {
-                with(header::COOKIE, "haruspex_session=hsx_guess")
+                with(header::COOKIE, &format!("haruspex_session=hsx_guess{i}"))
             };
             let _ = auth.authenticate_request(&h, ip);
         }
+        assert!(auth.is_throttled(ip));
+    }
+
+    #[test]
+    fn a_stale_cookie_counts_once_however_often_the_page_brings_it() {
+        let auth = AuthConfig::new();
+        let ip = Some(IpAddr::from([192, 168, 1, 9]));
+        // Another Haruspex on this host left its cookie: every call of every
+        // page load brings it.
+        let stale = with(
+            header::COOKIE,
+            "theme=dark; haruspex_session=hsx_from_elsewhere",
+        );
+        for _ in 0..THROTTLE_MAX_FAILURES * 3 {
+            let _ = auth.authenticate_request(&stale, ip);
+        }
+        assert!(!auth.is_throttled(ip));
+        // The person then has their tries at a password, less the one.
+        for _ in 0..THROTTLE_MAX_FAILURES - 2 {
+            auth.record_auth_failure(ip);
+        }
+        assert!(!auth.is_throttled(ip));
+        auth.record_auth_failure(ip);
         assert!(auth.is_throttled(ip));
     }
 

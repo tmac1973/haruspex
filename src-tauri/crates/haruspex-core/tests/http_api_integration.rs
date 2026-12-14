@@ -1645,6 +1645,24 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
         .await
         .unwrap();
     assert_eq!(gone.status(), StatusCode::UNAUTHORIZED);
+    // The dead cookie goes, so the page's next calls don't bring it.
+    assert!(set_cookie(&gone, "haruspex_session")
+        .unwrap()
+        .contains("Max-Age=0"));
+    // A page bringing it again and again isn't locked out of signing in.
+    for _ in 0..12 {
+        let _ = client
+            .get(format!("{api_url}/api/v1/session"))
+            .header("Cookie", &cookie)
+            .header("X-Haruspex", "1")
+            .send()
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        login("ann", "long enough").await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Wrong passwords count toward the address's throttle.
     for _ in 0..12 {

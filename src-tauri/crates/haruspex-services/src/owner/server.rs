@@ -480,28 +480,51 @@ pub async fn start(
 
 // --- auth ---------------------------------------------------------------------
 
-/// Failed tokens per address, so guessing is slow.
+/// Failed tokens per address, so guessing is slow. A token already counted
+/// in the window isn't counted again: a page with a stale cookie brings it
+/// on every call, while someone guessing brings a new one each time.
 #[derive(Default)]
 struct Throttle {
-    failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
+    failures: Mutex<HashMap<IpAddr, Failures>>,
+    keys: std::collections::hash_map::RandomState,
+}
+
+struct Failures {
+    start: Instant,
+    count: u32,
+    tokens: Vec<u64>,
 }
 
 impl Throttle {
     fn blocked(&self, ip: IpAddr) -> bool {
         let map = self.failures.lock_or_recover();
-        matches!(map.get(&ip), Some((start, n)) if *n >= THROTTLE_FAILURES && start.elapsed() < THROTTLE_WINDOW)
+        matches!(map.get(&ip), Some(f) if f.count >= THROTTLE_FAILURES && f.start.elapsed() < THROTTLE_WINDOW)
     }
 
-    fn fail(&self, ip: IpAddr) {
+    /// Count a failure, with the token that failed when there was one.
+    fn fail(&self, ip: IpAddr, token: Option<&str>) {
+        use std::hash::BuildHasher;
         let mut map = self.failures.lock_or_recover();
         if map.len() > 1024 {
-            map.retain(|_, (start, _)| start.elapsed() < THROTTLE_WINDOW);
+            map.retain(|_, f| f.start.elapsed() < THROTTLE_WINDOW);
         }
-        let entry = map.entry(ip).or_insert((Instant::now(), 0));
-        if entry.0.elapsed() >= THROTTLE_WINDOW {
-            *entry = (Instant::now(), 0);
+        let fresh = || Failures {
+            start: Instant::now(),
+            count: 0,
+            tokens: Vec::new(),
+        };
+        let entry = map.entry(ip).or_insert_with(fresh);
+        if entry.start.elapsed() >= THROTTLE_WINDOW {
+            *entry = fresh();
         }
-        entry.1 += 1;
+        if let Some(token) = token {
+            let key = self.keys.hash_one(token);
+            if entry.tokens.contains(&key) {
+                return;
+            }
+            entry.tokens.push(key);
+        }
+        entry.count += 1;
     }
 }
 
@@ -597,8 +620,8 @@ async fn authorise_with(
         return Ok(trusted_client(ip, state.trust.access().trusted_settings));
     }
     // Only a wrong token is a guess; a page not signed in yet brings none.
-    if token.is_some() {
-        state.throttle.fail(ip);
+    if let Some(token) = token.as_deref() {
+        state.throttle.fail(ip, Some(token));
     }
     Err((StatusCode::UNAUTHORIZED, "a device token is needed"))
 }
@@ -702,7 +725,7 @@ async fn pair(
         .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
     let Some(token) = state.pairing.redeem(&code) else {
-        state.throttle.fail(peer.ip());
+        state.throttle.fail(peer.ip(), None);
         return refuse(
             StatusCode::UNAUTHORIZED,
             "that link has expired or was used already: make a new one in Settings → Remote control",
@@ -1788,8 +1811,15 @@ mod tests {
     async fn guessing_tokens_gets_throttled() {
         let h = serve().await;
         let good = h.token(&Scope::ALL);
-        for _ in 0..THROTTLE_FAILURES {
-            let r = h.op("hsx_guess", json!({ "type": "sessions.list" })).await;
+        // One stale token, brought over and over, is one failure.
+        for _ in 0..THROTTLE_FAILURES * 2 {
+            let r = h.op("hsx_stale", json!({ "type": "sessions.list" })).await;
+            assert_eq!(r.status(), 401);
+        }
+        for i in 1..THROTTLE_FAILURES {
+            let r = h
+                .op(&format!("hsx_guess{i}"), json!({ "type": "sessions.list" }))
+                .await;
             assert_eq!(r.status(), 401);
         }
         let r = h.op("hsx_guess", json!({ "type": "sessions.list" })).await;

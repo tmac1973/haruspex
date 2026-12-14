@@ -14,6 +14,7 @@
 	 * The whole thread is saved, so a long session is rendered from its last
 	 * `TURNS_PER_PAGE` turns, with "Show earlier" for the rest.
 	 */
+	import { mayUseShell } from '#lib/stores/sessionRole.svelte.ts';
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { appLog, debugLog, worthReporting } from '#lib/reportLogs.ts';
 	import { codePathFromClick, codePreviewFromClick } from '#lib/markdown.ts';
@@ -44,6 +45,8 @@
 	import { trackFollow } from '#lib/utils/followBottom.ts';
 
 	let { session, notes = [] }: { session: CodeSessionView; notes?: TranscriptNote[] } = $props();
+	/** Shell links: not for a server's non-admin, who has no Shell tab. */
+	const shellOk = $derived(session.capabilities.openInShell && mayUseShell());
 
 	let turnsShown = $state(TURNS_PER_PAGE);
 	const messages = $derived(session.messages);
@@ -301,7 +304,7 @@
 						wslDistro={session.wslDistro}
 						{linkFiles}
 						openFile={openRemote}
-						openInShell={session.capabilities.openInShell}
+						openInShell={shellOk}
 						{onPreview}
 						onStopSubtask={session.stopSubtask}
 					/>
@@ -332,7 +335,7 @@
 				wslDistro={session.wslDistro}
 				{linkFiles}
 				openFile={openRemote}
-				openInShell={session.capabilities.openInShell}
+				openInShell={shellOk}
 				{onPreview}
 				onStopSubtask={session.stopSubtask}
 			/>
@@ -359,7 +362,7 @@
 				wslDistro={session.wslDistro}
 				{linkFiles}
 				openFile={openRemote}
-				openInShell={session.capabilities.openInShell}
+				openInShell={shellOk}
 				{onPreview}
 				onStopSubtask={session.stopSubtask}
 			/>
@@ -413,7 +416,7 @@
 	{#if session.status === 'waiting-shell' && session.shellWait}
 		<div class="shell-wait" data-testid="shell-wait">
 			<span>Waiting for you in {session.shellWait.shellName} — press Enter there.</span>
-			{#if session.capabilities.openInShell && session.goToShell}
+			{#if shellOk && session.goToShell}
 				<button
 					class="link"
 					onclick={session.goToShell}
