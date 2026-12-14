@@ -549,8 +549,11 @@ fn pids_on_port(port: u16) -> Vec<u32> {
         })
         .unwrap_or_default();
     #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    #[cfg(windows)]
     let pids = std::process::Command::new("netstat")
         .args(["-ano"])
+        .creation_flags(crate::process_util::CREATE_NO_WINDOW)
         .output()
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
