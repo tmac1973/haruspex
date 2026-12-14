@@ -94,8 +94,9 @@ fn mcp_root(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
     Ok(mcp_rpc::servers_root_in(&env.data_dir()?))
 }
 
-fn staging_dir(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
-    staging::dir_in(&env.cache_dir()?)
+/// The caller's own staging folder.
+fn staging_dir(env: &dyn HostRpcEnv, caller: &HostRpcCaller) -> Result<PathBuf, String> {
+    staging::user_dir_in(&env.cache_dir()?, caller.user_id.as_deref())
 }
 
 fn embed_dir(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
@@ -850,7 +851,7 @@ async fn call(
         }
         "voice_add_upload" => {
             let a: VoiceAddUpload = parse(args)?;
-            let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
+            let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
             let voice = crate::voices::add_file(
                 &e.media_host().transcriber,
                 &voices_root()?,
@@ -864,7 +865,7 @@ async fn call(
             to_json(voice)
         }
         "notebook_backup_stage" => {
-            let (id, path) = staging::reserve_in(&staging_dir(e)?, "backup.zip");
+            let (id, path) = staging::reserve_in(&staging_dir(e, &caller)?, "backup.zip");
             let counts = crate::notebook_files::backup::create_in(
                 &user()?,
                 crate::notebook_files::dir(&user_dir()?)?,
@@ -875,14 +876,14 @@ async fn call(
         }
         "notebook_backup_inspect_upload" => {
             let a: Upload = parse(args)?;
-            let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
+            let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
             crate::notebook_files::backup::inspect(&user()?, path.to_string_lossy().into_owned())
                 .await
                 .and_then(to_json)
         }
         "notebook_backup_restore_upload" => {
             let a: RestoreUpload = parse(args)?;
-            let path = staging::path_in(&staging_dir(e)?, &a.upload)?;
+            let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
             let data = user_dir()?;
             let result = crate::notebook_files::backup::restore_in(
                 &user()?,
@@ -1099,7 +1100,7 @@ async fn call(
         // can download it, rather than into this computer's Downloads.
         "agent_feedback_export_stage" => {
             let a: FeedbackExport = parse(args)?;
-            let staged = staging_dir(e)?;
+            let staged = staging_dir(e, &caller)?;
             let saved = crate::agent_feedback::export(staged.clone(), a.summary, a.reports).await?;
             let from = PathBuf::from(&saved.path);
             let name = from

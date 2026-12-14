@@ -120,7 +120,12 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             req.user_id = role.user_id().map(str::to_string);
-            match shell_svc.send_turn(req, Some(Arc::new(state.web_interaction.clone()))) {
+            match shell_svc.send_turn(
+                req,
+                Some(Arc::new(crate::http_api::web_interaction::interaction_for(
+                    state, role,
+                ))),
+            ) {
                 Ok(ack) => Some(ok_json(ack)),
                 Err(e) => Some(err_500(state, &e)),
             }

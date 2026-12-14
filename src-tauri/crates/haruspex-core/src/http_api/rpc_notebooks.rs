@@ -457,7 +457,9 @@ pub async fn dispatch(
             match state.chat.send_notebook_turn(
                 &a.notebook_id,
                 a.content,
-                Some(Arc::new(state.web_interaction.clone())),
+                Some(Arc::new(crate::http_api::web_interaction::interaction_for(
+                    state, role,
+                ))),
                 None,
                 HostTurnOptions::default(),
                 crate::chat::turn::TurnCaller::browser(role.user_id()),

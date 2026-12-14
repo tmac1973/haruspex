@@ -183,10 +183,11 @@ Once a server has a user, nobody gets in without being someone:
   tool its parent turn was denied.
 
 Events carry the user whose work they are (`userId` on `/api/v1/events`):
-their chat, Code and shell turns, Code subtasks and session names, and the
-output of terminals they open. Jobs, models and the server's own events
-carry none. Nothing filters on it yet: every signed-in device still gets
-every user's events (#1782).
+their chat, Code and shell turns, Code subtasks and session names, jobs,
+notebooks, memories, background tasks and the output of terminals they open.
+Settings, model downloads and the server's own events carry none. A user's devices get only their own events and those that
+carry none (settings, downloads). Only the user whose turn asks a question
+or an approval can answer it.
 
 Each user has their own chats, Code sessions, notebooks, jobs and their
 runs, memories, saved prompts, pictures, sounds, voices and skills, in
@@ -198,6 +199,9 @@ moves everything from before to the first admin, along with the devices
 paired before. A user added while the server runs gets their own data at the
 next start; until then they share what is there. Removing a user leaves
 their folder for you to keep or delete. A backup takes every user's folder.
+Pictures, sounds, notebook files, voices and files on their way to or from a
+browser are served only from the asking user's own data, so knowing a link
+isn't enough to fetch someone else's.
 
 Data apart isn't a sandbox. A Code turn can still read and edit any folder
 the server can, and a job type that runs commands (autonomous coding) runs

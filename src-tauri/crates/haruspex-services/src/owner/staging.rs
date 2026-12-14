@@ -17,6 +17,22 @@ pub fn dir_in(cache_dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The staging folder of `user`: `users/<id>/` inside [`dir_in`], so one
+/// user's files can't be fetched by another who learns an id. `None` (the
+/// desktop's one user, a server with no users) is [`dir_in`] itself.
+pub fn user_dir_in(cache_dir: &Path, user: Option<&str>) -> Result<PathBuf, String> {
+    let root = dir_in(cache_dir)?;
+    let Some(id) = user else {
+        return Ok(root);
+    };
+    if !haruspex_core::user_files::is_user_id(id) {
+        return Err(format!("{id} is not a user id."));
+    }
+    let dir = root.join("users").join(id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
 /// A new id for a file named `name`: random, keeping a short extension so
 /// what reads it can tell the type.
 fn new_id(name: &str) -> String {
