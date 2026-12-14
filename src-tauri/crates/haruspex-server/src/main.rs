@@ -130,8 +130,6 @@ async fn run(options: Options) -> Result<(), String> {
     }
     // Held while the server runs, so a restore can't change the data under it.
     let _lock = backup::lock(&folders.data)?;
-    // The skills Haruspex ships go into `<data>/skills`, as the app puts them.
-    haruspex_services::skills::seed_shipped_in(&folders.data);
     let (server, owner) = build(folders).await?;
     let owner = Arc::new(owner);
     let _ = server.owner_api.set(Arc::downgrade(&owner));
@@ -282,6 +280,20 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
     haruspex_services::secrets::init(data.clone());
     let db = Database::open(&data.join("haruspex.db"))
         .map_err(|e| format!("Failed to initialize database: {e}"))?;
+    // With users, each has `users/<id>/` of their own: the first start with
+    // them moves what is here to the first admin.
+    let user_files = if haruspex_core::user_files::prepare(&db, &data)? {
+        haruspex_core::scope::UserFilesMode::PerUser {
+            // The skills Haruspex ships go into each user's `skills/`.
+            prepare: Some(Arc::new(|paths: &haruspex_core::scope::UserPaths| {
+                haruspex_services::skills::seed_shipped_in(&paths.root)
+            })),
+        }
+    } else {
+        // The skills Haruspex ships go into `<data>/skills`, as the app puts them.
+        haruspex_services::skills::seed_shipped_in(&data);
+        haruspex_core::scope::UserFilesMode::Shared
+    };
     for kind in [
         haruspex_services::orphans::MCP,
         haruspex_services::orphans::SIDECARS,
@@ -323,6 +335,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
                 },
             )),
             tools: None,
+            user_files,
         },
     ));
     haruspex_core::jobs::recover_orphan_runs(&core.scopes);

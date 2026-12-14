@@ -303,6 +303,8 @@ pub fn run() {
                         },
                     )),
                     tools: None,
+                    // The desktop has one user, in the app's data folder.
+                    user_files: haruspex_core::scope::UserFilesMode::Shared,
                 },
             ));
             // Runs a previous session left queued or running (a hard close, a

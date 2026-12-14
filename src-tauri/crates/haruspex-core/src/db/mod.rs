@@ -1666,6 +1666,7 @@ mod prompts;
 mod runs;
 pub mod schema;
 pub mod settings;
+pub mod split;
 mod stats;
 mod tasks;
 pub mod types;

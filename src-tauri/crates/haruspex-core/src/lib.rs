@@ -53,6 +53,7 @@ pub mod sync_util;
 pub mod text_util;
 pub mod time_util;
 pub mod tools;
+pub mod user_files;
 pub mod wsl_path;
 
 pub use core::{same_for_all, HaruspexCore, HaruspexCoreConfig, HostFor};

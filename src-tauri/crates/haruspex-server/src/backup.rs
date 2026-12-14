@@ -13,7 +13,9 @@
 //! 3. `haruspex.db`: a consistent copy made with `VACUUM INTO`, so a backup
 //!    can run while the server does.
 //! 4. Every other top-level file and folder of the data folder, bar
-//!    [`LEFT_OUT`]: anything new is kept rather than lost.
+//!    [`LEFT_OUT`]: anything new is kept rather than lost. In `users/`, each
+//!    user's `haruspex.db` is a `VACUUM INTO` copy too, and their live
+//!    database files and `notebook_work` stay out, as at the top.
 //!
 //! A restore needs the server stopped (it takes [`lock`]), reads the
 //! manifest and the secrets before it changes anything, and moves what it
@@ -208,6 +210,10 @@ pub fn backup(
             .map_err(|e| format!("Can't add the database: {e}"))?;
         for name in manifest.items.iter().skip(1) {
             let path = data.join(name);
+            if name == haruspex_core::user_files::USERS_DIR && path.is_dir() {
+                append_users(&mut tar, &path, &snapshot)?;
+                continue;
+            }
             let added = if path.is_dir() {
                 tar.append_dir_all(name, &path)
             } else {
@@ -242,6 +248,53 @@ pub fn backup(
             Err(e)
         }
     }
+}
+
+/// `users/`: each user's folder as it is, but for their database, which goes
+/// in as a consistent copy (made at `scratch`), and what a backup leaves out
+/// at the top too.
+fn append_users<W: Write>(
+    tar: &mut tar::Builder<W>,
+    users: &Path,
+    scratch: &Path,
+) -> Result<(), String> {
+    let base = haruspex_core::user_files::USERS_DIR;
+    let read = |dir: &Path| -> Result<Vec<std::fs::DirEntry>, String> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| format!("Can't read {}: {e}", dir.display()))?
+            .flatten()
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        Ok(entries)
+    };
+    let add = |tar: &mut tar::Builder<W>, path: &Path, name: &str| {
+        let added = if path.is_dir() {
+            tar.append_dir_all(name, path)
+        } else {
+            tar.append_path_with_name(path, name)
+        };
+        added.map_err(|e| format!("Can't add {}: {e}", path.display()))
+    };
+    for user in read(users)? {
+        let user_name = format!("{base}/{}", user.file_name().to_string_lossy());
+        if !user.path().is_dir() {
+            add(tar, &user.path(), &user_name)?;
+            continue;
+        }
+        for item in read(&user.path())? {
+            let file_name = item.file_name().to_string_lossy().into_owned();
+            let name = format!("{user_name}/{file_name}");
+            if file_name == DATABASE {
+                snapshot_db(&item.path(), scratch)?;
+                let added = tar.append_path_with_name(scratch, &name);
+                let _ = std::fs::remove_file(scratch);
+                added.map_err(|e| format!("Can't add {name}: {e}"))?;
+            } else if !left_out(&file_name, false) {
+                add(tar, &item.path(), &name)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Copy the live database to `dest` without changing it, and say which
@@ -635,6 +688,37 @@ mod tests {
             "hello"
         );
         assert!(!dst.path().join("models").exists());
+    }
+
+    #[test]
+    fn each_users_database_goes_in_as_a_copy_without_its_live_files() {
+        let src = tempfile::tempdir().unwrap();
+        instance(src.path());
+        let id = "6f1c2a4e-0b7d-4c3e-9a51-2d8e7f6b1c90".to_string();
+        let theirs = src.path().join("users").join(&id);
+        std::fs::create_dir_all(theirs.join("notebook_work")).unwrap();
+        std::fs::create_dir_all(theirs.join("images")).unwrap();
+        std::fs::write(theirs.join("images/a"), "png").unwrap();
+        std::fs::write(src.path().join("users/layout.json"), "{}").unwrap();
+        // Held open, as the running server holds it.
+        let live = haruspex_core::db::Database::open(&theirs.join(DATABASE)).unwrap();
+        live.user().create_conversation("c2", "Theirs").unwrap();
+
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        backup(src.path(), &file, false, None).unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        restore(dst.path(), &file, None).unwrap();
+
+        let restored = dst.path().join("users").join(&id);
+        assert_eq!(conversations(&restored), vec!["Theirs".to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(restored.join("images/a")).unwrap(),
+            "png"
+        );
+        assert!(dst.path().join("users/layout.json").is_file());
+        assert!(!restored.join("notebook_work").exists());
+        drop(live);
     }
 
     #[test]

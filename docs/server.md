@@ -185,14 +185,24 @@ Once a server has a user, nobody gets in without being someone:
 Events carry the user whose work they are (`userId` on `/api/v1/events`):
 their chat, Code and shell turns, Code subtasks and session names, and the
 output of terminals they open. Jobs, models and the server's own events
-carry none. Nothing filters on it yet; per-user data will (#1782).
+carry none. Nothing filters on it yet: every signed-in device still gets
+every user's events (#1782).
 
-Users don't have their own data yet. Everyone still sees every chat,
-notebook, Code session and job, a Code turn can read and edit any folder the
-server can, and anyone may create and run a job, whose runs belong to no
-one: a job type that runs commands (autonomous coding) runs them as the
-server. Give accounts only to people you'd share one login with, until
-per-user data lands (#1782).
+Each user has their own chats, Code sessions, notebooks, jobs and their
+runs, memories, saved prompts, pictures, sounds, voices and skills, in
+`users/<id>/` in the data folder: a `haruspex.db` of their own beside those
+folders. What the server keeps once is shared: settings, models, MCP
+servers, email and calendar accounts, cameras and search statistics, in the
+data folder's `haruspex.db`. The first time the server starts with users, it
+moves everything from before to the first admin, along with the devices
+paired before. A user added while the server runs gets their own data at the
+next start; until then they share what is there. Removing a user leaves
+their folder for you to keep or delete. A backup takes every user's folder.
+
+Data apart isn't a sandbox. A Code turn can still read and edit any folder
+the server can, and a job type that runs commands (autonomous coding) runs
+them as the server. Give accounts only to people you'd trust with the
+server's own login.
 
 **Sign in** on a hosted MCP server (Settings → MCP servers) works from any
 device's browser: the service sends it back to the address that browser uses

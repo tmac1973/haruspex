@@ -125,8 +125,22 @@ async fn call(
         "owner_client_revoke" => to_json(api::revoke_client(owner, &parse::<IdArgs>(args)?.id)?),
         "owner_trusted_hosts" => to_json(owner.trust().resolve_all().await),
         "users_list" | "user_add" | "user_set_admin" | "user_set_password" | "user_remove" => {
+            let removed = match cmd {
+                "user_remove" => Some(parse::<IdArgs>(args.clone())?.id),
+                _ => None,
+            };
             let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
-            users_call(users, &*owner.clients()?, cmd, args).await
+            let out = users_call(users, &*owner.clients()?, cmd, args).await?;
+            if let Some(id) = removed {
+                forget_user(&host.0.core.scopes, &host.0.folders.data, &id);
+            }
+            if cmd == "user_add" && !host.0.core.scopes.has_user_files() {
+                log::info!(
+                    "[admin] users get data of their own at the next start; until then they \
+                     share what is here"
+                );
+            }
+            Ok(out)
         }
         // The page sends what it wants, but the server always serves, and the
         // command line's port and --bind-all win: it goes by the saved
@@ -183,6 +197,20 @@ async fn users_call(
             Ok(Value::Null)
         }
         other => Err(format!("Unknown RPC command: {other}")),
+    }
+}
+
+/// A removed user's file is no longer held open. Their folder stays, for an
+/// admin to keep or delete.
+fn forget_user(scopes: &haruspex_core::scope::UserScopes, data: &std::path::Path, id: &str) {
+    scopes.forget(id);
+    if scopes.has_user_files() {
+        if let Ok(dir) = haruspex_core::user_files::user_dir(data, id) {
+            log::info!(
+                "[admin] user {id}'s data stays in {}: delete it to free the space",
+                dir.display()
+            );
+        }
     }
 }
 

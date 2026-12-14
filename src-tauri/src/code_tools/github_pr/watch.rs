@@ -81,7 +81,11 @@ pub fn start(app: tauri::AppHandle) {
         haruspex_services::code::github_pr::watch::start(
             scopes,
             factory,
-            Arc::new(AppSink(app)),
+            // The desktop has one user.
+            {
+                let sink: Arc<dyn PrSink> = Arc::new(AppSink(app));
+                Arc::new(move |_: &haruspex_core::scope::UserScope| sink.clone())
+            },
             watcher,
         );
     });
