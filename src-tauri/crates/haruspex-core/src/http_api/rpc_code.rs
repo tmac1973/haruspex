@@ -227,9 +227,12 @@ pub fn dispatch(
                 }
             }
             let mut denied = std::collections::HashSet::new();
-            if !crate::http_api::rpc_shell::is_remote_shell_allowed(state) {
-                // Prevent Code turns from bypassing the remote-shell gate via `run_command`.
-                denied.insert("run_command".to_string());
+            if !role.may_use_shell() || !crate::http_api::rpc_shell::is_remote_shell_allowed(state)
+            {
+                // A Code turn runs no command for someone who may not use the
+                // shell, nor when the remote shell is off: the commands run
+                // as the server's own account. Its subtasks inherit this.
+                denied.extend(crate::http_api::rpc_shell::command_tools());
             }
             match code_svc.send_turn_with_denied_tools(
                 req,

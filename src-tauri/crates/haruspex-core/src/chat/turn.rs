@@ -96,6 +96,12 @@ pub struct ChatSendTurnRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub user_id: Option<String>,
+    /// Tools the caller may not have the turn use, set by the HTTP API (the
+    /// command tools, for a server user who isn't an admin) and never read
+    /// from a request.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub denied_tools: std::collections::HashSet<String>,
 }
 
 /// How a turn ended: its final answer, or the error that stopped it.
@@ -516,6 +522,7 @@ impl ChatTurnService {
             // with a focus; `fetch_url` would put whole pages in the context.
             cfg.denied_tools.insert("fetch_url".into());
         }
+        cfg.denied_tools.extend(req.denied_tools.iter().cloned());
         cfg.steering = steering;
 
         let delegate = interaction
@@ -630,6 +637,7 @@ impl ChatTurnService {
             .join("\n\n");
         let req = ChatSendTurnRequest {
             user_id: None,
+            denied_tools: Default::default(),
             conversation_id,
             content,
             workdir,

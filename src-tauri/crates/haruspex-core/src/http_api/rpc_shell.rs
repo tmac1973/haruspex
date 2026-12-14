@@ -51,6 +51,32 @@ struct SteerShellArgs {
     message: String,
 }
 
+/// The tools that run something as the server's own account, outside the
+/// Python sandbox: a command, a terminal's keys, and a package's install
+/// (its build scripts run on the host). A turn for someone who may not use
+/// the shell ([`crate::http_api::Role::may_use_shell`]) doesn't get them.
+pub(crate) const COMMAND_TOOLS: &[&str] = &[
+    "run_command",
+    "shell_input",
+    "shell_interrupt",
+    "install_package",
+];
+
+/// [`COMMAND_TOOLS`], as a turn's denied tools take them.
+pub(crate) fn command_tools() -> impl Iterator<Item = String> {
+    COMMAND_TOOLS.iter().map(|t| t.to_string())
+}
+
+/// What a chat turn for `role` may not use: the command tools, unless they
+/// may use the shell.
+pub(crate) fn denied_for(role: &crate::http_api::Role) -> std::collections::HashSet<String> {
+    if role.may_use_shell() {
+        Default::default()
+    } else {
+        command_tools().collect()
+    }
+}
+
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
 /// when disabled, every shell command returns `403 Forbidden`.
 pub fn dispatch(
@@ -126,6 +152,31 @@ pub fn dispatch(
                 Ok(None) => None,
                 Err(e) => Some(err_500(state, &e)),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod command_tool_tests {
+    use super::*;
+    use crate::http_api::{OwnerScopes, Role};
+
+    /// Someone who may not use the shell can't run a command through a
+    /// chat or Code turn either: those run as the server's own account too.
+    #[test]
+    fn a_user_who_isnt_an_admin_gets_no_command_tools() {
+        let mut admin = OwnerScopes::ALL;
+        admin.admin = true;
+        assert!(
+            denied_for(&Role::owner_all()).is_empty(),
+            "no users: as before"
+        );
+        assert!(
+            denied_for(&Role::owner_with_scopes(admin).for_user(Some("ann".into()))).is_empty()
+        );
+        let bob = denied_for(&Role::owner_all().for_user(Some("bob".into())));
+        for tool in ["run_command", "install_package", "shell_input"] {
+            assert!(bob.contains(tool), "{tool}");
         }
     }
 }

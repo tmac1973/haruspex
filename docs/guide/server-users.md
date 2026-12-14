@@ -36,9 +36,9 @@ In Settings → Remote control each device belongs to a user and shows their nam
 
 ## What people who aren't admins get
 
-Chat, Code, Notebooks, Jobs and Home, as anyone does. They see Settings but can't change it, and have no Shell tab, since the shell runs as the server's own account.
+Chat, Code, Notebooks, Jobs and Home, as anyone does. They see Settings but can't change it. Anything that would run as the server's own account is for admins: they have no Shell tab, and their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
 
 ## What it doesn't do yet
 
-- Keep people's things apart. Everyone still sees every chat, notebook, Code session and job, and a Code turn can run commands in any folder the server can reach. Give accounts only to people you would share one login with.
+- Keep people's things apart. Everyone still sees every chat, notebook, Code session and job, and a Code turn can read and edit any folder the server can reach. Anyone can run a job, and a job that runs commands runs them as the server. Give accounts only to people you would share one login with.
 - Give each person their own settings, API keys, MCP servers or shell.

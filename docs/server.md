@@ -176,9 +176,11 @@ Once a server has a user, nobody gets in without being someone:
   default). `--pair` is refused.
 - Trusted computers ("These computers", "My whole network") get nothing:
   a computer is no one in particular.
-- Only admins change settings and use the Shell tab, which runs as the
-  server's own account. Everyone else sees Settings read-only, and has no
-  Shell tab.
+- Only admins change settings and run anything as the server's own
+  account. Everyone else sees Settings read-only and has no Shell tab, and
+  their chat and Code turns, subtasks included, are denied `run_command`,
+  `install_package` and the terminal tools. A subtask is never offered a
+  tool its parent turn was denied.
 
 Events carry the user whose work they are (`userId` on `/api/v1/events`):
 their chat, Code and shell turns, Code subtasks and session names, and the
@@ -186,9 +188,11 @@ output of terminals they open. Jobs, models and the server's own events
 carry none. Nothing filters on it yet; per-user data will (#1782).
 
 Users don't have their own data yet. Everyone still sees every chat,
-notebook, Code session and job, and Code's `run_command` can reach any
-folder the server can. Give accounts only to people you'd share one login
-with, until per-user data lands (#1782).
+notebook, Code session and job, a Code turn can read and edit any folder the
+server can, and anyone may create and run a job, whose runs belong to no
+one: a job type that runs commands (autonomous coding) runs them as the
+server. Give accounts only to people you'd share one login with, until
+per-user data lands (#1782).
 
 **Sign in** on a hosted MCP server (Settings → MCP servers) works from any
 device's browser: the service sends it back to the address that browser uses

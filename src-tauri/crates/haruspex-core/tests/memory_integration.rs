@@ -263,6 +263,7 @@ fn store(db: &Database, embedder: &TableEmbedder, content: &str, origin: &str) -
 fn chat_request(conversation_id: &str, content: &str) -> ChatSendTurnRequest {
     ChatSendTurnRequest {
         user_id: None,
+        denied_tools: Default::default(),
         conversation_id: conversation_id.into(),
         content: content.into(),
         workdir: None,

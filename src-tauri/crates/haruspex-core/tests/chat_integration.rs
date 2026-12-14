@@ -211,6 +211,7 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
         .send_turn(
             ChatSendTurnRequest {
                 user_id: None,
+                denied_tools: Default::default(),
                 conversation_id: "conv-1".into(),
                 content: "Make a dark mode chart".into(),
                 workdir: None,
@@ -394,6 +395,7 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
     svc.send_turn(
         ChatSendTurnRequest {
             user_id: None,
+            denied_tools: Default::default(),
             conversation_id: "conv-mm".into(),
             content: "Describe this".into(),
             workdir: None,
@@ -489,6 +491,7 @@ async fn first_request(
 fn plain_request(conversation_id: &str, deep_research: bool) -> ChatSendTurnRequest {
     ChatSendTurnRequest {
         user_id: None,
+        denied_tools: Default::default(),
         conversation_id: conversation_id.into(),
         content: "Compare the two".into(),
         workdir: None,
@@ -674,6 +677,7 @@ async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
     svc.send_turn(
         ChatSendTurnRequest {
             user_id: None,
+            denied_tools: Default::default(),
             conversation_id: format!("conv-defer-{defer}"),
             content: "Hello".into(),
             workdir: Some(dir.path().to_string_lossy().into_owned()),
