@@ -666,8 +666,10 @@ describe('failure handling', () => {
 		setToolFailureHook(null);
 	});
 
-	it('does not fire the hook on a call that merely returns an error result', async () => {
-		// The server answered. Nothing about the companion is in question.
+	it('fires the hook on a call that returns an error result too', async () => {
+		// Godot's bridge reports a missing editor as a finished call with
+		// isError set, so the server answering says nothing about the
+		// companion. The re-probe is read-only, so a needless one costs little.
 		const seen: string[] = [];
 		setToolFailureHook((id) => seen.push(id));
 		registerMcpTools(SERVER, 'One', [tool('search')], ['search']);
@@ -678,7 +680,7 @@ describe('failure handling', () => {
 			isError: true
 		});
 		await executeTool('mcp__srv-1__search', {}, ctx());
-		expect(seen).toEqual([]);
+		expect(seen).toEqual([SERVER]);
 		setToolFailureHook(null);
 	});
 
