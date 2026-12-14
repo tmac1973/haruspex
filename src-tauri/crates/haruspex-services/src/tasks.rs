@@ -454,7 +454,7 @@ impl BackgroundTasks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haruspex_core::db::{Database, UserDb};
+    use haruspex_core::db::{InstanceDb, UserDb};
     use haruspex_core::events::EventBus;
 
     type Seen = Arc<Mutex<Vec<BackgroundTask>>>;
@@ -464,7 +464,7 @@ mod tests {
     /// Every user's tables, over one in-memory file.
     fn scopes() -> UserScopes {
         UserScopes::new(
-            Arc::new(Database::open_in_memory()),
+            Arc::new(InstanceDb::open_in_memory()),
             EventBus::default(),
             std::env::temp_dir(),
         )

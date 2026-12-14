@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnService};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -174,7 +174,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
     .await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("shell.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -251,7 +251,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
 }
 
 /// Record the user's answer to "trust this repository's instructions?".
-fn answer_repo_trust(db: &Database, repo: &std::path::Path, trusted: bool) {
+fn answer_repo_trust(db: &InstanceDb, repo: &std::path::Path, trusted: bool) {
     use haruspex_core::settings::{put_section_value, section_for_app_key};
     put_section_value(
         db,
@@ -263,11 +263,11 @@ fn answer_repo_trust(db: &Database, repo: &std::path::Path, trusted: bool) {
 
 /// The system prompt of one Code turn in a repository whose `AGENTS.md` says
 /// "Always run cargo test.", after `prepare` has had the database.
-async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -> String {
+async fn code_system_prompt(prepare: impl FnOnce(&InstanceDb, &std::path::Path)) -> String {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     prepare(&db, dir.path());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
@@ -330,7 +330,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     answer_repo_trust(&db, dir.path(), true);
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
@@ -404,7 +404,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Noted.")).await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("hist.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("hist.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -653,7 +653,7 @@ async fn a_code_turn_leaves_its_messages_and_file_changes_and_saves_files_for_re
     let data = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     std::fs::write(repo.path().join("notes.txt"), "first draft").unwrap();
-    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&data.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         data.path().join("models"),
@@ -736,7 +736,7 @@ async fn a_second_session_cannot_write_a_folder_another_is_writing() {
     .await;
     let data = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&data.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         data.path().join("models"),
@@ -777,7 +777,7 @@ async fn a_wsl_session_works_in_its_distro_through_the_share() {
     })
     .await;
     let data = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&data.path().join("code.db")).unwrap());
     // The desktop's user's tables are in the same file.
     let row = haruspex_core::db::UserDb::open(&data.path().join("code.db"))
         .unwrap()
@@ -850,7 +850,7 @@ async fn a_read_subtask_cannot_write_is_told_to_report_and_its_report_is_cut() {
     .await;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
@@ -909,7 +909,7 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
     let (base_url, _) =
         spawn_mock_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does.")).await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db.clone(),
         dir.path().join("models"),
@@ -1108,7 +1108,7 @@ fn writing_setup(
     haruspex_core::tools::ToolExecContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     haruspex_core::settings::put_section_value(
         &db,
         haruspex_core::settings::section_for_app_key("codeSubtasks"),
@@ -1502,7 +1502,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
     })
     .await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     // The desktop's user's tables are in the same file.
     let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();
     let row = user
@@ -1603,7 +1603,7 @@ async fn a_subtask_never_gets_a_tool_its_parent_was_denied() {
     .await;
     let data = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&data.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         data.path().join("models"),

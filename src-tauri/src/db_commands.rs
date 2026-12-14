@@ -5,7 +5,7 @@ use crate::db::*;
 ///
 /// Sync `#[tauri::command]`s execute on the main thread, where SQLite
 /// work (worst case: deserializing a conversation's `steps` artifacts)
-/// stalls the webview. `Database` is a cloneable handle over the shared
+/// stalls the webview. `InstanceDb` is a cloneable handle over the shared
 /// connection, so each command clones it and does the real work off-thread.
 pub(crate) async fn on_pool<D, T, F>(db: D, f: F) -> Result<T, String>
 where
@@ -26,7 +26,7 @@ pub async fn db_list_conversations(
     on_pool(db, move |db| db.list_conversations()).await
 }
 
-/// The chats whose messages match `query`; see `Database::search_conversations`.
+/// The chats whose messages match `query`; see `InstanceDb::search_conversations`.
 #[tauri::command]
 pub async fn db_search_conversations(
     state: tauri::State<'_, UserDb>,
@@ -559,7 +559,7 @@ pub async fn code_session_save(
 }
 
 /// Point a session whose folder is gone at another one. See
-/// [`Database::set_code_session_root`].
+/// [`InstanceDb::set_code_session_root`].
 #[tauri::command]
 pub async fn code_session_set_root(
     state: tauri::State<'_, haruspex_core::db::UserDb>,
@@ -949,8 +949,8 @@ pub async fn db_github_request_cursor_set(
 mod tests {
     use super::*;
 
-    fn test_db() -> Database {
-        Database::open_in_memory()
+    fn test_db() -> InstanceDb {
+        InstanceDb::open_in_memory()
     }
 
     #[test]

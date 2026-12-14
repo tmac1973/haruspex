@@ -151,7 +151,7 @@ impl EmailService for NoopEmailService {
 }
 
 /// Resolve configured email accounts from `SettingsSection::Integrations`.
-pub fn configured_email_accounts(db: &crate::db::Database) -> Vec<Value> {
+pub fn configured_email_accounts(db: &crate::db::InstanceDb) -> Vec<Value> {
     crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
         .ok()
         .flatten()
@@ -167,7 +167,7 @@ pub fn configured_email_accounts(db: &crate::db::Database) -> Vec<Value> {
 }
 
 fn find_email_account(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     account_hint: Option<&str>,
 ) -> Result<Value, String> {
     let accounts = configured_email_accounts(db);

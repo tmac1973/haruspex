@@ -174,7 +174,7 @@ struct PythonSettings {
 }
 
 /// Settings → Chat's Python sandbox, from the instance's settings.
-fn python_settings(settings: Option<&crate::db::Database>) -> PythonSettings {
+fn python_settings(settings: Option<&crate::db::InstanceDb>) -> PythonSettings {
     let integrations = settings.and_then(|db| {
         crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
             .ok()

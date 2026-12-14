@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::tools::{ToolDefinition, ToolExecContext, ToolMeta, ToolOutput};
 use serde_json::{json, Value};
 
@@ -98,7 +98,7 @@ pub trait Check3dWindow: Send + Sync {
 
 /// `check_3d` for turns with no window, and the models job's judge.
 pub struct HeadlessCheck3d {
-    db: Database,
+    db: InstanceDb,
     assets: Arc<dyn HelperAssets>,
     /// The browser found, by the override it was looked for with.
     found: Mutex<Option<(String, Option<DetectedBrowser>)>>,
@@ -107,7 +107,7 @@ pub struct HeadlessCheck3d {
 }
 
 impl HeadlessCheck3d {
-    pub fn new(assets: Arc<dyn HelperAssets>, db: Database) -> Self {
+    pub fn new(assets: Arc<dyn HelperAssets>, db: InstanceDb) -> Self {
         Self {
             db,
             assets,

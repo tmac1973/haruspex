@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{
     CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
@@ -40,13 +40,13 @@ const NONE_CAN_DRAW: &str = "No image model in Settings → Image generation can
 /// The app's image models, as a job draws on them.
 pub struct AppJobImages {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
     /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
 impl AppJobImages {
-    pub fn new(host: MediaHost, db: Database, user: UserDb) -> Self {
+    pub fn new(host: MediaHost, db: InstanceDb, user: UserDb) -> Self {
         Self { host, db, user }
     }
 }
@@ -549,7 +549,7 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
 }
 
 /// The host as the core takes it: one for each run's owner.
-pub fn host(host: MediaHost, db: Database) -> haruspex_core::HostFor<dyn JobImageHost> {
+pub fn host(host: MediaHost, db: InstanceDb) -> haruspex_core::HostFor<dyn JobImageHost> {
     Arc::new(move |scope: &UserScope| {
         Arc::new(AppJobImages::new(
             host.for_scope(scope),

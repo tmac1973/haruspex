@@ -243,7 +243,7 @@ pub struct StoredCameras {
     pub overrides: BinaryOverrides,
 }
 
-pub fn stored_cameras(db: &haruspex_services::db::Database) -> StoredCameras {
+pub fn stored_cameras(db: &haruspex_services::db::InstanceDb) -> StoredCameras {
     use haruspex_services::host_tools::media::setting;
     // A camera that doesn't parse is left out, not the whole list.
     let configs = setting(db, "cameras")
@@ -295,14 +295,14 @@ impl haruspex_core::notify::Notifier for LogNotifier {
 mod tests {
     use super::*;
     use haruspex_core::settings::{put_section_value, SettingsSection};
-    use haruspex_services::db::Database;
+    use haruspex_services::db::InstanceDb;
 
     const CAMERA: &str = r#"{"id":"c1","name":"Kitchen","permission":"ask","ptz":"none",
         "source":{"kind":"rtsp","url":"rtsp://cam/ch0"}}"#;
 
     #[test]
     fn the_cameras_come_from_settings_with_a_week_of_events_by_default() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let none = stored_cameras(&db);
         assert!(none.configs.is_empty());
         assert_eq!(none.retention_days, 7);

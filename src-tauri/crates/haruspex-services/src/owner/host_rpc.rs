@@ -32,7 +32,7 @@ use haruspex_core::models::DownloadProgress;
 
 use super::mcp_rpc;
 use super::staging;
-use crate::db::{Database, RestoreMode};
+use crate::db::{InstanceDb, RestoreMode};
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
 use crate::mcp::core_bridge::SupervisorMcpBridge;
@@ -47,7 +47,7 @@ use crate::whisper::WhisperServer;
 /// What the host RPC commands run on: the services a desktop app or a
 /// server keeps, and its folders.
 pub trait HostRpcEnv: Send + Sync + 'static {
-    fn db(&self) -> &Database;
+    fn db(&self) -> &InstanceDb;
     /// Each user's tables, for a command that reads or keeps a caller's own.
     fn scopes(&self) -> &haruspex_core::scope::UserScopes;
     fn models(&self) -> &ModelManager;
@@ -109,7 +109,7 @@ const KEY_REF: &str = "haruspex-key-ref:";
 /// a [`KEY_REF`] the stored key's value, refused unless Settings holds that
 /// key for `url`.
 async fn resolve_key(
-    db: &Database,
+    db: &InstanceDb,
     url: &str,
     key: Option<String>,
 ) -> Result<Option<String>, String> {
@@ -135,7 +135,7 @@ async fn resolve_key(
 /// Settings → Inference saves it, or an image or video model on the
 /// `openrouter` backend. Only then does a browser's reference to it reach
 /// openrouter.ai, so a key saved for another service never goes there.
-fn openrouter_key_saved(db: &Database, id: &str) -> Result<bool, String> {
+fn openrouter_key_saved(db: &InstanceDb, id: &str) -> Result<bool, String> {
     use crate::host_tools::media::image_openrouter::OPENROUTER_BASE;
     if haruspex_core::settings::key_saved_for(db, id, OPENROUTER_BASE)? {
         return Ok(true);
@@ -157,7 +157,7 @@ fn openrouter_key_saved(db: &Database, id: &str) -> Result<bool, String> {
 /// `GET /v1/key` on OpenRouter for a browser: the key's credits and limits,
 /// as OpenRouter answers. `key` is a reference to a key Settings pairs with
 /// OpenRouter ([`openrouter_key_saved`]), or a value the browser holds.
-async fn openrouter_key_status(db: &Database, key: &str) -> Result<Value, String> {
+async fn openrouter_key_status(db: &InstanceDb, key: &str) -> Result<Value, String> {
     use crate::host_tools::media::image_openrouter::OPENROUTER_BASE;
     let key = match key.strip_prefix(KEY_REF) {
         Some(id) => {
@@ -208,7 +208,7 @@ fn comfy_err(e: crate::comfy::ComfyError) -> String {
 }
 
 /// The ffmpeg and melt Settings → Video editing chose, from the stored settings.
-fn stored_overrides(db: &Database) -> BinaryOverrides {
+fn stored_overrides(db: &InstanceDb) -> BinaryOverrides {
     crate::host_tools::media::job_media::video_overrides(db)
 }
 
@@ -603,7 +603,7 @@ fn tasks(env: &dyn HostRpcEnv) -> Result<&BackgroundTasks, String> {
 
 /// Settings → Network's proxy as stored: what a download a browser asks for
 /// goes through, never one the browser names.
-fn stored_proxy(db: &Database) -> Option<crate::proxy::ProxyConfig> {
+fn stored_proxy(db: &InstanceDb) -> Option<crate::proxy::ProxyConfig> {
     crate::host_tools::media::setting(db, "proxy").and_then(|v| serde_json::from_value(v).ok())
 }
 
@@ -1200,7 +1200,7 @@ mod tests {
     #[test]
     fn only_a_key_settings_pairs_with_openrouter_is_sent_there() {
         use haruspex_core::settings::{put_section_value, SettingsSection};
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         put_section_value(
             &db,
             SettingsSection::Media,

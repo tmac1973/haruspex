@@ -18,7 +18,7 @@
 use serde::Serialize;
 
 use crate::app_log;
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::proxy::stats::LifetimeStatsSnapshot;
 use crate::proxy::stats::SessionStatsSnapshot;
 use crate::server::LlamaServer;
@@ -58,7 +58,7 @@ pub async fn diagnostics(
     whisper: &WhisperServer,
     tts_log: Vec<String>,
     web: &crate::proxy::WebHandles,
-    db: &Database,
+    db: &InstanceDb,
     crash_log: &str,
 ) -> Diagnostics {
     let session = web.stats.snapshot();

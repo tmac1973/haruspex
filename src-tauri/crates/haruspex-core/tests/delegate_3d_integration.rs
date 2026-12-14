@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::code::delegate_3d::{execute_delegate_3d, NO_DELEGATE};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::{CoreEvent, SubtaskCard};
 use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
 use haruspex_core::tools::{
@@ -165,11 +165,11 @@ fn failing() -> Value {
 struct Setup {
     _dir: tempfile::TempDir,
     core: Arc<HaruspexCore>,
-    db: Arc<Database>,
+    db: Arc<InstanceDb>,
     folder: std::path::PathBuf,
 }
 
-fn save(db: &Database, key: &str, value: Value) {
+fn save(db: &InstanceDb, key: &str, value: Value) {
     let section = section_for_app_key(key);
     let mut stored = get_section_value(db, section)
         .unwrap()
@@ -180,7 +180,7 @@ fn save(db: &Database, key: &str, value: Value) {
 
 fn setup(base_url: Option<&str>, delegate: Value) -> Setup {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     let folder = dir.path().join("proj");
     std::fs::create_dir_all(folder.join("assets")).unwrap();
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(

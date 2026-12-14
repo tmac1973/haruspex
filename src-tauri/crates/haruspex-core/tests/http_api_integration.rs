@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use haruspex_core::chat::ChatTurnService;
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::{build_router, AuthConfig, HttpApiState, PeerTurnRequest};
 use haruspex_core::inference::{
@@ -214,7 +214,7 @@ async fn spawn_api_node_from(
     peer: Option<std::net::IpAddr>,
 ) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("api.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("api.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),

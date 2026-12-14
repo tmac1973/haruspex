@@ -11,7 +11,7 @@ use crate::agent::{
     run_agent_loop, run_ephemeral_turn, AgentRuntime, AgentTurnConfig, AgentTurnResult,
     ChatMessage, TokenCalibrationMap,
 };
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::events::EventBus;
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
@@ -41,7 +41,7 @@ pub fn same_for_all<T: ?Sized + Send + Sync + 'static>(host: Arc<T>) -> HostFor<
 
 /// Configuration passed when constructing [`HaruspexCore`].
 pub struct HaruspexCoreConfig {
-    pub db: Arc<Database>,
+    pub db: Arc<InstanceDb>,
     pub models_dir: PathBuf,
     pub events: EventBus,
     pub queue: Arc<InferenceQueue>,
@@ -59,7 +59,7 @@ pub struct HaruspexCoreConfig {
 
 impl HaruspexCoreConfig {
     /// Minimal headless configuration for unit/integration tests and daemons.
-    pub fn headless(db: Arc<Database>, models_dir: PathBuf) -> Self {
+    pub fn headless(db: Arc<InstanceDb>, models_dir: PathBuf) -> Self {
         Self {
             db,
             models_dir,
@@ -83,7 +83,7 @@ impl HaruspexCoreConfig {
 pub struct HaruspexCore {
     pub data_dir: PathBuf,
     /// The instance's own tables. A user's are reached through `scopes`.
-    pub db: Arc<Database>,
+    pub db: Arc<InstanceDb>,
     /// Each user's tables, folders and events (`scope`).
     pub scopes: crate::scope::UserScopes,
     pub models: ModelManager,

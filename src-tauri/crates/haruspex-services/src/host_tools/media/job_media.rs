@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_media::{
     JobMediaHost, JobSoundHost, MusicPlace, SongRequest, Sound, MEDIA_COMMANDS,
@@ -35,7 +35,7 @@ use crate::video::binaries::BinaryOverrides;
 use crate::video::project::VideoSettings;
 
 /// Settings → Video editing's tools (`videoOverrides`).
-pub fn video_overrides(db: &Database) -> BinaryOverrides {
+pub fn video_overrides(db: &InstanceDb) -> BinaryOverrides {
     let read = |key: &str| {
         setting(db, key)
             .and_then(|v| serde_json::from_value(v).ok())
@@ -51,7 +51,7 @@ pub fn video_overrides(db: &Database) -> BinaryOverrides {
 }
 
 /// Settings → Video editing, as the window passes it (`videoSettings`).
-pub fn video_settings(db: &Database) -> VideoSettings {
+pub fn video_settings(db: &InstanceDb) -> VideoSettings {
     VideoSettings {
         overrides: video_overrides(db),
         editor: setting(db, "videoEditor")
@@ -64,7 +64,7 @@ pub fn video_settings(db: &Database) -> VideoSettings {
 }
 
 /// Where Settings → Music generation's songs are made.
-pub fn music_place(db: &Database) -> MusicPlace {
+pub fn music_place(db: &InstanceDb) -> MusicPlace {
     match text_setting(db, "musicBackendKind").as_str() {
         TOOLCHEST | ACE_SERVER => MusicPlace::Here,
         "" | "none" => MusicPlace::None,
@@ -75,7 +75,7 @@ pub fn music_place(db: &Database) -> MusicPlace {
 /// The app's music and speech, as a job reaches them.
 pub struct AppJobSound {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
     /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
@@ -110,7 +110,7 @@ impl AppJobSound {
 /// How long a cached song is: a WAV's header, else ffprobe; `None` when
 /// neither can tell (`measuredSong`).
 async fn measured(
-    (db, user): (&Database, &UserDb),
+    (db, user): (&InstanceDb, &UserDb),
     dir: &std::path::Path,
     hash: &str,
 ) -> Option<f64> {
@@ -121,7 +121,7 @@ async fn measured(
 
 /// How long the song at `path`, whose bytes are `bytes`, is: a WAV's header,
 /// else ffprobe; `None` when neither can tell.
-pub async fn measured_file(db: &Database, path: &std::path::Path, bytes: &[u8]) -> Option<f64> {
+pub async fn measured_file(db: &InstanceDb, path: &std::path::Path, bytes: &[u8]) -> Option<f64> {
     if bytes.starts_with(b"RIFF") {
         let secs = crate::speech_server::wav_seconds(bytes);
         return (secs > 0.0).then_some(secs);
@@ -214,7 +214,7 @@ impl JobSoundHost for AppJobSound {
 /// The app's video and audio commands, as a job runs them.
 pub struct AppJobMedia {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
     /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
@@ -517,7 +517,7 @@ impl JobMediaHost for AppJobMedia {
 /// The hosts as the core takes them.
 pub fn hosts(
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
 ) -> (HostFor<dyn JobSoundHost>, HostFor<dyn JobMediaHost>) {
     let (sound_host, sound_db) = (host.clone(), db.clone());
     (
@@ -544,7 +544,7 @@ mod tests {
     use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
     use serde_json::json;
 
-    fn set(db: &Database, key: &str, value: Value) {
+    fn set(db: &InstanceDb, key: &str, value: Value) {
         let section = section_for_app_key(key);
         let mut all = get_section_value(db, section)
             .unwrap()
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn settings_are_read_as_the_window_reads_them() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         assert_eq!(music_place(&db), MusicPlace::None);
         for (key, value) in [
             ("videoFfmpegPath", json!("/opt/ffmpeg")),

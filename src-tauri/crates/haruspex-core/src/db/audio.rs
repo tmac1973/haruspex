@@ -6,7 +6,7 @@
 //! Audio differs from images in what a link means. A generated song is the
 //! user's work rather than a copy of something on the web, so linked audio is
 //! never evicted to make room: only unlinked audio is (see
-//! [`Database::audio_to_evict`]). A link comes from a chat
+//! [`InstanceDb::audio_to_evict`]). A link comes from a chat
 //! (`conversation_audio`) or a Code session (`code_session_audio`), and
 //! deleting either cascades the link away, after which the sweep frees the
 //! bytes.

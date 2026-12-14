@@ -681,7 +681,7 @@ mod tests {
         ))
         .await;
         let cancel = CancellationToken::new();
-        let db = haruspex_core::db::Database::open_in_memory();
+        let db = haruspex_core::db::InstanceDb::open_in_memory();
         let env = Env {
             db: Some(db.clone()),
             ..env(&base)

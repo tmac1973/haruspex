@@ -19,7 +19,7 @@ use super::manifest::InstallManifest;
 use super::server_config::{McpServerConfig, McpServerSource};
 use super::types::{McpCallOutcome, McpToolDescriptor};
 use super::McpSupervisor;
-use crate::db::Database;
+use crate::db::InstanceDb;
 
 /// One server's tools: as the model is offered them, and as core runs them.
 struct ServerTools {
@@ -34,7 +34,7 @@ pub struct SupervisorMcpBridge {
     servers: RwLock<BTreeMap<String, ServerTools>>,
     /// Where [`McpToolBridge::default_tools`] reads a server's source (the
     /// settings) and what is installed for it (the servers' folder).
-    defaults_from: RwLock<Option<(Database, PathBuf)>>,
+    defaults_from: RwLock<Option<(InstanceDb, PathBuf)>>,
 }
 
 impl SupervisorMcpBridge {
@@ -48,7 +48,7 @@ impl SupervisorMcpBridge {
 
     /// Read servers' catalog `defaultTools` through `db`'s Settings → MCP
     /// servers and the installs under `servers_root`.
-    pub fn set_defaults_source(&self, db: Database, servers_root: PathBuf) {
+    pub fn set_defaults_source(&self, db: InstanceDb, servers_root: PathBuf) {
         if let Ok(mut guard) = self.defaults_from.write() {
             *guard = Some((db, servers_root));
         }
@@ -106,7 +106,7 @@ impl SupervisorMcpBridge {
 }
 
 /// `server_id`'s configuration in Settings → MCP servers.
-fn server_config(db: &Database, server_id: &str) -> Option<McpServerConfig> {
+fn server_config(db: &InstanceDb, server_id: &str) -> Option<McpServerConfig> {
     let section = haruspex_core::settings::get_section_value(
         db,
         haruspex_core::settings::SettingsSection::Integrations,

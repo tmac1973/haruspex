@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::sidecar_util::{
     self, kill_process_on_port, ports, push_log, strip_ansi, wait_for_port_release, SidecarHost,
     SidecarStatus, LOG_RING_BUFFER_SIZE,
@@ -42,7 +42,7 @@ pub trait LlamaHost: Send + Sync {
     /// settles on itself.
     fn page_open(&self) -> bool;
     /// The database the Inference settings are kept in.
-    fn db(&self) -> Option<Database>;
+    fn db(&self) -> Option<InstanceDb>;
 }
 
 /// The host a running server reports to; cloned into its background tasks.
@@ -1447,7 +1447,7 @@ pub fn cache_ram_mib(total_ram: u64, offloaded_bytes: u64) -> u32 {
 pub async fn auto_start_local_server_if_configured(
     host: &Host,
     server: &LlamaServer,
-    db: &Database,
+    db: &InstanceDb,
 ) {
     let inference = haruspex_core::settings::get_section_value(
         db,
@@ -1480,7 +1480,7 @@ pub async fn auto_start_local_server_if_configured(
 pub async fn restart_from_settings(
     host: &Host,
     server: &LlamaServer,
-    db: &Database,
+    db: &InstanceDb,
 ) -> Result<Option<String>, String> {
     let inference = haruspex_core::settings::get_section_value(
         db,

@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
-use crate::db::{Database, JobWithSteps};
+use crate::db::{InstanceDb, JobWithSteps};
 use crate::events::CoreEvent;
 use crate::inference::{BackendDescriptor, BackendOverride, ModelCapabilityTier};
 use crate::jobs::pipelines::{
@@ -110,7 +110,7 @@ fn is_background_job_type(job_type: &str) -> bool {
     )
 }
 
-fn ui_settings(db: &Database) -> Value {
+fn ui_settings(db: &InstanceDb) -> Value {
     get_section_value(db, SettingsSection::Ui)
         .ok()
         .flatten()

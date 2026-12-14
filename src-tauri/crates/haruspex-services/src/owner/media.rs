@@ -215,7 +215,7 @@ mod tests {
     fn media(name: &str) -> (DataMedia, TestDir, TestDir) {
         let data = temp_dir(&format!("{name}_data"));
         let cache = temp_dir(&format!("{name}_cache"));
-        let db = haruspex_core::db::Database::open_in_memory();
+        let db = haruspex_core::db::InstanceDb::open_in_memory();
         let scopes = UserScopes::new(
             std::sync::Arc::new(db.clone()),
             haruspex_core::events::EventBus::default(),

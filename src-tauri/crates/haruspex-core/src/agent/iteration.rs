@@ -591,7 +591,7 @@ pub async fn execute_tool_batch(
 #[cfg(test)]
 mod camera_gate_tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::InstanceDb;
     use crate::events::EventBus;
     use crate::inference::{BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode};
     use crate::secrets::SecretRedactor;
@@ -629,7 +629,7 @@ mod camera_gate_tests {
         )
     }
 
-    fn exec_ctx(db: Arc<Database>) -> ToolExecContext {
+    fn exec_ctx(db: Arc<InstanceDb>) -> ToolExecContext {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
@@ -662,7 +662,7 @@ mod camera_gate_tests {
 
     #[test]
     fn a_camera_tool_runs_only_for_a_model_the_cameras_may_be_shown_to() {
-        let db = Arc::new(Database::open_in_memory());
+        let db = Arc::new(InstanceDb::open_in_memory());
         let registry = default_tool_registry();
         let ctx = exec_ctx(db.clone());
         let gate = |config: &AgentTurnConfig| gate_call(config, &registry, &ctx, "camera_log");

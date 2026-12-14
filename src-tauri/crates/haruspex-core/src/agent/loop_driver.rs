@@ -24,7 +24,7 @@ use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_cal
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::types::{AgentTurnConfig, AgentTurnResult, ChatMessage};
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::events::{CoreEvent, EventBus};
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
@@ -51,7 +51,7 @@ pub struct AgentRuntime<'a> {
     pub registry: &'a ToolRegistry,
     pub calibrations: &'a TokenCalibrationMap,
     pub screen: Arc<dyn ScreenCaptureService>,
-    pub db: Option<Arc<Database>>,
+    pub db: Option<Arc<InstanceDb>>,
     /// The turn's user's tables.
     pub user_db: Option<crate::db::UserDb>,
     /// The turn's user's folders.

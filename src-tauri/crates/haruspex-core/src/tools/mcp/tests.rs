@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::events::EventBus;
 use crate::secrets::SecretRedactor;
 use crate::tools::delegates::{
@@ -142,7 +142,7 @@ impl InteractionDelegate for User {
     }
 }
 
-fn ctx(user: Arc<User>, db: Option<Arc<Database>>, workdir: Option<&Path>) -> ToolExecContext {
+fn ctx(user: Arc<User>, db: Option<Arc<InstanceDb>>, workdir: Option<&Path>) -> ToolExecContext {
     ToolExecContext {
         descriptor: None,
         user_images: Vec::new(),
@@ -213,7 +213,7 @@ async fn any_other_tool_asks_naming_the_server_and_a_no_is_a_result() {
 #[tokio::test]
 async fn a_tool_the_user_always_allows_runs_without_asking() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("s.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("s.db")).unwrap());
     crate::settings::put_section_value(
         &db,
         SettingsSection::Integrations,

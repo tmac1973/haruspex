@@ -58,7 +58,7 @@ pub mod video_upscale;
 
 use std::path::PathBuf;
 
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::scope::UserPaths;
 use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
@@ -151,7 +151,7 @@ impl MediaHost {
 #[derive(Clone)]
 pub struct HeadlessMedia {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
 }
 
 /// [`HeadlessMedia`] for one call: what it makes, and the cached pictures and
@@ -160,7 +160,7 @@ pub struct HeadlessMedia {
 pub struct TurnMedia {
     host: MediaHost,
     /// Settings.
-    db: Database,
+    db: InstanceDb,
     user: UserDb,
 }
 
@@ -248,7 +248,7 @@ impl MediaSetup {
 }
 
 impl HeadlessMedia {
-    pub fn new(host: MediaHost, db: Database) -> Self {
+    pub fn new(host: MediaHost, db: InstanceDb) -> Self {
         Self { host, db }
     }
 
@@ -323,7 +323,7 @@ impl HeadlessMedia {
 }
 
 /// One top-level setting, from the section it is saved in.
-pub fn setting(db: &Database, key: &str) -> Option<Value> {
+pub fn setting(db: &InstanceDb, key: &str) -> Option<Value> {
     get_section_value(db, section_for_app_key(key))
         .ok()
         .flatten()
@@ -336,7 +336,7 @@ pub fn setting(db: &Database, key: &str) -> Option<Value> {
 /// that id. A window that is open hears of it through `events`, and reads the
 /// section again.
 pub fn save_caps(
-    db: &Database,
+    db: &InstanceDb,
     events: Option<&EventBus>,
     (key, id): (&str, &str),
     caps: Value,
@@ -379,7 +379,7 @@ pub fn save_caps(
 }
 
 /// A text setting, trimmed; empty when it was never saved.
-pub fn text_setting(db: &Database, key: &str) -> String {
+pub fn text_setting(db: &InstanceDb, key: &str) -> String {
     setting(db, key)
         .as_ref()
         .and_then(Value::as_str)
@@ -389,7 +389,7 @@ pub fn text_setting(db: &Database, key: &str) -> String {
 
 /// The value of the API key Settings → API keys holds under `id`: kept in the
 /// settings on a computer with no secret store, else under `apikey:<id>`.
-pub async fn api_key(db: &Database, id: &str) -> Option<String> {
+pub async fn api_key(db: &InstanceDb, id: &str) -> Option<String> {
     let id = id.trim();
     if id.is_empty() {
         return None;
@@ -826,7 +826,7 @@ mod tests {
         assert_eq!(attached_number("attached:x"), None);
         assert_eq!(attached_number("attachedfile.png"), None);
 
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let dir = tempfile::tempdir().unwrap();
         let png = |n: u8| {
             format!("data:image/png;base64,{}", {

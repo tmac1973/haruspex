@@ -10,7 +10,7 @@
 //! ([`super::video_project`]), its speech ([`super::video_speech`]) and
 //! speech edits and saved voices ([`super::video_speech_edits`]).
 
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::tools::{
     ModelImage, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
 };
@@ -45,11 +45,11 @@ const TEXT_ARGS: &[&str] = &["title", "text", "caption", "overlay"];
 #[derive(Clone)]
 pub struct HeadlessVideo {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
 }
 
 impl HeadlessVideo {
-    pub fn new(host: MediaHost, db: Database) -> Self {
+    pub fn new(host: MediaHost, db: InstanceDb) -> Self {
         Self { host, db }
     }
 

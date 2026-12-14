@@ -781,7 +781,7 @@ mod tests {
 
         struct Fixture {
             _dir: tempfile::TempDir,
-            db: Arc<crate::db::Database>,
+            db: Arc<crate::db::InstanceDb>,
             host: Arc<FakeHost>,
             approver: Arc<Approver>,
             ctx: ToolExecContext,
@@ -789,7 +789,7 @@ mod tests {
 
         fn fixture(profile: ToolModeProfile, approve: bool) -> Fixture {
             let dir = tempfile::tempdir().unwrap();
-            let db = Arc::new(crate::db::Database::open(&dir.path().join("t.db")).unwrap());
+            let db = Arc::new(crate::db::InstanceDb::open(&dir.path().join("t.db")).unwrap());
             let approver = Arc::new(Approver {
                 approve,
                 asked: Mutex::new(Vec::new()),

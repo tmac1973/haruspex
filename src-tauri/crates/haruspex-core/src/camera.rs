@@ -18,7 +18,7 @@ use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::db::{AlertLevel, CameraEvent, Database};
+use crate::db::{AlertLevel, CameraEvent, InstanceDb};
 use crate::inference::{is_openrouter_url, BackendDescriptor, BackendKind};
 use crate::settings::{get_section_value, SettingsSection};
 
@@ -46,7 +46,7 @@ pub struct Camera {
 }
 
 /// Settings → Cameras, as stored.
-fn section(db: &Database) -> Value {
+fn section(db: &InstanceDb) -> Value {
     get_section_value(db, SettingsSection::Cameras)
         .ok()
         .flatten()
@@ -54,7 +54,7 @@ fn section(db: &Database) -> Value {
 }
 
 /// The cameras in Settings → Cameras, in their order.
-pub fn cameras(db: &Database) -> Vec<Camera> {
+pub fn cameras(db: &InstanceDb) -> Vec<Camera> {
     cameras_from(section(db).get("cameras").unwrap_or(&Value::Null))
 }
 
@@ -80,7 +80,7 @@ pub fn cameras_from(list: &Value) -> Vec<Camera> {
 }
 
 /// The servers marked as the user's own in Settings → Cameras.
-pub fn trusted_servers(db: &Database) -> Vec<String> {
+pub fn trusted_servers(db: &InstanceDb) -> Vec<String> {
     section(db)
         .get("cameraTrustedServers")
         .and_then(Value::as_array)
@@ -159,7 +159,7 @@ pub fn camera_data_allowed(kind: BackendKind, base_url: &str, trusted: &[String]
 /// Why a turn on `descriptor` may not use the cameras at all, or `None`: there
 /// are cameras, and this model may have their frames and sound.
 pub fn camera_access_refusal(
-    db: &Database,
+    db: &InstanceDb,
     descriptor: &BackendDescriptor,
 ) -> Option<&'static str> {
     if cameras(db).is_empty() {

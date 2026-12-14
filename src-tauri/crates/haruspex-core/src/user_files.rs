@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::db::split::{INSTANCE_TABLES, USER_TABLES};
-use crate::db::Database;
+use crate::db::InstanceDb;
 
 /// The folder every user's own folder is in.
 pub const USERS_DIR: &str = "users";
@@ -100,7 +100,7 @@ fn write_layout(data_dir: &Path, layout: &Layout) -> Result<(), String> {
 /// Whether this server keeps each user's data in their own folder, moving
 /// the data folder's to the first admin the first time it has users. Call
 /// it at start, before anything reads a user's data.
-pub fn prepare(db: &Database, data_dir: &Path) -> Result<bool, String> {
+pub fn prepare(db: &InstanceDb, data_dir: &Path) -> Result<bool, String> {
     if let Some(layout) = read_layout(data_dir)? {
         if !layout.instance_cleared {
             finish(db, data_dir, layout)?;
@@ -125,7 +125,7 @@ pub fn prepare(db: &Database, data_dir: &Path) -> Result<bool, String> {
 }
 
 /// Copy the data folder's file and move its folders to user `id`.
-fn move_to(db: &Database, data_dir: &Path, id: &str) -> Result<(), String> {
+fn move_to(db: &InstanceDb, data_dir: &Path, id: &str) -> Result<(), String> {
     let dir = user_dir(data_dir, id)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} can't be made: {e}", dir.display()))?;
     // A copy an earlier, stopped move left: the data folder's is still whole.
@@ -138,7 +138,7 @@ fn move_to(db: &Database, data_dir: &Path, id: &str) -> Result<(), String> {
         }
     }
     db.copy_into(&path)?;
-    Database::open(&path)?.clear_tables(INSTANCE_TABLES)?;
+    InstanceDb::open(&path)?.clear_tables(INSTANCE_TABLES)?;
     for name in USER_FOLDERS {
         let (from, to) = (data_dir.join(name), dir.join(name));
         if !from.exists() {
@@ -165,7 +165,7 @@ fn move_to(db: &Database, data_dir: &Path, id: &str) -> Result<(), String> {
 }
 
 /// Empty the data folder's file of what was moved.
-fn finish(db: &Database, data_dir: &Path, layout: Layout) -> Result<(), String> {
+fn finish(db: &InstanceDb, data_dir: &Path, layout: Layout) -> Result<(), String> {
     db.clear_tables(USER_TABLES)?;
     write_layout(
         data_dir,
@@ -180,8 +180,8 @@ fn finish(db: &Database, data_dir: &Path, layout: Layout) -> Result<(), String> 
 mod tests {
     use super::*;
 
-    fn server(dir: &Path) -> Database {
-        Database::open(&dir.join("haruspex.db")).unwrap()
+    fn server(dir: &Path) -> InstanceDb {
+        InstanceDb::open(&dir.join("haruspex.db")).unwrap()
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
 
         assert!(prepare(&db, dir.path()).unwrap());
         let theirs = user_dir(dir.path(), &ann.id).unwrap();
-        let file = Database::open(&theirs.join(USER_DB)).unwrap();
+        let file = InstanceDb::open(&theirs.join(USER_DB)).unwrap();
         assert_eq!(file.user().list_conversations().unwrap().len(), 1);
         assert!(file.list_users().unwrap().is_empty());
         assert!(db.user().list_conversations().unwrap().is_empty());
@@ -280,7 +280,7 @@ mod tests {
         std::fs::write(theirs.join(USER_DB), b"half a copy").unwrap();
 
         assert!(prepare(&db, dir.path()).unwrap());
-        let file = Database::open(&theirs.join(USER_DB)).unwrap();
+        let file = InstanceDb::open(&theirs.join(USER_DB)).unwrap();
         assert_eq!(file.user().list_conversations().unwrap().len(), 1);
     }
 }

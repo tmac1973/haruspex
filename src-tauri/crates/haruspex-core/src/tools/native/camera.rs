@@ -17,7 +17,7 @@ use crate::camera::{
     self, declined, log_limit, no_such_camera, parse_log_time, render_camera_log, resolve_camera,
     Camera, Edge, ASK_IN_JOB, CHAT_ONLY, DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT, NO_CAMERAS,
 };
-use crate::db::{CameraEvent, CameraEventFilter, Database};
+use crate::db::{CameraEvent, CameraEventFilter, InstanceDb};
 use crate::time_util::now_ms;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolExecContext, ToolMeta, ToolModeProfile};
@@ -43,7 +43,7 @@ async fn ask(ctx: &ToolExecContext, cameras: &[&Camera], action: &str) -> bool {
 
 /// The checks that need no camera name: there are cameras, and the turn is a
 /// Chat turn or a job's.
-fn access(ctx: &ToolExecContext) -> Result<(&Database, Vec<Camera>), ToolOutput> {
+fn access(ctx: &ToolExecContext) -> Result<(&InstanceDb, Vec<Camera>), ToolOutput> {
     let db = ctx
         .db
         .as_deref()
@@ -127,7 +127,7 @@ async fn log_cameras(ctx: &ToolExecContext) -> Result<(Vec<Camera>, String), Too
 
 /// The cameras' entries, newest first.
 fn read_log(
-    db: &Database,
+    db: &InstanceDb,
     cameras: &[Camera],
     query: &str,
     since: Option<i64>,

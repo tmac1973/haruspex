@@ -11,7 +11,7 @@
 
 use serde_json::Value;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{get_section_value, section_for_app_key};
 
 /// One switch: the setting, what it is when never saved, and the tool
@@ -46,7 +46,7 @@ const SWITCHES: &[Switch] = &[
     },
 ];
 
-fn setting(db: &Database, key: &str) -> Option<Value> {
+fn setting(db: &InstanceDb, key: &str) -> Option<Value> {
     get_section_value(db, section_for_app_key(key))
         .ok()
         .flatten()
@@ -55,7 +55,7 @@ fn setting(db: &Database, key: &str) -> Option<Value> {
 
 /// The entries of a list of models that are on: an entry is turned off with
 /// `disabled: true` (`src/lib/generation/entry.ts`).
-fn enabled_entries(db: &Database, key: &str) -> usize {
+fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
     setting(db, key)
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
@@ -68,7 +68,7 @@ fn enabled_entries(db: &Database, key: &str) -> usize {
 /// need an image model, songs a music server, video a video model. The same
 /// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
 /// `src/lib/agent/tools/registry/schema.ts`.
-pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
+pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     let mut off = Vec::new();
     if enabled_entries(db, "imageModels") == 0 {
         off.extend(["generate_image", "edit_image", "upscale_image"]);
@@ -92,7 +92,7 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d"), ("delegate_
 /// chose its own helpers (`session`, the ids it stored) has those, whatever
 /// Settings says (`sessionHelpers`).
 pub fn code_helpers_switched_off(
-    db: &Database,
+    db: &InstanceDb,
     session: Option<&[String]>,
     named: impl Fn(&str) -> bool,
 ) -> Vec<&'static str> {
@@ -137,7 +137,7 @@ pub fn session_helpers(user: &crate::db::UserDb, session_id: &str) -> Option<Vec
 }
 
 /// The tool families switched off in Settings right now.
-pub fn families_switched_off(db: &Database) -> Vec<&'static str> {
+pub fn families_switched_off(db: &InstanceDb) -> Vec<&'static str> {
     let mut off: Vec<&'static str> = SWITCHES
         .iter()
         .filter(|switch| {
@@ -163,13 +163,13 @@ mod tests {
     use crate::settings::put_section_value;
     use serde_json::json;
 
-    fn db() -> (tempfile::TempDir, Database) {
+    fn db() -> (tempfile::TempDir, InstanceDb) {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("gates.db")).unwrap();
+        let db = InstanceDb::open(&dir.path().join("gates.db")).unwrap();
         (dir, db)
     }
 
-    fn save(db: &Database, key: &str, value: Value) {
+    fn save(db: &InstanceDb, key: &str, value: Value) {
         let section = section_for_app_key(key);
         let mut stored = get_section_value(db, section)
             .unwrap()

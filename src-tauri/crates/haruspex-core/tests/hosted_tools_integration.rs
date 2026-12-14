@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::agent::{AgentTurnConfig, AgentTurnResult, ChatMessage};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
@@ -190,7 +190,7 @@ struct Run {
 async fn run_turn(vision: bool, configure: impl FnOnce(&mut AgentTurnConfig)) -> Run {
     let (base_url, recorded) = spawn_mock_llm().await;
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("test.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("test.db")).unwrap());
     let mut registry = ToolRegistry::new();
     registry.register_native(Arc::new(NativeLook));
     let mut cfg = HaruspexCoreConfig::headless(db, dir.path().join("models"));

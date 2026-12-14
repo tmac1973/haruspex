@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -215,7 +215,7 @@ fn shown_id(review: &str, content: &str) -> String {
 
 struct Fixture {
     _dir: tempfile::TempDir,
-    db: Arc<Database>,
+    db: Arc<InstanceDb>,
     /// The desktop user's tables: their chats.
     user: haruspex_core::db::UserDb,
     core: Arc<HaruspexCore>,
@@ -224,7 +224,7 @@ struct Fixture {
 
 fn fixture(base_url: String, context_size: u32, embedder: Option<Arc<TableEmbedder>>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("memory.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("memory.db")).unwrap());
     // Saving a memory is not held up by an approval prompt in these tests.
     put_section_value(
         &db,

@@ -409,14 +409,14 @@ pub async fn fetch_page(
 /// backed by `proxy`'s search engines, page extractor, and caches. It reads
 /// Settings → Network and the search settings from `db` on every call.
 pub struct ProxyWebResearchService {
-    db: crate::db::Database,
+    db: crate::db::InstanceDb,
     web: WebHandles,
     on_fallback: Arc<dyn Fn(FallbackChange) + Send + Sync>,
 }
 
 impl ProxyWebResearchService {
     pub fn new(
-        db: crate::db::Database,
+        db: crate::db::InstanceDb,
         web: WebHandles,
         on_fallback: Arc<dyn Fn(FallbackChange) + Send + Sync>,
     ) -> Self {

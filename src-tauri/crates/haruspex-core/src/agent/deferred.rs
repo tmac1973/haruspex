@@ -24,7 +24,7 @@ const AUTO_MIN_PARAMS_B: f64 = 12.0;
 /// the model; Auto defers for models above 12B and for one whose size its
 /// name doesn't give.
 pub fn turn_defers_tools(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     descriptor: &crate::inference::BackendDescriptor,
 ) -> bool {
     let ui = crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
@@ -50,7 +50,7 @@ pub fn turn_defers_tools(
 /// off (screen capture, video editing) isn't offered at all, so it isn't
 /// listed.
 pub fn held_back_families(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     registry: &ToolRegistry,
     tier: crate::inference::ModelCapabilityTier,
     defer: Option<bool>,
@@ -279,7 +279,7 @@ mod defer_rule_tests {
 
     fn defers(ui: Value, model: &str) -> bool {
         let tmp = tempfile::tempdir().unwrap();
-        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        let db = crate::db::InstanceDb::open(&tmp.path().join("t.db")).unwrap();
         crate::settings::put_section_value(&db, crate::settings::SettingsSection::Ui, &ui).unwrap();
         turn_defers_tools(&db, &descriptor(model))
     }
@@ -335,7 +335,7 @@ mod defer_rule_tests {
     #[test]
     fn the_families_line_names_the_tools_each_family_holds_back() {
         let tmp = tempfile::tempdir().unwrap();
-        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        let db = crate::db::InstanceDb::open(&tmp.path().join("t.db")).unwrap();
         let mut registry = ToolRegistry::new();
         crate::tools::registry::register_default_external_schemas(&mut registry);
         let families = held_back_families(&db, &registry, ModelCapabilityTier::Medium, Some(true));

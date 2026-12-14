@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use std::path::{Path, PathBuf};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::tools::created_files::{self, Deleted};
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::native::fs::{resolve_path, shown};
@@ -208,7 +208,7 @@ fn tidy_refusal(tool: &str, ctx: &ToolExecContext) -> Option<String> {
 /// The record a turn's files are kept in, and its scope: a chat, Code
 /// session or job run. `None` for the Shell, whose deletes and moves are the
 /// user's to approve.
-fn tidy_scope(ctx: &ToolExecContext) -> Option<(&Database, String)> {
+fn tidy_scope(ctx: &ToolExecContext) -> Option<(&InstanceDb, String)> {
     let scope = created_files::scope_for(ctx.profile, &ctx.session_id)?;
     Some((ctx.db.as_deref()?, scope))
 }
@@ -225,7 +225,7 @@ fn set_aside_dir(path: &Path, ctx: &ToolExecContext) -> PathBuf {
 }
 
 /// `fs_delete` in a chat, Code session or job: a file the turn's scope made.
-fn delete_made_here(db: &Database, scope: &str, raw: &str, ctx: &ToolExecContext) -> ToolOutput {
+fn delete_made_here(db: &InstanceDb, scope: &str, raw: &str, ctx: &ToolExecContext) -> ToolOutput {
     if raw.is_empty() {
         return ToolOutput::err("fs_delete needs a \"path\".");
     }
@@ -259,7 +259,7 @@ fn delete_made_here(db: &Database, scope: &str, raw: &str, ctx: &ToolExecContext
 
 /// `fs_move` in a chat, Code session or job: a file the turn's scope made.
 fn move_made_here(
-    db: &Database,
+    db: &InstanceDb,
     scope: &str,
     from_raw: &str,
     to_raw: &str,
@@ -356,7 +356,7 @@ mod tests {
         let mut ctx = ctx_for(dir);
         ctx.profile = profile;
         ctx.session_id = session.into();
-        ctx.db = Some(Arc::new(Database::open_in_memory()));
+        ctx.db = Some(Arc::new(InstanceDb::open_in_memory()));
         ctx
     }
 

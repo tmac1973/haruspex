@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
-use crate::db::{Database, JobSummary, UserDb};
+use crate::db::{InstanceDb, JobSummary, UserDb};
 use crate::jobs::runner::JobRunner;
 use crate::scope::UserScope;
 use crate::settings::{get_section_value, SettingsSection};
@@ -27,7 +27,7 @@ const HOUR_MS: i64 = 3_600_000;
 /// Lean mode's job types (Settings → General → Lean mode): research alone.
 const LEAN_JOB_TYPES: &[&str] = &["research"];
 
-fn ui_flag(db: &Database, key: &str, default: bool) -> bool {
+fn ui_flag(db: &InstanceDb, key: &str, default: bool) -> bool {
     get_section_value(db, SettingsSection::Ui)
         .ok()
         .flatten()
@@ -37,7 +37,7 @@ fn ui_flag(db: &Database, key: &str, default: bool) -> bool {
 
 /// Whether lean mode pauses jobs of `job_type` right now. They can't be run,
 /// and a scheduled run is skipped.
-pub fn is_paused_by_lean(db: &Database, job_type: &str) -> bool {
+pub fn is_paused_by_lean(db: &InstanceDb, job_type: &str) -> bool {
     !LEAN_JOB_TYPES.contains(&job_type) && ui_flag(db, "leanMode", false)
 }
 
@@ -56,7 +56,7 @@ fn card_uses_existing_job(card_config: &str) -> bool {
 /// card was given, is the user's own and keeps its schedule. Research by
 /// email and GitHub requests always run: their answers go out by email or to
 /// GitHub, so nobody needs the card to see them.
-pub fn is_paused_with_home(db: &Database, user: &UserDb, job: &JobSummary) -> bool {
+pub fn is_paused_with_home(db: &InstanceDb, user: &UserDb, job: &JobSummary) -> bool {
     if ui_flag(db, "homeTab", true)
         || matches!(job.job_type.as_str(), "email_research" | "github_requests")
     {

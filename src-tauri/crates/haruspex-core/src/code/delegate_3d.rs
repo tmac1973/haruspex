@@ -157,7 +157,7 @@ pub fn session_delegate_backend(helper_config: Option<&str>) -> Option<Option<Ba
 /// parent's): Settings', with the session's own model in place of the
 /// Settings one when it names one. The caps always come from Settings.
 pub fn delegate_3d_config(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     user: &crate::db::UserDb,
     session_id: &str,
 ) -> Delegate3dConfig {
@@ -183,7 +183,7 @@ pub fn delegate_3d_config(
 /// session's own helpers), a delegate model set, and a session that may
 /// write. `None` when it isn't offered.
 pub fn offered_backend(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     user: &crate::db::UserDb,
     session_id: &str,
     read_only: bool,
@@ -2054,13 +2054,13 @@ mod tests {
         );
     }
 
-    fn db() -> (tempfile::TempDir, crate::db::Database) {
+    fn db() -> (tempfile::TempDir, crate::db::InstanceDb) {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::db::Database::open(&dir.path().join("d3d.db")).unwrap();
+        let db = crate::db::InstanceDb::open(&dir.path().join("d3d.db")).unwrap();
         (dir, db)
     }
 
-    fn save(db: &crate::db::Database, key: &str, value: Value) {
+    fn save(db: &crate::db::InstanceDb, key: &str, value: Value) {
         let section = section_for_app_key(key);
         let mut stored = get_section_value(db, section)
             .unwrap()

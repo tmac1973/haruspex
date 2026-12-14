@@ -60,7 +60,7 @@ pub struct BackgroundState {
 
 pub struct Background {
     path: Option<PathBuf>,
-    db: Option<crate::db::Database>,
+    db: Option<crate::db::InstanceDb>,
     tray: AtomicBool,
     /// Set by Quit, so the close that follows is let through.
     quitting: AtomicBool,
@@ -79,7 +79,7 @@ impl Background {
         }
     }
 
-    pub fn from_db(db: crate::db::Database) -> Self {
+    pub fn from_db(db: crate::db::InstanceDb) -> Self {
         let prefs: haruspex_core::settings::BackgroundPrefs = haruspex_core::settings::load_typed(
             &db,
             haruspex_core::settings::SettingsSection::Background,

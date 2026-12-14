@@ -21,7 +21,7 @@ use std::sync::Arc;
 use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::models::DownloadProgress;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::mcp::autostart::{saved, SavedServers};
 use crate::mcp::core_bridge::SupervisorMcpBridge;
 use crate::mcp::install::{self, InstallEnv, McpInstaller};
@@ -55,7 +55,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn stored(db: &Database, id: &str) -> Result<(McpServerConfig, SavedServers), String> {
+fn stored(db: &InstanceDb, id: &str) -> Result<(McpServerConfig, SavedServers), String> {
     check_id(id)?;
     let all = saved(db);
     let config = all
@@ -121,7 +121,7 @@ fn label_of(server: &serde_json::Value) -> &str {
 /// it: a browser can't add, change or remove one. A catalog or remote server keeps its stored source and
 /// addon projects; a new one must name a catalog entry or be remote, with no
 /// addon projects. A `[REDACTED]` placeholder keeps the stored value.
-pub fn save_servers(db: &Database, incoming: Vec<serde_json::Value>) -> Result<(), String> {
+pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result<(), String> {
     use haruspex_core::settings::{
         get_section_value, preserve_redacted_values, put_section_value, SettingsSection,
     };
@@ -235,7 +235,7 @@ pub fn save_servers(db: &Database, incoming: Vec<serde_json::Value>) -> Result<(
 pub async fn install_server(
     installer: &McpInstaller,
     env: &InstallEnv,
-    db: &Database,
+    db: &InstanceDb,
     entry_id: &str,
     server_id: &str,
 ) -> Result<(), String> {
@@ -259,7 +259,7 @@ pub async fn uninstall_server(servers_root: &Path, server_id: &str) -> Result<()
 
 /// What is installed for each stored catalog server, by server id.
 pub fn installed_manifests(
-    db: &Database,
+    db: &InstanceDb,
     servers_root: &Path,
 ) -> Result<BTreeMap<String, InstallManifest>, String> {
     let catalog = catalog::load()?;
@@ -287,7 +287,7 @@ pub fn installed_manifests(
 
 /// For each stored catalog server, whether a newer pin is available and
 /// whether the installed version is blocked.
-pub fn update_status(db: &Database, servers_root: &Path) -> Result<Vec<McpUpdateStatus>, String> {
+pub fn update_status(db: &InstanceDb, servers_root: &Path) -> Result<Vec<McpUpdateStatus>, String> {
     let catalog = catalog::load()?;
     let manifests = installed_manifests(db, servers_root)?;
     let mut out = Vec::new();
@@ -308,7 +308,7 @@ pub fn update_status(db: &Database, servers_root: &Path) -> Result<Vec<McpUpdate
 
 /// Start a stored server, with its stored secrets and the stored proxy.
 pub async fn start_server(
-    db: &Database,
+    db: &InstanceDb,
     servers_root: &Path,
     supervisor: &McpSupervisor,
     id: &str,
@@ -331,7 +331,7 @@ pub async fn start_server(
 /// Start a stored remote server's sign-in for a browser at `origin`, with
 /// the stored proxy. See `mcp::oauth::start_from_browser`.
 pub async fn sign_in_start(
-    db: &Database,
+    db: &InstanceDb,
     id: &str,
     origin: &str,
 ) -> Result<crate::mcp::oauth::BrowserSignIn, String> {
@@ -352,7 +352,11 @@ pub async fn sign_in_start(
 
 /// Stop a stored remote server and end its sign-in, as the window's
 /// Sign out does. Returns whether the service revoked it.
-pub async fn sign_out(db: &Database, supervisor: &McpSupervisor, id: &str) -> Result<bool, String> {
+pub async fn sign_out(
+    db: &InstanceDb,
+    supervisor: &McpSupervisor,
+    id: &str,
+) -> Result<bool, String> {
     let (config, all) = stored(db, id)?;
     let url = config
         .remote_url()
@@ -364,7 +368,7 @@ pub async fn sign_out(db: &Database, supervisor: &McpSupervisor, id: &str) -> Re
 /// Run a stored catalog server's setup command, step `step` of its entry.
 /// The arguments are the catalog's: a browser names the step, not what runs.
 pub async fn run_setup_step(
-    db: &Database,
+    db: &InstanceDb,
     servers_root: &Path,
     id: &str,
     step: usize,
@@ -402,7 +406,7 @@ pub async fn connection_info(supervisor: &McpSupervisor, id: &str) -> Option<Mcp
 /// A running server's tools, handed to core under the stored server's name
 /// as the window hands them.
 pub async fn list_tools(
-    db: &Database,
+    db: &InstanceDb,
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
     id: &str,
@@ -423,8 +427,8 @@ mod tests {
     use haruspex_core::settings::{put_section_value, SettingsSection};
     use serde_json::json;
 
-    fn with_servers(servers: serde_json::Value) -> Database {
-        let db = Database::open_in_memory();
+    fn with_servers(servers: serde_json::Value) -> InstanceDb {
+        let db = InstanceDb::open_in_memory();
         put_section_value(
             &db,
             SettingsSection::Integrations,
@@ -545,7 +549,7 @@ mod tests {
         assert!(err.contains("has no server"), "{err}");
     }
 
-    fn stored_servers(db: &Database) -> Vec<serde_json::Value> {
+    fn stored_servers(db: &InstanceDb) -> Vec<serde_json::Value> {
         haruspex_core::settings::get_section_value(db, SettingsSection::Integrations)
             .unwrap()
             .unwrap()
@@ -641,7 +645,7 @@ mod tests {
 
     #[test]
     fn a_browser_save_leaves_the_rest_of_integrations_alone() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         put_section_value(
             &db,
             SettingsSection::Integrations,

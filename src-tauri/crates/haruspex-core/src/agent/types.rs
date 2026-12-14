@@ -419,7 +419,7 @@ impl HostTurnOptions {
     /// model) comes from Settings, as the window resolves it.
     pub fn descriptor(
         &self,
-        db: &crate::db::Database,
+        db: &crate::db::InstanceDb,
         secrets: &dyn crate::secrets::SecretStore,
     ) -> BackendDescriptor {
         crate::inference::resolve_override_from_db(db, secrets, self.backend.as_ref())

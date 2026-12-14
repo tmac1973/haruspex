@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::settings::{
     get_section_value, load_all_frontend, load_owner_tls_bytes, load_typed, migrate_legacy_files,
     put_section_value, reset_frontend_defaults, BackgroundPrefs, CreatedFilesRecord,
@@ -11,7 +11,7 @@ use serde_json::json;
 #[test]
 fn fresh_install_records_schema_version_and_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open_in_memory();
+    let db = InstanceDb::open_in_memory();
 
     let first = migrate_legacy_files(dir.path(), &db).unwrap();
     assert!(!first.already_migrated);
@@ -27,7 +27,7 @@ fn fresh_install_records_schema_version_and_is_idempotent() {
 #[test]
 fn migrates_full_v02_webview_store_and_all_five_legacy_files_with_backups() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open_in_memory();
+    let db = InstanceDb::open_in_memory();
 
     // Realistic anonymized 0.2.x webview-store.json spanning all 8 frontend sections
     // including OS keyring API key references.
@@ -153,7 +153,7 @@ fn migrates_full_v02_webview_store_and_all_five_legacy_files_with_backups() {
 #[test]
 fn corrupt_legacy_files_fall_back_gracefully_without_failing_boot() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open_in_memory();
+    let db = InstanceDb::open_in_memory();
 
     std::fs::write(dir.path().join("webview-store.json"), "{not valid json").unwrap();
     std::fs::write(dir.path().join("background.json"), "corrupt").unwrap();

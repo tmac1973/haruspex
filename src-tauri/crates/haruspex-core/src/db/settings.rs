@@ -1,6 +1,6 @@
 //! SQLite persistence for the unified `app_settings` table.
 
-use super::Database;
+use super::InstanceDb;
 use rusqlite::params;
 
 /// One raw row in `app_settings`.
@@ -12,7 +12,7 @@ pub struct AppSettingsRow {
     pub updated_at: i64,
 }
 
-impl Database {
+impl InstanceDb {
     /// Highest `schema_version` present in `app_settings`, or `None` when empty.
     pub fn settings_max_schema_version(&self) -> Result<Option<i64>, String> {
         let conn = self.conn();

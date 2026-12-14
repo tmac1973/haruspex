@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::{Database, UserDb};
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_video::{
     need_of, VideoCaps, VideoError, VideoErrorKind, VideoJobHandle, VideoModel, VideoRequest,
@@ -38,13 +38,13 @@ use super::MediaHost;
 /// The app's video models, as a job makes clips with them.
 pub struct AppJobVideo {
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
     /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
 impl AppJobVideo {
-    pub fn new(host: MediaHost, db: Database, user: UserDb) -> Self {
+    pub fn new(host: MediaHost, db: InstanceDb, user: UserDb) -> Self {
         Self { host, db, user }
     }
 
@@ -57,7 +57,7 @@ impl AppJobVideo {
 /// The host the core is given: one for each run's owner.
 pub fn host(
     host: MediaHost,
-    db: Database,
+    db: InstanceDb,
 ) -> haruspex_core::HostFor<dyn haruspex_core::job_video::JobVideoHost> {
     Arc::new(move |scope: &UserScope| {
         Arc::new(AppJobVideo::new(

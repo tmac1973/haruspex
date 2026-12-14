@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::agent::{AgentTurnConfig, ChatMessage};
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -148,7 +148,7 @@ fn test_descriptor(base_url: String, tier: ModelCapabilityTier) -> BackendDescri
 
 fn make_core(tools: Option<ToolRegistry>) -> (tempfile::TempDir, HaruspexCore) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("test.db")).unwrap());
+    let db = Arc::new(InstanceDb::open(&dir.path().join("test.db")).unwrap());
     let mut cfg = HaruspexCoreConfig::headless(db, dir.path().join("models"));
     cfg.tools = tools;
     (dir, HaruspexCore::new(cfg))

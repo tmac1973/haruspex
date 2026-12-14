@@ -13,7 +13,7 @@ use tauri::{Emitter, Manager};
 pub fn watcher_host(app: &tauri::AppHandle) -> watcher::WatcherHost {
     let events = app.clone();
     watcher::WatcherHost {
-        db: app.state::<crate::db::Database>().inner().clone(),
+        db: app.state::<crate::db::InstanceDb>().inner().clone(),
         data_dir: app.path().app_data_dir().ok(),
         transcriber: crate::video::transcriber(app),
         emit: Arc::new(move |event: &str, payload: serde_json::Value| {

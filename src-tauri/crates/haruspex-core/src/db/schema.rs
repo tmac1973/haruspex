@@ -1,6 +1,6 @@
 //! The database's schema version, kept in SQLite's `user_version`.
 //!
-//! `Database::migrate` still brings any older file up to date by looking at
+//! `InstanceDb::migrate` still brings any older file up to date by looking at
 //! what is there (`CREATE … IF NOT EXISTS`, ALTERs whose "duplicate column"
 //! errors are ignored). The version adds what that can't do on its own:
 //!
@@ -20,7 +20,7 @@ use log::{info, warn};
 use rusqlite::Connection;
 
 /// The schema this build writes. Bump it with every change to
-/// `Database::migrate`, then run
+/// `InstanceDb::migrate`, then run
 /// `UPDATE_SCHEMA_SNAPSHOT=1 cargo test -p haruspex-core schema_snapshot`.
 pub const SCHEMA_VERSION: i64 = 2;
 
@@ -179,7 +179,7 @@ fn normalize(sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::InstanceDb;
 
     fn snapshot_path(version: i64) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn schema_snapshot_matches_the_version() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let now = db.with_conn(dump).unwrap();
         let path = snapshot_path(SCHEMA_VERSION);
         let saved = std::fs::read_to_string(&path).ok();
@@ -222,7 +222,7 @@ mod tests {
     fn a_new_database_records_this_version_and_makes_no_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("haruspex.db");
-        let db = Database::open(&path).unwrap();
+        let db = InstanceDb::open(&path).unwrap();
         assert_eq!(db.with_conn(stored_version).unwrap(), SCHEMA_VERSION);
         assert!(!backups_dir(&path).exists());
     }
@@ -240,7 +240,7 @@ mod tests {
             )
             .unwrap();
         }
-        let db = Database::open(&path).unwrap();
+        let db = InstanceDb::open(&path).unwrap();
         assert_eq!(db.with_conn(stored_version).unwrap(), SCHEMA_VERSION);
         let backups: Vec<_> = std::fs::read_dir(backups_dir(&path))
             .unwrap()
@@ -266,8 +266,8 @@ mod tests {
     fn a_current_database_opens_without_a_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("haruspex.db");
-        drop(Database::open(&path).unwrap());
-        drop(Database::open(&path).unwrap());
+        drop(InstanceDb::open(&path).unwrap());
+        drop(InstanceDb::open(&path).unwrap());
         assert!(!backups_dir(&path).exists());
     }
 
@@ -284,7 +284,7 @@ mod tests {
             ))
             .unwrap();
         }
-        let err = Database::open(&path).err().expect("refused");
+        let err = InstanceDb::open(&path).err().expect("refused");
         assert!(err.contains("newer version of Haruspex"), "{err}");
         let conn = Connection::open(&path).unwrap();
         assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION + 1);

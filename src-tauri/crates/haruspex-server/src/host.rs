@@ -10,7 +10,7 @@ use std::sync::Arc;
 use haruspex_core::events::EventBus;
 use haruspex_core::http_api::{AuthConfig, HttpApiState};
 use haruspex_core::models::DownloadProgress;
-use haruspex_services::db::Database;
+use haruspex_services::db::InstanceDb;
 use haruspex_services::host_tools::media::image_local::LocalEngine;
 use haruspex_services::host_tools::media::MediaHost;
 use haruspex_services::image_engine::{EngineHost, ImageEngine, ImageEngineError};
@@ -47,7 +47,7 @@ pub struct Folders {
 /// The core and every service the server runs.
 pub struct Server {
     pub folders: Folders,
-    pub db: Database,
+    pub db: InstanceDb,
     pub events: EventBus,
     pub core: Arc<haruspex_core::HaruspexCore>,
     pub chat: Arc<haruspex_core::chat::ChatTurnService>,
@@ -138,7 +138,7 @@ impl ServerHost {
 }
 
 impl HostRpcEnv for ServerHost {
-    fn db(&self) -> &Database {
+    fn db(&self) -> &InstanceDb {
         &self.s().db
     }
     fn scopes(&self) -> &haruspex_core::scope::UserScopes {
@@ -242,7 +242,7 @@ impl LlamaHost for ServerHost {
     fn page_open(&self) -> bool {
         false
     }
-    fn db(&self) -> Option<Database> {
+    fn db(&self) -> Option<InstanceDb> {
         Some(self.s().db.clone())
     }
 }

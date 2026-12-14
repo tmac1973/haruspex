@@ -65,7 +65,7 @@ impl PrSink for AppSink {
     }
 }
 
-/// Start the loop, once. Needs `Database`, `PrApiFactory` and `PrWatcher`
+/// Start the loop, once. Needs `InstanceDb`, `PrApiFactory` and `PrWatcher`
 /// managed first.
 pub fn start(app: tauri::AppHandle) {
     use tauri::Manager;

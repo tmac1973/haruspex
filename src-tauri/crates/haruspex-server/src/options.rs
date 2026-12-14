@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use haruspex_core::settings::{get_section_value, SettingsSection};
-use haruspex_services::db::Database;
+use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::api::{OwnerApiConfig, DEFAULT_PORT};
 use haruspex_services::owner::trust::OwnerAccess;
 use serde_json::{json, Value};
@@ -206,12 +206,12 @@ impl Options {
 
 /// Remote control as Settings saved it, always on, with the command line's
 /// port and `--bind-all` over Settings' own.
-pub fn owner_config(db: &Database, options: &Options) -> OwnerApiConfig {
+pub fn owner_config(db: &InstanceDb, options: &Options) -> OwnerApiConfig {
     owner_config_with(db, options.cli_owner())
 }
 
 /// [`owner_config`] from the command line's part alone.
-pub fn owner_config_with(db: &Database, cli: CliOwner) -> OwnerApiConfig {
+pub fn owner_config_with(db: &InstanceDb, cli: CliOwner) -> OwnerApiConfig {
     let saved = get_section_value(db, SettingsSection::Remote)
         .ok()
         .flatten()

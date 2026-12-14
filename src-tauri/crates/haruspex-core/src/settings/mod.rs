@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::secrets::REDACTED;
 use crate::time_util::now_ms;
 
@@ -30,7 +30,7 @@ pub use sections::{
 };
 
 /// Load all frontend-visible settings sections from SQLite.
-pub fn load_all_frontend(db: &Database) -> Result<SettingsSnapshot, String> {
+pub fn load_all_frontend(db: &InstanceDb) -> Result<SettingsSnapshot, String> {
     let rows = db.settings_load_all_rows()?;
     let mut sections = BTreeMap::new();
     let mut schema_version = CURRENT_SCHEMA_VERSION;
@@ -62,7 +62,10 @@ pub fn load_all_frontend(db: &Database) -> Result<SettingsSnapshot, String> {
 }
 
 /// Load a single section's raw JSON value.
-pub fn get_section_value(db: &Database, section: SettingsSection) -> Result<Option<Value>, String> {
+pub fn get_section_value(
+    db: &InstanceDb,
+    section: SettingsSection,
+) -> Result<Option<Value>, String> {
     let Some(row) = db.settings_get_row(section.as_str())? else {
         return Ok(None);
     };
@@ -73,7 +76,7 @@ pub fn get_section_value(db: &Database, section: SettingsSection) -> Result<Opti
 
 /// Save a single section's JSON value atomically at [`CURRENT_SCHEMA_VERSION`].
 pub fn put_section_value(
-    db: &Database,
+    db: &InstanceDb,
     section: SettingsSection,
     payload: &Value,
 ) -> Result<(), String> {
@@ -202,7 +205,7 @@ fn lines_up(stored: &Value, incoming: &Value) -> bool {
 
 /// Whether Settings holds the API key `key_id` for the server at `url`: the
 /// only server a call made for a Remote control client may send it to.
-pub fn key_saved_for(db: &Database, key_id: &str, url: &str) -> Result<bool, String> {
+pub fn key_saved_for(db: &InstanceDb, key_id: &str, url: &str) -> Result<bool, String> {
     let url = url.trim();
     if key_id.trim().is_empty() || url.is_empty() {
         return Ok(false);
@@ -211,7 +214,7 @@ pub fn key_saved_for(db: &Database, key_id: &str, url: &str) -> Result<bool, Str
 }
 
 /// Every key-and-server pairing the frontend settings hold now.
-fn saved_key_bindings(db: &Database) -> Result<std::collections::HashSet<String>, String> {
+fn saved_key_bindings(db: &InstanceDb) -> Result<std::collections::HashSet<String>, String> {
     let mut saved = std::collections::HashSet::new();
     for section in load_all_frontend(db)?.sections.values() {
         remote_policy::key_bindings(section, &mut saved);
@@ -235,7 +238,7 @@ fn unsaved_pairing(key_id: &str, url: &str) -> RemoteSettingsError {
 /// section, a `[REDACTED]` it read and sent back keeps the stored value, and a
 /// change the policy keeps on the computer refuses the whole write.
 pub fn put_section_value_remote(
-    db: &Database,
+    db: &InstanceDb,
     section: SettingsSection,
     incoming: &Value,
 ) -> Result<(), RemoteSettingsError> {
@@ -317,7 +320,7 @@ pub fn put_section_value_remote(
 /// paired with any server. Reads still blank secrets, so a `[REDACTED]` sent
 /// back keeps the stored value, as in [`put_section_value_remote`].
 pub fn put_section_value_admin(
-    db: &Database,
+    db: &InstanceDb,
     section: SettingsSection,
     incoming: &Value,
 ) -> Result<(), RemoteSettingsError> {
@@ -350,7 +353,7 @@ pub fn put_section_value_admin(
 
 /// Reset non-desktop-only frontend settings from a remote HTTP client,
 /// preserving `SettingsSection::Remote` and every Desktop-only key.
-pub fn reset_frontend_defaults_remote(db: &Database) -> Result<(), String> {
+pub fn reset_frontend_defaults_remote(db: &InstanceDb) -> Result<(), String> {
     for &section in SettingsSection::FRONTEND_SECTIONS {
         if section == SettingsSection::Remote {
             continue;
@@ -374,7 +377,7 @@ pub fn reset_frontend_defaults_remote(db: &Database) -> Result<(), String> {
 /// Reset all 8 frontend-visible sections back to defaults while preserving
 /// Rust operational sections (`background`, `owner_clients`, `owner_tls`,
 /// `instance_identity`, `created_files`).
-pub fn reset_frontend_defaults(db: &Database) -> Result<(), String> {
+pub fn reset_frontend_defaults(db: &InstanceDb) -> Result<(), String> {
     let names: Vec<&str> = SettingsSection::FRONTEND_SECTIONS
         .iter()
         .map(|s| s.as_str())
@@ -391,14 +394,14 @@ pub fn reset_frontend_defaults(db: &Database) -> Result<(), String> {
 }
 
 /// Load a typed operational section, returning `None` if absent or unreadable.
-pub fn load_typed<T: DeserializeOwned>(db: &Database, section: SettingsSection) -> Option<T> {
+pub fn load_typed<T: DeserializeOwned>(db: &InstanceDb, section: SettingsSection) -> Option<T> {
     let row = db.settings_get_row(section.as_str()).ok()??;
     serde_json::from_str::<T>(&row.payload).ok()
 }
 
 /// Save a typed operational section atomically.
 pub fn save_typed<T: Serialize>(
-    db: &Database,
+    db: &InstanceDb,
     section: SettingsSection,
     value: &T,
 ) -> Result<(), String> {
@@ -412,7 +415,7 @@ pub fn save_typed<T: Serialize>(
 }
 
 /// Read the raw bytes stored in the `owner_tls` section (if any).
-pub fn load_owner_tls_bytes(db: &Database) -> Option<Vec<u8>> {
+pub fn load_owner_tls_bytes(db: &InstanceDb) -> Option<Vec<u8>> {
     let stored: OwnerTlsStored = load_typed(db, SettingsSection::OwnerTls)?;
     base64::engine::general_purpose::STANDARD
         .decode(stored.raw_base64.as_bytes())
@@ -421,7 +424,7 @@ pub fn load_owner_tls_bytes(db: &Database) -> Option<Vec<u8>> {
 
 /// Store raw bytes (UTF-8 JSON on Unix, DPAPI-wrapped bytes on Windows) in the
 /// `owner_tls` section.
-pub fn save_owner_tls_bytes(db: &Database, bytes: &[u8]) -> Result<(), String> {
+pub fn save_owner_tls_bytes(db: &InstanceDb, bytes: &[u8]) -> Result<(), String> {
     let stored = OwnerTlsStored {
         raw_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     };
@@ -433,9 +436,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn db_with(sections: &[(SettingsSection, Value)]) -> (tempfile::TempDir, Database) {
+    fn db_with(sections: &[(SettingsSection, Value)]) -> (tempfile::TempDir, InstanceDb) {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("settings.db")).unwrap();
+        let db = InstanceDb::open(&dir.path().join("settings.db")).unwrap();
         for (section, value) in sections {
             put_section_value(&db, *section, value).unwrap();
         }

@@ -2196,7 +2196,7 @@ mod tests {
     async fn on_a_server_with_users_everyone_signs_in_as_someone() {
         use crate::owner::trust::{AccessMode, OwnerAccess};
         let users = Arc::new(crate::owner::users::Users::new(
-            crate::db::Database::open_in_memory(),
+            crate::db::InstanceDb::open_in_memory(),
         ));
         let h = serve_with(Some(users.clone())).await;
         h.trust.set(OwnerAccess {

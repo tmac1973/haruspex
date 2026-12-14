@@ -10,7 +10,7 @@ use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::get_section_value;
 use crate::settings::SettingsSection;
 use crate::tools::mcp::{McpRound, McpToolBridge};
@@ -37,7 +37,7 @@ pub struct GitHubServer {
 /// The configured GitHub server: the token-based catalog one (`github`) or
 /// the hosted sign-in one (`github-hosted`). An enabled one wins; between
 /// two enabled, or two disabled, the token one does (`githubServer`).
-pub fn github_server(db: &Database) -> Option<GitHubServer> {
+pub fn github_server(db: &InstanceDb) -> Option<GitHubServer> {
     let section = get_section_value(db, SettingsSection::Integrations)
         .ok()
         .flatten()?;
@@ -67,7 +67,7 @@ pub fn github_server(db: &Database) -> Option<GitHubServer> {
 
 /// The GitHub server to call, or why it can't be called now.
 pub fn connect(
-    db: &Database,
+    db: &InstanceDb,
     bridge: Option<Arc<dyn McpToolBridge>>,
 ) -> Result<GitHub, &'static str> {
     let Some(server) = github_server(db) else {

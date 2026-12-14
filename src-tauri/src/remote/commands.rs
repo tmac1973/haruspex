@@ -163,7 +163,7 @@ fn config_from_settings(remote: &Value, token: String) -> Option<RemoteConfig> {
 /// Does nothing when guest chat is off, or has no link yet: the token is
 /// minted by Settings the first time it is turned on.
 pub async fn start_from_settings(app: AppHandle) {
-    let db = app.state::<crate::db::Database>().inner().clone();
+    let db = app.state::<crate::db::InstanceDb>().inner().clone();
     let remote = match get_section_value(&db, SettingsSection::Remote) {
         Ok(Some(remote)) => remote,
         Ok(None) => return,

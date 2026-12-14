@@ -12,7 +12,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::settings::{get_section_value, SettingsSection};
 
 /// Turns text into vectors for storing and searching memories.
@@ -42,7 +42,7 @@ pub fn embedder_in(slot: &MemoryEmbedderSlot) -> Option<Arc<dyn MemoryEmbedder>>
 }
 
 /// Settings → Memory's switch. On when never saved, as in the window.
-pub fn memory_enabled_setting(db: &Database) -> bool {
+pub fn memory_enabled_setting(db: &InstanceDb) -> bool {
     get_section_value(db, SettingsSection::Integrations)
         .ok()
         .flatten()
@@ -54,7 +54,7 @@ pub fn memory_enabled_setting(db: &Database) -> bool {
 /// an embedder is set, and its model is on disk. The window's
 /// `memoryActive()`.
 pub fn active_embedder(
-    db: &Database,
+    db: &InstanceDb,
     slot: &MemoryEmbedderSlot,
 ) -> Option<Arc<dyn MemoryEmbedder>> {
     if !memory_enabled_setting(db) {

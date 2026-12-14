@@ -14,7 +14,7 @@
 
 use std::time::Duration;
 
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_media::SongRequest;
 use serde_json::{json, Map, Value};
@@ -61,7 +61,7 @@ pub struct AceServer {
 
 impl AceServer {
     /// Settings → Music generation's ace-server.
-    pub fn from_settings(db: &Database) -> Self {
+    pub fn from_settings(db: &InstanceDb) -> Self {
         Self {
             base_url: super::text_setting(db, "musicAceBaseUrl")
                 .trim()
@@ -973,7 +973,7 @@ mod tests {
         assert_eq!(song.key.as_deref(), Some("C major"));
 
         // Kept from the multipart answer: the song, not its latent.
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("ace_song_cache");
         let stored = keep(
@@ -1153,7 +1153,7 @@ mod tests {
     async fn a_jobs_repaint_goes_straight_to_synthesis_with_the_song() {
         let fake = Fake::default();
         let ace = server(&serve(fake.clone()).await, "");
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let cache = crate::test_util::temp_dir("ace_job_cache");
         let source = crate::audio_cache::store::store_bytes(
             &db.user(),

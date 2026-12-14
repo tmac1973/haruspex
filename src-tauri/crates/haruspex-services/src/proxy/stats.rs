@@ -3,7 +3,7 @@
 //! hides.
 //!
 //! The session store (`SearchStats`) is reset at app startup. Lifetime
-//! persistence is whatever implements `StatSink` (the SQLite `Database`
+//! persistence is whatever implements `StatSink` (the SQLite `InstanceDb`
 //! in production); callers in `proxy/mod.rs` and `search.rs` update both
 //! sides per outcome via the `record_*` helpers below. The proxy module
 //! deliberately knows nothing about the db layer — the dependency points

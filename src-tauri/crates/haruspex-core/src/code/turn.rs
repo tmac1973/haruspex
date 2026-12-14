@@ -293,7 +293,7 @@ pub fn load_agents_md(repo_root: &Path) -> Option<String> {
 }
 
 /// Settings → Code → Subtasks is Off.
-pub(crate) fn subtasks_off(db: &crate::db::Database) -> bool {
+pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
     get_section_value(db, crate::settings::section_for_app_key("codeSubtasks"))
         .ok()
         .flatten()
@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn subtasks_are_off_only_when_settings_say_so() {
         let tmp = tempfile::tempdir().unwrap();
-        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        let db = crate::db::InstanceDb::open(&tmp.path().join("t.db")).unwrap();
         assert!(!subtasks_off(&db), "on by default");
         for (value, off) in [("off", true), ("read", false), ("write", false)] {
             crate::settings::put_section_value(

@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use super::{get_section_value, sections::SettingsSection};
-use crate::db::Database;
+use crate::db::InstanceDb;
 
 /// The bounds the window holds a step limit to (`MIN_MAX_ITERATIONS`,
 /// `MAX_MAX_ITERATIONS`), loosened below so a caller may ask for one step.
@@ -71,7 +71,7 @@ pub fn step_limit_from(section: Option<&Value>, setting: StepLimitSetting) -> Op
 }
 
 /// The limit `setting` gives, as saved in `db`.
-pub fn step_limit(db: &Database, setting: StepLimitSetting) -> Option<u32> {
+pub fn step_limit(db: &InstanceDb, setting: StepLimitSetting) -> Option<u32> {
     let section = get_section_value(db, setting.section).ok().flatten();
     step_limit_from(section.as_ref(), setting)
 }

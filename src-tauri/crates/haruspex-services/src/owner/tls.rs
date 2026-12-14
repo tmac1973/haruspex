@@ -67,7 +67,7 @@ impl Identity {
 /// The certificate in SQLite `app_settings` (`owner_tls`), or a new one when
 /// missing, unreadable, near its end, or missing any of `names`.
 pub fn load_or_create_from_db(
-    db: &crate::db::Database,
+    db: &crate::db::InstanceDb,
     names: &[String],
     ips: &[IpAddr],
 ) -> Result<Identity, String> {
@@ -90,7 +90,7 @@ pub fn load_or_create_from_db(
     Ok(made)
 }
 
-fn save_to_db(db: &crate::db::Database, identity: &Identity) -> Result<(), String> {
+fn save_to_db(db: &crate::db::InstanceDb, identity: &Identity) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(identity).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let json = crate::secrets::dpapi::protect(&json)?;

@@ -298,7 +298,7 @@ async fn apply(host: &ServerHost, owner: &Arc<OwnerApi>) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haruspex_core::db::Database;
+    use haruspex_core::db::InstanceDb;
     use haruspex_services::owner::users::Users;
     use serde_json::json;
 
@@ -313,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_admin_adds_promotes_resets_and_removes_users() {
-        let db = Database::open_in_memory();
+        let db = InstanceDb::open_in_memory();
         let users = Users::new(db);
         let devices = Clients::in_memory();
         let (old_phone, _) = devices.create("Old phone", &Scope::ALL, None).unwrap();

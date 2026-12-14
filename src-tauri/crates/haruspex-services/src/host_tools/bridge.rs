@@ -59,7 +59,7 @@ impl HostTools {
 
     /// Also make pictures, clips, speech and music, and look at footage,
     /// when no window is open (see [`media`]).
-    pub fn with_media(mut self, host: media::MediaHost, db: haruspex_core::db::Database) -> Self {
+    pub fn with_media(mut self, host: media::MediaHost, db: haruspex_core::db::InstanceDb) -> Self {
         self.video = Some(media::video_look::HeadlessVideo::new(
             host.clone(),
             db.clone(),

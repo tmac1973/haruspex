@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::db::Database;
+use crate::db::InstanceDb;
 use crate::tools::native::skills::list_skill_catalog;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ fn body_of(text: &str) -> String {
 pub fn load(
     user_skills: &Path,
     workdir: &Path,
-    db: &Database,
+    db: &InstanceDb,
     name: &str,
 ) -> Result<PlanningSkill, String> {
     let fail = |why: String| {

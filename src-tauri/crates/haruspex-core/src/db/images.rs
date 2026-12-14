@@ -12,9 +12,9 @@
 //!   - **Cascade.** Dropping a conversation drops its `conversation_images`
 //!     rows via `ON DELETE CASCADE`. That alone frees nothing — it only makes
 //!     the image unreferenced.
-//!   - **Sweep.** [`Database::unreferenced_image_hashes`] then reports rows no
+//!   - **Sweep.** [`InstanceDb::unreferenced_image_hashes`] then reports rows no
 //!     conversation points at any more, and the caller deletes their files
-//!     before calling [`Database::delete_images`]. Files first: a row without
+//!     before calling [`InstanceDb::delete_images`]. Files first: a row without
 //!     its file is a broken image, a file without its row is reclaimable junk
 //!     the startup sweep collects.
 

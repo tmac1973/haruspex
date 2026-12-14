@@ -11,7 +11,7 @@ use super::reference::{self, Light, References};
 use super::usb::UsbDevices;
 use super::watcher::{CameraWatchStatus, WatcherRegistry};
 use super::{CameraCaps, CameraConfig, OnvifPreset};
-use crate::db::{AlertLevel, CameraEvent, Database, HourCounts};
+use crate::db::{AlertLevel, CameraEvent, HourCounts, InstanceDb};
 use crate::video::binaries::{resolve_tool, BinaryOverrides, Tool};
 use haruspex_services::email::auth::EmailAccount;
 
@@ -188,7 +188,7 @@ pub async fn camera_watch_status(
 /// (epoch ms) if given; without thumbnails.
 #[tauri::command]
 pub async fn camera_events_list(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     camera_id: Option<String>,
     since: Option<i64>,
     until: Option<i64>,
@@ -201,7 +201,7 @@ pub async fn camera_events_list(
 /// The newest events whose transcript or caption has every word of `query`.
 #[tauri::command]
 pub async fn camera_events_search(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     query: String,
     camera_id: Option<String>,
     since: Option<i64>,
@@ -216,14 +216,17 @@ pub async fn camera_events_search(
 
 /// An event's thumbnail as a `data:image/jpeg;base64,` URL.
 #[tauri::command]
-pub async fn camera_event_thumb(db: tauri::State<'_, Database>, id: i64) -> Result<String, String> {
+pub async fn camera_event_thumb(
+    db: tauri::State<'_, InstanceDb>,
+    id: i64,
+) -> Result<String, String> {
     haruspex_services::camera::commands::camera_event_thumb(&db, id).await
 }
 
 /// Save an event's caption, or mark it skipped with none.
 #[tauri::command]
 pub async fn camera_event_set_caption(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     id: i64,
     caption: Option<String>,
 ) -> Result<(), String> {
@@ -233,7 +236,7 @@ pub async fn camera_event_set_caption(
 /// Save an event's caption and its camera-alerts judgement together.
 #[tauri::command]
 pub async fn camera_event_set_judgement(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     id: i64,
     caption: Option<String>,
     level: AlertLevel,
@@ -246,7 +249,7 @@ pub async fn camera_event_set_judgement(
 /// Mark an event's alert dismissed, with the user's note.
 #[tauri::command]
 pub async fn camera_event_dismiss(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     id: i64,
     note: String,
 ) -> Result<(), String> {
@@ -257,7 +260,7 @@ pub async fn camera_event_dismiss(
 /// weekends apart; camera alerts learn its quiet hours from them.
 #[tauri::command]
 pub async fn camera_event_hour_counts(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     camera_id: String,
     since: i64,
 ) -> Result<HourCounts, String> {
@@ -271,7 +274,7 @@ pub async fn camera_event_hour_counts(
 /// alert to thread under.
 #[tauri::command]
 pub async fn camera_alert_send(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     account: EmailAccount,
     to: Vec<String>,
     alert: CameraAlert,
@@ -412,7 +415,7 @@ pub async fn camera_room_shot(
 #[tauri::command]
 pub async fn camera_room_event_add(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     camera_id: String,
     jpeg: String,
     caption: String,
@@ -446,7 +449,7 @@ pub async fn camera_room_event_add(
 /// The events waiting for a caption, oldest first.
 #[tauri::command]
 pub async fn camera_events_pending(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     limit: u32,
 ) -> Result<Vec<CameraEvent>, String> {
     haruspex_services::camera::commands::camera_events_pending(&db, limit).await
@@ -454,7 +457,7 @@ pub async fn camera_events_pending(
 
 /// Delete one event and its thumbnail.
 #[tauri::command]
-pub async fn camera_event_delete(db: tauri::State<'_, Database>, id: i64) -> Result<(), String> {
+pub async fn camera_event_delete(db: tauri::State<'_, InstanceDb>, id: i64) -> Result<(), String> {
     haruspex_services::camera::commands::camera_event_delete(&db, id).await
 }
 
@@ -462,7 +465,7 @@ pub async fn camera_event_delete(db: tauri::State<'_, Database>, id: i64) -> Res
 /// many were deleted.
 #[tauri::command]
 pub async fn camera_events_clear(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, InstanceDb>,
     camera_id: Option<String>,
 ) -> Result<u32, String> {
     haruspex_services::camera::commands::camera_events_clear(&db, camera_id).await

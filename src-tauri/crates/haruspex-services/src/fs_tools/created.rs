@@ -9,11 +9,11 @@ use super::path::{resolve_in_workdir, workdir_path, workdir_path_for_write};
 
 /// The database the record is kept in.
 pub struct CreatedFiles {
-    db: crate::db::Database,
+    db: crate::db::InstanceDb,
 }
 
 impl CreatedFiles {
-    pub fn from_db(db: crate::db::Database) -> Self {
+    pub fn from_db(db: crate::db::InstanceDb) -> Self {
         Self { db }
     }
 }

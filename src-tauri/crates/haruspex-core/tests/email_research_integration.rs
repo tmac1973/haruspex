@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use haruspex_core::db::{Database, EmailRequestPatch, EmailRequestRow, NewEmailRequest, UserDb};
+use haruspex_core::db::{EmailRequestPatch, EmailRequestRow, InstanceDb, NewEmailRequest, UserDb};
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::tools::native::email::{
     EmailListingSummary, EmailReplyRequest, EmailRequestCandidate, EmailService,
@@ -209,7 +209,7 @@ fn account(send_enabled: bool) -> Value {
     })
 }
 
-fn save_accounts(db: &Database, accounts: Value) {
+fn save_accounts(db: &InstanceDb, accounts: Value) {
     put_section_value(
         db,
         SettingsSection::Integrations,

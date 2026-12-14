@@ -24,7 +24,7 @@ use super::video::{
 use super::video_toolchest::{json_call, upscale, UpscaleRequest, TOOLCHEST};
 use super::{failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, TurnMedia};
 use crate::video::ops::UpscaleInput;
-use haruspex_core::db::Database;
+use haruspex_core::db::InstanceDb;
 
 /// Where the list is, as the answers name it.
 pub const UPSCALERS: &str = "Settings → Video generation → Upscalers";
@@ -331,7 +331,7 @@ pub fn pick<'a>(
 }
 
 /// `upscale_video` can run here: a video upscaler is on.
-pub fn can_upscale(db: &Database) -> bool {
+pub fn can_upscale(db: &InstanceDb) -> bool {
     super::image_upscale::read_upscalers(setting(db, "videoUpscalers").as_ref())
         .iter()
         .any(|u| !u.disabled)

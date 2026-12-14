@@ -53,9 +53,9 @@ impl LlamaHost for AppLlamaHost {
         self.0.get_webview_window("main").is_some()
     }
 
-    fn db(&self) -> Option<crate::db::Database> {
+    fn db(&self) -> Option<crate::db::InstanceDb> {
         self.0
-            .try_state::<crate::db::Database>()
+            .try_state::<crate::db::InstanceDb>()
             .map(|db| db.inner().clone())
     }
 }
@@ -167,7 +167,7 @@ pub async fn get_server_status(state: tauri::State<'_, LlamaServer>) -> Result<S
 
 /// [`haruspex_services::server::auto_start_local_server_if_configured`] for
 /// the app, at startup.
-pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db::Database) {
+pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db::InstanceDb) {
     let Some(server) = app.try_state::<LlamaServer>() else {
         return;
     };

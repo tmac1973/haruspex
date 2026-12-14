@@ -22,7 +22,7 @@ pub struct PeerLists {
     pub updated_at: i64,
 }
 
-impl Database {
+impl InstanceDb {
     pub fn get_peer_lists(&self, peer_id: &str) -> Result<Option<PeerLists>, String> {
         let row = self
             .conn()

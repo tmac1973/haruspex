@@ -11,7 +11,7 @@ use super::reference;
 use super::usb::{self, UsbDevices};
 use super::watcher::{remove_files, CameraWatchStatus, WatcherRegistry};
 use super::{CameraCaps, CameraConfig, Credentials, OnvifPreset};
-use crate::db::{AlertLevel, CameraEvent, CameraEventFilter, Database, HourCounts};
+use crate::db::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, InstanceDb};
 use crate::email::auth::EmailAccount;
 use crate::email::smtp_client;
 use crate::video::binaries::{resolve_tool, BinaryOverrides, Tool};
@@ -201,8 +201,8 @@ pub async fn camera_watch_status(registry: &WatcherRegistry) -> Result<CameraWat
 
 /// Run a database read or write off the main thread.
 pub async fn on_db<T: Send + 'static>(
-    db: &Database,
-    f: impl FnOnce(Database) -> Result<T, String> + Send + 'static,
+    db: &InstanceDb,
+    f: impl FnOnce(InstanceDb) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let db = db.clone();
     tokio::task::spawn_blocking(move || f(db))
@@ -213,7 +213,7 @@ pub async fn on_db<T: Send + 'static>(
 /// The newest events, of one camera or all, started within `since`..`until`
 /// (epoch ms) if given; without thumbnails.
 pub async fn camera_events_list(
-    db: &Database,
+    db: &InstanceDb,
     camera_id: Option<String>,
     since: Option<i64>,
     until: Option<i64>,
@@ -230,7 +230,7 @@ pub async fn camera_events_list(
 
 /// The newest events whose transcript or caption has every word of `query`.
 pub async fn camera_events_search(
-    db: &Database,
+    db: &InstanceDb,
     query: String,
     camera_id: Option<String>,
     since: Option<i64>,
@@ -247,7 +247,7 @@ pub async fn camera_events_search(
 }
 
 /// An event's thumbnail as a `data:image/jpeg;base64,` URL.
-pub async fn camera_event_thumb(db: &Database, id: i64) -> Result<String, String> {
+pub async fn camera_event_thumb(db: &InstanceDb, id: i64) -> Result<String, String> {
     on_db(db, move |db| {
         let path = db
             .camera_event_thumb_path(id)?
@@ -261,7 +261,7 @@ pub async fn camera_event_thumb(db: &Database, id: i64) -> Result<String, String
 
 /// Save an event's caption, or mark it skipped with none.
 pub async fn camera_event_set_caption(
-    db: &Database,
+    db: &InstanceDb,
     id: i64,
     caption: Option<String>,
 ) -> Result<(), String> {
@@ -273,7 +273,7 @@ pub async fn camera_event_set_caption(
 
 /// Save an event's caption and its camera-alerts judgement together.
 pub async fn camera_event_set_judgement(
-    db: &Database,
+    db: &InstanceDb,
     id: i64,
     caption: Option<String>,
     level: AlertLevel,
@@ -286,7 +286,7 @@ pub async fn camera_event_set_judgement(
 }
 
 /// Mark an event's alert dismissed, with the user's note.
-pub async fn camera_event_dismiss(db: &Database, id: i64, note: String) -> Result<(), String> {
+pub async fn camera_event_dismiss(db: &InstanceDb, id: i64, note: String) -> Result<(), String> {
     on_db(db, move |db| {
         db.dismiss_camera_event(id, &note, crate::time_util::now_ms())
     })
@@ -296,7 +296,7 @@ pub async fn camera_event_dismiss(db: &Database, id: i64, note: String) -> Resul
 /// A camera's events per local hour since `since` (epoch ms), weekdays and
 /// weekends apart; camera alerts learn its quiet hours from them.
 pub async fn camera_event_hour_counts(
-    db: &Database,
+    db: &InstanceDb,
     camera_id: String,
     since: i64,
 ) -> Result<HourCounts, String> {
@@ -313,7 +313,7 @@ pub async fn camera_event_hour_counts(
 /// goes to. No copy goes to Sent. Returns the new Message-ID, for the next
 /// alert to thread under.
 pub async fn camera_alert_send(
-    db: &Database,
+    db: &InstanceDb,
     account: EmailAccount,
     to: Vec<String>,
     alert: CameraAlert,
@@ -421,12 +421,15 @@ pub struct RoomShot {
 pub const ROOM_SHOT_WIDTH: u32 = 1280;
 
 /// The events waiting for a caption, oldest first.
-pub async fn camera_events_pending(db: &Database, limit: u32) -> Result<Vec<CameraEvent>, String> {
+pub async fn camera_events_pending(
+    db: &InstanceDb,
+    limit: u32,
+) -> Result<Vec<CameraEvent>, String> {
     on_db(db, move |db| db.pending_camera_events(limit)).await
 }
 
 /// Delete one event and its thumbnail.
-pub async fn camera_event_delete(db: &Database, id: i64) -> Result<(), String> {
+pub async fn camera_event_delete(db: &InstanceDb, id: i64) -> Result<(), String> {
     on_db(db, move |db| {
         remove_files(&db.delete_camera_event(id)?);
         Ok(())
@@ -436,7 +439,10 @@ pub async fn camera_event_delete(db: &Database, id: i64) -> Result<(), String> {
 
 /// Delete one camera's events, or every camera's, and their thumbnails; how
 /// many were deleted.
-pub async fn camera_events_clear(db: &Database, camera_id: Option<String>) -> Result<u32, String> {
+pub async fn camera_events_clear(
+    db: &InstanceDb,
+    camera_id: Option<String>,
+) -> Result<u32, String> {
     on_db(db, move |db| {
         let (count, thumbs) = db.clear_camera_events(camera_id.as_deref())?;
         remove_files(&thumbs);

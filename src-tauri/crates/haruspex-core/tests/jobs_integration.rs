@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use haruspex_core::db::{Database, JobInput, JobStepInput, UserDb};
+use haruspex_core::db::{InstanceDb, JobInput, JobStepInput, UserDb};
 use haruspex_core::events::CoreEvent;
 use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES};
 use haruspex_core::settings::{put_section_value, SettingsSection};
@@ -123,7 +123,7 @@ fn digest_job(db: &UserDb, job_type: &str, config: Value) -> i64 {
     db.create_job(&input).unwrap()
 }
 
-fn add_email_account(db: &Database) {
+fn add_email_account(db: &InstanceDb) {
     put_section_value(
         db,
         SettingsSection::Integrations,
