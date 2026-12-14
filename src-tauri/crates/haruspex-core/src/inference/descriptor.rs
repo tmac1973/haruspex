@@ -12,6 +12,15 @@ use super::sampling::{resolve_effort, RemoteSamplingCaps, SamplingFamily};
 
 pub const DEFAULT_LOCAL_LLAMA_URL: &str = "http://127.0.0.1:8765";
 
+/// The key the bundled llama-server demands on every request but `/health`,
+/// made fresh for each run of the app. Services start llama-server with it
+/// (`server::api_key`), and every turn core runs against the Local backend
+/// sends it: one key, kept here, so the two can't drift apart.
+pub fn local_llama_api_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| crate::hash_util::random_hex(32).expect("the OS random source failed"))
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
@@ -876,6 +885,7 @@ pub fn resolve_override_from_db(
         remote_parallel,
         allow_parallel_inference,
         active_local_model_filename,
+        local_api_key: Some(local_llama_api_key().to_string()),
         context_size,
         local_parallel_slots,
         lean_mode,
@@ -1098,6 +1108,22 @@ mod tests {
         let d = resolve_descriptor_from_db(&db, &secrets);
         assert_eq!(d.api_key.as_deref(), Some("bedrock-secret"));
         assert_eq!(d.api_key_error, None);
+    }
+
+    #[test]
+    fn a_local_backend_from_settings_sends_the_llama_server_key() {
+        let db = crate::db::Database::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({ "inferenceBackend": { "mode": "local" } }),
+        )
+        .unwrap();
+        let secrets = crate::secrets::MemorySecretStore::new();
+        let d = resolve_descriptor_from_db(&db, &secrets);
+        assert_eq!(d.kind, BackendKind::Local);
+        assert_eq!(d.api_key.as_deref(), Some(local_llama_api_key()));
+        assert_eq!(local_llama_api_key().len(), 64);
     }
 
     #[test]

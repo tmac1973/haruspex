@@ -279,14 +279,16 @@ const API_KEY_ENV: &str = "LLAMA_API_KEY";
 /// for each run of the app. Without it, any web page open in the user's
 /// browser could POST to the loopback port: CORS only stops a page reading
 /// the reply, and a `text/plain` POST needs no preflight, so the generation
-/// would still run. Only the webview (through `get_llama_api_key`) knows it.
+/// would still run. Only the app knows it: the webview through
+/// `get_llama_api_key`, and core, which sends it on its own turns.
+///
+/// Core holds the key (`local_llama_api_key`), since core's turns are the ones
+/// that send it to the Local backend.
 pub fn api_key() -> &'static str {
-    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| {
-        let key = crate::hash_util::random_hex(32).expect("the OS random source failed");
-        crate::secrets::note_values(std::slice::from_ref(&key));
-        key
-    })
+    static NOTED: std::sync::Once = std::sync::Once::new();
+    let key = haruspex_core::inference::local_llama_api_key();
+    NOTED.call_once(|| crate::secrets::note_values(&[key.to_string()]));
+    key
 }
 
 /// An origin no page has, for a host with no page that talks to llama-server
