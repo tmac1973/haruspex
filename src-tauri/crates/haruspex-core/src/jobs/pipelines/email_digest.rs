@@ -88,7 +88,7 @@ async fn fetch_candidates(
     account_ids: &[String],
     hours: u32,
 ) -> Result<(Vec<EmailCandidate>, Vec<String>), String> {
-    let configured = configured_email_accounts(&ctx.core.db);
+    let configured = configured_email_accounts(&ctx.core.db, &ctx.scope.db, ctx.scope.user_id());
     let mut candidates = Vec::new();
     let mut notes = Vec::new();
     for account_id in account_ids {

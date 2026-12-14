@@ -121,6 +121,13 @@ pub struct DavAccount {
     pub has_calendars: Option<bool>,
     #[serde(default)]
     pub has_contacts: Option<bool>,
+
+    /// The server user whose password store `password_ref` is in
+    /// (`tools::native::email::SECRET_OWNER`): set by Rust where it reads the
+    /// account for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub secret_owner: Option<String>,
 }
 
 /// By hand, so a `{:?}` in a log or an error never prints the password.
@@ -139,6 +146,7 @@ impl std::fmt::Debug for DavAccount {
             contacts_url,
             has_calendars,
             has_contacts,
+            secret_owner,
         } = self;
         f.debug_struct("DavAccount")
             .field("id", id)
@@ -153,6 +161,7 @@ impl std::fmt::Debug for DavAccount {
             .field("contacts_url", contacts_url)
             .field("has_calendars", has_calendars)
             .field("has_contacts", has_contacts)
+            .field("secret_owner", secret_owner)
             .finish()
     }
 }
@@ -192,7 +201,8 @@ impl DavAccount {
         match self.password_ref.as_deref() {
             Some(key) if self.password.is_empty() => {
                 crate::secrets::check_ref(key, "dav:")?;
-                crate::secrets::require(key, &format!("password for {}", self.label)).await
+                let key = crate::secrets::owned_key(self.secret_owner.as_deref(), key)?;
+                crate::secrets::require(&key, &format!("password for {}", self.label)).await
             }
             _ => Ok(self.password.clone()),
         }
@@ -299,6 +309,7 @@ mod tests {
             contacts_url: None,
             has_calendars: None,
             has_contacts: None,
+            secret_owner: None,
         }
     }
 

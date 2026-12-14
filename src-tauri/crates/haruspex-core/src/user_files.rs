@@ -131,6 +131,12 @@ pub fn prepare(db: &InstanceDb, data_dir: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The first admin, who [`prepare`] gave the data from before there were
+/// users; `None` on a server that never had users.
+pub fn first_admin(data_dir: &Path) -> Result<Option<String>, String> {
+    Ok(read_layout(data_dir)?.map(|layout| layout.moved_to))
+}
+
 /// Copy the data folder's file and move its folders to user `id`.
 fn move_to(db: &InstanceDb, data_dir: &Path, id: &str) -> Result<(), String> {
     let dir = user_dir(data_dir, id)?;
@@ -246,6 +252,8 @@ mod tests {
         assert!(!dir.path().join("images").exists());
         // What every user shares stays.
         assert!(dir.path().join("models").is_dir());
+
+        assert_eq!(first_admin(dir.path()).unwrap(), Some(ann.id.clone()));
 
         // Later starts change nothing.
         file.user().create_conversation("c2", "Again").unwrap();

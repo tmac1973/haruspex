@@ -194,8 +194,7 @@ Each user has their own chats, Code sessions, notebooks, jobs and their
 runs, memories, saved prompts, pictures, sounds, voices and skills, in
 `users/<id>/` in the data folder: a `haruspex.db` of their own beside those
 folders. What the server keeps once is shared: its settings, models, MCP
-servers, email and calendar accounts, cameras and search statistics, in the
-data folder's `haruspex.db`. The first time the server starts with users, it
+servers, cameras and search statistics, in the data folder's `haruspex.db`. The first time the server starts with users, it
 moves everything from before to the first admin, along with the devices
 paired before. A user added while the server runs gets their own data at the
 next start; until then they share what is there. Removing a user leaves
@@ -215,6 +214,17 @@ too. An admin's prompts, folders, notebooks and skills stay their own. The
 folders skills are read from (Settings → Skills → Other skill folders) are
 the server's: only an admin changes them. **Reset to defaults** forgets a
 user's own settings; an admin's also resets the server's.
+
+Email and calendar accounts are each user's too, and never fall back to the
+server's: a user with none has none. Their passwords are kept under the
+user's own prefix in the secret store (`u:<id>:email:…`, `u:<id>:dav:…`), so
+a browser's `secret_set` and `secret_delete` reach only the caller's own.
+Every other saved secret (API keys, proxy and MCP passwords) is the server's,
+and only an admin changes it. The first start after this change gives the
+accounts saved before there were users, and their passwords, to the first
+admin. Adding an account from a browser still waits on Settings →
+Integrations working there. MCP servers stay the server's: installing,
+saving, starting, stopping and signing them in is for admins.
 
 Data apart isn't a sandbox. A Code turn can still read and edit any folder
 the server can, and a job type that runs commands (autonomous coding) runs

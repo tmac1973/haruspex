@@ -8,24 +8,9 @@ use crate::camera::CameraConfig;
 use crate::dav::account::DavAccount;
 
 fn configured_dav_accounts(ctx: &ToolExecContext) -> Vec<DavAccount> {
-    let Some(db) = ctx.db.as_ref() else {
-        return Vec::new();
-    };
-    let val = get_section_value(db, SettingsSection::Integrations)
-        .ok()
-        .flatten();
-    let arr = val
-        .as_ref()
-        .and_then(|v| {
-            v.get("integrations")
-                .and_then(|i| i.get("dav"))
-                .or_else(|| v.get("dav"))
-                .and_then(|d| d.get("accounts"))
-                .and_then(|a| a.as_array())
-        })
-        .cloned()
-        .unwrap_or_default();
-    arr.into_iter()
+    haruspex_core::tools::native::email::turn_accounts(ctx, "dav")
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(|item| serde_json::from_value::<DavAccount>(item).ok())
         .collect()
 }

@@ -225,8 +225,13 @@ fn plan(running: &HashMap<i64, String>, wanted: &HashMap<i64, String>) -> (Vec<i
     (stop, start)
 }
 
-/// The watchers the saved Research by email jobs and email accounts call for.
-pub fn saved_entries(db: &crate::db::InstanceDb, user: &UserDb) -> Vec<EmailWatchEntry> {
+/// The watchers the saved Research by email jobs and email accounts of
+/// `user` call for. `owner` is their server user, whose passwords they use.
+pub fn saved_entries(
+    db: &crate::db::InstanceDb,
+    user: &UserDb,
+    owner: Option<&str>,
+) -> Vec<EmailWatchEntry> {
     let jobs: Vec<(i64, serde_json::Value)> = user
         .list_jobs()
         .unwrap_or_default()
@@ -242,7 +247,7 @@ pub fn saved_entries(db: &crate::db::InstanceDb, user: &UserDb) -> Vec<EmailWatc
             (job.id, config)
         })
         .collect();
-    let accounts = haruspex_core::tools::native::email::configured_email_accounts(db);
+    let accounts = haruspex_core::tools::native::email::configured_email_accounts(db, user, owner);
     entries_from_saved(&jobs, &accounts)
 }
 
@@ -312,8 +317,9 @@ impl EmailWatch {
         host: &EmailWatchHost,
         db: &crate::db::InstanceDb,
         user: &UserDb,
+        owner: Option<&str>,
     ) {
-        let entries = saved_entries(db, user);
+        let entries = saved_entries(db, user, owner);
         if !entries.is_empty() {
             self.set(host, entries);
         }
@@ -326,8 +332,9 @@ impl EmailWatch {
         host: &EmailWatchHost,
         db: &crate::db::InstanceDb,
         user: &UserDb,
+        owner: Option<&str>,
     ) {
-        self.set(host, saved_entries(db, user));
+        self.set(host, saved_entries(db, user, owner));
     }
 
     /// Watch exactly these jobs: start new ones, stop gone ones, and restart
@@ -447,7 +454,7 @@ impl UserEmailWatches {
                 .collect()
         };
         for (watch, scope) in watches {
-            watch.sync_from_database(&host(&scope), db, &scope.db);
+            watch.sync_from_database(&host(&scope), db, &scope.db, scope.user_id());
         }
     }
 

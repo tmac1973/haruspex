@@ -150,27 +150,76 @@ impl EmailService for NoopEmailService {
     }
 }
 
-/// Resolve configured email accounts from `SettingsSection::Integrations`.
-pub fn configured_email_accounts(db: &crate::db::InstanceDb) -> Vec<Value> {
-    crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
+/// The field an account carries naming whose secrets its password is
+/// among: the server user it was read for (`secrets::owned_key` in the
+/// services). Set here, where accounts are read for a user, and never taken
+/// from the window: an account without it resolves only the instance's.
+pub const SECRET_OWNER: &str = "secretOwner";
+
+/// Mark each of `accounts` as `owner`'s, and only theirs.
+pub fn stamp_owner(accounts: &mut [Value], owner: Option<&str>) {
+    for account in accounts {
+        let Some(object) = account.as_object_mut() else {
+            continue;
+        };
+        match owner {
+            Some(id) => {
+                object.insert(SECRET_OWNER.into(), Value::String(id.to_string()));
+            }
+            None => {
+                object.remove(SECRET_OWNER);
+            }
+        }
+    }
+}
+
+/// `kind`'s accounts (`email` or `dav`) in `SettingsSection::Integrations` as
+/// `user` sees it, each marked as `owner`'s.
+pub fn configured_accounts(
+    db: &crate::db::InstanceDb,
+    user: &crate::db::UserDb,
+    owner: Option<&str>,
+    kind: &str,
+) -> Vec<Value> {
+    let section = crate::settings::SettingsSection::Integrations;
+    let mut accounts = crate::settings::personal::get_section_value_for(db, user, section)
         .ok()
         .flatten()
         .and_then(|v| {
             v.get("integrations")
-                .and_then(|i| i.get("email"))
-                .or_else(|| v.get("email"))
+                .and_then(|i| i.get(kind))
+                .or_else(|| v.get(kind))
                 .and_then(|e| e.get("accounts"))
                 .and_then(|a| a.as_array())
                 .cloned()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    stamp_owner(&mut accounts, owner);
+    accounts
 }
 
-fn find_email_account(
+/// The email accounts `user` has configured, each marked as `owner`'s.
+pub fn configured_email_accounts(
     db: &crate::db::InstanceDb,
-    account_hint: Option<&str>,
-) -> Result<Value, String> {
-    let accounts = configured_email_accounts(db);
+    user: &crate::db::UserDb,
+    owner: Option<&str>,
+) -> Vec<Value> {
+    configured_accounts(db, user, owner, "email")
+}
+
+/// `kind`'s accounts (`email` or `dav`) of a turn's user, each marked as
+/// theirs.
+pub fn turn_accounts(ctx: &ToolExecContext, kind: &str) -> Result<Vec<Value>, String> {
+    let db = ctx.db.as_ref().ok_or("Database unavailable")?;
+    let user = ctx
+        .user_db
+        .clone()
+        .unwrap_or_else(|| crate::db::UserDb::over(db));
+    Ok(configured_accounts(db, &user, ctx.user_id(), kind))
+}
+
+fn find_email_account(ctx: &ToolExecContext, account_hint: Option<&str>) -> Result<Value, String> {
+    let accounts = turn_accounts(ctx, "email")?;
     let enabled: Vec<Value> = accounts
         .into_iter()
         .filter(|a| a.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true))
@@ -236,10 +285,7 @@ impl NativeTool for EmailListRecentTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let Some(db) = ctx.db.as_ref() else {
-            return ToolOutput::err("Database unavailable");
-        };
-        let account = match find_email_account(db, args.get("account").and_then(|v| v.as_str())) {
+        let account = match find_email_account(ctx, args.get("account").and_then(|v| v.as_str())) {
             Ok(a) => a,
             Err(e) => return ToolOutput::err(e),
         };
@@ -333,10 +379,7 @@ impl NativeTool for EmailReadTool {
         let Some(message_id) = args.get("message_id").and_then(|v| v.as_str()) else {
             return ToolOutput::err("missing required argument: message_id");
         };
-        let Some(db) = ctx.db.as_ref() else {
-            return ToolOutput::err("Database unavailable");
-        };
-        let account = match find_email_account(db, args.get("account").and_then(|v| v.as_str())) {
+        let account = match find_email_account(ctx, args.get("account").and_then(|v| v.as_str())) {
             Ok(a) => a,
             Err(e) => return ToolOutput::err(e),
         };
@@ -392,10 +435,7 @@ impl NativeTool for EmailReadFullTool {
         let Some(message_id) = args.get("message_id").and_then(|v| v.as_str()) else {
             return ToolOutput::err("missing required argument: message_id");
         };
-        let Some(db) = ctx.db.as_ref() else {
-            return ToolOutput::err("Database unavailable");
-        };
-        let account = match find_email_account(db, args.get("account").and_then(|v| v.as_str())) {
+        let account = match find_email_account(ctx, args.get("account").and_then(|v| v.as_str())) {
             Ok(a) => a,
             Err(e) => return ToolOutput::err(e),
         };

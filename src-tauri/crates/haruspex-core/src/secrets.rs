@@ -20,6 +20,36 @@ pub trait SecretStore: Send + Sync {
     }
 }
 
+/// The kinds of secret each server user has their own of (#1782): their email
+/// and calendar passwords. On a server with users one is kept as
+/// `u:<user id>:<key>` ([`owned_key`]), so two users' accounts with the same
+/// key never share a password, and nobody reaches another's.
+pub const PERSONAL_NAMESPACES: &[&str] = &["email:", "dav:"];
+
+/// Whether `key` is of a kind each user has their own of.
+pub fn is_personal(key: &str) -> bool {
+    PERSONAL_NAMESPACES.iter().any(|ns| key.starts_with(ns))
+}
+
+/// Where `key` is kept for `owner`, the server user it belongs to: under
+/// their prefix when it is a [`PERSONAL_NAMESPACES`] key and there is an
+/// owner; as it is otherwise (the desktop, a server with no users, and the
+/// instance's own secrets).
+pub fn owned_key(owner: Option<&str>, key: &str) -> Result<String, String> {
+    match owner {
+        Some(id) if is_personal(key) => {
+            // `user_files::is_user_id`, which this module can't reach without a cycle.
+            let is_user_id =
+                uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id);
+            if !is_user_id {
+                return Err(format!("{id:?} is not a user"));
+            }
+            Ok(format!("u:{id}:{key}"))
+        }
+        _ => Ok(key.to_string()),
+    }
+}
+
 /// In-memory [`SecretStore`] for unit/integration tests and headless harnesses.
 #[derive(Clone, Default, Debug)]
 pub struct MemorySecretStore {

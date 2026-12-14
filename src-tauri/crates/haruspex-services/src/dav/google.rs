@@ -570,6 +570,7 @@ mod tests {
             contacts_url: None,
             has_calendars: None,
             has_contacts: None,
+            secret_owner: None,
         };
         let commands = super::super::commands::dav_list_events(
             vec![account.clone()],

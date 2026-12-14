@@ -499,7 +499,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("mcp_run_setup_command", HostRpcAccess::Drive),
     // The secret store, write-only: a browser saves or deletes a secret (a
     // token it was given) and never reads one back. Keys stay in the
-    // namespaces the window may write (`secrets::webview_set`).
+    // namespaces the window may write, and on a server with users a user's
+    // own go under their prefix and the rest are an admin's to change
+    // (`secrets::key_for_caller`).
     ("secret_available", HostRpcAccess::Read),
     ("secret_store_kind", HostRpcAccess::Read),
     ("secret_set", HostRpcAccess::Drive),
@@ -657,12 +659,40 @@ async fn llama_server_action(env: &dyn HostRpcEnv, action: &str) -> Result<Value
     }
 }
 
+/// Commands that change what the instance runs for everyone: its MCP
+/// servers, their installs, sign-ins and setup commands. On a server with
+/// users only an admin may run them (#1782), as only an admin's turns may
+/// run commands (#1802); each user gets MCP servers of their own later.
+const INSTANCE_CHANGES: &[&str] = &[
+    "mcp_install_server",
+    "mcp_cancel_install",
+    "mcp_uninstall_server",
+    "mcp_start_server",
+    "mcp_stop_server",
+    "mcp_servers_save",
+    "mcp_run_setup_command",
+    "mcp_remote_sign_in_start",
+    "mcp_remote_sign_in_wait",
+    "mcp_remote_sign_in_cancel",
+    "mcp_remote_sign_out",
+];
+
+/// Why `caller` may not run `cmd`, when they may not.
+fn refused(cmd: &str, caller: &HostRpcCaller) -> Option<String> {
+    (INSTANCE_CHANGES.contains(&cmd) && caller.user_id.is_some() && !caller.admin).then(|| {
+        "Only an admin can change this: it applies to everyone on this server.".to_string()
+    })
+}
+
 async fn call(
     env: Arc<dyn HostRpcEnv>,
     cmd: &str,
     args: Value,
     caller: HostRpcCaller,
 ) -> Result<Value, String> {
+    if let Some(why) = refused(cmd, &caller) {
+        return Err(why);
+    }
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
     // The caller's own tables: their cached pictures and sounds.
@@ -989,12 +1019,14 @@ async fn call(
         "secret_store_kind" => to_json(crate::secrets::store_kind().await),
         "secret_set" => {
             let a: SecretValue = parse(args)?;
-            crate::secrets::webview_set(a.key, a.value).await?;
+            let key = crate::secrets::key_for_caller(who, caller.admin, &a.key)?;
+            crate::secrets::set(&key, &a.value).await?;
             Ok(Value::Null)
         }
         "secret_delete" => {
             let a: SecretKey = parse(args)?;
-            crate::secrets::webview_delete(a.key).await?;
+            let key = crate::secrets::key_for_caller(who, caller.admin, &a.key)?;
+            crate::secrets::delete(&key).await?;
             Ok(Value::Null)
         }
         "mcp_run_setup_command" => {
@@ -1197,6 +1229,22 @@ async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_admin_changes_the_servers_mcp_servers() {
+        let user = |admin| HostRpcCaller {
+            user_id: Some("0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80".into()),
+            admin,
+        };
+        for cmd in INSTANCE_CHANGES {
+            assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
+            assert!(refused(cmd, &user(false)).is_some(), "{cmd}");
+            assert!(refused(cmd, &user(true)).is_none(), "{cmd}");
+            // The desktop, and a server with no users.
+            assert!(refused(cmd, &HostRpcCaller::default()).is_none(), "{cmd}");
+        }
+        assert!(refused("mcp_server_status", &user(false)).is_none());
+    }
 
     #[test]
     fn only_a_key_settings_pairs_with_openrouter_is_sent_there() {

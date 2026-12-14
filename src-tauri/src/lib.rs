@@ -674,6 +674,7 @@ pub fn run() {
                                 &integrations::email::watch_host::watch_host(&srv_app),
                                 &srv_db,
                                 &srv_app.state::<haruspex_core::db::UserDb>(),
+                                None,
                             );
                         server::auto_start_local_server_if_configured(srv_app, srv_db).await;
                     });

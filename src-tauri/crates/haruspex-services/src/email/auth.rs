@@ -80,6 +80,13 @@ pub struct EmailAccount {
     #[ts(optional)]
     pub password_ref: Option<String>,
 
+    /// The server user whose password store `password_ref` is in
+    /// (`tools::native::email::SECRET_OWNER`): set by Rust where it reads the
+    /// account for them, and by the browser commands from the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub secret_owner: Option<String>,
+
     // --- IMAP endpoint ---
     pub imap_host: String,
     pub imap_port: u16,
@@ -109,6 +116,7 @@ impl std::fmt::Debug for EmailAccount {
             smtp_host,
             smtp_port,
             smtp_tls,
+            secret_owner,
         } = self;
         f.debug_struct("EmailAccount")
             .field("id", id)
@@ -125,6 +133,7 @@ impl std::fmt::Debug for EmailAccount {
             .field("smtp_host", smtp_host)
             .field("smtp_port", smtp_port)
             .field("smtp_tls", smtp_tls)
+            .field("secret_owner", secret_owner)
             .finish()
     }
 }
@@ -183,7 +192,8 @@ impl EmailAccount {
             return Ok(self.clone());
         };
         crate::secrets::check_ref(key, "email:")?;
-        match store.get(key)? {
+        let key = crate::secrets::owned_key(self.secret_owner.as_deref(), key)?;
+        match store.get(&key)? {
             Some(password) => Ok(EmailAccount {
                 password,
                 ..self.clone()
@@ -209,7 +219,8 @@ pub async fn resolve(account: &EmailAccount) -> Result<EmailAccount, String> {
         return Ok(account.clone());
     };
     crate::secrets::check_ref(key, "email:")?;
-    match crate::secrets::get(key).await? {
+    let key = crate::secrets::owned_key(account.secret_owner.as_deref(), key)?;
+    match crate::secrets::get(&key).await? {
         Some(password) => Ok(EmailAccount {
             password,
             ..account.clone()
@@ -237,6 +248,7 @@ mod tests {
             email_address: "alice@example.com".into(),
             password: "hunter2".into(),
             password_ref: None,
+            secret_owner: None,
             imap_host: "imap.example.com".into(),
             imap_port: 993,
             imap_tls: TlsMode::Implicit,
@@ -291,6 +303,25 @@ mod tests {
         a.password_ref = Some("email:test-1".into());
         assert!(a.validate().is_ok());
         assert_eq!(a.resolved_from(&store).unwrap().password, "from-keychain");
+    }
+
+    #[test]
+    fn a_users_account_reads_only_their_own_password() {
+        let ann = "0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80";
+        let bob = "7d1f0c2a-5b6e-4a8d-9c3f-1e2d3c4b5a69";
+        let store = Memory::default();
+        store.set("email:test-1", "the-instances").unwrap();
+        store
+            .set(&format!("u:{ann}:email:test-1"), "anns-password")
+            .unwrap();
+        let mut a = sample_account();
+        a.password = String::new();
+        a.password_ref = Some("email:test-1".into());
+        a.secret_owner = Some(ann.into());
+        assert_eq!(a.resolved_from(&store).unwrap().password, "anns-password");
+        // The same account saved by Bob finds nothing of Ann's.
+        a.secret_owner = Some(bob.into());
+        assert!(a.resolved_from(&store).is_err());
     }
 
     #[test]

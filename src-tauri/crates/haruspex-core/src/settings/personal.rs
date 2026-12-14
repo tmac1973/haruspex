@@ -8,6 +8,12 @@
 //! them without the Settings scope. A personal key they never set reads the
 //! instance's value, so an admin's choice is the house default.
 //!
+//! Their email and calendar accounts are theirs alone (`integrations`,
+//! [`OWN_ONLY`]): a user who has none reads none, not the instance's, and the
+//! passwords are kept under their own prefix (`secrets::owned_key` in the
+//! services). [`take_accounts`] moves the accounts saved before there were
+//! users to the first admin.
+//!
 //! On the desktop, and on a server with no users, a user's file is the
 //! instance's, so every read and write here is the plain one.
 
@@ -47,6 +53,7 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "reasoningEffort",
     "reasoningEffortDefaulted",
     // integrations
+    "integrations",
     "memoryEnabled",
     "memoryConfirmWrites",
     // media
@@ -67,9 +74,16 @@ pub const PERSONAL_KEYS: &[&str] = &[
 ];
 
 /// Parts of a personal key that belong to the instance: `skills.extraDirs`
-/// names folders on the server to read skills from. Every user reads the
-/// instance's, and only an admin changes it.
-const ADMIN_PARTS: &[(&str, &str)] = &[("skills", "extraDirs")];
+/// names folders on the server to read skills from, and `integrations.mcp`
+/// the MCP servers it runs. Every user reads the instance's, and only an
+/// admin changes them.
+const ADMIN_PARTS: &[(&str, &str)] = &[("skills", "extraDirs"), ("integrations", "mcp")];
+
+/// Personal keys that never fall back to the instance's value: a user who
+/// never set one has only its [`ADMIN_PARTS`]. Email and calendar accounts
+/// are one person's, and the instance's are an admin's from before there
+/// were users.
+const OWN_ONLY: &[&str] = &["integrations"];
 
 /// The personal keys an admin's choice is also the house default of: a user
 /// who never set one reads the last value an admin gave it. The rest (their
@@ -117,15 +131,32 @@ pub fn get_section_value_for(
 }
 
 /// `base` with `own`'s personal keys laid over it, and the instance's
-/// [`ADMIN_PARTS`] put back in them.
+/// [`ADMIN_PARTS`] put back in them. An [`OWN_ONLY`] key `own` lacks keeps
+/// only the instance's admin parts.
 fn overlay(base: Option<Value>, own: Option<Value>) -> Option<Value> {
-    let Some(Value::Object(own)) = own else {
-        return base;
+    let own = match own {
+        Some(Value::Object(own)) => own,
+        _ => Map::new(),
     };
     let mut merged = match base {
         Some(Value::Object(map)) => map,
-        _ => Map::new(),
+        other => {
+            if own.is_empty() {
+                return other;
+            }
+            Map::new()
+        }
     };
+    for key in OWN_ONLY {
+        if own.contains_key(*key) {
+            continue;
+        }
+        if let Some(shared) = merged.get(*key).cloned() {
+            let mut kept = Value::Object(Map::new());
+            keep_admin_parts(key, &mut kept, Some(&shared));
+            merged.insert((*key).to_string(), kept);
+        }
+    }
     for (key, mut value) in own {
         if is_personal_key(&key) {
             keep_admin_parts(&key, &mut value, merged.get(&key));
@@ -154,9 +185,6 @@ pub fn load_all_frontend_for(
     }
     for &section in SettingsSection::FRONTEND_SECTIONS {
         let own = get_section_value(&user.settings_file(), section)?;
-        if own.is_none() {
-            continue;
-        }
         let base = snapshot.sections.remove(section.as_str());
         if let Some(merged) = overlay(base, own) {
             snapshot
@@ -212,7 +240,16 @@ pub fn put_personal_keys(
         if let Some(shared) = shared.as_mut() {
             keep_admin_parts(key, shared, None);
         }
-        if !own.contains_key(key) && shared.as_ref() == Some(&value) {
+        let follows = !OWN_ONLY.contains(&key.as_str());
+        // A `[REDACTED]` the window read and sent back keeps what it stood
+        // for: theirs, or the instance's value they were shown.
+        let shown = own.get(key).or(shared.as_ref().filter(|_| follows));
+        if !super::preserve_redacted_values(shown, &mut value) {
+            return Err(RemoteSettingsError::BadRequest(format!(
+                "Setting '{key}' contains a [REDACTED] placeholder with no existing value"
+            )));
+        }
+        if follows && !own.contains_key(key) && shared.as_ref() == Some(&value) {
             continue;
         }
         own.insert(key.clone(), value);
@@ -261,6 +298,114 @@ pub fn reset_personal(user: &UserDb) -> Result<(), String> {
         .map(|s| s.as_str())
         .collect();
     user.settings_file().settings_delete_sections(&names)
+}
+
+/// The instance's [`OWN_ONLY`] settings less their [`ADMIN_PARTS`]: the
+/// accounts saved before there were users, which [`take_accounts`] moves.
+/// `None` when there are none.
+pub fn accounts_to_take(instance: &InstanceDb) -> Result<Option<Value>, String> {
+    let Some(Value::Object(shared)) = get_section_value(instance, SettingsSection::Integrations)?
+    else {
+        return Ok(None);
+    };
+    let mut moving = Map::new();
+    for key in OWN_ONLY {
+        let Some(value) = shared.get(*key) else {
+            continue;
+        };
+        let mut personal = value.clone();
+        keep_admin_parts(key, &mut personal, None);
+        if !personal.as_object().is_some_and(Map::is_empty) {
+            moving.insert((*key).to_string(), personal);
+        }
+    }
+    Ok((!moving.is_empty()).then_some(Value::Object(moving)))
+}
+
+/// Move [`accounts_to_take`] to `user`, the first admin, leaving the
+/// instance only their [`ADMIN_PARTS`]. Returns what moved; `None` when there
+/// was nothing to. Safe to call at every start: a user who already has their
+/// own keeps them, and the instance's are cleared all the same.
+pub fn take_accounts(instance: &InstanceDb, user: &UserDb) -> Result<Option<Value>, String> {
+    if user.same_file_as(instance) {
+        return Ok(None);
+    }
+    let Some(Value::Object(moving)) = accounts_to_take(instance)? else {
+        return Ok(None);
+    };
+    let section = SettingsSection::Integrations;
+    let mut shared = get_section_value(instance, section)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let file = user.settings_file();
+    let mut own = get_section_value(&file, section)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    for (key, personal) in &moving {
+        if !own.contains_key(key) {
+            own.insert(key.clone(), personal.clone());
+        }
+        let mut kept = Value::Object(Map::new());
+        keep_admin_parts(key, &mut kept, shared.get(key));
+        shared.insert(key.clone(), kept);
+    }
+    put_section_value(&file, section, &Value::Object(own))?;
+    put_section_value(instance, section, &Value::Object(shared))?;
+    Ok(Some(Value::Object(moving)))
+}
+
+/// The secret-store keys `accounts` (what [`accounts_to_take`] returns) keep
+/// their passwords under: each email and calendar account's `passwordRef`.
+pub fn password_refs(accounts: &Value) -> Vec<String> {
+    let mut refs = Vec::new();
+    for kind in ["email", "dav"] {
+        let list = accounts
+            .get("integrations")
+            .and_then(|i| i.get(kind))
+            .and_then(|k| k.get("accounts"))
+            .and_then(Value::as_array);
+        for account in list.into_iter().flatten() {
+            if let Some(key) = account.get("passwordRef").and_then(Value::as_str) {
+                if crate::secrets::is_personal(key) {
+                    refs.push(key.to_string());
+                }
+            }
+        }
+    }
+    refs
+}
+
+/// Give the email and calendar accounts saved before there were users to
+/// `admin`, the first admin (`user_files::first_admin`), whose file is
+/// `admin_db`: their passwords move under the admin's prefix
+/// (`secrets::owned_key`) first, then the accounts into the admin's own
+/// settings ([`take_accounts`]). Every start calls it; once done it finds
+/// nothing to move. A stop between the two leaves the passwords moved and the
+/// accounts still to move, which the next start finishes.
+pub fn give_accounts(
+    instance: &InstanceDb,
+    admin: &str,
+    admin_db: &UserDb,
+    secrets: &dyn crate::secrets::SecretStore,
+) -> Result<(), String> {
+    if admin_db.same_file_as(instance) {
+        return Ok(());
+    }
+    let Some(accounts) = accounts_to_take(instance)? else {
+        return Ok(());
+    };
+    for key in password_refs(&accounts) {
+        let Some(value) = secrets.get_secret(&key)? else {
+            continue;
+        };
+        secrets.set_secret(&crate::secrets::owned_key(Some(admin), &key)?, &value)?;
+        secrets.delete_secret(&key)?;
+    }
+    take_accounts(instance, admin_db)?;
+    log::info!(
+        "[users] the email and calendar accounts saved before there were users are now the first admin's"
+    );
+    Ok(())
 }
 
 /// The instance's `key` with `value`'s [`ADMIN_PARTS`] put in it; `None`
@@ -461,6 +606,144 @@ mod tests {
         let skills = value_for(&instance, &bob, "skills").unwrap();
         assert_eq!(skills["extraDirs"], json!(["/srv/skills"]));
         assert_eq!(skills["disabled"], json!(["x"]));
+    }
+
+    #[test]
+    fn a_user_never_reads_the_instances_accounts() {
+        let (instance, bob) = server();
+        put_section_value(
+            &instance,
+            SettingsSection::Integrations,
+            &json!({ "integrations": {
+                "email": { "accounts": [{ "id": "ann-mail" }] },
+                "mcp": { "servers": [{ "id": "files" }] }
+            } }),
+        )
+        .unwrap();
+        assert_eq!(
+            value_for(&instance, &bob, "integrations"),
+            Some(json!({ "mcp": { "servers": [{ "id": "files" }] } }))
+        );
+        // Their own accounts, sent with the instance's MCP servers changed.
+        put_personal_keys(
+            &instance,
+            &bob,
+            SettingsSection::Integrations,
+            &json!({ "integrations": {
+                "email": { "accounts": [{ "id": "bob-mail" }] },
+                "mcp": { "servers": [] }
+            } }),
+        )
+        .unwrap();
+        let seen = value_for(&instance, &bob, "integrations").unwrap();
+        assert_eq!(seen["email"]["accounts"][0]["id"], json!("bob-mail"));
+        assert_eq!(seen["mcp"]["servers"][0]["id"], json!("files"));
+        let all = load_all_frontend_for(&instance, &UserDb::open_in_memory()).unwrap();
+        assert_eq!(
+            all.sections["integrations"]["integrations"],
+            json!({ "mcp": { "servers": [{ "id": "files" }] } })
+        );
+    }
+
+    #[test]
+    fn a_secret_read_back_redacted_keeps_its_value() {
+        let (instance, bob) = server();
+        let mine = json!({ "integrations": {
+            "email": { "accounts": [{ "id": "e1", "passwordRef": "email:e1" }] }
+        } });
+        put_personal_keys(&instance, &bob, SettingsSection::Integrations, &mine).unwrap();
+        let echoed = json!({ "integrations": {
+            "email": { "accounts": [{ "id": "e1", "passwordRef": "[REDACTED]" }] }
+        } });
+        put_personal_keys(&instance, &bob, SettingsSection::Integrations, &echoed).unwrap();
+        let seen = value_for(&instance, &bob, "integrations").unwrap();
+        assert_eq!(
+            seen["email"]["accounts"][0]["passwordRef"],
+            json!("email:e1")
+        );
+        // A placeholder with nothing behind it is refused, not saved.
+        let other = UserDb::open_in_memory();
+        assert!(
+            put_personal_keys(&instance, &other, SettingsSection::Integrations, &echoed).is_err()
+        );
+    }
+
+    #[test]
+    fn the_accounts_from_before_users_go_to_the_first_admin() {
+        let (instance, ann) = server();
+        let bob = UserDb::open_in_memory();
+        let saved = json!({ "integrations": {
+            "email": { "accounts": [{ "id": "e1", "passwordRef": "email:e1" }] },
+            "dav": { "accounts": [] },
+            "mcp": { "servers": [{ "id": "files" }] }
+        }, "browserPath": "/usr/bin/chromium" });
+        put_section_value(&instance, SettingsSection::Integrations, &saved).unwrap();
+
+        let moved = take_accounts(&instance, &ann).unwrap().unwrap();
+        assert_eq!(
+            moved["integrations"]["email"]["accounts"][0]["passwordRef"],
+            json!("email:e1")
+        );
+        let seen = value_for(&instance, &ann, "integrations").unwrap();
+        assert_eq!(seen["email"]["accounts"][0]["id"], json!("e1"));
+        assert_eq!(seen["mcp"]["servers"][0]["id"], json!("files"));
+        let shared = get_section_value(&instance, SettingsSection::Integrations)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            shared["integrations"],
+            json!({ "mcp": { "servers": [{ "id": "files" }] } })
+        );
+        assert_eq!(shared["browserPath"], json!("/usr/bin/chromium"));
+        assert_eq!(
+            value_for(&instance, &bob, "integrations"),
+            Some(json!({ "mcp": { "servers": [{ "id": "files" }] } }))
+        );
+        // A second start finds nothing left to move.
+        assert_eq!(take_accounts(&instance, &ann).unwrap(), None);
+    }
+
+    #[test]
+    fn the_accounts_passwords_go_to_the_first_admin_with_them() {
+        use crate::secrets::{MemorySecretStore, SecretStore};
+        let (instance, anns) = server();
+        let ann = "0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80";
+        put_section_value(
+            &instance,
+            SettingsSection::Integrations,
+            &json!({ "integrations": {
+                "email": { "accounts": [{ "id": "e1", "passwordRef": "email:e1" }] },
+                "dav": { "accounts": [{ "id": "d1", "passwordRef": "dav:d1" }] },
+                "mcp": { "servers": [] }
+            } }),
+        )
+        .unwrap();
+        let secrets = MemorySecretStore::new()
+            .with_secret("email:e1", "mail-password")
+            .with_secret("dav:d1", "calendar-password")
+            .with_secret("apikey:k1", "the-instances-key");
+
+        give_accounts(&instance, ann, &anns, &secrets).unwrap();
+        let get = |key: &str| secrets.get_secret(key).unwrap();
+        assert_eq!(
+            get(&format!("u:{ann}:email:e1")).as_deref(),
+            Some("mail-password")
+        );
+        assert_eq!(
+            get(&format!("u:{ann}:dav:d1")).as_deref(),
+            Some("calendar-password")
+        );
+        assert_eq!(get("email:e1"), None);
+        assert_eq!(get("apikey:k1").as_deref(), Some("the-instances-key"));
+        let seen = value_for(&instance, &anns, "integrations").unwrap();
+        assert_eq!(seen["email"]["accounts"][0]["id"], json!("e1"));
+
+        // The next start has nothing left to move.
+        give_accounts(&instance, ann, &anns, &secrets).unwrap();
+        assert_eq!(
+            get(&format!("u:{ann}:email:e1")).as_deref(),
+            Some("mail-password")
+        );
     }
 
     #[test]

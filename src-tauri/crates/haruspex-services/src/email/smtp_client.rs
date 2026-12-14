@@ -362,6 +362,7 @@ mod tests {
             email_address: "me@example.com".into(),
             password: "pw".into(),
             password_ref: None,
+            secret_owner: None,
             imap_host: "imap.example.com".into(),
             imap_port: 993,
             imap_tls: TlsMode::Implicit,
