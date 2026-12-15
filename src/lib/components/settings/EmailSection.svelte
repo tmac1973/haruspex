@@ -6,7 +6,7 @@
 	 * mutation. Each account renders through `EmailAccountForm`; this
 	 * component owns the add/update/delete CRUD around that.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { onMount } from 'svelte';
 	import {
 		getSettings,
@@ -28,7 +28,7 @@
 
 	async function loadEmailPresets() {
 		try {
-			emailPresets = await invoke<EmailProviderPreset[]>('email_list_providers');
+			emailPresets = await rpc.email_list_providers();
 		} catch (e) {
 			console.error('email_list_providers failed:', e);
 		}
@@ -61,7 +61,7 @@
 
 	/** The backend keeps a logged-in session per account; an edit must not reuse it. */
 	function forgetSession(id: string) {
-		void invoke('email_forget_session', { accountId: id }).catch(() => {});
+		void rpc.email_forget_session({ accountId: id }).catch(() => {});
 	}
 
 	function updateEmailAccount(id: string, next: EmailAccount) {

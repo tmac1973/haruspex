@@ -295,6 +295,7 @@
 	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>([
 		'apiKeys',
 		'network',
+		'integrations',
 		'mcp',
 		'remote',
 		'skills',

@@ -18,15 +18,20 @@
 	 * A Google account is the third: "Sign in with Google" runs the consent in
 	 * the browser, and Rust keeps the refresh token in the secret store — only
 	 * its key comes back here. Offered only by builds that carry Haruspex's
-	 * OAuth client.
+	 * OAuth client. In a browser on haruspex-server it may end with a pasted
+	 * address (`stores/googleSignIn.ts`).
 	 */
 	import { onMount } from 'svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { getSettings, setDavAccounts } from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
 	import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
 	import type { DavKind } from '#lib/ipc/gen/DavKind.ts';
-	import type { GoogleSignIn } from '#lib/ipc/gen/GoogleSignIn.ts';
+	import {
+		cancelGoogleSignIn,
+		pasteGoogleSignIn,
+		signInWithGoogle as googleSignIn
+	} from '#lib/stores/googleSignIn.ts';
 	import type { DavCollections } from '#lib/ipc/gen/DavCollections.ts';
 	import { forgetDavPassword, withStoredDavPassword } from '#lib/stores/davSecrets.ts';
 	import {
@@ -52,12 +57,32 @@
 	let signingIn = $state<string | null>(null);
 	/** A sign-in that failed before its account existed. */
 	let googleError = $state('');
+	/** Set when the browser must paste back the address Google's tab ended on. */
+	let askPaste = $state(false);
+	let pasted = $state('');
+	let pasteError = $state('');
 
 	onMount(() => {
-		void invoke<boolean>('google_sign_in_available')
+		void rpc
+			.google_sign_in_available()
 			.then((ok) => (googleAvailable = ok))
 			.catch(() => (googleAvailable = false));
 	});
+
+	async function submitPaste(): Promise<void> {
+		pasteError = '';
+		try {
+			await pasteGoogleSignIn(pasted);
+			askPaste = false;
+			pasted = '';
+		} catch (e) {
+			pasteError = errMessage(e);
+		}
+	}
+
+	function cancelSignIn(): void {
+		if (signingIn) void cancelGoogleSignIn(signingIn).catch(() => {});
+	}
 
 	/** Sign in to Google, for a new account or again for an existing one. */
 	async function signInWithGoogle(existing?: DavAccount): Promise<void> {
@@ -66,10 +91,7 @@
 		googleError = '';
 		errors = { ...errors, [id]: '' };
 		try {
-			const result = await invoke<GoogleSignIn>('google_sign_in', {
-				accountId: id,
-				proxy: getSettings().proxy
-			});
+			const result = await googleSignIn(id, () => (askPaste = true));
 			const account: DavAccount = {
 				id,
 				kind: 'google',
@@ -91,6 +113,9 @@
 			else googleError = errMessage(e);
 		} finally {
 			signingIn = null;
+			askPaste = false;
+			pasted = '';
+			pasteError = '';
 		}
 	}
 
@@ -112,7 +137,7 @@
 		persist(accounts.filter((a) => a.id !== account.id));
 		// Tell Google first, while the token can still be read.
 		if (account.kind === 'google') {
-			await invoke('google_sign_out', { account, proxy: getSettings().proxy }).catch(() => {});
+			await rpc.google_sign_out({ account, proxy: getSettings().proxy }).catch(() => {});
 		}
 		void forgetDavPassword(account);
 	}
@@ -153,7 +178,7 @@
 		account = accounts.find((a) => a.id === account.id) ?? account;
 		errors = { ...errors, [account.id]: '' };
 		try {
-			const collections = await invoke<DavCollections>('dav_discover_collections', {
+			const collections = await rpc.dav_discover_collections({
 				account,
 				proxy: getSettings().proxy
 			});
@@ -215,6 +240,31 @@
 		<button type="button" onclick={() => add('ics')}>Add a calendar link</button>
 		<button type="button" onclick={() => add('dav')}>Add a server account</button>
 	</div>
+	{#if signingIn}
+		<p class="sign-in">
+			Finish signing in in the Google tab.
+			<button type="button" class="link-button" onclick={cancelSignIn}>Cancel</button>
+		</p>
+		{#if askPaste}
+			<form
+				class="sign-in paste"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void submitPaste();
+				}}
+			>
+				<input
+					type="url"
+					bind:value={pasted}
+					placeholder="Address the Google tab ended on"
+					aria-label="Address the Google tab ended on"
+					title="Haruspex's Google sign-in sends you back to 127.0.0.1, which this browser can't reach. After you allow access, copy the address from the tab's address bar."
+				/>
+				<button type="submit" disabled={!pasted.trim()}>Finish</button>
+			</form>
+			{#if pasteError}<p class="error">{pasteError}</p>{/if}
+		{/if}
+	{/if}
 	{#if googleError}
 		<p class="error">{googleError}</p>
 	{/if}
@@ -388,5 +438,23 @@
 	}
 	.danger {
 		color: var(--danger, #ef4444);
+	}
+	.sign-in {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+		font-size: 0.9em;
+	}
+	.paste input {
+		flex: 1;
+		min-width: 0;
+	}
+	.link-button {
+		background: none;
+		border: none;
+		padding: 0;
+		color: var(--accent, #14b8a6);
+		cursor: pointer;
 	}
 </style>

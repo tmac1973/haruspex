@@ -277,6 +277,16 @@ async fn run(options: Options) -> Result<(), String> {
         log::info!("[server] metrics at /api/v1/metrics");
     }
     owner.set_preview(server.preview.clone());
+    if let Some(file) = &options.google_client {
+        let json = std::fs::read_to_string(file)
+            .map_err(|e| format!("Can't read --google-client {}: {e}", file.display()))?;
+        haruspex_services::dav::google::use_own_client(&json)
+            .map_err(|e| format!("--google-client {}: {e}", file.display()))?;
+        log::info!(
+            "[server] Google sign-in uses the client in {}",
+            file.display()
+        );
+    }
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
     // Guest chat as Settings → Guest chat saved it, on the port and network

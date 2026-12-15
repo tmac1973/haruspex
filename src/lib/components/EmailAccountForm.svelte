@@ -15,7 +15,7 @@
 	 * when there is one (`stores/emailSecrets`). The field never shows a
 	 * stored password; empty means "keep the one saved".
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { untrack } from 'svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { EmailAccount, EmailProviderId, EmailTlsMode } from '#lib/stores/settings.ts';
@@ -124,8 +124,8 @@
 	/** Log in to IMAP, and to SMTP too when sending is allowed. */
 	async function checkLogins() {
 		const account = testPayload();
-		await invoke('email_test_connection', { account });
-		if (sendEnabled) await invoke('email_test_smtp', { account });
+		await rpc.email_test_connection({ account });
+		if (sendEnabled) await rpc.email_test_smtp({ account });
 	}
 
 	async function testConnection() {

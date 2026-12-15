@@ -343,6 +343,7 @@ approve, but not change settings.
 | `--cert`, `--key`           | a certificate the server makes (see "Use your own certificate")                     |
 | `--trusted-proxy`           | none (see "Use your own certificate, or a reverse proxy")                           |
 | `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                               |
+| `--google-client FILE`      | the built-in Google client (see "Users": **Sign in with Google**)                   |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
@@ -367,6 +368,7 @@ trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
 metrics-token-file = "metrics-token"
 notify-email-to = "admin@example.com"
 # notify-email-account = "server@example.com"
+# google-client = "google-web-client.json"
 # resources = "/opt/haruspex-server"
 # web = "/opt/haruspex-server/build"
 ```
@@ -470,13 +472,11 @@ paths. A server has no window, so a paired device with the Settings
 permission administers it instead. From its browser it can change
 Settings → Remote control (add devices, give them a new link, revoke them,
 turn on **Allow remote shell access**), Guest chat (see "Let guests chat"),
-API keys, Network, MCP servers, Skills and Cameras, as well as everything
-any device with Settings can. Secrets can be set from it but are never sent
-back to a browser.
-Integrations (email, calendars) still need desktop commands, so its page
-says it doesn't work in a browser yet. A trusted computer ("These
-computers", "My whole network") never administers, whatever Settings →
-Remote control allows it.
+API keys, Network, Integrations (email, calendars and contacts), MCP
+servers, Skills and Cameras, as well as everything any device with Settings
+can. Secrets can be set from it but are never sent back to a browser. A
+trusted computer ("These computers", "My whole network") never administers,
+whatever Settings → Remote control allows it.
 
 Settings → Skills lists the admin's own skills (`users/<id>/skills`, or
 `<data>/skills` on a server with no users), the folders added under
@@ -692,8 +692,24 @@ server's own login.
 device's browser: the service sends it back to the address that browser uses
 for the server, at `/oauth/callback`. A service that only takes a
 `127.0.0.1` redirect leaves the tab on a page that won't load, and the card
-asks for that address. Signing a calendar in to Google still needs the
-desktop app.
+asks for that address.
+
+**Sign in with Google** (Settings → Integrations → Calendar & Contacts) works
+from a browser too. Haruspex's built-in Google client is a Desktop client,
+which Google lets redirect only to `127.0.0.1`, so the tab ends on a page
+that won't load and the section asks for its address
+(`oauth_redirect::deliver_url`); a browser on the server's own computer
+needs no paste. To skip the paste, register a client of your own in Google
+Cloud Console: an OAuth client of type **Web application** with the
+authorized redirect URI `https://ADDRESS/oauth/callback`, where `ADDRESS` is
+how browsers reach the server (a real certificate's name: Google refuses an
+IP address). Enable the Google Calendar API and People API in its project,
+download the client's JSON and start the server with
+`--google-client FILE` (or `google-client` in the config file). Tokens one
+client issued don't refresh with another, so accounts signed in before must
+sign in again. The email and calendar commands a browser calls run with the
+caller's own saved passwords, never another user's, through Settings →
+Network's proxy as stored.
 
 ## Move a user to another server
 
@@ -1038,4 +1054,3 @@ with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
   (`/api/v1/op`), screen capture and keeping the computer awake.
 - Other computers: the Other computers list lives in the desktop app. A
   new device's link has no QR code.
-- Settings → Integrations from a browser.
