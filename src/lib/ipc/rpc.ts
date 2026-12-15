@@ -11,6 +11,28 @@ import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { CameraAimArgs } from '#lib/ipc/gen/CameraAimArgs.ts';
+import type { CameraAimResult } from '#lib/ipc/gen/CameraAimResult.ts';
+import type { CameraAlertSendArgs } from '#lib/ipc/gen/CameraAlertSendArgs.ts';
+import type { CameraCaps } from '#lib/ipc/gen/CameraCaps.ts';
+import type { CameraConfigArgs } from '#lib/ipc/gen/CameraConfigArgs.ts';
+import type { CameraDeviceArgs } from '#lib/ipc/gen/CameraDeviceArgs.ts';
+import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
+import type { CameraEventDismissArgs } from '#lib/ipc/gen/CameraEventDismissArgs.ts';
+import type { CameraEventIdArgs } from '#lib/ipc/gen/CameraEventIdArgs.ts';
+import type { CameraEventsClearArgs } from '#lib/ipc/gen/CameraEventsClearArgs.ts';
+import type { CameraEventsListArgs } from '#lib/ipc/gen/CameraEventsListArgs.ts';
+import type { CameraIdArgs } from '#lib/ipc/gen/CameraIdArgs.ts';
+import type { CameraListenArgs } from '#lib/ipc/gen/CameraListenArgs.ts';
+import type { CameraListenResult } from '#lib/ipc/gen/CameraListenResult.ts';
+import type { CameraOnlyArgs } from '#lib/ipc/gen/CameraOnlyArgs.ts';
+import type { CameraOnvifConnectArgs } from '#lib/ipc/gen/CameraOnvifConnectArgs.ts';
+import type { CameraOverridesArgs } from '#lib/ipc/gen/CameraOverridesArgs.ts';
+import type { CameraPosition } from '#lib/ipc/gen/CameraPosition.ts';
+import type { CameraReferenceClearArgs } from '#lib/ipc/gen/CameraReferenceClearArgs.ts';
+import type { CameraReferenceSetArgs } from '#lib/ipc/gen/CameraReferenceSetArgs.ts';
+import type { CameraSnapshotArgs } from '#lib/ipc/gen/CameraSnapshotArgs.ts';
+import type { CameraWatchStatus } from '#lib/ipc/gen/CameraWatchStatus.ts';
 import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs.ts';
 import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
 import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
@@ -56,6 +78,7 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
@@ -80,9 +103,14 @@ import type { InferenceStreamCancelArgs } from '#lib/ipc/gen/InferenceStreamCanc
 import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStartArgs.ts';
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
+import type { Light } from '#lib/ipc/gen/Light.ts';
 import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
+import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
+import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
+import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
+import type { References } from '#lib/ipc/gen/References.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
@@ -95,10 +123,18 @@ import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts';
+import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
+import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
+import type { SkillNameArgs } from '#lib/ipc/gen/SkillNameArgs.ts';
+import type { SkillReadArgs } from '#lib/ipc/gen/SkillReadArgs.ts';
+import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
+import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
+import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
+import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
 
 export const rpc = {
 	app_update_check(): Promise<AppUpdateOffer | null> {
@@ -111,6 +147,69 @@ export const rpc = {
 		const channel = new Channel<AppUpdateProgress>();
 		channel.onmessage = onEvent;
 		return invoke<void>(IPC.app_update_install, { onProgress: channel });
+	},
+	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
+		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });
+	},
+	camera_alert_send(args: CameraAlertSendArgs): Promise<string> {
+		return callRpc<string>(IPC.camera_alert_send, { ...args });
+	},
+	camera_calibrate(args: CameraConfigArgs): Promise<PtzCalibration> {
+		return callRpc<PtzCalibration>(IPC.camera_calibrate, { ...args });
+	},
+	camera_event_delete(args: CameraEventIdArgs): Promise<void> {
+		return callRpc<void>(IPC.camera_event_delete, { ...args });
+	},
+	camera_event_dismiss(args: CameraEventDismissArgs): Promise<void> {
+		return callRpc<void>(IPC.camera_event_dismiss, { ...args });
+	},
+	camera_event_thumb(args: CameraEventIdArgs): Promise<string> {
+		return callRpc<string>(IPC.camera_event_thumb, { ...args });
+	},
+	camera_events_clear(args: CameraEventsClearArgs): Promise<number> {
+		return callRpc<number>(IPC.camera_events_clear, { ...args });
+	},
+	camera_events_list(args: CameraEventsListArgs): Promise<Array<CameraEvent>> {
+		return callRpc<Array<CameraEvent>>(IPC.camera_events_list, { ...args });
+	},
+	camera_listen(args: CameraListenArgs): Promise<CameraListenResult> {
+		return callRpc<CameraListenResult>(IPC.camera_listen, { ...args });
+	},
+	camera_onvif_connect(args: CameraOnvifConnectArgs): Promise<OnvifConnection> {
+		return callRpc<OnvifConnection>(IPC.camera_onvif_connect, { ...args });
+	},
+	camera_onvif_discover(): Promise<Array<DiscoveredCamera>> {
+		return callRpc<Array<DiscoveredCamera>>(IPC.camera_onvif_discover);
+	},
+	camera_onvif_presets(args: CameraOnlyArgs): Promise<Array<OnvifPreset>> {
+		return callRpc<Array<OnvifPreset>>(IPC.camera_onvif_presets, { ...args });
+	},
+	camera_position(args: CameraIdArgs): Promise<CameraPosition> {
+		return callRpc<CameraPosition>(IPC.camera_position, { ...args });
+	},
+	camera_probe(args: CameraConfigArgs): Promise<CameraCaps> {
+		return callRpc<CameraCaps>(IPC.camera_probe, { ...args });
+	},
+	camera_reference_clear(args: CameraReferenceClearArgs): Promise<void> {
+		return callRpc<void>(IPC.camera_reference_clear, { ...args });
+	},
+	camera_reference_get(args: CameraIdArgs): Promise<References> {
+		return callRpc<References>(IPC.camera_reference_get, { ...args });
+	},
+	camera_reference_set(args: CameraReferenceSetArgs): Promise<Light> {
+		return callRpc<Light>(IPC.camera_reference_set, { ...args });
+	},
+	camera_snapshot(args: CameraSnapshotArgs): Promise<string> {
+		return callRpc<string>(IPC.camera_snapshot, { ...args });
+	},
+	camera_usb_devices(args: CameraOverridesArgs): Promise<UsbDevices> {
+		return callRpc<UsbDevices>(IPC.camera_usb_devices, { ...args });
+	},
+	camera_uvc_supported(args: CameraDeviceArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.camera_uvc_supported, { ...args });
+	},
+	camera_watch_status(): Promise<CameraWatchStatus> {
+		return callRpc<CameraWatchStatus>(IPC.camera_watch_status);
 	},
 	chat_cancel_turn(args: ChatConversationIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_cancel_turn, { ...args });
@@ -371,6 +470,21 @@ export const rpc = {
 	},
 	shell_turn_running(args: ShellTurnRunningArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_turn_running, { ...args });
+	},
+	skill_delete_user(args: SkillNameArgs): Promise<void> {
+		return callRpc<void>(IPC.skill_delete_user, { ...args });
+	},
+	skill_read(args: SkillReadArgs): Promise<SkillDoc> {
+		return callRpc<SkillDoc>(IPC.skill_read, { ...args });
+	},
+	skill_restore_shipped(args: SkillRestoreArgs): Promise<void> {
+		return callRpc<void>(IPC.skill_restore_shipped, { ...args });
+	},
+	skills_list(args: SkillsListArgs): Promise<Array<SkillSummary>> {
+		return callRpc<Array<SkillSummary>>(IPC.skills_list, { ...args });
+	},
+	skills_shipped(): Promise<Array<ShippedSkill>> {
+		return callRpc<Array<ShippedSkill>>(IPC.skills_shipped);
 	},
 	task_cancel(args: TaskIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.task_cancel, { ...args });
