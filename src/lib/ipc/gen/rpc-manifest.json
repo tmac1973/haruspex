@@ -447,6 +447,27 @@
       ]
     },
     {
+      "name": "app_update_check",
+      "args": null,
+      "channel": null,
+      "ret": "AppUpdateOffer | null",
+      "imports": [
+        "AppUpdateOffer"
+      ]
+    },
+    {
+      "name": "app_update_install",
+      "args": null,
+      "channel": {
+        "param": "onProgress",
+        "item": "AppUpdateProgress"
+      },
+      "ret": "void",
+      "imports": [
+        "AppUpdateProgress"
+      ]
+    },
+    {
       "name": "jobs_scheduler_sync",
       "args": null,
       "channel": null,

@@ -101,5 +101,16 @@
         "desktopTemplate": "linux/main.desktop"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIxOTI2RjdGMzMxNkUzNDQKUldSRTR4WXpmMitTc1EzK2t5TXowVnN6SVNXUW9uSG0rVmN1NTV6WlJYamw1UEtwaWtjT25ES0wK",
+      "endpoints": [
+        "https://github.com/tmac1973/haruspex/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

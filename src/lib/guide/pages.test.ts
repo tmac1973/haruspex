@@ -86,6 +86,7 @@ const PAGES = [
 	'settings',
 	'settings-tools',
 	'tray',
+	'updates',
 	'shortcuts',
 	'model-feedback',
 	'troubleshooting'
