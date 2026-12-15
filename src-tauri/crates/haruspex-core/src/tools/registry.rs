@@ -219,13 +219,15 @@ pub trait CommandHost: Send + Sync {
     }
 
     /// [`Self::run`], in the command sandbox, writing only in `folders`
-    /// (a server user's, `CommandReach::Confined`). A host that can't
-    /// confine refuses; it never runs such a command unconfined.
+    /// (a server user's, `CommandReach::Confined`), with the network when
+    /// `network`. A host that can't confine refuses; it never runs such a
+    /// command unconfined.
     async fn run_confined(
         &self,
         _command: &str,
         _cwd: &std::path::Path,
         _folders: &[std::path::PathBuf],
+        _network: bool,
         _timeout_secs: u64,
         _cancel: CancellationToken,
     ) -> Result<CommandOutcome, String> {

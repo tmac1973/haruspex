@@ -1031,7 +1031,7 @@ async fn run_job(ctx: &PipelineContext) -> Result<(LoopSummary, String), String>
         return Err("No working folder — edit the job and set one that exists.".into());
     };
     let confined = cfg.confined == Some(true);
-    let host = ctx.core.tools.command_host();
+    let host = ctx.command_host();
     if confined {
         let reason = match &host {
             Some(host) => {

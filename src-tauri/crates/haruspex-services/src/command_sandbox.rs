@@ -673,6 +673,9 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
 /// ([`confined_launcher`]) rather than sandboxing a command.
 pub const CONFINE_FLAG: &str = "--confine";
 
+/// [`Confine`]'s flag for no network.
+const NO_NETWORK_FLAG: &str = "--no-net";
+
 /// What a confined terminal may reach on disk: a server user's terminal
 /// that isn't the server's own (`TerminalKind::Confined`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -685,6 +688,9 @@ pub struct Confine {
     pub hidden: Vec<PathBuf>,
     /// The server account's own home folder, covered whole.
     pub home: Option<PathBuf>,
+    /// Cut off from the network too (a job's checks): a terminal and an
+    /// agent's command keep it.
+    pub no_network: bool,
 }
 
 impl Confine {
@@ -700,6 +706,9 @@ impl Confine {
         add("--read", &self.readable);
         add("--hide", &self.hidden);
         add("--home", self.home.as_slice());
+        if self.no_network {
+            out.push(NO_NETWORK_FLAG.into());
+        }
         out.push("--".into());
         out
     }
@@ -711,6 +720,10 @@ impl Confine {
         while let Some(flag) = args.next() {
             if flag == "--" {
                 return Ok((out, args.collect()));
+            }
+            if flag == NO_NETWORK_FLAG {
+                out.no_network = true;
+                continue;
             }
             let value = PathBuf::from(
                 args.next()
@@ -760,6 +773,7 @@ mod confine_args_tests {
             readable: vec!["/opt/haruspex/shell-integration".into()],
             hidden: vec!["/var/lib/haruspex-server".into()],
             home: Some("/var/lib/haruspex-server".into()),
+            no_network: false,
         };
         let mut args = confine.to_args();
         assert_eq!(args[0], CONFINE_FLAG);
@@ -775,6 +789,13 @@ mod confine_args_tests {
                 "--write".into()
             ]
         );
+        let cut_off = Confine {
+            no_network: true,
+            ..confine
+        };
+        let mut args = cut_off.to_args()[1..].to_vec();
+        args.push("sh".into());
+        assert_eq!(Confine::from_args(args).unwrap().0, cut_off);
         assert!(Confine::from_args(vec!["--write".into()]).is_err());
         assert!(Confine::from_args(vec!["--nope".into(), "x".into(), "--".into()]).is_err());
         assert!(Confine::from_args(vec!["--write".into(), "/a".into()]).is_err());
@@ -797,6 +818,7 @@ mod confine_args_tests {
             readable: Vec::new(),
             hidden: vec!["/var/lib/haruspex-server".into()],
             home: Some("/var/lib/haruspex-server".into()),
+            no_network: false,
         };
         let out = confined(cmd, &confine).unwrap();
         let std_out = out.as_std();
@@ -815,6 +837,10 @@ mod confine_args_tests {
             "/srv/haruspex/bob"
         );
         assert_eq!(env.get(std::ffi::OsStr::new("LANG")).unwrap(), "C.UTF-8");
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("EMAIL")).unwrap(),
+            "bob@haruspex.invalid"
+        );
         assert!(!env.contains_key(std::ffi::OsStr::new("API_TOKEN")));
     }
 
@@ -863,6 +889,17 @@ pub fn confined(
         .filter(|(k, _)| k != "HOME")
         .collect();
     env.push(("HOME".into(), confine.writable[0].clone().into()));
+    // The server account's git config is out of sight, and git won't
+    // commit with no email: give it one, named after the user's folder.
+    // git takes `EMAIL` only when no `user.email` is set, so one the user
+    // sets (in their folder's `.gitconfig`) wins.
+    if !env.iter().any(|(k, _)| k == "EMAIL") {
+        if let Some(name) = confine.writable[0].file_name() {
+            let mut email = name.to_os_string();
+            email.push("@haruspex.invalid");
+            env.push(("EMAIL".into(), email));
+        }
+    }
     let mut out = tokio::process::Command::new(exe);
     out.args(launcher)
         .arg(std_cmd.get_program())
@@ -932,7 +969,8 @@ fn confined_main(args: Vec<OsString>) -> ! {
         confinement: Some(confinement),
     };
     // SAFETY: nothing else runs in this process yet.
-    if let Err(f) = unsafe { enter_with_net(&prepared, false).and_then(|()| become_init()) } {
+    let isolate = confine.no_network;
+    if let Err(f) = unsafe { enter_with_net(&prepared, isolate).and_then(|()| become_init()) } {
         fail(f.message());
     }
     let _ = std::env::set_current_dir(&cwd);

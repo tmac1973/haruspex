@@ -127,6 +127,46 @@ impl HaruspexCore {
         }
     }
 
+    /// Whether Settings → Remote control → Allow remote shell access is on.
+    pub fn remote_shell_allowed(&self) -> bool {
+        crate::settings::get_section_value(&self.db, crate::settings::SettingsSection::Remote)
+            .ok()
+            .flatten()
+            .and_then(|v| {
+                v.get("ownerApiAllowShell")
+                    .and_then(serde_json::Value::as_bool)
+            })
+            .unwrap_or(false)
+    }
+
+    /// Where `user_id`'s commands run when nothing else decides it (their
+    /// jobs, whatever started them). The desktop, a server with no users and
+    /// an admin: as the app's own account. Anyone else with a shell (Settings
+    /// → Users → Shell), while remote shell access is on: in the command
+    /// sandbox, held to their folders. Everyone else: nowhere.
+    pub fn command_reach_for(&self, user_id: Option<&str>) -> crate::tools::reach::CommandReach {
+        use crate::tools::reach::CommandReach;
+        let Some(id) = user_id else {
+            return CommandReach::Own;
+        };
+        let user = match self.db.get_user(id) {
+            Ok(Some(user)) => user,
+            _ => return CommandReach::Denied,
+        };
+        if user.admin {
+            return CommandReach::Own;
+        }
+        if user.shell == crate::db::ShellAccess::Off || !self.remote_shell_allowed() {
+            return CommandReach::Denied;
+        }
+        match self.roots_for(Some(id)) {
+            Ok(Some(folders)) if !folders.is_empty() => {
+                CommandReach::Confined(std::sync::Arc::new(folders))
+            }
+            _ => CommandReach::Denied,
+        }
+    }
+
     /// `raw` as a working folder for `user_id`: one a remote client may name
     /// (`validate_remote_workdir`), inside their folders when they are held
     /// to some. Canonical.

@@ -11,7 +11,6 @@ use serde_json::{json, Value};
 
 use crate::http_api::routes::HttpApiState;
 use crate::http_api::rpc_util::{bad_args, err_500, ok_json};
-use crate::settings::SettingsSection;
 use crate::shell::ShellSendTurnRequest;
 
 /// What a caller's terminal runs as.
@@ -119,11 +118,7 @@ pub fn terminal_caller(
 
 /// Check `app_settings` (`remote.ownerApiAllowShell`), defaulting to `false`.
 pub fn is_remote_shell_allowed(state: &HttpApiState) -> bool {
-    crate::settings::get_section_value(&state.core.db, SettingsSection::Remote)
-        .ok()
-        .flatten()
-        .and_then(|v| v.get("ownerApiAllowShell").and_then(Value::as_bool))
-        .unwrap_or(false)
+    state.core.remote_shell_allowed()
 }
 
 #[derive(Deserialize)]
@@ -139,21 +134,7 @@ struct SteerShellArgs {
     message: String,
 }
 
-/// The tools that run something as the server's own account, outside the
-/// Python sandbox: a command, a terminal's keys, and a package's install
-/// (its build scripts run on the host). A turn for someone who may not use
-/// the shell ([`crate::http_api::Role::may_use_shell`]) doesn't get them.
-pub(crate) const COMMAND_TOOLS: &[&str] = &[
-    "run_command",
-    "shell_input",
-    "shell_interrupt",
-    "install_package",
-];
-
-/// [`COMMAND_TOOLS`], as a turn's denied tools take them.
-pub(crate) fn command_tools() -> impl Iterator<Item = String> {
-    COMMAND_TOOLS.iter().map(|t| t.to_string())
-}
+pub(crate) use crate::tools::reach::command_tools;
 
 /// What a chat or Code turn for `role` may not use, and where its commands
 /// run. An admin's (and everyone's on the desktop or a server with no users)
@@ -169,23 +150,34 @@ pub(crate) fn command_policy(
     std::collections::HashSet<String>,
     crate::agent::CommandReach,
 ) {
-    let none = (command_tools().collect(), crate::agent::CommandReach::Own);
     if role.may_use_shell() {
         return (Default::default(), crate::agent::CommandReach::Own);
     }
-    // Settings → Remote control → Allow remote shell access holds for them
-    // too.
-    if !is_remote_shell_allowed(state) {
-        return none;
-    }
-    match terminal_caller(state, role).map(|c| c.kind) {
-        Ok(TerminalKind::Confined { folders }) => confined_policy(folders, false),
-        Ok(TerminalKind::HostAccount { .. }) => match state.core.roots_for(role.user_id()) {
-            Ok(Some(folders)) if !folders.is_empty() => confined_policy(folders, false),
-            _ => none,
+    let reach = match role {
+        crate::http_api::Role::Guest { .. } => crate::agent::CommandReach::Denied,
+        _ => match role.user_id() {
+            Some(id) => state.core.command_reach_for(Some(id)),
+            None => crate::agent::CommandReach::Denied,
         },
-        _ => none,
+    };
+    match reach {
+        crate::agent::CommandReach::Confined(folders) => {
+            confined_policy(folders.as_ref().clone(), false)
+        }
+        // A device that may not use the shell runs nothing, whoever it is.
+        _ => denied_policy(),
     }
+}
+
+/// A turn that runs no command.
+pub(crate) fn denied_policy() -> (
+    std::collections::HashSet<String>,
+    crate::agent::CommandReach,
+) {
+    (
+        command_tools().collect(),
+        crate::agent::CommandReach::Denied,
+    )
 }
 
 /// A confined turn: `run_command` in `folders`; the terminal's own tools
@@ -333,6 +325,7 @@ mod command_tool_tests {
     use crate::agent::CommandReach;
     use crate::db::{InstanceDb, ShellAccess, UserPatch};
     use crate::http_api::{OwnerScopes, Role};
+    use crate::settings::SettingsSection;
 
     /// A server with Ann (admin) and Bob, his folder under `ws`, and remote
     /// shell access as `allow` says.
@@ -377,6 +370,17 @@ mod command_tool_tests {
     #[test]
     fn a_users_commands_follow_their_shell() {
         let (_dir, state, ann, bob) = server(true);
+        // What a job of theirs gets, with no device to go by.
+        assert_eq!(state.core.command_reach_for(None), CommandReach::Own);
+        assert_eq!(state.core.command_reach_for(Some(&ann)), CommandReach::Own);
+        assert_eq!(
+            state.core.command_reach_for(Some(&bob)),
+            CommandReach::Denied
+        );
+        assert_eq!(
+            state.core.command_reach_for(Some("gone")),
+            CommandReach::Denied
+        );
         let mut admin = OwnerScopes::ALL;
         admin.admin = true;
         let ann = Role::owner_with_scopes(admin).for_user(Some(ann));
@@ -389,10 +393,12 @@ mod command_tool_tests {
 
         let (denied, reach) = command_policy(&state, &bob_role);
         assert!(
-            COMMAND_TOOLS.iter().all(|t| denied.contains(*t)),
+            crate::tools::reach::COMMAND_TOOLS
+                .iter()
+                .all(|t| denied.contains(*t)),
             "shell off"
         );
-        assert_eq!(reach, CommandReach::Own);
+        assert_eq!(reach, CommandReach::Denied);
 
         let folders = state.core.roots_for(Some(&bob)).unwrap().unwrap();
         for (shell, login) in [
@@ -406,12 +412,17 @@ mod command_tool_tests {
                 assert!(denied.contains(tool), "{shell:?} {tool}");
             }
             assert_eq!(reach, CommandReach::Confined(Arc::new(folders.clone())));
+            assert_eq!(state.core.command_reach_for(Some(&bob)), reach);
         }
 
         let (_dir, state, _ann, bob) = server(false);
         set_shell(&state, &bob, ShellAccess::Sandboxed, None);
+        assert_eq!(
+            state.core.command_reach_for(Some(&bob)),
+            CommandReach::Denied
+        );
         let (denied, reach) = command_policy(&state, &Role::owner_all().for_user(Some(bob)));
         assert!(denied.contains("run_command"), "remote shell off");
-        assert_eq!(reach, CommandReach::Own);
+        assert_eq!(reach, CommandReach::Denied);
     }
 }

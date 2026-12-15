@@ -149,6 +149,7 @@ fn confined_spec(
             readable: Vec::new(),
             hidden: hidden.to_vec(),
             home: std::env::var_os("HOME").map(std::path::PathBuf::from),
+            no_network: false,
         }),
         owner,
     })

@@ -223,6 +223,9 @@ pub struct PipelineContext {
     pub interaction: Arc<dyn InteractionDelegate>,
     pub write_guard: Arc<crate::code::CodeWriteGuard>,
     pub cancel: CancellationToken,
+    /// Where this run's commands run: its owner's
+    /// (`HaruspexCore::command_reach_for`), decided when it starts.
+    pub command_reach: crate::tools::reach::CommandReach,
     /// The step in flight, for the runner to close when the pipeline fails.
     live_step: AtomicI64,
     /// Whether the pipeline marked any step itself.
@@ -255,7 +258,9 @@ impl PipelineContext {
         cancel: CancellationToken,
     ) -> Self {
         let workdir = (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir));
+        let command_reach = core.command_reach_for(scope.user_id());
         Self {
+            command_reach,
             core,
             scope,
             job,
@@ -271,6 +276,14 @@ impl PipelineContext {
             runner: None,
             live: std::sync::Mutex::new(LiveProgress::default()),
         }
+    }
+
+    /// The computer's command runner as this run may use it: for a server
+    /// user who isn't an admin, one that holds every command to their
+    /// folders, or runs none (`tools::reach::host_for`). A pipeline's own
+    /// commands (git, checks) go through this, never `core.tools`'s.
+    pub fn command_host(&self) -> Option<Arc<dyn crate::tools::CommandHost>> {
+        crate::tools::reach::host_for(&self.command_reach, self.core.tools.command_host())
     }
 
     /// The host's image models, keeping what they make in this run's
@@ -448,6 +461,19 @@ impl PipelineContext {
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
         cfg.scope = Some(self.scope.clone());
+        // Its owner's commands: held to their folders, or none, and no
+        // package installs but an admin's.
+        cfg.command_reach = self.command_reach.clone();
+        match &self.command_reach {
+            crate::tools::reach::CommandReach::Own => {}
+            crate::tools::reach::CommandReach::Confined(_) => {
+                cfg.denied_tools.insert("install_package".into());
+            }
+            crate::tools::reach::CommandReach::Denied => {
+                cfg.denied_tools
+                    .extend(crate::tools::reach::command_tools());
+            }
+        }
         // Thinking and effort are the job's owner's own (`settings::personal`).
         let inference = crate::settings::personal::get_section_value_for(
             &self.core.db,
