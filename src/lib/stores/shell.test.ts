@@ -248,6 +248,38 @@ describe('ShellSession state independence', () => {
 		expect(String(hostedPrompt().at(-1)!.content)).toContain(UNANSWERED_NOTICE);
 	});
 
+	it('Stop works while the turn is still being built', async () => {
+		let answer: (p: { root: string | null; agentsMd: unknown }) => void = () => {};
+		project.shellProject.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+		const a = createShellSession();
+		const sent = a.submitShell({
+			body: 'x',
+			sessionContext: {} as never,
+			currentCwd: '/home',
+			recentHistory: []
+		});
+		await vi.waitFor(() => expect(project.shellProject).toHaveBeenCalled());
+		a.cancelTurn();
+		answer({ root: null, agentsMd: null });
+		await sent;
+		expect(coreTurn).not.toHaveBeenCalled();
+		expect(a.isSubmitting).toBe(false);
+		expect(a.lastError).toBe('Cancelled.');
+	});
+
+	it('releases the prompt when building the turn fails', async () => {
+		project.shellProject.mockRejectedValueOnce(new Error('no such folder'));
+		const a = createShellSession();
+		await a.submitShell({
+			body: 'x',
+			sessionContext: {} as never,
+			currentCwd: '/gone',
+			recentHistory: []
+		});
+		expect(a.isSubmitting).toBe(false);
+		expect(a.lastError).toBe('no such folder');
+	});
+
 	it('submitShell is a no-op while a turn is already running', async () => {
 		const a = createShellSession();
 		a.isSubmitting = true;

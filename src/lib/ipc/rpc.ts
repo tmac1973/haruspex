@@ -83,6 +83,7 @@ import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
+import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
@@ -316,6 +317,9 @@ export const rpc = {
 	},
 	shell_steer_turn(args: ShellSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
+	},
+	shell_turn_running(args: ShellTurnRunningArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.shell_turn_running, { ...args });
 	},
 	task_cancel(args: TaskIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.task_cancel, { ...args });

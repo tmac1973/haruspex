@@ -340,6 +340,65 @@ describe('how a core turn ended', () => {
 		expect(isRunning).toHaveBeenCalledWith('t-early');
 	});
 
+	/**
+	 * Stop on a turn core no longer runs (its end was never sent) used to wait
+	 * for that end forever, and the Shell tab kept its prompt.
+	 */
+	it('ends the wait when Stop finds no turn left in core', async () => {
+		const abort = new AbortController();
+		const cancelTurn = vi.fn().mockResolvedValue(false);
+		const turn = awaitCoreTurn({
+			sessionId: 'c-gone',
+			signal: abort.signal,
+			startTurn: async () => 't-gone',
+			cancelTurn,
+			onDelta: () => {}
+		});
+		await Promise.resolve();
+		abort.abort();
+		await expect(turn).rejects.toThrow('Aborted');
+		expect(cancelTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it('waits for core to end a turn that Stop cancelled', async () => {
+		const abort = new AbortController();
+		const turn = awaitCoreTurn({
+			sessionId: 'c-stop',
+			signal: abort.signal,
+			startTurn: async () => 't-stop',
+			cancelTurn: async () => true,
+			onDelta: () => {}
+		});
+		await Promise.resolve();
+		abort.abort();
+		await Promise.resolve();
+		__emitCoreEventForTest({
+			type: 'turnError',
+			session_id: 'c-stop',
+			turn_id: 't-stop',
+			message: 'Turn cancelled'
+		} as never);
+		await expect(turn).rejects.toThrow('Turn cancelled');
+	});
+
+	it('cancels again once core acknowledges a turn stopped before its ack', async () => {
+		let ack: (id: string) => void = () => {};
+		const abort = new AbortController();
+		const cancelTurn = vi.fn().mockResolvedValue(false);
+		const turn = awaitCoreTurn({
+			sessionId: 'c-race',
+			signal: abort.signal,
+			startTurn: () => new Promise<string>((r) => (ack = r)),
+			cancelTurn,
+			onDelta: () => {}
+		});
+		abort.abort();
+		await Promise.resolve();
+		ack('t-race');
+		await expect(turn).rejects.toThrow('Aborted');
+		expect(cancelTurn).toHaveBeenCalledTimes(2);
+	});
+
 	it('reads a lost chat turn’s answer back from what core saved', async () => {
 		mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c8', turnId: 't8' });
 		mocks.chat_turn_running.mockResolvedValue(false);

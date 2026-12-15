@@ -165,6 +165,11 @@ impl ShellTurnService {
         self.active.steer(session_id, message)
     }
 
+    /// Whether `turn_id` is still the session's running turn.
+    pub fn turn_running(&self, session_id: &str, turn_id: &str) -> bool {
+        self.active.is_running(session_id, turn_id)
+    }
+
     fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;

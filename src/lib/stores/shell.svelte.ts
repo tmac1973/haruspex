@@ -997,6 +997,7 @@ export class ShellSession {
 					return ack.turnId;
 				},
 				cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
+				isRunning: (turnId) => rpc.shell_turn_running({ sessionId, turnId }),
 				onDelta: (full) => (this.streamingContent = full),
 				onToolStep: (step) => {
 					this.searchSteps = applyCoreToolStep(this.searchSteps, step);
@@ -1047,13 +1048,16 @@ export class ShellSession {
 			};
 		}
 
-		const turnMessages = await this.buildTurnMessages(payload);
-		this.abortController = new AbortController();
+		// Stop works from here on, while the turn is built too.
+		const abort = new AbortController();
+		this.abortController = abort;
 		try {
-			await this.runCoreTurn(payload, turnMessages, this.abortController.signal);
+			const turnMessages = await this.buildTurnMessages(payload);
+			abort.signal.throwIfAborted();
+			await this.runCoreTurn(payload, turnMessages, abort.signal);
 		} catch (e) {
 			const msg = errMessage(e);
-			if (msg.includes('Aborted')) {
+			if (abort.signal.aborted || msg.includes('Aborted')) {
 				this.lastError = 'Cancelled.';
 			} else {
 				this.lastError = msg;
