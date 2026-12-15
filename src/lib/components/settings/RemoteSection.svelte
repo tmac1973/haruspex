@@ -78,10 +78,18 @@
 	const activity = $derived(getRemoteActivity());
 	/** Remote control's port, which guest chat shares. */
 	const port = $derived(status?.port ?? getSettings().ownerApiPort);
+	/** A server on this computer only (behind a reverse proxy, say) can't be
+	 *  reached at its network address. */
+	const lanReachable = $derived(!inBrowser || status?.bindAll === true);
 	/** What links and QR codes name: the link address, else the LAN address
 	 *  (in a browser on a server, the address it reached the server at). */
 	const base = $derived(
-		guestBase(linkHost, address, port, inBrowser ? window.location.origin : null)
+		guestBase(
+			linkHost,
+			lanReachable ? address : null,
+			port,
+			inBrowser ? window.location.origin : null
+		)
 	);
 	const link = $derived(base && status?.running ? guestLink(base, token) : null);
 	/** The page without the link's secret, for a device let in without it. */
@@ -319,7 +327,14 @@
 
 	{#if enabled && status?.running}
 		<div class="link-block">
-			{#if !link || !pageUrl}
+			{#if (!link || !pageUrl) && !lanReachable}
+				<p
+					class="help"
+					title="Use the address guests reach this server at, such as its reverse proxy's, or turn on Settings → Remote control → Listen on all networks."
+				>
+					This server listens on this computer only: set Link address to the address guests use.
+				</p>
+			{:else if !link || !pageUrl}
 				<p class="help">
 					This computer has no network address right now, so there is no link to share. It is
 					probably offline or on a network that does not route between devices.

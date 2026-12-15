@@ -285,13 +285,7 @@ pub(crate) async fn guest_call(
                 "remote_start" => Some(parse::<RemoteStartArgs>(args)?.config),
                 _ => None,
             };
-            guest::want(owner, config)?;
-            api::reconcile(owner, host).await?;
-            log::info!(
-                "[admin] guest chat is {}",
-                if guests.enabled() { "on" } else { "off" }
-            );
-            to_json(guest::status(owner, guests))
+            to_json(guest_apply(host, owner, config).await?)
         }
         "remote_status" => to_json(guest::status(owner, guests)),
         // The link holds it, and an administrator shares the link.
@@ -307,6 +301,74 @@ pub(crate) async fn guest_call(
         }
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Turn guest chat on with `config`, or off. Who's trusted and the link's
+/// token change in place; a new link address changes the certificate and
+/// restarts the server, which would cut off the very request asking for it,
+/// so then the change waits until this answer is sent, as `owner_api_apply`
+/// does. The answer is the status the page will find. If the server can't
+/// change as asked, guest chat goes back to how it was.
+async fn guest_apply(
+    host: &ServerHost,
+    owner: &Arc<OwnerApi>,
+    config: Option<guest::RemoteConfig>,
+) -> Result<guest::RemoteStatus, String> {
+    let on = config.is_some();
+    let previous = owner
+        .wanted_guest
+        .lock()
+        .map_err(|_| "Guest chat's settings are locked".to_string())?
+        .clone();
+    guest::want(owner, config)?;
+    let extra_host =
+        |w: &Option<api::GuestWanted>| w.as_ref().and_then(|g| g.access.extra_host.clone());
+    let wanted_host = extra_host(
+        &owner
+            .wanted_guest
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone(),
+    );
+    let restarts = extra_host(&previous) != wanted_host;
+    let guests = host.0.auth.guests();
+    if !restarts {
+        api::reconcile(owner, host).await?;
+        log::info!("[admin] guest chat is {}", if on { "on" } else { "off" });
+        return Ok(guest::status(owner, guests));
+    }
+    let later = (host.clone(), owner.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let (host, owner) = later;
+        let Err(e) = api::reconcile(&owner, &host).await else {
+            log::info!("[admin] guest chat is {}", if on { "on" } else { "off" });
+            return;
+        };
+        log::error!("[server] guest chat could not change as asked: {e}");
+        if let Ok(mut w) = owner.wanted_guest.lock() {
+            *w = previous;
+        }
+        if let Err(e) = api::reconcile(&owner, &host).await {
+            log::error!("[server] guest chat could not go back either: {e}");
+        }
+    });
+    let mut status = guest::status(owner, guests);
+    status.running = on && api::status(owner).running;
+    if !status.running {
+        (
+            status.port,
+            status.bind_all,
+            status.fingerprint,
+            status.sessions,
+        ) = (None, false, None, 0);
+    } else {
+        let server = api::status(owner);
+        (status.port, status.bind_all) = (server.port, server.bind_all);
+        // The certificate is about to change: the next status has it.
+        status.fingerprint = None;
+    }
+    Ok(status)
 }
 
 /// Which terminals this server can give a user who isn't an admin.
