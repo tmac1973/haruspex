@@ -60,9 +60,11 @@ Image generation is off by default and tested most on Linux with an AMD GPU. Whi
 
 Haruspex keeps the model in GPU memory. Close it to game, or use a smaller model or context.
 
-## The app will not open (Windows or macOS)
+## The app will not open on Windows
 
-The app is not code-signed. On Windows, click **More info → Run anyway** at the SmartScreen warning. On macOS, right-click the app the first time and choose **Open**.
+The Windows installer is not code-signed. Click **More info → Run anyway** at the SmartScreen warning.
+
+The macOS app is signed and notarized, so it opens normally.
 
 ## "A newer version of Haruspex" used the database
 
@@ -70,7 +72,7 @@ Haruspex won't open a database a newer version has changed, so going back a rele
 
 ## Can't reach a server on my network (macOS)
 
-Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. After an update, toggle it.
+Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. After updating from an unsigned version, toggle it once.
 
 ## The model server will not start
 

@@ -112,7 +112,7 @@ Audit, guided planning and autonomous coding are coding-focused. They need a lar
 
 Download the latest release for your platform from the [Releases](https://github.com/tmac1973/haruspex/releases) page.
 
-> **Note on code signing:** Haruspex binaries are **not code-signed on macOS or Windows**. macOS Gatekeeper will refuse to open the app directly, and Windows SmartScreen will warn you before running the installer. See the notes below for how to get past these warnings.
+> **Note on code signing:** the macOS app is signed and notarized by Apple. The Windows installers are **not code-signed**, so Windows SmartScreen warns you before running one; see below.
 
 ### Debian / Ubuntu
 
@@ -144,7 +144,7 @@ Because the installer is **not code-signed**, Windows SmartScreen shows a "Windo
 
 ### macOS
 
-Open the `.dmg` and drag Haruspex to Applications. Because the app is **not code-signed**, right-click it the first time and choose **Open** to get past Gatekeeper.
+Open the `.dmg` and drag Haruspex to Applications. The app is signed and notarized, so Gatekeeper opens it without a warning.
 
 ### Building the packages yourself
 

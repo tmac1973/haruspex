@@ -5,6 +5,10 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Haruspex connects to servers on your local network that you set up, such as model, image and MCP servers.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Haruspex uses a camera you add in Settings → Cameras.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Haruspex uses the microphone when you speak to it.</string>
 	<!-- The webview fetches user-configured servers over plain http (e.g.
 	     http://host.lan:3000). App Transport Security only exempts bare names,
 	     .local and IPs, so any other http host fails with "Load failed". -->

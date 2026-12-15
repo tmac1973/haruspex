@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The hardened runtime's exceptions for a Developer ID release; the
+     release workflow passes this file to tauri build. Tauri signs the app and
+     every sidecar with this one file, so it holds what any of them needs. -->
+<plist version="1.0">
+<dict>
+	<!-- node (V8) compiles JavaScript to machine code. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<!-- MCP servers that npm installs can carry native addons (.node files)
+	     nobody signed, and node must load them. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<!-- Sidecars find their libraries through DYLD_LIBRARY_PATH as well as
+	     their rpaths (sidecar_util::library_path_env, media_env). -->
+	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
+	<true/>
+	<!-- Cameras (ffmpeg's avfoundation input) and the microphone (voice
+	     input in the webview). -->
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>
