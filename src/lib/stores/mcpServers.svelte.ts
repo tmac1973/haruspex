@@ -495,9 +495,10 @@ export async function removeMcpServer(
 	// Ask the service to end the sign-in too, so Haruspex is not left listed
 	// in its settings with a grant nothing holds. Best effort.
 	if (config && isSignedIn(config)) {
-		await invoke('mcp_remote_sign_out', { config, proxy: getSettings().proxy }).catch(
-			(e: unknown) => console.warn('mcp: could not end a sign-in:', errMessage(e))
-		);
+		const ended = isTauriRuntime()
+			? invoke('mcp_remote_sign_out', { config, proxy: getSettings().proxy })
+			: callRpc('mcp_remote_sign_out', { id: config.id });
+		await ended.catch((e: unknown) => console.warn('mcp: could not end a sign-in:', errMessage(e)));
 	}
 	if (config) void forgetMcpSecrets(config);
 	delete configs[serverId];

@@ -55,7 +55,8 @@
 		entry: CatalogEntry | null;
 		onchange: (next: McpServerConfig) => void;
 		onremove: () => void;
-		/** One a server user added for themselves: a token, no sign-in. */
+		/** One a server user added for themselves: no app of their own, since
+		 *  that signs in through a fixed port on the host. */
 		own?: boolean;
 	}
 

@@ -39,8 +39,9 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 
 use rmcp::transport::auth::{
-    AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
-    InMemoryCredentialStore, OAuthClientConfig, StoredCredentials,
+    AuthError, AuthorizationManager, AuthorizationMetadataResolution, AuthorizationRequest,
+    AuthorizationSession, CredentialStore, InMemoryCredentialStore, OAuthClientConfig,
+    StoredCredentials,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -169,13 +170,48 @@ impl std::fmt::Debug for ClientIdentity {
     }
 }
 
-fn client_key(server_id: &str) -> String {
-    super::server_config::secret_store_key(server_id, CLIENT_KEY)
+/// Whose sign-in: server `id`'s, of the instance, or with an `owner` the one
+/// a server user added for themselves. Theirs is kept under their prefix
+/// (`server_config::own_secret_key`), and its requests reach only public
+/// addresses, as their server's connection does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Whose<'a> {
+    pub id: &'a str,
+    pub owner: Option<&'a str>,
+}
+
+impl<'a> Whose<'a> {
+    /// The instance's server `id`: the desktop's, and an admin's.
+    pub fn instance(id: &'a str) -> Self {
+        Self { id, owner: None }
+    }
+
+    /// `config`'s, by its owner.
+    pub fn of(config: &'a super::server_config::McpServerConfig) -> Self {
+        Self {
+            id: &config.id,
+            owner: config.owner.as_deref(),
+        }
+    }
+
+    /// Where this sign-in's secret `key` is kept.
+    fn key(self, key: &str) -> Result<String, String> {
+        super::server_config::own_secret_key(self.owner, self.id, key)
+    }
+
+    /// Whether its requests reach only public addresses.
+    fn public_only(self) -> bool {
+        self.owner.is_some()
+    }
+}
+
+fn client_key(server: Whose<'_>) -> Result<String, String> {
+    server.key(CLIENT_KEY)
 }
 
 /// The client a server signs in with, when one is kept.
-pub async fn load_client(server_id: &str) -> Result<Option<ClientIdentity>, String> {
-    match crate::secrets::get(&client_key(server_id)).await? {
+pub async fn load_client(server: Whose<'_>) -> Result<Option<ClientIdentity>, String> {
+    match crate::secrets::get(&client_key(server)?).await? {
         Some(json) => serde_json::from_str(&json)
             .map(Some)
             .map_err(|e| format!("The saved sign-in app is unreadable: {e}")),
@@ -183,13 +219,13 @@ pub async fn load_client(server_id: &str) -> Result<Option<ClientIdentity>, Stri
     }
 }
 
-pub async fn save_client(server_id: &str, client: &ClientIdentity) -> Result<(), String> {
+pub async fn save_client(server: Whose<'_>, client: &ClientIdentity) -> Result<(), String> {
     let json = serde_json::to_string(client).map_err(|e| e.to_string())?;
-    crate::secrets::set(&client_key(server_id), &json).await
+    crate::secrets::set(&client_key(server)?, &json).await
 }
 
-pub async fn delete_client(server_id: &str) -> Result<(), String> {
-    crate::secrets::delete(&client_key(server_id)).await
+pub async fn delete_client(server: Whose<'_>) -> Result<(), String> {
+    crate::secrets::delete(&client_key(server)?).await
 }
 
 /// The user's own app, from what they typed. A blank secret keeps the one
@@ -246,10 +282,10 @@ struct SecretCredentialStore {
 }
 
 impl SecretCredentialStore {
-    fn new(server_id: &str) -> Self {
-        Self {
-            key: super::server_config::secret_store_key(server_id, OAUTH_KEY),
-        }
+    fn new(server: Whose<'_>) -> Result<Self, String> {
+        Ok(Self {
+            key: server.key(OAUTH_KEY)?,
+        })
     }
 }
 
@@ -281,35 +317,82 @@ impl CredentialStore for SecretCredentialStore {
 /// The client every OAuth request goes through: the user's proxy, and no
 /// redirects followed, since a token endpoint that redirects is not one to
 /// send a code to.
-fn oauth_http(proxy: Option<&ProxyConfig>, proxy_use: ProxyUse) -> Result<reqwest::Client, String> {
-    apply_proxy_with(
-        reqwest::Client::builder()
-            .timeout(OAUTH_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none()),
-        proxy,
-        proxy_use,
-    )?
-    .build()
-    .map_err(|e| format!("could not create an HTTP client: {e}"))
+fn oauth_http(
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+    public_only: bool,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(OAUTH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    if public_only {
+        // A server user's own server names its authorization server, which
+        // may be anywhere: only public addresses when a name is looked up
+        // (a literal address is checked by `public_url`).
+        builder = builder.dns_resolver(crate::proxy::public_only_resolver(proxy));
+    }
+    apply_proxy_with(builder, proxy, proxy_use)?
+        .build()
+        .map_err(|e| format!("could not create an HTTP client: {e}"))
+}
+
+/// `url`, when `server`'s requests may reach it: any http(s) URL, or for a
+/// server user's own server a public one.
+fn public_url(server: Whose<'_>, url: &str) -> Result<(), String> {
+    super::http::validate_url(url)?;
+    if server.public_only() {
+        crate::proxy::validate_url(url.trim())
+            .map_err(|e| format!("{e}: your own MCP servers reach only public addresses"))?;
+    }
+    Ok(())
 }
 
 /// An rmcp manager for `url` that keeps `server_id`'s tokens in the secret
 /// store.
 async fn manager(
     url: &str,
-    server_id: &str,
+    server: Whose<'_>,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<AuthorizationManager, String> {
-    super::http::validate_url(url)?;
+    public_url(server, url)?;
     let mut manager = AuthorizationManager::new(url.trim())
         .await
         .map_err(|e| describe(&e))?;
     manager
-        .with_client(oauth_http(proxy, proxy_use)?)
+        .with_client(oauth_http(proxy, proxy_use, server.public_only())?)
         .map_err(|e| describe(&e))?;
-    manager.set_credential_store(SecretCredentialStore::new(server_id));
+    manager.set_credential_store(SecretCredentialStore::new(server)?);
+    if server.public_only() {
+        // Checked now, so a sign-in restored from the store refreshes only
+        // at the endpoints checked here (rmcp keeps metadata already set).
+        let resolution = resolve_metadata(&manager, server).await?;
+        manager.set_metadata(resolution.metadata);
+    }
     Ok(manager)
+}
+
+/// `manager`'s authorization-server metadata. For a server user's own server,
+/// every endpoint in it must be a public address: rmcp checks the issuer's
+/// host, but not the endpoints the issuer then names.
+async fn resolve_metadata(
+    manager: &AuthorizationManager,
+    server: Whose<'_>,
+) -> Result<AuthorizationMetadataResolution, String> {
+    let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
+    if server.public_only() {
+        let m = &resolution.metadata;
+        let endpoints = [Some(&m.authorization_endpoint), Some(&m.token_endpoint)]
+            .into_iter()
+            .chain([m.registration_endpoint.as_ref(), m.issuer.as_ref()])
+            .flatten()
+            .cloned()
+            .chain(revocation_endpoint(&m.additional_fields));
+        for endpoint in endpoints {
+            public_url(server, &endpoint)?;
+        }
+    }
+    Ok(resolution)
 }
 
 /// A manager holding `server_id`'s saved sign-in, for the transport to take
@@ -317,12 +400,12 @@ async fn manager(
 /// it was made against an authorization server the MCP server no longer uses.
 pub async fn signed_in_manager(
     url: &str,
-    server_id: &str,
+    server: Whose<'_>,
     label: &str,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<AuthorizationManager, String> {
-    let mut manager = manager(url, server_id, proxy, proxy_use).await?;
+    let mut manager = manager(url, server, proxy, proxy_use).await?;
     if !manager
         .initialize_from_store()
         .await
@@ -333,7 +416,7 @@ pub async fn signed_in_manager(
     // rmcp restores only the client ID. A client with a secret needs it
     // back, or its refresh is refused and the user is asked to sign in again
     // after every restart.
-    if let Some(client) = load_client(server_id).await? {
+    if let Some(client) = load_client(server).await? {
         if let Some(secret) = secret_of(&client) {
             manager
                 .configure_client(
@@ -391,14 +474,15 @@ pub fn cancel(server_id: &str) {
 /// waits for the redirect, and trades the code for tokens, which rmcp saves
 /// through [`SecretCredentialStore`].
 pub async fn sign_in(
-    server_id: &str,
+    server: Whose<'_>,
     url: &str,
     label: &str,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<(), String> {
-    let manager = manager(url, server_id, proxy, proxy_use).await?;
-    let (session, listener, _) = begin(manager, server_id, label, Back::Loopback).await?;
+    let server_id = server.id;
+    let manager = manager(url, server, proxy, proxy_use).await?;
+    let (session, listener, _) = begin(manager, server, label, Back::Loopback).await?;
     let listener = listener.ok_or("No port to listen on.")?;
 
     let (stop, stopped) = oneshot::channel();
@@ -451,11 +535,12 @@ pub async fn sign_in(
 /// restart). A service with none of them gets a message that names the fix.
 async fn begin(
     mut manager: AuthorizationManager,
-    server_id: &str,
+    server: Whose<'_>,
     label: &str,
     back: Back,
 ) -> Result<(AuthorizationSession, Option<TcpListener>, bool), String> {
-    let own = load_client(server_id)
+    let server_id = server.id;
+    let own = load_client(server)
         .await?
         .filter(|c| c.source == ClientSource::User);
     let fixed_port = own.as_ref().and_then(|c| c.port);
@@ -474,7 +559,7 @@ async fn begin(
         Back::Loopback => None,
     };
 
-    let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
+    let resolution = resolve_metadata(&manager, server).await?;
     // rmcp falls back to guessing endpoints from the URL. A server that
     // publishes no metadata is not one to send a user's browser to.
     if !resolution.source.is_discovered() {
@@ -501,7 +586,7 @@ async fn begin(
                 port: None,
                 source: ClientSource::BuiltIn,
             };
-            save_client(server_id, &client).await?;
+            save_client(server, &client).await?;
             client
         }
         // A browser elsewhere: register its own address when the service
@@ -519,14 +604,14 @@ async fn begin(
                 port: None,
                 source: ClientSource::Registered,
             };
-            save_client(server_id, &client).await?;
+            save_client(server, &client).await?;
             redirect_uri = uri;
             client
         }
         (None, None) if takes_document => {
             // A client this server registered for an earlier sign-in would
             // be put back over the document's ID on the next restart.
-            delete_client(server_id).await?;
+            delete_client(server).await?;
             // Not stored: the document's ID needs no secret to restore.
             ClientIdentity {
                 client_id: CLIENT_METADATA_URL.to_string(),
@@ -546,7 +631,7 @@ async fn begin(
                 port: None,
                 source: ClientSource::Registered,
             };
-            save_client(server_id, &client).await?;
+            save_client(server, &client).await?;
             client
         }
         (None, None) => return Err(needs_own_app(label)),
@@ -603,16 +688,17 @@ fn outcomes() -> &'static Outcomes {
 /// [`wait_from_browser`] says how it ended. A second start for the same
 /// server ends the first, as in [`sign_in`].
 pub async fn start_from_browser(
-    server_id: &str,
+    server: Whose<'_>,
     url: &str,
     label: &str,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
     origin: &str,
 ) -> Result<BrowserSignIn, String> {
+    let server_id = server.id;
     let redirect = crate::oauth_redirect::redirect_uri(origin)?;
-    let manager = manager(url, server_id, proxy, proxy_use).await?;
-    let (session, _, paste) = begin(manager, server_id, label, Back::Origin(redirect)).await?;
+    let manager = manager(url, server, proxy, proxy_use).await?;
+    let (session, _, paste) = begin(manager, server, label, Back::Origin(redirect)).await?;
     let authorization_url = session.get_authorization_url().to_string();
     let answer =
         crate::oauth_redirect::expect(&crate::oauth_redirect::state_of(&authorization_url)?);
@@ -746,20 +832,20 @@ async fn bind_fixed(port: u16, label: &str) -> Result<TcpListener, String> {
 /// there. Removing it from a service's web page is not always enough on its
 /// own; Notion's kept the grant working in the #1452 tests.
 pub async fn sign_out(
-    server_id: &str,
+    server: Whose<'_>,
     url: &str,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<bool, String> {
+    let server_id = server.id;
     cancel(server_id);
-    let store = SecretCredentialStore::new(server_id);
-    let client = load_client(server_id).await.ok().flatten();
+    let store = SecretCredentialStore::new(server)?;
+    let client = load_client(server).await.ok().flatten();
     let secret = client.as_ref().and_then(secret_of);
     let revoked = match store.load().await {
         Ok(Some(stored)) => {
-            revoke(url, server_id, &stored, secret.as_deref(), proxy, proxy_use).await
-                && !still_refreshes(url, server_id, &stored, secret.as_deref(), proxy, proxy_use)
-                    .await
+            revoke(url, server, &stored, secret.as_deref(), proxy, proxy_use).await
+                && !still_refreshes(url, server, &stored, secret.as_deref(), proxy, proxy_use).await
         }
         _ => false,
     };
@@ -768,7 +854,7 @@ pub async fn sign_out(
     // its own app is picked again at the next sign-in; the user's own app
     // is theirs to keep.
     if client.is_some_and(|c| c.source != ClientSource::User) {
-        delete_client(server_id).await?;
+        delete_client(server).await?;
     }
     Ok(revoked)
 }
@@ -783,7 +869,7 @@ pub async fn sign_out(
 /// refresh token to try, or the refresh fails for any reason.
 async fn still_refreshes(
     url: &str,
-    server_id: &str,
+    server: Whose<'_>,
     stored: &StoredCredentials,
     client_secret: Option<&str>,
     proxy: Option<&ProxyConfig>,
@@ -795,7 +881,7 @@ async fn still_refreshes(
     if !has_refresh {
         return false;
     }
-    let Ok(mut manager) = manager(url, server_id, proxy, proxy_use).await else {
+    let Ok(mut manager) = manager(url, server, proxy, proxy_use).await else {
         return false;
     };
     let memory = InMemoryCredentialStore::new();
@@ -824,7 +910,7 @@ async fn still_refreshes(
         crate::text_util::url_for_log(url)
     );
     if let Ok(Some(fresh)) = memory.load().await {
-        let _ = revoke(url, server_id, &fresh, client_secret, proxy, proxy_use).await;
+        let _ = revoke(url, server, &fresh, client_secret, proxy, proxy_use).await;
     }
     true
 }
@@ -835,16 +921,16 @@ async fn still_refreshes(
 /// with none, the access token's).
 async fn revoke(
     url: &str,
-    server_id: &str,
+    server: Whose<'_>,
     stored: &StoredCredentials,
     client_secret: Option<&str>,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> bool {
-    let Ok(manager) = manager(url, server_id, proxy, proxy_use).await else {
+    let Ok(manager) = manager(url, server, proxy, proxy_use).await else {
         return false;
     };
-    let Ok(resolution) = manager.resolve_metadata().await else {
+    let Ok(resolution) = resolve_metadata(&manager, server).await else {
         return false;
     };
     if !resolution.source.is_discovered() {
@@ -853,7 +939,7 @@ async fn revoke(
     let Some(endpoint) = revocation_endpoint(&resolution.metadata.additional_fields) else {
         return false;
     };
-    let Ok(client) = oauth_http(proxy, proxy_use) else {
+    let Ok(client) = oauth_http(proxy, proxy_use, server.public_only()) else {
         return false;
     };
     let tokens = serde_json::to_value(&stored.token_response).unwrap_or_default();
@@ -916,13 +1002,17 @@ fn revocation_endpoint(fields: &HashMap<String, serde_json::Value>) -> Option<St
 /// `Bearer` challenge, is the spec's way of saying "sign in".
 pub async fn needs_sign_in(
     url: &str,
-    signed_in_as: Option<&str>,
+    server: Whose<'_>,
+    signed_in: bool,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> bool {
-    let token = match signed_in_as {
-        Some(server_id) => {
-            let Ok(manager) = manager(url, server_id, proxy, proxy_use).await else {
+    if public_url(server, url).is_err() {
+        return false;
+    }
+    let token = match signed_in {
+        true => {
+            let Ok(manager) = manager(url, server, proxy, proxy_use).await else {
                 return false;
             };
             match manager.get_access_token().await {
@@ -931,9 +1021,9 @@ pub async fn needs_sign_in(
                 Err(_) => return false,
             }
         }
-        None => None,
+        false => None,
     };
-    let Ok(client) = oauth_http(proxy, proxy_use) else {
+    let Ok(client) = oauth_http(proxy, proxy_use, server.public_only()) else {
         return false;
     };
     let mut request = client
@@ -1017,7 +1107,7 @@ mod tests {
 
     #[tokio::test]
     async fn tokens_round_trip_through_the_secret_store() {
-        let store = SecretCredentialStore::new("oauth-test-round-trip");
+        let store = SecretCredentialStore::new(Whose::instance("oauth-test-round-trip")).unwrap();
         let credentials =
             StoredCredentials::new("client-1".into(), None, vec!["read".into()], None);
         crate::secrets::seed_for_test(&store.key, &serde_json::to_string(&credentials).unwrap());
@@ -1253,13 +1343,33 @@ mod tests {
     #[tokio::test]
     async fn a_refused_old_token_means_the_revocation_took() {
         let url = fake_auth_server(false).await;
-        assert!(!still_refreshes(&url, "srv", &old_tokens(), None, None, ProxyUse::Auto).await);
+        assert!(
+            !still_refreshes(
+                &url,
+                Whose::instance("srv"),
+                &old_tokens(),
+                None,
+                None,
+                ProxyUse::Auto
+            )
+            .await
+        );
     }
 
     #[tokio::test]
     async fn a_service_that_still_refreshes_did_not_revoke() {
         let url = fake_auth_server(true).await;
-        assert!(still_refreshes(&url, "srv", &old_tokens(), None, None, ProxyUse::Auto).await);
+        assert!(
+            still_refreshes(
+                &url,
+                Whose::instance("srv"),
+                &old_tokens(),
+                None,
+                None,
+                ProxyUse::Auto
+            )
+            .await
+        );
     }
 
     #[tokio::test]
@@ -1267,13 +1377,73 @@ mod tests {
         let url = fake_auth_server(true).await;
         let mut stored = old_tokens();
         stored.token_response = None;
-        assert!(!still_refreshes(&url, "srv", &stored, None, None, ProxyUse::Auto).await);
+        assert!(
+            !still_refreshes(
+                &url,
+                Whose::instance("srv"),
+                &stored,
+                None,
+                None,
+                ProxyUse::Auto
+            )
+            .await
+        );
     }
 
     #[test]
     fn tokens_are_kept_under_the_server_s_own_key() {
-        assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
-        assert_eq!(client_key("abc"), "mcp:abc:oauthClient");
+        assert_eq!(
+            SecretCredentialStore::new(Whose::instance("abc"))
+                .unwrap()
+                .key,
+            "mcp:abc:oauth"
+        );
+        assert_eq!(
+            client_key(Whose::instance("abc")).unwrap(),
+            "mcp:abc:oauthClient"
+        );
+    }
+
+    /// A server user's own server signs in under their prefix, and only at
+    /// public addresses.
+    #[tokio::test]
+    async fn an_own_servers_sign_in_is_theirs_and_public() {
+        let bob = "00000000-0000-4000-8000-0000000000b0";
+        let own = Whose {
+            id: "bobs",
+            owner: Some(bob),
+        };
+        assert_eq!(
+            SecretCredentialStore::new(own).unwrap().key,
+            format!("u:{bob}:mcp:bobs:oauth")
+        );
+        assert_eq!(
+            client_key(own).unwrap(),
+            format!("u:{bob}:mcp:bobs:oauthClient")
+        );
+        assert!(client_key(Whose {
+            id: "bobs",
+            owner: Some("not a user")
+        })
+        .is_err());
+
+        for url in [
+            "http://127.0.0.1:9/mcp",
+            "http://192.168.1.2/mcp",
+            "http://localhost/mcp",
+        ] {
+            assert!(public_url(own, url).is_err(), "{url}");
+            assert!(public_url(Whose::instance("x"), url).is_ok(), "{url}");
+            assert!(
+                manager(url, own, None, ProxyUse::Auto).await.is_err(),
+                "{url}"
+            );
+            assert!(
+                !needs_sign_in(url, own, false, None, ProxyUse::Auto).await,
+                "{url}"
+            );
+        }
+        assert!(public_url(own, "https://mcp.example.com/mcp").is_ok());
     }
 
     #[test]
@@ -1302,15 +1472,15 @@ mod tests {
     #[ignore = "reaches mcp.linear.app"]
     async fn live_linear_registers_and_builds_a_consent_url() {
         const URL: &str = "https://mcp.linear.app/mcp";
-        assert!(needs_sign_in(URL, None, None, ProxyUse::Auto).await);
+        assert!(needs_sign_in(URL, Whose::instance("srv"), false, None, ProxyUse::Auto).await);
 
-        let manager = manager(URL, "live-linear", None, ProxyUse::Auto)
+        let manager = manager(URL, Whose::instance("live-linear"), None, ProxyUse::Auto)
             .await
             .unwrap();
         let id = format!("live-linear-{}", uuid::Uuid::new_v4());
-        let begun = begin(manager, &id, "Linear", Back::Loopback).await;
-        let kept = load_client(&id).await;
-        delete_client(&id).await.unwrap();
+        let begun = begin(manager, Whose::instance(&id), "Linear", Back::Loopback).await;
+        let kept = load_client(Whose::instance(&id)).await;
+        delete_client(Whose::instance(&id)).await.unwrap();
         let (session, listener, paste) = begun.unwrap();
         let listener = listener.unwrap();
         assert!(!paste);
@@ -1341,11 +1511,19 @@ mod tests {
     async fn live_linear_registers_a_browsers_own_address() {
         const URL: &str = "https://mcp.linear.app/mcp";
         let id = format!("live-linear-origin-{}", uuid::Uuid::new_v4());
-        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
+        let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
+            .await
+            .unwrap();
         let redirect = crate::oauth_redirect::redirect_uri("https://192.168.1.50:8788").unwrap();
-        let begun = begin(manager, &id, "Linear", Back::Origin(redirect.clone())).await;
-        let kept = load_client(&id).await;
-        delete_client(&id).await.unwrap();
+        let begun = begin(
+            manager,
+            Whose::instance(&id),
+            "Linear",
+            Back::Origin(redirect.clone()),
+        )
+        .await;
+        let kept = load_client(Whose::instance(&id)).await;
+        delete_client(Whose::instance(&id)).await.unwrap();
         let (session, listener, paste) = begun.unwrap();
         assert!(listener.is_none());
         assert!(!paste);
@@ -1363,10 +1541,12 @@ mod tests {
     async fn live_stripe_registers_and_keeps_the_client() {
         const URL: &str = "https://mcp.stripe.com";
         let id = format!("live-stripe-{}", uuid::Uuid::new_v4());
-        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
-        let begun = begin(manager, &id, "Stripe", Back::Loopback).await;
-        let kept = load_client(&id).await;
-        delete_client(&id).await.unwrap();
+        let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
+            .await
+            .unwrap();
+        let begun = begin(manager, Whose::instance(&id), "Stripe", Back::Loopback).await;
+        let kept = load_client(Whose::instance(&id)).await;
+        delete_client(Whose::instance(&id)).await.unwrap();
         let (session, _listener, _) = begun.unwrap();
         let kept = kept.unwrap().expect("the registered client was not kept");
         assert_eq!(kept.source, ClientSource::Registered);
@@ -1384,13 +1564,15 @@ mod tests {
     async fn live_asana_asks_for_the_user_s_own_app() {
         const URL: &str = "https://mcp.asana.com/v2/mcp";
         let id = format!("live-asana-{}", uuid::Uuid::new_v4());
-        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
-        let err = begin(manager, &id, "Asana", Back::Loopback)
+        let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
+            .await
+            .unwrap();
+        let err = begin(manager, Whose::instance(&id), "Asana", Back::Loopback)
             .await
             .err()
             .unwrap();
         assert_eq!(err, needs_own_app("Asana"));
-        assert!(load_client(&id).await.unwrap().is_none());
+        assert!(load_client(Whose::instance(&id)).await.unwrap().is_none());
     }
 
     /// The whole sign-in against a real server, by hand: opens your browser,
@@ -1413,10 +1595,12 @@ mod tests {
         crate::secrets::init(data.path().to_path_buf());
 
         let outcome = live_sign_in_and_use(&url, &id).await;
-        let store = SecretCredentialStore::new(&id);
+        let store = SecretCredentialStore::new(Whose::instance(&id)).unwrap();
         let before = store.load().await.unwrap();
         // Revoking leaves no "Haruspex" behind in the service's own settings.
-        let revoked = sign_out(&id, &url, None, ProxyUse::Auto).await.unwrap();
+        let revoked = sign_out(Whose::instance(&id), &url, None, ProxyUse::Auto)
+            .await
+            .unwrap();
         eprintln!("signed out; the service accepted the revocation: {revoked}");
         assert!(
             store.load().await.unwrap().is_none(),
@@ -1433,10 +1617,12 @@ mod tests {
     /// Put revoked tokens back for a moment and check the service refuses to
     /// refresh them: proof the revocation took, not only that it answered OK.
     async fn refresh_is_refused(url: &str, id: &str, old: StoredCredentials) -> Result<(), String> {
-        let store = SecretCredentialStore::new(id);
+        let store = SecretCredentialStore::new(Whose::instance(id)).unwrap();
         store.save(old).await.map_err(|e| e.to_string())?;
         let result = async {
-            let manager = signed_in_manager(url, id, "Live test", None, ProxyUse::Auto).await?;
+            let manager =
+                signed_in_manager(url, Whose::instance(id), "Live test", None, ProxyUse::Auto)
+                    .await?;
             Ok::<_, String>(manager.refresh_token().await)
         }
         .await;
@@ -1452,12 +1638,13 @@ mod tests {
 
     async fn live_sign_in_and_use(url: &str, id: &str) -> Result<(), String> {
         let auto = ProxyUse::Auto;
-        if !needs_sign_in(url, None, None, auto).await {
+        if !needs_sign_in(url, Whose::instance(id), false, None, auto).await {
             return Err(format!("{url} did not ask for a sign-in"));
         }
         eprintln!("Approve Haruspex in the browser window that opens (5 minutes)…");
-        sign_in(id, url, "Live test", None, auto).await?;
-        let stored = SecretCredentialStore::new(id)
+        sign_in(Whose::instance(id), url, "Live test", None, auto).await?;
+        let stored = SecretCredentialStore::new(Whose::instance(id))
+            .unwrap()
             .load()
             .await
             .map_err(|e| e.to_string())?
@@ -1474,7 +1661,8 @@ mod tests {
 
         let connect_and_list = |round: &'static str| async move {
             let supervisor = super::super::McpSupervisor::new(None);
-            let manager = signed_in_manager(url, id, "Live test", None, auto).await?;
+            let manager =
+                signed_in_manager(url, Whose::instance(id), "Live test", None, auto).await?;
             let http = super::super::http::HttpConfig::bearer(url, None);
             supervisor
                 .connect_remote(id, &http, Some(manager), None, auto)
@@ -1505,11 +1693,11 @@ mod tests {
             Ok::<(), String>(())
         };
         connect_and_list("first connection").await?;
-        if needs_sign_in(url, Some(id), None, auto).await {
+        if needs_sign_in(url, Whose::instance(id), true, None, auto).await {
             return Err("still asked for a sign-in after signing in".into());
         }
 
-        let manager = signed_in_manager(url, id, "Live test", None, auto).await?;
+        let manager = signed_in_manager(url, Whose::instance(id), "Live test", None, auto).await?;
         match manager.refresh_token().await {
             Ok(_) => {
                 eprintln!("refreshed the token");
@@ -1528,6 +1716,15 @@ mod tests {
     #[tokio::test]
     #[ignore = "reaches huggingface.co"]
     async fn live_a_server_that_answers_anonymously_is_not_offered_a_sign_in() {
-        assert!(!needs_sign_in("https://huggingface.co/mcp", None, None, ProxyUse::Auto).await);
+        assert!(
+            !needs_sign_in(
+                "https://huggingface.co/mcp",
+                Whose::instance("hf"),
+                false,
+                None,
+                ProxyUse::Auto
+            )
+            .await
+        );
     }
 }

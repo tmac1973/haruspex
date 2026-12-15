@@ -49,7 +49,7 @@ The Shell tab's terminal is there if an admin gave them one in Settings → User
 
 An MCP server's tools act as the account it was set up with. People who aren't admins get only the servers an admin ticked **Everyone** under **Available in** (Settings → MCP servers), and their own. Code's PR badge reads their pull requests with `gh` instead of an unshared GitHub server. Share only a server whose account you would hand to everyone.
 
-If you aren't an admin, **Add a remote server** there adds one of your own: an address at a public host and, if needed, a token. Nobody else sees or uses it. The catalog, and signing in to a server, stay with admins.
+If you aren't an admin, **Add a remote server** there adds one of your own: an address at a public host, with a token or a **Sign in**. Nobody else sees or uses it. The catalog stays with admins.
 
 ## Your own settings
 
@@ -62,6 +62,6 @@ Until you change one, it follows the server's. When an admin changes the look, t
 ## What it doesn't do yet
 
 - Fully sandbox people. A sandboxed command still runs as the server's own account, and so do MCP servers. Give accounts only to people you would share one login with.
-- Give each person their own API keys, or MCP servers that install on the server or need a sign-in. Only admins add those, and share each with everyone or nobody.
+- Give each person their own API keys, or MCP servers that install on the server. Only admins add those, and share each with everyone or nobody.
 - Give the Shell tab's assistant to someone whose terminal is their own login.
 - Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

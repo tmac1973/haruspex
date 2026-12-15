@@ -256,10 +256,15 @@ checks every redirect, as a fetch of a model-chosen URL does. Its token is
 kept as `u:<user id>:mcp:<server id>:remoteToken`, whatever id a browser
 names, so it never reaches the instance's or anyone else's. An id must not be
 any other server's on the instance, since the supervisor and the tools'
-names know a server by id alone. No sign-in for them yet, no catalog
-installs, at most 32 each. They connect at start (`mcp_rpc::start_all_own`),
-stop and lose their tokens when removed from the list or when their owner is
-removed, and survive their owner's reset to defaults. Turns, the GitHub
+names know a server by id alone. **Sign in** works on them from a browser
+(`oauth::Whose`): the sign-in's tokens and client are kept under the same
+prefix, and every endpoint its metadata names must be a public address,
+checked by host and by every name lookup. "Your own app", which listens on a
+fixed port of the host, stays an admin's. No catalog installs, at most 32
+each. They connect at start (`mcp_rpc::start_all_own`), stop, end their
+sign-in (revoked when the service allows it) and lose their tokens when
+removed from the list or when their owner is removed, and survive their
+owner's reset to defaults. Turns, the GitHub
 requests job (their own GitHub first, then a shared one) and the PR watcher
 use them for their owner alone.
 
