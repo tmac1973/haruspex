@@ -582,8 +582,19 @@ pub async fn execute_shell_command(
         };
     }
 
+    let timeout_secs = args
+        .get("timeout_secs")
+        .and_then(Value::as_u64)
+        .filter(|secs| *secs > 0)
+        .or_else(|| setting(ctx, "codeRunCommandTimeoutSecs").and_then(|v| v.as_u64()))
+        .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
+
     if let Some((exec, pty_id)) = live_pty {
-        return match exec.run_in_pty(pty_id, &cmd, ctx.cancel.clone()).await {
+        let timeout = std::time::Duration::from_secs(timeout_secs);
+        return match exec
+            .run_in_pty(pty_id, &cmd, timeout, ctx.cancel.clone())
+            .await
+        {
             Ok(raw) => {
                 let scrubbed = ctx.redactor.redact(&raw);
                 let truncated =
@@ -604,12 +615,6 @@ pub async fn execute_shell_command(
             let Some(cwd) = ctx.workdir.as_deref() else {
                 return ToolOutput::err("Error: No working directory set.");
             };
-            let timeout_secs = args
-                .get("timeout_secs")
-                .and_then(Value::as_u64)
-                .filter(|secs| *secs > 0)
-                .or_else(|| setting(ctx, "codeRunCommandTimeoutSecs").and_then(|v| v.as_u64()))
-                .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
             match &folders {
                 Some(folders) => {
                     host.run_confined(&cmd, cwd, folders, true, timeout_secs, ctx.cancel.clone())

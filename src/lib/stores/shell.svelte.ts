@@ -72,6 +72,7 @@ import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import type { ShellSendTurnRequest } from '#lib/ipc/gen/ShellSendTurnRequest.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
+import { TerminalCommandWatch } from '#lib/shell/terminalCommand.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
 	setWatchCompletionHandler,
@@ -984,6 +985,7 @@ export class ShellSession {
 			name: () => this.name,
 			images: payload.images ?? []
 		});
+		const terminal = new TerminalCommandWatch(this.boundSessionId ?? null);
 		const startedAt = Date.now();
 		let completionTokens = 0;
 		let stop: AgentStopReason | null = null;
@@ -1001,6 +1003,7 @@ export class ShellSession {
 				onDelta: (full) => (this.streamingContent = full),
 				onToolStep: (step) => {
 					this.searchSteps = applyCoreToolStep(this.searchSteps, step);
+					terminal.onStep(step);
 				},
 				onUsage: (u) => {
 					this.lastUsage = { promptTokens: u.promptTokens, contextSize };
@@ -1020,6 +1023,7 @@ export class ShellSession {
 				await this.showWrittenAgentsMd();
 			}
 		} finally {
+			terminal.end();
 			unregisterCheckpoint();
 			hosted.end();
 		}

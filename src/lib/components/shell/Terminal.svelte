@@ -13,6 +13,7 @@
 	import { base64ToBytes } from '#lib/utils/base64.ts';
 	import { commandMemoryLimitPercent } from '#lib/shell/memoryLimit.ts';
 	import { isPtyBusy, ptyBusyCommand, secretWaitPrompt } from '#lib/stores/shellPtyBusy.svelte.ts';
+	import { isTerminalReply } from '#lib/shell/terminalReplies.ts';
 	import type { SessionContext } from '#lib/ipc/gen/SessionContext.ts';
 	import type { ShellContextResponse } from '#lib/ipc/gen/ShellContextResponse.ts';
 	import type { ShellSpawnResult } from '#lib/ipc/gen/ShellSpawnResult.ts';
@@ -362,7 +363,10 @@
 			// shell command (the shell isn't reading input while a command runs),
 			// and output capture is marker-based, so it isn't corrupted. The
 			// "agent running" badge signals that takeover.
-			if (isInputBlocked?.()) return;
+			//
+			// xterm's own replies to terminal queries always go through: fish
+			// asks after every command and waits 10 s for the answer.
+			if (isInputBlocked?.() && !isTerminalReply(data)) return;
 			void callRpc('shell_write', { sessionId, data }).catch((e) =>
 				console.error('shell_write failed', e)
 			);

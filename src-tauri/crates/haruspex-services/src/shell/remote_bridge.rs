@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use haruspex_core::agent::iteration::current_step_progress;
 use haruspex_core::http_api::{ShellPtyBridge, TerminalCaller, TerminalKind};
 use haruspex_core::tools::{CancellationToken, ShellPtyExecutor};
 use serde::Deserialize;
@@ -449,12 +450,27 @@ fn format_rejected_line(said: &str, is_fish: bool) -> String {
     out
 }
 
+/// What a command that outlived its wait gives back: it still holds the
+/// terminal, and how to reach it.
+fn format_still_running(said: &str, timeout: Duration) -> String {
+    let mut out = format!(
+        "Command still running after {}s; it holds the terminal. Use shell_read to watch its output, shell_input to send it input, or shell_interrupt to stop it. Do not run it again.",
+        timeout.as_secs()
+    );
+    let trimmed = said.trim();
+    out.push_str("\nOutput so far:");
+    out.push_str(if trimmed.is_empty() { " (none)" } else { "\n" });
+    out.push_str(trimmed);
+    out
+}
+
 #[async_trait]
 impl ShellPtyExecutor for ShellPtyBridgeImpl {
     async fn run_in_pty(
         &self,
         pty_session_id: u32,
         command: &str,
+        timeout: Duration,
         cancel: CancellationToken,
     ) -> Result<String, String> {
         let (prev_completed, prev_markers, prev_output, is_fish) = {
@@ -476,9 +492,13 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                 Ok((completed, markers, out, fish))
             })?
         };
+        // The command is in the terminal: its step says so, and the window
+        // lets the user type into it (a password, a [y/N]) until it is done.
+        if let Some(progress) = current_step_progress() {
+            progress.report(command);
+        }
 
         let started = Instant::now();
-        let timeout = Duration::from_secs(30);
         let mut last_bytes = prev_output;
         let mut last_growth = Instant::now();
         let mut prompt_only_polls: u8 = 0;
@@ -498,6 +518,9 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                 let markers = s.marker_total();
                 let cur_bytes = s.output_bytes_total();
                 let pending = s.pending_command_line();
+                // The shell marks its prompts and commands (OSC 133): what it
+                // did is read from the marks, never from a quiet terminal.
+                let marked = markers > 0;
 
                 if completed > prev_completed {
                     let captured = s.capture_recent_commands_with_pending(1, 0);
@@ -534,20 +557,24 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                     last_growth = Instant::now();
                 }
 
-                // Fallback for shells without OSC 133 completion markers (or a parse error
-                // that didn't emit a new prompt marker): after 1.5s of silence with no
-                // running command, return output and clear the edit buffer if fish.
-                if (last_bytes > prev_output
+                // A shell that marks nothing: after 1.5s of silence with output, take
+                // what it printed, clearing fish's edit buffer. A marked shell is never
+                // read this way: a quiet command (`… | tail`) is still running.
+                let quiet = !marked
+                    && last_bytes > prev_output
                     && pending.is_none()
-                    && last_growth.elapsed() >= Duration::from_millis(1500))
-                    || started.elapsed() >= timeout
-                {
+                    && last_growth.elapsed() >= Duration::from_millis(1500);
+                if quiet || (!marked && started.elapsed() >= timeout) {
                     let said = s.output_text_since(prev_output, 16_384);
                     if is_fish && pending.is_none() {
                         let _ = s.write(b"\x03");
                         return Ok(Some(format_rejected_line(&said, true)));
                     }
                     return Ok(Some(said));
+                }
+                if started.elapsed() >= timeout {
+                    let said = s.output_text_since(prev_output, 16_384);
+                    return Ok(Some(format_still_running(&said, timeout)));
                 }
                 Ok(None)
             })?;
@@ -636,6 +663,85 @@ mod tests {
         assert!(ann.len() >= 2, "output and exit: {ann:?}");
         assert!(ann.iter().all(|u| u.as_deref() == Some("ann")), "{ann:?}");
         assert!(by_session[&nobodys].iter().all(Option::is_none));
+    }
+
+    /// A bash terminal with its prompt marked (OSC 133), ready for a command.
+    fn marked_bash() -> Option<(ShellPtyBridgeImpl, SessionId)> {
+        if !Path::new("/bin/bash").exists() {
+            return None;
+        }
+        let bridge = ShellPtyBridgeImpl::new(
+            ShellManager::default(),
+            super::super::core_io(EventBus::default(), None),
+        );
+        let res = bridge
+            .dispatch(
+                "shell_spawn",
+                json!({ "cols": 80, "rows": 24, "shellOverride": "/bin/bash" }),
+                &caller(None),
+            )
+            .unwrap()
+            .unwrap();
+        let id: SessionId = serde_json::from_value(res["sessionId"].clone()).unwrap();
+        bridge
+            .dispatch(
+                "shell_mark_ready",
+                json!({ "sessionId": id }),
+                &caller(None),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while bridge
+            .shell
+            .with_session(id, |s| Ok(s.marker_total()))
+            .unwrap()
+            == 0
+        {
+            assert!(Instant::now() < deadline, "bash never drew a marked prompt");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Some((bridge, id))
+    }
+
+    /// A command that prints nothing for a while (`… | tail`) is still
+    /// running: it used to be read as a finished one after 1.5 s of quiet.
+    #[tokio::test]
+    async fn a_quiet_command_is_waited_for() {
+        let Some((bridge, id)) = marked_bash() else {
+            return;
+        };
+        let out = bridge
+            .run_in_pty(
+                id,
+                "sleep 2 | tail -1; echo finished",
+                Duration::from_secs(20),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(out.contains("finished"), "{out}");
+    }
+
+    /// One that outlives its wait is said to be running, not done.
+    #[tokio::test]
+    async fn a_command_past_its_timeout_is_still_running() {
+        let Some((bridge, id)) = marked_bash() else {
+            return;
+        };
+        let out = bridge
+            .run_in_pty(
+                id,
+                "sleep 30",
+                Duration::from_secs(1),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(out.starts_with("Command still running after 1s"), "{out}");
+        let busy = bridge
+            .shell
+            .with_session(id, |s| Ok(s.pending_command_line()));
+        assert_eq!(busy.unwrap().as_deref(), Some("sleep 30"));
     }
 
     fn caller(user: Option<&str>) -> TerminalCaller {
