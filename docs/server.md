@@ -894,6 +894,12 @@ calendars, contacts and cameras. The office builder and `check_3d`'s helpers
 come from the web client's `helpers/` (`--web`); a dev build reads the
 repository's `static/helpers/`.
 
+When a turn writes or edits a `.py` file, its result lists what the bundled
+ruff finds (syntax errors and pyflakes), as in the app. The tarball ships
+`haruspex-ruff` beside the program; without it, writes carry no findings.
+Notebooks → ⋯ → Check links runs on the server, through the proxy saved in
+Settings → Network, never one the browser names.
+
 A job's pictures, clips and music are made as the app makes them with its
 window closed. The MCP servers turned on in Settings → MCP servers start
 with the server, as they do with the app, and turns see their tools. Code

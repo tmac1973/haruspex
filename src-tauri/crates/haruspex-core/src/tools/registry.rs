@@ -358,6 +358,8 @@ pub struct ToolRegistry {
     host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
     /// The host's text embedder, shared with `remember_this`.
     memory_embedder: crate::memory_embedder::MemoryEmbedderSlot,
+    /// The host's Python linter, shared with the file-writing tools.
+    python_linter: crate::python_lint::PythonLinterSlot,
 }
 
 impl ToolRegistry {
@@ -373,6 +375,17 @@ impl ToolRegistry {
     pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_embedder::MemoryEmbedder>) {
         if let Ok(mut guard) = self.memory_embedder.write() {
             *guard = Some(embedder);
+        }
+    }
+
+    /// Where the host's Python linter goes, for a tool that writes files.
+    pub fn python_linter_slot(&self) -> crate::python_lint::PythonLinterSlot {
+        self.python_linter.clone()
+    }
+
+    pub fn set_python_linter(&self, linter: Arc<dyn crate::python_lint::PythonLinter>) {
+        if let Ok(mut guard) = self.python_linter.write() {
+            *guard = Some(linter);
         }
     }
 

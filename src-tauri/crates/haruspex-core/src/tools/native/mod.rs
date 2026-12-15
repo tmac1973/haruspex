@@ -89,8 +89,9 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(email::EmailReadTool::new(email.clone())));
     reg.register_native(Arc::new(email::EmailReadFullTool::new(email)));
     reg.register_native(Arc::new(fs::FsReadTextTool));
-    reg.register_native(Arc::new(fs::FsWriteTextTool));
-    reg.register_native(Arc::new(fs::FsEditTextTool));
+    let python_linter = reg.python_linter_slot();
+    reg.register_native(Arc::new(fs::FsWriteTextTool::new(python_linter.clone())));
+    reg.register_native(Arc::new(fs::FsEditTextTool::new(python_linter)));
     reg.register_native(Arc::new(fs::FsListDirTool));
     reg.register_native(Arc::new(fs_extra::FsDeleteTool));
     reg.register_native(Arc::new(fs_extra::FsMoveTool));

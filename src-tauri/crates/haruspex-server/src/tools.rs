@@ -142,6 +142,10 @@ pub fn wire(host: &ServerHost) {
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),
     ));
     s.core.set_notifier(Arc::new(LogNotifier));
+    // A turn's writes of `.py` files carry ruff's findings; the tarball
+    // ships ruff beside the program.
+    s.core
+        .set_python_linter(Arc::new(haruspex_services::lint::RuffLinter));
 
     // Research by email's inbox watchers. The app's window syncs them when a
     // job or an account changes; with no window they are synced here, at
