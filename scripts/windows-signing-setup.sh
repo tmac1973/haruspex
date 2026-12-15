@@ -46,7 +46,11 @@ curl -fsSL -o "$dir/client.nupkg" \
     "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$CLIENT_VERSION/microsoft.artifactsigning.client.$CLIENT_VERSION.nupkg"
 echo "$CLIENT_SHA256  $dir/client.nupkg" | sha256sum -c -
 rm -rf "$dir/client"
-unzip -q "$dir/client.nupkg" 'bin/x64/*' -d "$dir/client"
+mkdir -p "$dir/client"
+# Windows' own bsdtar reads zip; Git Bash's GNU tar doesn't, and the runner's
+# Git Bash has no unzip.
+/c/Windows/System32/tar.exe -xf "$(cygpath -w "$dir/client.nupkg")" \
+    -C "$(cygpath -w "$dir/client")" bin/x64
 
 # The newest SDK's x64 signtool, to match the x64 dlib.
 signtool=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/signtool.exe 2>/dev/null \
