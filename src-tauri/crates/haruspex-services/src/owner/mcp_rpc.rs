@@ -637,6 +637,11 @@ pub async fn start_all_own(
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
 ) {
+    // The supervisor knows a server by id alone. Saving refuses an id in use,
+    // but a user imported from another server (`import-user`) brings theirs
+    // as they were: one already taken here doesn't start.
+    let mut started: std::collections::HashSet<String> =
+        saved(db).servers.into_iter().map(|s| s.id).collect();
     for user in db.list_users().unwrap_or_default() {
         if user.admin {
             continue;
@@ -649,6 +654,14 @@ pub async fn start_all_own(
                 continue;
             }
             let id = config.id.clone();
+            if !started.insert(id.clone()) {
+                log::warn!(
+                    "[mcp] user {}'s own server '{id}' didn't start: another server here has \
+                     that id. They can add it again under another name.",
+                    user.name
+                );
+                continue;
+            }
             if let Err(e) = start_own_server(db, supervisor, bridge, &user.id, &scope.db, &id).await
             {
                 log::warn!("[mcp] a user's own server didn't connect at start: {e}");

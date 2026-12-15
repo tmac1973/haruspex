@@ -19,7 +19,7 @@ fn open(data: &Path) -> Result<(std::fs::File, InstanceDb), String> {
 }
 
 /// The password from `file`, `$HARUSPEX_PASSWORD`, or asked for twice.
-fn password(file: Option<&Path>, who: &str) -> Result<String, String> {
+pub(crate) fn password(file: Option<&Path>, who: &str) -> Result<String, String> {
     if let Some(path) = file {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("Can't read {}: {e}", path.display()))?;

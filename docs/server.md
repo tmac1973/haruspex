@@ -339,6 +339,37 @@ for the server, at `/oauth/callback`. A service that only takes a
 asks for that address. Signing a calendar in to Google still needs the
 desktop app.
 
+## Move a user to another server
+
+`haruspex-server export-user NAME FILE` writes one person's data to a
+`.tar.gz` while the server runs: their own database (chats, Code sessions,
+notebooks, jobs and their runs, memories, saved prompts, their own
+settings and MCP servers), with their pictures, sounds, voices and skills.
+Their saved secrets (email and calendar passwords, their MCP servers'
+tokens) go in encrypted with a passphrase, as in a backup, and are left
+out without one.
+
+```bash
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server export-user bob /srv/backups/bob.tar.gz
+```
+
+`haruspex-server import-user FILE` adds them to another server. Stop it
+first, and give it its admin before (`add-user`), so the data already
+there stays the admin's. They get a new id and the password you give
+(`--password-file`, `$HARUSPEX_PASSWORD` or a prompt); `--name` gives them
+another name, and `--admin` makes them an admin. Shell is Off and they have
+no folders beyond their own, since the logins and folders of the server
+they left mean nothing here: set those in Settings → Users. Their
+workspace folder isn't in the export: copy it across yourself (`rsync -a
+/srv/haruspex/bob/ newserver:/srv/haruspex/bob/`). An export from an older
+release imports, and the server upgrades their database when it starts;
+one from a newer release is refused.
+
+One of their own MCP servers whose id another server here already has
+doesn't start, and says so in the log; they add it again under another
+name.
+
 ## Set up folders and logins
 
 This is the setup for a household or small team: everyone signs in with

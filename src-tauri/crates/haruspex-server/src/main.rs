@@ -16,6 +16,7 @@ mod backup;
 mod host;
 mod options;
 mod tools;
+mod user_export;
 mod users;
 
 use std::sync::Arc;
@@ -120,6 +121,50 @@ fn one_off(options: &Options) -> Result<(), String> {
             }
             if let Some(prev) = r.previous {
                 println!("What it replaced is in {}.", prev.display());
+            }
+        }
+        options::Command::ExportUser { name, file } => {
+            let pass = backup::passphrase(options.passphrase_file.as_deref(), true)?;
+            let secrets = match &pass {
+                Some(_) => {
+                    haruspex_services::secrets::init(data.clone());
+                    let id = user_export::user_id(&data, name)?;
+                    Some(haruspex_services::secrets::export_prefixed(&format!(
+                        "u:{id}:"
+                    ))?)
+                }
+                None => None,
+            };
+            let r = user_export::export(&data, name, file, secrets.as_ref().zip(pass.as_deref()))?;
+            println!(
+                "Exported {} to {} ({:.1} MB).",
+                r.manifest.name,
+                file.display(),
+                r.bytes as f64 / 1e6
+            );
+            match r.manifest.secrets {
+                Some(n) => println!("{n} saved secrets are in it, encrypted with your passphrase."),
+                None => println!("Their saved secrets were left out: no passphrase."),
+            }
+        }
+        options::Command::ImportUser(file) => {
+            let pass = backup::passphrase(options.passphrase_file.as_deref(), false)?;
+            let r = user_export::import(
+                &data,
+                file,
+                options.name.as_deref(),
+                |who| users::password(options.password_file.as_deref(), who),
+                options.admin,
+                pass.as_deref(),
+            )?;
+            println!(
+                "Added {}{}, with their data. They have no shell and no folders beyond their own: \
+                 set those in Settings → Users.",
+                r.name,
+                if r.admin { ", an admin" } else { "" }
+            );
+            if let Some(n) = r.secrets {
+                println!("{n} saved secrets imported.");
             }
         }
         options::Command::Serve => {}
