@@ -409,6 +409,12 @@ impl HaruspexCore {
         self.tools.set_memory_embedder(embedder);
     }
 
+    /// The host's Python linter, for the lint a write of a `.py` file gets.
+    /// Without one, writes carry no diagnostics.
+    pub fn set_python_linter(&self, linter: Arc<dyn crate::python_lint::PythonLinter>) {
+        self.tools.set_python_linter(linter);
+    }
+
     /// The embedder, when memory should do anything right now for the
     /// instance's own user ([`Self::active_memory_embedder_for`]).
     pub fn active_memory_embedder(

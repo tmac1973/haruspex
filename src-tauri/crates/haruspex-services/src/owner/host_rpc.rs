@@ -1,7 +1,8 @@
 //! The desktop's own commands for a browser on `/api/v1/rpc/{cmd}`
 //! (`haruspex_core::http_api::HostRpc`): saved voices, notebook backups,
-//! diagnostics, Memory, semantic search, model feedback reports, audio
-//! devices, the audio cache and the video tools, which live in this crate
+//! the notebooks' link check, diagnostics, Memory, semantic search, model
+//! feedback reports, audio devices, the audio cache and the video tools,
+//! which live in this crate
 //! rather than in core. They run over a [`HostRpcEnv`]: the desktop app
 //! builds one from its managed state, and a server builds its own.
 //!
@@ -250,6 +251,13 @@ struct VoiceAddUpload {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinksCheck {
+    notebook_id: String,
+    urls: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Upload {
     upload: String,
 }
@@ -469,6 +477,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voice_set_ref_text", HostRpcAccess::Drive),
     ("voice_delete", HostRpcAccess::Drive),
     ("voice_add_upload", HostRpcAccess::Drive),
+    // Notebooks → ⋯ → Check links: through Settings → Network's proxy as
+    // stored, never one the browser names.
+    ("notebook_links_check", HostRpcAccess::Drive),
     ("notebook_backup_stage", HostRpcAccess::Drive),
     ("notebook_backup_inspect_upload", HostRpcAccess::Drive),
     ("notebook_backup_restore_upload", HostRpcAccess::Drive),
@@ -979,6 +990,13 @@ async fn call(
             .await?;
             let _ = std::fs::remove_file(&path);
             to_json(voice)
+        }
+        "notebook_links_check" => {
+            let a: LinksCheck = parse(args)?;
+            let proxy = stored_proxy(db);
+            crate::notebook_links::check(&user()?, &a.notebook_id, a.urls, proxy.as_ref())
+                .await
+                .and_then(to_json)
         }
         "notebook_backup_stage" => {
             let (id, path) = staging::reserve_in(&staging_dir(e, &caller)?, "backup.zip");

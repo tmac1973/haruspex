@@ -586,6 +586,7 @@ pub fn run() {
                     )),
                     Err(e) => log::warn!("memory is off: no app data dir: {}", e),
                 }
+                core_arc.set_python_linter(std::sync::Arc::new(lint::RuffLinter));
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::command_host(
                         app.handle(),

@@ -361,7 +361,7 @@ mod tests {
     }
 
     async fn write(ctx: &ToolExecContext, path: &str) {
-        let out = FsWriteTextTool
+        let out = FsWriteTextTool::default()
             .execute(json!({ "path": path, "content": "draft" }), ctx)
             .await;
         assert!(!out.is_error, "{}", out.content);

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::python_lint::{diagnostics_for, PythonLinterSlot};
 use crate::tools::created_files;
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
@@ -200,7 +201,18 @@ impl NativeTool for FsReadTextTool {
     }
 }
 
-pub struct FsWriteTextTool;
+/// Writes a whole file. A `.py` file's result carries the host linter's
+/// findings (`python_lint`).
+#[derive(Default)]
+pub struct FsWriteTextTool {
+    lint: PythonLinterSlot,
+}
+
+impl FsWriteTextTool {
+    pub fn new(lint: PythonLinterSlot) -> Self {
+        Self { lint }
+    }
+}
 
 #[async_trait]
 impl NativeTool for FsWriteTextTool {
@@ -259,11 +271,11 @@ impl NativeTool for FsWriteTextTool {
         )
         .await;
         match written {
-            Ok(()) => ToolOutput::ok(format!(
-                "Wrote {} bytes to {}",
-                content.len(),
-                shown(&path, ctx.workdir.as_deref())
-            )),
+            Ok(()) => {
+                let shown = shown(&path, ctx.workdir.as_deref());
+                let diags = diagnostics_for(&self.lint, &path, &shown).await;
+                ToolOutput::ok(format!("Wrote {} bytes to {shown}{diags}", content.len()))
+            }
             Err(e) => ToolOutput::err(format!(
                 "Error writing {}: {e}",
                 shown(&path, ctx.workdir.as_deref())
@@ -272,7 +284,18 @@ impl NativeTool for FsWriteTextTool {
     }
 }
 
-pub struct FsEditTextTool;
+/// Replaces one snippet in a file. A `.py` file's result carries the host
+/// linter's findings, as [`FsWriteTextTool`]'s does.
+#[derive(Default)]
+pub struct FsEditTextTool {
+    lint: PythonLinterSlot,
+}
+
+impl FsEditTextTool {
+    pub fn new(lint: PythonLinterSlot) -> Self {
+        Self { lint }
+    }
+}
 
 #[async_trait]
 impl NativeTool for FsEditTextTool {
@@ -354,7 +377,11 @@ impl NativeTool for FsEditTextTool {
         )
         .await;
         match written {
-            Ok(()) => ToolOutput::ok(format!("Edited {path_str}")),
+            Ok(()) => {
+                let shown = shown(&path, ctx.workdir.as_deref());
+                let diags = diagnostics_for(&self.lint, &path, &shown).await;
+                ToolOutput::ok(format!("Edited {path_str}{diags}"))
+            }
             Err(e) => ToolOutput::err(format!(
                 "Error writing {}: {e}",
                 shown(&path, ctx.workdir.as_deref())
@@ -454,12 +481,54 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_python_write_or_edit_carries_the_linters_findings() {
+        use crate::python_lint::tests::{diag, slot_with};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        let lint = slot_with(vec![diag("F821", 2)]);
+
+        let w = FsWriteTextTool::new(lint.clone())
+            .execute(json!({ "path": "a.py", "content": "x = 1\n" }), &ctx)
+            .await;
+        assert!(!w.is_error, "{}", w.content);
+        assert!(w.content.starts_with("Wrote 6 bytes to "), "{}", w.content);
+        assert!(
+            w.content.contains("a.py\n\n<diagnostics file=\""),
+            "{}",
+            w.content
+        );
+        assert!(w.content.contains("F821 [2:5]"), "{}", w.content);
+
+        let e = FsEditTextTool::new(lint.clone())
+            .execute(
+                json!({ "path": "a.py", "old_str": "1", "new_str": "2" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            e.content.starts_with("Edited a.py\n\n<diagnostics"),
+            "{}",
+            e.content
+        );
+
+        let md = FsWriteTextTool::new(lint)
+            .execute(json!({ "path": "a.md", "content": "# hi" }), &ctx)
+            .await;
+        assert!(
+            md.content.starts_with("Wrote 4 bytes to "),
+            "{}",
+            md.content
+        );
+        assert!(!md.content.contains("<diagnostics"), "{}", md.content);
+    }
+
+    #[tokio::test]
     async fn fs_tools_write_read_edit_list_and_block_traversal() {
         let dir = std::env::temp_dir().join(format!("hsp-fs-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = ctx_for(&dir);
 
-        let w = FsWriteTextTool
+        let w = FsWriteTextTool::default()
             .execute(
                 json!({ "path": "notes.txt", "content": "hello world\n" }),
                 &ctx,
@@ -473,7 +542,7 @@ pub(crate) mod tests {
         assert!(!r.is_error);
         assert!(r.content.contains("hello world"));
 
-        let e = FsEditTextTool
+        let e = FsEditTextTool::default()
             .execute(
                 json!({ "path": "notes.txt", "old_text": "world", "new_text": "haruspex" }),
                 &ctx,
@@ -516,7 +585,7 @@ pub(crate) mod tests {
             std::fs::create_dir_all(&outside).unwrap();
             let link_path = dir.join("escape-link");
             std::os::unix::fs::symlink(&outside, &link_path).unwrap();
-            let sym_write = FsWriteTextTool
+            let sym_write = FsWriteTextTool::default()
                 .execute(
                     json!({ "path": "escape-link/pwned.txt", "content": "nope" }),
                     &ctx,
@@ -532,7 +601,7 @@ pub(crate) mod tests {
             let dangling = dir.join("dangling-link");
             std::os::unix::fs::symlink(outside.join("created.txt"), &dangling).unwrap();
             for path in ["dangling-link", "dangling-link/child.txt"] {
-                let out = FsWriteTextTool
+                let out = FsWriteTextTool::default()
                     .execute(json!({ "path": path, "content": "nope" }), &ctx)
                     .await;
                 assert!(out.is_error, "{path}: {}", out.content);

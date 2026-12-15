@@ -1,7 +1,6 @@
 //! Spawning a sidecar so that it cannot outlive the app lives in
-//! `haruspex_services::sidecar_process`; this adds the app's registry path.
+//! `haruspex_services::sidecar_process`; this is the app's registry path.
 
-pub use haruspex_services::sidecar_process::*;
 use std::path::PathBuf;
 
 /// Where sidecars are recorded for the launch sweep. `None` (no app data
