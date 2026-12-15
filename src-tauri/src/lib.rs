@@ -1556,7 +1556,8 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
     // inhibit when the window closed.
     app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
     // What ends from here on is told at the next launch.
-    app.state::<haruspex_services::host_tools::task_notices::TaskNoticer>().stop();
+    app.state::<haruspex_services::host_tools::task_notices::TaskNoticer>()
+        .stop();
     // A render's melt is kill_on_drop, but managed state need not
     // drop at exit.
     app.state::<tasks::BackgroundTasks>().cancel_all();

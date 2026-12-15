@@ -51,7 +51,7 @@ Print opens the text as a page, then the print dialog; **Print…** in that wind
 
 A long task started from a conversation, such as a video render or an upload (see the `video-render` page), reports back to that conversation when it ends. The assistant gets the result and answers in that conversation straight away, even if you're in a different one. A notice says which conversation it was, with **Open** to go there, and the conversation is marked unread.
 
-If that conversation is busy when the task ends, the result waits until its current answer is done. The answer to it is saved in the conversation, so every device you have it open on shows the same answer, once. If no model is running, Haruspex tries again a few times over about a quarter of an hour; the task's card shows the result either way.
+If that conversation is busy, the result waits until its current answer is done. Every device with the conversation open shows that answer once. With no model running, Haruspex retries for about a quarter of an hour; the task's card shows the result either way.
 
 The result shows in the conversation as a folded line, such as *Background task "Fox" finished*; Haruspex sent it, not you. Click it to read what the assistant was told. Code sessions do the same, for tasks, background commands and subtasks.
 
