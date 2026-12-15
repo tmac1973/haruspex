@@ -122,6 +122,8 @@ export interface CodeSessionHost {
 	steering: SteeringMessage[];
 	/** Core has admitted the session's turn and takes steering into it. */
 	coreTurnLive: boolean;
+	/** A turn core started here with no page asking (`noticeTurnWatch.ts`). */
+	externalTurn?: string | null;
 	steeringDelivered: DeliveredSteering[];
 	returnedSteering: string[];
 	returnedImages: string[];

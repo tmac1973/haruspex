@@ -4,12 +4,14 @@
 
 pub mod compaction;
 pub mod delegate_3d;
+pub mod notice;
 pub mod session_title;
 pub mod subtask_write;
 pub mod subtasks;
 pub mod turn;
 
 pub use compaction::{build_action_lines, should_compact_code, COMPACT_AT, KEEP_RECENT};
+pub use notice::NoticeEnd;
 pub use subtasks::SubtaskManager;
 pub use turn::{
     load_agents_md, CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome, CodeTurnService,

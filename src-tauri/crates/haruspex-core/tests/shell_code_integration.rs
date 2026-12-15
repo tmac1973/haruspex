@@ -1807,3 +1807,91 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
     assert!(!svc.turn_running(Some("ann"), sid, &ann));
     assert!(!svc.turn_running(Some("bob"), sid, &bob));
 }
+
+/// The server's notice turn for a watched background command: core runs it
+/// with the session's saved thread as history, adds it to that thread, and
+/// says so before and after for an open page.
+#[tokio::test]
+async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("The build passed.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
+    let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();
+    // Outside the data folder, as a session's folder must be.
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = repo_dir.path().to_path_buf();
+    let row = user
+        .create_code_session(&repo.to_string_lossy(), None, None)
+        .unwrap();
+    let thread = json!({
+        "version": 1,
+        "savedAt": 0,
+        "messages": [
+            { "role": "user", "content": "build it in the background" },
+            { "role": "assistant", "content": "Started; I'll hear when it ends." }
+        ],
+        "messageSteps": {}, "messageStats": {}, "messageStops": {}, "messageHistorySent": {}
+    });
+    user.save_code_session(&row.id, &thread.to_string(), None)
+        .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    let notice = "A background command you started with watch has finished.\n\n$ make";
+    let end = svc
+        .run_notice_turn(None, &row.id, notice.into(), Default::default())
+        .await;
+    assert_eq!(end, haruspex_core::code::NoticeEnd::Saved);
+
+    // The model saw the thread, then the notice.
+    let sent = recorded.lock().unwrap()[0]["messages"].clone();
+    let texts: Vec<&str> = sent
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|m| m["content"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "build it in the background",
+            "Started; I'll hear when it ends.",
+            notice
+        ]
+    );
+
+    let saved: Value =
+        serde_json::from_str(&user.load_code_session(&row.id).unwrap().thread).unwrap();
+    let messages = saved["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[2], json!({ "role": "user", "content": notice }));
+    assert_eq!(
+        messages[3],
+        json!({ "role": "assistant", "content": "The build passed." })
+    );
+
+    let mut told = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::CodeSessionTurn {
+            session_id,
+            finished,
+            ..
+        } = ev.event
+        {
+            told.push((session_id, finished));
+        }
+    }
+    assert_eq!(told, [(row.id.clone(), false), (row.id.clone(), true)]);
+
+    // A session that is gone has nobody to tell.
+    let end = svc
+        .run_notice_turn(None, "no-such-session", notice.into(), Default::default())
+        .await;
+    assert!(matches!(end, haruspex_core::code::NoticeEnd::Gone(_)));
+}

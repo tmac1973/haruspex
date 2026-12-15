@@ -23,7 +23,8 @@ use crate::shell::kind::ShellSelection;
 const DEFAULT_MEMORY_LIMIT_PERCENT: u8 = 50;
 
 /// Sends a watched background command to whoever follows its session (the
-/// app's window); false when nothing will.
+/// app's window, or the server's `command_watch::BgWatcher`); false when
+/// nothing will.
 pub type WatchSink = std::sync::Arc<dyn Fn(BgWatch) -> bool + Send + Sync>;
 
 pub struct OsCommandHost {
@@ -230,7 +231,10 @@ impl OsCommandHost {
                     .await
             }
         }?;
-        // Only a window sends the turn a watch promises.
+        // Whoever follows the session (the app's window, or the server's
+        // `command_watch`) sends the turn a watch promises. This runs in the
+        // turn's tool call, so the turn's user and policy are at hand.
+        use haruspex_core::agent::iteration as call;
         let watched = watch
             && (self.watch)(BgWatch {
                 owner,
@@ -238,6 +242,9 @@ impl OsCommandHost {
                 command,
                 log_path: started.log_path.clone(),
                 started_at_ms: haruspex_core::time_util::now_ms_u64(),
+                user: call::current_turn_user(),
+                denied_tools: call::current_denied_tools(),
+                reach: call::current_command_reach(),
             });
         Ok(BackgroundStarted {
             // A WSL command's pid is the Windows relay, which `kill` in Linux

@@ -1,0 +1,468 @@
+//! A Code turn no page started: on the server, the one that tells a session
+//! a background command it watched has ended. In the app the window runs
+//! that turn and keeps the thread; with no window, core runs it, adds it to
+//! the session's saved thread itself, and says so with
+//! `CoreEvent::CodeSessionTurn` so an open page reads the thread again.
+//!
+//! The thread is the page's `CodeSessionSnapshot` (`src/lib/code/session.ts`);
+//! what a turn keeps in it follows `collectTurnMessages`
+//! (`src/lib/stores/code/coreOutcome.ts`).
+
+use std::collections::HashSet;
+
+use serde_json::{json, Map, Value};
+
+use crate::agent::CommandReach;
+use crate::agent::HostTurnOptions;
+use crate::code::turn::{history_from_stored_thread, TurnHistoryMessage};
+use crate::code::{CodeSendTurnRequest, CodeTurnService};
+use crate::events::CoreEvent;
+
+/// The thread version the page writes and reads (`CODE_SESSION_VERSION`).
+const CODE_SESSION_VERSION: u64 = 1;
+
+/// What a compacted thread's summary is headed with (`SUMMARY_HEADER`).
+const SUMMARY_HEADER: &str = "[Summary of this session's earlier turns. Files may have changed since: read a file again rather than relying on this.]";
+
+/// How a notice turn went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticeEnd {
+    /// It ran and its messages are in the session's thread.
+    Saved,
+    /// The session had a turn running, or a newer turn replaced this one
+    /// before it ended: the notice has not been given, so try again later.
+    Busy,
+    /// The session or its folder is gone: nobody to tell.
+    Gone(String),
+    /// It could not start.
+    Failed(String),
+}
+
+impl CodeTurnService {
+    /// Run a turn in `session_id` that opens with `body`, as `user`, with
+    /// the tools and command reach of `policy`, and add it to the session's
+    /// saved thread. Waits for the turn to end.
+    pub async fn run_notice_turn(
+        &self,
+        user: Option<&str>,
+        session_id: &str,
+        body: String,
+        policy: (HashSet<String>, CommandReach),
+    ) -> NoticeEnd {
+        let scope = match self.core().scopes.get(user) {
+            Ok(scope) => scope,
+            Err(e) => return NoticeEnd::Gone(e),
+        };
+        let row = match scope.db.load_code_session(session_id) {
+            Ok(row) => row,
+            Err(e) => return NoticeEnd::Gone(e),
+        };
+        if self.session_busy(session_id) {
+            return NoticeEnd::Busy;
+        }
+        let repo_root = match self.core().folder_for(user, &row.root) {
+            Ok(path) => path.to_string_lossy().into_owned(),
+            Err(e) => return NoticeEnd::Gone(e),
+        };
+        let thread = parse_thread(&row.thread);
+        let checkpoint_at = thread_messages(&thread).len();
+        let req = CodeSendTurnRequest {
+            session_id: session_id.to_string(),
+            repo_root,
+            content: body.clone(),
+            thinking_enabled: None,
+            reasoning_effort: row.reasoning_effort.clone(),
+            images: None,
+            history: Some(model_history(&thread)),
+            read_only: row.read_only,
+            custom_instructions: None,
+            max_iterations: None,
+            title: (!row.title.is_empty()).then(|| row.title.clone()),
+            checkpoint_at: Some(checkpoint_at as i64),
+            name_from: None,
+            user_id: user.map(str::to_string),
+        };
+        // No page is there to answer a question: core's headless delegate
+        // declines one.
+        let ack = match self.start_turn(req, None, None, policy, HostTurnOptions::default()) {
+            Ok(ack) => ack,
+            Err(e) => return NoticeEnd::Failed(e),
+        };
+        let turn_id = ack.turn_id;
+        scope.events.publish(CoreEvent::CodeSessionTurn {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.clone(),
+            finished: false,
+        });
+        let outcome = self.wait_for_turn(session_id, &turn_id).await;
+        let superseded = !self.is_latest_turn(session_id, &turn_id);
+        let end = match outcome {
+            Some(outcome) if !superseded => {
+                let ending = match &outcome.error {
+                    None => Ending::Complete,
+                    Some(e) if e.to_lowercase().contains("cancel") => Ending::Stopped,
+                    Some(_) => Ending::Failed,
+                };
+                let kept = kept_messages(&outcome.added, &outcome.from_user, ending);
+                save_turn(&scope.db, session_id, &body, kept)
+            }
+            _ => NoticeEnd::Busy,
+        };
+        scope.events.publish(CoreEvent::CodeSessionTurn {
+            session_id: session_id.to_string(),
+            turn_id,
+            finished: true,
+        });
+        end
+    }
+}
+
+/// Add the turn to the session's thread as it stands now: the page may have
+/// saved it while the turn ran.
+fn save_turn(
+    db: &crate::db::UserDb,
+    session_id: &str,
+    opening: &str,
+    kept: Vec<Value>,
+) -> NoticeEnd {
+    let row = match db.load_code_session(session_id) {
+        Ok(row) => row,
+        Err(e) => return NoticeEnd::Gone(e),
+    };
+    let thread = append_turn(&row.thread, opening, kept, crate::time_util::now_ms_u64());
+    match db.save_code_session(session_id, &thread, None) {
+        Ok(()) => NoticeEnd::Saved,
+        Err(e) => NoticeEnd::Gone(e),
+    }
+}
+
+/// A stored thread, or an empty object when there is none.
+fn parse_thread(raw: &str) -> Value {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(|v| v.get("version").and_then(Value::as_u64) == Some(CODE_SESSION_VERSION))
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
+fn thread_messages(thread: &Value) -> Vec<Value> {
+    thread
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// What the model is sent of the thread (`modelThread`): all of it, or the
+/// summary of a compacted thread and the messages after it.
+fn model_history(thread: &Value) -> Vec<TurnHistoryMessage> {
+    let messages = thread_messages(thread);
+    let compaction = thread.get("compaction").filter(|c| c.is_object());
+    let at = compaction
+        .and_then(|c| c.get("at"))
+        .and_then(Value::as_u64)
+        .map(|at| at as usize)
+        .filter(|at| *at > 0 && *at <= messages.len());
+    let summary = compaction
+        .and_then(|c| c.get("summary"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    match (at, summary) {
+        (Some(at), Some(summary)) => {
+            let mut out = vec![TurnHistoryMessage {
+                role: "system".into(),
+                content: format!("{SUMMARY_HEADER}\n\n{summary}"),
+                tool_calls: None,
+                tool_call_id: None,
+            }];
+            out.extend(history_from_stored_thread(messages[at..].to_vec()));
+            out
+        }
+        _ => history_from_stored_thread(messages),
+    }
+}
+
+/// How the turn ended, as `turnResultFromOutcome` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Complete,
+    Stopped,
+    Failed,
+}
+
+/// What the page answers a call stopped before it returned with
+/// (`STOPPED_CALL_RESULT`).
+const STOPPED_CALL_RESULT: &str =
+    "Stopped by the user before it finished. Do not run it again unless asked.";
+
+/// One message as the page's thread holds it.
+fn thread_message(m: &TurnHistoryMessage) -> Value {
+    let content = crate::agent::stored::decode_stored_message_content(&m.content);
+    let mut out = Map::new();
+    out.insert("role".into(), Value::String(m.role.clone()));
+    out.insert(
+        "content".into(),
+        serde_json::to_value(&content).unwrap_or(Value::String(String::new())),
+    );
+    if let Some(calls) = m.tool_calls.as_ref().filter(|c| !c.is_empty()) {
+        out.insert(
+            "tool_calls".into(),
+            serde_json::to_value(calls).unwrap_or(Value::Null),
+        );
+    }
+    if let Some(id) = &m.tool_call_id {
+        out.insert("tool_call_id".into(), Value::String(id.clone()));
+    }
+    Value::Object(out)
+}
+
+/// The messages a turn appended that belong in the saved thread
+/// (`collectTurnMessages`): whole call/result batches, the user's steering
+/// and the answer it interrupted, and the answer the turn ended on. A
+/// stopped turn keeps its unfinished calls, answered as stopped.
+fn kept_messages(added: &[TurnHistoryMessage], from_user: &[usize], ending: Ending) -> Vec<Value> {
+    let stopped = ending == Ending::Stopped;
+    let steered: HashSet<usize> = from_user.iter().copied().collect();
+    let answered: HashSet<&str> = added
+        .iter()
+        .filter(|m| m.role == "tool")
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    let mut kept_calls: HashSet<String> = HashSet::new();
+    let mut owed: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    let pay = |out: &mut Vec<Value>, owed: &mut Vec<String>| {
+        for id in owed.drain(..) {
+            out.push(json!({ "role": "tool", "tool_call_id": id, "content": STOPPED_CALL_RESULT }));
+        }
+    };
+    for (i, m) in added.iter().enumerate() {
+        if m.role != "tool" {
+            pay(&mut out, &mut owed);
+        }
+        let calls = m.tool_calls.as_ref().filter(|c| !c.is_empty());
+        if m.role == "tool" {
+            if m.tool_call_id
+                .as_ref()
+                .is_some_and(|id| kept_calls.contains(id))
+            {
+                out.push(thread_message(m));
+            }
+        } else if let (true, Some(calls)) = (m.role == "assistant", calls) {
+            let missing: Vec<String> = calls
+                .iter()
+                .filter(|c| !answered.contains(c.id.as_str()))
+                .map(|c| c.id.clone())
+                .collect();
+            if missing.is_empty() || stopped {
+                kept_calls.extend(calls.iter().map(|c| c.id.clone()));
+                owed = missing;
+                out.push(thread_message(m));
+            }
+        } else if steered.contains(&i) || (m.role == "assistant" && steered.contains(&(i + 1))) {
+            out.push(thread_message(m));
+        }
+    }
+    pay(&mut out, &mut owed);
+    if ending == Ending::Complete {
+        let answer = added
+            .last()
+            .filter(|m| m.role == "assistant" && m.tool_calls.as_ref().is_none_or(Vec::is_empty));
+        if let Some(answer) = answer {
+            let text = crate::agent::stored::decode_stored_message_content(&answer.content).text();
+            out.push(json!({ "role": "assistant", "content": text }));
+        }
+    }
+    out
+}
+
+/// `raw` with the turn's opening message and `kept` after its messages. A
+/// thread the page can't read (none yet, or another version) starts again.
+fn append_turn(raw: &str, opening: &str, kept: Vec<Value>, now_ms: u64) -> String {
+    let mut thread = match parse_thread(raw) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    let mut messages = thread
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    messages.push(json!({ "role": "user", "content": opening }));
+    messages.extend(kept);
+    thread.insert("version".into(), json!(CODE_SESSION_VERSION));
+    thread.insert("savedAt".into(), json!(now_ms));
+    thread.insert("messages".into(), Value::Array(messages));
+    for key in [
+        "messageSteps",
+        "messageStats",
+        "messageStops",
+        "messageHistorySent",
+    ] {
+        thread.entry(key).or_insert_with(|| json!({}));
+    }
+    Value::Object(thread).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::{WireToolCall, WireToolCallFunction};
+
+    fn msg(role: &str, content: &str) -> TurnHistoryMessage {
+        TurnHistoryMessage {
+            role: role.into(),
+            content: content.into(),
+            tool_calls: None,
+            tool_call_id: None,
+        }
+    }
+
+    fn call(ids: &[&str]) -> TurnHistoryMessage {
+        TurnHistoryMessage {
+            tool_calls: Some(
+                ids.iter()
+                    .map(|id| WireToolCall {
+                        id: (*id).into(),
+                        kind: "function".into(),
+                        function: WireToolCallFunction {
+                            name: "fs_read_text".into(),
+                            arguments: "{}".into(),
+                        },
+                    })
+                    .collect(),
+            ),
+            ..msg("assistant", "")
+        }
+    }
+
+    fn result(id: &str) -> TurnHistoryMessage {
+        TurnHistoryMessage {
+            tool_call_id: Some(id.into()),
+            ..msg("tool", "ok")
+        }
+    }
+
+    fn roles(kept: &[Value]) -> Vec<String> {
+        kept.iter()
+            .map(|m| {
+                let role = m["role"].as_str().unwrap();
+                match (m.get("tool_calls"), m.get("tool_call_id")) {
+                    (Some(_), _) => format!("{role}+calls"),
+                    (_, Some(id)) => format!("{role}:{}", id.as_str().unwrap()),
+                    _ => format!("{role}:{}", m["content"].as_str().unwrap_or("")),
+                }
+            })
+            .collect()
+    }
+
+    /// A finished turn keeps its whole call batches and its answer; the
+    /// loop's own nudges and a batch with a missing result go.
+    #[test]
+    fn a_finished_turn_keeps_its_calls_and_answer() {
+        let added = vec![
+            call(&["a"]),
+            result("a"),
+            msg("user", "nudge from the loop"),
+            call(&["b", "c"]),
+            result("b"),
+            msg("assistant", "The build passes."),
+        ];
+        let kept = kept_messages(&added, &[], Ending::Complete);
+        assert_eq!(
+            roles(&kept),
+            ["assistant+calls", "tool:a", "assistant:The build passes."]
+        );
+    }
+
+    /// Steering is the user's own words, so it stays, with the answer it
+    /// interrupted.
+    #[test]
+    fn steering_and_the_answer_it_cut_stay() {
+        let added = vec![
+            msg("assistant", "Looking"),
+            msg("user", "check the tests too"),
+            msg("assistant", "Done."),
+        ];
+        let kept = kept_messages(&added, &[1], Ending::Complete);
+        assert_eq!(
+            roles(&kept),
+            [
+                "assistant:Looking",
+                "user:check the tests too",
+                "assistant:Done."
+            ]
+        );
+    }
+
+    /// A stopped turn answers its unfinished calls as stopped; a failed one
+    /// keeps only whole batches, and neither has an answer.
+    #[test]
+    fn a_stopped_turn_answers_its_open_calls() {
+        let added = vec![call(&["a", "b"]), result("a")];
+        assert_eq!(
+            roles(&kept_messages(&added, &[], Ending::Stopped)),
+            ["assistant+calls", "tool:a", "tool:b"]
+        );
+        assert!(kept_messages(&added, &[], Ending::Failed).is_empty());
+    }
+
+    /// The turn goes after the thread's messages, and what else the page
+    /// keeps (steps, compaction, usage) is left as it was.
+    #[test]
+    fn the_turn_is_appended_to_the_saved_thread() {
+        let raw = json!({
+            "version": 1,
+            "savedAt": 1,
+            "messages": [{ "role": "user", "content": "build it" }],
+            "messageSteps": { "0": [] },
+            "messageStats": {},
+            "messageStops": {},
+            "messageHistorySent": {},
+            "compaction": null,
+            "usage": { "costUsd": 0.5 }
+        })
+        .to_string();
+        let kept = vec![json!({ "role": "assistant", "content": "It passed." })];
+        let out: Value = serde_json::from_str(&append_turn(&raw, "A background", kept, 9)).unwrap();
+        let messages = out["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(
+            messages[1],
+            json!({ "role": "user", "content": "A background" })
+        );
+        assert_eq!(messages[2]["content"], "It passed.");
+        assert_eq!(out["messageSteps"], json!({ "0": [] }));
+        assert_eq!(out["usage"]["costUsd"], 0.5);
+        assert_eq!(out["savedAt"], 9);
+
+        // Nothing the page can read: the thread starts with this turn.
+        let out: Value = serde_json::from_str(&append_turn("{}", "notice", vec![], 9)).unwrap();
+        assert_eq!(out["version"], 1);
+        assert_eq!(out["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(out["messageStats"], json!({}));
+    }
+
+    /// A compacted thread is sent as the page sends it: the summary, then
+    /// the messages after the cut.
+    #[test]
+    fn a_compacted_thread_is_sent_from_its_summary() {
+        let thread = json!({
+            "version": 1,
+            "messages": [
+                { "role": "user", "content": "one" },
+                { "role": "assistant", "content": "two" },
+                { "role": "user", "content": "three" }
+            ],
+            "compaction": { "at": 2, "summary": "They set up the repo.", "summarizedAt": 0 }
+        });
+        let history = model_history(&thread);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].role, "system");
+        assert!(history[0].content.ends_with("They set up the repo."));
+        assert_eq!(history[1].content, "three");
+
+        let whole = model_history(&json!({ "version": 1, "messages": thread["messages"] }));
+        assert_eq!(whole.len(), 3);
+    }
+}

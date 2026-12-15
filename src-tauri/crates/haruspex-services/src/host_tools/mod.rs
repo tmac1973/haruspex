@@ -8,6 +8,7 @@ pub mod bg_commands;
 pub mod bridge;
 pub mod check3d;
 pub mod command;
+pub mod command_watch;
 pub mod dav_camera;
 pub mod media;
 pub mod office;

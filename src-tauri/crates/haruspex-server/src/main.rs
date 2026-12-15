@@ -276,7 +276,9 @@ async fn run(options: Options) -> Result<(), String> {
     owner.shutdown().await;
     let s = &server;
     s.mcp.stop_all().await;
-    // Background commands never outlive the server.
+    // Background commands never outlive the server, and their ending then
+    // is no news to give anyone.
+    s.bg_watch.stop();
     s.code_bg.stop_all().await;
     s.email_watch.stop_all();
     // Before the video whisper-server: an event being logged holds a lease
@@ -486,20 +488,33 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         background::sweep_orphans(&log_dir, registry.as_deref());
         CodeBgManager::new(log_dir, registry)
     };
+    let code = Arc::new(haruspex_core::code::CodeTurnService::new(core.clone()));
+    // With no window, the server keeps a watch's promise itself: the turn
+    // that tells the session its command has ended.
+    let bg_watch = {
+        use haruspex_services::host_tools::command_watch::{BgWatcher, CoreNoticeTurns};
+        BgWatcher::new(
+            Arc::new(code_bg.clone()),
+            Arc::new(CoreNoticeTurns {
+                code: code.clone(),
+                core: core.clone(),
+            }),
+        )
+    };
+    bg_watch.start();
     core.tools.set_command_host(Arc::new(
         haruspex_services::host_tools::command::OsCommandHost::new(
             db.clone(),
             code_bg.clone(),
             own_dirs(&folders),
             haruspex_services::env_util::home_dir(),
-            // No window follows a watched command here.
-            Arc::new(|_| false),
+            bg_watch.sink(),
         ),
     ));
     let mcp = haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP));
     let server = Arc::new(Server {
         chat: Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone())),
-        code: Arc::new(haruspex_core::code::CodeTurnService::new(core.clone())),
+        code,
         shell: Arc::new(haruspex_core::shell::ShellTurnService::new(core.clone())),
         auth: haruspex_core::http_api::AuthConfig::new(),
         llama: haruspex_services::server::LlamaServer::new(),
@@ -515,6 +530,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         )),
         tasks,
         code_bg,
+        bg_watch,
         terminals: haruspex_services::shell::ShellManager::new(),
         email_watch: Default::default(),
         cameras: Default::default(),

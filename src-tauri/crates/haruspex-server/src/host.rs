@@ -69,6 +69,9 @@ pub struct Server {
     pub email_watch: haruspex_services::email::watch::UserEmailWatches,
     /// `run_command`'s background processes.
     pub code_bg: haruspex_services::command_run::background::CodeBgManager,
+    /// Follows the background commands Code turns watch, and gives each
+    /// session its notice turn when one ends.
+    pub bg_watch: haruspex_services::host_tools::command_watch::BgWatcher,
     pub video_whisper: VideoWhisper,
     pub koko: Arc<KokoServer>,
     pub web: WebHandles,
