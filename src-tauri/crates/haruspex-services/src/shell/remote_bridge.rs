@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::context::read_recent_history;
+use super::secret_prompt::{SecretChange, SecretWatch, SECRET_WAIT_MAX, SECRET_WAIT_PREFIX};
 use super::{catalog, kind, platform, SessionId, ShellContextResponse, ShellIo, ShellManager};
 use crate::sync_util::LockExt;
 
@@ -450,6 +451,15 @@ fn format_rejected_line(said: &str, is_fish: bool) -> String {
     out
 }
 
+/// What a command whose password never came gives back.
+fn format_no_password(said: &str) -> String {
+    format!(
+        "Command still waiting for a password after {} minutes; the user hasn't typed it. Ask them to type it in the terminal, then use shell_read to see the result, or shell_interrupt to give up.\nOutput so far:\n{}",
+        SECRET_WAIT_MAX.as_secs() / 60,
+        said.trim()
+    )
+}
+
 /// What a command that outlived its wait gives back: it still holds the
 /// terminal, and how to reach it.
 fn format_still_running(said: &str, timeout: Duration) -> String {
@@ -494,11 +504,14 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
         };
         // The command is in the terminal: its step says so, and the window
         // lets the user type into it (a password, a [y/N]) until it is done.
-        if let Some(progress) = current_step_progress() {
+        let progress = current_step_progress();
+        if let Some(progress) = &progress {
             progress.report(command);
         }
 
-        let started = Instant::now();
+        // Pushed out while the command waits at a password prompt.
+        let mut deadline = Instant::now() + timeout;
+        let mut secret = SecretWatch::new(prev_output);
         let mut last_bytes = prev_output;
         let mut last_growth = Instant::now();
         let mut prompt_only_polls: u8 = 0;
@@ -557,14 +570,34 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                     last_growth = Instant::now();
                 }
 
+                // A password prompt stops the clock: the user is the one typing.
+                let change = secret.poll(cur_bytes, || s.output_text_since(prev_output, 4_096));
+                if let Some(progress) = &progress {
+                    match change {
+                        SecretChange::Waiting(prompt) => {
+                            progress.report(&format!("{SECRET_WAIT_PREFIX}{prompt}"));
+                        }
+                        SecretChange::Resumed => progress.report(command),
+                        SecretChange::None => {}
+                    }
+                }
+                if let Some(waited) = secret.waiting_for() {
+                    if waited >= SECRET_WAIT_MAX {
+                        let said = s.output_text_since(prev_output, 16_384);
+                        return Ok(Some(format_no_password(&said)));
+                    }
+                    deadline = deadline.max(Instant::now() + timeout);
+                }
+
                 // A shell that marks nothing: after 1.5s of silence with output, take
                 // what it printed, clearing fish's edit buffer. A marked shell is never
                 // read this way: a quiet command (`… | tail`) is still running.
                 let quiet = !marked
+                    && secret.waiting_for().is_none()
                     && last_bytes > prev_output
                     && pending.is_none()
                     && last_growth.elapsed() >= Duration::from_millis(1500);
-                if quiet || (!marked && started.elapsed() >= timeout) {
+                if quiet || (!marked && Instant::now() >= deadline) {
                     let said = s.output_text_since(prev_output, 16_384);
                     if is_fish && pending.is_none() {
                         let _ = s.write(b"\x03");
@@ -572,7 +605,7 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                     }
                     return Ok(Some(said));
                 }
-                if started.elapsed() >= timeout {
+                if Instant::now() >= deadline {
                     let said = s.output_text_since(prev_output, 16_384);
                     return Ok(Some(format_still_running(&said, timeout)));
                 }
@@ -742,6 +775,40 @@ mod tests {
             .shell
             .with_session(id, |s| Ok(s.pending_command_line()));
         assert_eq!(busy.unwrap().as_deref(), Some("sleep 30"));
+    }
+
+    /// A command at a password prompt outlives its timeout: the user is the
+    /// one typing, and it ends when they have.
+    #[tokio::test]
+    async fn a_password_prompt_stops_the_clock() {
+        let Some((bridge, id)) = marked_bash() else {
+            return;
+        };
+        let bridge = std::sync::Arc::new(bridge);
+        let runner = bridge.clone();
+        let run = tokio::spawn(async move {
+            runner
+                .run_in_pty(
+                    id,
+                    "read -rs -p 'Password: ' pw; echo; echo \"got ${#pw}\"",
+                    Duration::from_secs(1),
+                    CancellationToken::new(),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(!run.is_finished(), "a waiting prompt is not a timeout");
+        bridge
+            .shell
+            .with_session(id, |s| s.write(b"hunter2\r"))
+            .unwrap();
+        let out = tokio::time::timeout(Duration::from_secs(10), run)
+            .await
+            .expect("the command ends once the password is in")
+            .unwrap()
+            .unwrap();
+        assert!(out.contains("got 7"), "{out}");
+        assert!(!out.contains("hunter2"), "{out}");
     }
 
     fn caller(user: Option<&str>) -> TerminalCaller {
