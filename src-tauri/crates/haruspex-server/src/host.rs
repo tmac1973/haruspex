@@ -72,6 +72,8 @@ pub struct Server {
     /// Follows the background commands Code turns watch, and gives each
     /// session its notice turn when one ends.
     pub bg_watch: haruspex_services::host_tools::command_watch::BgWatcher,
+    /// Gives each chat and Code session its background tasks' notice turns.
+    pub task_notices: haruspex_services::host_tools::task_notices::TaskNoticer,
     pub video_whisper: VideoWhisper,
     pub koko: Arc<KokoServer>,
     pub web: WebHandles,

@@ -9,9 +9,16 @@
  * the Chat store there registers the `chat:*` handler. A Code session that
  * isn't loaded has no handler: its notices wait until it is opened.
  *
+ * In a browser nothing is taken: the computer it talks to gives the notice
+ * turn itself (`host_tools::task_notices` on the server; the window on the
+ * desktop), and the turn reaches every open page as any other turn does. A
+ * browser taking it raced every other device for it, and the device that
+ * won might close before its turn ran.
+ *
  * Deliberately free of store imports, like `#lib/shell/backgroundWatch.ts`,
  * so the stores can import it.
  */
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { imageDataUrl, readCachedImage } from '#lib/image/bytes.ts';
 import { joinNotices } from '#lib/tasks/noticeText.ts';
@@ -55,9 +62,11 @@ export function noteEnded(t: BackgroundTask): void {
 
 /**
  * Take the owner's waiting notices, as one turn's message. Empty text when
- * there are none (another window, or an earlier take, had them).
+ * there are none (another window, or an earlier take, had them), and always
+ * in a browser (see above).
  */
 export async function takeNotices(owner: string): Promise<{ text: string; images: string[] }> {
+	if (!isTauriRuntime()) return { text: '', images: [] };
 	const tasks = await rpc.task_take_notices({ owner }).catch(() => null);
 	const notice = joinNotices(Array.isArray(tasks) ? tasks : []);
 	return { text: notice.text, images: await asDataUrls(notice.images) };

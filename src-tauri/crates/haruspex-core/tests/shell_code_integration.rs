@@ -1844,7 +1844,7 @@ async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
 
     let notice = "A background command you started with watch has finished.\n\n$ make";
     let end = svc
-        .run_notice_turn(None, &row.id, notice.into(), Default::default())
+        .run_notice_turn(None, &row.id, (notice.into(), vec![]), Default::default())
         .await;
     assert_eq!(end, haruspex_core::code::NoticeEnd::Saved);
 
@@ -1891,7 +1891,12 @@ async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
 
     // A session that is gone has nobody to tell.
     let end = svc
-        .run_notice_turn(None, "no-such-session", notice.into(), Default::default())
+        .run_notice_turn(
+            None,
+            "no-such-session",
+            (notice.into(), vec![]),
+            Default::default(),
+        )
         .await;
     assert!(matches!(end, haruspex_core::code::NoticeEnd::Gone(_)));
 }

@@ -156,12 +156,12 @@ pub struct CoreEphemeralTurnResponse {
 
 /// What only some callers give `start_turn`.
 #[derive(Default)]
-struct TurnExtras {
+pub(crate) struct TurnExtras {
     /// Told how the turn ended, once its answer is saved.
-    done: Option<tokio::sync::oneshot::Sender<TurnOutcome>>,
+    pub(crate) done: Option<tokio::sync::oneshot::Sender<TurnOutcome>>,
     /// The turn's step limit, in place of the request's and Settings →
     /// Chat's: `Some(None)` for none.
-    step_limit: Option<Option<u32>>,
+    pub(crate) step_limit: Option<Option<u32>>,
 }
 
 /// Orchestrates Chat and Notebook turns backed by [`HaruspexCore`].
@@ -370,6 +370,21 @@ impl ChatTurnService {
             host,
             TurnExtras::default(),
         )
+    }
+
+    pub(crate) fn core(&self) -> &Arc<HaruspexCore> {
+        &self.core
+    }
+
+    /// Start a turn with no page to ask or to run tools for it.
+    pub(crate) fn start_turn_with(
+        &self,
+        req: ChatSendTurnRequest,
+        tool_allowlist: Option<Vec<String>>,
+        host: HostTurnOptions,
+        extras: TurnExtras,
+    ) -> Result<ChatTurnAck, String> {
+        self.start_turn(req, None, None, tool_allowlist, host, extras)
     }
 
     fn start_turn(

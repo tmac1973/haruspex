@@ -8,7 +8,8 @@
 //! so the window's runner leaves it alone, the window's card on the step,
 //! and a result in the shape the window's notice text and card read. When it
 //! ends, its owner hears of it the way it hears of the window's tasks: the
-//! notice waits in the registry until the chat or session takes it.
+//! notice waits in the registry until it is given (by the window, or with
+//! no window by `host_tools::task_notices`).
 //!
 //! Only a turn with a chat or Code session to tell hands work to the
 //! background (`taskOwner`, `canRunInBackground`); any other waits for it.

@@ -839,6 +839,21 @@ it would need approved (a read-only session's) is declined. A command
 stopped before it ends, or one the server stops when it shuts down, gets no
 notice.
 
+A background task works the same way. When a render, a picture, a song or
+a clip that a chat or Code session started ends, the server runs the turn
+that reports it, in that chat or session, as the user whose turn started
+the task and with that turn's tools and command reach. Several tasks that
+end together share one turn. The turn waits while the chat or session has
+a turn running, and core saves it, so every browser with the chat or
+session open sees it, and none takes the notice for itself: two devices
+see the same turn, and neither runs it twice. Unlike the app, a chat whose
+last answer was stopped doesn't hold the notice for the next message. A
+turn that can't run, because no model answers, is tried again after 30
+seconds, then after twice as long each time; after six tries the server
+gives up and logs a warning, and the task's card still shows how it ended.
+A task that ends while the server is stopped is reported when it starts
+again. A notebook's chat gets no notice turn.
+
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers
 Settings names, video editing and transcription, documents, spreadsheets and
