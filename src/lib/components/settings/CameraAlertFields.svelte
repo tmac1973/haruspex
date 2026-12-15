@@ -8,7 +8,7 @@
 	 * for a camera already saved.
 	 */
 	import ImageViewerModal from '#lib/components/ImageViewerModal.svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import type { References } from '#lib/ipc/gen/References.ts';
 	import type { Light } from '#lib/ipc/gen/Light.ts';
 	import { getSettings } from '#lib/stores/settings.ts';
@@ -43,7 +43,7 @@
 
 	async function loadRefs() {
 		try {
-			refs = await invoke<References>('camera_reference_get', { cameraId });
+			refs = await rpc.camera_reference_get({ cameraId });
 		} catch {
 			refs = null;
 		}
@@ -60,18 +60,18 @@
 		try {
 			const overrides = videoOverrides();
 			if (saved.ptz !== 'none') {
-				await invoke('camera_aim', {
+				await rpc.camera_aim({
 					config: saved,
 					aim: { direction: 'home', amount: 'medium' },
 					overrides
 				});
 			}
-			const jpeg = await invoke<string>('camera_snapshot', {
+			const jpeg = await rpc.camera_snapshot({
 				config: saved,
 				overrides,
 				maxWidth: 1280
 			});
-			await invoke<Light>('camera_reference_set', { cameraId, jpeg });
+			await rpc.camera_reference_set({ cameraId, jpeg });
 			await loadRefs();
 		} catch (e) {
 			refError = errMessage(e);
@@ -82,7 +82,7 @@
 
 	async function clearRef(light: Light) {
 		try {
-			await invoke('camera_reference_clear', { cameraId, light });
+			await rpc.camera_reference_clear({ cameraId, light });
 			await loadRefs();
 		} catch (e) {
 			refError = errMessage(e);

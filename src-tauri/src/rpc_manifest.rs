@@ -29,7 +29,21 @@ use haruspex_core::services::{HostFolderListArgs, HostFolderListing};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::camera::aim::{CameraAimResult, CameraPosition};
+use haruspex_services::camera::commands::CameraListenResult;
+use haruspex_services::camera::onvif::discovery::DiscoveredCamera;
+use haruspex_services::camera::onvif::OnvifConnection;
+use haruspex_services::camera::reference::{Light, References};
+use haruspex_services::camera::rpc_args::*;
+use haruspex_services::camera::usb::UsbDevices;
+use haruspex_services::camera::watcher::CameraWatchStatus;
+use haruspex_services::camera::{CameraCaps, OnvifPreset, PtzCalibration};
 use haruspex_services::command_sandbox::SandboxProbe;
+use haruspex_services::db::CameraEvent;
+use haruspex_services::skills::catalog::{
+    SkillDoc, SkillNameArgs, SkillReadArgs, SkillRestoreArgs, SkillSummary, SkillsListArgs,
+};
+use haruspex_services::skills::shipped::ShippedSkill;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -840,6 +854,32 @@ typed_commands! {
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
     code_subtasks_live(CodeSubtaskIdsArgs) -> Vec<String>;
     image_rehydrate_local(ImageRehydrateLocalArgs) -> Vec<ImageRow>;
+    skills_list(SkillsListArgs) -> Vec<SkillSummary>;
+    skill_read(SkillReadArgs) -> SkillDoc;
+    skills_shipped() -> Vec<ShippedSkill>;
+    skill_restore_shipped(SkillRestoreArgs) -> ();
+    skill_delete_user(SkillNameArgs) -> ();
+    camera_position(CameraIdArgs) -> CameraPosition;
+    camera_uvc_supported(CameraDeviceArgs) -> bool;
+    camera_usb_devices(CameraOverridesArgs) -> UsbDevices;
+    camera_onvif_discover() -> Vec<DiscoveredCamera>;
+    camera_onvif_connect(CameraOnvifConnectArgs) -> OnvifConnection;
+    camera_onvif_presets(CameraOnlyArgs) -> Vec<OnvifPreset>;
+    camera_calibrate(CameraConfigArgs) -> PtzCalibration;
+    camera_probe(CameraConfigArgs) -> CameraCaps;
+    camera_snapshot(CameraSnapshotArgs) -> String;
+    camera_listen(CameraListenArgs) -> CameraListenResult;
+    camera_aim(CameraAimArgs) -> CameraAimResult;
+    camera_reference_get(CameraIdArgs) -> References;
+    camera_reference_set(CameraReferenceSetArgs) -> Light;
+    camera_reference_clear(CameraReferenceClearArgs) -> ();
+    camera_events_list(CameraEventsListArgs) -> Vec<CameraEvent>;
+    camera_event_thumb(CameraEventIdArgs) -> String;
+    camera_event_delete(CameraEventIdArgs) -> ();
+    camera_event_dismiss(CameraEventDismissArgs) -> ();
+    camera_events_clear(CameraEventsClearArgs) -> u32;
+    camera_alert_send(CameraAlertSendArgs) -> String;
+    camera_watch_status() -> CameraWatchStatus;
 }
 
 #[cfg(test)]

@@ -378,6 +378,77 @@ pub fn camera_alert_send_headless(
     })
 }
 
+/// Record `seconds` (at most 30) of the camera's sound and say how loud it
+/// was, with no transcript: Settings → Cameras' Test.
+pub async fn camera_listen_level(
+    config: CameraConfig,
+    seconds: u32,
+    overrides: BinaryOverrides,
+) -> Result<CameraListenResult, String> {
+    reference::record_aim(&config.id, crate::time_util::now_ms());
+    let ffmpeg = resolve_tool(Tool::Ffmpeg, &overrides).await?;
+    let wav = capture::record_audio(&ffmpeg, &config, seconds).await?;
+    Ok(CameraListenResult {
+        transcript: None,
+        level_db: capture::level_db(&wav),
+    })
+}
+
+/// Save a picture as a camera's room reference for its light (camera
+/// alerts' This is normal), under `data_dir`; which light it was for.
+pub async fn camera_reference_set(
+    data_dir: &std::path::Path,
+    camera_id: &str,
+    jpeg: &str,
+) -> Result<reference::Light, String> {
+    let dir = reference::refs_dir(data_dir, camera_id);
+    let bytes = jpeg_from_data_url(jpeg)?;
+    tokio::task::spawn_blocking(move || reference::save(&dir, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A camera's day and night room references under `data_dir`, with when
+/// each was saved.
+pub async fn camera_reference_get(
+    data_dir: &std::path::Path,
+    camera_id: &str,
+) -> Result<reference::References, String> {
+    use reference::Light;
+    let dir = reference::refs_dir(data_dir, camera_id);
+    tokio::task::spawn_blocking(move || {
+        let one = |light| {
+            reference::load(&dir, light).map(|(jpeg, set_at)| reference::Reference {
+                set_at,
+                data_url: data_url(&jpeg),
+            })
+        };
+        reference::References {
+            day: one(Light::Day),
+            night: one(Light::Night),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Remove a camera's reference for one light, or both when none is named.
+pub fn camera_reference_clear(
+    data_dir: &std::path::Path,
+    camera_id: &str,
+    light: Option<reference::Light>,
+) -> Result<(), String> {
+    use reference::Light;
+    let dir = reference::refs_dir(data_dir, camera_id);
+    match light {
+        Some(l) => reference::clear(&dir, l),
+        None => {
+            reference::clear(&dir, Light::Day)?;
+            reference::clear(&dir, Light::Night)
+        }
+    }
+}
+
 /// The JPEG bytes in a `data:image/jpeg;base64,` URL (or bare base64).
 pub fn jpeg_from_data_url(url: &str) -> Result<Vec<u8>, String> {
     let b64 = url.split_once(',').map_or(url, |(_, b)| b);

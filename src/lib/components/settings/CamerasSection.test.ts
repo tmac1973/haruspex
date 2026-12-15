@@ -691,3 +691,33 @@ describe('the Alerts card', () => {
 		expect((screen.getByLabelText('Email alerts') as HTMLInputElement).disabled).toBe(true);
 	});
 });
+
+describe('in a browser on a server', () => {
+	it("asks the server for the watchers and a camera's log", async () => {
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		__setTransportRuntimeForTest('browser');
+		const asked: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				const cmd = url.replace('/api/v1/rpc/', '');
+				asked.push(cmd);
+				const body =
+					cmd === 'camera_watch_status' ? { running: [], errors: { k1: 'no signal' } } : [];
+				return new Response(JSON.stringify(body), { status: 200 });
+			})
+		);
+		try {
+			setCameras([kitchen({ watcher: { ...defaultWatcherConfig, enabled: true } })]);
+			render(CamerasSection);
+			await screen.findByText('Ambient log: no signal');
+			await fireEvent.click(screen.getByLabelText('Kitchen activity'));
+			await screen.findByText('No entries.');
+			expect(asked).toContain('camera_events_list');
+			expect(state.calls).toEqual([]);
+		} finally {
+			vi.unstubAllGlobals();
+			__setTransportRuntimeForTest(null);
+		}
+	});
+});

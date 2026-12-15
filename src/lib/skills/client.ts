@@ -10,6 +10,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { BackendOverride } from '#lib/api.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
@@ -63,7 +64,7 @@ function searchArgs(projectRoot?: string | null) {
 
 /** Every skill found, usable or not, for Settings. */
 export function listSkills(projectRoot?: string | null): Promise<SkillSummary[]> {
-	return invoke<SkillSummary[]>('skills_list', searchArgs(projectRoot));
+	return rpc.skills_list(searchArgs(projectRoot));
 }
 
 /** Only for Code mode (`metadata.haruspex-mode: code`), such as `/init`. */
@@ -89,7 +90,7 @@ export function usableSkills(all: SkillSummary[], codeMode = false): SkillSummar
 }
 
 export function readSkill(name: string, projectRoot?: string | null): Promise<SkillDoc> {
-	return invoke<SkillDoc>('skill_read', { name, ...searchArgs(projectRoot) });
+	return rpc.skill_read({ name, ...searchArgs(projectRoot) });
 }
 
 /**

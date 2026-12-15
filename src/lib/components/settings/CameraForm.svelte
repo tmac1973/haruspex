@@ -10,24 +10,19 @@
 	 * saved password alone until Save. The aim buttons use the same test camera.
 	 */
 	import ImageViewerModal from '#lib/components/ImageViewerModal.svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { onDestroy } from 'svelte';
 	import { redactCameraError, splitUrlCredentials } from '#lib/camera/credentials.ts';
 	import { hostOf, onvifAddressFor, withHost } from '#lib/camera/onvif.ts';
 	import { describeRange } from '#lib/camera/calibration.ts';
 	import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 	import type { AimDirection } from '#lib/ipc/gen/AimDirection.ts';
-	import type { CameraAimResult } from '#lib/ipc/gen/CameraAimResult.ts';
-	import type { CameraPosition } from '#lib/ipc/gen/CameraPosition.ts';
 	import type { CameraCaps } from '#lib/ipc/gen/CameraCaps.ts';
 	import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
-	import type { CameraListenResult } from '#lib/ipc/gen/CameraListenResult.ts';
 	import type { CameraPermission } from '#lib/ipc/gen/CameraPermission.ts';
 	import type { MotionSensitivity } from '#lib/ipc/gen/MotionSensitivity.ts';
 	import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
-	import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
 	import type { OnvifEndpoint } from '#lib/ipc/gen/OnvifEndpoint.ts';
-	import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
 	import type { PtzKind } from '#lib/ipc/gen/PtzKind.ts';
 	import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
 	import type { AlertConfig } from '#lib/ipc/gen/AlertConfig.ts';
@@ -78,7 +73,8 @@
 	// Haruspex may already know where it points: it has only turned by
 	// counted steps since it last went home.
 	if (start.ptz === 'onvif' && start.calibration) {
-		void invoke<CameraPosition>('camera_position', { cameraId: start.id })
+		void rpc
+			.camera_position({ cameraId: start.id })
 			.then((p) => {
 				if (panAt !== null) return;
 				panAt = p.panPulses;
@@ -148,7 +144,8 @@
 		}
 		let current = true;
 		uvcSupported = null;
-		void invoke<boolean>('camera_uvc_supported', { device })
+		void rpc
+			.camera_uvc_supported({ device })
 			.then((ok) => {
 				if (current) uvcSupported = ok;
 			})
@@ -178,7 +175,7 @@
 	async function loadDevices() {
 		devicesError = '';
 		try {
-			devices = await invoke<UsbDevices>('camera_usb_devices', { overrides: videoOverrides() });
+			devices = await rpc.camera_usb_devices({ overrides: videoOverrides() });
 			if (!videoDevice && devices.video.length) pickVideo(devices.video[0].id);
 		} catch (e) {
 			devicesError = errMessage(e);
@@ -256,7 +253,7 @@
 		onvifError = '';
 		picked = null;
 		try {
-			found = await invoke<DiscoveredCamera[]>('camera_onvif_discover');
+			found = await rpc.camera_onvif_discover();
 			// Picked at once, so Connect shows without a click; another can be picked.
 			if (found.length) pickFound(found[0]);
 		} catch (e) {
@@ -310,7 +307,7 @@
 		const typed = password;
 		const typedHost = hostOf(url.trim());
 		try {
-			const got = await invoke<OnvifConnection>('camera_onvif_connect', {
+			const got = await rpc.camera_onvif_connect({
 				xaddr,
 				username: username.trim(),
 				password
@@ -338,7 +335,7 @@
 		const typed = password;
 		try {
 			const config = await testCamera();
-			const fresh = await invoke<PtzCalibration>('camera_calibrate', {
+			const fresh = await rpc.camera_calibrate({
 				config,
 				overrides: videoOverrides()
 			});
@@ -366,7 +363,7 @@
 		const typed = password;
 		try {
 			const config = await testCamera();
-			const presets = await invoke<OnvifPreset[]>('camera_onvif_presets', { config });
+			const presets = await rpc.camera_onvif_presets({ config });
 			if (onvif) onvif = { ...onvif, presets };
 		} catch (e) {
 			onvifError = redactCameraError(errMessage(e), typed);
@@ -405,10 +402,10 @@
 		try {
 			const config = await testCamera();
 			const overrides = videoOverrides();
-			caps = await invoke<CameraCaps>('camera_probe', { config, overrides });
-			frame = await invoke<string>('camera_snapshot', { config, overrides });
+			caps = await rpc.camera_probe({ config, overrides });
+			frame = await rpc.camera_snapshot({ config, overrides });
 			if (caps.hasAudio) {
-				const heard = await invoke<CameraListenResult>('camera_listen', {
+				const heard = await rpc.camera_listen({
 					config,
 					seconds: 3,
 					transcribe: false,
@@ -438,14 +435,14 @@
 		const typed = password;
 		try {
 			const config = await testCamera();
-			const moved = await invoke<CameraAimResult>('camera_aim', {
+			const moved = await rpc.camera_aim({
 				config,
 				aim: { direction, amount: 'small' },
 				overrides: videoOverrides()
 			});
 			panAt = moved.panPulses;
 			tiltAt = moved.tiltPulses;
-			frame = await invoke<string>('camera_snapshot', { config, overrides: videoOverrides() });
+			frame = await rpc.camera_snapshot({ config, overrides: videoOverrides() });
 		} catch (e) {
 			testError = redactCameraError(errMessage(e), typed);
 		} finally {

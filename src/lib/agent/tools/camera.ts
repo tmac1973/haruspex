@@ -19,14 +19,13 @@
  * While a camera is in use the header shows it (`cameraActivity`).
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 import type { CameraListenResult } from '#lib/ipc/gen/CameraListenResult.ts';
 import type { Aim } from '#lib/ipc/gen/Aim.ts';
 import type { AimAmount } from '#lib/ipc/gen/AimAmount.ts';
 import type { AimDirection } from '#lib/ipc/gen/AimDirection.ts';
 import type { CameraAimResult } from '#lib/ipc/gen/CameraAimResult.ts';
-import type { CameraPosition } from '#lib/ipc/gen/CameraPosition.ts';
 import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 import type { SweepRange } from '#lib/ipc/gen/SweepRange.ts';
 import { describeRange } from '#lib/camera/calibration.ts';
@@ -145,7 +144,7 @@ registerTool({
 		const camera = gate.camera;
 		try {
 			const dataUrl = await withCameraActivity(camera.id, 'look', () =>
-				invoke<string>('camera_snapshot', { config: camera, overrides: videoOverrides() })
+				rpc.camera_snapshot({ config: camera, overrides: videoOverrides() })
 			);
 			const when = stamp();
 			ctx.pendingImages.push({ path: `camera:${camera.name} ${when}`, dataUrl });
@@ -193,7 +192,7 @@ registerTool({
 		const seconds = listenSeconds(args.seconds);
 		try {
 			const heard = await withCameraActivity(camera.id, 'listen', () =>
-				invoke<CameraListenResult>('camera_listen', {
+				rpc.camera_listen({
 					config: camera,
 					seconds,
 					transcribe: true,
@@ -386,7 +385,7 @@ registerTool({
 });
 
 export function aimCamera(camera: CameraConfig, aim: Aim): Promise<CameraAimResult> {
-	return invoke<CameraAimResult>('camera_aim', {
+	return rpc.camera_aim({
 		config: camera,
 		aim,
 		overrides: videoOverrides()
@@ -409,7 +408,7 @@ export async function aimAtEdge(
 	const sweep = camera.calibration?.sweep;
 	if (!sweep) throw new Error(noEdges(camera.name));
 	const target = edge === 'left' ? sweep.from : sweep.to;
-	let at = (await invoke<CameraPosition>('camera_position', { cameraId: camera.id })).panPulses;
+	let at = (await rpc.camera_position({ cameraId: camera.id })).panPulses;
 	let moved: CameraAimResult | null = null;
 	if (at == null) {
 		moved = await aimCamera(camera, { direction: 'home', amount: 'medium' });
@@ -436,7 +435,7 @@ export async function aimAtEdge(
 }
 
 export function shoot(camera: CameraConfig, maxWidth?: number): Promise<string> {
-	return invoke<string>('camera_snapshot', {
+	return rpc.camera_snapshot({
 		config: camera,
 		overrides: videoOverrides(),
 		maxWidth: maxWidth ?? null

@@ -753,6 +753,253 @@
         "ImageRehydrateLocalArgs",
         "ImageRow"
       ]
+    },
+    {
+      "name": "skills_list",
+      "args": "SkillsListArgs",
+      "channel": null,
+      "ret": "Array<SkillSummary>",
+      "imports": [
+        "SkillSummary",
+        "SkillsListArgs"
+      ]
+    },
+    {
+      "name": "skill_read",
+      "args": "SkillReadArgs",
+      "channel": null,
+      "ret": "SkillDoc",
+      "imports": [
+        "SkillDoc",
+        "SkillReadArgs"
+      ]
+    },
+    {
+      "name": "skills_shipped",
+      "args": null,
+      "channel": null,
+      "ret": "Array<ShippedSkill>",
+      "imports": [
+        "ShippedSkill"
+      ]
+    },
+    {
+      "name": "skill_restore_shipped",
+      "args": "SkillRestoreArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "SkillRestoreArgs"
+      ]
+    },
+    {
+      "name": "skill_delete_user",
+      "args": "SkillNameArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "SkillNameArgs"
+      ]
+    },
+    {
+      "name": "camera_position",
+      "args": "CameraIdArgs",
+      "channel": null,
+      "ret": "CameraPosition",
+      "imports": [
+        "CameraIdArgs",
+        "CameraPosition"
+      ]
+    },
+    {
+      "name": "camera_uvc_supported",
+      "args": "CameraDeviceArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CameraDeviceArgs"
+      ]
+    },
+    {
+      "name": "camera_usb_devices",
+      "args": "CameraOverridesArgs",
+      "channel": null,
+      "ret": "UsbDevices",
+      "imports": [
+        "CameraOverridesArgs",
+        "UsbDevices"
+      ]
+    },
+    {
+      "name": "camera_onvif_discover",
+      "args": null,
+      "channel": null,
+      "ret": "Array<DiscoveredCamera>",
+      "imports": [
+        "DiscoveredCamera"
+      ]
+    },
+    {
+      "name": "camera_onvif_connect",
+      "args": "CameraOnvifConnectArgs",
+      "channel": null,
+      "ret": "OnvifConnection",
+      "imports": [
+        "CameraOnvifConnectArgs",
+        "OnvifConnection"
+      ]
+    },
+    {
+      "name": "camera_onvif_presets",
+      "args": "CameraOnlyArgs",
+      "channel": null,
+      "ret": "Array<OnvifPreset>",
+      "imports": [
+        "CameraOnlyArgs",
+        "OnvifPreset"
+      ]
+    },
+    {
+      "name": "camera_calibrate",
+      "args": "CameraConfigArgs",
+      "channel": null,
+      "ret": "PtzCalibration",
+      "imports": [
+        "CameraConfigArgs",
+        "PtzCalibration"
+      ]
+    },
+    {
+      "name": "camera_probe",
+      "args": "CameraConfigArgs",
+      "channel": null,
+      "ret": "CameraCaps",
+      "imports": [
+        "CameraCaps",
+        "CameraConfigArgs"
+      ]
+    },
+    {
+      "name": "camera_snapshot",
+      "args": "CameraSnapshotArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "CameraSnapshotArgs"
+      ]
+    },
+    {
+      "name": "camera_listen",
+      "args": "CameraListenArgs",
+      "channel": null,
+      "ret": "CameraListenResult",
+      "imports": [
+        "CameraListenArgs",
+        "CameraListenResult"
+      ]
+    },
+    {
+      "name": "camera_aim",
+      "args": "CameraAimArgs",
+      "channel": null,
+      "ret": "CameraAimResult",
+      "imports": [
+        "CameraAimArgs",
+        "CameraAimResult"
+      ]
+    },
+    {
+      "name": "camera_reference_get",
+      "args": "CameraIdArgs",
+      "channel": null,
+      "ret": "References",
+      "imports": [
+        "CameraIdArgs",
+        "References"
+      ]
+    },
+    {
+      "name": "camera_reference_set",
+      "args": "CameraReferenceSetArgs",
+      "channel": null,
+      "ret": "Light",
+      "imports": [
+        "CameraReferenceSetArgs",
+        "Light"
+      ]
+    },
+    {
+      "name": "camera_reference_clear",
+      "args": "CameraReferenceClearArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CameraReferenceClearArgs"
+      ]
+    },
+    {
+      "name": "camera_events_list",
+      "args": "CameraEventsListArgs",
+      "channel": null,
+      "ret": "Array<CameraEvent>",
+      "imports": [
+        "CameraEvent",
+        "CameraEventsListArgs"
+      ]
+    },
+    {
+      "name": "camera_event_thumb",
+      "args": "CameraEventIdArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "CameraEventIdArgs"
+      ]
+    },
+    {
+      "name": "camera_event_delete",
+      "args": "CameraEventIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CameraEventIdArgs"
+      ]
+    },
+    {
+      "name": "camera_event_dismiss",
+      "args": "CameraEventDismissArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CameraEventDismissArgs"
+      ]
+    },
+    {
+      "name": "camera_events_clear",
+      "args": "CameraEventsClearArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "CameraEventsClearArgs"
+      ]
+    },
+    {
+      "name": "camera_alert_send",
+      "args": "CameraAlertSendArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "CameraAlertSendArgs"
+      ]
+    },
+    {
+      "name": "camera_watch_status",
+      "args": null,
+      "channel": null,
+      "ret": "CameraWatchStatus",
+      "imports": [
+        "CameraWatchStatus"
+      ]
     }
   ]
 }

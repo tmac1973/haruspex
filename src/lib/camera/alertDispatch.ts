@@ -12,7 +12,7 @@
  * never from an event: a caption, reason or transcript can't change who an
  * email goes to (`camera_alert_send` checks the addresses again).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { forgetItem, persistItem } from '#lib/persist.ts';
 import type { CameraAlert } from '#lib/ipc/gen/CameraAlert.ts';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
@@ -57,7 +57,7 @@ export const BLOCK_TEXT: Record<SendBlock, string> = {
 export async function sendAlert(alert: CameraAlert): Promise<string> {
 	const route = alertRoute();
 	if ('blocked' in route) throw new Error(`Email not sent: ${BLOCK_TEXT[route.blocked]}`);
-	return invoke<string>('camera_alert_send', { account: route.account, to: route.to, alert });
+	return rpc.camera_alert_send({ account: route.account, to: route.to, alert });
 }
 
 /** Send, and once more a minute later if that fails; null when it never went. */

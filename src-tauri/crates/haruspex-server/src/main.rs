@@ -23,6 +23,7 @@ mod backup;
 mod host;
 mod metrics;
 mod options;
+mod settings_rpc;
 mod tools;
 mod user_export;
 mod users;

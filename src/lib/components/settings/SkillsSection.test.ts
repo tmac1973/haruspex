@@ -5,6 +5,7 @@ import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import SkillsSection from './SkillsSection.svelte';
 import { defaultSkills, getSettings, updateSettings, updateSkills } from '#lib/stores/settings.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
@@ -137,5 +138,25 @@ describe('Settings → Skills', () => {
 		const select = screen.getByDisplayValue('Automatic (remote models only)');
 		await fireEvent.change(select, { target: { value: 'off' } });
 		expect(getSettings().skills.autonomous).toBe('off');
+	});
+
+	it('lists from the server in a browser, without folder buttons', async () => {
+		__setTransportRuntimeForTest('browser');
+		const fetchMock = vi.fn(async (url: string) => {
+			const body = url.endsWith('/skills_list') ? listed : [];
+			return new Response(JSON.stringify(body), { status: 200 });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		try {
+			render(SkillsSection);
+			await screen.findByText('deploy');
+			expect(fetchMock).toHaveBeenCalledWith('/api/v1/rpc/skills_list', expect.anything());
+			expect(screen.queryByText('Open skills folder')).toBeNull();
+			expect(screen.queryByText('Folder')).toBeNull();
+			expect(invoke).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+			__setTransportRuntimeForTest(null);
+		}
 	});
 });

@@ -10,6 +10,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
@@ -53,7 +54,7 @@ async function readLog(
 	const read = (cameraId?: string) =>
 		query
 			? invoke<CameraEvent[]>('camera_events_search', { query, cameraId, ...filter })
-			: invoke<CameraEvent[]>('camera_events_list', { cameraId, ...filter });
+			: rpc.camera_events_list({ cameraId, ...filter });
 	if (anyCamera && cameras.length === getSettings().cameras.length) return read();
 	const each = await Promise.all(cameras.map((c) => read(c.id)));
 	return each

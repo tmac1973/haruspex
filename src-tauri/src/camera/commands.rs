@@ -290,11 +290,8 @@ pub async fn camera_reference_set(
     camera_id: String,
     jpeg: String,
 ) -> Result<Light, String> {
-    let dir = reference::refs_dir(&app_data(&app)?, &camera_id);
-    let bytes = jpeg_from_data_url(&jpeg)?;
-    tokio::task::spawn_blocking(move || reference::save(&dir, &bytes))
+    haruspex_services::camera::commands::camera_reference_set(&app_data(&app)?, &camera_id, &jpeg)
         .await
-        .map_err(|e| e.to_string())?
 }
 
 /// A camera's day and night room references, with when each was saved.
@@ -303,21 +300,7 @@ pub async fn camera_reference_get(
     app: tauri::AppHandle,
     camera_id: String,
 ) -> Result<References, String> {
-    let dir = reference::refs_dir(&app_data(&app)?, &camera_id);
-    tokio::task::spawn_blocking(move || {
-        let one = |light| {
-            reference::load(&dir, light).map(|(jpeg, set_at)| reference::Reference {
-                set_at,
-                data_url: data_url(&jpeg),
-            })
-        };
-        References {
-            day: one(Light::Day),
-            night: one(Light::Night),
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
+    haruspex_services::camera::commands::camera_reference_get(&app_data(&app)?, &camera_id).await
 }
 
 /// Remove a camera's reference for one light, or both when none is named.
@@ -327,14 +310,7 @@ pub async fn camera_reference_clear(
     camera_id: String,
     light: Option<Light>,
 ) -> Result<(), String> {
-    let dir = reference::refs_dir(&app_data(&app)?, &camera_id);
-    match light {
-        Some(l) => reference::clear(&dir, l),
-        None => {
-            reference::clear(&dir, Light::Day)?;
-            reference::clear(&dir, Light::Night)
-        }
-    }
+    haruspex_services::camera::commands::camera_reference_clear(&app_data(&app)?, &camera_id, light)
 }
 
 /// A room check's picture: the camera sent home first if it turns (unless
