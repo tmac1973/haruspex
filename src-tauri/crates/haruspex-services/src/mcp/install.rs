@@ -1249,6 +1249,7 @@ mod tests {
             addon_projects: Vec::new(),
             setup_complete: true,
             access: Default::default(),
+            shared: false,
         }
     }
 

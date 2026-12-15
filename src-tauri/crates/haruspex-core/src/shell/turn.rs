@@ -208,6 +208,7 @@ impl ShellTurnService {
                 &McpTurnScope::Shell {
                     full_access: req.full_access,
                 },
+                req.user_id.as_deref(),
             )
         });
         allowed.extend(mcp_tools.iter().cloned());

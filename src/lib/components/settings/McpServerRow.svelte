@@ -48,6 +48,7 @@
 		type CustomServerForm
 	} from '#lib/components/settings/McpCustomServerForm.svelte';
 	import { errMessage } from '#lib/utils/error.ts';
+	import { isAdminSession, sessionUserId } from '#lib/stores/sessionRole.svelte.ts';
 
 	interface Props {
 		config: McpServerConfig;
@@ -64,6 +65,8 @@
 	let logs = $state<string[]>([]);
 	let showLogs = $state(false);
 
+	/** An admin of a server with users, who decides who else may use it. */
+	const sharing = $derived(isAdminSession() && sessionUserId() !== null);
 	const runtime = $derived(mcpState(config.id));
 	const running = $derived(runtime.status.type === 'Ready');
 	const failed = $derived(runtime.status.type === 'Error');
@@ -626,6 +629,19 @@
 				/>
 				<span>Shell (Full access)</span>
 			</label>
+			{#if sharing}
+				<label
+					class="access-check"
+					title="Let people who aren't admins use it too. Its tools act as the account it was set up with."
+				>
+					<input
+						type="checkbox"
+						checked={config.shared ?? false}
+						onchange={(e) => onchange({ ...config, shared: e.currentTarget.checked })}
+					/>
+					<span>Everyone</span>
+				</label>
+			{/if}
 		</div>
 		<p class="access-hint">
 			Code sessions can override this in their Extras menu.{entry?.id === 'github' ||

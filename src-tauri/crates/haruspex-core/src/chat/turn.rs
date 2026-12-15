@@ -458,6 +458,7 @@ impl ChatTurnService {
                 &self.core.db,
                 self.core.tools.mcp_bridge().as_deref(),
                 &McpTurnScope::Chat,
+                req.user_id.as_deref(),
             )
         });
         let mut deferred_families = crate::agent::deferred::held_back_families(

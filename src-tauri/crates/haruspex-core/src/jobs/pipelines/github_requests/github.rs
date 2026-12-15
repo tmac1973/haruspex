@@ -65,14 +65,21 @@ pub fn github_server(db: &InstanceDb) -> Option<GitHubServer> {
     token.or(hosted)
 }
 
-/// The GitHub server to call, or why it can't be called now.
+/// The GitHub server `user_id`'s job may call, or why it can't be called
+/// now. On a server with users, someone who isn't an admin may call it only
+/// when an admin shared it (`access::server_usable`): it is the admin's
+/// GitHub account.
 pub fn connect(
     db: &InstanceDb,
     bridge: Option<Arc<dyn McpToolBridge>>,
+    user_id: Option<&str>,
 ) -> Result<GitHub, &'static str> {
     let Some(server) = github_server(db) else {
         return Err("Add GitHub in Settings → MCP servers.");
     };
+    if !crate::tools::mcp::access::server_usable(db, user_id, &server.id) {
+        return Err("Ask an admin to share GitHub in Settings → MCP servers.");
+    }
     if !server.enabled {
         return Err("Turn on GitHub in Settings → MCP servers.");
     }

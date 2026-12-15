@@ -204,6 +204,14 @@ pub struct McpServerConfig {
     /// Per-surface exposure defaults (Chat, Code default, Shell Full access).
     #[serde(default)]
     pub access: McpServerAccess,
+
+    /// On a server with users: everyone's turns may use it, with the
+    /// credentials an admin set it up with. Otherwise only admins' do
+    /// (`haruspex_core::tools::mcp::access::server_usable`). Means nothing
+    /// on the desktop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub shared: bool,
 }
 
 /// By hand, so a `{:?}` in a log or an error shows which secrets are set but
@@ -222,6 +230,7 @@ impl std::fmt::Debug for McpServerConfig {
             setup_complete,
             addon_projects,
             access,
+            shared,
         } = self;
         let secrets: BTreeMap<&str, &str> = secrets
             .iter()
@@ -239,6 +248,7 @@ impl std::fmt::Debug for McpServerConfig {
             .field("setup_complete", setup_complete)
             .field("addon_projects", addon_projects)
             .field("access", access)
+            .field("shared", shared)
             .finish()
     }
 }
@@ -358,6 +368,7 @@ mod tests {
             setup_complete: true,
             addon_projects: Vec::new(),
             access: McpServerAccess::default(),
+            shared: false,
         }
     }
 

@@ -824,7 +824,11 @@ async fn prepare(ctx: &PipelineContext) -> Result<Run<'_>, String> {
     if config.listed().is_empty() {
         return Err("This job lists no repositories.".into());
     }
-    let gh = github::connect(&ctx.core.db, ctx.core.tools.mcp_bridge())?;
+    let gh = github::connect(
+        &ctx.core.db,
+        ctx.core.tools.mcp_bridge(),
+        ctx.scope.user_id(),
+    )?;
     let owner = gh.owner_login().await?;
     Ok(Run {
         ctx,

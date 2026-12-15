@@ -612,6 +612,7 @@ impl CodeTurnService {
                 &self.core.db,
                 self.core.tools.mcp_bridge().as_deref(),
                 &scope,
+                req.user_id.as_deref(),
             )
         });
         let defer_tools = crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);

@@ -239,7 +239,13 @@ and only an admin changes it. The first start after this change gives the
 accounts saved before there were users, and their passwords, to the first
 admin. Adding an account from a browser still waits on Settings →
 Integrations working there. MCP servers stay the server's: installing,
-saving, starting, stopping and signing them in is for admins.
+saving, starting, stopping and signing them in is for admins. They run with
+the account an admin set them up with, so someone who isn't an admin uses
+only a server an admin shared (**Everyone** under **Available in**; `shared`
+in its config, `core::tools::mcp::access::server_usable`). The rest are left
+out of their turns' tools, a Code session's own server list, the GitHub
+requests job and the PR watcher (which falls back on `gh`), and out of the
+settings they read; its log, status and tools are refused them.
 
 Someone who isn't an admin works only in their own folders: `DIR/<name>`
 under `--workspaces` (`/srv/haruspex` unless you name another; the server
