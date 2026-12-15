@@ -20,27 +20,27 @@ is unsigned and the run warns.
 All of it is in the Azure account that signs in with the Apple developer
 email, in its own tenant ("Default Directory").
 
-| Thing | Name |
-|---|---|
-| Subscription | Pay-As-You-Go ("Azure subscription 1") |
-| Resource group | `haruspex-signing` |
-| Artifact Signing account | `haruspexsign`, East US, Basic ($9.99 a month, 5,000 signatures) |
-| Identity validation | Individual, Public |
-| Certificate profile | `haruspex-public`, Public Trust |
-| App registration | `haruspex-ci-signing`, with the Artifact Signing Certificate Profile Signer role on `haruspexsign` |
+| Thing                    | Name                                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| Subscription             | Pay-As-You-Go ("Azure subscription 1")                                                             |
+| Resource group           | `haruspex-signing`                                                                                 |
+| Artifact Signing account | `haruspexsign`, East US, Basic ($9.99 a month, 5,000 signatures)                                   |
+| Identity validation      | Individual, Public                                                                                 |
+| Certificate profile      | `haruspex-public`, Public Trust                                                                    |
+| App registration         | `haruspex-ci-signing`, with the Artifact Signing Certificate Profile Signer role on `haruspexsign` |
 
 A release signs about a hundred files, well inside the Basic quota.
 
 ## Repository secrets
 
-| Secret | Value |
-|---|---|
-| `AZURE_TENANT_ID` | the tenant's Directory (tenant) ID |
-| `AZURE_CLIENT_ID` | `haruspex-ci-signing`'s Application (client) ID |
-| `AZURE_CLIENT_SECRET` | a client secret of `haruspex-ci-signing` |
-| `AZURE_SIGNING_ENDPOINT` | `https://eus.codesigning.azure.net` |
-| `AZURE_SIGNING_ACCOUNT` | `haruspexsign` |
-| `AZURE_SIGNING_PROFILE` | `haruspex-public` |
+| Secret                   | Value                                           |
+| ------------------------ | ----------------------------------------------- |
+| `AZURE_TENANT_ID`        | the tenant's Directory (tenant) ID              |
+| `AZURE_CLIENT_ID`        | `haruspex-ci-signing`'s Application (client) ID |
+| `AZURE_CLIENT_SECRET`    | a client secret of `haruspex-ci-signing`        |
+| `AZURE_SIGNING_ENDPOINT` | `https://eus.codesigning.azure.net`             |
+| `AZURE_SIGNING_ACCOUNT`  | `haruspexsign`                                  |
+| `AZURE_SIGNING_PROFILE`  | `haruspex-public`                               |
 
 ## Things that expire
 
