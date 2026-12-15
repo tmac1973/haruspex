@@ -19,25 +19,17 @@ pub async fn connect(
     let url = config
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
-    // A server user's own server: their token, public addresses only, and
-    // no sign-in yet (its tokens would be kept as the instance's).
-    let own = config.owner.is_some();
-    if own {
-        let http = http::HttpConfig::bearer(url, config.remote_token()).public_only(true);
-        return supervisor
-            .connect_remote(&config.id, &http, None, proxy, config.proxy_use)
-            .await;
-    }
+    // A server user's own server reaches only public addresses, and its
+    // sign-in is kept under their prefix (`oauth::Whose`).
+    let whose = oauth::Whose::of(&config);
     let signed_in = config.signed_in();
     let manager = if signed_in {
-        Some(
-            oauth::signed_in_manager(url, &config.id, &config.label, proxy, config.proxy_use)
-                .await?,
-        )
+        Some(oauth::signed_in_manager(url, whose, &config.label, proxy, config.proxy_use).await?)
     } else {
         None
     };
-    let http = http::HttpConfig::bearer(url, config.remote_token());
+    let http =
+        http::HttpConfig::bearer(url, config.remote_token()).public_only(config.owner.is_some());
     let result = supervisor
         .connect_remote(&config.id, &http, manager, proxy, config.proxy_use)
         .await;
@@ -46,13 +38,7 @@ pub async fn connect(
     let may_sign_in = signed_in || http.auth_header.is_none();
     if result.is_err()
         && may_sign_in
-        && oauth::needs_sign_in(
-            url,
-            signed_in.then_some(config.id.as_str()),
-            proxy,
-            config.proxy_use,
-        )
-        .await
+        && oauth::needs_sign_in(url, whose, signed_in, proxy, config.proxy_use).await
     {
         return Err(oauth::sign_in_required(&config.label));
     }

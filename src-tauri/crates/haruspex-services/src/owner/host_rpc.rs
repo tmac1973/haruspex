@@ -680,9 +680,33 @@ const INSTANCE_CHANGES: &[&str] = &[
 
 /// Of [`INSTANCE_CHANGES`], the ones someone who isn't an admin runs on the
 /// remote servers they added for themselves (`mcp_rpc::save_own_servers`):
-/// saving their list, and connecting and stopping one of theirs. Each
-/// handler checks the server is theirs.
-const OWN_SERVER_CHANGES: &[&str] = &["mcp_start_server", "mcp_stop_server", "mcp_servers_save"];
+/// saving their list, and connecting, stopping, signing in to and out of one
+/// of theirs. Each handler checks the server is theirs.
+const OWN_SERVER_CHANGES: &[&str] = &[
+    "mcp_start_server",
+    "mcp_stop_server",
+    "mcp_servers_save",
+    "mcp_remote_sign_in_start",
+    "mcp_remote_sign_in_wait",
+    "mcp_remote_sign_in_cancel",
+    "mcp_remote_sign_out",
+];
+
+/// Why `caller` may not sign in to or out of server `id`: someone who isn't
+/// an admin does so only on their own servers.
+fn not_their_sign_in(
+    caller: &HostRpcCaller,
+    db: &InstanceDb,
+    file: impl FnOnce() -> Result<UserDb, String>,
+    id: &str,
+) -> Result<(), String> {
+    if own_caller(caller).is_some()
+        && !haruspex_core::tools::mcp::access::is_own_server(db, &file()?, id)
+    {
+        return Err(format!("You have no MCP server '{id}' of your own"));
+    }
+    Ok(())
+}
 
 /// Commands that read one MCP server, named by `id`: its log can hold what
 /// it did with an admin's account, so on a server with users someone who
@@ -1071,21 +1095,29 @@ async fn call(
         }
         "mcp_remote_sign_in_start" => {
             let a: McpBrowserSignIn = parse(args)?;
-            to_json(mcp_rpc::sign_in_start(db, &a.id, &a.origin).await?)
+            let file = own_caller(&caller).map(|_| own_file()).transpose()?;
+            let own = own_caller(&caller).zip(file.as_ref());
+            to_json(mcp_rpc::sign_in_start(db, own, &a.id, &a.origin).await?)
         }
+        // Server ids are unique across the server, so a sign-in waiting for
+        // one is that server's owner's.
         "mcp_remote_sign_in_wait" => {
             let a: McpLogs = parse(args)?;
+            not_their_sign_in(&caller, db, own_file, &a.id)?;
             crate::mcp::oauth::wait_from_browser(&a.id).await?;
             Ok(Value::Null)
         }
         "mcp_remote_sign_in_cancel" => {
             let a: McpLogs = parse(args)?;
+            not_their_sign_in(&caller, db, own_file, &a.id)?;
             crate::mcp::oauth::cancel(&a.id);
             Ok(Value::Null)
         }
         "mcp_remote_sign_out" => {
             let a: McpLogs = parse(args)?;
-            to_json(mcp_rpc::sign_out(db, e.mcp(), &a.id).await?)
+            let file = own_caller(&caller).map(|_| own_file()).transpose()?;
+            let own = own_caller(&caller).zip(file.as_ref());
+            to_json(mcp_rpc::sign_out(db, e.mcp(), own, &a.id).await?)
         }
         "oauth_sign_in_paste" => {
             let a: OAuthPaste = parse(args)?;
@@ -1121,8 +1153,9 @@ async fn call(
             match own_caller(&caller) {
                 Some(user) => {
                     let taken = mcp_rpc::ids_taken(db, e.scopes(), user);
-                    let gone = mcp_rpc::save_own_servers(db, &own_file()?, &taken, a.servers)?;
-                    mcp_rpc::forget_own_servers(e.mcp(), &e.mcp_bridge(), user, &gone).await;
+                    let gone =
+                        mcp_rpc::save_own_servers(db, &own_file()?, user, &taken, a.servers)?;
+                    mcp_rpc::forget_own_servers(db, e.mcp(), &e.mcp_bridge(), &gone).await;
                 }
                 None => mcp_rpc::save_servers(db, a.servers)?,
             }
@@ -1386,6 +1419,39 @@ mod tests {
             assert!(hidden_server(cmd, &args("mine"), &admin, &db, &file).is_none());
         }
         assert!(hidden_server("mcp_catalog", &args("mine"), &bob, &db, &file).is_none());
+    }
+
+    /// Someone who isn't an admin signs in to and out of their own servers
+    /// only: a sign-in waiting for a shared server is an admin's.
+    #[test]
+    fn a_user_signs_in_only_to_their_own_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&dir.path().join("i.db")).unwrap();
+        let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+        let file = || -> Result<UserDb, String> {
+            let file = UserDb::open_in_memory();
+            haruspex_core::tools::mcp::access::put_own_servers(
+                &db,
+                &file,
+                vec![serde_json::json!({ "id": "bobs", "enabled": true })],
+            )?;
+            Ok(file)
+        };
+        let bob = HostRpcCaller {
+            user_id: Some(bob),
+            admin: false,
+        };
+        assert!(not_their_sign_in(&bob, &db, file, "bobs").is_ok());
+        assert!(not_their_sign_in(&bob, &db, file, "ours").is_err());
+        let admin = HostRpcCaller {
+            admin: true,
+            ..bob.clone()
+        };
+        assert!(not_their_sign_in(&admin, &db, file, "ours").is_ok());
+        for cmd in OWN_SERVER_CHANGES {
+            assert!(INSTANCE_CHANGES.contains(cmd), "{cmd}");
+            assert!(refused(cmd, &bob).is_none(), "{cmd}");
+        }
     }
 
     /// A token someone who isn't an admin keeps for a server is under their

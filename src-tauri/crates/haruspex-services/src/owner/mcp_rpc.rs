@@ -29,6 +29,7 @@ use crate::mcp::manifest::{self, InstallManifest, McpUpdateStatus};
 use crate::mcp::server_config::{McpServerConfig, McpServerSource};
 use crate::mcp::types::{McpConnectionInfo, McpToolDescriptor};
 use crate::mcp::{catalog, McpSupervisor};
+use crate::proxy::ProxyConfig;
 use crate::runtimes::NpmPlaces;
 use haruspex_core::scope::UserScopes;
 use haruspex_core::tools::mcp::access;
@@ -330,22 +331,39 @@ pub async fn start_server(
     supervisor.start(spawn).await
 }
 
+/// Remote server `id` with the stored proxy: the instance's, or with `own`
+/// the caller's own (their id and file).
+fn remote_server(
+    db: &InstanceDb,
+    own: Option<(&str, &UserDb)>,
+    id: &str,
+) -> Result<(McpServerConfig, Option<ProxyConfig>), String> {
+    let config = match own {
+        Some((user_id, file)) => own_server(db, user_id, file, id)?,
+        None => stored(db, id)?.0,
+    };
+    if config.remote_url().is_none() {
+        return Err(format!("{} is not a remote server", config.label));
+    }
+    Ok((config, saved(db).proxy))
+}
+
 /// Start a stored remote server's sign-in for a browser at `origin`, with
-/// the stored proxy. See `mcp::oauth::start_from_browser`.
+/// the stored proxy: the instance's server, or with `own` the caller's own.
+/// See `mcp::oauth::start_from_browser`.
 pub async fn sign_in_start(
     db: &InstanceDb,
+    own: Option<(&str, &UserDb)>,
     id: &str,
     origin: &str,
 ) -> Result<crate::mcp::oauth::BrowserSignIn, String> {
-    let (config, all) = stored(db, id)?;
-    let url = config
-        .remote_url()
-        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    let (config, proxy) = remote_server(db, own, id)?;
+    let url = config.remote_url().unwrap_or_default();
     crate::mcp::oauth::start_from_browser(
-        &config.id,
+        crate::mcp::oauth::Whose::of(&config),
         url,
         &config.label,
-        all.proxy.as_ref(),
+        proxy.as_ref(),
         config.proxy_use,
         origin,
     )
@@ -353,18 +371,32 @@ pub async fn sign_in_start(
 }
 
 /// Stop a stored remote server and end its sign-in, as the window's
-/// Sign out does. Returns whether the service revoked it.
+/// Sign out does: the instance's, or with `own` the caller's own. Returns
+/// whether the service revoked it.
 pub async fn sign_out(
     db: &InstanceDb,
     supervisor: &McpSupervisor,
+    own: Option<(&str, &UserDb)>,
     id: &str,
 ) -> Result<bool, String> {
-    let (config, all) = stored(db, id)?;
-    let url = config
-        .remote_url()
-        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    let (config, proxy) = remote_server(db, own, id)?;
     let _ = supervisor.stop(&config.id).await;
-    crate::mcp::oauth::sign_out(&config.id, url, all.proxy.as_ref(), config.proxy_use).await
+    end_sign_in(&config, proxy.as_ref()).await
+}
+
+/// End `config`'s sign-in, revoked at the service when it allows that.
+async fn end_sign_in(
+    config: &McpServerConfig,
+    proxy: Option<&ProxyConfig>,
+) -> Result<bool, String> {
+    let url = config.remote_url().unwrap_or_default();
+    crate::mcp::oauth::sign_out(
+        crate::mcp::oauth::Whose::of(config),
+        url,
+        proxy,
+        config.proxy_use,
+    )
+    .await
 }
 
 /// Run a stored catalog server's setup command, step `step` of its entry.
@@ -486,14 +518,15 @@ pub fn ids_taken(db: &InstanceDb, scopes: &UserScopes, user_id: &str) -> Vec<Str
 /// servers in `incoming` that aren't the instance's (which they see, shared,
 /// and can't change) become their own. Each must be a remote server at a
 /// public address, with its token in the secret store, and an id nobody
-/// else's server has (`taken`). Returns the ids of their servers that are
-/// gone, for the caller to stop and forget.
+/// else's server has (`taken`). Returns their servers that are gone, for the
+/// caller to stop and forget.
 pub fn save_own_servers(
     db: &InstanceDb,
     file: &UserDb,
+    user_id: &str,
     taken: &[String],
     incoming: Vec<serde_json::Value>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<McpServerConfig>, String> {
     use haruspex_core::settings::preserve_redacted_values;
     use serde_json::{json, Value};
 
@@ -537,19 +570,14 @@ pub fn save_own_servers(
         obj.insert("addonProjects".into(), json!([]));
         let config: McpServerConfig = serde_json::from_value(server.clone())
             .map_err(|e| format!("'{label}' is not a valid MCP server: {e}"))?;
-        // Its token lives in the secret store, under their prefix.
+        // Its token and sign-in live in the secret store, under their prefix.
         if config.secrets.values().any(|v| !v.is_empty()) {
             return Err(format!("'{label}': keep its token in the secret store"));
         }
-        if config
-            .stored_secrets
-            .iter()
-            .flatten()
-            .any(|k| k != crate::mcp::server_config::REMOTE_TOKEN_KEY)
-        {
-            return Err(format!(
-                "'{label}': sign-in isn't available for your own servers yet"
-            ));
+        if config.stored_secrets.iter().flatten().any(|k| {
+            k != crate::mcp::server_config::REMOTE_TOKEN_KEY && k != crate::mcp::oauth::OAUTH_KEY
+        }) {
+            return Err(format!("'{label}': only a token and a sign-in are kept"));
         }
         out.push(server);
     }
@@ -558,29 +586,39 @@ pub fn save_own_servers(
             "You can add up to {MAX_OWN_SERVERS} MCP servers of your own"
         ));
     }
-    let gone = before
-        .iter()
-        .filter_map(|s| id_of(s).ok())
-        .filter(|id| !seen.contains(*id))
-        .map(str::to_string)
+    let gone = own_servers(db, user_id, file)
+        .into_iter()
+        .filter(|s| !seen.contains(&s.id))
         .collect();
     access::put_own_servers(db, file, out)?;
     Ok(gone)
 }
 
-/// Stop `user_id`'s servers in `ids` and forget their tokens.
+/// Stop the server users' own `servers` (each with its owner set), end their
+/// sign-ins, revoked at the service when it allows that, and forget their
+/// tokens.
 pub async fn forget_own_servers(
+    db: &InstanceDb,
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
-    user_id: &str,
-    ids: &[String],
+    servers: &[McpServerConfig],
 ) {
-    for id in ids {
-        bridge.clear_server(id);
-        let _ = supervisor.stop(id).await;
+    let proxy = saved(db).proxy;
+    for config in servers {
+        let Some(owner) = config.owner.as_deref() else {
+            continue;
+        };
+        bridge.clear_server(&config.id);
+        let _ = supervisor.stop(&config.id).await;
+        // Even when it isn't marked signed in: a sign-in begun and never
+        // finished may have left a registered client. With nothing held it
+        // only deletes, and asks nothing of the service.
+        if let Err(e) = end_sign_in(config, proxy.as_ref()).await {
+            log::warn!("[mcp] couldn't end the sign-in of a removed server: {e}");
+        }
         let key = crate::mcp::server_config::own_secret_key(
-            Some(user_id),
-            id,
+            Some(owner),
+            &config.id,
             crate::mcp::server_config::REMOTE_TOKEN_KEY,
         );
         if let Ok(key) = key {
@@ -907,7 +945,9 @@ mod tests {
                     "secrets": { "remoteToken": "" }, "storedSecrets": ["remoteToken"],
                     "toolEnabled": {}, "shared": true })
         };
-        let save = |servers: Vec<serde_json::Value>| save_own_servers(&db, &file, &taken, servers);
+        let bob = "00000000-0000-4000-8000-0000000000b0";
+        let save =
+            |servers: Vec<serde_json::Value>| save_own_servers(&db, &file, bob, &taken, servers);
         let shared = saved(&db).servers[0].clone();
         let gone = save(vec![
             serde_json::to_value(&shared).unwrap(),
@@ -939,9 +979,14 @@ mod tests {
         let mut inline = remote("b2", "https://mcp.example.com/mcp");
         inline["secrets"]["remoteToken"] = json!("ghp_inline");
         assert!(refused(inline).contains("secret store"));
-        let mut signed_in = remote("b2", "https://mcp.example.com/mcp");
+        // A sign-in's tokens are kept in the store too.
+        let mut signed_in = remote("b1", "https://mcp.example.com/mcp");
         signed_in["storedSecrets"] = json!(["remoteToken", "oauth"]);
-        assert!(refused(signed_in).contains("sign-in"));
+        assert!(save(vec![signed_in]).unwrap().is_empty());
+        assert!(own_server(&db, "u1", &file, "b1").unwrap().signed_in());
+        let mut other = remote("b2", "https://mcp.example.com/mcp");
+        other["storedSecrets"] = json!(["remoteToken", "apiKey"]);
+        assert!(refused(other).contains("a token and a sign-in"));
         let twice = vec![
             remote("b2", "https://mcp.example.com/mcp"),
             remote("b2", "https://mcp.example.com/mcp"),
@@ -955,9 +1000,13 @@ mod tests {
         assert_eq!(access::own_servers_json(&db, &file).len(), 1);
 
         // Leaving one out removes it, and says so for the caller to stop.
-        assert_eq!(save(vec![]).unwrap(), ["b1"]);
+        let gone = save(vec![]).unwrap();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].id, "b1");
+        // With its owner, so forgetting it ends the sign-in under their prefix.
+        assert_eq!(gone[0].owner.as_deref(), Some(bob));
         assert!(access::own_servers_json(&db, &file).is_empty());
         // The desktop has no servers of its own.
-        assert!(save_own_servers(&db, &db.user(), &taken, vec![]).is_err());
+        assert!(save_own_servers(&db, &db.user(), bob, &taken, vec![]).is_err());
     }
 }

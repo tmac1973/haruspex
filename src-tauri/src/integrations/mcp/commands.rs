@@ -652,7 +652,7 @@ pub async fn mcp_remote_sign_in(
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
     oauth::sign_in(
-        &config.id,
+        oauth::Whose::instance(&config.id),
         url,
         &config.label,
         proxy.as_ref(),
@@ -679,7 +679,13 @@ pub async fn mcp_remote_sign_out(
     let url = config
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
-    oauth::sign_out(&config.id, url, proxy.as_ref(), config.proxy_use).await
+    oauth::sign_out(
+        oauth::Whose::instance(&config.id),
+        url,
+        proxy.as_ref(),
+        config.proxy_use,
+    )
+    .await
 }
 
 /// The app a user registered with a service themselves, as the row shows
@@ -696,13 +702,15 @@ pub struct OwnApp {
 /// The user's own app for a remote server, if they entered one.
 #[tauri::command]
 pub async fn mcp_remote_own_app(id: String) -> Result<Option<OwnApp>, String> {
-    Ok(oauth::load_client(&id).await?.and_then(|c| {
-        (c.source == oauth::ClientSource::User).then(|| OwnApp {
-            client_id: c.client_id,
-            has_secret: c.client_secret.is_some(),
-            port: c.port.unwrap_or_default(),
-        })
-    }))
+    Ok(oauth::load_client(oauth::Whose::instance(&id))
+        .await?
+        .and_then(|c| {
+            (c.source == oauth::ClientSource::User).then(|| OwnApp {
+                client_id: c.client_id,
+                has_secret: c.client_secret.is_some(),
+                port: c.port.unwrap_or_default(),
+            })
+        }))
 }
 
 /// Sign in to a remote server with an app the user registered with the
@@ -715,16 +723,16 @@ pub async fn mcp_remote_set_own_app(
     client_secret: Option<String>,
     port: u16,
 ) -> Result<(), String> {
-    let kept = oauth::load_client(&id).await?;
+    let kept = oauth::load_client(oauth::Whose::instance(&id)).await?;
     let client = oauth::own_app(kept, &client_id, client_secret.as_deref(), port)?;
-    oauth::save_client(&id, &client).await
+    oauth::save_client(oauth::Whose::instance(&id), &client).await
 }
 
 /// Stop using the user's own app; the next sign-in registers Haruspex
 /// itself where the service allows that.
 #[tauri::command]
 pub async fn mcp_remote_clear_own_app(id: String) -> Result<(), String> {
-    oauth::delete_client(&id).await
+    oauth::delete_client(oauth::Whose::instance(&id)).await
 }
 
 #[cfg(test)]

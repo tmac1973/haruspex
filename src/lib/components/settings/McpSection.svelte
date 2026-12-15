@@ -349,15 +349,12 @@
 				Token or API key (optional)
 				<input type="password" bind:value={remoteToken} placeholder="Leave blank if none" />
 			</label>
-			{#if ownOnly}
-				<p class="section-help" title="It may reach only public addresses.">
-					Your own servers connect with a token, or with none.
-				</p>
-			{:else}
-				<p class="section-help">
-					Leave the token blank for a server you sign in to in the browser.
-				</p>
-			{/if}
+			<p
+				class="section-help"
+				title={ownOnly ? 'Your own servers reach only public addresses.' : undefined}
+			>
+				Leave the token blank for a server you sign in to in the browser.
+			</p>
 			<button type="button" disabled={!remoteUrl.trim()} onclick={addRemote}>Add</button>
 		</div>
 	{/if}
