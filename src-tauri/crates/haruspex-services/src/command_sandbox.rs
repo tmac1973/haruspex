@@ -374,6 +374,13 @@ impl Failure {
         self.message_for("Network sandbox")
     }
 
+    /// The error for a `pre_exec` hook to return. std hands the parent only
+    /// a hook's errno, and makes one it can't find EINVAL, so a message in
+    /// the error never arrives and a made-up error looks like a bad argument.
+    fn errno(&self) -> std::io::Error {
+        std::io::Error::from_raw_os_error(self.error.raw_os_error().unwrap_or(libc::EIO))
+    }
+
     /// The failure as a sentence about `sandbox` ("Python's sandbox").
     fn message_for(&self, sandbox: &str) -> String {
         format!("{sandbox}: couldn't {}: {}", self.step, self.error)
@@ -1125,6 +1132,7 @@ fn confined_python(
     isolate_network: bool,
     hidden: &[PathBuf],
     home: Option<&Path>,
+    report: Option<std::os::fd::RawFd>,
 ) -> Result<tokio::process::Command, String> {
     use std::os::unix::process::CommandExt;
     let std_cmd = cmd.as_std();
@@ -1171,15 +1179,82 @@ fn confined_python(
     };
     let mut out = cmd;
     // SAFETY: `enter_with_net` and `become_init` make only system calls; the
-    // failure path's message is built only on the way out.
+    // failure path's message is built only on the way out. `report` is the
+    // caller's open pipe, and a short write to it loses only the message.
     unsafe {
         out.as_std_mut().pre_exec(move || {
             enter_with_net(&prepared, isolate_network)
                 .and_then(|()| become_init())
-                .map_err(|f| std::io::Error::new(f.error.kind(), f.message_for("Python's sandbox")))
+                .map_err(|f| {
+                    if let Some(fd) = report {
+                        let message = f.message_for("Python's sandbox");
+                        libc::write(fd, message.as_ptr().cast(), message.len());
+                    }
+                    f.errno()
+                })
         });
     }
     Ok(out)
+}
+
+/// `true` in Python's sandbox, working in `dir`. A failure says the step
+/// that failed: it comes back on a pipe of its own, since a spawn's error
+/// carries only the errno.
+#[cfg(target_os = "linux")]
+fn confined_true(
+    dir: &Path,
+    hidden: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<std::process::ExitStatus, String> {
+    use std::os::fd::AsRawFd;
+    let mut cmd = tokio::process::Command::new("/bin/sh");
+    cmd.arg("-c").arg("true").env_clear();
+    let (report, report_in) = report_pipe().map_err(|e| e.to_string())?;
+    let cmd = confined_python(
+        cmd,
+        dir,
+        dir,
+        true,
+        hidden,
+        home,
+        Some(report_in.as_raw_fd()),
+    )?;
+    let mut cmd = cmd.into_std();
+    cmd.current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let status = cmd.status();
+    // Ours, closed so the read below ends; the child's closed when it ended.
+    drop(report_in);
+    status.map_err(|e| {
+        let mut said = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::fs::File::from(report), &mut said);
+        if said.is_empty() {
+            e.to_string()
+        } else {
+            said
+        }
+    })
+}
+
+/// A pipe for a `pre_exec` hook's message, both ends closed on exec:
+/// `(read, write)`.
+#[cfg(target_os = "linux")]
+fn report_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::FromRawFd;
+    let mut fds = [0; 2];
+    // SAFETY: `fds` has room for both ends.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: pipe2 just opened both, and nothing else owns them.
+    Ok(unsafe {
+        (
+            std::os::fd::OwnedFd::from_raw_fd(fds[0]),
+            std::os::fd::OwnedFd::from_raw_fd(fds[1]),
+        )
+    })
 }
 
 /// Whether Python's sandbox can be built on this computer, checked once per
@@ -1195,24 +1270,13 @@ fn python_sandbox_check(hidden: &[PathBuf], home: Option<&Path>) -> Result<(), S
             ));
             std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
             let scratch = std::fs::canonicalize(&scratch).map_err(|e| e.to_string())?;
-            let mut cmd = tokio::process::Command::new("/bin/sh");
-            cmd.arg("-c").arg("true").env_clear();
-            let outcome = confined_python(cmd, &scratch, &scratch, true, hidden, home)
-                .and_then(|cmd| {
-                    let mut cmd = cmd.into_std();
-                    cmd.current_dir(&scratch)
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null());
-                    cmd.status().map_err(|e| e.to_string())
-                })
-                .and_then(|status| {
-                    if status.success() {
-                        Ok(())
-                    } else {
-                        Err(format!("its check ended with {status}"))
-                    }
-                });
+            let outcome = confined_true(&scratch, hidden, home).and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("its check ended with {status}"))
+                }
+            });
             let _ = std::fs::remove_dir_all(&scratch);
             outcome.map_err(|e| blocked_reason(&e))
         })
@@ -1267,6 +1331,7 @@ pub fn sandboxed_python(
             isolate_network,
             &hidden,
             home.as_deref(),
+            None,
         )
     }
     #[cfg(target_os = "macos")]
@@ -2056,7 +2121,7 @@ fn wrap(
         out.as_std_mut().pre_exec(move || {
             enter(&prepared)
                 .and_then(|()| become_init())
-                .map_err(|f| std::io::Error::new(f.error.kind(), f.message()))
+                .map_err(|f| f.errno())
         });
     }
     Ok(out)
@@ -2249,7 +2314,7 @@ fn blocked_reason(error: &str) -> String {
 /// privileged.
 #[cfg(unix)]
 fn blocked_reason_on(error: &str, apparmor: bool, container: bool) -> String {
-    const IN_CONTAINER: &str = "This system blocks the network sandbox: Haruspex is running in a container. Run it outside the container, or in distrobox or toolbox.";
+    const IN_CONTAINER: &str = "This system blocks the sandbox: Haruspex is running in a container that refuses user namespaces or hides parts of /proc. Start the container with --security-opt unmask=ALL (Podman), or seccomp=unconfined and systempaths=unconfined (Docker), or run Haruspex outside it.";
     let denied = error.contains("Operation not permitted") || error.contains("Permission denied");
     if !denied {
         return error.to_string();
@@ -2936,10 +3001,7 @@ t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
             in_container.contains("running in a container"),
             "{in_container}"
         );
-        assert!(
-            in_container.contains("distrobox or toolbox"),
-            "{in_container}"
-        );
+        assert!(in_container.contains("unmask=ALL"), "{in_container}");
         // A hidden /proc means a container even where no marker says so.
         assert_eq!(blocked_reason_on(proc, false, false), in_container);
         assert!(blocked_reason_on(ns, true, true).contains("AppArmor"));
@@ -3195,6 +3257,42 @@ t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
                 PythonExecutionRequest, PythonExecutionResult, PythonSandboxConfig,
                 PythonSandboxRunner, UvPythonSandboxRunner,
             };
+
+            /// A sandbox that fails after the fork says which step failed,
+            /// not just the errno (which std would also have made EINVAL).
+            #[tokio::test]
+            async fn a_failed_start_names_its_step() {
+                if !available().await {
+                    return;
+                }
+                let dir = outside_tmp("py-gone");
+                let dir = std::fs::canonicalize(&dir).unwrap();
+                // The plan is made, then the folder it puts back is gone.
+                let gone = dir.join("gone");
+                std::fs::create_dir_all(&gone).unwrap();
+                let mut cmd = tokio::process::Command::new("/bin/sh");
+                cmd.arg("-c").arg("true");
+                let (report, report_in) = report_pipe().unwrap();
+                let cmd = confined_python(
+                    cmd,
+                    &gone,
+                    &gone,
+                    true,
+                    &[],
+                    None,
+                    Some(std::os::fd::AsRawFd::as_raw_fd(&report_in)),
+                )
+                .unwrap();
+                std::fs::remove_dir_all(&gone).unwrap();
+                let status = cmd.into_std().current_dir(&dir).status();
+                drop(report_in);
+                let error = status.expect_err("the sandbox can't put back a missing folder");
+                assert_ne!(error.raw_os_error(), Some(libc::EINVAL), "{error}");
+                let mut said = String::new();
+                std::io::Read::read_to_string(&mut std::fs::File::from(report), &mut said).unwrap();
+                assert!(said.starts_with("Python's sandbox: couldn't "), "{said}");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
 
             /// A stand-in home folder outside `/tmp`, with a project in it,
             /// Python's own folder under its cache, and things Python has no
