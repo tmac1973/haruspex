@@ -7,6 +7,7 @@ pub mod kind;
 pub mod platform;
 pub mod pty;
 pub mod remote_bridge;
+pub mod secret_prompt;
 pub mod session;
 pub mod winps;
 pub mod wsl;
