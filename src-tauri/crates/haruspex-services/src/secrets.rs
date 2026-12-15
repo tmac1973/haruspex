@@ -596,9 +596,22 @@ fn note_key(key: &str, present: bool) {
 /// (the index and the encrypted file's own keys), with its value, for an
 /// instance backup. Blocking: call it off the async runtime.
 pub fn export_all() -> Result<std::collections::BTreeMap<String, String>, String> {
-    let store = lasting_store();
+    export_prefixed("")
+}
+
+/// [`export_all`], for the secrets whose names start with `prefix` alone (a
+/// user's `u:<id>:`, for exporting them). Blocking.
+pub fn export_prefixed(prefix: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let names: Vec<String> = known_names()
+        .into_iter()
+        .filter(|n| n.starts_with(prefix))
+        .collect();
     let mut out = std::collections::BTreeMap::new();
-    for name in known_names() {
+    if names.is_empty() {
+        return Ok(out);
+    }
+    let store = lasting_store();
+    for name in names {
         match store.get(&name) {
             Ok(Some(v)) => {
                 out.insert(name, v);

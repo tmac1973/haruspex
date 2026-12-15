@@ -18,6 +18,9 @@ usage: haruspex-server [options]
        haruspex-server reset-password NAME [--password-file F] [--data-dir DIR]
        haruspex-server users [--data-dir DIR]
        haruspex-server delete-user-data ID [--data-dir DIR]
+       haruspex-server export-user NAME FILE [--passphrase-file F] [--data-dir DIR]
+       haruspex-server import-user FILE [--name NAME] [--admin] [--password-file F]
+                       [--passphrase-file F] [--data-dir DIR]
 
   --data-dir DIR    where the database, models and caches live
                     (default: $HARUSPEX_DATA_DIR, else ~/.local/share/haruspex-server)
@@ -50,7 +53,13 @@ from then on nobody gets in without signing in as someone. reset-password
 gives a user a new password and signs out their browsers. The password
 comes from --password-file, $HARUSPEX_PASSWORD or a prompt. users lists
 them, and the folders removed users left. delete-user-data deletes one of
-those, with the removed user's saved secrets. Stop the server first.";
+those, with the removed user's saved secrets. Stop the server first.
+
+export-user writes one user's chats, sessions, notebooks, jobs, memories,
+settings, pictures and sounds to FILE while the server runs; their saved
+secrets go in encrypted, as in a backup. import-user adds that person to
+this server (stopped, with users already) under a new id, as NAME if given,
+with a new password, and with no shell or extra folders.";
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -64,6 +73,13 @@ pub enum Command {
     Users,
     /// What removing a user left: their folder and saved secrets.
     DeleteUserData(String),
+    /// One user's data, to FILE.
+    ExportUser {
+        name: String,
+        file: PathBuf,
+    },
+    /// A user `export-user` wrote, added here.
+    ImportUser(PathBuf),
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -73,8 +89,10 @@ pub struct Options {
     pub with_models: bool,
     /// `backup` and `restore`: where the passphrase for saved secrets is.
     pub passphrase_file: Option<PathBuf>,
-    /// `add-user` and `reset-password`: where the password is.
+    /// `add-user`, `reset-password` and `import-user`: where the password is.
     pub password_file: Option<PathBuf>,
+    /// `import-user`: the name they get here, in place of the export's.
+    pub name: Option<String>,
     pub data_dir: Option<PathBuf>,
     /// Where users' own folders are made (`workspaces`).
     pub workspaces: Option<PathBuf>,
@@ -126,6 +144,7 @@ impl Options {
                 "--with-models" => o.with_models = true,
                 "--passphrase-file" => o.passphrase_file = Some(value("--passphrase-file")?.into()),
                 "--password-file" => o.password_file = Some(value("--password-file")?.into()),
+                "--name" => o.name = Some(value("--name")?),
                 "backup" | "restore" if o.command == Command::Serve => {
                     let file: PathBuf = value(&arg)?.into();
                     o.command = if arg == "backup" {
@@ -146,12 +165,27 @@ impl Options {
                 "delete-user-data" if o.command == Command::Serve => {
                     o.command = Command::DeleteUserData(value(&arg)?);
                 }
+                "export-user" if o.command == Command::Serve => {
+                    let name = value(&arg)?;
+                    let file = value(&arg)?.into();
+                    o.command = Command::ExportUser { name, file };
+                }
+                "import-user" if o.command == Command::Serve => {
+                    o.command = Command::ImportUser(value(&arg)?.into());
+                }
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }
         let serving = o.command == Command::Serve;
-        let backing_up = matches!(o.command, Command::Backup(_) | Command::Restore(_));
+        let backing_up = matches!(
+            o.command,
+            Command::Backup(_)
+                | Command::Restore(_)
+                | Command::ExportUser { .. }
+                | Command::ImportUser(_)
+        );
+        let importing = matches!(o.command, Command::ImportUser(_));
         let user_cmd = matches!(
             o.command,
             Command::AddUser(_)
@@ -171,20 +205,26 @@ impl Options {
                     .into(),
             );
         }
-        if !backing_up && (o.with_models || o.passphrase_file.is_some()) {
-            return Err("--with-models and --passphrase-file go with backup or restore".into());
+        if !backing_up && o.passphrase_file.is_some() {
+            return Err(
+                "--passphrase-file goes with backup, restore, export-user or import-user".into(),
+            );
         }
-        if matches!(o.command, Command::Restore(_)) && o.with_models {
+        if o.with_models && !matches!(o.command, Command::Backup(_)) {
             return Err("--with-models goes with backup".into());
         }
         if o.password_file.is_some()
+            && !importing
             && !matches!(o.command, Command::AddUser(_) | Command::ResetPassword(_))
         {
-            return Err("--password-file goes with add-user or reset-password".into());
+            return Err("--password-file goes with add-user, reset-password or import-user".into());
         }
-        let admin_fits = o.pair.is_some() || matches!(o.command, Command::AddUser(_));
+        if o.name.is_some() && !importing {
+            return Err("--name goes with import-user".into());
+        }
+        let admin_fits = o.pair.is_some() || importing || matches!(o.command, Command::AddUser(_));
         if o.admin && !admin_fits {
-            return Err("--admin goes with --pair NAME or add-user NAME".to_string());
+            return Err("--admin goes with --pair NAME, add-user NAME or import-user".to_string());
         }
         debug_assert!(serving || backing_up || user_cmd);
         Ok(o)
@@ -389,6 +429,37 @@ mod tests {
         );
         assert!(Options::parse(args(&["delete-user-data"])).is_err());
         assert!(Options::parse(args(&["delete-user-data", "abc", "--admin"])).is_err());
+        let o = Options::parse(args(&[
+            "export-user",
+            "bob",
+            "/b/bob.tar.gz",
+            "--passphrase-file",
+            "p",
+        ]))
+        .unwrap();
+        assert_eq!(
+            o.command,
+            Command::ExportUser {
+                name: "bob".into(),
+                file: "/b/bob.tar.gz".into()
+            }
+        );
+        assert!(Options::parse(args(&["export-user", "bob"])).is_err());
+        assert!(Options::parse(args(&["export-user", "bob", "f", "--admin"])).is_err());
+        let o = Options::parse(args(&[
+            "import-user",
+            "bob.tar.gz",
+            "--name",
+            "rob",
+            "--admin",
+            "--password-file",
+            "pw",
+        ]))
+        .unwrap();
+        assert_eq!(o.command, Command::ImportUser("bob.tar.gz".into()));
+        assert_eq!((o.name.as_deref(), o.admin), (Some("rob"), true));
+        assert!(Options::parse(args(&["add-user", "bob", "--name", "rob"])).is_err());
+        assert!(Options::parse(args(&["import-user", "f", "--with-models"])).is_err());
         assert!(Options::parse(args(&["reset-password", "ann", "--admin"])).is_err());
         assert!(Options::parse(args(&["add-user", "ann", "--pair", "x"])).is_err());
         assert!(Options::parse(args(&["--password-file", "p"])).is_err());

@@ -1079,6 +1079,14 @@ async fn call(
             let a: McpLogs = parse(args)?;
             match own_caller(&caller) {
                 Some(user) => {
+                    // One brought from another server may share another's id.
+                    if mcp_rpc::ids_taken(db, e.scopes(), user).contains(&a.id) {
+                        return Err(format!(
+                            "Another MCP server here is called '{}': add yours again under \
+                             another name.",
+                            a.id
+                        ));
+                    }
                     mcp_rpc::start_own_server(
                         db,
                         e.mcp(),

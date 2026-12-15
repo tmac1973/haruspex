@@ -35,8 +35,8 @@ use serde::{Deserialize, Serialize};
 /// The archive layout this build writes and reads.
 const FORMAT: u32 = 1;
 
-const MANIFEST: &str = "manifest.json";
-const SECRETS: &str = "secrets.enc";
+pub(crate) const MANIFEST: &str = "manifest.json";
+pub(crate) const SECRETS: &str = "secrets.enc";
 pub(crate) const DATABASE: &str = "haruspex.db";
 
 /// The lock a running server holds on its data folder.
@@ -135,7 +135,7 @@ pub fn lock(data: &Path) -> Result<File, String> {
     }
 }
 
-fn left_out(name: &str, with_models: bool) -> bool {
+pub(crate) fn left_out(name: &str, with_models: bool) -> bool {
     if with_models && name == "models" {
         return false;
     }
@@ -300,7 +300,7 @@ fn append_users<W: Write>(
 /// Copy the live database to `dest` without changing it, and say which
 /// schema it is. Refuses one a newer build wrote: its restore would be
 /// refused anyway.
-fn snapshot_db(db_path: &Path, dest: &Path) -> Result<i64, String> {
+pub(crate) fn snapshot_db(db_path: &Path, dest: &Path) -> Result<i64, String> {
     use rusqlite::{Connection, OpenFlags};
     let _ = std::fs::remove_file(dest);
     let conn = Connection::open_with_flags(
@@ -327,7 +327,7 @@ fn snapshot_db(db_path: &Path, dest: &Path) -> Result<i64, String> {
     Ok(version)
 }
 
-fn append_bytes<W: Write>(
+pub(crate) fn append_bytes<W: Write>(
     tar: &mut tar::Builder<W>,
     name: &str,
     bytes: &[u8],
@@ -346,7 +346,7 @@ fn append_bytes<W: Write>(
         .map_err(|e| format!("Can't add {name}: {e}"))
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)
@@ -365,7 +365,10 @@ fn derive_key(passphrase: &str, salt: &[u8], rounds: u32) -> Result<LessSafeKey,
     Ok(LessSafeKey::new(unbound))
 }
 
-fn seal(secrets: &BTreeMap<String, String>, passphrase: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn seal(
+    secrets: &BTreeMap<String, String>,
+    passphrase: &str,
+) -> Result<Vec<u8>, String> {
     let rng = SystemRandom::new();
     let mut salt = [0u8; 16];
     let mut nonce = [0u8; NONCE_LEN];
@@ -387,7 +390,10 @@ fn seal(secrets: &BTreeMap<String, String>, passphrase: &str) -> Result<Vec<u8>,
     .map_err(|e| e.to_string())
 }
 
-fn open_sealed(bytes: &[u8], passphrase: &str) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn open_sealed(
+    bytes: &[u8],
+    passphrase: &str,
+) -> Result<BTreeMap<String, String>, String> {
     let sealed: SealedSecrets =
         serde_json::from_slice(bytes).map_err(|e| format!("{SECRETS} is damaged: {e}"))?;
     if sealed.kdf != "pbkdf2-hmac-sha256" || sealed.cipher != "chacha20-poly1305" {
@@ -560,12 +566,14 @@ pub fn restore(
     })
 }
 
-fn open_archive(file: &Path) -> Result<tar::Archive<flate2::read::GzDecoder<File>>, String> {
+pub(crate) fn open_archive(
+    file: &Path,
+) -> Result<tar::Archive<flate2::read::GzDecoder<File>>, String> {
     let f = File::open(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
     Ok(tar::Archive::new(flate2::read::GzDecoder::new(f)))
 }
 
-fn entry_name<R: Read>(entry: &tar::Entry<R>) -> Result<String, String> {
+pub(crate) fn entry_name<R: Read>(entry: &tar::Entry<R>) -> Result<String, String> {
     let path = entry
         .path()
         .map_err(|e| format!("The backup has a bad name: {e}"))?;
