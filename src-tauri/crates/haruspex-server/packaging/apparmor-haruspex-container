@@ -1,0 +1,20 @@
+# An AppArmor profile for the haruspex-server container, for hosts that run
+# AppArmor (Ubuntu, Debian, openSUSE). Docker's own profile refuses the mounts
+# the sandbox for run_python and run_command makes, and Ubuntu 23.10 and later
+# refuse an unconfined process's unprivileged user namespaces. This profile
+# allows both, as Ubuntu's own profiles do for browsers. Load it with:
+#
+#   sudo cp apparmor-haruspex-container /etc/apparmor.d/haruspex-container
+#   sudo apparmor_parser -r /etc/apparmor.d/haruspex-container
+#
+# then start the container with --security-opt apparmor=haruspex-container.
+# See docs/server.md ("Run the container image").
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile haruspex-container flags=(unconfined) {
+  userns,
+
+  include if exists <local/haruspex-container>
+}

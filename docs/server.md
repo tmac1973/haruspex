@@ -10,7 +10,13 @@ Linux x86_64 tarball of it.
 The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
 holds the program, its sidecars and libraries, the web client (`build/`),
 a systemd unit and an AppArmor profile. It needs a glibc as new as
-Ubuntu 25.10's, which the release is built on.
+Ubuntu 25.10's, which the release is built on. A few libraries come from
+the system, which a minimal install may not have:
+
+```bash
+sudo apt install libgomp1 libopus0 libasound2t64 libpulse0 libfontconfig1 \
+  libfreetype6 libvulkan1 mesa-vulkan-drivers git
+```
 
 ```bash
 sha256sum -c haruspex-server-*.tar.gz.sha256
@@ -60,6 +66,152 @@ changes the database, it copies it to `backups/` in the data folder
 (`haruspex-db-v<schema>-<time>.db`, the newest three kept). If the copy
 fails (a full disk, usually), the database is left as it was and the
 server doesn't start.
+
+## Run the container image
+
+Each release is also an image, `ghcr.io/tmac1973/haruspex-server`, tagged
+with its version (`0.3.0`), its minor version (`0.3`) and, for the newest
+release, `latest`. It's the same tarball on Ubuntu 26.04, run as the user
+`haruspex` (uid and gid 10001). It serves on port 8788 and always listens
+on every address, since a published port can't reach 127.0.0.1 inside a
+container.
+
+It keeps everything in two folders. Mount both, or the next container
+starts empty:
+
+| Folder                     | What                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `/var/lib/haruspex-server` | the data folder (`HARUSPEX_DATA_DIR`): database, models, caches, certificate |
+| `/srv/haruspex`            | each user's own folder (`--workspaces`)                                      |
+
+Named volumes are simplest. A bind-mounted folder has to belong to uid
+10001 (`sudo chown -R 10001:10001 DIR`).
+
+```bash
+docker volume create haruspex-data
+docker volume create haruspex-work
+docker run -d --name haruspex --restart unless-stopped \
+  --hostname "$(hostname)" -p 8788:8788 \
+  -v haruspex-data:/var/lib/haruspex-server \
+  -v haruspex-work:/srv/haruspex \
+  --device /dev/dri \
+  --group-add "$(getent group render | cut -d: -f3)" \
+  --group-add "$(getent group video | cut -d: -f3)" \
+  --security-opt seccomp=unconfined \
+  --security-opt systempaths=unconfined \
+  ghcr.io/tmac1973/haruspex-server:latest
+docker logs -f haruspex
+```
+
+`--hostname` gives the container this computer's name. The server's
+certificate covers its name, so without it each new container (each
+upgrade) makes a new certificate, and every browser warns again.
+
+Anything after the image name goes to `haruspex-server`, as on the command
+line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
+`--port` needs a matching `-p`.
+
+### The GPU
+
+llama-server, whisper-server and sd-server use the GPU through Vulkan. The
+image has Mesa's drivers, for AMD and Intel GPUs. `--device /dev/dri`
+passes the GPU in, and the two `--group-add` flags let the `haruspex` user
+open it. Give the groups as the host's numbers, as above: the image's group
+numbers aren't the host's. With rootless Podman, use
+`--group-add keep-groups` in their place. Without the GPU everything runs on
+the CPU, much more slowly.
+
+For an NVIDIA GPU, install the NVIDIA Container Toolkit, and pass
+`--gpus all -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute,utility` (Docker)
+or `--device nvidia.com/gpu=all` (Podman) in place of `--device /dev/dri`.
+
+### The sandbox
+
+`run_python` and `run_command` run in a sandbox made of unprivileged user,
+mount, PID and network namespaces. A container's defaults stop it two ways:
+
+- Docker's seccomp profile refuses the namespaces.
+  `--security-opt seccomp=unconfined` allows them. Podman's profile already
+  does.
+- Docker and Podman hide parts of `/proc`, so the sandbox can't mount its
+  own. `--security-opt systempaths=unconfined` (Docker) or
+  `--security-opt unmask=ALL` (Podman) uncovers them.
+
+With Podman, then, `--security-opt unmask=ALL` is enough.
+
+On a host with AppArmor (Ubuntu, Debian), Docker's own profile refuses the
+sandbox's mounts too, and Ubuntu 23.10 and later refuse the namespaces. Load
+a profile that allows them, from the repository's
+`src-tauri/crates/haruspex-server/packaging/apparmor-haruspex-container`:
+
+```bash
+sudo cp apparmor-haruspex-container /etc/apparmor.d/haruspex-container
+sudo apparmor_parser -r /etc/apparmor.d/haruspex-container
+```
+
+and add `--security-opt apparmor=haruspex-container` to `docker run`.
+
+None of this needs `--privileged` or any capability. Without it the server
+still runs, but `run_python` and `run_command` refuse to run, with the
+error the sandbox hit. Chat, jobs, documents and the other tools work as
+before.
+
+### Pair the first browser, or add users
+
+`--pair` serves as it pairs, so run it in a container of its own before the
+real one, with the same volume, name and port:
+
+```bash
+docker run --rm -it --hostname "$(hostname)" -p 8788:8788 \
+  -v haruspex-data:/var/lib/haruspex-server \
+  ghcr.io/tmac1973/haruspex-server:latest --pair laptop --admin
+# open the printed link, then Ctrl-C
+```
+
+If the link's name doesn't reach the server from your browser, use the
+server's address in its place, and set Settings → Remote control → Link
+address to it.
+
+For a server several people sign in to, add users instead. The commands
+need the server stopped:
+
+```bash
+docker stop haruspex
+docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
+  ghcr.io/tmac1973/haruspex-server:latest add-user ann --admin
+docker start haruspex
+```
+
+`backup`, `restore`, `users` and the other commands run the same way. A
+backup file has to go in a folder mounted for it, which uid 10001 can
+write:
+
+```bash
+docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
+  -v /srv/backups:/backups \
+  ghcr.io/tmac1973/haruspex-server:latest backup /backups/haruspex.tar.gz
+```
+
+### Upgrade
+
+Pull the new image and start a new container on the same volumes:
+
+```bash
+docker pull ghcr.io/tmac1973/haruspex-server:latest
+docker stop haruspex && docker rm haruspex
+# then the same docker run as before
+```
+
+The server backs up its database before it changes it, as above. To stay on
+one minor version, use its tag (`:0.3`) in place of `latest`. Settings →
+Shell → Memory limit does nothing in the container, which has no systemd;
+give the container a `--memory` limit instead.
+
+To build the image yourself from a tarball:
+
+```bash
+scripts/server-image.sh dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz
+```
 
 ## Use your own certificate, or a reverse proxy
 
