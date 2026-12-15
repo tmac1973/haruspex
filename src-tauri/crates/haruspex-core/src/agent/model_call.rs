@@ -354,7 +354,14 @@ pub async fn call_model_with_overflow_retry(
                 lane.clone(),
                 config.descriptor.parallel_slots,
                 "core".into(),
-                Admission::default(),
+                Admission {
+                    user: config
+                        .scope
+                        .as_ref()
+                        .and_then(|s| s.user_id())
+                        .map(str::to_string),
+                    ..Default::default()
+                },
             )
             .map_err(|e| InferenceError::Cancelled { message: e })?;
         // Frees the slot however this call ends, a panic or an aborted

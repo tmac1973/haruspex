@@ -46,6 +46,12 @@
 //!     but not for a reservation, and every waiting background ticket on the
 //!     lane gives way to it. A judgement is one short call, so it may run in
 //!     the gap a long tool leaves rather than wait out the whole turn.
+//!   - Fair between users. When a lane has room, the next ticket in is, of
+//!     those that may start: a `front` one first; then the one whose user
+//!     has the fewest tickets running on the lane; then the one whose user
+//!     the lane served longest ago; then the oldest. With one user (the
+//!     desktop, a server with no users) that is plain FIFO, and on a shared
+//!     server one person's many job turns don't keep everyone else waiting.
 //!   - State changes broadcast a full `inference://queue` snapshot to every
 //!     window so each can render who is waiting / running.
 //!
@@ -132,6 +138,9 @@ pub struct Admission {
     pub priority: Priority,
     /// The request id that turn released; its reservation ends now.
     pub replaces: Option<String>,
+    /// Whose turn it is, for fairness between a server's users. None is the
+    /// instance's own.
+    pub user: Option<String>,
 }
 
 /// A slot a turn gave back while a long tool ran, held against background
@@ -158,6 +167,8 @@ struct Ticket {
     /// Queued ahead of the lane's ordinary waiters; see `enqueue_with`.
     front: bool,
     priority: Priority,
+    /// Whose turn it is; see [`Admission::user`].
+    user: Option<String>,
     owner_window: String,
     enqueued_at: u64,
     lease_expires_at: u64,
@@ -217,6 +228,11 @@ struct Inner {
     cancelled_early: Vec<String>,
     /// Slots turns gave back while a tool ran; they keep background tickets out.
     reservations: Vec<Reservation>,
+    /// When each user was last let in on each lane, by [`Self::clock`]: the
+    /// one served longest ago goes next among equals.
+    served: HashMap<(String, Option<String>), u64>,
+    /// Counts admissions, for [`Self::served`].
+    clock: u64,
 }
 
 /// How many early cancellations are remembered.
@@ -272,51 +288,69 @@ impl Inner {
             > cap
     }
 
-    /// Admit waiting tickets in FIFO order while their lane has capacity,
-    /// waking each via its oneshot sender. Lanes are independent: a full local
-    /// lane never blocks a waiting remote ticket and vice versa. A background
-    /// or prompt ticket is passed over while its lane is busy for it.
-    ///
-    /// Passes repeat until one admits nothing: a background ticket passed over
-    /// for a waiting prompt ticket behind it gets another look once that
-    /// prompt ticket runs, in case the lane still has room.
+    /// Admit waiting tickets one at a time, the fairest first (see
+    /// [`Self::pump_once`]), while their lane has capacity, waking each via
+    /// its oneshot sender. Lanes are independent: a full local lane never
+    /// blocks a waiting remote ticket and vice versa. A background or prompt
+    /// ticket is passed over while its lane is busy for it, and looked at
+    /// again after each admission, in case the lane still has room.
     fn pump(&mut self) {
         while self.pump_once() {}
     }
 
-    /// One FIFO pass of [`pump`]; whether it admitted anyone.
+    /// Let one ticket in, the fairest of those that may start now (see the
+    /// module's notes); whether there was one.
     fn pump_once(&mut self) -> bool {
-        let mut admitted = false;
-        let mut running = self.running_by_lane();
-        for i in 0..self.tickets.len() {
-            if self.tickets[i].state != TicketState::Waiting {
-                continue;
-            }
-            let lane = self.tickets[i].lane.clone();
-            let cap = self.capacity(&lane);
-            if running.get(&lane).copied().unwrap_or(0) >= cap {
-                continue;
-            }
-            let busy = match self.tickets[i].priority {
-                Priority::Foreground => false,
-                Priority::Prompt => self.lane_busy_for_prompt(&lane),
-                Priority::Background => {
-                    let now = running.get(&lane).copied().unwrap_or(0);
-                    self.lane_busy_for_background(&lane, now)
-                }
-            };
-            if busy {
-                continue;
-            }
-            let id = self.tickets[i].id.clone();
-            self.tickets[i].state = TicketState::Running;
-            *running.entry(lane).or_insert(0) += 1;
-            admitted = true;
-            if let Some(tx) = self.senders.remove(&id) {
-                let _ = tx.send(());
-            }
+        let running = self.running_by_lane();
+        let next = (0..self.tickets.len())
+            .filter(|&i| self.may_start(i, &running))
+            .min_by_key(|&i| {
+                let t = &self.tickets[i];
+                let theirs_running = self
+                    .tickets
+                    .iter()
+                    .filter(|o| {
+                        o.state == TicketState::Running && o.lane == t.lane && o.user == t.user
+                    })
+                    .count();
+                let served = self
+                    .served
+                    .get(&(t.lane.clone(), t.user.clone()))
+                    .copied()
+                    .unwrap_or(0);
+                (!t.front, theirs_running, served, i)
+            });
+        let Some(i) = next else {
+            return false;
+        };
+        self.clock += 1;
+        let t = &mut self.tickets[i];
+        t.state = TicketState::Running;
+        self.served
+            .insert((t.lane.clone(), t.user.clone()), self.clock);
+        let id = t.id.clone();
+        if let Some(tx) = self.senders.remove(&id) {
+            let _ = tx.send(());
         }
-        admitted
+        true
+    }
+
+    /// Whether waiting ticket `i` may start now, given the `running` count of
+    /// each lane: its lane has room, and nothing it gives way to holds it.
+    fn may_start(&self, i: usize, running: &HashMap<String, usize>) -> bool {
+        let t = &self.tickets[i];
+        if t.state != TicketState::Waiting {
+            return false;
+        }
+        let now = running.get(&t.lane).copied().unwrap_or(0);
+        if now >= self.capacity(&t.lane) {
+            return false;
+        }
+        match t.priority {
+            Priority::Foreground => true,
+            Priority::Prompt => !self.lane_busy_for_prompt(&t.lane),
+            Priority::Background => !self.lane_busy_for_background(&t.lane, now),
+        }
     }
 
     fn snapshot(&self) -> Vec<TicketDto> {
@@ -375,6 +409,7 @@ impl InferenceQueue {
             front,
             priority,
             replaces,
+            user,
         } = admission;
         let mut inner = self.inner.lock_or_recover();
         if inner.tickets.iter().any(|t| t.id == req_id) {
@@ -411,6 +446,7 @@ impl InferenceQueue {
             state: TicketState::Waiting,
             front,
             priority,
+            user,
             owner_window: window_label,
             enqueued_at: now,
             lease_expires_at: now + LEASE_TTL_MS,
@@ -631,6 +667,111 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// `user`'s ticket on a lane of `cap`, joining as `admission` says.
+    fn enqueue_as(
+        q: &InferenceQueue,
+        id: &str,
+        user: &str,
+        cap: u32,
+        admission: Admission,
+    ) -> oneshot::Receiver<()> {
+        q.enqueue_with(
+            id.into(),
+            json!("job"),
+            "shared".into(),
+            Some(cap),
+            "core".into(),
+            Admission {
+                user: Some(user.into()),
+                ..admission
+            },
+        )
+        .unwrap()
+    }
+
+    /// On a lane of one, users take turns, however many each has waiting.
+    #[test]
+    fn users_take_turns_on_a_serialized_lane() {
+        let q = InferenceQueue::new();
+        let mut a1 = enqueue_as(&q, "a1", "ann", 1, Admission::default());
+        let mut a2 = enqueue_as(&q, "a2", "ann", 1, Admission::default());
+        let mut a3 = enqueue_as(&q, "a3", "ann", 1, Admission::default());
+        let mut b1 = enqueue_as(&q, "b1", "bob", 1, Admission::default());
+        let mut b2 = enqueue_as(&q, "b2", "bob", 1, Admission::default());
+        assert!(admitted(&mut a1));
+        q.release("a1");
+        assert!(admitted(&mut b1), "Bob's turn, ahead of Ann's earlier ones");
+        q.release("b1");
+        assert!(admitted(&mut a2));
+        q.release("a2");
+        assert!(admitted(&mut b2));
+        q.release("b2");
+        assert!(admitted(&mut a3));
+    }
+
+    /// With room for two, the next slot goes to whoever has fewer running.
+    #[test]
+    fn a_free_slot_goes_to_the_user_with_fewer_running() {
+        let q = InferenceQueue::new();
+        let mut a1 = enqueue_as(&q, "a1", "ann", 2, Admission::default());
+        let mut a2 = enqueue_as(&q, "a2", "ann", 2, Admission::default());
+        let mut a3 = enqueue_as(&q, "a3", "ann", 2, Admission::default());
+        let mut b1 = enqueue_as(&q, "b1", "bob", 2, Admission::default());
+        assert!(admitted(&mut a1) && admitted(&mut a2));
+        q.release("a1");
+        assert!(admitted(&mut b1), "Ann still has one running");
+        assert!(!admitted(&mut a3));
+        q.release("a2");
+        assert!(admitted(&mut a3));
+    }
+
+    /// Fairness never overrides the lane's own order of priority: a turn
+    /// taking its slot back still goes first, and one user's background
+    /// ticket still gives way to another's waiting foreground one.
+    #[test]
+    fn fairness_keeps_front_and_priority() {
+        let q = InferenceQueue::new();
+        let mut a1 = enqueue_as(&q, "a1", "ann", 1, Admission::default());
+        let mut b1 = enqueue_as(&q, "b1", "bob", 1, Admission::default());
+        let mut back = enqueue_as(
+            &q,
+            "a-back",
+            "ann",
+            1,
+            Admission {
+                front: true,
+                ..Default::default()
+            },
+        );
+        assert!(admitted(&mut a1));
+        q.release("a1");
+        assert!(admitted(&mut back), "Ann's turn takes its slot back");
+        q.release("a-back");
+        assert!(admitted(&mut b1));
+
+        let q = InferenceQueue::new();
+        let mut a1 = enqueue_as(&q, "a1", "ann", 1, Admission::default());
+        let mut card = enqueue_as(
+            &q,
+            "b-card",
+            "bob",
+            1,
+            Admission {
+                priority: Priority::Background,
+                ..Default::default()
+            },
+        );
+        let mut a2 = enqueue_as(&q, "a2", "ann", 1, Admission::default());
+        assert!(admitted(&mut a1));
+        q.release("a1");
+        assert!(
+            admitted(&mut a2),
+            "Bob's card job waits for foreground work"
+        );
+        q.release("a2");
+        assert!(admitted(&mut card));
     }
 
     #[test]
