@@ -1,0 +1,97 @@
+name: Server image
+
+# Builds the haruspex-server container image from a published release's
+# Linux tarball (the one release.yml packs with scripts/package-server.sh) and
+# pushes it to GHCR as ghcr.io/<owner>/haruspex-server. A draft doesn't
+# trigger it, and neither does a media-* pre-release. The workflow_dispatch
+# input rebuilds a tag by hand, e.g. after a Dockerfile fix.
+#
+# Every release gets its version and major.minor tags. :latest moves only to
+# the newest published release, so a fix from release/0.2.x after 0.3.0 is
+# out doesn't take it back; a workflow_dispatch moves it too when its tag is
+# the newest.
+#
+# It runs on `release: published`, not inside release.yml: release.yml makes
+# a draft, and the tarball is only final once someone publishes it.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. v0.3.0)'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: server-image-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      # The Dockerfile from the release's own tag, so a rebuild of an old
+      # release gets the image it shipped with.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Download the server tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --dir dist \
+            --pattern 'haruspex-server-*-x86_64-unknown-linux-gnu.tar.gz' \
+            --pattern 'haruspex-server-*-x86_64-unknown-linux-gnu.tar.gz.sha256'
+          (cd dist && sha256sum -c haruspex-server-*.tar.gz.sha256)
+
+      - name: Tags
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/haruspex-server"
+          version="${TAG#v}"
+          tags="$image:$version,$image:${version%.*}"
+          newest=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(.prerelease | not)
+                | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+            | sort -V | tail -n1)
+          if [ "$newest" = "$TAG" ]; then
+            tags="$tags,$image:latest"
+          else
+            echo "::notice::$TAG is older than $newest; :latest stays where it is."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Stage the build context
+        run: ./scripts/server-image.sh dist/haruspex-server-*-x86_64-unknown-linux-gnu.tar.gz --stage-only image
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: image
+          platforms: linux/amd64
+          build-args: VERSION=${{ steps.tags.outputs.version }}
+          tags: ${{ steps.tags.outputs.tags }}
+          push: true
