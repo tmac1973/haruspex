@@ -246,6 +246,11 @@ impl ChatTurnService {
         &self.memory_scheduler
     }
 
+    /// How many Chat turns run now, every user's, one-shot turns included.
+    pub fn running_turns(&self) -> usize {
+        self.active.len() + self.ephemeral.lock_or_recover().len()
+    }
+
     pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
         *self.test_descriptor_override.lock_or_recover() = descriptor;
     }

@@ -115,6 +115,7 @@ impl Other {
             owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
+            metrics: None,
         };
         let running = start(services, self.port, false, self.tls.clone())
             .await

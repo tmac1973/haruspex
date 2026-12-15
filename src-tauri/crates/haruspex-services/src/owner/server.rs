@@ -152,6 +152,9 @@ pub struct Services {
     /// Reverse proxies whose `X-Forwarded-For` names the client
     /// (`forwarded.rs`); none in the desktop app.
     pub trusted_proxies: Arc<super::forwarded::TrustedProxies>,
+    /// `/api/v1/metrics` and the HTTP counters (`metrics.rs`); none in the
+    /// desktop app, or on a server with no metrics token.
+    pub metrics: Option<Arc<super::metrics::Metrics>>,
 }
 
 #[derive(Clone)]
@@ -205,6 +208,7 @@ pub async fn start(
     let owner_access = services.owner_access;
     let owner_local_only = services.owner_local_only;
     let proxies = services.trusted_proxies;
+    let metrics = services.metrics;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -482,6 +486,10 @@ pub async fn start(
     // Outermost: every layer and route inside reads the client's address.
     let router = move |stopping| {
         let router = router(stopping);
+        let router = match &metrics {
+            Some(m) => super::metrics::mount(router, m.clone()),
+            None => router,
+        };
         if proxies.is_empty() {
             router
         } else {
@@ -1448,6 +1456,7 @@ mod tests {
             owner_local_only: false,
             users,
             trusted_proxies,
+            metrics: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -2374,6 +2383,7 @@ mod tests {
             owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
+            metrics: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());
@@ -2381,6 +2391,52 @@ mod tests {
         let ended = tokio::time::timeout(Duration::from_secs(3), stream.bytes()).await;
         assert!(ended.is_ok(), "the old event stream never ended");
         again.unwrap().shutdown().await;
+    }
+
+    /// With a metrics token, the server answers `/api/v1/metrics` to it
+    /// alone, and counts what it answers; a device token doesn't read it.
+    #[tokio::test]
+    async fn metrics_answer_their_own_token() {
+        struct NoSamples;
+        impl crate::owner::metrics::Source for NoSamples {
+            fn samples(&self) -> BoxFuture<Vec<crate::owner::metrics::Sample>> {
+                Box::pin(async { Vec::new() })
+            }
+        }
+        let h = serve().await;
+        let device = h.token(&Scope::ALL);
+        h.running.shutdown().await;
+        let token = "a-scraper-token-0123456789";
+        let metrics = crate::owner::metrics::Metrics::new(token, Arc::new(NoSamples)).unwrap();
+        let services = Services {
+            dispatch: h.stub.clone(),
+            images: Arc::new(StubImages),
+            audio: Arc::new(StubAudio::default()),
+            clients: h.clients.clone(),
+            pairing: h.pairing.clone(),
+            web_root: None,
+            trust: h.trust.clone(),
+            identity: h.identity.clone(),
+            core_api: None,
+            owner_access: true,
+            owner_local_only: false,
+            users: None,
+            trusted_proxies: Default::default(),
+            metrics: Some(Arc::new(metrics)),
+        };
+        let running = start(services, 0, false, test_tls()).await.unwrap();
+        let base = format!("https://127.0.0.1:{}", running.port);
+        let url = format!("{base}/api/v1/metrics");
+        let health = h.http.get(format!("{base}/api/v1/health")).send();
+        assert_eq!(health.await.unwrap().status(), 200);
+        let r = h.http.get(&url).bearer_auth(&device).send().await.unwrap();
+        assert_eq!(r.status(), 401, "a device token doesn't read metrics");
+        let r = h.http.get(&url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let body = r.text().await.unwrap();
+        assert!(body.contains("haruspex_http_requests_total{code=\"2xx\"} 1\n"));
+        assert!(body.contains("haruspex_http_auth_failures_total 1\n"));
+        running.shutdown().await;
     }
 
     #[tokio::test]

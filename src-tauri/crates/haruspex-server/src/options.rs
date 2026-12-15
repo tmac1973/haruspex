@@ -1,6 +1,6 @@
 //! The command line, and the owner API's settings it starts from.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use haruspex_core::settings::{get_section_value, SettingsSection};
 use haruspex_services::db::InstanceDb;
@@ -23,8 +23,14 @@ usage: haruspex-server [options]
        haruspex-server import-user FILE [--name NAME] [--admin] [--password-file F]
                        [--passphrase-file F] [--data-dir DIR]
 
+  --config FILE     a TOML file that sets any of the options below by name
+                    (data-dir = \"/srv/h\", bind-all = true, trusted-proxy =
+                    [\"10.0.0.1\"]); the command line wins over it
+                    (default: $HARUSPEX_CONFIG, else
+                    /etc/haruspex-server/config.toml if it is there)
   --data-dir DIR    where the database, models and caches live
-                    (default: $HARUSPEX_DATA_DIR, else ~/.local/share/haruspex-server)
+                    (default: the config file's, else $HARUSPEX_DATA_DIR,
+                    else ~/.local/share/haruspex-server)
   --resources DIR   the bundled sidecars and their libraries
                     (default: the folder this program is in)
   --web DIR         the built web client (default: RESOURCES/build)
@@ -41,6 +47,10 @@ usage: haruspex-server [options]
   --workspaces DIR  where each user's own folder is made, DIR/<name>, the
                     only folders someone who isn't an admin works in
                     (default: /srv/haruspex)
+  --metrics-token-file FILE
+                    serve Prometheus metrics at /api/v1/metrics to a scraper
+                    that sends the token in FILE (its first line, 16
+                    characters or more) as Authorization: Bearer
   --pair NAME       add a device and print a link that pairs a browser with it
                     (a server with no users only)
   --admin           with --pair: the device administers the server (every
@@ -103,6 +113,11 @@ pub struct Options {
     /// `import-user`: the name they get here, in place of the export's.
     pub name: Option<String>,
     pub data_dir: Option<PathBuf>,
+    /// `--config`: the file the rest comes from when the command line
+    /// doesn't say.
+    pub config: Option<PathBuf>,
+    /// `--metrics-token-file`: where `/api/v1/metrics`' token is.
+    pub metrics_token_file: Option<PathBuf>,
     /// Where users' own folders are made (`workspaces`).
     pub workspaces: Option<PathBuf>,
     pub resources: Option<PathBuf>,
@@ -140,6 +155,10 @@ impl Options {
             };
             match arg.as_str() {
                 "--data-dir" => o.data_dir = Some(value("--data-dir")?.into()),
+                "--config" => o.config = Some(value("--config")?.into()),
+                "--metrics-token-file" => {
+                    o.metrics_token_file = Some(value("--metrics-token-file")?.into())
+                }
                 "--resources" => o.resources = Some(value("--resources")?.into()),
                 "--workspaces" => o.workspaces = Some(value("--workspaces")?.into()),
                 "--web" => o.web = Some(value("--web")?.into()),
@@ -221,10 +240,12 @@ impl Options {
                 || o.workspaces.is_some()
                 || o.cert.is_some()
                 || o.key.is_some()
+                || o.metrics_token_file.is_some()
                 || !o.trusted_proxies.is_empty())
         {
             return Err(
-                "backup, restore and the user commands take only --data-dir and their own options"
+                "backup, restore and the user commands take only --data-dir, --config and their \
+                 own options"
                     .into(),
             );
         }
@@ -254,6 +275,74 @@ impl Options {
         }
         debug_assert!(serving || backing_up || user_cmd);
         Ok(o)
+    }
+
+    /// The command line, with the config file under it: [`Self::parse`],
+    /// then whatever the file sets that the command line didn't.
+    pub fn load(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut o = Self::parse(args)?;
+        if o.help {
+            return Ok(o);
+        }
+        let env = std::env::var_os("HARUSPEX_CONFIG")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let (path, named) = config_path(o.config.clone(), env);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => o.merge_file(&path, &text)?,
+            Err(e) if named || e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "Can't read the config file {}: {e}",
+                    path.display()
+                ))
+            }
+            Err(_) => {}
+        }
+        Ok(o)
+    }
+
+    /// Fill in from a config file at `path` what the command line left
+    /// out. One-off commands take only its `data-dir`.
+    fn merge_file(&mut self, path: &Path, text: &str) -> Result<(), String> {
+        let at = |e: String| format!("{}: {e}", path.display());
+        let file: FileConfig = toml::from_str(text).map_err(|e| at(e.to_string()))?;
+        // A relative path in the file is from the file's folder.
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let rel = |p: Option<PathBuf>| p.map(|p| dir.join(p));
+        self.data_dir = self.data_dir.take().or(rel(file.data_dir));
+        if self.command != Command::Serve {
+            return Ok(());
+        }
+        self.resources = self.resources.take().or(rel(file.resources));
+        self.web = self.web.take().or(rel(file.web));
+        self.workspaces = self.workspaces.take().or(rel(file.workspaces));
+        self.metrics_token_file = self
+            .metrics_token_file
+            .take()
+            .or(rel(file.metrics_token_file));
+        if self.port.is_none() {
+            self.port = match file.port {
+                Some(0) => return Err(at("port 0 is not a port".into())),
+                p => p,
+            };
+        }
+        self.bind_all |= file.bind_all.unwrap_or(false);
+        // The command line's certificate comes as a pair, and stays one.
+        if self.cert.is_none() && self.key.is_none() {
+            self.cert = rel(file.cert);
+            self.key = rel(file.key);
+            if self.cert.is_some() != self.key.is_some() {
+                return Err(at("cert and key go together".into()));
+            }
+        }
+        if self.trusted_proxies.is_empty() {
+            for p in file.trusted_proxy.unwrap_or_default() {
+                self.trusted_proxies
+                    .add(&p)
+                    .map_err(|e| at(format!("trusted-proxy: {e}")))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn cli_owner(&self) -> CliOwner {
@@ -294,6 +383,35 @@ impl Options {
             web,
         })
     }
+}
+
+/// Where the config file is read from when nothing names one.
+pub const DEFAULT_CONFIG: &str = "/etc/haruspex-server/config.toml";
+
+/// The config file to read, and whether something named it (then it must be
+/// there): `--config`, else `$HARUSPEX_CONFIG`, else [`DEFAULT_CONFIG`].
+fn config_path(flag: Option<PathBuf>, env: Option<PathBuf>) -> (PathBuf, bool) {
+    match flag.or(env) {
+        Some(p) => (p, true),
+        None => (PathBuf::from(DEFAULT_CONFIG), false),
+    }
+}
+
+/// A config file: the serve options by their command-line names, less the
+/// dashes. A key it doesn't know is refused, so a typo isn't ignored.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct FileConfig {
+    data_dir: Option<PathBuf>,
+    resources: Option<PathBuf>,
+    web: Option<PathBuf>,
+    port: Option<u16>,
+    bind_all: Option<bool>,
+    workspaces: Option<PathBuf>,
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+    trusted_proxy: Option<Vec<String>>,
+    metrics_token_file: Option<PathBuf>,
 }
 
 /// Remote control as Settings saved it, always on, with the command line's
@@ -532,6 +650,149 @@ mod tests {
         assert!(Options::parse(args(&["--admin"]))
             .unwrap_err()
             .contains("--pair"));
+    }
+
+    fn from_file(cmd: &[&str], text: &str) -> Result<Options, String> {
+        let mut o = Options::parse(args(cmd))?;
+        o.merge_file(Path::new("/etc/haruspex-server/config.toml"), text)?;
+        Ok(o)
+    }
+
+    #[test]
+    fn a_config_file_sets_every_serve_option() {
+        let o = from_file(
+            &[],
+            r#"
+            data-dir = "/var/lib/h"
+            resources = "/opt/h"
+            web = "/opt/h/build"
+            port = 9443
+            bind-all = true
+            workspaces = "/srv/work"
+            cert = "/etc/h/fullchain.pem"
+            key = "/etc/h/privkey.pem"
+            trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
+            metrics-token-file = "metrics-token"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(o.data_dir, Some("/var/lib/h".into()));
+        assert_eq!(o.resources, Some("/opt/h".into()));
+        assert_eq!(o.web, Some("/opt/h/build".into()));
+        assert_eq!(o.port, Some(9443));
+        assert!(o.bind_all);
+        assert_eq!(o.workspaces, Some("/srv/work".into()));
+        assert_eq!(o.cert, Some("/etc/h/fullchain.pem".into()));
+        assert_eq!(o.key, Some("/etc/h/privkey.pem".into()));
+        let mut want = TrustedProxies::default();
+        want.add("127.0.0.1").unwrap();
+        want.add("10.0.0.0/24").unwrap();
+        assert_eq!(o.trusted_proxies, want);
+        // Relative to the file's folder.
+        assert_eq!(
+            o.metrics_token_file,
+            Some("/etc/haruspex-server/metrics-token".into())
+        );
+    }
+
+    #[test]
+    fn the_command_line_wins_over_the_config_file() {
+        let file = r#"
+            data-dir = "/var/lib/h"
+            port = 9443
+            cert = "/etc/h/a.pem"
+            key = "/etc/h/a.key"
+            trusted-proxy = ["127.0.0.1"]
+        "#;
+        let o = from_file(
+            &[
+                "--data-dir",
+                "/d",
+                "--port",
+                "9000",
+                "--cert",
+                "b.pem",
+                "--key",
+                "b.key",
+                "--trusted-proxy",
+                "::1",
+            ],
+            file,
+        )
+        .unwrap();
+        assert_eq!(o.data_dir, Some("/d".into()));
+        assert_eq!(o.port, Some(9000));
+        assert_eq!(
+            (o.cert, o.key),
+            (Some("b.pem".into()), Some("b.key".into()))
+        );
+        let mut want = TrustedProxies::default();
+        want.add("::1").unwrap();
+        assert_eq!(o.trusted_proxies, want);
+        // Nothing in either: the defaults.
+        let o = from_file(&[], "").unwrap();
+        assert_eq!(o, Options::default());
+        // `bind-all = false` doesn't take back the flag.
+        assert!(
+            from_file(&["--bind-all"], "bind-all = false")
+                .unwrap()
+                .bind_all
+        );
+    }
+
+    #[test]
+    fn a_one_off_command_takes_only_the_files_data_dir() {
+        let o = from_file(
+            &["users"],
+            "data-dir = \"/var/lib/h\"\nport = 9443\nbind-all = true",
+        )
+        .unwrap();
+        assert_eq!(o.data_dir, Some("/var/lib/h".into()));
+        assert_eq!((o.port, o.bind_all), (None, false));
+        assert!(Options::parse(args(&["users", "--config", "c.toml"])).is_ok());
+        assert!(Options::parse(args(&["users", "--metrics-token-file", "t"])).is_err());
+    }
+
+    #[test]
+    fn a_bad_config_file_says_what_is_wrong() {
+        let err = from_file(&[], "bind_all = true").unwrap_err();
+        assert!(err.contains("unknown field `bind_all`"), "{err}");
+        assert!(err.contains("/etc/haruspex-server/config.toml"), "{err}");
+        assert!(from_file(&[], "port = 0")
+            .unwrap_err()
+            .contains("not a port"));
+        assert!(from_file(&[], "port = 70000").is_err());
+        assert!(from_file(&[], "port = \"8788\"").is_err());
+        assert!(from_file(&[], "cert = \"c.pem\"")
+            .unwrap_err()
+            .contains("go together"));
+        assert!(from_file(&[], "trusted-proxy = [\"proxy.lan\"]")
+            .unwrap_err()
+            .contains("trusted-proxy"));
+        assert!(from_file(&[], "port = ").is_err());
+    }
+
+    #[test]
+    fn the_config_file_is_named_or_the_default() {
+        let named = config_path(Some("a.toml".into()), Some("b.toml".into()));
+        assert_eq!(named, ("a.toml".into(), true));
+        assert_eq!(
+            config_path(None, Some("b.toml".into())),
+            ("b.toml".into(), true)
+        );
+        assert_eq!(config_path(None, None), (DEFAULT_CONFIG.into(), false));
+    }
+
+    #[test]
+    fn a_named_config_file_must_be_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("nope.toml");
+        let err = Options::load(args(&["--config", missing.to_str().unwrap()])).unwrap_err();
+        assert!(err.contains("Can't read the config file"), "{err}");
+        let file = dir.path().join("c.toml");
+        std::fs::write(&file, "port = 9100\n").unwrap();
+        let o = Options::load(args(&["--config", file.to_str().unwrap()])).unwrap();
+        assert_eq!(o.port, Some(9100));
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod host_rpc;
 pub mod identity;
 pub mod mcp_rpc;
 pub mod media;
+pub mod metrics;
 pub mod pairing;
 pub mod server;
 pub mod speech;
