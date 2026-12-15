@@ -10,7 +10,13 @@ Linux x86_64 tarball of it.
 The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
 holds the program, its sidecars and libraries, the web client (`build/`),
 a systemd unit and an AppArmor profile. It needs a glibc as new as
-Ubuntu 25.10's, which the release is built on.
+Ubuntu 25.10's, which the release is built on. A few libraries come from
+the system, which a minimal install may not have:
+
+```bash
+sudo apt install libgomp1 libopus0 libasound2t64 libpulse0 libfontconfig1 \
+  libfreetype6 libvulkan1 mesa-vulkan-drivers git
+```
 
 ```bash
 sha256sum -c haruspex-server-*.tar.gz.sha256
@@ -43,6 +49,12 @@ sudo systemctl enable --now haruspex-server
 For a server several people sign in to, add users instead of pairing
 (see "Set up folders and logins").
 
+Keep Code projects and chats' working folders in `/srv/haruspex`, made
+above. Nothing under `/var` (the service's home included) can be a working
+folder from a browser, and the data folder is hidden from the sandbox. On
+a server with users each gets `/srv/haruspex/<name>` of their own (see
+"Users"); with none, make project folders there that `haruspex` can write.
+
 The data folder is `/var/lib/haruspex-server`. The server listens on this
 computer only until a paired browser turns on Settings → Remote control's
 choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
@@ -54,6 +66,152 @@ changes the database, it copies it to `backups/` in the data folder
 (`haruspex-db-v<schema>-<time>.db`, the newest three kept). If the copy
 fails (a full disk, usually), the database is left as it was and the
 server doesn't start.
+
+## Run the container image
+
+Each release is also an image, `ghcr.io/tmac1973/haruspex-server`, tagged
+with its version (`0.3.0`), its minor version (`0.3`) and, for the newest
+release, `latest`. It's the same tarball on Ubuntu 26.04, run as the user
+`haruspex` (uid and gid 10001). It serves on port 8788 and always listens
+on every address, since a published port can't reach 127.0.0.1 inside a
+container.
+
+It keeps everything in two folders. Mount both, or the next container
+starts empty:
+
+| Folder                     | What                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `/var/lib/haruspex-server` | the data folder (`HARUSPEX_DATA_DIR`): database, models, caches, certificate |
+| `/srv/haruspex`            | each user's own folder (`--workspaces`)                                      |
+
+Named volumes are simplest. A bind-mounted folder has to belong to uid
+10001 (`sudo chown -R 10001:10001 DIR`).
+
+```bash
+docker volume create haruspex-data
+docker volume create haruspex-work
+docker run -d --name haruspex --restart unless-stopped \
+  --hostname "$(hostname)" -p 8788:8788 \
+  -v haruspex-data:/var/lib/haruspex-server \
+  -v haruspex-work:/srv/haruspex \
+  --device /dev/dri \
+  --group-add "$(getent group render | cut -d: -f3)" \
+  --group-add "$(getent group video | cut -d: -f3)" \
+  --security-opt seccomp=unconfined \
+  --security-opt systempaths=unconfined \
+  ghcr.io/tmac1973/haruspex-server:latest
+docker logs -f haruspex
+```
+
+`--hostname` gives the container this computer's name. The server's
+certificate covers its name, so without it each new container (each
+upgrade) makes a new certificate, and every browser warns again.
+
+Anything after the image name goes to `haruspex-server`, as on the command
+line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
+`--port` needs a matching `-p`.
+
+### The GPU
+
+llama-server, whisper-server and sd-server use the GPU through Vulkan. The
+image has Mesa's drivers, for AMD and Intel GPUs. `--device /dev/dri`
+passes the GPU in, and the two `--group-add` flags let the `haruspex` user
+open it. Give the groups as the host's numbers, as above: the image's group
+numbers aren't the host's. With rootless Podman, use
+`--group-add keep-groups` in their place. Without the GPU everything runs on
+the CPU, much more slowly.
+
+For an NVIDIA GPU, install the NVIDIA Container Toolkit, and pass
+`--gpus all -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute,utility` (Docker)
+or `--device nvidia.com/gpu=all` (Podman) in place of `--device /dev/dri`.
+
+### The sandbox
+
+`run_python` and `run_command` run in a sandbox made of unprivileged user,
+mount, PID and network namespaces. A container's defaults stop it two ways:
+
+- Docker's seccomp profile refuses the namespaces.
+  `--security-opt seccomp=unconfined` allows them. Podman's profile already
+  does.
+- Docker and Podman hide parts of `/proc`, so the sandbox can't mount its
+  own. `--security-opt systempaths=unconfined` (Docker) or
+  `--security-opt unmask=ALL` (Podman) uncovers them.
+
+With Podman, then, `--security-opt unmask=ALL` is enough.
+
+On a host with AppArmor (Ubuntu, Debian), Docker's own profile refuses the
+sandbox's mounts too, and Ubuntu 23.10 and later refuse the namespaces. Load
+a profile that allows them, from the repository's
+`src-tauri/crates/haruspex-server/packaging/apparmor-haruspex-container`:
+
+```bash
+sudo cp apparmor-haruspex-container /etc/apparmor.d/haruspex-container
+sudo apparmor_parser -r /etc/apparmor.d/haruspex-container
+```
+
+and add `--security-opt apparmor=haruspex-container` to `docker run`.
+
+None of this needs `--privileged` or any capability. Without it the server
+still runs, but `run_python` and `run_command` refuse to run, with the
+error the sandbox hit. Chat, jobs, documents and the other tools work as
+before.
+
+### Pair the first browser, or add users
+
+`--pair` serves as it pairs, so run it in a container of its own before the
+real one, with the same volume, name and port:
+
+```bash
+docker run --rm -it --hostname "$(hostname)" -p 8788:8788 \
+  -v haruspex-data:/var/lib/haruspex-server \
+  ghcr.io/tmac1973/haruspex-server:latest --pair laptop --admin
+# open the printed link, then Ctrl-C
+```
+
+If the link's name doesn't reach the server from your browser, use the
+server's address in its place, and set Settings → Remote control → Link
+address to it.
+
+For a server several people sign in to, add users instead. The commands
+need the server stopped:
+
+```bash
+docker stop haruspex
+docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
+  ghcr.io/tmac1973/haruspex-server:latest add-user ann --admin
+docker start haruspex
+```
+
+`backup`, `restore`, `users` and the other commands run the same way. A
+backup file has to go in a folder mounted for it, which uid 10001 can
+write:
+
+```bash
+docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
+  -v /srv/backups:/backups \
+  ghcr.io/tmac1973/haruspex-server:latest backup /backups/haruspex.tar.gz
+```
+
+### Upgrade
+
+Pull the new image and start a new container on the same volumes:
+
+```bash
+docker pull ghcr.io/tmac1973/haruspex-server:latest
+docker stop haruspex && docker rm haruspex
+# then the same docker run as before
+```
+
+The server backs up its database before it changes it, as above. To stay on
+one minor version, use its tag (`:0.3`) in place of `latest`. Settings →
+Shell → Memory limit does nothing in the container, which has no systemd;
+give the container a `--memory` limit instead.
+
+To build the image yourself from a tarball:
+
+```bash
+scripts/server-image.sh dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz
+```
 
 ## Use your own certificate, or a reverse proxy
 
@@ -172,19 +330,110 @@ The link works for 10 minutes. Each run with `--pair` adds another device.
 it the administrator (see below). Without it the device can read, drive and
 approve, but not change settings.
 
-| Option             | Default                                                                            |
-| ------------------ | ---------------------------------------------------------------------------------- |
-| `--data-dir DIR`   | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                        |
-| `--resources DIR`  | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/` |
-| `--web DIR`        | `RESOURCES/build`                                                                  |
-| `--port N`         | Settings → Remote control's port, else 8788                                        |
-| `--bind-all`       | Settings → Remote control's choice, else this computer only                        |
-| `--admin`          | with `--pair`: the device administers the server; with `add-user`: the user does   |
-| `--workspaces DIR` | `/srv/haruspex`: each user's own folder is `DIR/<name>`                            |
+| Option                      | Default                                                                             |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `--config FILE`             | `$HARUSPEX_CONFIG`, else `/etc/haruspex-server/config.toml` when it's there         |
+| `--data-dir DIR`            | the config file's, else `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server` |
+| `--resources DIR`           | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/`  |
+| `--web DIR`                 | `RESOURCES/build`                                                                   |
+| `--port N`                  | Settings → Remote control's port, else 8788                                         |
+| `--bind-all`                | Settings → Remote control's choice, else this computer only                         |
+| `--admin`                   | with `--pair`: the device administers the server; with `add-user`: the user does    |
+| `--workspaces DIR`          | `/srv/haruspex`: each user's own folder is `DIR/<name>`                             |
+| `--cert`, `--key`           | a certificate the server makes (see "Use your own certificate")                     |
+| `--trusted-proxy`           | none (see "Use your own certificate, or a reverse proxy")                           |
+| `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                               |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
 generation and the rest.
+
+## Keep the options in a config file
+
+Anything you'd pass on the command line, bar `--pair` and `--admin`, can go
+in a TOML file instead. The server reads `/etc/haruspex-server/config.toml`
+when it's there, or the file `--config FILE` or `$HARUSPEX_CONFIG` names
+(that one has to exist). Keys are the option names without the dashes:
+
+```toml
+# /etc/haruspex-server/config.toml
+data-dir = "/var/lib/haruspex-server"
+port = 8788
+bind-all = true
+workspaces = "/srv/haruspex"
+cert = "/var/lib/haruspex-server/tls/fullchain.pem"
+key = "/var/lib/haruspex-server/tls/privkey.pem"
+trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
+metrics-token-file = "metrics-token"
+# resources = "/opt/haruspex-server"
+# web = "/opt/haruspex-server/build"
+```
+
+The command line wins over the file, and the file over the defaults.
+`trusted-proxy` is a list; one `--trusted-proxy` on the command line
+replaces all of it. `--cert` and `--key` replace the file's pair together.
+`bind-all = false` doesn't undo `--bind-all`. A relative path is taken from
+the file's folder.
+
+`data-dir` wins over `$HARUSPEX_DATA_DIR`, which the systemd unit sets, so
+the file can move the data without a drop-in. `backup`, `restore` and the
+user commands read the file too, but take only its `data-dir`.
+
+A key the server doesn't know, or a value of the wrong type, stops it with
+the file, the line and what's wrong (for a typo like `bind_all`, "unknown
+field `bind_all`" and the keys it expected), rather than being ignored.
+
+The file lives outside the data folder because it can say where the data
+folder is. Settings → Remote control's port and network choice are still
+used when neither the file nor the command line sets them.
+
+## Watch it with Prometheus
+
+`--metrics-token-file FILE` (or `metrics-token-file` in the config file)
+serves `/api/v1/metrics` in Prometheus' text format. The first line of the
+file is the token, at least 16 characters; a scraper sends it as
+`Authorization: Bearer`. Without the option the path isn't served.
+
+```bash
+sudo sh -c 'head -c 32 /dev/urandom | base64 > /etc/haruspex-server/metrics-token'
+sudo chown haruspex /etc/haruspex-server/metrics-token
+sudo chmod 600 /etc/haruspex-server/metrics-token
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: haruspex
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true # or ca_file, with your own certificate
+    authorization:
+      credentials_file: /etc/prometheus/haruspex-token
+    static_configs:
+      - targets: ['box.lan:8788']
+```
+
+The token reads the numbers and nothing else, and no device token or
+signed-in browser reads them: a scraper can't sign in, and an admin's
+password shouldn't sit in a scraper's config. It isn't limited to this
+computer, since a scraper usually runs somewhere else, and behind a proxy
+every request would look local anyway. Restart the server after changing
+the token.
+
+| Metric                               | What it counts                                  |
+| ------------------------------------ | ----------------------------------------------- |
+| `haruspex_build_info{version}`       | always 1; the label is the server's version     |
+| `haruspex_uptime_seconds`            | seconds since the server started                |
+| `haruspex_users`                     | users who can sign in (0 on a server with none) |
+| `haruspex_turns_running{kind}`       | turns running now, `chat`, `code` or `shell`    |
+| `haruspex_job_runs{state}`           | job runs `queued` or `running`                  |
+| `haruspex_inference_queue{state}`    | requests for the model, `waiting` or `running`  |
+| `haruspex_llama_server_up`           | 1 while llama-server is ready                   |
+| `haruspex_http_requests_total{code}` | requests answered, by class `1xx` to `5xx`      |
+| `haruspex_http_auth_failures_total`  | requests answered 401 or 403                    |
+
+Every number is a count across all users. No metric names a user, a chat,
+a model or a setting.
 
 ## The administrator
 

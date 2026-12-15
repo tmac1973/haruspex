@@ -316,6 +316,13 @@ impl JobRunner {
             .is_ok_and(|job| self.runs_job_type(&job.job_type))
     }
 
+    /// How many runs are queued and how many run now, every user's.
+    pub fn active_counts(&self) -> (usize, usize) {
+        let guard = self.shared.active.lock_or_recover();
+        let running = guard.values().filter(|e| e.running).count();
+        (guard.len() - running, running)
+    }
+
     /// `user`'s runs queued or running now, oldest first.
     pub fn list_active(&self, user: Option<&str>) -> Vec<ActiveJobRun> {
         let guard = self.shared.active.lock_or_recover();

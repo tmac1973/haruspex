@@ -83,6 +83,15 @@ impl ActiveChatTurns {
         self.inner.lock_or_recover().keys().any(|k| pick(k))
     }
 
+    /// How many turns run now, under every key.
+    pub fn len(&self) -> usize {
+        self.inner.lock_or_recover().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Whether any turn is running in the conversation.
     pub fn has_turn(&self, conversation_id: &str) -> bool {
         self.inner.lock_or_recover().contains_key(conversation_id)
@@ -115,7 +124,9 @@ mod tests {
     #[test]
     fn a_turn_runs_until_it_finishes_or_a_newer_one_replaces_it() {
         let active = ActiveChatTurns::new();
+        assert!(active.is_empty());
         let _ = active.register("c1", "t1".into());
+        assert_eq!(active.len(), 1);
         assert!(active.is_running("c1", "t1"));
         assert!(!active.is_running("c1", "t0"));
         assert!(!active.is_running("c2", "t1"));
@@ -125,7 +136,9 @@ mod tests {
         active.finish("c1", "t1");
         assert!(active.is_running("c1", "t2"));
 
+        assert_eq!(active.len(), 1, "a replaced turn isn't counted twice");
         active.finish("c1", "t2");
         assert!(!active.is_running("c1", "t2"));
+        assert!(active.is_empty());
     }
 }

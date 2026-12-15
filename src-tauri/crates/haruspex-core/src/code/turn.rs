@@ -394,6 +394,11 @@ impl CodeTurnService {
         &self.core
     }
 
+    /// How many Code turns run now, every user's.
+    pub fn running_turns(&self) -> usize {
+        self.active.len()
+    }
+
     pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
         *self.test_descriptor_override.lock_or_recover() = descriptor;
     }
