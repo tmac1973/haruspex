@@ -129,6 +129,13 @@ struct SessionIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TurnRunningArgs {
+    session_id: String,
+    turn_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SteerShellArgs {
     session_id: String,
     message: String,
@@ -202,7 +209,12 @@ fn confined_policy(
 }
 
 /// The Shell agent's commands, as against its terminal's.
-const SHELL_TURNS: &[&str] = &["shell_send_turn", "shell_steer_turn", "shell_cancel_turn"];
+const SHELL_TURNS: &[&str] = &[
+    "shell_send_turn",
+    "shell_steer_turn",
+    "shell_cancel_turn",
+    "shell_turn_running",
+];
 
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
 /// when disabled, every shell command returns `403 Forbidden`.
@@ -307,6 +319,16 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             Some(ok_json(shell_svc.cancel_turn(&a.session_id)))
+        }
+        "shell_turn_running" => {
+            let Some(shell_svc) = state.shell.as_ref() else {
+                return Some(err_500(state, "Shell turn service is not configured"));
+            };
+            let a: TurnRunningArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            Some(ok_json(shell_svc.turn_running(&a.session_id, &a.turn_id)))
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;

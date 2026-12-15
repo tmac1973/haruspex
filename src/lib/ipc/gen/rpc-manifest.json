@@ -660,6 +660,15 @@
       ]
     },
     {
+      "name": "shell_turn_running",
+      "args": "ShellTurnRunningArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ShellTurnRunningArgs"
+      ]
+    },
+    {
       "name": "code_send_turn",
       "args": "CodeSendTurnArgs",
       "channel": null,

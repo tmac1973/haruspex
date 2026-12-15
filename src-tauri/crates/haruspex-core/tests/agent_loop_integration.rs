@@ -495,6 +495,52 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
     assert!(saw_phantom_nudge);
 }
 
+/// A turn whose final answer fails still ends: a view that waits for the
+/// turn's end (the Shell tab's prompt) would otherwise wait forever.
+#[tokio::test]
+async fn a_failed_final_synthesis_ends_the_turn_with_an_error() {
+    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "haruspex_docs", json!({ "page": "getting-started" }))]),
+        ),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": { "message": "the server refused" } }).to_string(),
+        ),
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+
+    let mut cfg = AgentTurnConfig::new(
+        "s-synth",
+        "t-synth",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    cfg.max_iterations = Some(1);
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("read the guide")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(res.is_err(), "the synthesis failed, so the turn fails");
+
+    let mut errors = 0;
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::TurnError { turn_id, .. } if turn_id == "t-synth" => errors += 1,
+            CoreEvent::TurnComplete { .. } => panic!("a failed turn does not complete"),
+            _ => {}
+        }
+    }
+    assert_eq!(errors, 1);
+}
+
 #[tokio::test]
 async fn context_overflow_retries_during_final_synthesis_and_force_final_preserves_tools() {
     // Overflow retry during final synthesis.

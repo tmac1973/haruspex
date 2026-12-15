@@ -36,6 +36,11 @@ export interface AwaitCoreTurnOptions {
 	sessionId: string;
 	signal: AbortSignal;
 	startTurn: () => Promise<string>;
+	/**
+	 * Ask core to stop the turn: true when it had one to stop, which then
+	 * ends with `turnError`. False means core has no turn left whose end
+	 * could still arrive, so the wait ends at once.
+	 */
 	cancelTurn: () => Promise<boolean>;
 	onDelta: (fullText: string) => void;
 	/**
@@ -158,10 +163,6 @@ function applyStreamEvent(
  */
 export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
 	const acc = new CoreTurnStream();
-	const onAbort = () => {
-		void opts.cancelTurn().catch(() => {});
-	};
-	opts.signal.addEventListener('abort', onAbort, { once: true });
 
 	return new Promise<string>((resolve, reject) => {
 		let settled = false;
@@ -172,6 +173,22 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 			unsubResync();
 			opts.signal.removeEventListener('abort', onAbort);
 		};
+		// Stop. A turn core still runs ends with `turnError`; one it no longer
+		// knows (its end was lost, or never sent) ends here. Before the ack,
+		// core may not have the turn yet: the ack asks again.
+		const cancel = () => {
+			void opts
+				.cancelTurn()
+				.catch(() => false)
+				.then((cancelled) => {
+					if (cancelled || settled || turnId === null) return;
+					settled = true;
+					cleanup();
+					reject(new DOMException('Aborted', 'AbortError'));
+				});
+		};
+		const onAbort = () => cancel();
+		opts.signal.addEventListener('abort', onAbort, { once: true });
 		const checkStillRunning = (id: string) => {
 			const isRunning = opts.isRunning;
 			if (!isRunning) return;
@@ -205,7 +222,9 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 		void opts.startTurn().then(
 			(id) => {
 				turnId = id;
-				if (resyncPending && !settled) checkStillRunning(id);
+				if (settled) return;
+				if (opts.signal.aborted) cancel();
+				else if (resyncPending) checkStillRunning(id);
 			},
 			(err) => {
 				if (!settled) {

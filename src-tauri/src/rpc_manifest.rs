@@ -660,6 +660,14 @@ pub struct ShellSessionIdArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct ShellTurnRunningArgs {
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct CodeSendTurnArgs {
     pub req: CodeSendTurnRequest,
     /// What only a Desktop window sends with its turn.
@@ -814,6 +822,7 @@ typed_commands! {
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
     shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
+    shell_turn_running(ShellTurnRunningArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;

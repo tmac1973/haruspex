@@ -606,7 +606,7 @@ pub async fn run_agent_loop(
         if stop_reason.is_none() && max_iters.is_some_and(|limit| iterations >= limit) {
             stop_reason = Some("max_iterations".into());
         }
-        let (synthesized, usage) = stream_final_synthesis(
+        let synthesis = stream_final_synthesis(
             &config,
             &mut messages,
             &deps,
@@ -614,7 +614,19 @@ pub async fn run_agent_loop(
             cancel,
             stop_reason.as_deref(),
         )
-        .await?;
+        .await;
+        // A view waits for the turn's end; a failed synthesis is that end.
+        let (synthesized, usage) = match synthesis {
+            Ok(done) => done,
+            Err(e) => {
+                runtime.bus.publish(CoreEvent::TurnError {
+                    session_id: config.session_id.clone(),
+                    turn_id: config.turn_id.clone(),
+                    message: runtime.redactor.redact(&e.to_string()),
+                });
+                return Err(e);
+            }
+        };
         if let Some(u) = &usage {
             add_spend(&mut spent_usd, &mut spent_tokens, u);
         }
