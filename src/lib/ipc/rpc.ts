@@ -45,10 +45,16 @@ import type { CodeCheckpointPathsArgs } from '#lib/ipc/gen/CodeCheckpointPathsAr
 import type { CodeCheckpointPlanArgs } from '#lib/ipc/gen/CodeCheckpointPlanArgs.ts';
 import type { CodeCheckpointRewindArgs } from '#lib/ipc/gen/CodeCheckpointRewindArgs.ts';
 import type { CodeNoticeFollowArgs } from '#lib/ipc/gen/CodeNoticeFollowArgs.ts';
+import type { CodePrFindArgs } from '#lib/ipc/gen/CodePrFindArgs.ts';
+import type { CodePrLinkArgs } from '#lib/ipc/gen/CodePrLinkArgs.ts';
+import type { CodePrSessionArgs } from '#lib/ipc/gen/CodePrSessionArgs.ts';
+import type { CodePrSwitchArgs } from '#lib/ipc/gen/CodePrSwitchArgs.ts';
+import type { CodePrTakeFixArgs } from '#lib/ipc/gen/CodePrTakeFixArgs.ts';
 import type { CodeSendTurnArgs } from '#lib/ipc/gen/CodeSendTurnArgs.ts';
 import type { CodeSessionCreateArgs } from '#lib/ipc/gen/CodeSessionCreateArgs.ts';
 import type { CodeSessionForkArgs } from '#lib/ipc/gen/CodeSessionForkArgs.ts';
 import type { CodeSessionIdArgs } from '#lib/ipc/gen/CodeSessionIdArgs.ts';
+import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
 import type { CodeSessionSaveArgs } from '#lib/ipc/gen/CodeSessionSaveArgs.ts';
 import type { CodeSessionSetRootArgs } from '#lib/ipc/gen/CodeSessionSetRootArgs.ts';
@@ -81,6 +87,7 @@ import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMess
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
+import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
@@ -255,6 +262,30 @@ export const rpc = {
 	},
 	code_notice_follow(args: CodeNoticeFollowArgs): Promise<void> {
 		return callRpc<void>(IPC.code_notice_follow, { ...args });
+	},
+	code_pr_find(args: CodePrFindArgs): Promise<CodeSessionPr | null> {
+		return callRpc<CodeSessionPr | null>(IPC.code_pr_find, { ...args });
+	},
+	code_pr_get(args: CodePrSessionArgs): Promise<CodeSessionPr | null> {
+		return callRpc<CodeSessionPr | null>(IPC.code_pr_get, { ...args });
+	},
+	code_pr_link(args: CodePrLinkArgs): Promise<CodeSessionPr> {
+		return callRpc<CodeSessionPr>(IPC.code_pr_link, { ...args });
+	},
+	code_pr_poll_now(args: CodePrSessionArgs): Promise<void> {
+		return callRpc<void>(IPC.code_pr_poll_now, { ...args });
+	},
+	code_pr_set_auto_fix(args: CodePrSwitchArgs): Promise<CodeSessionPr> {
+		return callRpc<CodeSessionPr>(IPC.code_pr_set_auto_fix, { ...args });
+	},
+	code_pr_set_auto_merge(args: CodePrSwitchArgs): Promise<CodeSessionPr> {
+		return callRpc<CodeSessionPr>(IPC.code_pr_set_auto_merge, { ...args });
+	},
+	code_pr_take_fix(args: CodePrTakeFixArgs): Promise<FixTake> {
+		return callRpc<FixTake>(IPC.code_pr_take_fix, { ...args });
+	},
+	code_pr_unlink(args: CodePrSessionArgs): Promise<void> {
+		return callRpc<void>(IPC.code_pr_unlink, { ...args });
 	},
 	code_send_turn(args: CodeSendTurnArgs): Promise<CodeTurnAck> {
 		return callRpc<CodeTurnAck>(IPC.code_send_turn, { ...args });

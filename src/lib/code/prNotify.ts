@@ -4,10 +4,10 @@
  * conflict, a comment), unless Auto-fix is handling it; and what Auto-fix
  * itself has to tell the user.
  *
- * The watcher in Rust emits `code-pr-event` once per change. Only the main
- * window listens, so a detached Code window doesn't notify a second time.
+ * The watcher in Rust publishes core's `codePrEvent` once per change.
+ * Only the main window notifies (`prWatch.ts`), so a detached Code window
+ * doesn't notify a second time.
  */
-import { listen } from '@tauri-apps/api/event';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { PrEvent } from '#lib/ipc/gen/PrEvent.ts';
 import { notify } from '#lib/notify.ts';
@@ -18,7 +18,7 @@ export const THROTTLE_MS = 60_000;
 const TITLE_CHARS = 60;
 const LINE_CHARS = 80;
 
-interface EventPayload {
+export interface PrEventPayload {
 	sessionId: string;
 	event: PrEvent;
 	row: CodeSessionPr;
@@ -79,7 +79,7 @@ export function notification(
 const lastSent = new Map<string, number>();
 
 /** Notify about `event`, unless the same kind was just sent for this PR. */
-export function notifyPrEvent(payload: EventPayload, now = Date.now()): void {
+export function notifyPrEvent(payload: PrEventPayload, now = Date.now()): void {
 	const n = notification(payload.row, payload.event);
 	if (!n) return;
 	const key = `${payload.sessionId}:${payload.row.number}:${payload.event.kind}`;
@@ -97,11 +97,4 @@ export function notifyAutoFix(row: CodeSessionPr, body: string): void {
 /** Forget what was sent, for tests. */
 export function resetPrNotifications(): void {
 	lastSent.clear();
-}
-
-/** Main window only: notify about each PR event the watcher emits. */
-export function startPrNotifications(): void {
-	void listen<EventPayload>('code-pr-event', (e) => notifyPrEvent(e.payload)).catch((e: unknown) =>
-		console.warn('code: could not listen for PR events:', e)
-	);
 }

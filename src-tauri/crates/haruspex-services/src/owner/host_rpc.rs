@@ -34,6 +34,8 @@ use haruspex_core::models::DownloadProgress;
 use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
+use crate::code::github_pr::ops as pr_ops;
+use crate::code::github_pr::watch::PrHost;
 use crate::db::{InstanceDb, RestoreMode, UserDb};
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
@@ -88,6 +90,11 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     /// Where a Code session's web pages are served to a browser
     /// (`crate::preview`); none where a window shows them.
     fn preview(&self) -> Option<&crate::preview::PreviewServer> {
+        None
+    }
+    /// What a Code session's pull request commands run over; none where
+    /// nothing watches PRs.
+    fn pr(&self) -> Option<PrHost> {
         None
     }
 }
@@ -619,6 +626,16 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("task_cancel", HostRpcAccess::Drive),
     // Code's web preview: a session's page, on this server's own origin.
     ("preview_serve", HostRpcAccess::Drive),
+    // A Code session's PR badge (`code::github_pr::ops`), in the caller's
+    // own sessions. Auto-fix's turns are taken where Auto-fix runs (the
+    // window, or the server's `AutoFixer`), never by a browser.
+    ("code_pr_get", HostRpcAccess::Read),
+    ("code_pr_link", HostRpcAccess::Drive),
+    ("code_pr_find", HostRpcAccess::Drive),
+    ("code_pr_unlink", HostRpcAccess::Drive),
+    ("code_pr_set_auto_merge", HostRpcAccess::Drive),
+    ("code_pr_set_auto_fix", HostRpcAccess::Drive),
+    ("code_pr_poll_now", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for EnvHostRpc {
@@ -631,6 +648,12 @@ impl HostRpc for EnvHostRpc {
         let cmd = cmd.to_string();
         Box::pin(async move { call(env, &cmd, args, caller).await })
     }
+}
+
+/// What the PR commands run over, where PRs are watched.
+fn pr_host(env: &dyn HostRpcEnv) -> Result<PrHost, String> {
+    env.pr()
+        .ok_or_else(|| "Pull requests are watched in the Haruspex window on that computer.".into())
 }
 
 /// The background task registry, once it is set up.
@@ -863,6 +886,24 @@ async fn call(
         "task_cancel" => {
             let a: CallId = parse(args)?;
             to_json(tasks(e)?.for_user(who).cancel(&a.id))
+        }
+        "code_pr_get" => {
+            let a: pr_ops::CodePrSessionArgs = parse(args)?;
+            to_json(pr_ops::get(&pr_host(e)?, who, &a.session_id)?)
+        }
+        "code_pr_link" => to_json(pr_ops::link_url(&pr_host(e)?, who, parse(args)?).await?),
+        "code_pr_find" => to_json(pr_ops::find_open(&pr_host(e)?, who, parse(args)?).await?),
+        "code_pr_unlink" => {
+            let a: pr_ops::CodePrSessionArgs = parse(args)?;
+            to_json(pr_ops::unlink(&pr_host(e)?, who, &a.session_id)?)
+        }
+        "code_pr_set_auto_merge" => {
+            to_json(pr_ops::auto_merge(&pr_host(e)?, who, parse(args)?).await?)
+        }
+        "code_pr_set_auto_fix" => to_json(pr_ops::auto_fix(&pr_host(e)?, who, parse(args)?)?),
+        "code_pr_poll_now" => {
+            let a: pr_ops::CodePrSessionArgs = parse(args)?;
+            to_json(pr_ops::poll_now(&pr_host(e)?, who, &a.session_id)?)
         }
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
@@ -1628,6 +1669,21 @@ mod tests {
         for cmd in integrations_rpc::COMMANDS {
             assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd} is listed");
         }
+    }
+
+    #[test]
+    fn a_browser_drives_a_sessions_pr_badge_but_never_takes_auto_fixs_turn() {
+        let names: Vec<&str> = COMMANDS.iter().map(|(c, _)| *c).collect();
+        for cmd in [
+            "code_pr_get",
+            "code_pr_link",
+            "code_pr_set_auto_fix",
+            "code_pr_unlink",
+        ] {
+            assert!(names.contains(&cmd), "{cmd}");
+        }
+        // The window or the server's Auto-fix takes what it holds, once.
+        assert!(!names.contains(&"code_pr_take_fix"));
     }
 
     #[test]

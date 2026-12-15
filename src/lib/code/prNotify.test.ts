@@ -1,11 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-	notify: vi.fn(async () => {}),
-	listen: vi.fn()
+	notify: vi.fn(async () => {})
 }));
 vi.mock('#lib/notify.ts', () => ({ notify: mocks.notify }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 
 import {
 	THROTTLE_MS,
@@ -13,8 +11,7 @@ import {
 	notification,
 	notifyAutoFix,
 	notifyPrEvent,
-	resetPrNotifications,
-	startPrNotifications
+	resetPrNotifications
 } from './prNotify.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { PrComment } from '#lib/ipc/gen/PrComment.ts';
@@ -81,7 +78,6 @@ const comment = (author: string, body: string): PrComment => ({
 
 beforeEach(() => {
 	mocks.notify.mockClear();
-	mocks.listen.mockReset();
 	resetPrNotifications();
 });
 
@@ -173,22 +169,3 @@ describe('notifyPrEvent', () => {
 		expect(mocks.notify).toHaveBeenCalledTimes(2);
 	});
 });
-
-describe('startPrNotifications', () => {
-	it('listens for the watcher’s events', () => {
-		mocks.listen.mockResolvedValue(() => {});
-		startPrNotifications();
-		const [name, handler] = mocks.listen.mock.calls[0];
-		expect(name).toBe('code-pr-event');
-		handler({ payload: payload2() });
-		expect(mocks.notify).toHaveBeenCalledWith('#214 Fix date parsing', 'All checks passed.');
-	});
-});
-
-function payload2() {
-	return {
-		sessionId: 's1',
-		event: { kind: 'checks_passed', head_sha: 'a' } as PrEvent,
-		row: row()
-	};
-}

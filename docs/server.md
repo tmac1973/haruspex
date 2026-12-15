@@ -966,9 +966,16 @@ meanwhile is steered with the message instead. Settings → Code → Auto-fix
 tries is read from the user's own settings. When Auto-fix gives up, the
 notification goes to the log. Events held before a restart are taken when
 the server starts. The window builds the same opening message through the
-same code (`code::github_pr::fix`), so both say the same thing. A browser
-can't yet show the PR badge or turn Auto-fix on: the `code_pr_*` commands
-are the desktop's only.
+same code (`code::github_pr::fix`), so both say the same thing.
+
+A browser shows a session's PR badge and drives it: the `code_pr_*` commands
+are host RPCs (`code::github_pr::ops`), run in the caller's own sessions, and
+an MCP server they may not use is never asked. `code_pr_take_fix` isn't one:
+the server's Auto-fix takes what is held, so a browser never runs the fix
+turn. The watcher's news goes on core's bus as `codePrChanged` and
+`codePrEvent`, stamped with the session's user (`watch::BusPrSink`), so a
+user's browsers follow their own badges; the desktop's window follows the
+same events. `gh` runs as the server's own account for everyone.
 
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers

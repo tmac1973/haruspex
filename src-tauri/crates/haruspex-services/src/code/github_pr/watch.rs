@@ -6,13 +6,18 @@
 //! the next start every open PR is polled at once, and the diff against what
 //! was saved before produces whatever happened meanwhile.
 //!
-//! The app's sink sends three events to the window:
-//! - `code-pr-changed` `{ sessionId, row, error }` after every poll that
+//! What it sees goes to a [`PrSink`]. [`BusPrSink`], which the app and the
+//! server both use, publishes it on core's event bus, stamped with the
+//! session's user, so the window and a browser follow the same events:
+//! - `codePrChanged` `{ session_id, row, error }` after every poll that
 //!   reached a row, so a badge redraws even when nothing happened. `error` is
 //!   one sentence when GitHub couldn't be read.
-//! - `code-pr-event` `{ sessionId, event, row }` for each [`PrEvent`].
-//! - `code-pr-pending` `{ sessionId }` when Auto-fix holds a new event, so
-//!   the session takes it once it is idle.
+//! - `codePrEvent` `{ session_id, event, row }` for each [`PrEvent`].
+//!
+//! [`PrSink::pending`], when Auto-fix holds a new event, goes on to the
+//! sink inside: the app's tells its window (`code-pr-pending`), which takes
+//! it once the session is idle; the server's Auto-fix takes it itself
+//! (`fixer.rs`). It is never on the bus, so only one of them runs the turn.
 
 use super::autofix;
 use super::commands::session_place;
@@ -174,6 +179,50 @@ pub trait PrSink: Send + Sync {
 
 /// The sink for one user's sessions, so what it tells says whose they are.
 pub type SinkFor = Arc<dyn Fn(&UserScope) -> Arc<dyn PrSink> + Send + Sync>;
+
+/// Publishes a row's changes and events on core's bus, `bus` stamped with
+/// the user whose sessions they are, then hands everything to `inner`.
+pub struct BusPrSink {
+    pub bus: haruspex_core::events::EventBus,
+    pub inner: Arc<dyn PrSink>,
+}
+
+impl PrSink for BusPrSink {
+    fn changed(&self, row: &CodeSessionPr, error: Option<String>) {
+        self.bus
+            .publish(haruspex_core::events::CoreEvent::CodePrChanged {
+                session_id: row.session_id.clone(),
+                row: row.clone(),
+                error: error.clone(),
+            });
+        self.inner.changed(row, error);
+    }
+
+    fn event(&self, row: &CodeSessionPr, event: &PrEvent) {
+        self.bus
+            .publish(haruspex_core::events::CoreEvent::CodePrEvent {
+                session_id: row.session_id.clone(),
+                event: event.clone(),
+                row: row.clone(),
+            });
+        self.inner.event(row, event);
+    }
+
+    fn pending(&self, row: &CodeSessionPr) {
+        self.inner.pending(row);
+    }
+}
+
+/// What a session's PR commands need beyond its user's tables: the GitHub
+/// clients, the watcher to wake, and each user's sink. The app and the
+/// server each build one, and hand the same sinks to [`start`].
+#[derive(Clone)]
+pub struct PrHost {
+    pub scopes: UserScopes,
+    pub factory: PrApiFactory,
+    pub watcher: Arc<PrWatcher>,
+    pub sink: SinkFor,
+}
 
 // ── Polling ─────────────────────────────────────────────────────────────
 

@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	invoke: vi.fn(),
-	listen: vi.fn(),
 	server: null as { id: string; enabled: boolean } | null
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 vi.mock('#lib/home/github.ts', () => ({ githubServer: () => mocks.server }));
 
 import {
@@ -18,6 +16,7 @@ import {
 	failingChecks,
 	isOpen,
 	mcpServerId,
+	notePrChanged,
 	resetPrListener,
 	touchesPr,
 	autoFixBlocked,
@@ -96,8 +95,6 @@ function route(answers: Record<string, unknown>) {
 
 beforeEach(() => {
 	mocks.invoke.mockReset();
-	mocks.listen.mockReset();
-	mocks.listen.mockResolvedValue(() => {});
 	mocks.server = null;
 	resetPrListener();
 });
@@ -336,17 +333,14 @@ describe('SessionPr', () => {
 	it('takes the watcher’s changes for its own session only', async () => {
 		const a = new SessionPr('s1');
 		const b = new SessionPr('s2');
-		expect(mocks.listen).toHaveBeenCalledTimes(1);
-		const [event, handler] = mocks.listen.mock.calls[0];
-		expect(event).toBe('code-pr-changed');
 		const changed = { ...row({ checks: [check('a', 'failure')] }) };
-		handler({ payload: { sessionId: 's1', row: changed, error: 'gh took too long.' } });
+		notePrChanged('s1', changed, 'gh took too long.');
 		expect(a.row).toEqual(changed);
 		expect(a.error).toBe('gh took too long.');
 		expect(b.row).toBe(null);
 
 		a.dispose();
-		handler({ payload: { sessionId: 's1', row: row(), error: null } });
+		notePrChanged('s1', row(), null);
 		expect(a.error).toBe('gh took too long.');
 	});
 });

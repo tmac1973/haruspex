@@ -1,6 +1,6 @@
 ---
 title: Pull requests in Code sessions
-description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, auto-merge, Auto-fix, its notifications, and what it doesn't do.
+description: The PR badge in a Code session's header — finding and linking a pull request, what the badge shows, auto-merge, Auto-fix, notifications, browsers, and what it doesn't do.
 ---
 
 # Pull requests in Code sessions
@@ -11,7 +11,7 @@ A Code session can follow the GitHub pull request for its branch. Its header sho
 
 After each turn, Haruspex looks for an open PR on github.com whose branch is the session's branch. When it finds one, the badge **#123** appears after the branch name. Nothing happens on the repository's default branch, or in a folder whose `origin` isn't on github.com.
 
-It works however the PR was opened: by the agent, in a terminal or on github.com. A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
+A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
 
 Haruspex reads GitHub with your own `gh`, run where the session's git runs (inside the distro for a WSL session). If `gh` isn't installed or signed in, it uses the GitHub MCP server instead, when that is running (see the `mcp-servers` page). With neither, no PR is found, and **Link PR…** says why.
 
@@ -54,7 +54,7 @@ Auto-fix needs push access to the PR's branch, so the item is greyed out on some
 
 ## How often it checks
 
-Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window comes back into focus, and after a turn that ran `git push` or `gh pr`. It keeps checking while hidden to the tray.
+Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window gets focus and after a turn that ran `git push` or `gh pr`, and keeps checking while hidden to the tray.
 
 ## Get told when it changes
 
@@ -66,9 +66,13 @@ Haruspex sends a desktop notification when a PR:
 - gets a merge conflict;
 - gets a comment from anyone but you, bots included.
 
-With Auto-fix on, the last three don't notify; the session wakes instead. A merge or close wakes no turn; the session's next turn is told of it.
+With Auto-fix on, the last three don't notify; the session wakes instead. A merge or close wakes no turn; the next turn is told.
 
-Each comes once: a check that keeps failing on the same push doesn't notify again, and the comments already on a PR when it is bound don't notify at all. They arrive while the window is hidden to the tray too. To turn them off, use your desktop's notification settings for Haruspex.
+Each comes once: a check that keeps failing on the same push doesn't notify again, and the comments already on a PR when it is bound don't notify at all. To turn them off, use your desktop's notification settings.
+
+## Use it from a browser
+
+On Remote control or Haruspex Server, the badge and its menu work as in the window. The computer running Haruspex reads GitHub and runs Auto-fix. A browser gets no notifications.
 
 ## What it doesn't do
 

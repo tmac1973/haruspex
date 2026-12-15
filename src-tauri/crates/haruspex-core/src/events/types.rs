@@ -149,6 +149,23 @@ pub enum CoreEvent {
         #[ts(optional)]
         opening: Option<String>,
     },
+    /// A Code session's pull request was read or changed: after each of the
+    /// PR watcher's polls that reached it, even when nothing happened, and
+    /// after a badge's switch. `error` is one sentence when GitHub couldn't
+    /// be read. Its badge redraws from `row`.
+    CodePrChanged {
+        session_id: String,
+        row: crate::db::CodeSessionPr,
+        #[ts(optional = nullable)]
+        error: Option<String>,
+    },
+    /// The PR watcher saw something happen on a Code session's pull request
+    /// (merged, a check failed, a comment), for a notification.
+    CodePrEvent {
+        session_id: String,
+        event: crate::db::types::PrEvent,
+        row: crate::db::CodeSessionPr,
+    },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.
     MemoryChanged {},

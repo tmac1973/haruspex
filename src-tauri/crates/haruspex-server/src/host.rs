@@ -76,6 +76,8 @@ pub struct Server {
     pub task_notices: haruspex_services::host_tools::task_notices::TaskNoticer,
     /// Polls the pull requests Code sessions are bound to.
     pub pr_watcher: Arc<haruspex_services::code::github_pr::watch::PrWatcher>,
+    /// The PR watcher's and Auto-fix's GitHub clients.
+    pub pr_factory: haruspex_services::code::github_pr::PrApiFactory,
     /// Runs a session's Auto-fix turn when its PR needs one.
     pub auto_fix: haruspex_services::code::github_pr::fixer::AutoFixer,
     pub video_whisper: VideoWhisper,
@@ -235,6 +237,9 @@ impl HostRpcEnv for ServerHost {
     }
     fn preview(&self) -> Option<&haruspex_services::preview::PreviewServer> {
         Some(&self.s().preview)
+    }
+    fn pr(&self) -> Option<haruspex_services::code::github_pr::watch::PrHost> {
+        Some(crate::tools::pr_host(self.s()))
     }
 }
 
