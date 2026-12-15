@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::clients::{Clients, OwnerClient, Scope};
+use super::forwarded::TrustedProxies;
 use super::identity::InstanceIdentity;
 use super::media::DataMedia;
 use super::pairing::PairingCodes;
@@ -69,6 +70,11 @@ pub struct OwnerApi {
     pub serving_owner: Mutex<bool>,
     /// One reconcile at a time: Remote control and guest chat both start it.
     pub reconciling: tokio::sync::Mutex<()>,
+    /// A certificate and key of the server's own (`--cert`, `--key`), read
+    /// at each start in place of the one Haruspex makes.
+    own_certificate: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// Reverse proxies whose `X-Forwarded-For` is believed (`forwarded.rs`).
+    trusted_proxies: Mutex<Arc<TrustedProxies>>,
 }
 
 /// What Settings → Guest chat asks of the server: the link's token, and who
@@ -132,6 +138,8 @@ impl OwnerApi {
             wanted_guest: Mutex::new(None),
             serving_owner: Mutex::new(false),
             reconciling: tokio::sync::Mutex::new(()),
+            own_certificate: Mutex::new(None),
+            trusted_proxies: Mutex::new(Arc::default()),
         }
     }
 
@@ -155,6 +163,8 @@ impl OwnerApi {
             wanted_guest: Mutex::new(None),
             serving_owner: Mutex::new(false),
             reconciling: tokio::sync::Mutex::new(()),
+            own_certificate: Mutex::new(None),
+            trusted_proxies: Mutex::new(Arc::default()),
         }
     }
 
@@ -182,6 +192,9 @@ impl OwnerApi {
     /// sees the same fingerprint on the other; each server passes both link
     /// addresses, or starting one would drop the other's name.
     pub fn certificate(&self, extra_hosts: &[&str]) -> Result<tls::Identity, String> {
+        if let Some((cert, key)) = self.own_certificate.lock_or_recover().clone() {
+            return tls::from_files(&cert, &key);
+        }
         let hostname = trust::system_hostname();
         let names = tls::names_for(hostname.as_deref(), extra_hosts);
         let mut ips: Vec<std::net::IpAddr> = vec![
@@ -197,6 +210,18 @@ impl OwnerApi {
             .as_deref()
             .ok_or("no app data folder for the HTTPS certificate")?;
         tls::load_or_create(path, &names, &ips)
+    }
+
+    /// Serve HTTPS with this certificate (PEM, the chain after it) and key
+    /// from now on, in place of the one Haruspex makes. Both are read again
+    /// at each restart of the listener, so a renewed one is picked up then.
+    pub fn use_certificate_files(&self, cert: PathBuf, key: PathBuf) {
+        *self.own_certificate.lock_or_recover() = Some((cert, key));
+    }
+
+    /// Believe `X-Forwarded-For` from these proxies, from the next start.
+    pub fn set_trusted_proxies(&self, proxies: TrustedProxies) {
+        *self.trusted_proxies.lock_or_recover() = Arc::new(proxies);
     }
 
     /// Stop the HTTPS listener and flush any pending device updates on app exit
@@ -414,6 +439,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         owner_access: owner_on,
         owner_local_only,
         users: host.users(),
+        trusted_proxies: api.trusted_proxies.lock_or_recover().clone(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -609,6 +635,7 @@ mod tests {
             owner_access: true,
             owner_local_only: false,
             users: None,
+            trusted_proxies: Default::default(),
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();

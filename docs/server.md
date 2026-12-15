@@ -55,6 +55,66 @@ changes the database, it copies it to `backups/` in the data folder
 fails (a full disk, usually), the database is left as it was and the
 server doesn't start.
 
+## Use your own certificate, or a reverse proxy
+
+Out of the box the server makes its own certificate, so each browser warns
+once and has to be told to trust it. If you have a certificate for the
+server's name (from Let's Encrypt, say, or your own CA), hand it over with
+`--cert` and `--key`. The certificate file is PEM, with the chain after the
+server's certificate, as `fullchain.pem` is. The server reads both files at
+start and won't start if they don't match. It never renews them, so restart
+it after a renewal. Set Settings → Remote control → Link address to the
+certificate's name, so the links it shows use that name.
+
+The service's user has to be able to read both files. Let's Encrypt keeps
+its keys readable by root only, so copy them somewhere the `haruspex` user
+can read, from a deploy hook that restarts the service:
+
+```bash
+# /etc/letsencrypt/renewal-hooks/deploy/haruspex-server
+install -o haruspex -m 600 "$RENEWED_LINEAGE/fullchain.pem" /var/lib/haruspex-server/tls/
+install -o haruspex -m 600 "$RENEWED_LINEAGE/privkey.pem" /var/lib/haruspex-server/tls/
+systemctl restart haruspex-server
+```
+
+Then add the flags to the unit's `ExecStart` with a drop-in
+(`sudo systemctl edit haruspex-server`):
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/haruspex-server/haruspex-server \
+  --cert /var/lib/haruspex-server/tls/fullchain.pem \
+  --key /var/lib/haruspex-server/tls/privkey.pem
+```
+
+Behind a reverse proxy (nginx, Caddy, Traefik), every request seems to come
+from the proxy. One person's wrong sign-ins would then lock everyone out for
+a minute, and "These computers" and "This computer only" would see only the
+proxy. Name the proxy with `--trusted-proxy ADDR`, an address or a range
+like `10.0.0.0/24`. Give it once for each proxy. For a request from one of
+them, the server takes the client's address from `X-Forwarded-For`: the
+right-most entry that isn't a trusted proxy, so whatever a client writes in
+that header itself is ignored. A request from any other address keeps its
+own, whatever it sends. With the proxy on the same computer, that's
+`--trusted-proxy 127.0.0.1`. Then nobody reaching the server through the
+proxy counts as this computer, though the proxy itself still does.
+
+The server speaks only HTTPS, so the proxy connects to it over HTTPS. It
+also has to pass on the `Host` the browser asked for, since the server
+checks it. For nginx:
+
+```nginx
+location / {
+    proxy_pass https://127.0.0.1:8788;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # The event streams (replies, the Shell tab's output) stay open.
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+}
+```
+
 ## Back up and restore
 
 `haruspex-server backup FILE` writes the whole instance to one `.tar.gz`

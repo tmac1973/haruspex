@@ -5,6 +5,7 @@
 //! ```text
 //! haruspex-server [--data-dir DIR] [--resources DIR] [--web DIR]
 //!                 [--port N] [--bind-all] [--pair NAME [--admin]]
+//!                 [--cert FILE --key FILE] [--trusted-proxy ADDR]...
 //! ```
 //!
 //! `--pair NAME` adds a device and prints a link that pairs a browser with
@@ -212,6 +213,12 @@ async fn run(options: Options) -> Result<(), String> {
     let host = ServerHost(server.clone());
     tools::wire(&host);
 
+    if let (Some(cert), Some(key)) = (&options.cert, &options.key) {
+        owner.use_certificate_files(cert.clone(), key.clone());
+    }
+    if !options.trusted_proxies.is_empty() {
+        owner.set_trusted_proxies(options.trusted_proxies.clone());
+    }
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
     let status = api::reconcile(&owner, &host).await?;

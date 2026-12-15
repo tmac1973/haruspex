@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use haruspex_core::settings::{get_section_value, SettingsSection};
 use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::api::{OwnerApiConfig, DEFAULT_PORT};
+use haruspex_services::owner::forwarded::TrustedProxies;
 use haruspex_services::owner::trust::OwnerAccess;
 use serde_json::{json, Value};
 
@@ -29,6 +30,14 @@ usage: haruspex-server [options]
   --web DIR         the built web client (default: RESOURCES/build)
   --port N          the HTTPS port (default: Settings → Remote control's, else 8788)
   --bind-all        listen on every network, not just this computer
+  --cert FILE       serve HTTPS with this certificate (PEM, the chain after
+                    it) in place of the one the server makes; needs --key
+  --key FILE        the private key for --cert (PEM)
+  --trusted-proxy ADDR
+                    a reverse proxy in front (an address or a range like
+                    10.0.0.0/24; give it again for more): its X-Forwarded-For
+                    names the client, for the sign-in throttle, the trusted
+                    computers and this-computer-only
   --workspaces DIR  where each user's own folder is made, DIR/<name>, the
                     only folders someone who isn't an admin works in
                     (default: /srv/haruspex)
@@ -100,6 +109,11 @@ pub struct Options {
     pub web: Option<PathBuf>,
     pub port: Option<u16>,
     pub bind_all: bool,
+    /// `--cert` and `--key`: a certificate of the server's own.
+    pub cert: Option<PathBuf>,
+    pub key: Option<PathBuf>,
+    /// `--trusted-proxy`, each time it's given.
+    pub trusted_proxies: TrustedProxies,
     pub pair: Option<String>,
     /// `--pair`'s device gets Settings, which on a server administers it;
     /// `add-user`'s user is an admin.
@@ -139,6 +153,12 @@ impl Options {
                     );
                 }
                 "--bind-all" => o.bind_all = true,
+                "--cert" => o.cert = Some(value("--cert")?.into()),
+                "--key" => o.key = Some(value("--key")?.into()),
+                "--trusted-proxy" => o
+                    .trusted_proxies
+                    .add(&value("--trusted-proxy")?)
+                    .map_err(|e| format!("--trusted-proxy: {e}"))?,
                 "--pair" => o.pair = Some(value("--pair")?),
                 "--admin" => o.admin = true,
                 "--with-models" => o.with_models = true,
@@ -198,12 +218,18 @@ impl Options {
                 || o.port.is_some()
                 || o.bind_all
                 || o.web.is_some()
-                || o.workspaces.is_some())
+                || o.workspaces.is_some()
+                || o.cert.is_some()
+                || o.key.is_some()
+                || !o.trusted_proxies.is_empty())
         {
             return Err(
                 "backup, restore and the user commands take only --data-dir and their own options"
                     .into(),
             );
+        }
+        if o.cert.is_some() != o.key.is_some() {
+            return Err("--cert and --key go together".into());
         }
         if !backing_up && o.passphrase_file.is_some() {
             return Err(
@@ -361,6 +387,38 @@ mod tests {
         assert_eq!(o.port, Some(9000));
         assert!(o.bind_all);
         assert_eq!(o.pair.as_deref(), Some("laptop"));
+    }
+
+    #[test]
+    fn a_certificate_and_proxies_are_read() {
+        let o = Options::parse(args(&[
+            "--cert",
+            "/etc/h/fullchain.pem",
+            "--key",
+            "/etc/h/privkey.pem",
+            "--trusted-proxy",
+            "127.0.0.1",
+            "--trusted-proxy",
+            "10.0.0.0/24",
+        ]))
+        .unwrap();
+        assert_eq!(o.cert, Some(PathBuf::from("/etc/h/fullchain.pem")));
+        assert_eq!(o.key, Some(PathBuf::from("/etc/h/privkey.pem")));
+        let mut want = TrustedProxies::default();
+        want.add("127.0.0.1").unwrap();
+        want.add("10.0.0.0/24").unwrap();
+        assert_eq!(o.trusted_proxies, want);
+
+        assert!(Options::parse(args(&["--cert", "c.pem"]))
+            .unwrap_err()
+            .contains("go together"));
+        assert!(Options::parse(args(&["--key", "k.pem"]))
+            .unwrap_err()
+            .contains("go together"));
+        assert!(Options::parse(args(&["--trusted-proxy", "proxy.lan"]))
+            .unwrap_err()
+            .contains("--trusted-proxy"));
+        assert!(Options::parse(args(&["users", "--trusted-proxy", "::1"])).is_err());
     }
 
     #[test]

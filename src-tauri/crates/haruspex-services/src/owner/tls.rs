@@ -193,6 +193,34 @@ pub fn fingerprint(der: &[u8]) -> String {
         .join(":")
 }
 
+/// A certificate and key someone else issued (`haruspex-server --cert`,
+/// `--key`): the certificate file holds the server's certificate first and
+/// then the chain, as Let's Encrypt's `fullchain.pem` does. It is served as
+/// it is, never renewed here; the fingerprint is the first certificate's.
+pub fn from_files(cert: &Path, key: &Path) -> Result<Identity, String> {
+    let read = |path: &Path, what: &str| {
+        std::fs::read_to_string(path)
+            .map_err(|e| format!("Can't read the {what} {}: {e}", path.display()))
+    };
+    let cert_pem = read(cert, "certificate")?;
+    let key_pem = read(key, "key")?;
+    let first = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+        .next()
+        .ok_or_else(|| format!("{} holds no certificate", cert.display()))?
+        .map_err(|e| format!("{} is unreadable: {e}", cert.display()))?;
+    let identity = Identity {
+        fingerprint: fingerprint(&first),
+        cert_pem,
+        key_pem,
+        names: Vec::new(),
+        not_after: 0,
+    };
+    // Refused now, with the files named, rather than at the listener.
+    server_config(&identity)
+        .map_err(|e| format!("{} and {}: {e}", cert.display(), key.display()))?;
+    Ok(identity)
+}
+
 /// What the server answers TLS with. HTTP/1.1 only: that's all it speaks.
 pub fn server_config(identity: &Identity) -> Result<Arc<rustls::ServerConfig>, String> {
     let certs = CertificateDer::pem_slice_iter(identity.cert_pem.as_bytes())
@@ -258,6 +286,27 @@ mod tests {
         let dir = temp_dir(&format!("owner_tls_{name}"));
         let path = dir.join("tls.json");
         (dir, path)
+    }
+
+    #[test]
+    fn a_certificate_of_ones_own_is_read_from_its_files() {
+        let dir = temp_dir("owner_tls_own");
+        let names = names_for(Some("box"), &[]);
+        let one = generate(&names, &[], OffsetDateTime::now_utc()).unwrap();
+        let other = generate(&names, &[], OffsetDateTime::now_utc()).unwrap();
+        let (cert, key, wrong) = (dir.join("c.pem"), dir.join("k.pem"), dir.join("w.pem"));
+        std::fs::write(&cert, &one.cert_pem).unwrap();
+        std::fs::write(&key, &one.key_pem).unwrap();
+        std::fs::write(&wrong, &other.key_pem).unwrap();
+
+        let read = from_files(&cert, &key).unwrap();
+        assert_eq!(read.fingerprint, one.fingerprint);
+        assert!(server_config(&read).is_ok());
+        // Another certificate's key doesn't fit.
+        assert!(from_files(&cert, &wrong).is_err());
+        // Nor does a key where the certificate should be, or a missing file.
+        assert!(from_files(&key, &key).is_err());
+        assert!(from_files(&dir.join("none.pem"), &key).is_err());
     }
 
     #[test]
