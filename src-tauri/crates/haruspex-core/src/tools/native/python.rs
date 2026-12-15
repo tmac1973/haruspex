@@ -958,13 +958,18 @@ fn strip_proxy_userinfo(url: &str) -> String {
 /// Native `run_python` tool executing inside [`PythonSandboxRunner`].
 pub struct RunPythonTool {
     runner: Arc<dyn PythonSandboxRunner>,
+    lint: crate::python_lint::PythonLinterSlot,
     approved_sessions: Mutex<HashSet<String>>,
 }
 
 impl RunPythonTool {
-    pub fn new(runner: Arc<dyn PythonSandboxRunner>) -> Self {
+    pub fn new(
+        runner: Arc<dyn PythonSandboxRunner>,
+        lint: crate::python_lint::PythonLinterSlot,
+    ) -> Self {
         Self {
             runner,
+            lint,
             approved_sessions: Mutex::new(HashSet::new()),
         }
     }
@@ -1001,6 +1006,10 @@ impl NativeTool for RunPythonTool {
         let Some(code) = args.get("code").and_then(|v| v.as_str()) else {
             return ToolOutput::err("missing required argument: code");
         };
+        // Before the approval prompt: nobody is asked about code that won't run.
+        if let Some(failure) = crate::python_lint::pre_run_failure(&self.lint, code).await {
+            return ToolOutput::err(failure);
+        }
         let integrations = ctx.db.as_ref().and_then(|db| {
             crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
                 .ok()
@@ -1369,5 +1378,63 @@ mod tests {
             refused.contains("can't be installed") || refused.contains("unavailable"),
             "{refused}"
         );
+    }
+
+    /// Counts runs and gives back an empty success.
+    #[derive(Default)]
+    struct CountingRunner(std::sync::atomic::AtomicUsize);
+
+    #[async_trait]
+    impl PythonSandboxRunner for CountingRunner {
+        async fn run(
+            &self,
+            _req: PythonExecutionRequest,
+            _redactor: &SecretRedactor,
+            _cancel: CancellationToken,
+        ) -> Result<PythonExecutionResult, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(PythonExecutionResult {
+                ok: true,
+                stdout: "ran".into(),
+                stderr: String::new(),
+                exit_code: 0,
+                created_files: Vec::new(),
+                image_data_urls: Vec::new(),
+            })
+        }
+
+        async fn reset_session(&self, _session_id: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn code_the_linter_refuses_never_runs() {
+        use crate::python_lint::tests::{diag, slot_with};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+        let runner = Arc::new(CountingRunner::default());
+        let code = json!({ "code": "print(x)" });
+
+        let refused = RunPythonTool::new(runner.clone(), slot_with(vec![diag("F821", 1)]))
+            .execute(code.clone(), &ctx)
+            .await;
+        assert!(refused.is_error);
+        assert!(
+            refused
+                .content
+                .contains("No code was executed:\n  line 1 [F821]"),
+            "{}",
+            refused.content
+        );
+        assert_eq!(runner.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        for lint in [slot_with(Vec::new()), Arc::default()] {
+            let ran = RunPythonTool::new(runner.clone(), lint)
+                .execute(code.clone(), &ctx)
+                .await;
+            assert_eq!(ran.content, "ran");
+        }
+        assert_eq!(runner.0.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

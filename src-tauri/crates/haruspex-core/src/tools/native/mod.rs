@@ -91,7 +91,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(fs::FsReadTextTool));
     let python_linter = reg.python_linter_slot();
     reg.register_native(Arc::new(fs::FsWriteTextTool::new(python_linter.clone())));
-    reg.register_native(Arc::new(fs::FsEditTextTool::new(python_linter)));
+    reg.register_native(Arc::new(fs::FsEditTextTool::new(python_linter.clone())));
     reg.register_native(Arc::new(fs::FsListDirTool));
     reg.register_native(Arc::new(fs_extra::FsDeleteTool));
     reg.register_native(Arc::new(fs_extra::FsMoveTool));
@@ -110,7 +110,10 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(skills::CreateSkillTool::new()));
     reg.register_native(Arc::new(skills::UpdateSkillTool::new()));
     reg.register_native(Arc::new(skills::WriteAgentsMdTool));
-    reg.register_native(Arc::new(python::RunPythonTool::new(python.clone())));
+    reg.register_native(Arc::new(python::RunPythonTool::new(
+        python.clone(),
+        python_linter,
+    )));
     reg.register_native(Arc::new(python::ResetPythonTool::new(python.clone())));
     let notebook_python = python.clone();
     reg.register_native(Arc::new(python::InstallPackageTool::new(python)));

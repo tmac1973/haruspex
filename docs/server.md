@@ -979,8 +979,11 @@ come from the web client's `helpers/` (`--web`); a dev build reads the
 repository's `static/helpers/`.
 
 When a turn writes or edits a `.py` file, its result lists what the bundled
-ruff finds (syntax errors and pyflakes), as in the app. The tarball ships
-`haruspex-ruff` beside the program; without it, writes carry no findings.
+ruff finds (syntax errors and pyflakes), as in the app. Before `run_python`
+runs code, ruff checks it for undefined names, comparison mistakes and
+mutable default arguments; code with one of those doesn't run, and the model
+gets the findings instead. The tarball ships `haruspex-ruff` beside the
+program; without it, writes carry no findings and every run goes ahead.
 Notebooks → ⋯ → Check links runs on the server, through the proxy saved in
 Settings → Network, never one the browser names.
 
