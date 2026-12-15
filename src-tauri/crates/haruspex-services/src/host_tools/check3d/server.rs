@@ -605,11 +605,16 @@ mod tests {
             404
         );
         drop(s);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(
-            reqwest::get(&url).await.is_err(),
-            "the server stops with the call"
-        );
+        // The listener closes on its own task: give a busy machine time.
+        let mut stopped = false;
+        for _ in 0..100 {
+            if reqwest::get(&url).await.is_err() {
+                stopped = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(stopped, "the server stops with the call");
     }
 
     #[tokio::test]
