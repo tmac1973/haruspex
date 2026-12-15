@@ -23,7 +23,14 @@ vi.mock('#lib/remote/activityEvents.ts', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { invokeCalls } from '#lib/testing/invoke.ts';
 import { syncRemoteServer } from '#lib/remote/service.ts';
-import { qrPath, remoteLink, generateRemoteToken, linkHostName } from '#lib/remote/api.ts';
+import {
+	qrPath,
+	remoteLink,
+	generateRemoteToken,
+	guestBase,
+	guestLink,
+	linkHostName
+} from '#lib/remote/api.ts';
 
 const RUNNING = { running: true, port: 8788, bindAll: true, sessions: 0 };
 const STOPPED = { running: false, port: null, bindAll: false, sessions: 0 };
@@ -142,6 +149,43 @@ describe('the link the host hands out', () => {
 		expect(linkHostName('100.64.0.7')).toBe('100.64.0.7');
 		expect(linkHostName('')).toBeNull();
 		expect(linkHostName('not a name')).toBeNull();
+	});
+
+	it('in the window, names the link address or the LAN address on the port', () => {
+		expect(guestBase('', '192.168.1.50', 8788)).toBe('https://192.168.1.50:8788');
+		expect(guestBase('box.lan', '192.168.1.50', 8788)).toBe('https://box.lan:8788');
+		// The window keeps the port even for a full URL, as it always has.
+		expect(guestBase('https://box.lan/', null, 8788)).toBe('https://box.lan:8788');
+		expect(guestBase('', null, 8788)).toBeNull();
+	});
+
+	it("on a server, uses the administrator's own address, unless it is loopback", () => {
+		// Behind a reverse proxy: its public origin, with no port of the server's.
+		expect(guestBase('', '10.0.0.5', 8788, 'https://chat.example.com')).toBe(
+			'https://chat.example.com'
+		);
+		expect(guestBase('', '10.0.0.5', 8788, 'https://box.lan:8788')).toBe('https://box.lan:8788');
+		for (const origin of [
+			'https://localhost:8788',
+			'https://127.0.0.1:8788',
+			'https://[::1]:8788'
+		]) {
+			expect(guestBase('', '10.0.0.5', 8788, origin), origin).toBe('https://10.0.0.5:8788');
+		}
+		// A link address typed as a URL is kept as typed; a bare name gets the port.
+		expect(guestBase('https://chat.example.com/', '10.0.0.5', 8788, 'https://localhost:8788')).toBe(
+			'https://chat.example.com'
+		);
+		expect(guestBase('http://chat.example.com:8443', null, 8788, 'https://x.lan')).toBe(
+			'https://chat.example.com:8443'
+		);
+		expect(guestBase('box.lan', null, 8788, 'https://x.lan')).toBe('https://box.lan:8788');
+	});
+
+	it('puts the token on the page', () => {
+		expect(guestLink('https://chat.example.com/', 'abc')).toBe(
+			'https://chat.example.com/?invite=abc'
+		);
 	});
 
 	it('escapes a token that would break the query string', () => {

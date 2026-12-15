@@ -23,6 +23,7 @@ import {
 	type RemoteStatus
 } from '#lib/remote/api.ts';
 import { startGuestActivity } from '#lib/remote/activityEvents.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export async function syncRemoteServer(): Promise<RemoteStatus | null> {
@@ -48,7 +49,8 @@ export async function syncRemoteServer(): Promise<RemoteStatus | null> {
 	try {
 		// Rust runs the guests' turns. This window only shows what they do,
 		// and listens before the port opens so it sees the first one.
-		await startGuestActivity();
+		// A browser has no window events: its panel lists who is here.
+		if (isTauriRuntime()) await startGuestActivity();
 		// Served on Remote control's port, on every network while it's on.
 		const status = await startRemoteServer({
 			token,

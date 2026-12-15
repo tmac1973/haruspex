@@ -5,6 +5,7 @@
  * two kinds of secret `secret_get` will read (inference keys are the other).
  */
 import { invoke } from '@tauri-apps/api/core';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { settingSecret } from '#lib/stores/settingSecrets.ts';
 
@@ -21,6 +22,9 @@ export const remoteToken = settingSecret(KEY, 'remoteAccessToken', 'remoteAccess
  * is used from there, so a failed move never loses it.
  */
 export async function getRemoteToken(): Promise<string> {
+	// A browser administering a server can't read the secret store; the
+	// server hands its administrator the link's token (`remote_token`).
+	if (!isTauriRuntime()) return callRpc<string>('remote_token');
 	if (getSettings().remoteAccessToken) await remoteToken.migrate();
 	const s = getSettings();
 	if (s.remoteAccessTokenSaved) {

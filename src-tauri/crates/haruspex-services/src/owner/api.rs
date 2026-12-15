@@ -77,6 +77,11 @@ pub struct OwnerApi {
     trusted_proxies: Mutex<Arc<TrustedProxies>>,
     /// `/api/v1/metrics` (`metrics.rs`), when the server has a token for it.
     metrics: Mutex<Option<Arc<super::metrics::Metrics>>>,
+    /// Whether turning guest chat on opens the port to every network. The
+    /// desktop app's guests are on its LAN; a server's network is what its
+    /// command line and Settings → Remote control say (it may sit behind a
+    /// reverse proxy on loopback).
+    guest_opens_network: std::sync::atomic::AtomicBool,
 }
 
 /// What Settings → Guest chat asks of the server: the link's token, and who
@@ -143,6 +148,7 @@ impl OwnerApi {
             own_certificate: Mutex::new(None),
             trusted_proxies: Mutex::new(Arc::default()),
             metrics: Mutex::new(None),
+            guest_opens_network: std::sync::atomic::AtomicBool::new(true),
         }
     }
 
@@ -169,6 +175,7 @@ impl OwnerApi {
             own_certificate: Mutex::new(None),
             trusted_proxies: Mutex::new(Arc::default()),
             metrics: Mutex::new(None),
+            guest_opens_network: std::sync::atomic::AtomicBool::new(true),
         }
     }
 
@@ -229,6 +236,13 @@ impl OwnerApi {
     }
 
     /// Serve `/api/v1/metrics` from the next start.
+    /// Keep the network what Remote control says while guest chat is on,
+    /// rather than every network ([`reconcile`]).
+    pub fn set_guest_opens_network(&self, opens: bool) {
+        self.guest_opens_network
+            .store(opens, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn set_metrics(&self, metrics: Arc<super::metrics::Metrics>) {
         *self.metrics.lock_or_recover() = Some(metrics);
     }
@@ -344,7 +358,8 @@ pub const DEFAULT_PORT: u16 = 8788;
 /// ([`OwnerApi::wanted_guest`]) ask for now:
 ///
 /// - running while either is on, on Remote control's port;
-/// - on every network when guest chat is on, or Remote control asks;
+/// - on every network when guest chat is on (unless
+///   [`OwnerApi::set_guest_opens_network`] says not), or Remote control asks;
 /// - letting owners in only while Remote control is on;
 /// - guest chat's link and trust handed to core (`http_api::guests`).
 ///
@@ -385,7 +400,12 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
 
     let enabled = owner_on || guest.is_some();
     let port = owner.as_ref().map_or(DEFAULT_PORT, |c| c.port);
-    let bind_all = guest.is_some() || owner.as_ref().is_some_and(|c| c.enabled && c.bind_all);
+    let bind_all = every_network(
+        owner.as_ref(),
+        guest.is_some(),
+        api.guest_opens_network
+            .load(std::sync::atomic::Ordering::Relaxed),
+    );
     let identity = if enabled {
         let owner_host = owner
             .as_ref()
@@ -459,6 +479,12 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
     Ok(status(api))
 }
 
+/// Whether the server listens on every network: when Remote control asks,
+/// or when guest chat is on and `guest_opens` lets it open the port.
+fn every_network(owner: Option<&OwnerApiConfig>, guest_on: bool, guest_opens: bool) -> bool {
+    (guest_on && guest_opens) || owner.is_some_and(|c| c.enabled && c.bind_all)
+}
+
 /// Add a device, belonging to `user_id` on a server with users.
 pub fn create_client(
     api: &OwnerApi,
@@ -510,6 +536,27 @@ pub fn redact_tail(answer: &mut Value, known: &[String]) {
 mod tail_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn guest_chat_opens_the_network_only_where_it_may() {
+        let local = OwnerApiConfig {
+            enabled: true,
+            port: DEFAULT_PORT,
+            bind_all: false,
+            access: OwnerAccess::default(),
+        };
+        // The desktop app: guests are on its network.
+        assert!(every_network(Some(&local), true, true));
+        assert!(!every_network(Some(&local), false, true));
+        // A server on loopback behind a proxy stays there.
+        assert!(!every_network(Some(&local), true, false));
+        let all = OwnerApiConfig {
+            bind_all: true,
+            ..local
+        };
+        assert!(every_network(Some(&all), true, false));
+        assert!(every_network(None, true, true));
+    }
 
     #[test]
     fn a_tail_drops_each_urls_query_whatever_its_token_is_called() {
