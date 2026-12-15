@@ -5,6 +5,8 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { IPC } from '#lib/ipc/commands.ts';
 import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
+import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
+import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
@@ -92,6 +94,17 @@ import type { TaskOwnerArgs } from '#lib/ipc/gen/TaskOwnerArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
+	app_update_check(): Promise<AppUpdateOffer | null> {
+		return callRpc<AppUpdateOffer | null>(IPC.app_update_check);
+	},
+	app_update_install(onEvent: (item: AppUpdateProgress) => void): Promise<void> {
+		if (!isTauriRuntime()) {
+			return Promise.reject(new UnsupportedInBrowserError(IPC.app_update_install));
+		}
+		const channel = new Channel<AppUpdateProgress>();
+		channel.onmessage = onEvent;
+		return invoke<void>(IPC.app_update_install, { onProgress: channel });
+	},
 	chat_cancel_turn(args: ChatConversationIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_cancel_turn, { ...args });
 	},

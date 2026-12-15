@@ -1,7 +1,7 @@
-// Lightweight GitHub release check. Called once at startup from the
-// layout — if the latest published release on GitHub is newer than
-// the running app version, the header shows a "New version available"
-// link to the release page.
+// Lightweight GitHub release check. Called once at startup by the
+// header's AppUpdateBadge: if the latest published release on GitHub is
+// newer than the running app version, the badge offers to install it
+// (when this install can update itself) or links to the release page.
 
 const LATEST_RELEASE_API = 'https://api.github.com/repos/tmac1973/haruspex/releases/latest';
 const RELEASES_PAGE = 'https://github.com/tmac1973/haruspex/releases/latest';
@@ -59,4 +59,10 @@ export async function checkForUpdate(currentVersion: string): Promise<UpdateInfo
 	} catch {
 		return null;
 	}
+}
+
+/** A download's progress as a whole percent, or `null` while its size is unknown. */
+export function downloadPercent(p: { downloaded: number; total?: number | null }): number | null {
+	if (!p.total) return null;
+	return Math.min(100, Math.floor((p.downloaded / p.total) * 100));
 }

@@ -7,6 +7,7 @@
 //! manifest so frontend callers use end-to-end typed `rpc.<cmd>(...)` calls
 //! instead of untyped `invoke('...')`.
 
+use crate::app_update::{AppUpdateOffer, AppUpdateProgress};
 use crate::code_tools::background::BgProcess;
 use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
@@ -806,6 +807,8 @@ typed_commands! {
     jobs_run_now(JobsRunNowArgs) -> f64;
     jobs_cancel_run(JobsCancelRunArgs) -> bool;
     jobs_list_active() -> Vec<ActiveJobRun>;
+    app_update_check() -> Option<AppUpdateOffer>;
+    app_update_install(, onProgress: Channel<AppUpdateProgress>) -> ();
     jobs_scheduler_sync() -> ();
     chat_send_turn(ChatSendTurnArgs) -> ChatTurnAck;
     chat_steer_turn(ChatSteerTurnArgs) -> bool;

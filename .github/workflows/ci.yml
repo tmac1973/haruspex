@@ -257,6 +257,7 @@ jobs:
         run: |
           node --test scripts/check-rust-cycles.test.mjs
           node --test scripts/gen-ipc-rpc.test.mjs
+          node --test scripts/updater-manifest.test.mjs
           node scripts/check-rust-cycles.mjs
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core

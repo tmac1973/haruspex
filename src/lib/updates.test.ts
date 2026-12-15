@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compareVersions } from '#lib/updates.ts';
+import { compareVersions, downloadPercent } from '#lib/updates.ts';
 
 describe('compareVersions', () => {
 	it('returns 0 for equal versions', () => {
@@ -28,5 +28,17 @@ describe('compareVersions', () => {
 
 	it('strips pre-release suffixes', () => {
 		expect(compareVersions('1.2.3-rc.1', '1.2.3')).toBe(0);
+	});
+});
+
+describe('downloadPercent', () => {
+	it('is null while the size is unknown', () => {
+		expect(downloadPercent({ downloaded: 10, total: null })).toBeNull();
+		expect(downloadPercent({ downloaded: 10 })).toBeNull();
+	});
+
+	it('rounds down and stops at 100', () => {
+		expect(downloadPercent({ downloaded: 999, total: 1000 })).toBe(99);
+		expect(downloadPercent({ downloaded: 1200, total: 1000 })).toBe(100);
 	});
 });

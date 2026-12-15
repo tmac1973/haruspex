@@ -8,6 +8,7 @@ pub use haruspex_services::{
 mod ace;
 mod agent_feedback;
 mod app_log;
+mod app_update;
 mod app_windows;
 mod artifact_frame;
 mod audio;
@@ -136,6 +137,7 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(image_cache::protocol::webview_plugin())
         // Serves cached chat images by content hash. Registered as a scheme
         // rather than handed over IPC as data: URLs so a long conversation's
@@ -230,6 +232,7 @@ pub fn run() {
             let event_bus = haruspex_core::events::EventBus::default();
             inference_commands::spawn_event_bus_bridge(app.handle().clone(), event_bus.clone());
             app.manage(event_bus.clone());
+            app.manage(app_update::PendingUpdate::default());
             app.manage(inference_commands::InferenceRuntime::new());
             let model_manager = models::manager(app.handle(), event_bus.clone())?;
             let models_dir = model_manager.models_dir().to_path_buf();
@@ -1472,6 +1475,8 @@ pub fn run() {
             integrations::dav::contact_book::dav_contact_addresses,
             integrations::dav::commands::dav_list_events,
             integrations::dav::commands::dav_search_events,
+            app_update::app_update_check,
+            app_update::app_update_install,
             background::background_get,
             background::background_set_tray,
             background::background_set_start_at_login,
@@ -1495,59 +1500,64 @@ pub fn run() {
                 background::show_main(app);
             }
             if let RunEvent::Exit = event {
-                let llama = app.state::<LlamaServer>();
-                let whisper = app.state::<WhisperServer>();
-                let tts = app.state::<TtsEngine>();
-                let shell_mgr = app.state::<ShellManager>();
-                // A headless browser left running holds ~1 GB and a debugging
-                // port. Its Drop would handle it, but managed state is not
-                // guaranteed to drop at process exit, so it is stopped here
-                // alongside the sidecars.
-                let browser = app.state::<proxy::WebHandles>().session.clone();
-                // Let the machine sleep again if a run was still holding the
-                // inhibit when the window closed.
-                app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
-                // A render's melt is kill_on_drop, but managed state need not
-                // drop at exit.
-                app.state::<tasks::BackgroundTasks>().cancel_all();
-                shell_mgr.shutdown_all();
-                app.state::<fs_tools::editor::EditorWatches>().stop_all();
-                if let Some(w) = app.try_state::<preview::watch::PreviewWatches>() {
-                    w.stop_all();
-                }
-                // A goodbye over mDNS, so other computers drop this one now
-                // rather than when its record times out.
-                app.state::<peers::mdns::Mdns>().unadvertise();
-                app.state::<peers::mdns::Mdns>().browse_stop();
-                // MCP children are the ones most likely to outlive us: there
-                // can be several, and they are third-party programs that need
-                // not honour a closed stdin.
-                let mcp = app.state::<McpSupervisor>();
-                tauri::async_runtime::block_on(async {
-                    // Closing the listener matters on exit: a port still bound
-                    // after the window is gone is the kind of thing that makes
-                    // the next launch fail to bind.
-                    app.state::<owner::OwnerApi>().shutdown().await;
-                    mcp.stop_all().await;
-                    let _ = llama.stop().await;
-                    let _ = whisper.stop().await;
-                    // Before the video whisper-server: an event being logged
-                    // holds a lease on it.
-                    app.state::<camera::watcher::WatcherRegistry>()
-                        .stop_all()
-                        .await;
-                    app.state::<integrations::email::watch::EmailWatch>()
-                        .stop_all();
-                    let _ = app.state::<whisper::VideoWhisper>().0.stop().await;
-                    let _ = tts.stop().await;
-                    // ~7 GB of VRAM for Ming: left behind, it outlived the app.
-                    app.state::<image_engine::ImageEngine>().stop().await;
-                    browser.shutdown().await;
-                    // Background commands never outlive their session.
-                    app.state::<code_tools::background::CodeBgManager>()
-                        .stop_all()
-                        .await;
-                });
+                tauri::async_runtime::block_on(stop_app_work(app));
             }
         });
+}
+
+/// Stops everything the app runs beside its window: sidecars, MCP servers,
+/// terminals, watchers and the owner API. Run at exit, and before an update's
+/// installer replaces the files they hold open (`app_update`).
+pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
+    let llama = app.state::<LlamaServer>();
+    let whisper = app.state::<WhisperServer>();
+    let tts = app.state::<TtsEngine>();
+    let shell_mgr = app.state::<ShellManager>();
+    // A headless browser left running holds ~1 GB and a debugging
+    // port. Its Drop would handle it, but managed state is not
+    // guaranteed to drop at process exit, so it is stopped here
+    // alongside the sidecars.
+    let browser = app.state::<proxy::WebHandles>().session.clone();
+    // Let the machine sleep again if a run was still holding the
+    // inhibit when the window closed.
+    app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
+    // A render's melt is kill_on_drop, but managed state need not
+    // drop at exit.
+    app.state::<tasks::BackgroundTasks>().cancel_all();
+    shell_mgr.shutdown_all();
+    app.state::<fs_tools::editor::EditorWatches>().stop_all();
+    if let Some(w) = app.try_state::<preview::watch::PreviewWatches>() {
+        w.stop_all();
+    }
+    // A goodbye over mDNS, so other computers drop this one now
+    // rather than when its record times out.
+    app.state::<peers::mdns::Mdns>().unadvertise();
+    app.state::<peers::mdns::Mdns>().browse_stop();
+    // MCP children are the ones most likely to outlive us: there
+    // can be several, and they are third-party programs that need
+    // not honour a closed stdin.
+    let mcp = app.state::<McpSupervisor>();
+    // Closing the listener matters on exit: a port still bound
+    // after the window is gone is the kind of thing that makes
+    // the next launch fail to bind.
+    app.state::<owner::OwnerApi>().shutdown().await;
+    mcp.stop_all().await;
+    let _ = llama.stop().await;
+    let _ = whisper.stop().await;
+    // Before the video whisper-server: an event being logged
+    // holds a lease on it.
+    app.state::<camera::watcher::WatcherRegistry>()
+        .stop_all()
+        .await;
+    app.state::<integrations::email::watch::EmailWatch>()
+        .stop_all();
+    let _ = app.state::<whisper::VideoWhisper>().0.stop().await;
+    let _ = tts.stop().await;
+    // ~7 GB of VRAM for Ming: left behind, it outlived the app.
+    app.state::<image_engine::ImageEngine>().stop().await;
+    browser.shutdown().await;
+    // Background commands never outlive their session.
+    app.state::<code_tools::background::CodeBgManager>()
+        .stop_all()
+        .await;
 }

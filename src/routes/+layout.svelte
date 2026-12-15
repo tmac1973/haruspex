@@ -87,7 +87,7 @@
 		stepUiScale,
 		updateSettings
 	} from '#lib/stores/settings.ts';
-	import { checkForUpdate, type UpdateInfo } from '#lib/updates.ts';
+	import AppUpdateBadge from '#lib/components/AppUpdateBadge.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { getVersion } from '@tauri-apps/api/app';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -192,7 +192,6 @@
 	// The one-time lean mode offer, for someone who never saw the wizard ask.
 	let offerLean = $state(false);
 	let version = $state('');
-	let update = $state<UpdateInfo | null>(null);
 
 	// A detached shell window, a detached Code window and an editor window
 	// load this same root layout. They must NOT re-run app bootstrap
@@ -642,12 +641,6 @@
 			// Tauri commands not available (e.g., in browser dev mode)
 		}
 
-		if (version) {
-			void checkForUpdate(version).then((info) => {
-				update = info;
-			});
-		}
-
 		// First-run detection + initial backend setup. Three paths:
 		//   1. Remote-inference mode active → skip the local sidecar
 		//      entirely, show a "remote" status label in the UI, and
@@ -968,15 +961,7 @@
 	<header>
 		<h1>
 			Haruspex{#if version}<span class="version">{version}</span>{/if}
-			{#if update}
-				<a
-					class="update-link"
-					href={update.url}
-					title="Version {update.version} is available on GitHub"
-				>
-					New version available
-				</a>
-			{/if}
+			{#if version}<AppUpdateBadge currentVersion={version} />{/if}
 		</h1>
 		<div class="header-right">
 			<LeanModeBadge />
@@ -1180,22 +1165,6 @@
 		font-size: 0.8rem;
 		font-weight: 400;
 		color: var(--text-secondary);
-	}
-
-	.update-link {
-		margin-left: 0.6em;
-		font-size: 0.75rem;
-		font-weight: 500;
-		color: var(--accent);
-		text-decoration: none;
-		padding: 2px 8px;
-		border: 1px solid var(--accent);
-		border-radius: 10px;
-		cursor: pointer;
-	}
-
-	.update-link:hover {
-		background: color-mix(in srgb, var(--accent) 12%, transparent);
 	}
 
 	.header-right {
