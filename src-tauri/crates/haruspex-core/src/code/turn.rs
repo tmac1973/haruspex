@@ -440,6 +440,7 @@ impl CodeTurnService {
             interaction,
             external,
             std::collections::HashSet::new(),
+            Default::default(),
         )
     }
 
@@ -449,12 +450,13 @@ impl CodeTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
         denied_tools: std::collections::HashSet<String>,
+        command_reach: crate::agent::CommandReach,
     ) -> Result<CodeTurnAck, String> {
         self.start_turn(
             req,
             interaction,
             external,
-            denied_tools,
+            (denied_tools, command_reach),
             HostTurnOptions::default(),
         )
     }
@@ -467,13 +469,7 @@ impl CodeTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
         host: HostTurnOptions,
     ) -> Result<CodeTurnAck, String> {
-        self.start_turn(
-            req,
-            interaction,
-            external,
-            std::collections::HashSet::new(),
-            host,
-        )
+        self.start_turn(req, interaction, external, Default::default(), host)
     }
 
     fn start_turn(
@@ -481,7 +477,10 @@ impl CodeTurnService {
         req: CodeSendTurnRequest,
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
-        denied_tools: std::collections::HashSet<String>,
+        (denied_tools, command_reach): (
+            std::collections::HashSet<String>,
+            crate::agent::CommandReach,
+        ),
         host: HostTurnOptions,
     ) -> Result<CodeTurnAck, String> {
         let scope = self.core.scopes.get(req.user_id.as_deref())?;
@@ -653,6 +652,7 @@ impl CodeTurnService {
             None => step_limit_for(&self.core.db, &scope.db, CODE_STEP_LIMIT),
         };
         cfg.denied_tools = denied_tools;
+        cfg.command_reach = command_reach;
         cfg.mcp_allowlist = Some(mcp_tools);
         cfg.steering = steering.clone();
 

@@ -26,6 +26,21 @@ const CREDENTIAL_DIRS: &[&str] = &[
     ".config/gcloud",
 ];
 
+/// Whether `canon` is in one of `roots`, or in the `-worktrees` folder
+/// beside one, where Code puts a repository's worktrees: a server
+/// user's folders (`crate::workspaces`). `canon` is canonical.
+pub fn inside_folders(canon: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let worktrees = root.file_name().map(|name| {
+            let mut name = name.to_os_string();
+            name.push("-worktrees");
+            root.with_file_name(name)
+        });
+        canon.starts_with(&root) || worktrees.is_some_and(|w| canon.starts_with(w))
+    })
+}
+
 /// Check a working directory a Remote control client asked for, and return it
 /// canonicalized. A workspace bounds what the file tools reach, so it has to
 /// be a project folder: not a filesystem root or a top-level folder, not a

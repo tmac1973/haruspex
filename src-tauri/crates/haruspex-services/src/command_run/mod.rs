@@ -293,6 +293,56 @@ pub async fn run_command_capture(
     memory_limit_percent: Option<u8>,
     sandbox: Option<CommandSandbox>,
 ) -> Result<RunCommandResult, String> {
+    capture(
+        command,
+        cwd,
+        timeout_secs,
+        command_id,
+        shell,
+        memory_limit_percent,
+        sandbox.map(Confinement::Sandbox),
+    )
+    .await
+}
+
+/// [`run_command_capture`] in the command sandbox, writing only in
+/// `confine`'s folders: a server user's command (`run_command` for someone
+/// who isn't an admin).
+pub async fn run_command_capture_confined(
+    command: String,
+    cwd: String,
+    timeout_secs: Option<u64>,
+    command_id: String,
+    memory_limit_percent: Option<u8>,
+    confine: command_sandbox::Confine,
+) -> Result<RunCommandResult, String> {
+    capture(
+        command,
+        cwd,
+        timeout_secs,
+        command_id,
+        None,
+        memory_limit_percent,
+        Some(Confinement::Folders(confine)),
+    )
+    .await
+}
+
+/// How a command is held in.
+enum Confinement {
+    Sandbox(CommandSandbox),
+    Folders(command_sandbox::Confine),
+}
+
+async fn capture(
+    command: String,
+    cwd: String,
+    timeout_secs: Option<u64>,
+    command_id: String,
+    shell: Option<ShellSelection>,
+    memory_limit_percent: Option<u8>,
+    sandbox: Option<Confinement>,
+) -> Result<RunCommandResult, String> {
     // A WSL session runs inside the distro: its cwd is a Linux path the Windows
     // host can't stat, and the dir is set via `wsl --cd` rather than current_dir.
     let wsl_distro = match &shell {
@@ -316,7 +366,8 @@ pub async fn run_command_capture(
         Some(_) if is_wsl => {
             return Err("The network sandbox isn't available in WSL.".to_string());
         }
-        Some(sandbox) => command_sandbox::sandboxed(cmd, &cwd, sandbox)?,
+        Some(Confinement::Sandbox(sandbox)) => command_sandbox::sandboxed(cmd, &cwd, sandbox)?,
+        Some(Confinement::Folders(confine)) => command_sandbox::confined(cmd, &confine)?,
         None => cmd,
     };
     // The host's memory ceiling is a host-Linux scope; a WSL command's is set

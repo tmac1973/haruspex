@@ -481,8 +481,46 @@ fn background_started(started: &BackgroundStarted, watch: bool) -> String {
     }
 }
 
+#[cfg(test)]
+mod confined_folder_tests {
+    use super::confined_folder;
+
+    /// A confined turn's command runs in one of its user's folders or a
+    /// worktree beside one, and nowhere else, not even with no folder set.
+    #[test]
+    fn a_confined_command_runs_only_in_its_users_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        for d in ["bob/proj", "bob-worktrees/x", "ann"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let folders = vec![base.join("bob")];
+        assert!(confined_folder(Some(&base.join("bob/proj")), &folders).is_ok());
+        assert!(confined_folder(Some(&base.join("bob-worktrees/x")), &folders).is_ok());
+        assert!(confined_folder(Some(&base.join("ann")), &folders).is_err());
+        assert!(confined_folder(Some(&base.join("bob/../ann")), &folders).is_err());
+        assert!(confined_folder(None, &folders).is_err());
+    }
+}
+
+/// Whether a confined turn's folder is one of its user's: a command runs
+/// there or not at all.
+fn confined_folder(
+    workdir: Option<&std::path::Path>,
+    folders: &[std::path::PathBuf],
+) -> Result<(), String> {
+    let dir = workdir.ok_or("No working directory set.")?;
+    let canon = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if crate::tools::native::fs::inside_folders(&canon, folders) {
+        Ok(())
+    } else {
+        Err(format!("'{}' is outside your folders", dir.display()))
+    }
+}
+
 /// `run_command`: in the turn's terminal when it has one, else as a process
-/// of its own in the project folder.
+/// of its own in the project folder. A confined turn's terminal is its
+/// user's confined one (`rpc_shell` checks it is theirs).
 pub async fn execute_shell_command(
     args: Value,
     ctx: &ToolExecContext,
@@ -502,6 +540,19 @@ pub async fn execute_shell_command(
         }
     }
 
+    // A server user who isn't an admin: their commands stay in their
+    // folders, and one whose folder is outside them doesn't run.
+    let reach = crate::tools::reach::current();
+    let folders = match &reach {
+        crate::tools::reach::CommandReach::Own => None,
+        crate::tools::reach::CommandReach::Confined(folders) => {
+            if let Err(e) = confined_folder(ctx.workdir.as_deref(), folders) {
+                return ToolOutput::err(format!("Error: {e}"));
+            }
+            Some(folders.clone())
+        }
+    };
+
     if let Err(refusal) = approve_command(&cmd, ctx, live_pty.is_some(), host.as_deref()).await {
         return refusal;
     }
@@ -510,10 +561,17 @@ pub async fn execute_shell_command(
         let (Some(host), Some(cwd)) = (&host, ctx.workdir.as_deref()) else {
             return ToolOutput::err("Error: No working directory set.");
         };
-        return match host
-            .start_background(&cmd, cwd, &ctx.session_id, watch)
-            .await
-        {
+        let started = match &folders {
+            Some(folders) => {
+                host.start_background_confined(&cmd, cwd, &ctx.session_id, watch, folders)
+                    .await
+            }
+            None => {
+                host.start_background(&cmd, cwd, &ctx.session_id, watch)
+                    .await
+            }
+        };
+        return match started {
             Ok(started) => ToolOutput::ok(background_started(&started, watch)),
             Err(e) => ToolOutput::err(format!("Error: run_command failed: {e}")),
         };
@@ -547,7 +605,16 @@ pub async fn execute_shell_command(
                 .filter(|secs| *secs > 0)
                 .or_else(|| setting(ctx, "codeRunCommandTimeoutSecs").and_then(|v| v.as_u64()))
                 .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
-            host.run(&cmd, cwd, timeout_secs, ctx.cancel.clone()).await
+            match &folders {
+                Some(folders) => {
+                    host.run_confined(&cmd, cwd, folders, timeout_secs, ctx.cancel.clone())
+                        .await
+                }
+                None => host.run(&cmd, cwd, timeout_secs, ctx.cancel.clone()).await,
+            }
+        }
+        None if folders.is_some() => {
+            Err("this computer can't hold a command to your folders".into())
         }
         None => run_without_host(&cmd, ctx).await,
     };

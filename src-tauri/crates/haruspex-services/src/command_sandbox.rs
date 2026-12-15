@@ -779,6 +779,97 @@ mod confine_args_tests {
         assert!(Confine::from_args(vec!["--nope".into(), "x".into(), "--".into()]).is_err());
         assert!(Confine::from_args(vec!["--write".into(), "/a".into()]).is_err());
     }
+
+    /// A server user's command runs as this binary's helper, confined, with
+    /// its own program and arguments after `--`, its folder as its home and
+    /// no secret from the server's environment.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_confined_command_runs_through_the_helper_without_the_servers_secrets() {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg("make test")
+            .env("HOME", "/var/lib/haruspex-server")
+            .env("API_TOKEN", "hunter2")
+            .env("LANG", "C.UTF-8");
+        let confine = Confine {
+            writable: vec!["/srv/haruspex/bob".into()],
+            readable: Vec::new(),
+            hidden: vec!["/var/lib/haruspex-server".into()],
+            home: Some("/var/lib/haruspex-server".into()),
+        };
+        let out = confined(cmd, &confine).unwrap();
+        let std_out = out.as_std();
+        assert_eq!(std_out.get_program(), std::env::current_exe().unwrap());
+        let args: Vec<&std::ffi::OsStr> = std_out.get_args().collect();
+        assert_eq!(args[0], HELPER_FLAG);
+        assert_eq!(args[1], CONFINE_FLAG);
+        let dash = args.iter().position(|a| *a == "--").unwrap();
+        assert_eq!(&args[dash + 1..], ["sh", "-c", "make test"]);
+        let env: std::collections::HashMap<_, _> = std_out
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_os_string(), v?.to_os_string())))
+            .collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("HOME")).unwrap(),
+            "/srv/haruspex/bob"
+        );
+        assert_eq!(env.get(std::ffi::OsStr::new("LANG")).unwrap(), "C.UTF-8");
+        assert!(!env.contains_key(std::ffi::OsStr::new("API_TOKEN")));
+    }
+
+    /// Their folders, and the worktree folder beside one when it is there.
+    #[test]
+    fn a_users_folders_take_their_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(dir.path().join("a-worktrees")).unwrap();
+        assert_eq!(
+            with_worktrees(&[a.clone(), b.clone()]),
+            vec![a, b, dir.path().join("a-worktrees")]
+        );
+    }
+}
+
+/// A server user's folders, and the `<folder>-worktrees` beside each that
+/// exists, where Code puts a repository's worktrees: what their terminal and
+/// commands may write.
+pub fn with_worktrees(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = folders.to_vec();
+    for folder in folders {
+        let mut name = folder.as_os_str().to_os_string();
+        name.push("-worktrees");
+        let worktrees = PathBuf::from(name);
+        if worktrees.is_dir() {
+            out.push(worktrees);
+        }
+    }
+    out
+}
+
+/// `cmd`, a command about to run, made to run confined to `confine`'s
+/// folders as [`confined_launcher`]'s shell is: the agent's `run_command`
+/// for a server user who isn't an admin. Its environment is scrubbed (as
+/// the network sandbox's is) and its home is the first folder. Its cwd,
+/// stdio and process group are the caller's to set on the result.
+pub fn confined(
+    cmd: tokio::process::Command,
+    confine: &Confine,
+) -> Result<tokio::process::Command, String> {
+    let (exe, launcher) = confined_launcher(confine)?;
+    let std_cmd = cmd.as_std();
+    let mut env: Vec<(OsString, OsString)> = scrubbed_env(merged_env(std_cmd))
+        .into_iter()
+        .filter(|(k, _)| k != "HOME")
+        .collect();
+    env.push(("HOME".into(), confine.writable[0].clone().into()));
+    let mut out = tokio::process::Command::new(exe);
+    out.args(launcher)
+        .arg(std_cmd.get_program())
+        .args(std_cmd.get_args())
+        .env_clear()
+        .envs(env);
+    Ok(out)
 }
 
 #[cfg(not(target_os = "linux"))]

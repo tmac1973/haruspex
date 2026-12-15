@@ -438,6 +438,7 @@ pub async fn run_read_subtask(
         session_id,
         user_id: None,
         denied: None,
+        reach: &crate::agent::types::CommandReach::Own,
     };
     run_subtask_child(core, owner, descriptor, workdir, task, cancel, None).await
 }
@@ -472,6 +473,8 @@ pub struct SubtaskOwner<'a> {
     pub user_id: Option<&'a str>,
     /// The tools the parent turn may not use: the subtask may not either.
     pub denied: Option<&'a HashSet<String>>,
+    /// Where the parent turn's commands run: the subtask's run there too.
+    pub reach: &'a crate::agent::types::CommandReach,
 }
 
 /// Run one subtask in `workdir` to its report: a reader, or with `write` a
@@ -489,6 +492,7 @@ pub async fn run_subtask_child(
         session_id,
         user_id,
         denied: parent_denied,
+        reach,
     } = owner;
     let turn_id = format!("subtask-{}", uuid::Uuid::new_v4());
     let rounds = subtask_max_rounds(&core.db);
@@ -501,6 +505,7 @@ pub async fn run_subtask_child(
     // The parent turn's user: its subtasks' events are theirs too.
     cfg.scope = Some(core.scopes.get(user_id)?);
     cfg.read_only = write.is_none();
+    cfg.command_reach = reach.clone();
     cfg.workdir = Some(workdir.clone());
     cfg.max_iterations = Some(rounds);
     // Its report comes after many files are read, often with reasoning
@@ -699,6 +704,8 @@ struct SubtaskJob {
     background: bool,
     /// The tools the parent turn may not use.
     parent_denied: HashSet<String>,
+    /// Where the parent turn's commands run.
+    parent_reach: crate::agent::types::CommandReach,
 }
 
 /// What a finished subtask hands its parent.
@@ -811,6 +818,7 @@ pub async fn execute_delegate(
         },
         background,
         parent_denied: crate::agent::iteration::current_denied_tools(),
+        parent_reach: crate::agent::iteration::current_command_reach(),
     };
     if background {
         tokio::spawn(async move {
@@ -851,6 +859,7 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         slots,
         background,
         parent_denied,
+        parent_reach,
     } = job;
     let id = card.card.lock_or_recover().id.clone();
     let _running = Running::register(&id, stop.clone());
@@ -910,6 +919,7 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         session_id: &session,
         user_id: card.bus.user(),
         denied: Some(&parent_denied),
+        reach: &parent_reach,
     };
     let run = run_subtask_child(
         &core,

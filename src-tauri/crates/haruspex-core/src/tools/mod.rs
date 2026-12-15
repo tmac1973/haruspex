@@ -4,6 +4,7 @@ pub mod created_files;
 pub mod delegates;
 pub mod mcp;
 pub mod native;
+pub mod reach;
 pub mod registry;
 pub mod settings_gates;
 

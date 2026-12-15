@@ -150,7 +150,7 @@ describe('sessionRole store', () => {
 		expect(mayUseShellAgent()).toBe(true);
 	});
 
-	it("gives a user who isn't an admin the terminal Settings → Users gave them, without the agent", async () => {
+	it("gives a user who isn't an admin the terminal Settings → Users gave them, and the agent in a sandboxed one", async () => {
 		__setTransportRuntimeForTest('browser');
 		const bob = (shell: string) =>
 			new Response(JSON.stringify({ role: 'owner', user_id: 'bob', shell }), {
@@ -162,10 +162,14 @@ describe('sessionRole store', () => {
 			.mockResolvedValueOnce(bob('sandboxed'))
 			.mockResolvedValueOnce(bob('host_account'))
 			.mockResolvedValueOnce(bob('off')) as unknown as typeof fetch;
-		for (const terminal of [true, true, false]) {
+		for (const [terminal, agent] of [
+			[true, true],
+			[true, false],
+			[false, false]
+		]) {
 			await resolveSessionRole();
 			expect(mayUseShell()).toBe(terminal);
-			expect(mayUseShellAgent()).toBe(false);
+			expect(mayUseShellAgent()).toBe(agent);
 		}
 	});
 

@@ -110,11 +110,14 @@ export function mayUseShell(): boolean {
 }
 
 /**
- * Whether this client may have the Shell agent, whose tools run as the
- * server's own account: only where the terminal is that account too.
+ * Whether this client may have the Shell agent: where its terminal is the
+ * server's own account, or a sandboxed one its commands stay in. Never in a
+ * terminal that is the user's own login, whose commands would run as them.
  */
 export function mayUseShellAgent(): boolean {
-	return roleState.status === 'owner' && roleState.shell === 'own';
+	return (
+		roleState.status === 'owner' && (roleState.shell === 'own' || roleState.shell === 'sandboxed')
+	);
 }
 
 const TERMINAL_ACCESS: readonly TerminalAccess[] = ['own', 'sandboxed', 'host_account', 'off'];

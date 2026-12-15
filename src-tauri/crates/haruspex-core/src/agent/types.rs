@@ -313,6 +313,8 @@ pub struct CapPrompts {
 }
 
 /// Configuration for a single [`super::loop_driver::run_agent_loop`] execution.
+pub use crate::tools::reach::CommandReach;
+
 #[derive(Clone, Debug)]
 pub struct AgentTurnConfig {
     pub session_id: String,
@@ -348,6 +350,9 @@ pub struct AgentTurnConfig {
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
     pub denied_tools: std::collections::HashSet<String>,
+    /// Where this turn's commands run: as the app's own account, or held to
+    /// a server user's folders. A sub-agent it starts gets the same.
+    pub command_reach: CommandReach,
     /// A turn held to `tool_allowlist` still gets the tools its external
     /// delegate hosts under the names on the list. Off for a guest's turn,
     /// whose names must never reach the window's tools; on for the 3D
@@ -453,6 +458,7 @@ impl AgentTurnConfig {
             record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
+            command_reach: CommandReach::Own,
             allowlist_keeps_hosted: false,
             writable_paths: None,
             max_cost_usd: None,

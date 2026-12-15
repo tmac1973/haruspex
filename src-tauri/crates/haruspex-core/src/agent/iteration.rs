@@ -149,6 +149,12 @@ pub fn current_denied_tools() -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Where the commands of the turn whose tool call is running run: what
+/// `run_command` holds itself to, and what a sub-agent inherits.
+pub fn current_command_reach() -> crate::agent::types::CommandReach {
+    crate::tools::reach::current()
+}
+
 /// The files a call writes, as it names them: `check_3d`'s .glb too, at its
 /// `out` or, with neither `out` nor `glb: false`, beside its module under
 /// the module's name. `Err` for a command, which may write anything.
@@ -408,7 +414,10 @@ pub async fn execute_tool_batch(
                                     write_guard: config.write_guard.clone(),
                                     denied_tools: config.denied_tools.clone(),
                                 },
-                                run_tool(config, registry, exec_ctx, &tool_name, args),
+                                crate::tools::reach::with_reach(
+                                    config.command_reach.clone(),
+                                    run_tool(config, registry, exec_ctx, &tool_name, args),
+                                ),
                             )
                             .await
                     }
@@ -475,7 +484,10 @@ pub async fn execute_tool_batch(
                                         &label,
                                     ),
                                 },
-                                run_tool(config, registry, exec_ctx, &call.name, args),
+                                crate::tools::reach::with_reach(
+                                    config.command_reach.clone(),
+                                    run_tool(config, registry, exec_ctx, &call.name, args),
+                                ),
                             )
                             .await
                     }

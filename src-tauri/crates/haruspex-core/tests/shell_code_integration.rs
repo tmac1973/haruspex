@@ -188,6 +188,8 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
     svc.send_turn(
         ShellSendTurnRequest {
             user_id: None,
+            denied_tools: Default::default(),
+            command_reach: Default::default(),
             session_id: "sh-1".into(),
             content: "list files".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
@@ -472,6 +474,8 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
         .send_turn(
             ShellSendTurnRequest {
                 user_id: None,
+                denied_tools: Default::default(),
+                command_reach: Default::default(),
                 session_id: "sh-hist".into(),
                 content: "Follow up".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
@@ -1620,7 +1624,7 @@ async fn a_subtask_never_gets_a_tool_its_parent_was_denied() {
         .into_iter()
         .map(String::from)
         .collect();
-    svc.send_turn_with_denied_tools(req, None, None, denied)
+    svc.send_turn_with_denied_tools(req, None, None, denied, Default::default())
         .unwrap();
     turn_ended(&mut rx, "no-cmds").await;
 

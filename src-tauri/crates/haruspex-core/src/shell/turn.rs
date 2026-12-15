@@ -66,6 +66,15 @@ pub struct ShellSendTurnRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub user_id: Option<String>,
+    /// Tools the caller may not have the turn use, and where its commands
+    /// run (`rpc_shell::command_policy`): set by the HTTP API, never read
+    /// from a request.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub denied_tools: std::collections::HashSet<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub command_reach: crate::agent::CommandReach,
 }
 
 fn default_os() -> String {
@@ -274,6 +283,8 @@ impl ShellTurnService {
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
         cfg.mcp_allowlist = Some(mcp_tools);
+        cfg.denied_tools.extend(req.denied_tools.iter().cloned());
+        cfg.command_reach = req.command_reach.clone();
         cfg.steering = steering;
 
         let history = crate::code::turn::thread_history(req.history.unwrap_or_default());

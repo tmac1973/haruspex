@@ -29,7 +29,7 @@ pub use ephemeral::run_ephemeral_turn;
 pub use loop_driver::{run_agent_loop, AgentRuntime};
 pub use transcript::TurnTranscript;
 pub use types::{
-    AgentTurnConfig, AgentTurnResult, ChatMessage, EndTurnWhen, HostTurnOptions, ImageUrlPart,
-    MessageContent, MessageContentPart, ModelResponse, SteeringQueue, WireToolCall,
+    AgentTurnConfig, AgentTurnResult, ChatMessage, CommandReach, EndTurnWhen, HostTurnOptions,
+    ImageUrlPart, MessageContent, MessageContentPart, ModelResponse, SteeringQueue, WireToolCall,
     WireToolCallFunction,
 };

@@ -225,13 +225,13 @@ pub fn dispatch(
                     )
                 }
             }
-            let mut denied = std::collections::HashSet::new();
-            if !role.may_use_shell() || !crate::http_api::rpc_shell::is_remote_shell_allowed(state)
-            {
-                // A Code turn runs no command for someone who may not use the
-                // shell, nor when the remote shell is off: the commands run
-                // as the server's own account. Its subtasks inherit this.
+            // Who may run commands, and where (`command_policy`). A Code turn
+            // runs none at all while the remote shell is off. Its subtasks
+            // inherit this.
+            let (mut denied, mut reach) = crate::http_api::rpc_shell::command_policy(state, role);
+            if !crate::http_api::rpc_shell::is_remote_shell_allowed(state) {
                 denied.extend(crate::http_api::rpc_shell::command_tools());
+                reach = crate::agent::CommandReach::Own;
             }
             match code_svc.send_turn_with_denied_tools(
                 req,
@@ -240,6 +240,7 @@ pub fn dispatch(
                 ))),
                 None,
                 denied,
+                reach,
             ) {
                 Ok(ack) => ok_json(ack),
                 Err(e) => err_500(state, &e),

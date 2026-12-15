@@ -101,7 +101,7 @@ pub async fn notebook_chat_send(
         host,
         haruspex_core::chat::turn::TurnCaller {
             remote,
-            user_id: None,
+            ..Default::default()
         },
     )
 }
