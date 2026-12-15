@@ -112,7 +112,7 @@ Audit, guided planning and autonomous coding are coding-focused. They need a lar
 
 Download the latest release for your platform from the [Releases](https://github.com/tmac1973/haruspex/releases) page.
 
-> **Note on code signing:** the macOS app is signed and notarized by Apple. The Windows installers are **not code-signed**, so Windows SmartScreen warns you before running one; see below.
+> **Note on code signing:** the macOS app is signed and notarized by Apple. The Windows installers and everything they install are signed with Azure Artifact Signing, under the name Timothy MacDonald.
 
 ### Debian / Ubuntu
 
@@ -140,7 +140,7 @@ chmod +x Haruspex_*.AppImage
 
 Run the `.msi` or `.exe` installer. The MSVC runtime is included — nothing else to install.
 
-Because the installer is **not code-signed**, Windows SmartScreen shows a "Windows protected your PC" warning. Click **More info → Run anyway**.
+The installer is signed by Timothy MacDonald. SmartScreen can still show "Windows protected your PC" for a new release until it has been downloaded enough times. Check that **Publisher** says Timothy MacDonald, then click **More info → Run anyway**.
 
 ### macOS
 
