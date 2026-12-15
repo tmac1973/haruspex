@@ -5,6 +5,7 @@ vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
 }));
 vi.mock('#lib/stores/code/registry.svelte.ts', () => ({ getOpenSessions: () => [] }));
 vi.mock('#lib/code/db.ts', () => ({ loadCodeSession: vi.fn() }));
+vi.mock('#lib/stores/code/turnDriver.ts', () => ({ runSessionTurn: vi.fn() }));
 
 import { encodeCodeSession } from '#lib/code/session.ts';
 import { emptyUsage } from '#lib/code/usageTotals.ts';
@@ -50,26 +51,30 @@ const saved = encodeCodeSession({
 	usage: null
 });
 
-describe('a turn core started in an open session', () => {
-	it('shows running, then reads the saved thread when it ends', async () => {
-		const h = host();
-		noteTurnStarted(h, 't1');
-		expect(h.status).toBe('running');
-		expect(h.coreTurnLive).toBe(true);
+const NOTICE = 'A background command you started with watch has finished.';
 
-		await noteTurnFinished(h, 't1', () => Promise.resolve({ thread: saved }));
-		expect(h.messages).toHaveLength(3);
-		expect(h.status).toBe('idle');
-		expect(h.coreTurnLive).toBe(false);
+describe('a turn core started in an open session', () => {
+	it("is followed as the session's own turn, which saves it", async () => {
+		const h = host();
+		const follow = vi.fn(() => Promise.resolve(true));
+		noteTurnStarted(h, 't1', NOTICE, follow);
+		expect(follow).toHaveBeenCalledWith(h, { role: 'user', content: NOTICE }, { attach: 't1' });
+		expect(h.externalTurn).toBe('t1');
+
+		// Its end: the page has the turn, and doesn't read core's copy over it.
+		h.status = 'running';
+		const load = vi.fn(() => Promise.resolve({ thread: saved }));
+		await noteTurnFinished(h, 't1', load);
+		expect(load).not.toHaveBeenCalled();
 		expect(h.externalTurn).toBeNull();
-		expect(h.flushWatchNotifications).toHaveBeenCalled();
 	});
 
 	it('leaves a session running its own turn alone', async () => {
 		const h = host();
 		h.status = 'running';
-		noteTurnStarted(h, 't1');
-		expect(h.externalTurn).toBeNull();
+		const follow = vi.fn(() => Promise.resolve(true));
+		noteTurnStarted(h, 't1', NOTICE, follow);
+		expect(follow).not.toHaveBeenCalled();
 
 		const load = vi.fn(() => Promise.resolve({ thread: saved }));
 		await noteTurnFinished(h, 't1', load);
@@ -77,10 +82,10 @@ describe('a turn core started in an open session', () => {
 		expect(h.messages).toHaveLength(1);
 	});
 
-	it('reads the thread again for a turn that ended before it was seen', async () => {
+	it('reads the thread again for a turn it did not follow', async () => {
 		const h = host();
 		await noteTurnFinished(h, 't9', () => Promise.resolve({ thread: saved }));
 		expect(h.messages).toHaveLength(3);
-		expect(h.status).toBe('idle');
+		expect(h.flushWatchNotifications).toHaveBeenCalled();
 	});
 });

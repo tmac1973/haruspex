@@ -329,6 +329,47 @@ export async function runLiveCoreCodeTurn(
 	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
 		.filter(Boolean)
 		.join('\n\n');
+	try {
+		return await followCoreTurn(host, signal, hooks, tracking, descriptor.contextSize, async () => {
+			const ack = await rpc.code_send_turn({
+				req: codeTurnRequest(host, opening, images, earlier, instructions, stored.length - 1),
+				desktop: hosted.desktop
+			});
+			return ack.turnId;
+		});
+	} finally {
+		hosted.end();
+	}
+}
+
+/**
+ * Follow a Code turn core started with no page asking (on the server, the
+ * one that tells the session a watched background command has ended,
+ * `noticeTurnWatch.ts`) as this window follows its own: its text as it
+ * streams, its steps, steering and Stop. Returned as a turn run here is, for
+ * the session to commit and save the same way.
+ */
+export async function attachCoreCodeTurn(
+	host: CodeSessionHost,
+	signal: AbortSignal,
+	turnId: string,
+	hooks: CoreCodeTurnHooks,
+	tracking: { pushed: boolean }
+): Promise<CodeTurnResult> {
+	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
+	const { contextSize } = resolveBackendDescriptor(backend ?? undefined);
+	return followCoreTurn(host, signal, hooks, tracking, contextSize, () => Promise.resolve(turnId));
+}
+
+/** Follow the turn `startTurn` starts (or names) until it ends. */
+async function followCoreTurn(
+	host: CodeSessionHost,
+	signal: AbortSignal,
+	hooks: CoreCodeTurnHooks,
+	tracking: { pushed: boolean },
+	contextSize: number,
+	startTurn: () => Promise<string>
+): Promise<CodeTurnResult> {
 	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event, withdrawn) =>
 		host.checkpointGate.prompt(event, signal, withdrawn)
 	);
@@ -336,20 +377,16 @@ export async function runLiveCoreCodeTurn(
 	const rounds = roundPlacer(host);
 	let turnId: string | null = null;
 	let streamed = '';
-	const usage = usageReporter(hooks, descriptor.contextSize);
+	const usage = usageReporter(hooks, contextSize);
 	let ending: CoreTurnEnding = { how: 'complete' };
 	try {
 		streamed = await awaitCoreTurn({
 			sessionId: host.id,
 			signal,
 			startTurn: async () => {
-				const ack = await rpc.code_send_turn({
-					req: codeTurnRequest(host, opening, images, earlier, instructions, stored.length - 1),
-					desktop: hosted.desktop
-				});
-				turnId = ack.turnId;
+				turnId = await startTurn();
 				hooks.onAdmitted();
-				return ack.turnId;
+				return turnId;
 			},
 			cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
 			onDelta: (full) => {
@@ -368,7 +405,6 @@ export async function runLiveCoreCodeTurn(
 		ending = signal.aborted ? { how: 'aborted' } : { how: 'error', message: errMessage(e) };
 	} finally {
 		unregisterCheckpoint();
-		hosted.end();
 	}
 	await steps.settled();
 	// A turn that never started left nothing in core, and what core holds

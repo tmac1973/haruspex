@@ -832,9 +832,9 @@ followed by the server, which has no window to do it: when the command ends,
 the session gets its notice turn as the user whose turn started it, with
 that turn's tools and folders, once the session has no turn running. Core
 saves the turn into the session's thread, so it is there whether or not a
-browser has the session open. One that has it open shows the turn running,
-takes a message as steering and Stop as stopping it, and shows the result
-when it ends (not word by word). The turn asks nobody anything: a command
+browser has the session open. One that has it open follows the turn as its
+own: the text streams in, its steps show, a message steers it and Stop stops
+it. The turn asks nobody anything: a command
 it would need approved (a read-only session's) is declined. A command
 stopped before it ends, or one the server stops when it shuts down, gets no
 notice.
