@@ -82,6 +82,9 @@ pub struct Server {
     pub mcp_installer: haruspex_services::mcp::McpInstaller,
     pub tasks: BackgroundTasks,
     pub video_tasks: VideoTasks,
+    /// Code's web preview: `show_preview`'s pages, on the owner API's
+    /// origin for a browser and on loopback for Playwright.
+    pub preview: haruspex_services::preview::PreviewServer,
     /// Remote control, for an administrator's commands (`admin.rs`). Weak:
     /// Remote control's server holds this one.
     pub owner_api: std::sync::OnceLock<std::sync::Weak<haruspex_services::owner::api::OwnerApi>>,
@@ -223,6 +226,9 @@ impl HostRpcEnv for ServerHost {
     }
     fn cache_dir(&self) -> Result<PathBuf, String> {
         Ok(self.s().folders.cache.clone())
+    }
+    fn preview(&self) -> Option<&haruspex_services::preview::PreviewServer> {
+        Some(&self.s().preview)
     }
 }
 

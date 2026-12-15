@@ -93,10 +93,17 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
 
 /// The Code helpers the host runs, by tool: the id Settings → Code → Helpers
 /// switches each with (`src/lib/helpers/*/helper.ts`).
-pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d"), ("delegate_3d", "3d")];
+pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[
+    ("check_3d", "3d"),
+    ("delegate_3d", "3d"),
+    ("show_preview", "preview"),
+];
 
-/// The Code helpers' tools whose helper is off (it is until switched on),
-/// bar those the turn names itself (`named`): a job's. A Code session that
+/// The helpers that are on until switched off (`defaultOn` in their
+/// `helper.ts`); every other is off until switched on.
+const CODE_HELPERS_ON_BY_DEFAULT: &[&str] = &["preview"];
+
+/// The Code helpers' tools whose helper is off, bar those the turn names itself (`named`): a job's. A Code session that
 /// chose its own helpers (`session`, the ids it stored) has those, whatever
 /// Settings says (`sessionHelpers`).
 pub fn code_helpers_switched_off(
@@ -111,13 +118,11 @@ pub fn code_helpers_switched_off(
         .filter(|(tool, helper)| {
             let on = match session {
                 Some(chosen) => chosen.iter().any(|id| id == helper),
-                None => {
-                    helpers
-                        .as_ref()
-                        .and_then(|h| h.get(*helper))
-                        .and_then(Value::as_bool)
-                        == Some(true)
-                }
+                None => helpers
+                    .as_ref()
+                    .and_then(|h| h.get(*helper))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(CODE_HELPERS_ON_BY_DEFAULT.contains(helper)),
             };
             !on && !named(tool)
         })
@@ -215,17 +220,32 @@ mod tests {
     }
 
     #[test]
+    fn web_preview_is_on_until_switched_off() {
+        let (_dir, db) = db();
+        let code_turn = |_: &str| false;
+        let off = || code_helpers_switched_off(&db, None, None, code_turn);
+        assert!(!off().contains(&"show_preview"));
+        save(&db, "codeHelpers", json!({ "preview": false }));
+        assert!(off().contains(&"show_preview"));
+        save(&db, "codeHelpers", json!({ "preview": true }));
+        assert!(!off().contains(&"show_preview"));
+    }
+
+    #[test]
     fn a_code_session_that_chose_its_helpers_has_those_whatever_settings_says() {
         let (_dir, db) = db();
         let code_turn = |_: &str| false;
         let chose = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // Off in Settings, on in the session.
-        assert!(code_helpers_switched_off(&db, None, Some(&chose(&["3d"])), code_turn).is_empty());
+        assert!(
+            code_helpers_switched_off(&db, None, Some(&chose(&["3d", "preview"])), code_turn)
+                .is_empty()
+        );
         // On in Settings, left out by the session.
         save(&db, "codeHelpers", json!({ "3d": true }));
         assert_eq!(
             code_helpers_switched_off(&db, None, Some(&chose(&[])), code_turn),
-            ["check_3d", "delegate_3d"]
+            ["check_3d", "delegate_3d", "show_preview"]
         );
     }
 

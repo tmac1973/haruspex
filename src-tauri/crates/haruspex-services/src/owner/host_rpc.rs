@@ -83,6 +83,11 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     fn audio_output_devices(&self) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
+    /// Where a Code session's web pages are served to a browser
+    /// (`crate::preview`); none where a window shows them.
+    fn preview(&self) -> Option<&crate::preview::PreviewServer> {
+        None
+    }
 }
 
 /// [`HostRpc`] over a [`HostRpcEnv`].
@@ -463,6 +468,16 @@ struct TaskOwned {
     owner: String,
 }
 
+/// `preview_serve`: a page of a Code session's, relative to its folder. The
+/// folder is the session's own, read from the caller's tables: a browser
+/// can't name one.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewServeArgs {
+    session_id: String,
+    path: String,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("image_rehydrate_local", HostRpcAccess::Drive),
@@ -584,6 +599,8 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("task_list", HostRpcAccess::Read),
     ("task_cancel", HostRpcAccess::Drive),
     ("task_take_notices", HostRpcAccess::Drive),
+    // Code's web preview: a session's page, on this server's own origin.
+    ("preview_serve", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for EnvHostRpc {
@@ -599,6 +616,25 @@ impl HostRpc for EnvHostRpc {
 }
 
 /// The background task registry, once it is set up.
+/// The address of `a.path` in the caller's session `a.session_id`, on the
+/// owner API's origin.
+fn preview_serve(
+    preview: &crate::preview::PreviewServer,
+    user: &UserDb,
+    who: Option<&str>,
+    a: &PreviewServeArgs,
+) -> Result<Value, String> {
+    let session = user
+        .load_code_session(&a.session_id)
+        .map_err(|_| "That Code session isn't here.".to_string())?;
+    if session.wsl_distro.is_some() {
+        return Err("Previews don't work for WSL folders yet.".into());
+    }
+    let key = crate::preview::user_session_key(who, &session.id);
+    let served = preview.map(&key, &session.root, &a.path)?;
+    Ok(json!({ "url": served.web_path() }))
+}
+
 fn tasks(env: &dyn HostRpcEnv) -> Result<&BackgroundTasks, String> {
     env.tasks()
         .ok_or_else(|| "Background tasks aren't ready yet.".to_string())
@@ -810,6 +846,13 @@ async fn call(
         "task_take_notices" => {
             let a: TaskOwned = parse(args)?;
             to_json(tasks(e)?.for_user(who).take_notices(&a.owner))
+        }
+        "preview_serve" => {
+            let a: PreviewServeArgs = parse(args)?;
+            let Some(preview) = e.preview() else {
+                return Err("Previews open in the Haruspex window on that computer.".into());
+            };
+            to_json(preview_serve(preview, &user()?, who, &a)?)
         }
         "list_models" => to_json(e.models().list_models().await),
         "get_active_model_path" => {
@@ -1365,6 +1408,42 @@ async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_is_of_the_callers_own_session_folder() {
+        let site = tempfile::tempdir().unwrap();
+        std::fs::write(site.path().join("index.html"), "x").unwrap();
+        let user = UserDb::open_in_memory();
+        let id = user
+            .create_code_session(&site.path().to_string_lossy(), None, None)
+            .unwrap()
+            .id;
+        let preview = crate::preview::PreviewServer::default();
+        let args = |session_id: &str, path: &str| PreviewServeArgs {
+            session_id: session_id.into(),
+            path: path.into(),
+        };
+        let url = preview_serve(&preview, &user, Some("u1"), &args(&id, "index.html")).unwrap();
+        let url = url["url"].as_str().unwrap();
+        assert!(
+            url.starts_with("/preview/") && url.ends_with("/index.html"),
+            "{url}"
+        );
+        // The same address the turn's `show_preview` gives it.
+        let served = preview
+            .map(
+                &crate::preview::user_session_key(Some("u1"), &id),
+                &site.path().to_string_lossy(),
+                "index.html",
+            )
+            .unwrap();
+        assert_eq!(served.web_path(), url);
+
+        assert!(preview_serve(&preview, &user, Some("u1"), &args("nope", "index.html")).is_err());
+        let outside = preview_serve(&preview, &user, Some("u1"), &args(&id, "../x.html"));
+        assert!(outside.unwrap_err().starts_with("Not inside"));
+        assert!(COMMANDS.contains(&("preview_serve", HostRpcAccess::Drive)));
+    }
 
     #[test]
     fn only_an_admin_changes_the_servers_mcp_servers() {

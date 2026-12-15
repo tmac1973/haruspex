@@ -82,6 +82,8 @@ pub struct OwnerApi {
     /// command line and Settings → Remote control say (it may sit behind a
     /// reverse proxy on loopback).
     guest_opens_network: std::sync::atomic::AtomicBool,
+    /// Code's web preview on the owner API's origin (`crate::preview`).
+    preview: Mutex<Option<crate::preview::PreviewServer>>,
 }
 
 /// What Settings → Guest chat asks of the server: the link's token, and who
@@ -149,6 +151,7 @@ impl OwnerApi {
             trusted_proxies: Mutex::new(Arc::default()),
             metrics: Mutex::new(None),
             guest_opens_network: std::sync::atomic::AtomicBool::new(true),
+            preview: Mutex::new(None),
         }
     }
 
@@ -176,6 +179,7 @@ impl OwnerApi {
             trusted_proxies: Mutex::new(Arc::default()),
             metrics: Mutex::new(None),
             guest_opens_network: std::sync::atomic::AtomicBool::new(true),
+            preview: Mutex::new(None),
         }
     }
 
@@ -245,6 +249,11 @@ impl OwnerApi {
 
     pub fn set_metrics(&self, metrics: Arc<super::metrics::Metrics>) {
         *self.metrics.lock_or_recover() = Some(metrics);
+    }
+
+    /// Serve Code's web preview at `/preview/` from the next start.
+    pub fn set_preview(&self, preview: crate::preview::PreviewServer) {
+        *self.preview.lock_or_recover() = Some(preview);
     }
 
     /// Stop the HTTPS listener and flush any pending device updates on app exit
@@ -470,6 +479,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         users: host.users(),
         trusted_proxies: api.trusted_proxies.lock_or_recover().clone(),
         metrics: api.metrics.lock_or_recover().clone(),
+        preview: api.preview.lock_or_recover().clone(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -694,6 +704,7 @@ mod tests {
             users: None,
             trusted_proxies: Default::default(),
             metrics: None,
+            preview: None,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();
