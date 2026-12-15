@@ -213,6 +213,22 @@ impl ShellManager {
         f(session)
     }
 
+    /// Close every terminal of server user `owner`, when they are removed.
+    /// Returns the ids closed, for the caller to end their Shell turns.
+    pub fn close_owners(&self, owner: &str) -> Vec<SessionId> {
+        let mut sessions = self.sessions.lock_or_recover();
+        let ids: Vec<SessionId> = sessions
+            .iter()
+            .filter(|(_, s)| s.owner.as_deref() == Some(owner))
+            .map(|(id, _)| *id)
+            .collect();
+        // Dropping a session kills it.
+        for id in &ids {
+            sessions.remove(id);
+        }
+        ids
+    }
+
     pub fn shutdown_all(&self) {
         self.sessions.lock_or_recover().clear();
     }

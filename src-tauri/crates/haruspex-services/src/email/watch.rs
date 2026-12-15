@@ -458,6 +458,18 @@ impl UserEmailWatches {
         }
     }
 
+    /// Stop `user`'s watchers, when they are removed, without waiting for the
+    /// next [`Self::sync_all`].
+    pub fn stop_user(&self, user: &str) {
+        if let Some(watch) = self
+            .by_user
+            .lock_or_recover()
+            .remove(&Some(user.to_string()))
+        {
+            watch.stop_all();
+        }
+    }
+
     /// Stop every user's watchers, on exit.
     pub fn stop_all(&self) {
         for (_, watch) in self.by_user.lock_or_recover().drain() {

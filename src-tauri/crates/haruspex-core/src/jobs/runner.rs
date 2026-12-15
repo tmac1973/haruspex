@@ -348,6 +348,31 @@ impl JobRunner {
         }
     }
 
+    /// Cancel every queued and running run of `user`, and the follow-ups of
+    /// mail that arrived for them, when they are removed. Returns how many
+    /// runs were cancelled.
+    pub fn stop_user(&self, user: &str) -> usize {
+        let cancelled = {
+            let guard = self.shared.active.lock_or_recover();
+            guard
+                .values()
+                .filter(|e| e.user.as_deref() == Some(user))
+                .map(|e| e.cancel.cancel())
+                .count()
+        };
+        self.shared
+            .arrivals
+            .lock_or_recover()
+            .retain(|(owner, _), follow_ups| {
+                let theirs = owner.as_deref() == Some(user);
+                if theirs {
+                    follow_ups.cancel.cancel();
+                }
+                !theirs
+            });
+        cancelled
+    }
+
     /// Queue a run nobody is there to answer for.
     pub fn run_now(&self, scope: &UserScope, job_id: i64, trigger: &str) -> Result<i64, String> {
         self.run_now_with_delegate(
@@ -511,21 +536,34 @@ pub(crate) fn resolve_columns_descriptor(
     crate::inference::resolve_override_from_db(&core.db, core.secrets.as_ref(), Some(&own))
 }
 
+/// How runs share the runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Serial {
+    /// Side by side.
+    No,
+    /// Each user's runs one at a time (Jobs → One run at a time): one
+    /// person's runs never wait for another's.
+    PerUser,
+    /// Every run one at a time, whoever's: the machine can take no more
+    /// (lean mode, a model too small to share, the test switch).
+    All,
+}
+
 /// Whether run `me` may start now, beside the runs already there. It waits
 /// behind a queued run of higher priority, and, when runs go one at a time,
 /// behind every running run and every earlier run of its own priority.
 /// Side by side, it waits for a running run of the same job or the same
-/// working folder.
-fn can_start_now(
-    active: &HashMap<RunKey, ActiveEntry>,
-    me: &ActiveEntry,
-    one_at_a_time: bool,
-) -> bool {
+/// working folder. Priority and [`Serial::PerUser`] weigh only its owner's
+/// runs; a folder is in use whoever uses it.
+fn can_start_now(active: &HashMap<RunKey, ActiveEntry>, me: &ActiveEntry, serial: Serial) -> bool {
     let same_run = |e: &ActiveEntry| e.run_id == me.run_id && e.user == me.user;
     active.values().filter(|e| !same_run(e)).all(|e| {
+        let theirs_too = serial == Serial::All || e.user == me.user;
+        let one_at_a_time = serial != Serial::No && theirs_too;
         if !e.running {
-            let ahead = e.priority < me.priority
-                || (one_at_a_time && e.priority == me.priority && e.run_id < me.run_id);
+            let ahead = theirs_too
+                && (e.priority < me.priority
+                    || (one_at_a_time && e.priority == me.priority && e.run_id < me.run_id));
             return !ahead;
         }
         if one_at_a_time || (e.job_id == me.job_id && e.user == me.user) {
@@ -539,17 +577,22 @@ fn can_start_now(
 }
 
 impl Shared {
-    /// Whether runs go one at a time now: the test switch, Jobs → One run at a
-    /// time, lean mode, or a model too small to share.
-    fn one_at_a_time(&self, descriptor: &BackendDescriptor) -> bool {
-        if self.serialize_all.load(Ordering::SeqCst)
-            || descriptor.capability_tier == ModelCapabilityTier::SmallLean
-        {
-            return true;
-        }
+    /// Whether runs go one at a time now: every run with the test switch,
+    /// lean mode, or a model too small to share; each user's with Jobs → One
+    /// run at a time.
+    fn serial(&self, descriptor: &BackendDescriptor) -> Serial {
         let ui = ui_settings(&self.core.db);
         let on = |key: &str| ui.get(key).and_then(Value::as_bool).unwrap_or(false);
-        on("jobsOneAtATime") || on("leanMode")
+        if self.serialize_all.load(Ordering::SeqCst)
+            || descriptor.capability_tier == ModelCapabilityTier::SmallLean
+            || on("leanMode")
+        {
+            Serial::All
+        } else if on("jobsOneAtATime") {
+            Serial::PerUser
+        } else {
+            Serial::No
+        }
     }
 
     /// Hold the computer awake while a run that asks for it is queued or
@@ -588,12 +631,12 @@ impl Shared {
             if cancel.is_cancelled() {
                 return false;
             }
-            let one_at_a_time = self.one_at_a_time(descriptor);
+            let serial = self.serial(descriptor);
             {
                 let mut active = self.active.lock_or_recover();
                 let may_start = active
                     .get(key)
-                    .is_some_and(|me| can_start_now(&active, me, one_at_a_time));
+                    .is_some_and(|me| can_start_now(&active, me, serial));
                 if may_start {
                     if let Some(me) = active.get_mut(key) {
                         me.running = true;
@@ -799,9 +842,12 @@ mod tests {
             entry(3, 11, Some("/repo"), false, 0),
             entry(4, 12, Some("/other"), false, 0),
         ]);
-        assert!(!can_start_now(&runs, at(&runs, 2), false), "same job");
-        assert!(!can_start_now(&runs, at(&runs, 3), false), "same folder");
-        assert!(can_start_now(&runs, at(&runs, 4), false));
+        assert!(!can_start_now(&runs, at(&runs, 2), Serial::No), "same job");
+        assert!(
+            !can_start_now(&runs, at(&runs, 3), Serial::No),
+            "same folder"
+        );
+        assert!(can_start_now(&runs, at(&runs, 4), Serial::No));
     }
 
     #[test]
@@ -816,11 +862,11 @@ mod tests {
         let bobs = |run_id| &runs[&RunKey::new(Some("bob"), run_id)];
         assert_eq!(runs.len(), 3, "run 1 is Ann's and Bob's");
         assert!(
-            can_start_now(&runs, bobs(1), false),
+            can_start_now(&runs, bobs(1), Serial::No),
             "Bob's job 10 isn't Ann's"
         );
         assert!(
-            !can_start_now(&runs, bobs(2), false),
+            !can_start_now(&runs, bobs(2), Serial::No),
             "the folder is the same"
         );
     }
@@ -832,16 +878,44 @@ mod tests {
             entry(2, 11, None, false, 0),
             entry(3, 12, None, false, 0),
         ]);
-        assert!(can_start_now(&runs, at(&runs, 2), true));
-        assert!(!can_start_now(&runs, at(&runs, 3), true), "run 2 is ahead");
-        assert!(!can_start_now(&runs, at(&runs, 1), true), "lower priority");
+        assert!(can_start_now(&runs, at(&runs, 2), Serial::All));
+        assert!(
+            !can_start_now(&runs, at(&runs, 3), Serial::All),
+            "run 2 is ahead"
+        );
+        assert!(
+            !can_start_now(&runs, at(&runs, 1), Serial::All),
+            "lower priority"
+        );
 
         let busy = active(vec![
             entry(1, 10, None, true, 3),
             entry(2, 11, None, false, 0),
         ]);
-        assert!(!can_start_now(&busy, at(&busy, 2), true));
-        assert!(can_start_now(&busy, at(&busy, 2), false));
+        assert!(!can_start_now(&busy, at(&busy, 2), Serial::All));
+        assert!(can_start_now(&busy, at(&busy, 2), Serial::No));
+    }
+
+    /// Jobs → One run at a time holds each person to one run, and never
+    /// makes one person wait for another; lean mode holds everyone to one.
+    #[test]
+    fn one_at_a_time_is_each_users_unless_the_machine_needs_it() {
+        let mut ann = entry(1, 10, None, true, 3);
+        ann.user = Some("ann".into());
+        let mut anns_next = entry(2, 11, None, false, 3);
+        anns_next.user = Some("ann".into());
+        let mut anns_manual = entry(3, 12, None, false, 0);
+        anns_manual.user = Some("ann".into());
+        let mut bob = entry(1, 20, None, false, 3);
+        bob.user = Some("bob".into());
+        let runs = active(vec![ann, anns_next, anns_manual, bob]);
+        let of = |user: &str, run_id| &runs[&RunKey::new(Some(user), run_id)];
+        assert!(can_start_now(&runs, of("bob", 1), Serial::PerUser));
+        assert!(!can_start_now(&runs, of("ann", 2), Serial::PerUser));
+        assert!(!can_start_now(&runs, of("bob", 1), Serial::All));
+        // Ann's queued manual run ranks ahead of her own runs, not Bob's.
+        assert!(can_start_now(&runs, of("bob", 1), Serial::No));
+        assert!(!can_start_now(&runs, of("ann", 2), Serial::No));
     }
 
     #[test]
@@ -850,8 +924,8 @@ mod tests {
             entry(1, 10, None, false, 0),
             entry(2, 11, None, false, 3),
         ]);
-        assert!(!can_start_now(&runs, at(&runs, 2), false));
-        assert!(can_start_now(&runs, at(&runs, 1), false));
+        assert!(!can_start_now(&runs, at(&runs, 2), Serial::No));
+        assert!(can_start_now(&runs, at(&runs, 1), Serial::No));
     }
 
     #[test]

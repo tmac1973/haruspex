@@ -21,7 +21,7 @@ Settings → Users is there for admins only.
 - **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab as the server's own account. The last admin can't be unticked or removed.
 - **Shell** (for people who aren't admins): **Off**, **Sandboxed** (a terminal that sees only their folders) or **Own login** (their own account on the server, over ssh, which asks for that account's password). Own login needs sshd on the server and the login's name.
 - **New password…**: signs that person out of every browser.
-- **Remove**: signs them out and revokes their devices.
+- **Remove**: signs them out, revokes their devices, and stops their jobs, terminals and turns.
 
 The command line does the same: `haruspex-server users`, `add-user NAME --admin` and `reset-password NAME`.
 
@@ -41,7 +41,7 @@ If you aren't an admin, you work only in your own folders. Each person has one o
 
 ## What people who aren't admins get
 
-Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Only admins install Python packages. If an admin gave you a shell in Settings → Users → Shell, the agent in Code and your jobs run commands too, sandboxed like a sandboxed terminal and only in your folders. Set the name and email on your commits with `git config --global user.name` and `user.email` in your terminal. Without a shell neither can run commands, so an autonomous coding job stops at its first command; it reads and edits files and runs Python in its sandbox instead.
+Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Only admins install Python packages. If an admin gave you a shell in Settings → Users → Shell, the agent in Code and your jobs run commands too, sandboxed like a sandboxed terminal and only in your folders. Set the name and email on your commits with `git config --global user.name` and `user.email` in your terminal. Without a shell neither can run commands, so an autonomous coding job stops at its first command; it reads and edits files and runs Python in its sandbox instead. **1×** in Jobs holds each person to one run; nobody waits for another's.
 
 The Shell tab's terminal is there if an admin gave them one in Settings → Users → Shell. A sandboxed terminal starts in their own folder, can change only their folders, and can't see the server's data or anyone else's folders; it can reach the network. An own login terminal is their account on the server. Nobody else, admins included, can see or type into someone's terminal. The Shell tab's assistant is there with a sandboxed terminal, and works only in your own terminal and folders. It isn't offered with an own login terminal, since its commands would run as you.
 

@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 
 use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
+use haruspex_core::scope::UserScope;
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
 use haruspex_services::owner::clients::{Clients, Scope};
@@ -149,10 +150,13 @@ async fn call(
                 "user_remove" => Some(parse::<IdArgs>(args.clone())?.id),
                 _ => None,
             };
+            let removed_scope = removed
+                .as_deref()
+                .and_then(|id| host.0.core.scopes.get(Some(id)).ok());
             // A removed user's own MCP servers stop, and their tokens go.
             let own_servers = removed
                 .as_deref()
-                .and_then(|id| Some((id, host.0.core.scopes.get(Some(id)).ok()?)))
+                .zip(removed_scope.as_ref())
                 .map(|(id, scope)| {
                     haruspex_services::owner::mcp_rpc::own_servers(&host.0.db, id, &scope.db)
                 })
@@ -167,6 +171,9 @@ async fn call(
                     &own_servers,
                 )
                 .await;
+                if let Some(scope) = &removed_scope {
+                    stop_users_work(&host.0, &id, scope).await;
+                }
                 forget_user(&host.0.core.scopes, &host.0.folders.data, &id);
             }
             if cmd == "user_add" {
@@ -347,6 +354,32 @@ async fn users_call(
         }
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Stop everything a removed user has going: their job runs and the
+/// follow-ups of their mail, their inbox watchers, their terminals, their
+/// turns, and their Code sessions' background commands. Their devices are
+/// revoked already, so nothing new starts.
+async fn stop_users_work(server: &crate::host::Server, id: &str, scope: &UserScope) {
+    let runs = server.jobs.stop_user(id);
+    server.email_watch.stop_user(id);
+    let terminals = server.terminals.close_owners(id);
+    for terminal in &terminals {
+        server.shell.cancel_turn(&terminal.to_string());
+    }
+    for conversation in scope.db.list_conversations().unwrap_or_default() {
+        server.chat.cancel_turn(&conversation.id);
+    }
+    let mut commands = 0;
+    for session in scope.db.list_code_sessions().unwrap_or_default() {
+        server.code.cancel_turn(&session.id);
+        commands += server.code_bg.stop_owner(&session.id).await;
+    }
+    log::info!(
+        "[admin] stopped user {id}'s work: {runs} job run(s), {} terminal(s), {commands} \
+         background command(s)",
+        terminals.len()
+    );
 }
 
 /// A removed user's file is no longer held open. Their folder stays, for an

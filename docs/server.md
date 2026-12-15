@@ -166,7 +166,10 @@ The first user is always an admin, and takes over every device paired
 before there were users, so nothing that worked stops working. A server
 keeps at least one admin: the last one can't be demoted or removed, so
 sign-in can't be turned off again from a browser. Removing a user revokes
-their devices.
+their devices and stops what they have going: their job runs and the
+follow-ups of their mail, their inbox watchers, their terminals and the
+Shell turns in them, their chat and Code turns, and their Code sessions'
+background commands (`stop_users_work` in the server's `admin.rs`).
 
 Once a server has a user, nobody gets in without being someone:
 
@@ -361,7 +364,12 @@ with the server and follow the saved jobs and accounts, checked every
 minute. The cameras' watchers follow Settings → Cameras the same way; their
 events go to the database, with no window to show them. The PR watcher polls the pull requests
 Code sessions are bound to and saves what it sees; Auto-fix, which a window
-drives, doesn't run. The skills Haruspex ships are copied into the data folder's
+drives, doesn't run. The scheduler, the inbox watchers and the PR watcher
+go through every user's data on each pass, so a user added while the server
+runs is picked up within a minute. The cameras are the server's, an admin's
+to set up. **1×** in Jobs (`jobsOneAtATime`) holds each user to one run at a
+time, and never makes one wait for another's; lean mode, or a model too small
+to share, holds everyone to one. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
 It starts llama-server from Settings → Inference, as the app does. No page

@@ -417,6 +417,58 @@ async fn a_users_run_is_theirs_to_see_and_cancel_and_says_whose_it_is() {
     assert!(whose.iter().all(|u| u.as_deref() == Some("ann")));
 }
 
+/// Removing a user stops their runs, and only theirs.
+#[tokio::test]
+async fn stopping_a_user_cancels_their_runs_and_no_one_elses() {
+    let h = harness(vec![], 500).await;
+    let ann = h.core.scopes.get(Some("ann")).unwrap();
+    let bob = h.core.scopes.get(Some("bob")).unwrap();
+    let anns = research_job(&ann.db, "Ann's", &[("One", false)]);
+    let bobs = research_job(&bob.db, "Bob's", &[("One", false)]);
+    let ann_run = h.runner.run_now(&ann, anns, "manual").unwrap();
+    let bob_run = h.runner.run_now(&bob, bobs, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    assert_eq!(h.runner.stop_user("ann"), 1);
+    assert_eq!(wait_for_run(&ann.db, ann_run).await.status, "cancelled");
+    assert_eq!(h.runner.list_active(Some("bob")).len(), 1, "Bob's goes on");
+    assert_eq!(wait_for_run(&bob.db, bob_run).await.status, "succeeded");
+    assert_eq!(h.runner.stop_user("ann"), 0);
+}
+
+/// Jobs → One run at a time holds each person to one run at a time; one
+/// person's run never waits for another's.
+#[tokio::test]
+async fn one_at_a_time_is_each_users_own() {
+    let h = harness(vec![], 300).await;
+    put_section_value(
+        &h.core.db,
+        SettingsSection::Ui,
+        &serde_json::json!({ "jobsOneAtATime": true }),
+    )
+    .unwrap();
+    let ann = h.core.scopes.get(Some("ann")).unwrap();
+    let bob = h.core.scopes.get(Some("bob")).unwrap();
+    let first = research_job(&ann.db, "First", &[("One", false)]);
+    let second = research_job(&ann.db, "Second", &[("Two", false)]);
+    let bobs = research_job(&bob.db, "Bob's", &[("Three", false)]);
+    h.runner.run_now(&ann, first, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    h.runner.run_now(&ann, second, "manual").unwrap();
+    h.runner.run_now(&bob, bobs, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let status = |user| -> Vec<String> {
+        h.runner
+            .list_active(Some(user))
+            .into_iter()
+            .map(|r| r.status)
+            .collect()
+    };
+    assert_eq!(status("ann"), ["running", "queued"]);
+    assert_eq!(status("bob"), ["running"]);
+}
+
 #[tokio::test]
 async fn cancelling_a_run_marks_it_and_its_step_cancelled() {
     let h = harness(vec![], 500).await;
