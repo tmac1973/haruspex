@@ -23,6 +23,7 @@ mod backup;
 mod host;
 mod metrics;
 mod options;
+mod settings_rpc;
 mod tools;
 mod user_export;
 mod users;
@@ -609,6 +610,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             Arc::new(CoreNoticeTurns {
                 code: code.clone(),
                 core: core.clone(),
+                gate_shell: true,
             }),
             pr_watcher.clone(),
             Arc::new(move |title: &str, body: &str| notifier.notify(title, body)),

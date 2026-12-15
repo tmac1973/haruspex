@@ -11,7 +11,7 @@
  * what last went wrong for each camera.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CameraWatchStatus } from '#lib/ipc/gen/CameraWatchStatus.ts';
 
@@ -89,5 +89,5 @@ export async function watchCameraWatchers(): Promise<void> {
 	unlisten = await listen<CameraWatchStatus>('camera://watchers', (e) =>
 		setCameraWatchStatus(e.payload)
 	);
-	setCameraWatchStatus(await invoke<CameraWatchStatus>('camera_watch_status'));
+	setCameraWatchStatus(await rpc.camera_watch_status());
 }

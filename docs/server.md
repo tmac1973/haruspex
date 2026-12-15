@@ -443,13 +443,31 @@ paths. A server has no window, so a paired device with the Settings
 permission administers it instead. From its browser it can change
 Settings → Remote control (add devices, give them a new link, revoke them,
 turn on **Allow remote shell access**), Guest chat (see "Let guests chat"),
-API keys, Network and MCP servers,
-as well as everything any device with Settings can. Secrets can be set from
-it but are never sent back to a browser. Integrations (email, calendars),
-Skills and Cameras still need desktop commands, so their pages say they
-don't work in a browser yet. A trusted computer ("These computers", "My
-whole network") never administers, whatever Settings → Remote control
-allows it.
+API keys, Network, MCP servers, Skills and Cameras, as well as everything
+any device with Settings can. Secrets can be set from it but are never sent
+back to a browser.
+Integrations (email, calendars) still need desktop commands, so its page
+says it doesn't work in a browser yet. A trusted computer ("These
+computers", "My whole network") never administers, whatever Settings →
+Remote control allows it.
+
+Settings → Skills lists the admin's own skills (`users/<id>/skills`, or
+`<data>/skills` on a server with no users), the folders added under
+**Other skill folders**, and `~/.agents/skills` of the account the server
+runs as. **Open skills folder** and each skill's **Folder** aren't there:
+a browser can't open a folder on the server.
+
+Settings → Cameras reaches the cameras from the server, so it finds
+network cameras on the server's network and webcams plugged into it.
+**Test**'s picture and the room references come back in the page's answer
+from the server, never as a file on it. A camera is checked before anything
+reaches it: a network camera's address starts `rtsp://` or `rtsps://`, a
+webcam is a `/dev/video` device, and its password must be a camera's own.
+Each test uses the ffmpeg Settings → Video editing saved, and an alert's
+**Send test** goes from the email account as saved. The watchers follow the
+saved cameras within a minute (see "What it runs"), and
+the Activity list shows new entries when it is opened again, not as they
+are logged.
 
 Changing the port or **Listen on all networks** moves the server just after
 the page saves it, so reload the page at the new address. If the server
@@ -992,4 +1010,4 @@ with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
   (`/api/v1/op`), screen capture and keeping the computer awake.
 - Other computers: the Other computers list lives in the desktop app. A
   new device's link has no QR code.
-- Settings → Integrations, Skills and Cameras from a browser.
+- Settings → Integrations from a browser.

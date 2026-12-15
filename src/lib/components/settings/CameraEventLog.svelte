@@ -8,7 +8,7 @@
 	 */
 	import ImageViewerModal from '#lib/components/ImageViewerModal.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { listen } from '@tauri-apps/api/event';
 	import { onDestroy } from 'svelte';
 	import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
@@ -36,7 +36,7 @@
 
 	async function load() {
 		try {
-			events = await invoke<CameraEvent[]>('camera_events_list', { cameraId, limit: LIMIT });
+			events = await rpc.camera_events_list({ cameraId, limit: LIMIT });
 			error = '';
 			for (const e of events) {
 				if (e.hasThumb && !(e.id in thumbs)) void loadThumb(e.id);
@@ -48,7 +48,7 @@
 
 	async function loadThumb(id: number) {
 		try {
-			const url = await invoke<string>('camera_event_thumb', { id });
+			const url = await rpc.camera_event_thumb({ id });
 			thumbs = { ...thumbs, [id]: url };
 		} catch {
 			// Shown without a picture.
@@ -57,7 +57,7 @@
 
 	async function remove(id: number) {
 		try {
-			await invoke('camera_event_delete', { id });
+			await rpc.camera_event_delete({ id });
 			events = (events ?? []).filter((e) => e.id !== id);
 		} catch (e) {
 			error = errMessage(e);
@@ -76,11 +76,11 @@
 	async function dismiss(e: CameraEvent, addRule: boolean) {
 		const text = note.trim();
 		try {
-			await invoke('camera_event_dismiss', { id: e.id, note: text });
+			await rpc.camera_event_dismiss({ id: e.id, note: text });
 			// A room check found this change and you say it's fine: it's the room now.
 			if (e.trigger === 'room' && e.hasThumb) {
-				const jpeg = await invoke<string>('camera_event_thumb', { id: e.id });
-				await invoke('camera_reference_set', { cameraId, jpeg });
+				const jpeg = await rpc.camera_event_thumb({ id: e.id });
+				await rpc.camera_reference_set({ cameraId, jpeg });
 			}
 			if (addRule && text) {
 				setCameras(
@@ -113,7 +113,7 @@
 	async function performClearAll() {
 		confirmingClear = false;
 		try {
-			await invoke('camera_events_clear', { cameraId });
+			await rpc.camera_events_clear({ cameraId });
 			events = [];
 			thumbs = {};
 		} catch (e) {

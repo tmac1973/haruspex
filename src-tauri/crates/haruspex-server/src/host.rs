@@ -353,6 +353,13 @@ impl OwnerHost for ServerHost {
         .with_host_rpc(Arc::new(crate::admin::ServerHostRpc {
             services: EnvHostRpc(Arc::new(self.clone())),
             host: self.clone(),
+            settings: crate::settings_rpc::SettingsRpc {
+                db: s.db.clone(),
+                scopes: s.core.scopes.clone(),
+                data: s.folders.data.clone(),
+                cameras: s.cameras.clone(),
+                home: haruspex_services::env_util::home_dir(),
+            },
         }))
         .with_speech(Arc::new(haruspex_services::owner::speech::KokoSpeech {
             koko: s.koko.clone(),

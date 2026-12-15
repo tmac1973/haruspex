@@ -20,6 +20,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatCompletion, type ChatMessage } from '#lib/api.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
@@ -107,7 +108,7 @@ async function captionOne(event: CameraEvent): Promise<Stop | null> {
 		return null;
 	}
 	try {
-		const thumb = await invoke<string>('camera_event_thumb', { id: event.id });
+		const thumb = await rpc.camera_event_thumb({ id: event.id });
 		const caption = await withInferenceSlot(
 			{ consumer: 'camera', priority: 'background' },
 			async () => {
@@ -196,7 +197,7 @@ async function judgeOne(event: CameraEvent, camera: CameraConfig): Promise<Stop 
 			await saveJudgement(event, camera, j);
 			return null;
 		}
-		const thumb = await invoke<string>('camera_event_thumb', { id: event.id });
+		const thumb = await rpc.camera_event_thumb({ id: event.id });
 		const reply = await withInferenceSlot({ consumer: 'camera', priority: 'prompt' }, async () => {
 			const now = resolveBackendDescriptor();
 			if (!cameraDataAllowed(now) || !now.vision) return undefined;

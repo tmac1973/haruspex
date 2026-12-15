@@ -18,6 +18,7 @@ pub mod commands;
 pub mod detect;
 pub mod onvif;
 pub mod reference;
+pub mod rpc_args;
 pub mod shared;
 pub mod usb;
 #[cfg(target_os = "linux")]

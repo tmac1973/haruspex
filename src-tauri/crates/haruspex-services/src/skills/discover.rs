@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use super::catalog::SkillSource;
 use super::parse::{parse_skill, ParsedSkill};
-use super::SkillSource;
 
 /// Folders per source, so a stray huge directory can't stall a listing.
 const MAX_SKILLS_PER_ROOT: usize = 2000;
@@ -116,7 +116,7 @@ pub fn find<'a>(all: &'a [Found], name: &str) -> Option<&'a Found> {
 fn skill_dirs(root: &Root) -> Vec<PathBuf> {
     // A skills folder that is itself a link (`.claude/skills` →
     // `.agents/skills`), in a WSL repo, followed inside the distro.
-    let dir = crate::code_tools::wsl::follow_share_link(&root.dir);
+    let dir = crate::wsl_path::follow_share_link(&root.dir);
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
     };

@@ -296,7 +296,9 @@
 		'apiKeys',
 		'network',
 		'mcp',
-		'remote'
+		'remote',
+		'skills',
+		'cameras'
 	]);
 
 	const hostOnly = (id: Category): boolean =>

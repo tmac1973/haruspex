@@ -14,6 +14,7 @@
  *   becomes the new reference, so slow changes don't keep alerting.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { chatCompletion, type ChatMessage } from '#lib/api.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { parseModelJson } from '#lib/agent/jobs/cardResult.ts';
@@ -158,7 +159,7 @@ export type RoomOutcome =
 
 async function recentUrgent(camera: CameraConfig, now: number): Promise<string[]> {
 	try {
-		const events = await invoke<CameraEvent[]>('camera_events_list', {
+		const events = await rpc.camera_events_list({
 			cameraId: camera.id,
 			since: now - RECENT_URGENT_MS,
 			limit: 20
@@ -199,7 +200,7 @@ async function actOn(camera: CameraConfig, jpeg: string, j: RoomJudgement): Prom
 	if (j.level === 'normal') {
 		if (j.people > 0) return 'people';
 		if (j.changes.length > 0) return 'unchanged';
-		await invoke('camera_reference_set', { cameraId: camera.id, jpeg });
+		await rpc.camera_reference_set({ cameraId: camera.id, jpeg });
 		lastLogged.delete(camera.id);
 		return 'refreshed';
 	}
@@ -235,7 +236,7 @@ export async function checkRoom(camera: CameraConfig, now = Date.now()): Promise
 	if (shot.similarityToLast !== null && shot.similarityToLast >= ROOM_SAME) return 'repeat';
 	if (shot.similarity === null || !shot.reference) {
 		// The first check in this light: it becomes that light's reference.
-		await invoke('camera_reference_set', { cameraId: camera.id, jpeg: shot.jpeg });
+		await rpc.camera_reference_set({ cameraId: camera.id, jpeg: shot.jpeg });
 		return 'first-for-light';
 	}
 	const fresh = shot.referenceAt !== null && now - shot.referenceAt < REFERENCE_FRESH_MS;

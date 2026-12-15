@@ -53,6 +53,8 @@ const COMMANDS: &[&str] = &[
 pub struct ServerHostRpc {
     pub services: EnvHostRpc,
     pub host: ServerHost,
+    /// Settings → Skills and Settings → Cameras.
+    pub settings: crate::settings_rpc::SettingsRpc,
 }
 
 #[derive(Deserialize)]
@@ -142,13 +144,18 @@ fn to_json<T: serde::Serialize>(value: T) -> Result<Value, String> {
 
 impl HostRpc for ServerHostRpc {
     fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
-        if COMMANDS.contains(&cmd) {
+        if COMMANDS.contains(&cmd) || crate::settings_rpc::COMMANDS.contains(&cmd) {
             return Some(HostRpcAccess::Admin);
         }
         self.services.access(cmd)
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
+        if crate::settings_rpc::COMMANDS.contains(&cmd) {
+            let settings = self.settings.clone();
+            let cmd = cmd.to_string();
+            return Box::pin(async move { settings.call(&cmd, args, caller).await });
+        }
         if !COMMANDS.contains(&cmd) {
             return self.services.call(cmd, args, caller);
         }

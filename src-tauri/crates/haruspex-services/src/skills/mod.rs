@@ -1,6 +1,8 @@
 //! The skills Haruspex ships (`shipped`), seeded into the data folder's
-//! `skills/` at start.
+//! `skills/` at start, and finding skills on disk (`discover`, `catalog`).
 
+pub mod catalog;
+pub mod discover;
 pub mod parse;
 pub mod shipped;
 

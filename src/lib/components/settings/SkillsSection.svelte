@@ -14,6 +14,8 @@
 	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -42,12 +44,15 @@
 	let shipped = $state<ShippedSkill[]>([]);
 	let loadError = $state<string | null>(null);
 	let viewing = $state<{ name: string; body: string } | null>(null);
+	/** A browser can't open a folder on the computer Haruspex runs on. */
+	const canOpenFolders = isTauriRuntime();
 
 	async function refresh() {
 		try {
 			[skills, shipped] = await Promise.all([
 				listSkills(null),
-				invoke<ShippedSkill[] | null>('skills_shipped')
+				rpc
+					.skills_shipped()
 					.then((r) => r ?? [])
 					.catch(() => [])
 			]);
@@ -110,7 +115,7 @@
 
 	async function performRemove(name: string) {
 		try {
-			await invoke('skill_delete_user', { name });
+			await rpc.skill_delete_user({ name });
 			save({ disabled: config.disabled.filter((n) => n !== name) });
 			if (viewing?.name === name) viewing = null;
 			await refresh();
@@ -138,7 +143,7 @@
 
 	async function performRestore(name: string | null) {
 		try {
-			await invoke('skill_restore_shipped', { name });
+			await rpc.skill_restore_shipped({ name });
 			if (viewing?.name === name) viewing = null;
 			await refresh();
 		} catch (e) {
@@ -200,7 +205,9 @@
 		</span>.
 	</p>
 	<div class="actions">
-		<button class="btn btn-small" onclick={openUserFolder}>Open skills folder</button>
+		{#if canOpenFolders}
+			<button class="btn btn-small" onclick={openUserFolder}>Open skills folder</button>
+		{/if}
 		<button class="btn btn-small" onclick={refresh}>Refresh</button>
 		{#if deletedShipped.length > 0}
 			<button
@@ -253,7 +260,7 @@
 								{viewing?.name === skill.name ? 'Hide' : 'View'}
 							</button>
 						{/if}
-						{#if skill.dir}
+						{#if skill.dir && canOpenFolders}
 							<button class="btn btn-small" onclick={() => openFolder(skill.dir!)}>Folder</button>
 						{/if}
 						{#if shippedState(skill) === 'edited'}

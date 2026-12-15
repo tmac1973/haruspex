@@ -4,11 +4,13 @@
 	 * through, and the remote servers trusted with what they see and hear.
 	 * One camera's form is open at a time and saves only on its Save.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { onMount } from 'svelte';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import CameraForm from '#lib/components/settings/CameraForm.svelte';
 	import CameraEventLog from '#lib/components/settings/CameraEventLog.svelte';
 	import CameraAlertsSection from '#lib/components/settings/CameraAlertsSection.svelte';
-	import { cameraWatchStatus } from '#lib/stores/cameraActivity.svelte.ts';
+	import { cameraWatchStatus, setCameraWatchStatus } from '#lib/stores/cameraActivity.svelte.ts';
 	import { isTrustableServer, trustedServerKey } from '#lib/camera/trust.ts';
 	import { listServers } from '#lib/stores/savedServers.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
@@ -32,6 +34,15 @@
 	let logId = $state<string | null>(null);
 	let retentionDays = $state(getSettings().cameraEventRetentionDays);
 	const watchErrors = $derived(cameraWatchStatus().errors);
+	// The window follows the watchers from startup; a browser on a server asks
+	// when the section opens.
+	onMount(() => {
+		if (isTauriRuntime()) return;
+		void rpc
+			.camera_watch_status()
+			.then(setCameraWatchStatus)
+			.catch((e: unknown) => console.warn('camera_watch_status failed', e));
+	});
 	/** A camera added but not yet saved: dropped if its form is cancelled. */
 	let pending = $state<CameraConfig | null>(null);
 	const shown = $derived(pending ? [...cameras, pending] : cameras);
@@ -98,7 +109,7 @@
 
 	function remove(camera: CameraConfig) {
 		void forgetCameraPassword($state.snapshot(camera) as CameraConfig);
-		void invoke('camera_reference_clear', { cameraId: camera.id, light: null }).catch(() => {});
+		void rpc.camera_reference_clear({ cameraId: camera.id, light: null }).catch(() => {});
 		save(cameras.filter((c) => c.id !== camera.id));
 		if (openId === camera.id) openId = null;
 		if (logId === camera.id) logId = null;
