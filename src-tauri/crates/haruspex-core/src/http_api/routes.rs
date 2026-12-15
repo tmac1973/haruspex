@@ -158,6 +158,19 @@ async fn auth_create_session(
     let token = body.token.trim();
     match state.auth.redeem_or_authenticate(token) {
         Some((session_token, role)) => {
+            // A pairing code redeemed hands back the device's token; a
+            // device's own token signs it in.
+            let action = if session_token == token {
+                "sign_in"
+            } else {
+                "pair"
+            };
+            state.auth.audit(crate::http_api::AuditEvent::new(
+                Some(&role),
+                ip,
+                action,
+                crate::db::AuditOutcome::Ok,
+            ));
             let cookie = build_session_cookie(&session_token, state.secure_cookies);
             (
                 StatusCode::OK,
@@ -171,6 +184,12 @@ async fn auth_create_session(
             crate::http_api::guest_routes::admit(&state)
         }
         None => {
+            state.auth.audit(crate::http_api::AuditEvent::new(
+                None,
+                ip,
+                "pair",
+                crate::db::AuditOutcome::Refused,
+            ));
             state.auth.record_auth_failure(ip);
             (
                 StatusCode::UNAUTHORIZED,
@@ -218,10 +237,27 @@ async fn auth_login(
             .into_response();
     };
     // Hashing a password takes a while: off the async workers.
+    let name = body.name.clone();
     let signed_in = tokio::task::spawn_blocking(move || login.sign_in(&body.name, &body.password))
         .await
         .ok()
         .flatten();
+    let outcome = match signed_in {
+        Some(_) => crate::db::AuditOutcome::Ok,
+        None => crate::db::AuditOutcome::Refused,
+    };
+    // A refused name is kept only when it is a user's: what was typed may
+    // be a password in the wrong box.
+    let known = signed_in.is_none() && matches!(state.core.db.user_for_login(&name), Ok(Some(_)));
+    state.auth.audit(
+        crate::http_api::AuditEvent::new(
+            signed_in.as_ref().map(|(_, role)| role),
+            ip,
+            "sign_in",
+            outcome,
+        )
+        .with_target(known.then_some(name)),
+    );
     match signed_in {
         Some((token, role)) => {
             let cookie = crate::http_api::auth::build_login_cookie(

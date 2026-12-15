@@ -308,17 +308,19 @@ impl AuthThrottle {
         blocked
     }
 
-    fn record_failure(&self, ip: IpAddr, credential: Option<u64>) {
+    /// Count a failure; true when this one locks the address out.
+    fn record_failure(&self, ip: IpAddr, credential: Option<u64>) -> bool {
         let now = Instant::now();
         let Ok(mut map) = self.failures.lock() else {
-            return;
+            return false;
         };
         let times = map.entry(ip).or_default();
         times.retain(|(t, _)| now.duration_since(*t) < THROTTLE_WINDOW);
         if credential.is_some() && times.iter().any(|(_, c)| *c == credential) {
-            return;
+            return false;
         }
         times.push((now, credential));
+        times.len() == THROTTLE_MAX_FAILURES
     }
 
     /// The credentials a request brought, as one fingerprint.
@@ -351,6 +353,8 @@ pub struct AuthConfig {
     token_validator: Arc<RwLock<Option<Arc<dyn TokenValidator>>>>,
     token_redeemer: Arc<RwLock<Option<Arc<dyn TokenRedeemer>>>>,
     password_login: Arc<RwLock<Option<Arc<dyn PasswordLogin>>>>,
+    /// Where the audit log goes (`audit.rs`); none, and nothing is written.
+    audit: Arc<RwLock<Option<Arc<dyn crate::http_api::audit::AuditSink>>>>,
     throttle: AuthThrottle,
     guests: crate::http_api::guests::Guests,
     /// Owners only from this computer: Remote control listens on this
@@ -482,6 +486,31 @@ impl AuthConfig {
         false
     }
 
+    /// Write the audit log through `sink` (`audit.rs`), or stop writing it.
+    pub fn set_audit(&self, sink: Option<Arc<dyn crate::http_api::audit::AuditSink>>) {
+        if let Ok(mut g) = self.audit.write() {
+            *g = sink;
+        }
+    }
+
+    /// Record `event` in the audit log, if there is one.
+    pub fn audit(&self, event: crate::http_api::audit::AuditEvent) {
+        let sink = self.audit.read().ok().and_then(|g| g.clone());
+        if let Some(sink) = sink {
+            sink.record(event);
+        }
+    }
+
+    /// A failure that locked `ip` out, for the audit log.
+    fn audit_throttled(&self, ip: IpAddr) {
+        self.audit(crate::http_api::audit::AuditEvent::new(
+            None,
+            Some(ip),
+            "throttled",
+            crate::db::AuditOutcome::Refused,
+        ));
+    }
+
     pub fn is_throttled(&self, peer_ip: Option<IpAddr>) -> bool {
         peer_ip.is_some_and(|ip| self.throttle.is_blocked(ip))
     }
@@ -489,7 +518,9 @@ impl AuthConfig {
     /// Count a failed attempt: a wrong token handed in, or a wrong password.
     pub fn record_auth_failure(&self, peer_ip: Option<IpAddr>) {
         if let Some(ip) = peer_ip {
-            self.throttle.record_failure(ip, None);
+            if self.throttle.record_failure(ip, None) {
+                self.audit_throttled(ip);
+            }
         }
     }
 
@@ -498,7 +529,9 @@ impl AuthConfig {
     pub fn record_credential_failure(&self, peer_ip: Option<IpAddr>, headers: &HeaderMap) {
         if let Some(ip) = peer_ip {
             let fingerprint = self.throttle.fingerprint(headers);
-            self.throttle.record_failure(ip, Some(fingerprint));
+            if self.throttle.record_failure(ip, Some(fingerprint)) {
+                self.audit_throttled(ip);
+            }
         }
     }
 

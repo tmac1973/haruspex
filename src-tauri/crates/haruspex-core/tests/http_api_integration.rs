@@ -1695,3 +1695,113 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
         StatusCode::TOO_MANY_REQUESTS
     );
 }
+
+/// Keeps what would go in the audit log.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<haruspex_core::http_api::AuditEvent>>);
+
+impl haruspex_core::http_api::AuditSink for Recorded {
+    fn record(&self, event: haruspex_core::http_api::AuditEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Recorded {
+    fn take(&self) -> Vec<haruspex_core::http_api::AuditEvent> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+#[tokio::test]
+async fn the_audit_log_gets_who_did_what_and_from_where() {
+    use haruspex_core::db::AuditOutcome;
+    let llm_url = spawn_mock_llm().await;
+    let peer: std::net::IpAddr = "192.0.2.9".parse().unwrap();
+    let (_dir, api_url, core, auth) = spawn_api_node_from(&llm_url, Some(peer)).await;
+    let log = Arc::new(Recorded::default());
+    auth.set_audit(Some(log.clone()));
+    core.db.create_user("ann", "h", true, 0).unwrap();
+    let client = reqwest::Client::new();
+    let rpc = |cmd: &str, args: Value| {
+        client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .bearer_auth("owner-tok-123")
+            .json(&args)
+            .send()
+    };
+
+    // A settings write is recorded by its section, never its value.
+    rpc(
+        "settings_update_section",
+        json!({ "section": "network", "value": { "proxy": { "password": "p4ss" } } }),
+    )
+    .await
+    .unwrap();
+    // Reading isn't.
+    rpc("settings_get_all", json!({})).await.unwrap();
+    let rows = log.take();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.action, "settings_update_section");
+    assert_eq!(row.target.as_deref(), Some("network"));
+    assert_eq!(row.peer, Some(peer));
+    assert!(row.role.as_ref().is_some_and(|r| r.is_owner()));
+    assert!(!format!("{row:?}").contains("p4ss"));
+
+    // An administrator's command refused to someone who isn't one.
+    let refused = rpc("host_admin", json!({})).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let rows = log.take();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].action, "host_admin");
+    assert_eq!(rows[0].outcome, AuditOutcome::Refused);
+
+    // Sign-ins: the name is kept only when it's a user's.
+    let users = Arc::new(OneUser::default());
+    auth.set_password_login(Some(users.clone()));
+    let login = |name: &str, password: &str| {
+        client
+            .post(format!("{api_url}/api/v1/auth/login"))
+            .header("X-Haruspex", "1")
+            .json(&json!({ "name": name, "password": password }))
+            .send()
+    };
+    login("ann", "long enough").await.unwrap();
+    login("ann", "wrong").await.unwrap();
+    login("hunter2", "x").await.unwrap();
+    let rows = log.take();
+    let sign_ins: Vec<_> = rows
+        .iter()
+        .map(|r| (r.action.as_str(), r.outcome, r.target.as_deref()))
+        .collect();
+    assert_eq!(
+        sign_ins,
+        [
+            ("sign_in", AuditOutcome::Ok, None),
+            ("sign_in", AuditOutcome::Refused, Some("ann")),
+            ("sign_in", AuditOutcome::Refused, None),
+        ]
+    );
+    assert_eq!(
+        rows[0].role.as_ref().and_then(|r| r.user_id()),
+        Some("ann-id")
+    );
+
+    // A wrong pairing code, then the throttle, once, when it locks the
+    // address out.
+    client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "not-a-code" }))
+        .send()
+        .await
+        .unwrap();
+    for _ in 0..12 {
+        login("ann", "wrong").await.unwrap();
+    }
+    let rows = log.take();
+    assert_eq!(rows[0].action, "pair");
+    assert_eq!(rows[0].outcome, AuditOutcome::Refused);
+    let throttled: Vec<_> = rows.iter().filter(|r| r.action == "throttled").collect();
+    assert_eq!(throttled.len(), 1, "{rows:?}");
+    assert_eq!(throttled[0].peer, Some(peer));
+}

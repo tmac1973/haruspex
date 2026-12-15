@@ -6,9 +6,11 @@
 use super::*;
 
 /// The instance's own tables: its settings, users and their sign-ins, the
-/// search statistics, the cameras' events and the peers' lists.
+/// audit log, the search statistics, the cameras' events and the peers'
+/// lists.
 pub const INSTANCE_TABLES: &[&str] = &[
     "app_settings",
+    "audit_log",
     "camera_events",
     "camera_events_fts",
     "peer_lists",

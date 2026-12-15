@@ -1317,7 +1317,25 @@ impl InstanceDb {
                 expires_at INTEGER NOT NULL
             );
 
-            CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id);",
+            CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id);
+
+            -- Who did what, from where (db/audit.rs): names and ids only,
+            -- never a secret or a message. Pruned by age and count.
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                user_id TEXT,
+                user_name TEXT,
+                device_id TEXT,
+                device_name TEXT,
+                peer TEXT,
+                action TEXT NOT NULL,
+                target TEXT,
+                outcome TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log(at);",
         )
         .map_err(|e| format!("Migration failed: {}", e))?;
 
@@ -1660,6 +1678,7 @@ fn chrono_now() -> i64 {
 
 mod api_key_refs;
 mod audio;
+mod audit;
 mod camera_events;
 mod code_checkpoints;
 mod code_notices;
@@ -1692,6 +1711,7 @@ pub mod vector;
 
 pub use api_key_refs::{api_key_references_of, ApiKeyReference};
 pub use audio::AudioRow;
+pub use audit::{AuditActor, AuditEntry, AuditOutcome, AuditQuery, NewAuditEntry};
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};
 pub use code_notices::StoredNotice;

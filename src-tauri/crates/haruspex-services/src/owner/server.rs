@@ -358,6 +358,14 @@ pub async fn start(
                 }
             }
 
+            // Who did what, from where (`audit.rs`).
+            core_state
+                .auth
+                .set_audit(Some(Arc::new(super::audit::OwnerAudit::new(
+                    (*core_state.core.db).clone(),
+                    state.clients.clone(),
+                    state.users.clone(),
+                ))));
             if owner_access {
                 core_state
                     .auth
