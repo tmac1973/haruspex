@@ -3,12 +3,13 @@
 # suite runner (Windows has run-suite.ps1).
 #
 #   unit      npm run check + test, cargo clippy + test (what CI runs)
-#   e2e-app   not on macOS: tauri-driver has no WKWebView support
+#   e2e-app   the real-app tests (e2e/app): the e2e build, with its own
+#             WebDriver since macOS has none for WKWebView, driven in your
+#             desktop session
 #   smoke     the e2e build, launched in your desktop session: it starts its
 #             (stub) model server, and after a kill -9 a relaunch clears it
-#   e2e-mac   npm run e2e:mac     } added by plan/misc_futures phase 14;
-#             (needs Xcode)       } until then they say so and fail
-#   live      npm run e2e:live    }
+#   live      npm run e2e:live    } added by plan/misc_futures phase 14;
+#                                 } until then it says so and fails
 
 set -euo pipefail
 suite=${1:-unit}
@@ -65,10 +66,23 @@ case "$suite" in
         cargo test --manifest-path src-tauri/Cargo.toml --lib
         ;;
     e2e-app)
-        # tauri-driver drives WebKitGTK and WebView2 only; there is no
-        # WebDriver for the app's WKWebView. The Mac's UI suite is e2e-mac.
-        echo "e2e-app does not run on macOS: tauri-driver has no WKWebView support (use e2e-mac)"
-        exit 2
+        # Behind the lock screen WebKit counts the page as hidden and stops its
+        # animations and timers, so a toast never fades in and specs fail for
+        # no reason of their own. Say so instead.
+        # Read whole first: grep -q stopping early would fail ioreg, and pipefail the test.
+        session=$(ioreg -n Root -d1)
+        if [[ $session == *'"CGSSessionScreenIsLocked"=Yes'* ]]; then
+            echo "!! the Mac's screen is locked: unlock its desktop, then run e2e-app again"
+            exit 1
+        fi
+        # And keep the display from sleeping, and so locking, mid-run.
+        caffeinate -d -w $$ &
+        # The e2e build carries its own WebDriver on macOS (e2e/app/build.mjs).
+        export E2E_TARGET_DIR="$HOME/.haruspex-test/cache/target-e2e"
+        npm run e2e:app:build
+        # remote-test.sh's E2E_SPEC: one spec file instead of all of them.
+        spec=$(cat .remote-test-spec 2>/dev/null || true)
+        npm run e2e:app -- ${spec:+--spec "e2e/app/specs/$spec.e2e.mjs"}
         ;;
     smoke)
         # No WebDriver for WKWebView, so no settings to seed: a fresh install
@@ -113,10 +127,9 @@ case "$suite" in
         sleep 1
         kill -9 "$server" 2>/dev/null || true
         ;;
-    e2e-mac) npm_script e2e:mac ;;
     live) npm_script e2e:live ;;
     *)
-        echo "unknown suite: $suite (unit, e2e-app, smoke, e2e-mac, live)"
+        echo "unknown suite: $suite (unit, e2e-app, smoke, live)"
         exit 2
         ;;
 esac

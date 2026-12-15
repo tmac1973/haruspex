@@ -96,16 +96,19 @@ except the model (the fake LLM) and the sidecar binaries (stubs):
 
 ```bash
 npm run e2e:app:build   # debug build with the e2e identifier, stubs swapped in
-npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
+npm run e2e:app         # start the driver and run e2e/app/specs/*.e2e.mjs
 ```
 
 - **Isolated from your Haruspex.** The build uses the identifier
   `com.haruspex.app.e2e` (`src-tauri/target-e2e/tauri.e2e.conf.json`, which
   `e2e/app/build.mjs` writes from `tauri.conf.json`), so its data,
   settings and WebView storage live in their own folders. Those folders are
-  wiped before every spec file. It is built into `src-tauri/target-e2e`, so
-  swapping in stub sidecars never touches the `target/` your dev app runs
-  from.
+  wiped before every spec file. Its system keychain entries are filed under
+  that identifier too, not your Haruspex's (on macOS they are deleted before
+  every spec file, since each build is signed afresh and the Keychain would
+  ask before letting it read the last build's). It is built into
+  `src-tauri/target-e2e`, so swapping in stub sidecars never touches the
+  `target/` your dev app runs from.
 - **Stub sidecars.** `e2e/sidecar-stub/main.rs` (plain `rustc`, no
   dependencies) answers every request `200 {"status":"ok"}` on the port it is
   given, and records its pid in `$E2E_STUB_PIDS`. The build copies it over
@@ -168,15 +171,21 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
     installed WebView2. `cargo install --git
 https://github.com/chippers/msedgedriver-tool` fetches one; point
     `MSEDGEDRIVER` at it.
-  - **macOS** has no WebDriver for WKWebView, so this layer doesn't run
-    there.
-- **On the test machines:** `scripts/ci-runner/remote-test.sh windows
-e2e-app` runs it on the Windows PC, in your desktop session.
+  - **macOS:** nothing extra. Apple ships no WebDriver for WKWebView, so
+    on macOS `e2e:app:build` adds the `e2e-webdriver` Cargo feature: the app
+    carries its own WebDriver (`tauri-plugin-wdio-webdriver`) on
+    127.0.0.1:4444. Each spec file launches the app itself and attaches to
+    its `main` window. The feature refuses to build without debug
+    assertions, so it can't reach a release.
+- **On the test machines:** `scripts/ci-runner/remote-test.sh windows|mac
+e2e-app` runs it on the Windows PC or the Mac mini, in your desktop
+  session.
 - **Where it runs:**
   - **Linux:** CI's `e2e-app` job, on every PR.
   - **Windows:** the self-hosted test PC. On GitHub's hosted Windows
     runner, WebView2 never opens the debugging port msedgedriver waits for,
     although the same build passes on a desktop machine.
+  - **macOS:** the Mac mini.
 - **Failures** leave a screenshot in `e2e/app/output/`, which CI uploads.
 
 **A new spec must be seen failing once.** Break what it asserts — rename the

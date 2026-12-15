@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REMOTE, seed, useScenario, byText } from '../helpers.mjs';
+import { REMOTE, seed, useScenario, byText, choose } from '../helpers.mjs';
 
 /**
  * An audit run records what each sample spent. Run 91, a real audit, closed
@@ -19,7 +19,7 @@ describe('an audit run', () => {
 
 		await (await $('button=Jobs')).click();
 		await (await $('button=+ New')).click();
-		await (await $('select.type-select')).selectByVisibleText('Audit');
+		await choose(await $('select.type-select'), 'Audit');
 		await (await $('input[placeholder="Morning headlines"]')).setValue('E2E audit');
 		const workdir = await $('input.workdir-input');
 		if (!(await workdir.isDisplayed())) await (await byText('Where & when')).click();

@@ -22,8 +22,9 @@ There are two ways to run tests on them. They share one lock
 Suites:
 
 - `unit`, what CI runs: both machines.
-- `e2e-app`, the real-app tests (`e2e/app/`): Windows only, since there is no
-  WebDriver for macOS's web view.
+- `e2e-app`, the real-app tests (`e2e/app/`): both machines. On the Mac the
+  test build carries its own WebDriver, since Apple ships none for its web
+  view.
 - `drive` (Windows): builds the e2e app, then runs `.remote-drive.ps1` from the
   tree, a script of `scripts/drive.mjs` passes against a real model. The
   `release-test` skill keeps one (`.claude/skills/release-test/`).
@@ -32,7 +33,7 @@ Suites:
   an AppContainer needs a desktop (`docs/windows-python-sandbox.md`).
 - `smoke` (Mac): launches the e2e build on your desktop, checks it starts its
   model server, kills it outright, and checks a relaunch clears the orphan.
-- `e2e-mac` and `live`: not written yet; they say so.
+- `live`: not written yet; it says so.
 
 These machines are separate from CI's hosted `windows` and `macos` jobs.
 Those compile and unit-test on GitHub's machines, and run only on a PR
@@ -51,14 +52,8 @@ for your password through `sudo`):
     ./scripts/ci-runner/setup-macos.sh --ssh-key "<your Linux public key>"
 
 **No Apple account needed.** Apple's Command Line Tools, which Homebrew
-installs, are enough for building, the `unit` suite and the
-launch/kill/relaunch checks. Only the scripted UI tests (`e2e-mac`) need full
-Xcode, which the App Store won't give out without an Apple account.
-
-To add those later, run it again with `--with-xcode`. It installs Xcode and
-Appium's Mac2 driver, then opens System Settings so you can allow
-Accessibility and Screen Recording for Terminal. macOS doesn't let a script do
-that.
+installs, are enough for every suite, the real-app tests included.
+`--with-xcode` also installs full Xcode, which nothing here uses.
 
 **Windows.** In PowerShell opened with _Run as administrator_, from your own
 account:

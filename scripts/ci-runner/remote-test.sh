@@ -4,7 +4,8 @@
 #
 #   scripts/ci-runner/remote-test.sh mac|windows|both [suite]
 #
-# suite: unit (default), e2e-app, drive, sandbox, smoke, e2e-mac, live — see the README.
+# suite: unit (default), e2e-app, drive, sandbox, smoke, live — see the README.
+# E2E_SPEC=research runs only e2e/app/specs/research.e2e.mjs in e2e-app.
 #
 # Hosts are SSH aliases, haruspex-mac and haruspex-win, from ~/.ssh/config
 # (the setup scripts print the entry to add). Override with
@@ -34,9 +35,10 @@ pack() {
         cd "$root"
         # Written first, so `ls-files -o` lists it with the untracked files.
         git describe --always --dirty >.remote-test-rev
+        if [[ -n ${E2E_SPEC:-} ]]; then echo "$E2E_SPEC" >.remote-test-spec; fi
         git ls-files -co --exclude-standard -z |
             tar --null --ignore-failed-read -T - -czf "$out" 2>/dev/null
-        rm -f .remote-test-rev
+        rm -f .remote-test-rev .remote-test-spec
     )
 }
 
@@ -76,6 +78,10 @@ run_on() {
 [[ -n $target ]] || usage
 [[ $suite =~ ^[a-z0-9-]+$ ]] || {
     echo "bad suite name: $suite" >&2
+    exit 2
+}
+[[ ${E2E_SPEC:-} =~ ^[a-z0-9-]*$ ]] || {
+    echo "bad E2E_SPEC: $E2E_SPEC (a spec's name, as in research)" >&2
     exit 2
 }
 tgz=$(mktemp --suffix=.tgz)

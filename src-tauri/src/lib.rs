@@ -108,6 +108,9 @@ pub fn command_sandbox_helper_if_asked() {
     command_sandbox::run_helper_if_asked();
 }
 
+#[cfg(all(feature = "e2e-webdriver", not(debug_assertions)))]
+compile_error!("e2e-webdriver is for the e2e debug build only, never a release");
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Install our in-memory logger first so any logging during setup is
@@ -115,12 +118,18 @@ pub fn run() {
     // would clash with this, so we replace it.
     app_log::init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First, so a second launch hands over to the running one before
         // anything else starts: one process owns the sidecar ports.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             background::show_main(app);
-        }))
+        }));
+    // The real-app tests' WebDriver on macOS, which has none for WKWebView
+    // (e2e/app). It serves anyone on 127.0.0.1 with no key, so it is never in
+    // a release.
+    #[cfg(feature = "e2e-webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![background::HIDDEN_ARG]),
@@ -185,6 +194,7 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+            secrets::use_service(&app.config().identifier);
             secrets::init(data_dir.clone());
             let db_path = data_dir.join("haruspex.db");
             // A database Haruspex can't open (one a newer version wrote, a
