@@ -379,8 +379,41 @@ jobs:
             echo "MACOS_NOTARIZE=1"
           } >> "$GITHUB_ENV"
 
+      # Azure Artifact Signing, so SmartScreen and Smart App Control see a
+      # publisher. Tauri runs scripts/windows-sign.ps1 for every file it signs:
+      # the app, the sidecars, the .exe and .dll resources it bundles (the
+      # llama.cpp, sd-server and media libraries), NSIS's plugins and
+      # uninstaller, and both installers. A file that is already signed (node,
+      # Microsoft's runtime DLLs) keeps its own signature. The key stays in
+      # Azure; signtool reaches it through Microsoft's dlib, which signs in as
+      # the haruspex-ci-signing app with a client secret. Without the secret (a
+      # fork) the build is unsigned, as before. See docs/windows-signing.md.
+      - name: Set up Windows signing
+        id: windows-signing
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+        run: ./scripts/windows-signing-setup.sh
+
+      # The dlib is a .NET 10 assembly.
+      - name: Install .NET runtime for Windows signing
+        if: steps.windows-signing.outputs.enabled == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Build app
         shell: bash
+        env:
+          # Read by the Artifact Signing dlib when Tauri signs a Windows file;
+          # kept out of the other platforms' builds.
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
         run: |
           npm ci
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -409,7 +442,10 @@ jobs:
             NO_STRIP=1 LD_LIBRARY_PATH="$PWD/src-tauri/binaries/libs:$PWD/src-tauri/binaries:$PWD/src-tauri/binaries/sd-libs:$PWD/src-tauri/binaries/media/lib" \
               npm run tauri build -- --bundles appimage,deb,rpm ${{ matrix.tauri_args }}
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            npm run tauri build -- --bundles nsis,msi ${{ matrix.tauri_args }}
+            # WINDOWS_SIGN_CONFIG, from "Set up Windows signing", adds the
+            # signCommand; without it the build is unsigned.
+            npm run tauri build -- --bundles nsis,msi ${{ matrix.tauri_args }} \
+              ${WINDOWS_SIGN_CONFIG:+--config "$WINDOWS_SIGN_CONFIG"}
           elif [ -n "$MACOS_NOTARIZE" ]; then
             # The hardened runtime and its entitlements apply only to a
             # Developer ID build: an ad-hoc signature has no team, so library
@@ -420,6 +456,32 @@ jobs:
           else
             npm run tauri build -- ${{ matrix.tauri_args }}
           fi
+
+      # Every .exe and .dll the installers carry, and the installers
+      # themselves, must hold a valid signature: Smart App Control refuses an
+      # unsigned DLL even when the program that loads it is signed.
+      - name: Check Windows signatures
+        if: steps.windows-signing.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/haruspex.exe
+          )
+          while IFS= read -r -d '' f; do
+            files+=("$f")
+          done < <(find src-tauri/binaries -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0)
+          failed=0
+          for f in "${files[@]}"; do
+            if ! "$HARUSPEX_SIGNTOOL" verify //pa //q "$(cygpath -w "$f")" >/dev/null; then
+              echo "::error file=$f::not signed"
+              failed=$((failed + 1))
+            fi
+          done
+          echo "Checked ${#files[@]} files; $failed unsigned."
+          [ "$failed" -eq 0 ]
 
       # haruspex-server for Linux: the program beside the same sidecars,
       # libraries and web client the app bundles, with a systemd unit and an

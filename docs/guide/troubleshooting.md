@@ -62,9 +62,7 @@ Haruspex keeps the model in GPU memory. Close it to game, or use a smaller model
 
 ## The app will not open on Windows
 
-The Windows installer is not code-signed. Click **More info → Run anyway** at the SmartScreen warning.
-
-The macOS app is signed and notarized, so it opens normally.
+The installer is signed by Timothy MacDonald. SmartScreen can still warn about a new release; check the publisher, then click **More info → Run anyway**.
 
 ## "A newer version of Haruspex" used the database
 
