@@ -115,7 +115,7 @@ pub fn thread_history(history: Vec<TurnHistoryMessage>) -> ThreadHistory {
 
 /// A stored thread's messages (`[{ role, content, tool_calls?, tool_call_id? }]`,
 /// `content` a string or an array of parts) as history entries.
-fn history_from_stored_thread(items: Vec<serde_json::Value>) -> Vec<TurnHistoryMessage> {
+pub(crate) fn history_from_stored_thread(items: Vec<serde_json::Value>) -> Vec<TurnHistoryMessage> {
     items
         .into_iter()
         .filter_map(|item| {
@@ -273,6 +273,29 @@ struct TurnRecord {
     guard: Arc<TurnWriteGuard>,
     /// Set when the turn is over.
     end: Arc<Mutex<Option<TurnEnd>>>,
+    /// Turns true when the turn is over, for [`CodeTurnService::wait_for_turn`].
+    done: tokio::sync::watch::Receiver<bool>,
+}
+
+impl TurnRecord {
+    fn outcome(&self) -> CodeTurnOutcome {
+        let end = self.end.lock_or_recover().clone();
+        CodeTurnOutcome {
+            turn_id: self.turn_id.clone(),
+            added: self
+                .transcript
+                .appended()
+                .iter()
+                .map(history_message)
+                .collect(),
+            from_user: self.transcript.from_user(),
+            file_changes: self.guard.changes(),
+            finished: end.is_some(),
+            stop_reason: end.as_ref().and_then(|e| e.stop_reason.clone()),
+            error: end.as_ref().and_then(|e| e.error.clone()),
+            undelivered_steering: end.map(|e| e.undelivered_steering).unwrap_or_default(),
+        }
+    }
 }
 
 /// Read `AGENTS.md` from `repo_root` if present, capped at `AGENTS_MD_MAX_BYTES` (16 KB)
@@ -367,6 +390,10 @@ impl CodeTurnService {
         }
     }
 
+    pub(crate) fn core(&self) -> &Arc<HaruspexCore> {
+        &self.core
+    }
+
     /// How many Code turns run now, every user's.
     pub fn running_turns(&self) -> usize {
         self.active.len()
@@ -384,22 +411,30 @@ impl CodeTurnService {
     /// first turn in this run of the app.
     pub fn turn_outcome(&self, session_id: &str) -> Option<CodeTurnOutcome> {
         let record = self.turns.lock_or_recover().get(session_id).cloned()?;
-        let end = record.end.lock_or_recover().clone();
-        Some(CodeTurnOutcome {
-            turn_id: record.turn_id,
-            added: record
-                .transcript
-                .appended()
-                .iter()
-                .map(history_message)
-                .collect(),
-            from_user: record.transcript.from_user(),
-            file_changes: record.guard.changes(),
-            finished: end.is_some(),
-            stop_reason: end.as_ref().and_then(|e| e.stop_reason.clone()),
-            error: end.as_ref().and_then(|e| e.error.clone()),
-            undelivered_steering: end.map(|e| e.undelivered_steering).unwrap_or_default(),
-        })
+        Some(record.outcome())
+    }
+
+    /// What turn `turn_id` of `session_id` left, once it is over. None when
+    /// the session's latest turn is another one.
+    pub async fn wait_for_turn(&self, session_id: &str, turn_id: &str) -> Option<CodeTurnOutcome> {
+        let record = self
+            .turns
+            .lock_or_recover()
+            .get(session_id)
+            .filter(|r| r.turn_id == turn_id)
+            .cloned()?;
+        let mut done = record.done.clone();
+        // An error here is the sender gone, which only happens once it said so.
+        let _ = done.wait_for(|over| *over).await;
+        Some(record.outcome())
+    }
+
+    /// Whether `turn_id` is still the latest turn `session_id` has had.
+    pub fn is_latest_turn(&self, session_id: &str, turn_id: &str) -> bool {
+        self.turns
+            .lock_or_recover()
+            .get(session_id)
+            .is_some_and(|r| r.turn_id == turn_id)
     }
 
     pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
@@ -487,7 +522,7 @@ impl CodeTurnService {
         self.start_turn(req, interaction, external, Default::default(), host)
     }
 
-    fn start_turn(
+    pub(crate) fn start_turn(
         &self,
         req: CodeSendTurnRequest,
         interaction: Option<Arc<dyn InteractionDelegate>>,
@@ -687,6 +722,7 @@ impl CodeTurnService {
             },
         ));
         let end: Arc<Mutex<Option<TurnEnd>>> = Arc::new(Mutex::new(None));
+        let (done_tx, done) = tokio::sync::watch::channel(false);
         cfg.transcript = Some(transcript.clone());
         cfg.write_guard = Some(guard.clone());
         self.turns.lock_or_recover().insert(
@@ -696,6 +732,7 @@ impl CodeTurnService {
                 transcript,
                 guard: guard.clone(),
                 end: end.clone(),
+                done,
             },
         );
 
@@ -775,6 +812,7 @@ impl CodeTurnService {
                 undelivered_steering: steering.drain_all().iter().map(stored_content).collect(),
             });
             active.finish(&sid, &tid);
+            let _ = done_tx.send(true);
         });
 
         Ok(CodeTurnAck {

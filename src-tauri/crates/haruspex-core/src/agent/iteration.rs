@@ -111,6 +111,8 @@ struct ToolCallScope {
     /// The tools its turn may not use, which a sub-agent it starts may not
     /// use either.
     denied_tools: std::collections::HashSet<String>,
+    /// The server user whose turn it is, if any.
+    user: Option<String>,
 }
 
 tokio::task_local! {
@@ -147,6 +149,13 @@ pub fn current_denied_tools() -> std::collections::HashSet<String> {
     TOOL_CALL
         .try_with(|call| call.denied_tools.clone())
         .unwrap_or_default()
+}
+
+/// The server user whose turn's tool call is running, for a host that
+/// follows up on the call later (a watched background command). None
+/// outside a model turn's tool call, and on the desktop.
+pub fn current_turn_user() -> Option<String> {
+    TOOL_CALL.try_with(|call| call.user.clone()).ok().flatten()
 }
 
 /// Where the commands of the turn whose tool call is running run: what
@@ -419,6 +428,7 @@ pub async fn execute_tool_batch(
                                     id: step_id,
                                     write_guard: config.write_guard.clone(),
                                     denied_tools: config.denied_tools.clone(),
+                                    user: exec_ctx.bus.user().map(str::to_string),
                                 },
                                 crate::tools::reach::with_reach(
                                     config.command_reach.clone(),
@@ -480,6 +490,7 @@ pub async fn execute_tool_batch(
                                     id: call.id.clone(),
                                     write_guard: config.write_guard.clone(),
                                     denied_tools: config.denied_tools.clone(),
+                                    user: exec_ctx.bus.user().map(str::to_string),
                                     progress: StepProgress::new(
                                         exec_ctx.bus.clone(),
                                         exec_ctx.redactor.clone(),

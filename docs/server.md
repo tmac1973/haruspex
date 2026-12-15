@@ -785,8 +785,17 @@ it was started from while it runs.
 
 A Code session's `run_command` runs on the server as in the app, with
 Settings → Shell → Memory limit, and its background processes keep their logs
-under the cache folder (`code-bg/`). A watched background command isn't
-followed: no window is there to take its notice turn.
+under the cache folder (`code-bg/`). A watched background command is
+followed by the server, which has no window to do it: when the command ends,
+the session gets its notice turn as the user whose turn started it, with
+that turn's tools and folders, once the session has no turn running. Core
+saves the turn into the session's thread, so it is there whether or not a
+browser has the session open. One that has it open shows the turn running,
+takes a message as steering and Stop as stopping it, and shows the result
+when it ends (not word by word). The turn asks nobody anything: a command
+it would need approved (a read-only session's) is declined. A command
+stopped before it ends, or one the server stops when it shuts down, gets no
+notice.
 
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers

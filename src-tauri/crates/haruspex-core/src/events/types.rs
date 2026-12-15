@@ -134,6 +134,16 @@ pub enum CoreEvent {
     /// Core named a Code session after its first turn
     /// (`code::session_title`), so an open session and the list show it.
     CodeSessionRenamed { session_id: String, title: String },
+    /// A turn no page started runs in a Code session: on the server, the
+    /// turn that tells it a watched background command has ended
+    /// (`code::notice`). `finished` is false when it starts, and true once it
+    /// has ended and its messages are in the session's saved thread, for an
+    /// open session to read again.
+    CodeSessionTurn {
+        session_id: String,
+        turn_id: String,
+        finished: bool,
+    },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.
     MemoryChanged {},

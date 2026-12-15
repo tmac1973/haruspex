@@ -143,6 +143,27 @@ export async function sendToSession(
 	if (namesFrom && !sent) host.named = false;
 }
 
+/**
+ * Stop the turn core started in the session with no page asking
+ * (`noticeTurnWatch.ts`). One already over whose end never arrived stops
+ * showing.
+ */
+export function stopCoreStartedTurn(host: CodeSessionHost): void {
+	const turn = host.externalTurn;
+	if (!turn) return;
+	void rpc
+		.code_cancel_turn({ sessionId: host.id })
+		.then((ran) => {
+			if (ran || host.externalTurn !== turn) return;
+			host.externalTurn = null;
+			host.status = 'idle';
+			host.coreTurnLive = false;
+		})
+		.catch((e: unknown) => {
+			console.warn('[code] stopping the turn failed:', e);
+		});
+}
+
 /** Deliver waiting watched commands, background tasks, and PR auto-fix events. */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;

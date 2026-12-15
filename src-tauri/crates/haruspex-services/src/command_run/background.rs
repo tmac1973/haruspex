@@ -723,6 +723,15 @@ pub struct BgWatch {
     pub command: String,
     pub log_path: String,
     pub started_at_ms: u64,
+    /// The server user whose turn started it; none on the desktop.
+    #[serde(skip)]
+    pub user: Option<String>,
+    /// The tools that turn could not use, and where its commands ran: what
+    /// the turn that reports the end gets (`command_watch`).
+    #[serde(skip)]
+    pub denied_tools: std::collections::HashSet<String>,
+    #[serde(skip)]
+    pub reach: haruspex_core::agent::CommandReach,
 }
 
 pub const BG_WATCH_EVENT: &str = "code://bg-watch";

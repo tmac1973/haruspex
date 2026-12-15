@@ -31,7 +31,7 @@ checklist?: Array<ChecklistEntry>, } | { "type": "notebookChanged", notebook_id:
 /**
  * The cards added or changed; empty when that isn't known.
  */
-card_ids: Array<string>, } | { "type": "codeSessionRenamed", session_id: string, title: string, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, 
+card_ids: Array<string>, } | { "type": "codeSessionRenamed", session_id: string, title: string, } | { "type": "codeSessionTurn", session_id: string, turn_id: string, finished: boolean, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, 
 /**
  * Bytes a second, for the progress bar's speed.
  */
