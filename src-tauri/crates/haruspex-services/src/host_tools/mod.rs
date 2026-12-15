@@ -16,3 +16,4 @@ pub mod pdf_pages;
 pub mod progress;
 pub mod schemas;
 pub mod shell_interactive;
+pub mod task_notices;

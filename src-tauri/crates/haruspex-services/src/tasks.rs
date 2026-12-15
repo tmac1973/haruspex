@@ -102,6 +102,70 @@ impl TaskPatch {
     }
 }
 
+/// Where in a task's spec the policy of the turn that started it is kept:
+/// what its notice turn may do (`host_tools::task_notices`).
+pub const TURN_POLICY_KEY: &str = "turnPolicy";
+
+/// The turn that started a task, as its notice turn is held to it: the tools
+/// it could not use, where its commands ran, and the tools it was held to (a
+/// guest's).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnPolicy {
+    pub denied_tools: Vec<String>,
+    pub reach: SavedReach,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowlist: Option<Vec<String>>,
+}
+
+/// [`haruspex_core::agent::CommandReach`], as a task's spec keeps it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SavedReach {
+    Own,
+    Confined(Vec<std::path::PathBuf>),
+    /// Also what a task saved with no policy gets.
+    #[default]
+    Denied,
+}
+
+impl TurnPolicy {
+    /// The running tool call's turn's, or none outside a tool call.
+    pub fn current() -> Option<Self> {
+        use haruspex_core::agent::{iteration as call, CommandReach};
+        call::current_tool_call_id()?;
+        let mut denied_tools: Vec<String> = call::current_denied_tools().into_iter().collect();
+        denied_tools.sort();
+        let reach = match call::current_command_reach() {
+            CommandReach::Own => SavedReach::Own,
+            CommandReach::Confined(folders) => SavedReach::Confined(folders.as_ref().clone()),
+            CommandReach::Denied => SavedReach::Denied,
+        };
+        Some(Self {
+            denied_tools,
+            reach,
+            allowlist: call::current_tool_allowlist(),
+        })
+    }
+
+    /// The policy a task's spec keeps; one with none runs no commands.
+    pub fn of(task: &BackgroundTask) -> Self {
+        task.spec
+            .get(TURN_POLICY_KEY)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn command_reach(&self) -> haruspex_core::agent::CommandReach {
+        use haruspex_core::agent::CommandReach;
+        match &self.reach {
+            SavedReach::Own => CommandReach::Own,
+            SavedReach::Confined(folders) => CommandReach::Confined(Arc::new(folders.clone())),
+            SavedReach::Denied => CommandReach::Denied,
+        }
+    }
+}
+
 /// The error `update` gives for a task that no longer exists (its owner was
 /// deleted). A frontend follower treats it as a cancel.
 pub const TASK_GONE: &str = "TaskGone";
@@ -231,8 +295,14 @@ impl BackgroundTasks {
         owner: &str,
         label: &str,
         follower: TaskFollower,
-        spec: serde_json::Value,
+        mut spec: serde_json::Value,
     ) -> BackgroundTask {
+        // Started by a model's tool call: its notice turn gets that turn's reach.
+        if let (Some(policy), Some(map)) = (TurnPolicy::current(), spec.as_object_mut()) {
+            if let Ok(value) = serde_json::to_value(policy) {
+                map.insert(TURN_POLICY_KEY.into(), value);
+            }
+        }
         let prefix = match kind {
             TaskKind::VideoRender => "render",
             TaskKind::Image => "image",
@@ -381,8 +451,10 @@ impl BackgroundTasks {
         }
     }
 
-    /// The owner's ended tasks it hasn't heard about, marked heard. Marked on
-    /// the take, so a notice is never delivered twice; a crash before its
+    /// The owner's ended tasks it hasn't heard about, marked heard: what the
+    /// desktop's window and a job take. With no window, chats' and Code
+    /// sessions' notices are given by `host_tools::task_notices` instead.
+    /// Marked on the take, so a notice is never delivered twice; a crash before its
     /// turn runs loses it, and the task's card still shows the result.
     pub fn take_notices(&self, owner: &str) -> Vec<BackgroundTask> {
         let taken: Vec<BackgroundTask> = {
@@ -409,6 +481,56 @@ impl BackgroundTasks {
             self.emit(self.user(), t);
         }
         taken
+    }
+
+    /// Every user's ended tasks whose owner hasn't heard of them, for an
+    /// owner whose name starts with one of `prefixes`: by user and owner,
+    /// each owner's oldest first. Whoever handles them marks them heard
+    /// ([`Self::mark_heard`]) once the owner has been told.
+    pub fn unheard(&self, prefixes: &[&str]) -> Vec<(Option<String>, String, Vec<BackgroundTask>)> {
+        let mut by_owner: HashMap<(Option<String>, String), Vec<BackgroundTask>> = HashMap::new();
+        for e in self.lock().values() {
+            let t = &e.task;
+            if t.state.ended()
+                && !t.notice_delivered
+                && prefixes.iter().any(|p| t.owner.starts_with(p))
+            {
+                by_owner
+                    .entry((e.user.as_deref().map(str::to_string), t.owner.clone()))
+                    .or_default()
+                    .push(t.clone());
+            }
+        }
+        let mut out: Vec<_> = by_owner
+            .into_iter()
+            .map(|((user, owner), mut tasks)| {
+                tasks.sort_by_key(|t| t.ended_ms.unwrap_or(t.started_ms));
+                (user, owner, tasks)
+            })
+            .collect();
+        out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        out
+    }
+
+    /// Mark these tasks of this handle's user heard, and say so to every
+    /// page's mirror. Ones that are gone or already heard are left alone.
+    pub fn mark_heard(&self, ids: &[String]) {
+        let marked: Vec<BackgroundTask> = {
+            let mut map = self.lock();
+            ids.iter()
+                .filter_map(|id| {
+                    let e = map
+                        .get_mut(id)
+                        .filter(|e| self.mine(e) && !e.task.notice_delivered)?;
+                    e.task.notice_delivered = true;
+                    Some(e.task.clone())
+                })
+                .collect()
+        };
+        for t in &marked {
+            self.save(self.user(), t);
+            self.emit(self.user(), t);
+        }
     }
 
     /// Every owner starting `prefix` is gone (`chat:`: every conversation cleared).

@@ -1,5 +1,6 @@
 //! A Code turn no page started: on the server, the one that tells a session
-//! a background command it watched has ended. In the app the window runs
+//! a background command it watched, or a background task it started, has
+//! ended (`host_tools::{command_watch, task_notices}` in services). In the app the window runs
 //! that turn and keeps the thread; with no window, core runs it, adds it to
 //! the session's saved thread itself, and says so with
 //! `CoreEvent::CodeSessionTurn`. A page that has the session open follows
@@ -26,29 +27,18 @@ const CODE_SESSION_VERSION: u64 = 1;
 /// What a compacted thread's summary is headed with (`SUMMARY_HEADER`).
 const SUMMARY_HEADER: &str = "[Summary of this session's earlier turns. Files may have changed since: read a file again rather than relying on this.]";
 
-/// How a notice turn went.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NoticeEnd {
-    /// It ran and its messages are in the session's thread.
-    Saved,
-    /// The session had a turn running, or a newer turn replaced this one
-    /// before it ended: the notice has not been given, so try again later.
-    Busy,
-    /// The session or its folder is gone: nobody to tell.
-    Gone(String),
-    /// It could not start.
-    Failed(String),
-}
+pub use crate::notice_turn::NoticeEnd;
 
 impl CodeTurnService {
-    /// Run a turn in `session_id` that opens with `body`, as `user`, with
+    /// Run a turn in `session_id` that opens with `body` (and `images`, data
+    /// URLs), as `user`, with
     /// the tools and command reach of `policy`, and add it to the session's
     /// saved thread. Waits for the turn to end.
     pub async fn run_notice_turn(
         &self,
         user: Option<&str>,
         session_id: &str,
-        body: String,
+        (body, images): (String, Vec<String>),
         policy: (HashSet<String>, CommandReach),
     ) -> NoticeEnd {
         let scope = match self.core().scopes.get(user) {
@@ -74,7 +64,7 @@ impl CodeTurnService {
             content: body.clone(),
             thinking_enabled: None,
             reasoning_effort: row.reasoning_effort.clone(),
-            images: None,
+            images: (!images.is_empty()).then_some(images),
             history: Some(model_history(&thread)),
             read_only: row.read_only,
             custom_instructions: None,

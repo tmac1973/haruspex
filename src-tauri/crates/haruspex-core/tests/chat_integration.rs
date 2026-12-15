@@ -1003,3 +1003,116 @@ async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
     });
     assert_eq!(rx.try_recv().unwrap().user_id, None);
 }
+
+/// A background task's notice turn: core runs it in the chat and saves it,
+/// so every page that has the chat open reads the same turn, once.
+#[tokio::test]
+async fn a_notice_turn_is_saved_into_the_chat_once() {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("The song is ready.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notice.db");
+    let db = Arc::new(InstanceDb::open(&path).unwrap());
+    let user = haruspex_core::db::UserDb::open(&path).unwrap();
+    user.create_conversation("conv-n", "Songs").unwrap();
+    user.save_message("conv-n", "user", "make me a song", None, None, None)
+        .unwrap();
+    user.save_message("conv-n", "assistant", "Started.", None, None, None)
+        .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    let notice = "Background task \"Song\" finished: Made \"Song\" (30 s, seed 1).";
+    let run = || {
+        svc.run_notice_turn(
+            None,
+            "conv-n",
+            notice.into(),
+            vec![],
+            haruspex_core::chat::NoticePolicy::default(),
+        )
+    };
+    assert_eq!(run().await, haruspex_core::code::NoticeEnd::Saved);
+
+    let roles_and_text =
+        |conv: haruspex_core::db::ConversationWithMessages| -> Vec<(String, String)> {
+            conv.messages
+                .into_iter()
+                .map(|m| (m.role, m.content))
+                .collect()
+        };
+    assert_eq!(
+        roles_and_text(user.get_conversation("conv-n").unwrap()),
+        [
+            ("user".to_string(), "make me a song".to_string()),
+            ("assistant".into(), "Started.".into()),
+            ("user".into(), notice.into()),
+            ("assistant".into(), "The song is ready.".into()),
+        ]
+    );
+    // Every open page hears the turn end, and reads the chat again.
+    let mut completed = false;
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::TurnComplete { session_id, .. } = ev.event {
+            completed |= session_id == "conv-n";
+        }
+    }
+    assert!(completed);
+
+    // Asked again for the same notice once the chat has gone on: no second turn.
+    assert_eq!(run().await, haruspex_core::code::NoticeEnd::Saved);
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+    assert_eq!(user.get_conversation("conv-n").unwrap().messages.len(), 4);
+
+    // A chat that is gone has nobody to tell.
+    let end = svc
+        .run_notice_turn(
+            None,
+            "no-such-chat",
+            notice.into(),
+            vec![],
+            Default::default(),
+        )
+        .await;
+    assert!(matches!(end, haruspex_core::code::NoticeEnd::Gone(_)));
+}
+
+/// With no model to answer, the notice turn fails and is tried again later;
+/// the retry doesn't save the notice a second time.
+#[tokio::test]
+async fn a_notice_turn_that_failed_is_tried_again_without_saving_it_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notice-retry.db");
+    let db = Arc::new(InstanceDb::open(&path).unwrap());
+    let user = haruspex_core::db::UserDb::open(&path).unwrap();
+    user.create_conversation("conv-r", "Songs").unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    // Nothing listens here.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    svc.set_test_descriptor(Some(mock_descriptor(closed)));
+    let notice = "Background task \"Song\" cancelled.";
+    let run = || svc.run_notice_turn(None, "conv-r", notice.into(), vec![], Default::default());
+    assert!(matches!(
+        run().await,
+        haruspex_core::code::NoticeEnd::Failed(_)
+    ));
+
+    let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Noted.")).await;
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    assert_eq!(run().await, haruspex_core::code::NoticeEnd::Saved);
+    let messages = user.get_conversation("conv-r").unwrap().messages;
+    let notices = messages.iter().filter(|m| m.content == notice).count();
+    assert_eq!(notices, 1);
+    assert_eq!(messages.last().unwrap().content, "Noted.");
+}

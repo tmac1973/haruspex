@@ -183,6 +183,20 @@ impl UserDb {
         Ok(())
     }
 
+    /// The chat's folder, if it has one, and whether it is a notebook's chat.
+    pub fn conversation_folder(&self, id: &str) -> Result<(Option<String>, bool), String> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT working_dir, notebook_id IS NOT NULL FROM conversations WHERE id = ?1",
+            params![id],
+            |row| {
+                let dir: Option<String> = row.get(0)?;
+                Ok((dir.filter(|d| !d.trim().is_empty()), row.get::<_, bool>(1)?))
+            },
+        )
+        .map_err(|e| format!("Conversation {id}: {e}"))
+    }
+
     /// `path` is the chat's folder, or `""` for none. NULL is a chat saved
     /// before each had its own, until `adopt_conversation_working_dir`.
     pub fn set_conversation_working_dir(&self, id: &str, path: &str) -> Result<(), String> {

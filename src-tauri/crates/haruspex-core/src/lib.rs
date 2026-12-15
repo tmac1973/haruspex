@@ -40,6 +40,7 @@ pub mod models;
 pub mod net_auth;
 pub mod no_window;
 pub mod notebook_files;
+pub mod notice_turn;
 pub mod notify;
 pub mod path_util;
 pub mod prompts;

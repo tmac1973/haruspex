@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }));
 
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { isTaskNotice, joinNotices, noticeFor, taskNoticeTitle } from './noticeText.ts';
 import {
 	_resetForTests,
@@ -73,6 +74,7 @@ beforeEach(() => {
 	_resetForTests();
 	_resetTasksForTests();
 	vi.mocked(invoke).mockReset();
+	__setTransportRuntimeForTest('tauri');
 });
 
 describe('notices', () => {
@@ -163,6 +165,17 @@ describe('when a task ends', () => {
 		const notice = await takeNotices('chat:c1');
 		expect(invoke).toHaveBeenCalledWith('task_take_notices', { owner: 'chat:c1' });
 		expect(notice.text).toContain('Video render finished');
+	});
+
+	it('a browser takes none: the computer it talks to gives the turn itself', async () => {
+		__setTransportRuntimeForTest('browser');
+		try {
+			const notice = await takeNotices('chat:c1');
+			expect(notice).toEqual({ text: '', images: [] });
+			expect(invoke).not.toHaveBeenCalledWith('task_take_notices', expect.anything());
+		} finally {
+			__setTransportRuntimeForTest(null);
+		}
 	});
 });
 

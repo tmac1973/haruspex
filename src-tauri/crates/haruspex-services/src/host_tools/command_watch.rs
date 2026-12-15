@@ -69,11 +69,12 @@ impl BgSource for CodeBgManager {
 pub trait NoticeTurns: Send + Sync + 'static {
     /// Whether a turn runs in the session now.
     fn busy(&self, session: &str) -> bool;
+    /// The turn, opening with `body` and `images` (data URLs).
     async fn run(
         &self,
         user: Option<String>,
         session: String,
-        body: String,
+        body: (String, Vec<String>),
         policy: (HashSet<String>, CommandReach),
     ) -> NoticeEnd;
 }
@@ -94,7 +95,7 @@ impl NoticeTurns for CoreNoticeTurns {
         &self,
         user: Option<String>,
         session: String,
-        body: String,
+        body: (String, Vec<String>),
         (mut denied, mut reach): (HashSet<String>, CommandReach),
     ) -> NoticeEnd {
         // As for a browser's Code turn: no commands at all while the remote
@@ -272,7 +273,7 @@ impl BgWatcher {
             .run(
                 first.user.clone(),
                 session.clone(),
-                body,
+                (body, Vec::new()),
                 (first.denied_tools.clone(), first.reach.clone()),
             )
             .await;
@@ -480,7 +481,7 @@ mod tests {
             &self,
             user: Option<String>,
             session: String,
-            body: String,
+            (body, _): (String, Vec<String>),
             (_, reach): (HashSet<String>, CommandReach),
         ) -> NoticeEnd {
             self.runs.lock().unwrap().push((user, session, body, reach));

@@ -337,6 +337,8 @@ async fn run(options: Options) -> Result<(), String> {
     // Background commands never outlive the server, and their ending then
     // is no news to give anyone.
     s.bg_watch.stop();
+    // What ends while the server stops waits in the registry for its next start.
+    s.task_notices.stop();
     s.code_bg.stop_all().await;
     s.email_watch.stop_all();
     // Before the video whisper-server: an event being logged holds a lease
@@ -560,6 +562,24 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         )
     };
     bg_watch.start();
+    let chat = Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone()));
+    // And a background task's: the turn that tells its chat or session how
+    // it ended, which no device takes.
+    let task_notices = {
+        use haruspex_services::host_tools::command_watch::CoreNoticeTurns;
+        use haruspex_services::host_tools::task_notices::{CoreOwnerTurns, TaskNoticer};
+        TaskNoticer::new(
+            tasks.clone(),
+            Arc::new(CoreOwnerTurns {
+                chat: chat.clone(),
+                code: CoreNoticeTurns {
+                    code: code.clone(),
+                    core: core.clone(),
+                },
+            }),
+        )
+    };
+    task_notices.start();
     core.tools.set_command_host(Arc::new(
         haruspex_services::host_tools::command::OsCommandHost::new(
             db.clone(),
@@ -571,7 +591,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
     ));
     let mcp = haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP));
     let server = Arc::new(Server {
-        chat: Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone())),
+        chat,
         code,
         shell: Arc::new(haruspex_core::shell::ShellTurnService::new(core.clone())),
         auth: haruspex_core::http_api::AuthConfig::new(),
@@ -589,6 +609,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         tasks,
         code_bg,
         bg_watch,
+        task_notices,
         terminals: haruspex_services::shell::ShellManager::new(),
         email_watch: Default::default(),
         cameras: Default::default(),
