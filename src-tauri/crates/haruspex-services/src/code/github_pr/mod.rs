@@ -20,6 +20,7 @@ pub mod fix;
 pub mod fixer;
 pub mod gh;
 pub mod mcp;
+pub mod ops;
 pub mod watch;
 
 use super::git::Place;

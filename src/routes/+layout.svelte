@@ -59,7 +59,7 @@
 	import { ensureOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 	import { reclaimOwnWindowSlots } from '#lib/agent/inferenceQueue.svelte.ts';
 	import { startCardWatch } from '#lib/home/cardWatch.svelte.ts';
-	import { startPrNotifications } from '#lib/code/prNotify.ts';
+	import { notifyCorePrEvents, watchCorePrRows } from '#lib/code/prWatch.ts';
 	import { startNotebookIndexer } from '#lib/notebooks/indexer.svelte.ts';
 	import NotebookPickerHost from '#lib/components/notebooks/NotebookPickerHost.svelte';
 	import RowMenuHost from '#lib/components/RowMenuHost.svelte';
@@ -257,6 +257,8 @@
 	onMount(() => watchCoreMemoryChanges());
 	// Core names a Code session after its first turn.
 	onMount(() => watchCoreSessionTitles());
+	// A Code session's PR badge, in every window and in a browser.
+	onMount(() => watchCorePrRows());
 	onMount(() => watchCoreNoticeTurns());
 	// A browser follows background tasks over core's events.
 	onMount(() => watchCoreTaskChanges());
@@ -599,7 +601,7 @@
 		startCardWatch();
 		// A Code session's PR merged, failed a check, and so on (#1391). Main
 		// window only, so a detached Code window doesn't notify twice.
-		startPrNotifications();
+		notifyCorePrEvents();
 		// Auto-fix opens a session that is open nowhere; other windows only
 		// hand events to their own sessions.
 		listenForPrPending({ opensClosed: true });

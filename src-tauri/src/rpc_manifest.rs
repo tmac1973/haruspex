@@ -16,7 +16,7 @@ use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
-    CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
+    CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, ImageRow, MessageInput,
 };
 use haruspex_core::generation_spend::{
@@ -38,6 +38,10 @@ use haruspex_services::camera::rpc_args::*;
 use haruspex_services::camera::usb::UsbDevices;
 use haruspex_services::camera::watcher::CameraWatchStatus;
 use haruspex_services::camera::{CameraCaps, OnvifPreset, PtzCalibration};
+use haruspex_services::code::github_pr::fix::FixTake;
+use haruspex_services::code::github_pr::ops::{
+    CodePrFindArgs, CodePrLinkArgs, CodePrSessionArgs, CodePrSwitchArgs, CodePrTakeFixArgs,
+};
 use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_services::db::CameraEvent;
 use haruspex_services::skills::catalog::{
@@ -931,6 +935,14 @@ typed_commands! {
     camera_events_clear(CameraEventsClearArgs) -> u32;
     camera_alert_send(CameraAlertSendArgs) -> String;
     camera_watch_status() -> CameraWatchStatus;
+    code_pr_get(CodePrSessionArgs) -> Option<CodeSessionPr>;
+    code_pr_link(CodePrLinkArgs) -> CodeSessionPr;
+    code_pr_find(CodePrFindArgs) -> Option<CodeSessionPr>;
+    code_pr_unlink(CodePrSessionArgs) -> ();
+    code_pr_set_auto_merge(CodePrSwitchArgs) -> CodeSessionPr;
+    code_pr_set_auto_fix(CodePrSwitchArgs) -> CodeSessionPr;
+    code_pr_take_fix(CodePrTakeFixArgs) -> FixTake;
+    code_pr_poll_now(CodePrSessionArgs) -> ();
 }
 
 #[cfg(test)]

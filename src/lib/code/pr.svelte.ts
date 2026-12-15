@@ -1,13 +1,13 @@
 /**
  * A Code session's pull request (#1391): the row Rust keeps in
- * `code_session_prs`, kept current here by the watcher's `code-pr-changed`
- * event, and the binding that runs after each turn.
+ * `code_session_prs`, kept current here by core's `codePrChanged` events
+ * (`prWatch.ts` hands them to `notePrChanged`), and the binding that runs
+ * after each turn. The window and a browser follow the same events.
  *
- * The watcher itself is in Rust (`code_tools/github_pr/watch.rs`); this only
- * mirrors its row for the header's badge and asks it to look again.
+ * The watcher itself is in Rust (services' `code::github_pr::watch`); this
+ * only mirrors its row for the header's badge and asks it to look again.
  */
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { githubServer } from '#lib/home/github.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
@@ -129,34 +129,21 @@ export function badgeTitle(row: CodeSessionPr, error: string | null): string {
 
 // ── Keeping rows current ────────────────────────────────────────────────
 
-interface ChangedPayload {
-	sessionId: string;
-	row: CodeSessionPr;
-	error: string | null;
-}
-
 // Bookkeeping the UI never renders, so plain Maps and Sets: the rows are state.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const live = new Map<string, Set<SessionPr>>();
-let listening: Promise<unknown> | null = null;
 
-function startListening(): void {
-	if (listening) return;
-	listening = listen<ChangedPayload>('code-pr-changed', (e) => {
-		for (const pr of live.get(e.payload.sessionId) ?? []) {
-			pr.row = e.payload.row;
-			pr.error = e.payload.error;
-		}
-	}).catch((e: unknown) => {
-		listening = null;
-		console.warn('code: could not listen for PR changes:', e);
-	});
+/** The watcher read or changed a session's PR: every badge for it redraws. */
+export function notePrChanged(sessionId: string, row: CodeSessionPr, error: string | null): void {
+	for (const pr of live.get(sessionId) ?? []) {
+		pr.row = row;
+		pr.error = error;
+	}
 }
 
-/** Forget the listener, for tests. */
+/** Forget the open badges, for tests. */
 export function resetPrListener(): void {
 	live.clear();
-	listening = null;
 }
 
 /** A session's PR, as the header shows it. */
@@ -175,11 +162,10 @@ export class SessionPr {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		if (!set) live.set(sessionId, (set = new Set()));
 		set.add(this);
-		startListening();
 	}
 
 	load(): Promise<void> {
-		this.loaded = invoke<CodeSessionPr | null>('code_pr_get', { sessionId: this.sessionId }).then(
+		this.loaded = rpc.code_pr_get({ sessionId: this.sessionId }).then(
 			(row) => {
 				this.row = row;
 			},
@@ -197,7 +183,7 @@ export class SessionPr {
 		const branch = git?.branch;
 		try {
 			if (!isOpen(this.row) && branch && branch !== git?.default_branch) {
-				const row = await invoke<CodeSessionPr | null>('code_pr_find', {
+				const row = await rpc.code_pr_find({
 					sessionId: this.sessionId,
 					branch,
 					mcpServerId: mcpServerId()
@@ -212,7 +198,7 @@ export class SessionPr {
 
 	/** Link PR…: bind the PR at `url`. Throws GitHub's reason in one sentence. */
 	async link(url: string): Promise<void> {
-		this.row = await invoke<CodeSessionPr>('code_pr_link', {
+		this.row = await rpc.code_pr_link({
 			sessionId: this.sessionId,
 			url: url.trim(),
 			mcpServerId: mcpServerId()
@@ -222,7 +208,7 @@ export class SessionPr {
 
 	/** The Auto-merge switch. Throws GitHub's reason in one sentence. */
 	async setAutoMerge(enabled: boolean): Promise<void> {
-		this.row = await invoke<CodeSessionPr>('code_pr_set_auto_merge', {
+		this.row = await rpc.code_pr_set_auto_merge({
 			sessionId: this.sessionId,
 			enabled
 		});
@@ -230,7 +216,7 @@ export class SessionPr {
 
 	/** The Auto-fix switch. Throws the reason it can't, in one sentence. */
 	async setAutoFix(enabled: boolean): Promise<void> {
-		this.row = await invoke<CodeSessionPr>('code_pr_set_auto_fix', {
+		this.row = await rpc.code_pr_set_auto_fix({
 			sessionId: this.sessionId,
 			enabled
 		});
@@ -238,11 +224,11 @@ export class SessionPr {
 
 	/** Take what Auto-fix holds, re-checked against GitHub now, with its turn's opening. */
 	takeFix(maxTries: number): Promise<FixTake> {
-		return invoke<FixTake>('code_pr_take_fix', { sessionId: this.sessionId, maxTries });
+		return rpc.code_pr_take_fix({ sessionId: this.sessionId, maxTries });
 	}
 
 	async unlink(): Promise<void> {
-		await invoke('code_pr_unlink', { sessionId: this.sessionId });
+		await rpc.code_pr_unlink({ sessionId: this.sessionId });
 		this.row = null;
 		this.error = null;
 	}
@@ -250,7 +236,7 @@ export class SessionPr {
 	/** Ask the watcher to look at it now. */
 	async pollNow(): Promise<void> {
 		if (!isOpen(this.row)) return;
-		await invoke('code_pr_poll_now', { sessionId: this.sessionId });
+		await rpc.code_pr_poll_now({ sessionId: this.sessionId });
 	}
 
 	dispose(): void {

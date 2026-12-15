@@ -616,13 +616,14 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
     // With no window, Auto-fix runs a session's fix turn here too, when the
     // PR watcher holds a failed check, a conflict or a comment for it.
     let pr_watcher = Arc::new(haruspex_services::code::github_pr::watch::PrWatcher::default());
+    let pr_factory = haruspex_services::code::github_pr::pr_api_factory(mcp.clone());
     let auto_fix = {
-        use haruspex_services::code::github_pr::{fixer::AutoFixer, pr_api_factory};
+        use haruspex_services::code::github_pr::fixer::AutoFixer;
         use haruspex_services::host_tools::command_watch::CoreNoticeTurns;
         let notifier = core.clone();
         AutoFixer::new(
             core.scopes.clone(),
-            pr_api_factory(mcp.clone()),
+            pr_factory.clone(),
             Arc::new(CoreNoticeTurns {
                 code: code.clone(),
                 core: core.clone(),
@@ -657,6 +658,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         bg_watch,
         task_notices,
         pr_watcher,
+        pr_factory,
         auto_fix,
         terminals: haruspex_services::shell::ShellManager::new(),
         email_watch: Default::default(),

@@ -44,6 +44,8 @@ pub fn event_visible_to(event: &CoreEvent, user: Option<&str>, role: &Role) -> b
             | CoreEvent::MemoryChanged {}
             | CoreEvent::CodeSessionRenamed { .. }
             | CoreEvent::CodeSessionTurn { .. }
+            | CoreEvent::CodePrChanged { .. }
+            | CoreEvent::CodePrEvent { .. }
             | CoreEvent::TaskChanged { .. }
             | CoreEvent::ShellOutput { .. }
             | CoreEvent::ShellExit { .. } => false,

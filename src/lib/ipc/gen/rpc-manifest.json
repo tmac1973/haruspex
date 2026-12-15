@@ -1072,6 +1072,84 @@
       "imports": [
         "CameraWatchStatus"
       ]
+    },
+    {
+      "name": "code_pr_get",
+      "args": "CodePrSessionArgs",
+      "channel": null,
+      "ret": "CodeSessionPr | null",
+      "imports": [
+        "CodePrSessionArgs",
+        "CodeSessionPr"
+      ]
+    },
+    {
+      "name": "code_pr_link",
+      "args": "CodePrLinkArgs",
+      "channel": null,
+      "ret": "CodeSessionPr",
+      "imports": [
+        "CodePrLinkArgs",
+        "CodeSessionPr"
+      ]
+    },
+    {
+      "name": "code_pr_find",
+      "args": "CodePrFindArgs",
+      "channel": null,
+      "ret": "CodeSessionPr | null",
+      "imports": [
+        "CodePrFindArgs",
+        "CodeSessionPr"
+      ]
+    },
+    {
+      "name": "code_pr_unlink",
+      "args": "CodePrSessionArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodePrSessionArgs"
+      ]
+    },
+    {
+      "name": "code_pr_set_auto_merge",
+      "args": "CodePrSwitchArgs",
+      "channel": null,
+      "ret": "CodeSessionPr",
+      "imports": [
+        "CodePrSwitchArgs",
+        "CodeSessionPr"
+      ]
+    },
+    {
+      "name": "code_pr_set_auto_fix",
+      "args": "CodePrSwitchArgs",
+      "channel": null,
+      "ret": "CodeSessionPr",
+      "imports": [
+        "CodePrSwitchArgs",
+        "CodeSessionPr"
+      ]
+    },
+    {
+      "name": "code_pr_take_fix",
+      "args": "CodePrTakeFixArgs",
+      "channel": null,
+      "ret": "FixTake",
+      "imports": [
+        "CodePrTakeFixArgs",
+        "FixTake"
+      ]
+    },
+    {
+      "name": "code_pr_poll_now",
+      "args": "CodePrSessionArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodePrSessionArgs"
+      ]
     }
   ]
 }
