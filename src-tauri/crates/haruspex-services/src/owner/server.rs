@@ -21,6 +21,7 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::mime::content_type;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
 use axum::http::header::{
@@ -155,6 +156,9 @@ pub struct Services {
     /// `/api/v1/metrics` and the HTTP counters (`metrics.rs`); none in the
     /// desktop app, or on a server with no metrics token.
     pub metrics: Option<Arc<super::metrics::Metrics>>,
+    /// Code's web preview on this origin, `/preview/<token>/…`
+    /// (`crate::preview`); none in the desktop app, whose window shows it.
+    pub preview: Option<crate::preview::PreviewServer>,
 }
 
 #[derive(Clone)]
@@ -209,6 +213,7 @@ pub async fn start(
     let owner_local_only = services.owner_local_only;
     let proxies = services.trusted_proxies;
     let metrics = services.metrics;
+    let preview = services.preview;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -467,6 +472,13 @@ pub async fn start(
                 )
             } else {
                 router
+            };
+            // A Code session's pages, for its owner's browser: each address
+            // is a session's own token, and the page runs sandboxed in an
+            // origin of its own (`preview::http`).
+            let router = match (owner_access, &preview) {
+                (true, Some(preview)) => router.merge(preview.web_router()),
+                _ => router,
             };
             return router
                 .layer(axum::middleware::from_fn(inject_peer_ip))
@@ -864,39 +876,6 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
         }
     }
     Some(out)
-}
-
-/// A file's `Content-Type` by its extension. The Code tab's preview server
-/// (`crate::preview`) serves with it too.
-pub fn content_type(file: &FsPath) -> &'static str {
-    let ext = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "html" | "htm" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" | "webmanifest" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "ico" => "image/x-icon",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
-        "otf" => "font/otf",
-        "mp3" => "audio/mpeg",
-        "mp4" => "video/mp4",
-        "webm" => "video/webm",
-        "txt" => "text/plain; charset=utf-8",
-        "wasm" => "application/wasm",
-        _ => "application/octet-stream",
-    }
 }
 
 /// Open, with no token: another Haruspex reads it before trusting this one.
@@ -1465,6 +1444,7 @@ mod tests {
             users,
             trusted_proxies,
             metrics: None,
+            preview: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -2392,6 +2372,7 @@ mod tests {
             users: None,
             trusted_proxies: Default::default(),
             metrics: None,
+            preview: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());
@@ -2431,6 +2412,7 @@ mod tests {
             users: None,
             trusted_proxies: Default::default(),
             metrics: Some(Arc::new(metrics)),
+            preview: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         let base = format!("https://127.0.0.1:{}", running.port);

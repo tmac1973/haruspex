@@ -3,7 +3,7 @@
  * Opens an `.html` file from the Code session's folder in that session's
  * preview window and returns its address, which the Playwright server's
  * `browser_navigate` can open without asking. Rust's preview server checks
- * the path (`src-tauri/src/preview/`); this makes it relative and refuses
+ * the path (`haruspex-services/src/preview/`); this makes it relative and refuses
  * what can't have a window here.
  */
 import { ctxCwd, labelArg } from '#lib/agent/tools/_helpers.ts';

@@ -786,7 +786,7 @@ pub fn run() {
         })
         .manage(LlamaServer::new())
         .manage(artifact_frame::ArtifactFrames::default())
-        .manage(preview::PreviewServer::default())
+        .manage(preview::new_server())
         // Nothing starts here: the image engine spawns on demand only.
         .manage(image_engine::ImageEngine::new())
         .manage(McpInstaller::new())

@@ -40,6 +40,7 @@ pub mod mcp;
 pub mod media_env;
 pub mod media_files;
 pub mod memory;
+pub mod mime;
 pub mod models;
 pub mod net_util;
 pub mod notebook_files;
@@ -48,6 +49,7 @@ pub mod oauth_redirect;
 pub mod orphans;
 pub mod owner;
 pub mod pixel_digits;
+pub mod preview;
 pub mod process_util;
 pub mod proxy;
 #[cfg(any(windows, test))]

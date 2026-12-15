@@ -929,6 +929,27 @@ slot back after a tool, and the order of foreground, camera and Home-card
 calls, come first as before. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
+Code's web preview works from a browser. A page `show_preview` serves, or
+one the user opens from its link in a Code session, opens in a new tab at
+`/preview/<token>/<path>` on the server's own address, so it comes through
+the same port, certificate and reverse proxy as the rest. Each session has
+a random token of its own, and the server finds the session's folder
+itself: a browser can only name a page inside it, and dotfiles are never
+served. The token is the only key, since a page's own scripts and styles
+can't send the sign-in cookie, so the address shouldn't be shared. It lasts
+until the server restarts, or a day after the session last used it.
+
+A previewed page is the model's writing, so every response under
+`/preview/` carries `Content-Security-Policy: sandbox` without
+`allow-same-origin`. The page runs in an opaque origin of its own, in a tab
+or a frame: it can't read the web client's cookie or storage, script its
+pages, or call `/api` as the user, which the API refuses as cross-site. The
+same sandbox means a page can't use `localStorage`, cookies or a service
+worker of its own. The tab doesn't reload when the files change, as the
+desktop's preview window does: reload it. The model gets the page's
+address on the server's loopback too, for the Browser (Playwright) MCP
+server. Settings → Code → Helpers → Web preview turns `show_preview` off.
+
 Saved secrets go in the system keychain when the server's user has one,
 under the service `com.haruspex.server`, and otherwise in an encrypted file
 in the data folder. A service user with no login session has no keychain,

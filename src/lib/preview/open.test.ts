@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn();
 const emitTo = vi.fn();
@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 vi.mock('#lib/appWindow.ts', () => ({ openAppWindow: (...a: unknown[]) => openAppWindow(...a) }));
 
 import { openPreview, previewRoute, reloadUrl } from './open';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 
 const URL_ = 'http://127.0.0.1:4100/abc/my%20site/index.html';
 
@@ -58,6 +59,50 @@ describe('openPreview', () => {
 		invoke.mockRejectedValue('Not found: a.html');
 		await expect(openPreview('s1', '/proj', 'a.html')).rejects.toBe('Not found: a.html');
 		expect(openAppWindow).not.toHaveBeenCalled();
+	});
+});
+
+describe('openPreview in a browser', () => {
+	const WEB = '/preview/abc/my%20site/index.html';
+	let tab: { opener: unknown; location: { href: string }; close: ReturnType<typeof vi.fn> };
+	let open: ReturnType<typeof vi.spyOn>;
+	let fetchMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		__setTransportRuntimeForTest('browser');
+		tab = { opener: window, location: { href: '' }, close: vi.fn() };
+		open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+		fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+	});
+
+	afterEach(() => {
+		__setTransportRuntimeForTest(null);
+		open.mockRestore();
+		vi.unstubAllGlobals();
+	});
+
+	it("opens the server's address in a tab of its own, with no opener", async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify({ url: WEB }), { status: 200 }));
+		const url = await openPreview('s1', '/proj', 'my site/index.html');
+		expect(url).toBe(WEB);
+		const [called, init] = fetchMock.mock.calls[0];
+		expect(called).toBe('/api/v1/rpc/preview_serve');
+		// The server reads the folder from the session, not from the browser.
+		expect(JSON.parse(init.body)).toEqual({ sessionId: 's1', path: 'my site/index.html' });
+		expect(open).toHaveBeenCalledWith('', '_blank');
+		expect(tab.opener).toBeNull();
+		expect(tab.location.href).toBe(WEB);
+		expect(invoke).not.toHaveBeenCalled();
+		expect(openAppWindow).not.toHaveBeenCalled();
+	});
+
+	it('closes the tab and passes on a refusal', async () => {
+		fetchMock.mockResolvedValue(
+			new Response(JSON.stringify({ error: 'Not found: a.html' }), { status: 400 })
+		);
+		await expect(openPreview('s1', '/proj', 'a.html')).rejects.toThrow('Not found: a.html');
+		expect(tab.close).toHaveBeenCalled();
 	});
 });
 

@@ -269,6 +269,7 @@ async fn run(options: Options) -> Result<(), String> {
         owner.set_metrics(Arc::new(m));
         log::info!("[server] metrics at /api/v1/metrics");
     }
+    owner.set_preview(server.preview.clone());
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
     // Guest chat as Settings → Guest chat saved it, on the port and network
@@ -607,6 +608,10 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             haruspex_services::video::tasks::ORPHAN_KIND,
         )),
         tasks,
+        // No window closes a preview here: a session's address lasts a day
+        // unused.
+        preview: haruspex_services::preview::PreviewServer::default()
+            .with_idle_limit(std::time::Duration::from_secs(24 * 60 * 60)),
         code_bg,
         bg_watch,
         task_notices,

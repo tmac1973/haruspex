@@ -36,6 +36,9 @@ pub struct HostTools {
     office: Option<office::HeadlessOffice>,
     /// Looking at footage when no window is there.
     video: Option<media::video_look::HeadlessVideo>,
+    /// `show_preview` when no window is there, on a host that serves
+    /// previews to a browser.
+    preview: Option<crate::preview::tool::HeadlessPreview>,
 }
 
 impl HostTools {
@@ -54,6 +57,7 @@ impl HostTools {
             check3d: None,
             office: None,
             video: None,
+            preview: None,
         }
     }
 
@@ -78,6 +82,13 @@ impl HostTools {
     /// Also run `check_3d` when no window is open (see [`check3d`]).
     pub fn with_check3d(mut self, check3d: check3d::HeadlessCheck3d) -> Self {
         self.check3d = Some(Arc::new(check3d));
+        self
+    }
+
+    /// Also serve `show_preview`'s pages when no window is open (see
+    /// [`crate::preview::tool`]).
+    pub fn with_preview(mut self, server: crate::preview::PreviewServer) -> Self {
+        self.preview = Some(crate::preview::tool::HeadlessPreview::new(server));
         self
     }
 
@@ -145,6 +156,9 @@ impl HostToolBridge for HostTools {
         if let Some(video) = &self.video {
             tools.extend(video.definitions());
         }
+        if let Some(preview) = &self.preview {
+            tools.extend(preview.definitions());
+        }
         tools
     }
 
@@ -176,6 +190,11 @@ impl HostToolBridge for HostTools {
 
         if let Some(check3d) = &self.check3d {
             if let Some(out) = check3d.execute(name, &args, ctx).await {
+                return Some(out);
+            }
+        }
+        if let Some(preview) = &self.preview {
+            if let Some(out) = preview.execute(name, &args, ctx).await {
                 return Some(out);
             }
         }

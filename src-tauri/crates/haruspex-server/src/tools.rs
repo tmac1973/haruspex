@@ -81,7 +81,8 @@ pub fn wire(host: &ServerHost) {
         .with_check3d(HeadlessCheck3d::new(
             Arc::new(WebHelpers(s.folders.clone())),
             s.db.clone(),
-        )),
+        ))
+        .with_preview(s.preview.clone()),
     );
     tools.warm_up();
     if let Some(judges) = tools.model_judges() {

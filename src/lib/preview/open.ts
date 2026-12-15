@@ -1,14 +1,19 @@
 /**
  * Code preview windows: one per session, `preview-<sessionId>` on
  * `/preview`, showing an `.html` file from the session's folder as Rust's
- * preview server serves it on 127.0.0.1 (`src-tauri/src/preview/`). The
- * server checks the path; this opens the window, or points the open one at
- * the new page.
+ * preview server serves it on 127.0.0.1 (`haruspex-services/src/preview/`).
+ * The server checks the path; this opens the window, or points the open one
+ * at the new page.
+ *
+ * A browser on `haruspex-server` has no window to open and can't reach the
+ * server's loopback, so it opens the page in a tab, at the address the
+ * server gives it on its own origin (`/preview/<token>/…`, sandboxed).
  */
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo } from '@tauri-apps/api/event';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { openAppWindow } from '#lib/appWindow.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { PreviewServe } from '#lib/ipc/gen/PreviewServe.ts';
 
 /** Main → an open preview window: show this page instead. */
@@ -41,6 +46,7 @@ export function previewRoute(sessionId: string, url: string, path: string): stri
  * reason (outside the folder, missing, not HTML) or the window's.
  */
 export async function openPreview(sessionId: string, root: string, path: string): Promise<string> {
+	if (!isTauriRuntime()) return openPreviewTab(sessionId, path);
 	const { url } = await invoke<PreviewServe>('preview_serve', { sessionId, root, path });
 	const label = previewLabel(sessionId);
 	const open = await WebviewWindow.getByLabel(label).catch(() => null);
@@ -58,6 +64,28 @@ export async function openPreview(sessionId: string, root: string, path: string)
 		height: 800
 	});
 	return url;
+}
+
+/**
+ * A browser's preview: `path` in a new tab. The tab opens before the call,
+ * while the click still counts, since one opened after it would be a popup
+ * the browser blocks. The server finds the session's folder itself.
+ */
+async function openPreviewTab(sessionId: string, path: string): Promise<string> {
+	const tab = window.open('', '_blank');
+	try {
+		const { url } = await callRpc<PreviewServe>('preview_serve', { sessionId, path });
+		if (tab) {
+			tab.opener = null;
+			tab.location.href = url;
+		} else {
+			window.open(url, '_blank', 'noopener');
+		}
+		return url;
+	} catch (e) {
+		tab?.close();
+		throw e;
+	}
 }
 
 /**
