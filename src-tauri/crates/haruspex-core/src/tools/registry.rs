@@ -122,10 +122,14 @@ pub use super::mcp::{McpToolBridge, MCP_TOOL_PREFIX};
 /// so the user watches the command and its output in real time inside the Shell terminal.
 #[async_trait]
 pub trait ShellPtyExecutor: Send + Sync {
+    /// Run `command` at the terminal's prompt and wait up to `timeout` for
+    /// it to finish. A command still running then keeps the terminal; what
+    /// comes back says so.
     async fn run_in_pty(
         &self,
         pty_session_id: u32,
         command: &str,
+        timeout: std::time::Duration,
         cancel: CancellationToken,
     ) -> Result<String, String>;
 }
