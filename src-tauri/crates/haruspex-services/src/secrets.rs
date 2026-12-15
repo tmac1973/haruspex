@@ -126,9 +126,23 @@ fn platform_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> 
 /// The entry for `key`. keyring 3 named entries the same way on every
 /// platform, so what an older build saved is still found.
 fn entry(key: &str) -> Result<keyring_core::Entry, String> {
+    entry_in(service(), key)
+}
+
+/// The entry for `key` under `service`.
+fn entry_in(service: &str, key: &str) -> Result<keyring_core::Entry, String> {
     platform_store()
-        .and_then(|store| store.build(service(), key, None))
+        .and_then(|store| store.build(service, key, None))
         .map_err(|e| format!("{} refused the key: {e}", store_name()))
+}
+
+/// Read one entry: its value, or None when there is none.
+fn read_entry(entry: keyring_core::Result<String>) -> Result<Option<String>, String> {
+    match entry {
+        Ok(v) => Ok(Some(v)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("{} refused the read: {e}", store_name())),
+    }
 }
 
 impl Store for Keychain {
@@ -143,11 +157,7 @@ impl Store for Keychain {
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
         let key = key.to_string();
-        on_own_thread("read", move || match entry(&key)?.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("{} refused the read: {e}", store_name())),
-        })
+        on_own_thread("read", move || read_entry(entry(&key)?.get_password()))
     }
 
     fn delete(&self, key: &str) -> Result<(), String> {
@@ -156,6 +166,27 @@ impl Store for Keychain {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(e) => Err(format!("{} refused the delete: {e}", store_name())),
         })
+    }
+}
+
+/// The system keychain's entries under a service other than this process's
+/// own, read only: what [`move_from_service`] copies from.
+struct OtherService(String);
+
+impl Store for OtherService {
+    fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
+        Err(format!("{} is only read", self.0))
+    }
+
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        let (service, key) = (self.0.clone(), key.to_string());
+        on_own_thread("read", move || {
+            read_entry(entry_in(&service, &key)?.get_password())
+        })
+    }
+
+    fn delete(&self, _key: &str) -> Result<(), String> {
+        Err(format!("{} is only read", self.0))
     }
 }
 
@@ -590,6 +621,66 @@ fn note_key(key: &str, present: bool) {
     if let Some(index) = key_index() {
         index.note(key, present);
     }
+}
+
+/// The file in the data directory that says [`move_from_service`] is done.
+const MOVED_FILE: &str = "secret-service-moved";
+
+/// Copy the secrets this data directory's index names from the system
+/// keychain's `old` service to this process's own ([`use_service`]), once.
+///
+/// The server filed its entries under the desktop app's service until it had
+/// one of its own, so on a computer that runs both, each overwrote the
+/// other's. The old entries stay where they are: the desktop app may be
+/// using them. Only the keychain needs this, since the encrypted file is
+/// already the data directory's own. Returns how many were copied. Blocking:
+/// call it off the async runtime.
+pub fn move_from_service(old: &str) -> Result<usize, String> {
+    let Some(dir) = DATA_DIR.get() else {
+        return Err("The secret store has no data folder yet".into());
+    };
+    let marker = dir.join(MOVED_FILE);
+    if old == service() || marker.exists() {
+        return Ok(0);
+    }
+    let names: BTreeSet<String> = key_index()
+        .map(|i| i.keys())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    if names.is_empty() {
+        write_private(&marker, old.as_bytes())?;
+        return Ok(0);
+    }
+    // Asked again at the next start: a keychain that is locked now may
+    // open later, and the entries are only there.
+    if !keychain_available() {
+        return Ok(0);
+    }
+    let n = copy_missing(&names, &OtherService(old.to_string()), &Keychain)?;
+    write_private(&marker, old.as_bytes())?;
+    Ok(n)
+}
+
+/// Copy each of `names` that `from` holds and `to` doesn't yet. A value
+/// already in `to` was saved under the new name, so it is the newer one.
+fn copy_missing(
+    names: &BTreeSet<String>,
+    from: &dyn Store,
+    to: &dyn Store,
+) -> Result<usize, String> {
+    let mut n = 0;
+    for name in names {
+        if to.get(name)?.is_some() {
+            continue;
+        }
+        if let Some(value) = from.get(name)? {
+            to.set(name, &value)
+                .map_err(|e| format!("Could not move the saved secret {name}: {e}"))?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Every secret this machine's store holds that Haruspex knows the name of
@@ -1057,6 +1148,40 @@ mod tests {
     use crate::test_util::temp_dir;
 
     const ANN: &str = "0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80";
+
+    #[test]
+    fn moving_copies_only_what_the_new_service_lacks() {
+        let old = Memory::default();
+        old.set("apikey:a", "old-a").unwrap();
+        old.set("apikey:b", "old-b").unwrap();
+        old.set("desktop:only", "theirs").unwrap();
+        let new = Memory::default();
+        new.set("apikey:b", "new-b").unwrap();
+        let names: BTreeSet<String> = ["apikey:a", "apikey:b", "apikey:gone"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(copy_missing(&names, &old, &new).unwrap(), 1);
+        assert_eq!(new.get("apikey:a").unwrap().as_deref(), Some("old-a"));
+        // Saved under the new name already: that one is kept.
+        assert_eq!(new.get("apikey:b").unwrap().as_deref(), Some("new-b"));
+        // Not in the index: the desktop app's, left alone.
+        assert_eq!(new.get("desktop:only").unwrap(), None);
+        // The old entries stay for the desktop app.
+        assert_eq!(old.get("apikey:a").unwrap().as_deref(), Some("old-a"));
+    }
+
+    #[test]
+    fn a_move_that_cannot_write_says_so() {
+        let old = Memory::default();
+        old.set("apikey:a", "old-a").unwrap();
+        let new = Memory {
+            refuse: true,
+            ..Memory::default()
+        };
+        let names = BTreeSet::from(["apikey:a".to_string()]);
+        assert!(copy_missing(&names, &old, &new).is_err());
+    }
 
     #[test]
     fn a_users_passwords_are_kept_under_their_prefix() {

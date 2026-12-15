@@ -516,6 +516,15 @@ slot back after a tool, and the order of foreground, camera and Home-card
 calls, come first as before. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
+Saved secrets go in the system keychain when the server's user has one,
+under the service `com.haruspex.server`, and otherwise in an encrypted file
+in the data folder. A service user with no login session has no keychain,
+so the file is what it uses. Before this release the server filed its
+keychain entries under the desktop app's service, `com.haruspex.app`, so on
+a computer running both, a key saved in one replaced the other's. On its
+first start the server copies the ones it saved into its own service and
+leaves the old entries for the desktop app.
+
 It starts llama-server from Settings → Inference, as the app does. No page
 talks to llama-server, so its CORS lets no page read a reply. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
