@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod clients;
+pub mod forwarded;
 pub mod host_rpc;
 pub mod identity;
 pub mod mcp_rpc;

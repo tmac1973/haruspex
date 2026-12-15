@@ -149,6 +149,9 @@ pub struct Services {
     /// is one, everyone signs in as somebody: a device belongs to a user, and
     /// a trusted computer, which is nobody, gets nothing.
     pub users: Option<Arc<super::users::Users>>,
+    /// Reverse proxies whose `X-Forwarded-For` names the client
+    /// (`forwarded.rs`); none in the desktop app.
+    pub trusted_proxies: Arc<super::forwarded::TrustedProxies>,
 }
 
 #[derive(Clone)]
@@ -201,6 +204,7 @@ pub async fn start(
     let core_api = services.core_api;
     let owner_access = services.owner_access;
     let owner_local_only = services.owner_local_only;
+    let proxies = services.trusted_proxies;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -474,6 +478,18 @@ pub async fn start(
             .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
             .layer(axum::middleware::map_response(no_referrer))
             .with_state(state)
+    };
+    // Outermost: every layer and route inside reads the client's address.
+    let router = move |stopping| {
+        let router = router(stopping);
+        if proxies.is_empty() {
+            router
+        } else {
+            router.layer(axum::middleware::from_fn_with_state(
+                proxies,
+                super::forwarded::rewrite_peer,
+            ))
+        }
     };
     let super::tls_listen::Serving {
         port,
@@ -1393,6 +1409,13 @@ mod tests {
     }
 
     async fn serve_with(users: Option<Arc<crate::owner::users::Users>>) -> Harness {
+        serve_behind(users, Default::default()).await
+    }
+
+    async fn serve_behind(
+        users: Option<Arc<crate::owner::users::Users>>,
+        trusted_proxies: Arc<crate::owner::forwarded::TrustedProxies>,
+    ) -> Harness {
         let (events, _) = broadcast::channel(4);
         let stub = Arc::new(Stub {
             events,
@@ -1424,6 +1447,7 @@ mod tests {
             owner_access: true,
             owner_local_only: false,
             users,
+            trusted_proxies,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1845,6 +1869,38 @@ mod tests {
         // Even the right token waits out the minute from that address.
         let r = h.op(&good, json!({ "type": "sessions.list" })).await;
         assert_eq!(r.status(), 429);
+        h.running.stop();
+    }
+
+    /// Behind a trusted proxy, each client is throttled on its own address.
+    #[tokio::test]
+    async fn behind_a_proxy_each_client_is_throttled_apart() {
+        use crate::owner::forwarded::TrustedProxies;
+        let proxy = TrustedProxies::parse_one("127.0.0.1").unwrap();
+        let h = serve_behind(None, Arc::new(TrustedProxies::new(vec![proxy]))).await;
+        let good = h.token(&Scope::ALL);
+        let op_from = |client: &'static str, token: String| {
+            h.http
+                .post(format!("{}/api/v1/op", h.base))
+                .bearer_auth(token)
+                .header("X-Forwarded-For", client)
+                .json(&json!({ "type": "sessions.list" }))
+                .send()
+        };
+        for i in 0..THROTTLE_FAILURES {
+            let r = op_from("198.51.100.4", format!("hsx_guess{i}"))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 401);
+        }
+        let r = op_from("198.51.100.4", good.clone()).await.unwrap();
+        assert_eq!(r.status(), 429);
+        // Another client behind the same proxy isn't held up.
+        let r = op_from("198.51.100.5", good.clone()).await.unwrap();
+        assert_eq!(r.status(), 200);
+        // Nor is the proxy's own address.
+        let r = h.op(&good, json!({ "type": "sessions.list" })).await;
+        assert_eq!(r.status(), 200);
         h.running.stop();
     }
 
@@ -2317,6 +2373,7 @@ mod tests {
             owner_access: true,
             owner_local_only: false,
             users: None,
+            trusted_proxies: Default::default(),
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());
