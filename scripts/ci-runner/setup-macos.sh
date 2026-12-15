@@ -15,10 +15,9 @@
 #
 #   --ssh-key KEY  your Linux box's PUBLIC key (`cat ~/.ssh/<key>.pub` there);
 #                  repeat to add more
-#   --with-xcode   also install Xcode (App Store; needs an Apple account) and
-#                  Appium's Mac2 driver, for the scripted UI tests. Without it
-#                  everything else works: building, the unit suite, and the
-#                  launch/kill/relaunch checks.
+#   --with-xcode   also install Xcode (App Store; needs an Apple account).
+#                  Nothing here needs it: the real-app tests bring their own
+#                  WebDriver, and the Command Line Tools build everything.
 #   --no-runner    skip the GitHub runner (remote-test.sh only)
 #   --allow-sleep  leave the power settings alone
 #   --uninstall    remove the runner and the agent
@@ -125,16 +124,12 @@ if [[ $WITH_XCODE == 1 && ! -d /Applications/Xcode.app ]]; then
     mas install 497799835 ||
         todo+=("Install Xcode from the App Store, then re-run this script with --with-xcode.")
 fi
-HAVE_XCODE=0
 if [[ -d /Applications/Xcode.app ]]; then
-    HAVE_XCODE=1
-    step "Xcode, for the scripted UI tests"
+    step "Xcode"
     sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
     sudo xcodebuild -license accept
     sudo xcodebuild -runFirstLaunch
-    # XCTest drives the UI without a password prompt on every session.
-    sudo automationmodetool enable-automationmode-without-authentication
-    echo "ok: $(xcodebuild -version | head -1), UI automation enabled"
+    echo "ok: $(xcodebuild -version | head -1)"
 fi
 
 step "Rust"
@@ -149,21 +144,6 @@ echo "ok: $(cargo --version)"
 # A per-user npm prefix, so a global install needs no sudo.
 npm config set prefix "$HOME/.npm-global"
 export PATH="$HOME/.npm-global/bin:$PATH"
-if [[ $HAVE_XCODE == 1 ]]; then
-    step "Appium and the Mac2 driver"
-    command -v appium >/dev/null 2>&1 || npm install -g appium
-    if appium driver list --installed 2>&1 | grep -q mac2; then
-        appium driver update mac2 >/dev/null 2>&1 || true
-    else
-        appium driver install mac2
-    fi
-    echo "ok: appium $(appium --version), mac2 driver"
-else
-    echo
-    echo "-- No Xcode: skipping Appium. The scripted UI tests (e2e-mac) won't run here;"
-    echo "   the unit suite and the launch/kill/relaunch checks will."
-fi
-
 step "Remote Login (SSH), for remote-test.sh on your Linux box"
 if sudo systemsetup -getremotelogin 2>/dev/null | grep -q ': On'; then
     echo "ok: Remote Login already on"
@@ -246,17 +226,6 @@ if [[ $KEEP_AWAKE == 1 ]]; then
     sudo pmset -a sleep 0 disksleep 0 womp 1 autorestart 1
     sudo systemsetup -setrestartfreeze on >/dev/null 2>&1 || true
     echo "ok: never sleeps, wakes for the network, restarts after a power cut"
-fi
-
-if [[ $HAVE_XCODE == 1 ]]; then
-    step "Two permissions macOS will not let a script grant"
-    cat <<EOF
-System Settings → Privacy & Security:
-  - Accessibility:    Terminal, and "Xcode Helper" if listed
-  - Screen Recording: Terminal
-The first UI test also asks; approving the prompts works too.
-EOF
-    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" || true
 fi
 
 step "Done"

@@ -37,8 +37,23 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::sync_util::LockExt;
 
-/// The service every entry is filed under.
+/// The service every entry is filed under, unless [`use_service`] names another.
 const SERVICE: &str = "com.haruspex.app";
+
+static SERVICE_NAME: OnceLock<String> = OnceLock::new();
+
+/// File entries under `identifier`. The app passes its own identifier, so the
+/// e2e build (`com.haruspex.app.e2e`) never reads or writes the user's
+/// secrets, and on macOS never meets an entry another binary owns, which
+/// puts up a Keychain prompt nobody is there to answer. Call it before the
+/// first secret is touched.
+pub fn use_service(identifier: &str) {
+    let _ = SERVICE_NAME.set(identifier.to_owned());
+}
+
+fn service() -> &'static str {
+    SERVICE_NAME.get().map_or(SERVICE, String::as_str)
+}
 
 /// Long enough to answer an unlock prompt, short enough not to hang a turn.
 const CALL_LIMIT: Duration = Duration::from_secs(30);
@@ -112,7 +127,7 @@ fn platform_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> 
 /// platform, so what an older build saved is still found.
 fn entry(key: &str) -> Result<keyring_core::Entry, String> {
     platform_store()
-        .and_then(|store| store.build(SERVICE, key, None))
+        .and_then(|store| store.build(service(), key, None))
         .map_err(|e| format!("{} refused the key: {e}", store_name()))
 }
 

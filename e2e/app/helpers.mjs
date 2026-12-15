@@ -107,6 +107,46 @@ export function byRole(role, name, match = 'exact') {
 }
 
 /**
+ * On macOS the e2e build's own WebDriver (tauri-plugin-wdio-webdriver) acts
+ * through synthetic DOM events, not the real pointer. Two things differ:
+ * clicking an <option> doesn't select it, and nothing ever matches :hover.
+ */
+const syntheticEvents = process.platform === 'darwin';
+
+/** Picks the option of `select` whose text is `text`, and fires its change. */
+export async function choose(select, text) {
+	if (!syntheticEvents) return select.selectByVisibleText(text);
+	const found = await browser.execute(
+		(el, want) => {
+			const option = [...el.options].find((o) => o.text.trim() === want);
+			if (!option) return false;
+			el.value = option.value;
+			el.dispatchEvent(new Event('input', { bubbles: true }));
+			el.dispatchEvent(new Event('change', { bubbles: true }));
+			return true;
+		},
+		select,
+		text
+	);
+	if (!found) throw new Error(`no option "${text}" in the select`);
+}
+
+/**
+ * Moves the pointer over `el`. On macOS, where :hover never matches, it also
+ * shows what a real hover would: the controls `reveal` (a CSS selector)
+ * matches, through a stylesheet rule, so a re-render keeps them shown.
+ */
+export async function hover(el, reveal) {
+	await el.moveTo();
+	if (!syntheticEvents || !reveal) return;
+	await browser.execute((selector) => {
+		const style = document.createElement('style');
+		style.textContent = `${selector} { opacity: 1 !important; transition: none !important; }`;
+		document.head.append(style);
+	}, reveal);
+}
+
+/**
  * The first displayed element `find` (a function returning a `$$` query)
  * finds, waiting for one. A function, so each try queries the page again.
  */
@@ -229,6 +269,19 @@ export async function appPid(binary, child) {
 		if (!parent) return null;
 		const path = ps(`(Get-Process -Id ${Number(parent)}).Path`);
 		return path.toLowerCase() === binary.toLowerCase() ? Number(parent) : null;
+	}
+	if (process.platform === 'darwin') {
+		const ps = (field, pid) =>
+			execFileSync('ps', ['-o', `${field}=`, '-p', String(Number(pid))], {
+				encoding: 'utf8'
+			}).trim();
+		try {
+			const parent = Number(ps('ppid', child));
+			// comm is the path the app was launched by, which wdio.conf.mjs gives in full.
+			return ps('comm', parent) === binary ? parent : null;
+		} catch {
+			return null;
+		}
 	}
 	try {
 		// The fields after the parenthesised command name: state, then ppid.

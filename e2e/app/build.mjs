@@ -43,7 +43,11 @@ function e2eConfig() {
 }
 
 if (!process.argv.includes('--stubs')) {
-	run('npm', ['run', 'tauri', 'build', '--', '--debug', '--no-bundle', '--config', e2eConfig()], {
+	// macOS has no WebDriver for WKWebView, so the app carries its own
+	// (tauri-plugin-wdio-webdriver); wdio.conf.mjs talks to it directly.
+	const features = process.platform === 'darwin' ? ['--features', 'e2e-webdriver'] : [];
+	const args = ['--debug', '--no-bundle', ...features, '--config', e2eConfig()];
+	run('npm', ['run', 'tauri', 'build', '--', ...args], {
 		CARGO_TARGET_DIR: TARGET,
 		// MSVC's link.exe stops at 4 GB of PDB (LNK1140), and the app's full
 		// debug info is about that size. Line tables keep file:line in

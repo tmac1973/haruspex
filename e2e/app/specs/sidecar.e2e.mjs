@@ -11,7 +11,11 @@ import { STUB_PIDS, appBinary } from '../paths.mjs';
  * TerminateProcess — which no exit handler survives.
  */
 describe('sidecars die with the app', () => {
-	it('stops the model server within 2 s of the app being killed', async () => {
+	it('stops the model server within 2 s of the app being killed', async function () {
+		// macOS can't tie a child's life to its parent's (sidecar_process.rs);
+		// there the next launch's orphan sweep clears it, which the test
+		// machines' smoke suite checks (scripts/ci-runner/agent/run-suite.sh).
+		if (process.platform === 'darwin') this.skip();
 		const models = join(e2eDataDirs()[0], 'models');
 		mkdirSync(models, { recursive: true });
 		writeFileSync(join(models, 'e2e-stub.gguf'), 'not a real model');

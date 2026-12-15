@@ -109,7 +109,13 @@ try {
         }
         'e2e-app' {
             Use-TestBuild
-            Npm-Script 'e2e:app'
+            # remote-test.sh's E2E_SPEC: one spec file instead of all of them.
+            if (Test-Path '.remote-test-spec') {
+                $spec = (Get-Content '.remote-test-spec' -Raw).Trim()
+                Run "npm run e2e:app ($spec)" { npm run e2e:app -- --spec "e2e/app/specs/$spec.e2e.mjs" }
+            } else {
+                Npm-Script 'e2e:app'
+            }
         }
         'drive' {
             # scripts/drive.mjs against a real model: runs .remote-drive.ps1,

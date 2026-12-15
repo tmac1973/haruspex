@@ -121,6 +121,10 @@ tauri-plugin-notification = "2.3.3"
 # for the sidecar ports.
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
+# A WebDriver server inside the app, for the real-app tests on macOS, where
+# no WebDriver exists for WKWebView. Only the e2e build turns it on
+# (`e2e-webdriver`, from e2e/app/build.mjs); lib.rs refuses it in a release.
+tauri-plugin-wdio-webdriver = { version = "1.5.1", optional = true }
 # Holds off OS idle-sleep while a job run is in flight (logind Inhibit on
 # Linux, IOPMAssertion on macOS, SetThreadExecutionState on Windows). No
 # default features, so as a library it costs only cfg-if/derive_builder/
@@ -177,6 +181,9 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # Devtools are always enabled in debug builds (`tauri dev`); pass
 # `--features devtools` explicitly when building a release binary with inspector support.
 devtools = ["tauri/devtools"]
+# The real-app tests' WebDriver server on macOS (127.0.0.1, TAURI_WEBDRIVER_PORT).
+# Debug builds only; see e2e/app/build.mjs.
+e2e-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
 
 [dev-dependencies]
 haruspex-core = { path = "crates/haruspex-core", features = ["test-util"] }

@@ -29,6 +29,11 @@ different driver: Appium's Mac2 driver, which works through the accessibility
 tree. It covers fewer flows (step 8), and what it can't reach stays on a short
 manual checklist (step 9).
 
+> **Changed (2026-12):** the Mac runs the same `e2e/app` specs instead. The
+> e2e build carries an embedded WebDriver (`tauri-plugin-wdio-webdriver`,
+> Cargo feature `e2e-webdriver`), so Appium, Mac2 and `e2e/mac/` were never
+> built. See `docs/testing.md`.
+
 **The user's own machines, as the user.**
 - The Mac mini and the Windows PC are the user's everyday machines, so tests
   run as the user, in their session. A dedicated CI user would need its

@@ -6,7 +6,8 @@ import {
 	role,
 	shown,
 	textShown,
-	llmRequests
+	llmRequests,
+	hover
 } from '../helpers.mjs';
 
 /** Make a notebook from the Notebooks tab, and wait for it to open. */
@@ -76,7 +77,7 @@ describe('notebooks and the model', () => {
 			timeoutMsg: 'the answer never showed its table'
 		});
 
-		await table.moveTo();
+		await hover(table, '.md-table .table-save');
 		await (await shown(() => table.$$('button.table-save'))).click();
 		await (await role('button', '+ New notebook…')).click();
 		const name = await shown(() => $$('[role="dialog"] input[aria-label="New notebook title"]'));
