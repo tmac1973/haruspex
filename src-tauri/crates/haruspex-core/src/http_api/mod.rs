@@ -28,7 +28,7 @@ pub use guests::{GuestInfo, GuestRefusal, GuestTrust, Guests, GUEST_TOOLS};
 pub use host_rpc::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture, NoHostRpc};
 pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
-pub use rpc_shell::ShellPtyBridge;
+pub use rpc_shell::{ShellPtyBridge, TerminalCaller, TerminalKind};
 pub use speech::{NoSpeech, Speech, SpeechFuture};
 pub use sse::event_visible_to;
 pub use upload::{NoUploads, UploadResolver, MAX_UPLOAD_BYTES};

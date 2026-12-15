@@ -43,3 +43,19 @@ export async function removeUser(id: string): Promise<void> {
 export function setUserFolders(id: string, folders: string[]): Promise<User> {
 	return callRpc<User>('user_set_folders', { id, folders });
 }
+
+/** What a user's Shell tab terminal runs as (`ShellAccess` on the server). */
+export type ShellAccess = User['shell'];
+
+/**
+ * Set what a user's terminal runs as. A `host_account` one needs the login
+ * it signs in to over ssh; leave `hostLogin` out to keep the one they have.
+ */
+export function setUserShell(id: string, shell: ShellAccess, hostLogin?: string): Promise<User> {
+	return callRpc<User>('user_set_shell', { id, shell, hostLogin });
+}
+
+/** Which terminals this server can give: the sandbox needs Linux, a host account ssh and sshd. */
+export function shellOptions(): Promise<{ sandboxed: boolean; hostAccount: boolean }> {
+	return callRpc('users_shell_options');
+}

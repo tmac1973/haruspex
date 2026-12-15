@@ -9,6 +9,7 @@ const backend = vi.hoisted(() => {
 		admin: boolean;
 		shell: string;
 		workspaceRoots: string[];
+		hostLogin?: string;
 		createdAt: number;
 	};
 	let users: U[] = [];
@@ -46,6 +47,19 @@ const backend = vi.hoisted(() => {
 				}
 				case 'user_set_password':
 					return null;
+				case 'users_shell_options':
+					return { sandboxed: true, hostAccount: false };
+				case 'user_set_shell':
+					users = users.map((u) =>
+						u.id === args.id
+							? {
+									...u,
+									shell: args.shell as string,
+									hostLogin: (args.hostLogin as string | undefined) ?? u.hostLogin
+								}
+							: u
+					);
+					return users.find((u) => u.id === args.id);
 				case 'user_set_folders':
 					users = users.map((u) =>
 						u.id === args.id ? { ...u, workspaceRoots: args.folders as string[] } : u
@@ -171,6 +185,40 @@ describe('Settings → Users', () => {
 		expect(backend.calls.find((c) => c.cmd === 'user_set_folders')?.args).toEqual({
 			id: 'u2',
 			folders: ['/srv/a', '/srv/b']
+		});
+	});
+
+	it("sets the shell of a user who isn't an admin, asking a host account for its login", async () => {
+		backend.reset([ann, { ...ann, id: 'u2', name: 'Bob', admin: false }]);
+		render(UsersSection);
+		// An admin's terminal is the server's own: only Bob has the choice.
+		const shells = await screen.findAllByLabelText('Shell');
+		expect(shells).toHaveLength(1);
+		const shell = shells[0] as HTMLSelectElement;
+		await waitFor(() =>
+			expect(
+				(shell.querySelector('option[value="host_account"]') as HTMLOptionElement).disabled
+			).toBe(true)
+		);
+
+		await fireEvent.change(shell, { target: { value: 'sandboxed' } });
+		await waitFor(() =>
+			expect(backend.calls.find((c) => c.cmd === 'user_set_shell')?.args).toEqual({
+				id: 'u2',
+				shell: 'sandboxed'
+			})
+		);
+
+		await fireEvent.change(shell, { target: { value: 'host_account' } });
+		const login = screen.getByLabelText('Login on the server for Bob') as HTMLInputElement;
+		expect(login.value).toBe('bob');
+		await fireEvent.input(login, { target: { value: 'robert' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText("Bob's terminal signs in to robert on the server.");
+		expect(backend.calls.filter((c) => c.cmd === 'user_set_shell').at(-1)?.args).toEqual({
+			id: 'u2',
+			shell: 'host_account',
+			hostLogin: 'robert'
 		});
 	});
 });

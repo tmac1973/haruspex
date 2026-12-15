@@ -100,6 +100,10 @@ impl Server {
         .with_user_io(move |user| {
             haruspex_services::shell::core_io(events.for_user(Some(user)), resources.clone())
         })
+        // A confined terminal never sees the server's data; a host account
+        // one keeps localhost's ssh key there.
+        .with_hidden(vec![self.folders.data.clone()])
+        .with_known_hosts(self.folders.data.join("ssh_known_hosts"))
     }
 
     pub fn sidecars(&self) -> SidecarHost {

@@ -15,6 +15,7 @@
 	import { classifyShellRisk, type RiskMatch } from '#lib/shell/riskyCommands.ts';
 	import { stripCommandComments, toPtyPaste } from '#lib/shell/commandBlock.ts';
 	import { getActiveTab } from '#lib/stores/activeTab.svelte.ts';
+	import { mayUseShellAgent } from '#lib/stores/sessionRole.svelte.ts';
 	import { getActiveShellId, type ShellSession } from '#lib/stores/shell.svelte.ts';
 
 	const {
@@ -352,7 +353,9 @@
 			/>
 		</div>
 	</div>
-	<ChatSidebar {session} />
+	{#if mayUseShellAgent()}
+		<ChatSidebar {session} />
+	{/if}
 	{#if menu}
 		<div class="context-menu" style="left: {menu.x}px; top: {menu.y}px" role="menu" tabindex="-1">
 			<button onclick={copySelectionToClipboard} disabled={!hasSelection}>

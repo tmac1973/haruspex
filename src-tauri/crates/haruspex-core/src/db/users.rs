@@ -11,8 +11,9 @@
 use super::*;
 use rusqlite::{params, OptionalExtension};
 
-/// What a user may do in a shell (`docs/server.md`). Only `off` is enforced
-/// so far: the Shell tab and the remote terminal are the admin's alone.
+/// What a user who isn't an admin may do in the Shell tab's terminal
+/// (`docs/server.md`). An admin's terminal is always the server's own
+/// account.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -56,6 +57,11 @@ pub struct User {
     pub shell: ShellAccess,
     /// The folders Code and chat may work in, beyond the user's default.
     pub workspace_roots: Vec<String>,
+    /// The login on the server a `host_account` terminal signs in to over
+    /// ssh. Haruspex keeps no password for it.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_login: Option<String>,
     /// Unix seconds.
     #[ts(type = "number")]
     pub created_at: i64,
@@ -75,9 +81,16 @@ pub struct UserPatch {
     #[serde(default)]
     #[ts(optional)]
     pub workspace_roots: Option<Vec<String>>,
+    /// An empty one clears it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub host_login: Option<String>,
 }
 
-const USER_COLUMNS: &str = "id, name, admin, shell, workspace_roots, created_at";
+const USER_COLUMNS: &str = "id, name, admin, shell, workspace_roots, created_at, host_login";
+/// How many [`USER_COLUMNS`] there are: a query that selects more reads them
+/// from here on.
+const USER_COLUMN_COUNT: usize = 7;
 
 fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     let roots: String = r.get(4)?;
@@ -87,8 +100,20 @@ fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         admin: r.get::<_, i64>(2)? != 0,
         shell: ShellAccess::parse(&r.get::<_, String>(3)?),
         workspace_roots: serde_json::from_str(&roots).unwrap_or_default(),
+        host_login: r.get(6)?,
         created_at: r.get(5)?,
     })
+}
+
+/// A login a `host_account` terminal may sign in to: a portable unix user
+/// name, which can't be taken for one of ssh's options.
+pub fn valid_host_login(login: &str) -> bool {
+    let mut chars = login.chars();
+    (1..=32).contains(&login.len())
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
 }
 
 /// A name a user may have: 1–64 characters, letters, digits, `.`, `_`, `-`.
@@ -146,7 +171,7 @@ impl InstanceDb {
                      WHERE name = ?1 COLLATE NOCASE"
                 ),
                 params![name.trim()],
-                |r| Ok((user_row(r)?, r.get::<_, String>(6)?)),
+                |r| Ok((user_row(r)?, r.get::<_, String>(USER_COLUMN_COUNT)?)),
             )
             .optional()
             .map_err(|e| format!("User query failed: {e}"))
@@ -173,6 +198,7 @@ impl InstanceDb {
             admin,
             shell: ShellAccess::Off,
             workspace_roots: Vec::new(),
+            host_login: None,
             created_at: now,
         };
         let conn = self.conn();
@@ -236,7 +262,8 @@ impl InstanceDb {
                 "UPDATE users SET
                     admin = COALESCE(?2, admin),
                     shell = COALESCE(?3, shell),
-                    workspace_roots = COALESCE(?4, workspace_roots)
+                    workspace_roots = COALESCE(?4, workspace_roots),
+                    host_login = CASE WHEN ?5 IS NULL THEN host_login ELSE NULLIF(?5, '') END
                  WHERE id = ?1",
                 params![
                     id,
@@ -245,7 +272,8 @@ impl InstanceDb {
                     patch
                         .workspace_roots
                         .as_ref()
-                        .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "[]".into()))
+                        .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "[]".into())),
+                    patch.host_login.as_deref()
                 ],
             )
             .map_err(|e| format!("User update failed: {e}"))?;
@@ -339,7 +367,7 @@ impl InstanceDb {
                         .join(", ")
                 ),
                 params![token_hash, now],
-                |r| Ok((user_row(r)?, r.get::<_, i64>(6)?)),
+                |r| Ok((user_row(r)?, r.get::<_, i64>(USER_COLUMN_COUNT)?)),
             )
             .optional()
             .map_err(|e| format!("Sign-in query failed: {e}"))?;
@@ -426,18 +454,65 @@ mod tests {
                     admin: Some(true),
                     shell: Some(ShellAccess::Sandboxed),
                     workspace_roots: Some(vec!["/srv/a".into()]),
+                    host_login: Some("bob".into()),
                 },
             )
             .unwrap();
         assert!(promoted.admin);
         assert_eq!(promoted.shell, ShellAccess::Sandboxed);
         assert_eq!(promoted.workspace_roots, vec!["/srv/a".to_string()]);
+        assert_eq!(promoted.host_login.as_deref(), Some("bob"));
+        // Left out, it stays; empty, it goes.
+        let same = db.update_user(&bob.id, &UserPatch::default()).unwrap();
+        assert_eq!(same.host_login.as_deref(), Some("bob"));
+        let cleared = db
+            .update_user(
+                &bob.id,
+                &UserPatch {
+                    host_login: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(cleared.host_login, None);
+        let promoted = db
+            .update_user(
+                &bob.id,
+                &UserPatch {
+                    host_login: Some("bob".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert!(db.delete_user(&ann.id).unwrap());
         assert_eq!(db.list_users().unwrap(), vec![promoted.clone()]);
         // The last admin stays even as the last user: no users would let
         // trusted computers back in.
         assert!(db.delete_user(&bob.id).is_err());
         assert_eq!(db.list_users().unwrap(), vec![promoted]);
+    }
+
+    #[test]
+    fn the_column_count_matches_the_columns() {
+        assert_eq!(USER_COLUMNS.split(',').count(), USER_COLUMN_COUNT);
+    }
+
+    #[test]
+    fn a_host_login_is_a_plain_unix_name() {
+        for ok in ["bob", "_svc", "a-b_1"] {
+            assert!(valid_host_login(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "-oProxyCommand=x",
+            "Bob",
+            "1bob",
+            "bob@host",
+            "a b",
+            &"a".repeat(33),
+        ] {
+            assert!(!valid_host_login(bad), "{bad}");
+        }
     }
 
     #[test]

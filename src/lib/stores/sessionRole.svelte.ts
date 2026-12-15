@@ -10,6 +10,8 @@
 
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
+export type TerminalAccess = 'own' | 'sandboxed' | 'host_account' | 'off';
+
 export type SessionRoleState =
 	| { status: 'loading' }
 	| {
@@ -28,6 +30,12 @@ export type SessionRoleState =
 			deviceId: string | null;
 			/** The server user this is; none on the desktop or a server with no users. */
 			userId: string | null;
+			/**
+			 * What the Shell tab's terminal runs as: `own` is the server's own
+			 * account (the desktop, a server with no users, an admin); a user who
+			 * isn't an admin has what Settings → Users gave them.
+			 */
+			shell: TerminalAccess;
 	  }
 	| {
 			status: 'guest';
@@ -45,7 +53,8 @@ const WINDOW_ROLE: SessionRoleState = {
 	admin: false,
 	settings: true,
 	deviceId: null,
-	userId: null
+	userId: null,
+	shell: 'own'
 };
 
 let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
@@ -93,12 +102,22 @@ export function sessionUserId(): string | null {
 }
 
 /**
- * Whether this client may have the Shell tab: it runs as the server's own
- * account, so on a server with users only an admin does.
+ * Whether this client may have the Shell tab's terminal: the server's own
+ * account, or on a server with users, the one Settings → Users gave them.
  */
 export function mayUseShell(): boolean {
-	return roleState.status === 'owner' && (roleState.userId === null || roleState.admin);
+	return roleState.status === 'owner' && roleState.shell !== 'off';
 }
+
+/**
+ * Whether this client may have the Shell agent, whose tools run as the
+ * server's own account: only where the terminal is that account too.
+ */
+export function mayUseShellAgent(): boolean {
+	return roleState.status === 'owner' && roleState.shell === 'own';
+}
+
+const TERMINAL_ACCESS: readonly TerminalAccess[] = ['own', 'sandboxed', 'host_account', 'off'];
 
 /** An unauthenticated state that keeps whether the server signs in with a password. */
 function signedOut(error: string | null, passwordLogin?: boolean): SessionRoleState {
@@ -115,7 +134,11 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 			// The server checks every change; an answer without scopes is let try.
 			settings: scopes.settings !== false,
 			deviceId: typeof data.device_id === 'string' ? data.device_id : null,
-			userId: typeof data.user_id === 'string' ? data.user_id : null
+			userId: typeof data.user_id === 'string' ? data.user_id : null,
+			// An older server says nothing: its terminal is its own.
+			shell: TERMINAL_ACCESS.includes(data.shell as TerminalAccess)
+				? (data.shell as TerminalAccess)
+				: 'own'
 		};
 	}
 	if (data.role === 'guest' && typeof data.conversation_id === 'string') {

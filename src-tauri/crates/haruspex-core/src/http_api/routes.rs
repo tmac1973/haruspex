@@ -275,6 +275,25 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
         .into_response()
 }
 
+/// A server user's role, with what Settings → Users gives them in the Shell
+/// tab's terminal (`shell`): an admin's is the server's own account.
+fn with_shell(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json::Value {
+    let mut body = json!(role);
+    let shell = match role.user_id() {
+        Some(_) if role.may_use_shell() => json!("own"),
+        Some(id) => state
+            .core
+            .db
+            .get_user(id)
+            .ok()
+            .flatten()
+            .map_or(json!("off"), |u| json!(u.shell)),
+        None => json!("own"),
+    };
+    body["shell"] = shell;
+    body
+}
+
 async fn get_session(
     State(state): State<HttpApiState>,
     peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
@@ -285,6 +304,7 @@ async fn get_session(
         // A password sign-in's cookie runs for another 30 days from each
         // page load, as the sign-in does on the server.
         Ok(role) if role.user_id().is_some() => {
+            let body = Json(with_shell(&state, &role));
             match crate::http_api::auth::session_cookie(&headers)
                 .filter(|t| t.starts_with(crate::http_api::auth::LOGIN_TOKEN_PREFIX))
             {
@@ -298,10 +318,10 @@ async fn get_session(
                             crate::http_api::auth::LOGIN_LIFETIME_SECS,
                         ),
                     )],
-                    Json(json!(role)),
+                    body,
                 )
                     .into_response(),
-                None => (StatusCode::OK, Json(json!(role))).into_response(),
+                None => (StatusCode::OK, body).into_response(),
             }
         }
         Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),

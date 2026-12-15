@@ -10,6 +10,7 @@ import {
 	sessionDeviceId,
 	sessionUserId,
 	mayUseShell,
+	mayUseShellAgent,
 	signInWithPassword,
 	resolveSessionRole,
 	startGuestNewChat
@@ -40,7 +41,8 @@ describe('sessionRole store', () => {
 			admin: false,
 			settings: true,
 			deviceId: null,
-			userId: null
+			userId: null,
+			shell: 'own'
 		});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
@@ -69,7 +71,8 @@ describe('sessionRole store', () => {
 			admin: false,
 			settings: true,
 			deviceId: null,
-			userId: null
+			userId: null,
+			shell: 'own'
 		});
 
 		await logoutRemoteSession();
@@ -95,7 +98,8 @@ describe('sessionRole store', () => {
 				json({
 					role: 'owner',
 					scopes: { read: true, drive: true, approve: true, settings: false, admin: false },
-					user_id: 'bob-id'
+					user_id: 'bob-id',
+					shell: 'off'
 				})
 			)
 			.mockResolvedValueOnce(json({ ok: true }));
@@ -116,7 +120,7 @@ describe('sessionRole store', () => {
 		});
 		expect(sessionUserId()).toBe('bob-id');
 		expect(canChangeSettings()).toBe(false);
-		// The shell runs as the server's account: a non-admin user doesn't get it.
+		// Settings → Users gave him no shell.
 		expect(mayUseShell()).toBe(false);
 
 		await logoutRemoteSession();
@@ -140,8 +144,29 @@ describe('sessionRole store', () => {
 			.mockResolvedValueOnce(owner({ device_id: 'dev' })) as unknown as typeof fetch;
 		await resolveSessionRole();
 		expect(mayUseShell()).toBe(true);
+		expect(mayUseShellAgent()).toBe(true);
 		await resolveSessionRole();
 		expect(mayUseShell()).toBe(true);
+		expect(mayUseShellAgent()).toBe(true);
+	});
+
+	it("gives a user who isn't an admin the terminal Settings → Users gave them, without the agent", async () => {
+		__setTransportRuntimeForTest('browser');
+		const bob = (shell: string) =>
+			new Response(JSON.stringify({ role: 'owner', user_id: 'bob', shell }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValueOnce(bob('sandboxed'))
+			.mockResolvedValueOnce(bob('host_account'))
+			.mockResolvedValueOnce(bob('off')) as unknown as typeof fetch;
+		for (const terminal of [true, true, false]) {
+			await resolveSessionRole();
+			expect(mayUseShell()).toBe(terminal);
+			expect(mayUseShellAgent()).toBe(false);
+		}
 	});
 
 	it('knows a device that administers a server, and which device it is', async () => {
@@ -162,7 +187,8 @@ describe('sessionRole store', () => {
 			admin: true,
 			settings: true,
 			deviceId: 'dev-1',
-			userId: null
+			userId: null,
+			shell: 'own'
 		});
 		expect(isAdminSession()).toBe(true);
 		expect(sessionDeviceId()).toBe('dev-1');

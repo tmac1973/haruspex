@@ -110,10 +110,20 @@ impl SpawnPlan {
 /// `platform::login_env()` seeds PATH for shells we *don't* launch login
 /// (macOS bash). Both are no-ops on Linux, so Linux plans are unchanged.
 pub fn plan_integration(shell_path: &str, integration_dir: &Path) -> SpawnPlan {
+    plan_integration_in(shell_path, integration_dir, None)
+}
+
+/// As [`plan_integration`], for a shell whose home folder is `home` rather
+/// than this process's (a confined terminal's). Only bash's plan reads it.
+pub fn plan_integration_in(
+    shell_path: &str,
+    integration_dir: &Path,
+    home: Option<&Path>,
+) -> SpawnPlan {
     let name = shell_name(shell_path);
     let login = !platform::login_args(shell_path).is_empty();
     let mut plan = match name {
-        "bash" => plan_bash(integration_dir).unwrap_or_else(SpawnPlan::passthrough),
+        "bash" => plan_bash(integration_dir, home).unwrap_or_else(SpawnPlan::passthrough),
         "zsh" => plan_zsh(integration_dir, login).unwrap_or_else(SpawnPlan::passthrough),
         // PowerShell (matched case-insensitively — the basename carries `.exe`).
         // WSL (`wsl.exe`) falls through to passthrough here; its in-distro hook
@@ -189,15 +199,17 @@ fn plan_wsl(integration_dir: &Path) -> Option<SpawnPlan> {
     })
 }
 
-fn plan_bash(integration_dir: &Path) -> Option<SpawnPlan> {
+fn plan_bash(integration_dir: &Path, home: Option<&Path>) -> Option<SpawnPlan> {
     let hook = integration_dir.join("haruspex.bash");
     if !hook.is_file() {
         return None;
     }
     let dir = tempdir_in_session()?;
     let rcfile = dir.join("haruspex-bashrc");
-    let home = std::env::var("HOME").unwrap_or_default();
-    let user_bashrc = PathBuf::from(&home).join(".bashrc");
+    let home = home
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()));
+    let user_bashrc = home.join(".bashrc");
     let mut contents = String::new();
     // Source the user's bashrc first if it exists, then our hook.
     if user_bashrc.is_file() {
