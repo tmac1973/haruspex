@@ -442,7 +442,8 @@ keys, accounts, MCP servers, proxies, cameras, skill folders and program
 paths. A server has no window, so a paired device with the Settings
 permission administers it instead. From its browser it can change
 Settings → Remote control (add devices, give them a new link, revoke them,
-turn on **Allow remote shell access**), API keys, Network and MCP servers,
+turn on **Allow remote shell access**), Guest chat (see "Let guests chat"),
+API keys, Network and MCP servers,
 as well as everything any device with Settings can. Secrets can be set from
 it but are never sent back to a browser. Integrations (email, calendars),
 Skills and Cameras still need desktop commands, so their pages say they
@@ -776,6 +777,36 @@ the `haruspex` account in anyone's `authorized_keys`: every Own login
 terminal runs ssh as `haruspex`, so whoever was given that login in
 Settings → Users would get in without the password.
 
+## Let guests chat
+
+Guest chat gives people a link to a chat of their own, with web tools only,
+as in the desktop app. An administrator turns it on in Settings → Guest
+chat. The server makes the link's secret the first time, keeps it in its
+secret store, and shows the link and its QR code to administrators only.
+**Rotate link** cuts off everyone using the old one; **Disconnect** sends
+one guest away until they open the link again. Guest chat that was on
+comes back on when the server restarts.
+
+Guests use the server's port, the one Remote control uses. Unlike the
+desktop app, turning guest chat on doesn't open that port to every network:
+the server stays on the network `--bind-all` or Settings → Remote control →
+Listen on all networks gives it. On a server that listens on this computer
+only, guests need a reverse proxy in front of it.
+
+The link names the address the administrator's browser reached the server
+at, so behind a reverse proxy it is the proxy's public address, with no
+port of the server's. If that address is loopback (`localhost`, or an SSH
+tunnel), the link names the server's network address and port instead. Set
+Settings → Guest chat → Link address to name another: a bare name
+(`box.lan`) gets the server's port, and a full address
+(`https://chat.example.com`) is used as typed. With your own certificate
+(`--cert`), use the certificate's name. "These computers" and "My whole
+network" go by the guest's real address behind a `--trusted-proxy`.
+
+Guests' chats are saved with the first admin's chats. The page lists who is
+connected, but not what they're asking as they type, as the desktop's panel
+does.
+
 ## See who did what
 
 The server keeps an audit log in its database: who signed in, who failed
@@ -783,7 +814,8 @@ to, which addresses the sign-in throttle locked out, which pairing links
 were used, and every call that changes the server or matters for its
 security. That covers devices (added, given a new link, revoked), users
 (added, removed, made admin, given a new password, folders, shell),
-Remote control, settings writes, saved secrets set or deleted, terminals
+Remote control, guest chat (turned on or off, a guest disconnected, the
+link's secret read), settings writes, saved secrets set or deleted, terminals
 started and killed, Python runs, jobs made, changed, run, cancelled or
 deleted, MCP servers installed, removed, started, stopped or saved, chats,
 Code sessions and memories deleted, and models deleted. An administrator's
@@ -893,7 +925,6 @@ with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 - Anything that needs the desktop window: the window's own Code engine
   (`/api/v1/op`), screen capture and keeping the computer awake.
-- Guest chat and Other computers: Settings → Guest chat and the
-  Other computers list live in the desktop app. A new device's link has no
-  QR code.
+- Other computers: the Other computers list lives in the desktop app. A
+  new device's link has no QR code.
 - Settings → Integrations, Skills and Cameras from a browser.

@@ -271,6 +271,14 @@ async fn run(options: Options) -> Result<(), String> {
     }
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
+    // Guest chat as Settings → Guest chat saved it, on the port and network
+    // the server already serves: behind a reverse proxy on loopback, turning
+    // it on mustn't open the port to every network.
+    owner.set_guest_opens_network(false);
+    if let Some(config) = haruspex_services::owner::guest::saved_config(&server.db).await {
+        haruspex_services::owner::guest::want(&owner, Some(config))?;
+        log::info!("[server] guest chat is on");
+    }
     let status = api::reconcile(&owner, &host).await?;
     log::info!(
         "[server] serving on https://{}:{}/",
@@ -642,6 +650,80 @@ mod tests {
         let targets = tools.command_host().unwrap().protected_targets();
         let data = server.folders.data.to_string_lossy().into_owned();
         assert!(targets.paths.iter().any(|p| p.path.starts_with(&data)));
+        server.code_bg.stop_all().await;
+    }
+
+    /// An administrator turns guest chat on and off, and the server stays
+    /// on the network it was on: loopback here, as behind a reverse proxy.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_admin_turns_guest_chat_on_without_opening_the_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = host::Folders {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            resources: None,
+            web: None,
+            workspaces: dir.path().join("workspaces"),
+        };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        std::fs::create_dir_all(&folders.cache).unwrap();
+        let (server, owner) = build(folders).await.unwrap();
+        let owner = Arc::new(owner);
+        let _ = server.owner_api.set(Arc::downgrade(&owner));
+        let host = ServerHost(server.clone());
+        owner.set_guest_opens_network(false);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        *owner.wanted_owner.lock().unwrap() = Some(api::OwnerApiConfig {
+            enabled: true,
+            port,
+            bind_all: false,
+            access: Default::default(),
+        });
+        api::reconcile(&owner, &host).await.unwrap();
+        let call = |cmd: &'static str, args: serde_json::Value| {
+            let (host, owner) = (host.clone(), owner.clone());
+            async move { admin::guest_call(&host, &owner, cmd, args).await }
+        };
+
+        let off = call("remote_status", serde_json::json!({})).await.unwrap();
+        assert_eq!(off["running"], false);
+        let blank = serde_json::json!({ "config": { "token": " " } });
+        assert!(call("remote_start", blank).await.is_err());
+
+        let config = serde_json::json!({ "config": { "token": "a-link-token" } });
+        let on = call("remote_start", config).await.unwrap();
+        assert_eq!(on["running"], true);
+        assert_eq!(on["port"], port);
+        assert_eq!(on["bindAll"], false, "guest chat opened the network");
+        assert!(server.auth.guests().enabled());
+        let sessions = call("remote_sessions", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(sessions, serde_json::json!([]));
+        call(
+            "remote_disconnect",
+            serde_json::json!({ "sessionId": "nobody" }),
+        )
+        .await
+        .unwrap();
+        let qr = call(
+            "remote_link_qr",
+            serde_json::json!({ "text": "https://x/?invite=t" }),
+        )
+        .await
+        .unwrap();
+        assert!(qr["size"].as_u64().unwrap() >= 21);
+
+        let off = call("remote_stop", serde_json::json!({})).await.unwrap();
+        assert_eq!(off["running"], false);
+        assert!(!server.auth.guests().enabled());
+        // Remote control still serves.
+        assert!(api::status(&owner).running);
+        owner.shutdown().await;
         server.code_bg.stop_all().await;
     }
 }

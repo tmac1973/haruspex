@@ -109,6 +109,11 @@ pub const AUDITED: &[&str] = &[
     "user_set_password",
     "user_set_folders",
     "user_set_shell",
+    // Guest chat: turned on or off, a guest sent away, and the link read.
+    "remote_start",
+    "remote_stop",
+    "remote_disconnect",
+    "remote_token",
 ];
 
 /// The arguments a row's target may come from, first found wins: ids and
@@ -225,6 +230,8 @@ mod tests {
             "mcp_uninstall_server",
             "owner_client_revoke",
             "user_set_password",
+            "remote_start",
+            "remote_token",
         ] {
             assert!(audited(cmd), "{cmd}");
         }
@@ -233,6 +240,7 @@ mod tests {
             "chat_send_turn",
             "settings_get_all",
             "users_list",
+            "remote_status",
         ] {
             assert!(!audited(cmd), "{cmd}");
         }

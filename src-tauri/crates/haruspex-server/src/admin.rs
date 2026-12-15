@@ -12,6 +12,7 @@ use haruspex_core::scope::UserScope;
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
 use haruspex_services::owner::clients::{Clients, Scope};
+use haruspex_services::owner::guest;
 use haruspex_services::owner::host_rpc::EnvHostRpc;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -36,6 +37,16 @@ const COMMANDS: &[&str] = &[
     "user_set_shell",
     "users_shell_options",
     "audit_log_list",
+    // Settings → Guest chat.
+    "remote_start",
+    "remote_stop",
+    "remote_status",
+    "remote_token",
+    "remote_lan_address",
+    "remote_link_qr",
+    "remote_trusted_hosts",
+    "remote_sessions",
+    "remote_disconnect",
 ];
 
 /// The services' host commands, and the administrator's on top.
@@ -52,6 +63,22 @@ struct CreateArgs {
     /// The user the device belongs to, on a server with users.
     #[serde(default)]
     user_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RemoteStartArgs {
+    config: guest::RemoteConfig,
+}
+
+#[derive(Deserialize)]
+struct TextArgs {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionArgs {
+    session_id: String,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +254,57 @@ async fn call(
         // command line's port and --bind-all win: it goes by the saved
         // settings, as at start.
         "owner_api_apply" => apply(host, owner).await,
+        "remote_start"
+        | "remote_stop"
+        | "remote_status"
+        | "remote_token"
+        | "remote_lan_address"
+        | "remote_link_qr"
+        | "remote_trusted_hosts"
+        | "remote_sessions"
+        | "remote_disconnect" => guest_call(host, owner, cmd, args).await,
+        other => Err(format!("Unknown RPC command: {other}")),
+    }
+}
+
+/// Settings → Guest chat, as the window's `remote_*` commands do it
+/// (`src-tauri/src/remote/commands.rs`). Turning it on or off changes nothing
+/// else the server serves: the port and network stay the command line's and
+/// Remote control's (`OwnerApi::set_guest_opens_network`).
+pub(crate) async fn guest_call(
+    host: &ServerHost,
+    owner: &Arc<OwnerApi>,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let s = &host.0;
+    let guests = s.auth.guests();
+    match cmd {
+        "remote_start" | "remote_stop" => {
+            let config = match cmd {
+                "remote_start" => Some(parse::<RemoteStartArgs>(args)?.config),
+                _ => None,
+            };
+            guest::want(owner, config)?;
+            api::reconcile(owner, host).await?;
+            log::info!(
+                "[admin] guest chat is {}",
+                if guests.enabled() { "on" } else { "off" }
+            );
+            to_json(guest::status(owner, guests))
+        }
+        "remote_status" => to_json(guest::status(owner, guests)),
+        // The link holds it, and an administrator shares the link.
+        "remote_token" => to_json(guest::saved_token(&s.db).await),
+        "remote_lan_address" => to_json(guest::lan_address().map(|ip| ip.to_string())),
+        "remote_link_qr" => to_json(guest::qr_matrix(&parse::<TextArgs>(args)?.text)?),
+        "remote_trusted_hosts" => to_json(owner.guest_trust().resolve_all().await),
+        "remote_sessions" => to_json(guest::sessions(guests, &s.chat)),
+        "remote_disconnect" => {
+            let id = parse::<SessionArgs>(args)?.session_id;
+            guest::disconnect(guests, &s.chat, &id);
+            Ok(Value::Null)
+        }
         other => Err(format!("Unknown RPC command: {other}")),
     }
 }

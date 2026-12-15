@@ -9,10 +9,10 @@
 		getLanAddress,
 		getLinkQr,
 		getRemoteStatus,
-		linkHostName,
+		guestBase,
+		guestLink,
 		listRemoteSessions,
 		qrPath,
-		remoteLink,
 		remoteTrustedHosts,
 		type QrMatrix,
 		type RemoteSession,
@@ -28,7 +28,11 @@
 	import type { AccessMode } from '#lib/ipc/gen/AccessMode.ts';
 	import type { TrustedHost } from '#lib/ipc/gen/TrustedHost.ts';
 	import WhoCanConnect from '#lib/components/settings/WhoCanConnect.svelte';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+
+	/** A browser administering a server, which has no window events to follow guests by. */
+	const inBrowser = !isTauriRuntime();
 
 	const MODES: { value: AccessMode; label: string; title: string }[] = [
 		{
@@ -72,13 +76,16 @@
 	let busy = $state(false);
 
 	const activity = $derived(getRemoteActivity());
-	/** What links and QR codes name: the link address, else the LAN address. */
-	const shareHost = $derived(linkHostName(linkHost) ?? address);
 	/** Remote control's port, which guest chat shares. */
 	const port = $derived(status?.port ?? getSettings().ownerApiPort);
-	const link = $derived(shareHost && status?.running ? remoteLink(shareHost, port, token) : null);
+	/** What links and QR codes name: the link address, else the LAN address
+	 *  (in a browser on a server, the address it reached the server at). */
+	const base = $derived(
+		guestBase(linkHost, address, port, inBrowser ? window.location.origin : null)
+	);
+	const link = $derived(base && status?.running ? guestLink(base, token) : null);
 	/** The page without the link's secret, for a device let in without it. */
-	const pageUrl = $derived(shareHost && status?.running ? `https://${shareHost}:${port}/` : null);
+	const pageUrl = $derived(base && status?.running ? `${base}/` : null);
 	/** Said next to the switch, so it matches who can actually get in. */
 	const consent = $derived(
 		mode === 'lan'
@@ -241,10 +248,12 @@
 		{consent} Their conversations are saved here and appear in your sidebar. Use this on networks you
 		trust.
 	</p>
-	<p class="help">
-		Windows will ask whether to allow Haruspex on your network the first time you turn this on — say
-		yes, or nobody can connect.
-	</p>
+	{#if !inBrowser}
+		<p class="help">
+			Windows will ask whether to allow Haruspex on your network the first time you turn this on —
+			say yes, or nobody can connect.
+		</p>
+	{/if}
 
 	{#if error}
 		<p class="error">{error}</p>
@@ -369,7 +378,17 @@
 				</div>
 			{/each}
 
-			{#if activity.length === 0 && sessions.length > 0}
+			{#if inBrowser}
+				{#each sessions as guest (guest.sessionId)}
+					<div class="guest">
+						<div class="guest-head">
+							<strong>{guest.name || 'Guest'}</strong>
+							<span class="state" class:live={guest.busy}>{guest.busy ? 'answering' : 'idle'}</span>
+							<button class="kick" onclick={() => disconnect(guest.sessionId)}>Disconnect</button>
+						</div>
+					</div>
+				{/each}
+			{:else if activity.length === 0 && sessions.length > 0}
 				<p class="help">Connected, but nobody has asked anything yet.</p>
 			{/if}
 			<p class="help">

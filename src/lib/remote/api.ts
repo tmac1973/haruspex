@@ -7,7 +7,7 @@
  * never generates it, so rotating it is a settings write and a restart.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 
 import type { OwnerAccess } from '#lib/ipc/gen/OwnerAccess.ts';
 import type { TrustedHost } from '#lib/ipc/gen/TrustedHost.ts';
@@ -29,20 +29,20 @@ export interface RemoteStatus {
 }
 
 export async function startRemoteServer(config: RemoteConfig): Promise<RemoteStatus> {
-	return invoke<RemoteStatus>('remote_start', { config });
+	return callRpc<RemoteStatus>('remote_start', { config });
 }
 
 export async function stopRemoteServer(): Promise<RemoteStatus> {
-	return invoke<RemoteStatus>('remote_stop');
+	return callRpc<RemoteStatus>('remote_stop');
 }
 
 export async function getRemoteStatus(): Promise<RemoteStatus> {
-	return invoke<RemoteStatus>('remote_status');
+	return callRpc<RemoteStatus>('remote_status');
 }
 
 /** The computers let in without the link, and where each was found (none: not found). */
 export async function remoteTrustedHosts(): Promise<TrustedHost[]> {
-	return invoke<TrustedHost[]>('remote_trusted_hosts');
+	return callRpc<TrustedHost[]>('remote_trusted_hosts');
 }
 
 export interface RemoteSession {
@@ -56,12 +56,12 @@ export interface RemoteSession {
 }
 
 export async function listRemoteSessions(): Promise<RemoteSession[]> {
-	return invoke<RemoteSession[]>('remote_sessions');
+	return callRpc<RemoteSession[]>('remote_sessions');
 }
 
 /** Throw one guest off, cancelling whatever they had running. */
 export async function disconnectRemoteSession(sessionId: string): Promise<void> {
-	await invoke('remote_disconnect', { sessionId });
+	await callRpc('remote_disconnect', { sessionId });
 }
 
 /**
@@ -70,7 +70,7 @@ export async function disconnectRemoteSession(sessionId: string): Promise<void> 
  * working link and reach nobody.
  */
 export async function getLanAddress(): Promise<string | null> {
-	return invoke<string | null>('remote_lan_address');
+	return callRpc<string | null>('remote_lan_address');
 }
 
 export interface QrMatrix {
@@ -80,7 +80,7 @@ export interface QrMatrix {
 }
 
 export async function getLinkQr(text: string): Promise<QrMatrix> {
-	return invoke<QrMatrix>('remote_link_qr', { text });
+	return callRpc<QrMatrix>('remote_link_qr', { text });
 }
 
 /**
@@ -114,7 +114,51 @@ export function linkHostName(raw: string): string | null {
 
 /** The link a guest is given: address, port, and the token that opens it. */
 export function remoteLink(address: string, port: number, token: string): string {
-	return `https://${address}:${port}/?invite=${encodeURIComponent(token)}`;
+	return guestLink(`https://${address}:${port}`, token);
+}
+
+/** The link a guest is given: the page at `base`, and the token that opens it. */
+export function guestLink(base: string, token: string): string {
+	return `${base.replace(/\/+$/, '')}/?invite=${encodeURIComponent(token)}`;
+}
+
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i;
+
+/**
+ * Where guests open the page, `https://host:port`, or null with no address.
+ *
+ * In the window: the link address, else the LAN address, on the server's
+ * port. In a browser administering a server, `origin` is its own address,
+ * which already reaches the server, through a reverse proxy too: it is
+ * used unless it is loopback, and a link address typed as a full URL
+ * (`https://chat.example.com`) is kept as typed, port and all.
+ */
+export function guestBase(
+	linkHost: string,
+	address: string | null,
+	port: number,
+	origin: string | null = null
+): string | null {
+	const typed = linkHost.trim();
+	if (origin !== null && /^[a-z]+:\/\//i.test(typed)) {
+		try {
+			const url = new URL(typed.replace(/^http:\/\//i, 'https://'));
+			if (url.hostname) return url.origin;
+		} catch {
+			// Not a URL: read as a host name below.
+		}
+	}
+	const host = linkHostName(typed);
+	if (host) return `https://${host}:${port}`;
+	if (origin !== null) {
+		try {
+			const own = new URL(origin);
+			if (!LOOPBACK.test(own.hostname)) return own.origin;
+		} catch {
+			// Fall back to the LAN address.
+		}
+	}
+	return address ? `https://${address}:${port}` : null;
 }
 
 /**

@@ -292,7 +292,12 @@
 	 * Of those, what an administrator's browser on a server with no window may
 	 * change: there it stands in for the window.
 	 */
-	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>(['apiKeys', 'network', 'mcp']);
+	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>([
+		'apiKeys',
+		'network',
+		'mcp',
+		'remote'
+	]);
 
 	const hostOnly = (id: Category): boolean =>
 		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
