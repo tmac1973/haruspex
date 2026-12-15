@@ -47,7 +47,9 @@ pub fn task_cancel(tasks: tauri::State<'_, BackgroundTasks>, id: String) -> bool
     tasks.cancel(&id)
 }
 
-/// The owner's ended tasks it hasn't heard about, now marked heard.
+/// The owner's ended tasks it hasn't heard about, now marked heard: a job's
+/// (`job:<id>`), which take their own. A chat's and a Code session's are
+/// given by core (`host_tools::task_notices`).
 #[tauri::command]
 pub fn task_take_notices(
     tasks: tauri::State<'_, BackgroundTasks>,

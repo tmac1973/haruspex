@@ -122,8 +122,9 @@ const RESULT_TEXT: Partial<Record<BackgroundTask['kind'], (t: BackgroundTask) =>
 
 /**
  * The notice for an ended task; empty for one that hasn't ended. `images`
- * are image-cache hashes of pictures to show the model (`takeNotices` turns
- * them into what the model reads).
+ * are image-cache hashes of pictures to show the model. Core gives the
+ * notice turn with its own copy of this text (`host_tools::task_notices`),
+ * which has to stay word for word the same.
  */
 export function noticeFor(t: BackgroundTask): { text: string; images: string[] } {
 	if (t.kind === 'video_render') {

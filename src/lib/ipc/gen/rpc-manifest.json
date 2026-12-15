@@ -643,16 +643,6 @@
       ]
     },
     {
-      "name": "task_take_notices",
-      "args": "TaskOwnerArgs",
-      "channel": null,
-      "ret": "Array<BackgroundTask>",
-      "imports": [
-        "BackgroundTask",
-        "TaskOwnerArgs"
-      ]
-    },
-    {
       "name": "shell_send_turn",
       "args": "ShellSendTurnArgs",
       "channel": null,

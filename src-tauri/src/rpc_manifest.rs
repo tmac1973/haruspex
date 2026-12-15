@@ -749,15 +749,6 @@ pub struct TaskIdArgs {
     pub id: String,
 }
 
-/// Arguments for `task_take_notices`: the owner (`chat:<id>`, `code:<id>`).
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct TaskOwnerArgs {
-    pub owner: String,
-}
-
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -828,7 +819,6 @@ typed_commands! {
     host_folder_list(HostFolderListArgs) -> HostFolderListing;
     task_list(TaskListArgs) -> Vec<BackgroundTask>;
     task_cancel(TaskIdArgs) -> bool;
-    task_take_notices(TaskOwnerArgs) -> Vec<BackgroundTask>;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
     shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;

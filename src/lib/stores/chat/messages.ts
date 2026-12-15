@@ -12,7 +12,6 @@ import { dbRenameConversation, dbSaveMessage } from '#lib/stores/db.ts';
 import {
 	computeMessageStats,
 	getConversations,
-	heldNotices,
 	type Conversation,
 	type MessageStats
 } from '#lib/stores/chat/state.svelte.ts';
@@ -109,7 +108,6 @@ export function commitMessage(
 	const messageIndex = conversation.messages.length;
 	if (stopReason && stopReason !== 'complete') {
 		conversation.messageStops[messageIndex] = stopReason;
-		heldNotices.add(conversation.id);
 	}
 	const stepsForThisTurn = conversation.searchSteps.filter(
 		(s) => s.status === 'done' && (s.result || s.thumbDataUrl || s.artifacts?.length)

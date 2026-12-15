@@ -124,7 +124,7 @@ pub struct TurnPolicy {
 pub enum SavedReach {
     Own,
     Confined(Vec<std::path::PathBuf>),
-    /// Also what a task saved with no policy gets.
+    /// Also the default policy's: no commands.
     #[default]
     Denied,
 }
@@ -148,12 +148,11 @@ impl TurnPolicy {
         })
     }
 
-    /// The policy a task's spec keeps; one with none runs no commands.
-    pub fn of(task: &BackgroundTask) -> Self {
+    /// The policy a task's spec keeps, if it keeps one.
+    pub fn of(task: &BackgroundTask) -> Option<Self> {
         task.spec
             .get(TURN_POLICY_KEY)
             .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default()
     }
 
     pub fn command_reach(&self) -> haruspex_core::agent::CommandReach {

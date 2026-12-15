@@ -7,15 +7,8 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }));
 
-import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { isTaskNotice, joinNotices, noticeFor, taskNoticeTitle } from './noticeText.ts';
-import {
-	_resetForTests,
-	setChatTaskHandler,
-	setTaskHandler,
-	takeNotices,
-	taskOwner
-} from './notices.ts';
+import { _resetForTests, setChatTaskHandler, setTaskHandler, taskOwner } from './notices.ts';
 import {
 	_resetTasksForTests,
 	getTask,
@@ -25,7 +18,6 @@ import {
 	upsertTask
 } from './store.svelte.ts';
 import type { BackgroundTask } from './types.ts';
-import { invokeRouter } from '#lib/testing/invoke.ts';
 
 const base: BackgroundTask = {
 	id: 'render-1',
@@ -74,7 +66,6 @@ beforeEach(() => {
 	_resetForTests();
 	_resetTasksForTests();
 	vi.mocked(invoke).mockReset();
-	__setTransportRuntimeForTest('tauri');
 });
 
 describe('notices', () => {
@@ -159,24 +150,6 @@ describe('when a task ends', () => {
 		expect(chat).not.toHaveBeenCalled();
 		expect(hasPendingNotices('chat:c1')).toBe(false);
 	});
-
-	it('an owner takes its notices from the registry, as one turn', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce([done]);
-		const notice = await takeNotices('chat:c1');
-		expect(invoke).toHaveBeenCalledWith('task_take_notices', { owner: 'chat:c1' });
-		expect(notice.text).toContain('Video render finished');
-	});
-
-	it('a browser takes none: the computer it talks to gives the turn itself', async () => {
-		__setTransportRuntimeForTest('browser');
-		try {
-			const notice = await takeNotices('chat:c1');
-			expect(notice).toEqual({ text: '', images: [] });
-			expect(invoke).not.toHaveBeenCalledWith('task_take_notices', expect.anything());
-		} finally {
-			__setTransportRuntimeForTest(null);
-		}
-	});
 });
 
 describe('loading the list', () => {
@@ -244,18 +217,6 @@ describe('a background picture’s notice', () => {
 		const { text, images } = noticeFor(picture(false));
 		expect(text).not.toContain('attached');
 		expect(images).toEqual([]);
-	});
-
-	it('reaches the model as a data URL', async () => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter(
-				{ task_take_notices: () => [picture(true)] },
-				() => new Uint8Array([1, 2]).buffer
-			)
-		);
-		const notice = await takeNotices('chat:c1');
-		expect(invoke).toHaveBeenCalledWith('image_read_bytes', { hash });
-		expect(notice.images).toEqual(['data:image/png;base64,AQI=']);
 	});
 });
 

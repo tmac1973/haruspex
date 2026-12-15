@@ -52,13 +52,6 @@ export function noticeToast(title: string, label?: string): string {
 	return label ? `“${label}” finished in “${title}”.` : `A task finished in “${title}”.`;
 }
 
-let noticeDeliverer: ((id: string) => Promise<void>) | null = null;
-
-/** Register the background-notice deliverer owned by `turnDriver.ts`. */
-export function setDeliverNoticesHandler(handler: (id: string) => Promise<void>): void {
-	noticeDeliverer = handler;
-}
-
 async function refreshMemoryFlag(conv: Conversation): Promise<void> {
 	if (conv.memoryEnabled !== undefined) return;
 	conv.memoryEnabled = await dbGetConversationMemoryEnabled(conv.id);
@@ -177,7 +170,6 @@ export async function setActiveConversation(id: string): Promise<void> {
 	await loadConversationMessages(id);
 	void restoreSandboxSession(id);
 	markConversationRead(id);
-	void noticeDeliverer?.(id);
 }
 
 export async function deleteConversation(id: string): Promise<void> {

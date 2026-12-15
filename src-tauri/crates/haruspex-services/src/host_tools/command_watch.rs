@@ -83,6 +83,10 @@ pub trait NoticeTurns: Send + Sync + 'static {
 pub struct CoreNoticeTurns {
     pub code: Arc<CodeTurnService>,
     pub core: Arc<HaruspexCore>,
+    /// Deny commands while Settings → Remote control → Allow remote shell
+    /// access is off: on the server, where every turn is a browser's. The
+    /// desktop's own turns aren't held to it.
+    pub gate_shell: bool,
 }
 
 #[async_trait]
@@ -100,7 +104,7 @@ impl NoticeTurns for CoreNoticeTurns {
     ) -> NoticeEnd {
         // As for a browser's Code turn: no commands at all while the remote
         // shell is off, though it was on when the command started.
-        if !self.core.remote_shell_allowed() {
+        if self.gate_shell && !self.core.remote_shell_allowed() {
             denied.extend(haruspex_core::tools::reach::command_tools());
             reach = CommandReach::Denied;
         }

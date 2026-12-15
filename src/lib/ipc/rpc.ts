@@ -90,7 +90,6 @@ import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts'
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
-import type { TaskOwnerArgs } from '#lib/ipc/gen/TaskOwnerArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
@@ -343,8 +342,5 @@ export const rpc = {
 	},
 	task_list(args: TaskListArgs): Promise<Array<BackgroundTask>> {
 		return callRpc<Array<BackgroundTask>>(IPC.task_list, { ...args });
-	},
-	task_take_notices(args: TaskOwnerArgs): Promise<Array<BackgroundTask>> {
-		return callRpc<Array<BackgroundTask>>(IPC.task_take_notices, { ...args });
 	},
 } as const;
