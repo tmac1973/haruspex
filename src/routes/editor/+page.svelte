@@ -105,7 +105,7 @@
 		const stops: Promise<() => void>[] = [
 			webview.listen<OpenPayload>(OPEN_EVENT, (e) => {
 				if (!ws.root) ws.root = e.payload.root;
-				void ws.open(e.payload.files);
+				void ws.open(e.payload.files, e.payload.lines);
 				void raise();
 			}),
 			webview.listen<EditorFileChanged>('editor://file-changed', (e) =>
@@ -243,6 +243,8 @@
 						value={active.draft}
 						label={active.relPath}
 						path={active.relPath}
+						goTo={active.goTo}
+						onwent={() => (active.goTo = null)}
 						autofocus={active.relPath !== picked}
 						onchange={(v) => active.edit(v)}
 						onsave={() => void active.save()}

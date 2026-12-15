@@ -716,6 +716,15 @@
       ]
     },
     {
+      "name": "code_subtasks_live",
+      "args": "CodeSubtaskIdsArgs",
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": [
+        "CodeSubtaskIdsArgs"
+      ]
+    },
+    {
       "name": "image_rehydrate_local",
       "args": "ImageRehydrateLocalArgs",
       "channel": null,

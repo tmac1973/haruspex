@@ -4,6 +4,7 @@
  * tokens from its own session's events (`<parent>#subtask-<id>`).
  */
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import {
 	latestPictureOnly,
@@ -152,9 +153,21 @@ export function activeBackgroundSubtasks(view: {
 	searchSteps: SearchStep[];
 	messageSteps: Record<number, SearchStep[]>;
 }): string[] {
+	return activeSubtasks(view, true);
+}
+
+/** The ids of the session's subtask cards that say they run; `background` for only those. */
+export function activeSubtasks(
+	view: { searchSteps: SearchStep[]; messageSteps: Record<number, SearchStep[]> },
+	background = false
+): string[] {
 	return [view.searchSteps, ...Object.values(view.messageSteps)]
 		.flat()
-		.flatMap((s) => (s.subtask?.background && subtaskActive(s.subtask) ? [s.subtask.id] : []));
+		.flatMap((s) =>
+			s.subtask && subtaskActive(s.subtask) && (!background || s.subtask.background)
+				? [s.subtask.id]
+				: []
+		);
 }
 
 /**
@@ -171,7 +184,14 @@ export function markSubtasksStopped(
 	const stop = (steps: SearchStep[]) =>
 		steps.map((s) =>
 			s.subtask && ids.includes(s.subtask.id) && subtaskActive(s.subtask)
-				? { ...s, subtask: { ...s.subtask, status: 'stopped' as const, endedAt: now } }
+				? {
+						...s,
+						subtask: {
+							...s.subtask,
+							status: 'stopped' as const,
+							endedAt: Math.max(now, s.subtask.startedAt ?? now)
+						}
+					}
 				: s
 		);
 	return {
@@ -180,4 +200,37 @@ export function markSubtasksStopped(
 			Object.entries(view.messageSteps).map(([key, steps]) => [key, stop(steps)])
 		)
 	};
+}
+
+/**
+ * Turn to stopped the saved cards of subtasks core no longer runs: the app
+ * quit while they ran, and nothing else will move them on. They ended no
+ * later than the session's last save, `savedAt`.
+ */
+export async function settleOrphanSubtasks(
+	session: {
+		searchSteps: SearchStep[];
+		messageSteps: Record<number, SearchStep[]>;
+		readonly closed: boolean;
+		persist(): Promise<void>;
+	},
+	savedAt: number
+): Promise<void> {
+	const ids = activeSubtasks(session);
+	if (ids.length === 0) return;
+	let live: string[];
+	try {
+		live = await rpc.code_subtasks_live({ subtaskIds: ids });
+	} catch (e) {
+		console.warn('[code] could not ask which subtasks still run:', e);
+		return;
+	}
+	const gone = ids.filter((id) => !live.includes(id));
+	if (gone.length === 0 || session.closed) return;
+	const marked = markSubtasksStopped(session, gone, savedAt);
+	session.searchSteps = marked.searchSteps;
+	session.messageSteps = marked.messageSteps;
+	await session.persist().catch((e: unknown) => {
+		console.warn('[code] saving stopped subtask cards failed:', e);
+	});
 }

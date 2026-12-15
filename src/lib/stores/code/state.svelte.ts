@@ -1,6 +1,10 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import { followSessionSubtasks } from '#lib/stores/code/coreDriver.ts';
-import { activeBackgroundSubtasks, markSubtasksStopped } from '#lib/stores/code/coreSubtasks.ts';
+import {
+	activeBackgroundSubtasks,
+	markSubtasksStopped,
+	settleOrphanSubtasks
+} from '#lib/stores/code/coreSubtasks.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
@@ -187,6 +191,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 			void this.flushWatchNotifications();
 		});
 		this.unfollowSubtasks = followSessionSubtasks(this);
+		if (thread) void settleOrphanSubtasks(this, record.updated_at);
 		void initTasks()
 			.then(() => this.flushWatchNotifications())
 			.catch((e: unknown) => console.warn('code: could not deliver waiting notices:', e));

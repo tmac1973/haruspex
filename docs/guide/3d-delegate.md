@@ -57,7 +57,7 @@ It counts toward the 8 subtasks a turn may start, but follows Settings → Code 
 - It writes no textures, but can use PNGs already in the project.
 - It keeps nothing between calls: each starts fresh from the files.
 - A shell command can still change its files while it runs; only the file tools and `check_3d` are held off.
-- The cost limit counts only what the server reports for each call. OpenRouter reports it; a server that doesn't has no cost to limit.
+- The cost limit counts what the server reports after each call, and is checked between calls, so one large call can go past it. A server that reports no cost has none to limit.
 - Its `check_3d` and final check need the Haruspex window open, or a Chromium-family browser.
 - Rewind doesn't undo what a background delegate wrote.
 - A report that arrives while no window has the session open is lost.

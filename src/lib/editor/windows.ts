@@ -30,7 +30,12 @@ export interface OpenPayload {
 	/** The folder, for a window whose URL lost it. */
 	root: string;
 	files: string[];
+	/** The line to show in some of them (1-based), by file. */
+	lines?: FileLines;
 }
+
+/** A line to show per file, 1-based: `stats.js:3` from a file link. */
+export type FileLines = Record<string, number>;
 export interface ReadyPayload {
 	label: string;
 }
@@ -82,7 +87,7 @@ export interface WindowApi {
 	findOpen(root: string, files: string[]): Promise<(string | null)[]>;
 	exists(label: string): Promise<boolean>;
 	create(label: string, root: string): Promise<void>;
-	send(label: string, root: string, files: string[]): Promise<void>;
+	send(label: string, root: string, files: string[], lines?: FileLines): Promise<void>;
 	raise(label: string): Promise<void>;
 	/** Call `cb(label)` whenever an editor window reports ready. */
 	onReady(cb: (label: string) => void): void;
@@ -94,19 +99,25 @@ export interface WindowApi {
  */
 export class EditorRouter {
 	/** Created windows that haven't said ready, and the files they're owed. */
-	private waiting = new Map<string, { root: string; files: string[] }>();
+	private waiting = new Map<string, { root: string; files: string[]; lines?: FileLines }>();
 	private listening = false;
 
 	constructor(private api: WindowApi) {}
 
 	/**
 	 * Open `files` (relative to `root`, already checked to be inside it).
-	 * `newWindow` opens them in a window of their own.
+	 * `newWindow` opens them in a window of their own; `lines` says where
+	 * to put the cursor in some of them.
 	 */
-	async open(root: string, files: string[], newWindow = false): Promise<WindowOpen[]> {
+	async open(
+		root: string,
+		files: string[],
+		newWindow = false,
+		lines?: FileLines
+	): Promise<WindowOpen[]> {
 		if (newWindow) {
 			const label = `${folderLabel(root)}-${Date.now().toString(36)}`;
-			await this.start(label, root, files);
+			await this.start(label, root, files, lines);
 			return [{ label, created: true, focused: [], added: files }];
 		}
 		const found = await this.api.findOpen(root, files).catch(() => files.map(() => null));
@@ -124,15 +135,17 @@ export class EditorRouter {
 		const results = [...byWindow.values()];
 		for (const r of results) {
 			const all = [...r.focused, ...r.added];
+			const at = linesFor(all, lines);
 			const owed = this.waiting.get(r.label);
 			if (owed) {
 				owed.files.push(...all);
+				if (at) owed.lines = { ...owed.lines, ...at };
 			} else if (await this.api.exists(r.label)) {
-				await this.api.send(r.label, root, all);
+				await (at ? this.api.send(r.label, root, all, at) : this.api.send(r.label, root, all));
 				await this.api.raise(r.label);
 			} else {
 				r.created = true;
-				await this.start(r.label, root, all);
+				await this.start(r.label, root, all, at);
 			}
 		}
 		return results;
@@ -143,15 +156,22 @@ export class EditorRouter {
 		const owed = this.waiting.get(label);
 		if (!owed) return;
 		this.waiting.delete(label);
-		await this.api.send(label, owed.root, owed.files);
+		await (owed.lines
+			? this.api.send(label, owed.root, owed.files, owed.lines)
+			: this.api.send(label, owed.root, owed.files));
 	}
 
-	private async start(label: string, root: string, files: string[]): Promise<void> {
+	private async start(
+		label: string,
+		root: string,
+		files: string[],
+		lines?: FileLines
+	): Promise<void> {
 		if (!this.listening) {
 			this.listening = true;
 			this.api.onReady((l) => void this.ready(l));
 		}
-		this.waiting.set(label, { root, files: [...files] });
+		this.waiting.set(label, { root, files: [...files], ...(lines ? { lines: { ...lines } } : {}) });
 		try {
 			await this.api.create(label, root);
 		} catch (e) {
@@ -159,6 +179,13 @@ export class EditorRouter {
 			throw e;
 		}
 	}
+}
+
+/** The part of `lines` for `files`; undefined when none of them has a line. */
+function linesFor(files: string[], lines: FileLines | undefined): FileLines | undefined {
+	if (!lines) return undefined;
+	const at = Object.fromEntries(files.flatMap((f) => (lines[f] ? [[f, lines[f]]] : [])));
+	return Object.keys(at).length > 0 ? at : undefined;
 }
 
 /** One sentence for the tool result and the toast. */
@@ -232,7 +259,8 @@ const tauriApi: WindowApi = {
 			...(g ? { x: g.x, y: g.y } : {})
 		});
 	},
-	send: (label, root, files) => emitTo(label, OPEN_EVENT, { root, files } satisfies OpenPayload),
+	send: (label, root, files, lines) =>
+		emitTo(label, OPEN_EVENT, { root, files, ...(lines ? { lines } : {}) } satisfies OpenPayload),
 	async raise(label) {
 		const w = await WebviewWindow.getByLabel(label);
 		if (!w) return;
@@ -253,8 +281,9 @@ let router: EditorRouter | null = null;
 export function openInEditorWindows(
 	root: string,
 	files: string[],
-	newWindow = false
+	newWindow = false,
+	lines?: FileLines
 ): Promise<WindowOpen[]> {
 	router ??= new EditorRouter(tauriApi);
-	return router.open(root, files, newWindow);
+	return router.open(root, files, newWindow, lines);
 }

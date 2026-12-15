@@ -30,6 +30,7 @@ import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMetaArgs.ts';
 import type { CodeSteerTurnArgs } from '#lib/ipc/gen/CodeSteerTurnArgs.ts';
 import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
+import type { CodeSubtaskIdsArgs } from '#lib/ipc/gen/CodeSubtaskIdsArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
@@ -162,6 +163,9 @@ export const rpc = {
 	},
 	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_steer_turn, { ...args });
+	},
+	code_subtasks_live(args: CodeSubtaskIdsArgs): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.code_subtasks_live, { ...args });
 	},
 	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
 		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });

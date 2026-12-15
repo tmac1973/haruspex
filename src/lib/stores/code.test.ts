@@ -27,6 +27,8 @@ const db = vi.hoisted(() => {
 	const takes: unknown[] = [];
 	/** Whether core takes steering (`code_steer_turn`): false once its turn has ended. */
 	const steer = { taken: true };
+	/** The subtasks core still runs, for `code_subtasks_live`. */
+	const liveSubtasks = new Set<string>();
 	let n = 0;
 	const emptyThread = JSON.stringify({
 		version: 1,
@@ -47,8 +49,10 @@ const db = vi.hoisted(() => {
 		prs,
 		takes,
 		steer,
+		liveSubtasks,
 		reset() {
 			steer.taken = true;
+			liveSubtasks.clear();
 			hung.clear();
 			prs.clear();
 			takes.length = 0;
@@ -116,6 +120,8 @@ const db = vi.hoisted(() => {
 					return takes.shift() ?? { kind: 'nothing' };
 				case 'code_steer_turn':
 					return steer.taken;
+				case 'code_subtasks_live':
+					return (args.subtaskIds as string[]).filter((id) => liveSubtasks.has(id));
 				case 'code_pr_failed_logs':
 					return [{ name: 'ci', log: 'error: expected 2, got 3' }];
 				default:
@@ -419,6 +425,67 @@ describe('a Code session', () => {
 		expect(again).not.toBe(s);
 		expect(again.messages).toEqual(s.messages);
 		expect(again.messageSteps).toEqual(s.messageSteps);
+	});
+
+	it('turns to stopped the saved cards of subtasks a quit left running', async () => {
+		const s = await newSession('/proj');
+		await closeSession(s.id);
+		const card = (id: string, status: string, background: boolean) => ({
+			id,
+			toolName: 'delegate',
+			query: id,
+			status: 'running',
+			subtask: {
+				id,
+				session: `code-${s.id}#subtask-${id}`,
+				label: id,
+				task: 'look',
+				mode: 'read',
+				status,
+				steps: [],
+				report: null,
+				error: null,
+				startedAt: 10,
+				endedAt: null,
+				background
+			}
+		});
+		const row = db.rows.get(s.id)!;
+		row.thread = JSON.stringify({
+			version: 1,
+			savedAt: 0,
+			messages: [
+				{ role: 'user', content: 'go' },
+				{ role: 'assistant', content: 'started' }
+			],
+			messageSteps: {
+				1: [
+					card('gone', 'running', true),
+					card('live', 'running', true),
+					card('blk', 'queued', false)
+				]
+			},
+			messageStats: {},
+			messageStops: {},
+			messageHistorySent: {}
+		});
+		row.updated_at = 500;
+		db.liveSubtasks.add('live');
+
+		const again = (await openSession(s.id))!;
+		const statusOf = (id: string) =>
+			again.messageSteps[1].find((st) => st.subtask?.id === id)?.subtask;
+		await vi.waitFor(() => expect(statusOf('gone')?.status).toBe('stopped'));
+		expect(statusOf('gone')?.endedAt).toBe(500);
+		expect(statusOf('blk')?.status).toBe('stopped');
+		expect(statusOf('live')?.status).toBe('running');
+		await vi.waitFor(() =>
+			expect(storedThread(s.id)?.messageSteps[1].map((st) => st.subtask?.status)).toEqual([
+				'stopped',
+				'running',
+				'stopped'
+			])
+		);
 	});
 
 	it('opens a session with an empty thread as an empty session', async () => {

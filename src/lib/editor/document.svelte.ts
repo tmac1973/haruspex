@@ -86,6 +86,12 @@ export class EditorDocument {
 	conflict = $state(false);
 	/** Changes made elsewhere reach this file (see `LoadedFile.live`). */
 	live = $state(true);
+	/**
+	 * A line to put the cursor on and scroll to, 1-based, from a file link
+	 * like `stats.js:3`. A new object each time, so asking for the same line
+	 * again moves there again.
+	 */
+	goTo = $state<{ line: number } | null>(null);
 	/** The hash the disk reported last, for Keep mine. */
 	private diskHash: string | null = null;
 

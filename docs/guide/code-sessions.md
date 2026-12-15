@@ -72,11 +72,11 @@ Deleting a session that has its own worktree offers **Also remove its worktree**
 
 **⤢** on a session's tab moves it to a window of its own; its background processes keep running. It works only while the session is idle; unsent text and images go with it, both ways.
 
-The window shows that one session, without the list. `F2` and `F3` work there too.
+The window shows only that session. `F2` and `F3` work there too.
 
 - **⇤ Re-attach** puts it back as a tab in the main window and closes the window (also only when idle).
 - Commands that need a terminal open in a Shell tab in the main window. **Go to shell**, **Cancel** and **Stop** work as in the tab.
 - Forks and `/new` made there open as tabs in the main window.
-- Closing the window is like closing the tab: it stops the agent and background processes, asking first if any run. Closing the main window closes it too.
+- Closing the window is like closing the tab: it stops the agent, background processes and subtasks, asking first if any run. Closing the main window closes it too.
 
 A session is open in one window at a time. In the list, one with its own window shows **⧉**; click it to bring that window forward. It can't be deleted until that window closes.

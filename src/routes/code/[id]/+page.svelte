@@ -24,6 +24,7 @@
 		tauriBus
 	} from '#lib/code/windows.ts';
 	import { closeSession, openSession, type CodeSession } from '#lib/stores/code.svelte.ts';
+	import { closeWarning } from '#lib/stores/code/closeWarning.ts';
 	import { followSettingsStorage, getLiveSettings } from '#lib/stores/settings.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -39,6 +40,7 @@
 	let session = $state<CodeSession | null>(null);
 	let loadError = $state<string | null>(null);
 	let confirming = $state(false);
+	let closeMessage = $state('');
 	let closing = false;
 
 	const blocked = $derived(session ? moveBlockedReason(session) : null);
@@ -62,7 +64,9 @@
 
 	function requestClose(): void {
 		if (closing) return;
-		if (session?.background.some((p) => p.running)) {
+		const warning = session ? closeWarning(session) : null;
+		if (warning) {
+			closeMessage = warning;
 			confirming = true;
 			void raise();
 		} else {
@@ -142,7 +146,7 @@
 <ConfirmDialog
 	open={confirming}
 	title="Close session?"
-	message="Closing it stops its background processes."
+	message={closeMessage}
 	confirmLabel="Close and stop"
 	destructive
 	onconfirm={() => {

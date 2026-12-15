@@ -427,6 +427,11 @@ impl CodeTurnService {
         self.subtasks.cancel_subtask(subtask_id)
     }
 
+    /// Which of `ids` are subtasks that still run.
+    pub fn live_subtasks(&self, ids: &[String]) -> Vec<String> {
+        self.subtasks.live_subtasks(ids)
+    }
+
     fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;

@@ -28,6 +28,12 @@ struct SessionIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SubtaskIdsArgs {
+    subtask_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CodeSteerArgs {
     session_id: String,
     #[serde(alias = "content")]
@@ -265,6 +271,16 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             ok_json(code_svc.turn_outcome(&a.session_id))
+        }
+        "code_subtasks_live" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: SubtaskIdsArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(code_svc.live_subtasks(&a.subtask_ids))
         }
         "code_steer_turn" => {
             let Some(code_svc) = state.code.as_ref() else {

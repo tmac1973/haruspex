@@ -431,7 +431,7 @@ describe('CodeTranscript paths', () => {
 		const links = container.querySelectorAll<HTMLButtonElement>('button.code-path');
 		expect([...links].map((b) => b.dataset.path)).toEqual(['src/app.ts']);
 		await fireEvent.click(links[0].querySelector('code')!);
-		expect(openWindows).toHaveBeenCalledWith('/p/app', ['src/app.ts']);
+		expect(openWindows).toHaveBeenCalledWith('/p/app', ['src/app.ts'], false, { 'src/app.ts': 12 });
 	});
 
 	it('links the file of a diff card and a read step', async () => {

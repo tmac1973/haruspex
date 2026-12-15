@@ -74,6 +74,25 @@
 		setImageModelEnabled(e.id, on);
 		refresh();
 		invalidateTypeAvailability();
+		if (on) probeIfUnknown(e.id);
+	}
+
+	function move(id: string, delta: 1 | -1) {
+		moveImageModel(id, delta);
+		refresh();
+		probeIfUnknown(id);
+	}
+
+	/**
+	 * Probe an entry no probe has answered yet, as Check all would: the tools
+	 * try such an entry last, wherever it stands in the list.
+	 */
+	function probeIfUnknown(id: string) {
+		const e = allImageEntries().find((x) => x.id === id);
+		if (!e || e.disabled || e.caps) return;
+		void check(e).catch((err: unknown) =>
+			console.warn(`Could not ask ${e.name} what it can do:`, err)
+		);
 	}
 
 	/** One row for Check all: probe it, and keep what it can do when it answers. */
@@ -120,7 +139,7 @@
 			const line = capabilityLine(e.caps, e.backend);
 			return { text: line.text, title: line.howTo };
 		}}
-		onMove={(id, delta) => (moveImageModel(id, delta), refresh())}
+		onMove={move}
 		onEnable={enable}
 		onRemove={remove}
 		{check}
