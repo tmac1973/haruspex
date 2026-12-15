@@ -377,6 +377,10 @@ pub struct CodeTurnService {
     turns: Arc<Mutex<std::collections::HashMap<String, TurnRecord>>>,
     subtasks: SubtaskManager,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
+    /// Where notice turns' prompts go (`code::notice_prompts`).
+    notice_prompts: crate::code::notice_prompts::NoticePrompts,
+    /// Notice turns core saved that no page has read yet (`code::notice`).
+    unseen: crate::code::notice::UnseenTurns,
 }
 
 impl CodeTurnService {
@@ -387,7 +391,17 @@ impl CodeTurnService {
             turns: Arc::new(Mutex::new(std::collections::HashMap::new())),
             subtasks: SubtaskManager::new(),
             test_descriptor_override: Arc::new(Mutex::new(None)),
+            notice_prompts: Default::default(),
+            unseen: Default::default(),
         }
+    }
+
+    pub(crate) fn notice_prompts(&self) -> &crate::code::notice_prompts::NoticePrompts {
+        &self.notice_prompts
+    }
+
+    pub(crate) fn unseen_turns(&self) -> &crate::code::notice::UnseenTurns {
+        &self.unseen
     }
 
     pub(crate) fn core(&self) -> &Arc<HaruspexCore> {

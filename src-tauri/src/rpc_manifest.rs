@@ -701,6 +701,15 @@ pub struct ShellSteerTurnArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct CodeNoticeFollowArgs {
+    pub session_id: String,
+    pub turn_id: String,
+    pub following: bool,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct CodeSubtaskIdArgs {
     pub subtask_id: String,
 }
@@ -837,6 +846,7 @@ typed_commands! {
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;
     code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
+    code_notice_follow(CodeNoticeFollowArgs) -> ();
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
     code_subtasks_live(CodeSubtaskIdsArgs) -> Vec<String>;
     image_rehydrate_local(ImageRehydrateLocalArgs) -> Vec<ImageRow>;

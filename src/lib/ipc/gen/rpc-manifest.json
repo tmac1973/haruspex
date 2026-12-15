@@ -728,6 +728,15 @@
       ]
     },
     {
+      "name": "code_notice_follow",
+      "args": "CodeNoticeFollowArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeNoticeFollowArgs"
+      ]
+    },
+    {
       "name": "code_cancel_subtask",
       "args": "CodeSubtaskIdArgs",
       "channel": null,

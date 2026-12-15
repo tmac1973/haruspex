@@ -5,6 +5,7 @@
 pub mod compaction;
 pub mod delegate_3d;
 pub mod notice;
+pub mod notice_prompts;
 pub mod session_title;
 pub mod subtask_write;
 pub mod subtasks;

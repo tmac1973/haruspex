@@ -46,6 +46,20 @@ pub fn code_turn_outcome(
     Ok(service.turn_outcome(&session_id))
 }
 
+/// A page follows a notice turn core started (or no longer does), so its
+/// prompts go to the page. Only the server starts one; the app's window runs
+/// its own.
+#[tauri::command]
+pub fn code_notice_follow(
+    service: tauri::State<'_, Arc<CodeTurnService>>,
+    session_id: String,
+    turn_id: String,
+    following: bool,
+) -> Result<(), String> {
+    service.follow_notice_turn(&session_id, &turn_id, following);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn code_cancel_subtask(
     service: tauri::State<'_, Arc<CodeTurnService>>,
