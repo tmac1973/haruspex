@@ -369,7 +369,12 @@ go through every user's data on each pass, so a user added while the server
 runs is picked up within a minute. The cameras are the server's, an admin's
 to set up. **1×** in Jobs (`jobsOneAtATime`) holds each user to one run at a
 time, and never makes one wait for another's; lean mode, or a model too small
-to share, holds everyone to one. The skills Haruspex ships are copied into the data folder's
+to share, holds everyone to one. The model's slots are shared fairly too
+(`inference_queue`): when a slot frees, it goes to the user with the fewest
+calls running there, then the one served longest ago, so one person's
+batch of jobs doesn't keep everyone else's turns waiting. A turn taking its
+slot back after a tool, and the order of foreground, camera and Home-card
+calls, come first as before. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
 It starts llama-server from Settings → Inference, as the app does. No page

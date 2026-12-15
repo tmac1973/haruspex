@@ -69,6 +69,8 @@ pub async fn inference_acquire(
             front: front.unwrap_or(false),
             priority: Priority::parse(priority.as_deref()),
             replaces,
+            // The desktop's window has one user.
+            user: None,
         },
     )?;
     emit_snapshot(&state, &app);
