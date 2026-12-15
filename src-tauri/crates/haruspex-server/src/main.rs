@@ -7,6 +7,7 @@
 //!                 [--port N] [--bind-all] [--pair NAME [--admin]]
 //!                 [--cert FILE --key FILE] [--trusted-proxy ADDR]...
 //!                 [--metrics-token-file FILE]
+//! haruspex-server audit [--since TIME] [--user NAME] [--limit N] [--json]
 //! ```
 //!
 //! A config file (`--config`, else `/etc/haruspex-server/config.toml`) can
@@ -17,6 +18,7 @@
 //! a server makes it the administrator: there is no window to do that.
 
 mod admin;
+mod audit;
 mod backup;
 mod host;
 mod metrics;
@@ -93,10 +95,43 @@ fn init_secrets(data: &std::path::Path) {
     }
 }
 
-/// `haruspex-server backup FILE`, `restore FILE` and the user commands.
+/// `haruspex-server backup FILE`, `restore FILE`, the user commands and
+/// `audit`. What changes the server goes in its audit log.
 fn one_off(options: &Options) -> Result<(), String> {
     let data = options.folders()?.data;
+    run_one_off(options, &data)?;
+    let (action, target) = match &options.command {
+        options::Command::AddUser(name) => ("user_add", Some(name.as_str())),
+        options::Command::ResetPassword(name) => ("user_set_password", Some(name.as_str())),
+        options::Command::DeleteUserData(id) => ("delete_user_data", Some(id.as_str())),
+        options::Command::ExportUser { name, .. } => ("export_user", Some(name.as_str())),
+        options::Command::ImportUser(_) => ("import_user", options.name.as_deref()),
+        options::Command::Backup(_) => ("backup", None),
+        options::Command::Restore(_) => ("restore", None),
+        options::Command::Users | options::Command::Audit | options::Command::Serve => {
+            return Ok(())
+        }
+    };
+    audit::record_cli(&data, action, target);
+    Ok(())
+}
+
+fn run_one_off(options: &Options, data: &std::path::Path) -> Result<(), String> {
+    let data = data.to_path_buf();
     match &options.command {
+        options::Command::Audit => {
+            let since = options
+                .since
+                .as_deref()
+                .map(|t| audit::parse_since(t, chrono::Utc::now()))
+                .transpose()?;
+            let q = haruspex_core::db::AuditQuery {
+                since,
+                who: options.user.clone(),
+                limit: options.limit,
+            };
+            println!("{}", audit::list(&data, &q, options.json)?);
+        }
         options::Command::AddUser(name) => {
             std::fs::create_dir_all(&data)
                 .map_err(|e| format!("Can't create {}: {e}", data.display()))?;

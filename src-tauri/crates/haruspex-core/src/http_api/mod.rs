@@ -1,6 +1,7 @@
 //! Unified Rust HTTPS/Axum API directly on `Arc<HaruspexCore>` for Owner Web UI,
 //! Guest-scoped Web UI, and 2-hop Rust↔Rust peer routing.
 
+pub mod audit;
 pub mod auth;
 pub mod guest_routes;
 pub mod guests;
@@ -19,6 +20,7 @@ pub mod static_spa;
 pub mod upload;
 pub mod web_interaction;
 
+pub use audit::{AuditEvent, AuditSink};
 pub use auth::{
     build_clear_session_cookie, build_login_cookie, build_session_cookie, cross_site,
     session_cookie, AuthConfig, OwnerScopes, PasswordLogin, PeerIp, PeerTrustChecker, Role,

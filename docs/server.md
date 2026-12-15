@@ -454,7 +454,8 @@ Changing the port or **Listen on all networks** moves the server just after
 the page saves it, so reload the page at the new address. If the server
 can't start there (the port is in use), it stays where it was. The command
 line's `--port` and `--bind-all` win over Settings. Each settings change and
-device change goes to the log with the id of the device that made it.
+device change goes to the audit log with the device and user that made it
+(see "See who did what").
 
 If every administrator's device is gone, pair a new one with `--pair NAME
 --admin`.
@@ -774,6 +775,47 @@ Haruspex keeps no key of its own for these terminals. Don't put a key of
 the `haruspex` account in anyone's `authorized_keys`: every Own login
 terminal runs ssh as `haruspex`, so whoever was given that login in
 Settings → Users would get in without the password.
+
+## See who did what
+
+The server keeps an audit log in its database: who signed in, who failed
+to, which addresses the sign-in throttle locked out, which pairing links
+were used, and every call that changes the server or matters for its
+security. That covers devices (added, given a new link, revoked), users
+(added, removed, made admin, given a new password, folders, shell),
+Remote control, settings writes, saved secrets set or deleted, terminals
+started and killed, Python runs, jobs made, changed, run, cancelled or
+deleted, MCP servers installed, removed, started, stopped or saved, chats,
+Code sessions and memories deleted, and models deleted. An administrator's
+command refused to someone who isn't one is there too. The server's own
+`add-user`, `reset-password`, `delete-user-data`, `export-user`,
+`import-user`, `backup` and `restore` add a line each, as the command line.
+
+Each line has the time, the user and the device (with the names they had
+then, so a revoked device is still named), the client's address (the real
+one behind a `--trusted-proxy`), the command, the id it acted on (a
+settings section, a secret's name, a user's, device's or job's id), and
+whether it went through, was refused or failed. It never holds a secret's
+value, a token, a password or what anyone wrote: a failed sign-in keeps the
+name only when it is a user's, in case a password went in the name box.
+
+Read it while the server runs:
+
+```bash
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server audit --since 7d
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server audit --user ann --json
+```
+
+`--since` takes an age (`30m`, `24h`, `7d`) or a time (`2026-12-01`,
+`2026-12-01 14:00`, in local time), `--user` a user's or device's name or
+id, and `--limit` how many of the newest to show (200 if not given). Lines
+come oldest first. An administrator's browser can read the same rows with
+the `audit_log_list` RPC (`{ "since": <unix ms>, "who": "ann", "limit": 50
+}`); Settings doesn't show them yet. Lines older than 90 days go, and past
+50,000 the oldest go, as new ones come in. The desktop app keeps the same
+log of what its paired devices do, with nothing to show it.
 
 ## What it runs
 

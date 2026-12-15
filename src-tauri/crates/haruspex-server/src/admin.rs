@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "user_set_folders",
     "user_set_shell",
     "users_shell_options",
+    "audit_log_list",
 ];
 
 /// The services' host commands, and the administrator's on top.
@@ -216,6 +217,12 @@ async fn call(
             to_json(set_shell(host, a)?)
         }
         "users_shell_options" => to_json(shell_options()),
+        // Who did what (`haruspex-server audit` reads the same rows).
+        "audit_log_list" => {
+            let q: haruspex_core::db::AuditQuery = parse(args)?;
+            let db = host.0.db.clone();
+            to_json(blocking(move || db.audit_list(&q)).await?)
+        }
         // The page sends what it wants, but the server always serves, and the
         // command line's port and --bind-all win: it goes by the saved
         // settings, as at start.

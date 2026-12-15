@@ -22,6 +22,8 @@ usage: haruspex-server [options]
        haruspex-server export-user NAME FILE [--passphrase-file F] [--data-dir DIR]
        haruspex-server import-user FILE [--name NAME] [--admin] [--password-file F]
                        [--passphrase-file F] [--data-dir DIR]
+       haruspex-server audit [--since TIME] [--user NAME] [--limit N] [--json]
+                       [--data-dir DIR]
 
   --config FILE     a TOML file that sets any of the options below by name
                     (data-dir = \"/srv/h\", bind-all = true, trusted-proxy =
@@ -78,7 +80,16 @@ export-user writes one user's chats, sessions, notebooks, jobs, memories,
 settings, pictures and sounds to FILE while the server runs; their saved
 secrets go in encrypted, as in a backup. import-user adds that person to
 this server (stopped, with users already) under a new id, as NAME if given,
-with a new password, and with no shell or extra folders.";
+with a new password, and with no shell or extra folders.
+
+audit lists who did what, oldest first, while the server runs: sign-ins and
+their failures, pairings, throttled addresses, devices, users, settings,
+secrets, terminals, jobs and MCP servers, and these commands. Each line has
+the time, the user and device, their address, the command and what it acted
+on, and whether it went through. --since takes an age (30m, 24h, 7d) or a
+time (2026-12-01, 2026-12-01 14:00); --user a user's or device's name or id;
+--limit the newest N (default 200); --json every field. Rows go after 90
+days, and past 50,000.";
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -99,6 +110,8 @@ pub enum Command {
     },
     /// A user `export-user` wrote, added here.
     ImportUser(PathBuf),
+    /// The audit log.
+    Audit,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -133,6 +146,11 @@ pub struct Options {
     /// `--pair`'s device gets Settings, which on a server administers it;
     /// `add-user`'s user is an admin.
     pub admin: bool,
+    /// `audit`: `--since`, `--user`, `--limit` and `--json`.
+    pub since: Option<String>,
+    pub user: Option<String>,
+    pub limit: Option<u32>,
+    pub json: bool,
     pub help: bool,
 }
 
@@ -212,6 +230,19 @@ impl Options {
                 "import-user" if o.command == Command::Serve => {
                     o.command = Command::ImportUser(value(&arg)?.into());
                 }
+                "audit" if o.command == Command::Serve => o.command = Command::Audit,
+                "--since" => o.since = Some(value("--since")?),
+                "--user" => o.user = Some(value("--user")?),
+                "--limit" => {
+                    let v = value("--limit")?;
+                    o.limit = Some(
+                        v.parse()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or_else(|| format!("--limit {v} is not a count"))?,
+                    );
+                }
+                "--json" => o.json = true,
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
@@ -231,7 +262,13 @@ impl Options {
                 | Command::ResetPassword(_)
                 | Command::Users
                 | Command::DeleteUserData(_)
+                | Command::Audit
         );
+        if o.command != Command::Audit
+            && (o.since.is_some() || o.user.is_some() || o.limit.is_some() || o.json)
+        {
+            return Err("--since, --user, --limit and --json go with audit".into());
+        }
         if !serving
             && (o.pair.is_some()
                 || o.port.is_some()
@@ -640,6 +677,27 @@ mod tests {
         assert!(Options::parse(args(&["add-user", "ann", "--pair", "x"])).is_err());
         assert!(Options::parse(args(&["--password-file", "p"])).is_err());
         assert!(Options::parse(args(&["add-user", "a", "--with-models"])).is_err());
+    }
+
+    #[test]
+    fn audit_takes_its_filters() {
+        let o = Options::parse(args(&[
+            "audit", "--since", "7d", "--user", "ann", "--limit", "50", "--json",
+        ]))
+        .unwrap();
+        assert_eq!(o.command, Command::Audit);
+        assert_eq!(o.since.as_deref(), Some("7d"));
+        assert_eq!(o.user.as_deref(), Some("ann"));
+        assert_eq!(o.limit, Some(50));
+        assert!(o.json);
+        assert!(Options::parse(args(&["audit", "--limit", "0"]))
+            .unwrap_err()
+            .contains("not a count"));
+        assert!(Options::parse(args(&["--since", "1d"]))
+            .unwrap_err()
+            .contains("go with audit"));
+        assert!(Options::parse(args(&["users", "--json"])).is_err());
+        assert!(Options::parse(args(&["audit", "--pair", "x"])).is_err());
     }
 
     #[test]

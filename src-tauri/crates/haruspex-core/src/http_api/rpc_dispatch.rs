@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::chat::ChatSendTurnRequest;
+use crate::db::AuditOutcome;
+use crate::http_api::audit::{audited, target_of, AuditEvent};
 use crate::http_api::auth::Role;
 use crate::http_api::routes::{redacted_error, HttpApiState};
 use crate::services::home::build_home_snapshot;
@@ -354,7 +356,32 @@ pub async fn handle_rpc(
     if let Some(device) = role.device_id() {
         log::debug!("[api] device {device}: {cmd}");
     }
+    // The audit log (`audit.rs`): the commands that change state or matter
+    // for security, and an administrator's refused to someone who isn't one.
+    let admin_only = state.host_rpc.access(&cmd) == Some(crate::http_api::HostRpcAccess::Admin);
+    let target = (audited(&cmd) || admin_only).then(|| target_of(&cmd, &args));
+    let ip = peer_ip.map(|e| e.0 .0);
+    let response = dispatch(state.clone(), &role, &cmd, args).await;
+    if let Some(target) = target {
+        let outcome = AuditOutcome::of_status(response.status().as_u16());
+        if audited(&cmd) || outcome == AuditOutcome::Refused {
+            state
+                .auth
+                .audit(AuditEvent::new(Some(&role), ip, &cmd, outcome).with_target(target));
+        }
+    }
+    response
+}
 
+/// Run `cmd` for `role`, who is signed in, with its arguments read.
+async fn dispatch(
+    state: HttpApiState,
+    role: &Role,
+    cmd: &str,
+    args: Value,
+) -> axum::response::Response {
+    let role = role.clone();
+    let cmd = cmd.to_string();
     match cmd.as_str() {
         // --- Guest-accessible (scoped strictly to the Guest's conversation_id) ---
         "chat_send_turn" => {
