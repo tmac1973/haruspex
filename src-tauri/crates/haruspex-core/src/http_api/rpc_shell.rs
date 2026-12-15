@@ -308,7 +308,11 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            Some(ok_json(shell_svc.steer_turn(&a.session_id, a.message)))
+            Some(ok_json(shell_svc.steer_turn(
+                role.user_id(),
+                &a.session_id,
+                a.message,
+            )))
         }
         "shell_cancel_turn" => {
             let Some(shell_svc) = state.shell.as_ref() else {
@@ -318,7 +322,9 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            Some(ok_json(shell_svc.cancel_turn(&a.session_id)))
+            Some(ok_json(
+                shell_svc.cancel_turn(role.user_id(), &a.session_id),
+            ))
         }
         "shell_turn_running" => {
             let Some(shell_svc) = state.shell.as_ref() else {
@@ -328,7 +334,11 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            Some(ok_json(shell_svc.turn_running(&a.session_id, &a.turn_id)))
+            Some(ok_json(shell_svc.turn_running(
+                role.user_id(),
+                &a.session_id,
+                &a.turn_id,
+            )))
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;

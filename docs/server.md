@@ -170,8 +170,8 @@ before there were users, so nothing that worked stops working. A server
 keeps at least one admin: the last one can't be demoted or removed, so
 sign-in can't be turned off again from a browser. Removing a user revokes
 their devices and stops what they have going: their job runs and the
-follow-ups of their mail, their inbox watchers, their terminals and the
-Shell turns in them, their chat and Code turns, and their Code sessions'
+follow-ups of their mail, their inbox watchers, their terminals, their
+Shell turns (with a terminal or not), their chat and Code turns, and their Code sessions'
 background commands (`stop_users_work` in the server's `admin.rs`).
 
 Once a server has a user, nobody gets in without being someone:
@@ -308,8 +308,10 @@ before. Anyone else's is what Settings → Users → Shell gives them
   with that login.
 
 A terminal is its user's alone: nobody else can type into it, read it or
-close it, admins included. Settings → Remote control → Allow remote shell
-access still has to be on.
+close it, admins included. So is a Shell turn: a tab with no terminal
+names its session after the tab, so two users' tabs can share a name, but
+each one's turn is kept under its user and only they steer or stop it.
+Settings → Remote control → Allow remote shell access still has to be on.
 
 The Shell agent is for admins and for sandboxed users. A sandboxed user's
 agent drives only their own terminal, works in one of their folders, and

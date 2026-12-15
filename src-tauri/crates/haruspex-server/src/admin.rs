@@ -364,9 +364,8 @@ async fn stop_users_work(server: &crate::host::Server, id: &str, scope: &UserSco
     let runs = server.jobs.stop_user(id);
     server.email_watch.stop_user(id);
     let terminals = server.terminals.close_owners(id);
-    for terminal in &terminals {
-        server.shell.cancel_turn(&terminal.to_string());
-    }
+    // Their Shell turns, in those terminals and in tabs with none.
+    let shell_turns = server.shell.cancel_user(id);
     for conversation in scope.db.list_conversations().unwrap_or_default() {
         server.chat.cancel_turn(&conversation.id);
     }
@@ -376,8 +375,8 @@ async fn stop_users_work(server: &crate::host::Server, id: &str, scope: &UserSco
         commands += server.code_bg.stop_owner(&session.id).await;
     }
     log::info!(
-        "[admin] stopped user {id}'s work: {runs} job run(s), {} terminal(s), {commands} \
-         background command(s)",
+        "[admin] stopped user {id}'s work: {runs} job run(s), {} terminal(s), {shell_turns} \
+         Shell turn(s), {commands} background command(s)",
         terminals.len()
     );
 }

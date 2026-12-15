@@ -157,17 +157,32 @@ impl ShellTurnService {
         *self.test_descriptor_override.lock_or_recover() = descriptor;
     }
 
-    pub fn cancel_turn(&self, session_id: &str) -> bool {
-        self.active.cancel(session_id)
+    /// The key a running turn is kept under. A Shell tab with no terminal
+    /// names its session after the tab (`shell-Shell 1`), so two users' tabs
+    /// can share an id: each user's turns are their own.
+    fn active_key(user: Option<&str>, session_id: &str) -> String {
+        format!("{}\u{1f}{session_id}", user.unwrap_or(""))
     }
 
-    pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
-        self.active.steer(session_id, message)
+    pub fn cancel_turn(&self, user: Option<&str>, session_id: &str) -> bool {
+        self.active.cancel(&Self::active_key(user, session_id))
+    }
+
+    pub fn steer_turn(&self, user: Option<&str>, session_id: &str, message: String) -> bool {
+        self.active
+            .steer(&Self::active_key(user, session_id), message)
     }
 
     /// Whether `turn_id` is still the session's running turn.
-    pub fn turn_running(&self, session_id: &str, turn_id: &str) -> bool {
-        self.active.is_running(session_id, turn_id)
+    pub fn turn_running(&self, user: Option<&str>, session_id: &str, turn_id: &str) -> bool {
+        self.active
+            .is_running(&Self::active_key(user, session_id), turn_id)
+    }
+
+    /// Cancel every turn of `user`'s, in a terminal or not. Returns how many.
+    pub fn cancel_user(&self, user: &str) -> usize {
+        let prefix = Self::active_key(Some(user), "");
+        self.active.cancel_where(|key| key.starts_with(&prefix))
     }
 
     fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
@@ -195,7 +210,8 @@ impl ShellTurnService {
         host: HostTurnOptions,
     ) -> Result<ShellTurnAck, String> {
         let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
-        let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
+        let key = Self::active_key(req.user_id.as_deref(), &req.session_id);
+        let (cancel, steering) = self.active.register(&key, turn_id.clone());
 
         let descriptor = self.descriptor_for(&host);
         let nested = req
@@ -313,14 +329,13 @@ impl ShellTurnService {
         let external = external.or_else(|| self.core.external_delegate());
         let core = self.core.clone();
         let active = self.active.clone();
-        let sid = req.session_id.clone();
         let tid = turn_id.clone();
 
         tokio::spawn(async move {
             let _ = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
-            active.finish(&sid, &tid);
+            active.finish(&key, &tid);
         });
 
         Ok(ShellTurnAck {

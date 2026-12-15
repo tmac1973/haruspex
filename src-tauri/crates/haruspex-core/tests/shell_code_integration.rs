@@ -1704,3 +1704,106 @@ impl haruspex_core::tools::HostToolBridge for DelegateBridge {
             .then_some(haruspex_core::code::subtasks::execute_delegate(&core, &args, ctx).await)
     }
 }
+
+/// Holds every approval until the turn is cancelled, so a turn stays running.
+struct HoldingDelegate;
+
+#[async_trait]
+impl InteractionDelegate for HoldingDelegate {
+    async fn ask_user(
+        &self,
+        _: UserQuestionRequest,
+        cancel: CancellationToken,
+    ) -> Result<String, String> {
+        cancel.cancelled().await;
+        Err("cancelled".into())
+    }
+    async fn request_approval(
+        &self,
+        _: ApprovalRequest,
+        cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        cancel.cancelled().await;
+        Err("cancelled".into())
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _: FileConflictRequest,
+        _: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::Overwrite)
+    }
+}
+
+/// Two users' Shell tabs with no terminal share a name, so their sessions
+/// share an id: each one's turn is still their own to steer and cancel, and
+/// removing a user cancels only theirs.
+#[tokio::test]
+async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
+    let (base_url, _) =
+        spawn_mock_llm(|_, _| sse_tool("h1", "run_command", json!({ "command": "ls" }))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = ShellTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let sid = "shell-Shell 1";
+    let send = |user: &str| {
+        svc.send_turn(
+            ShellSendTurnRequest {
+                user_id: Some(user.into()),
+                denied_tools: Default::default(),
+                command_reach: Default::default(),
+                session_id: sid.into(),
+                content: "list files".into(),
+                cwd: dir.path().to_string_lossy().into_owned(),
+                os_name: "linux".into(),
+                shell_kind: "bash".into(),
+                full_access: true,
+                terminal_state: None,
+                history: None,
+                images: None,
+                thinking_enabled: Some(false),
+                project_instructions: None,
+            },
+            Some(Arc::new(HoldingDelegate)),
+        )
+        .unwrap()
+        .turn_id
+    };
+    let ann = send("ann");
+    let bob = send("bob");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        svc.turn_running(Some("ann"), sid, &ann),
+        "Bob's turn didn't replace Ann's"
+    );
+    assert!(svc.turn_running(Some("bob"), sid, &bob));
+    assert!(!svc.turn_running(Some("cat"), sid, &ann));
+    assert!(!svc.cancel_turn(Some("cat"), sid), "Cat has no turn there");
+    assert!(!svc.steer_turn(Some("cat"), sid, "rm -rf".into()));
+
+    assert!(svc.cancel_turn(Some("bob"), sid));
+    assert_eq!(svc.cancel_user("ann"), 1);
+    for _ in 0..100 {
+        if !svc.turn_running(Some("ann"), sid, &ann) && !svc.turn_running(Some("bob"), sid, &bob) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!svc.turn_running(Some("ann"), sid, &ann));
+    assert!(!svc.turn_running(Some("bob"), sid, &bob));
+}

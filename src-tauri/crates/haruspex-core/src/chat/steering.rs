@@ -65,6 +65,19 @@ impl ActiveChatTurns {
         }
     }
 
+    /// Cancel the running turn of every key `pick` takes. Returns how many.
+    pub fn cancel_where(&self, pick: impl Fn(&str) -> bool) -> usize {
+        let guard = self.inner.lock_or_recover();
+        let mut n = 0;
+        for (key, active) in guard.iter() {
+            if pick(key) {
+                active.cancel.cancel();
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Whether any turn is running in the conversation.
     pub fn has_turn(&self, conversation_id: &str) -> bool {
         self.inner.lock_or_recover().contains_key(conversation_id)
