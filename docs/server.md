@@ -43,6 +43,12 @@ sudo systemctl enable --now haruspex-server
 For a server several people sign in to, add users instead of pairing
 (see "Set up folders and logins").
 
+Keep Code projects and chats' working folders in `/srv/haruspex`, made
+above. Nothing under `/var` (the service's home included) can be a working
+folder from a browser, and the data folder is hidden from the sandbox. On
+a server with users each gets `/srv/haruspex/<name>` of their own (see
+"Users"); with none, make project folders there that `haruspex` can write.
+
 The data folder is `/var/lib/haruspex-server`. The server listens on this
 computer only until a paired browser turns on Settings → Remote control's
 choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
