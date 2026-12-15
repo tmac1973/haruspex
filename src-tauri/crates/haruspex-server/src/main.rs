@@ -7,6 +7,7 @@
 //!                 [--port N] [--bind-all] [--pair NAME [--admin]]
 //!                 [--cert FILE --key FILE] [--trusted-proxy ADDR]...
 //!                 [--metrics-token-file FILE]
+//!                 [--notify-email-to ADDR [--notify-email-account ACCOUNT]]
 //! haruspex-server audit [--since TIME] [--user NAME] [--limit N] [--json]
 //! ```
 //!
@@ -253,7 +254,12 @@ async fn run(options: Options) -> Result<(), String> {
     let _ = server.owner_api.set(Arc::downgrade(&owner));
     let _ = server.cli_owner.set(options.cli_owner());
     let host = ServerHost(server.clone());
-    tools::wire(&host);
+    let notifier = tools::notifier(
+        &server.core.scopes,
+        options.notify_email_to.as_deref(),
+        options.notify_email_account.as_deref(),
+    )?;
+    tools::wire(&host, notifier);
 
     if let (Some(cert), Some(key)) = (&options.cert, &options.key) {
         owner.use_certificate_files(cert.clone(), key.clone());
@@ -682,7 +688,8 @@ mod tests {
         let tools = &server.core.tools;
         assert!(tools.command_host().is_some());
         assert!(!tools.has_tool("fs_read_pdf"));
-        tools::wire(&ServerHost(server.clone()));
+        let notifier = tools::notifier(&server.core.scopes, None, None).unwrap();
+        tools::wire(&ServerHost(server.clone()), notifier);
         for name in [
             "fs_read_pdf",
             "fs_download_url",

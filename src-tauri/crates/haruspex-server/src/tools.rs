@@ -5,12 +5,14 @@
 //! scripts of the web client it serves), a job's pictures, clips and music,
 //! the MCP servers' tools (starting the ones the user turned on), Code's
 //! leases, checkpoints and worktrees, memory's embedder, notebooks' scratch folder and
-//! a notifier, Research by email's inbox watchers, the cameras' watchers and
+//! the notifier (the log, and email to the admin when it's set), Research by email's inbox watchers, the cameras' watchers and
 //! the PR watcher.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use haruspex_core::notify::{BatchPolicy, Batched, FanOut, Notifier};
+use haruspex_core::scope::UserScopes;
 use haruspex_services::camera::watcher::WatcherHost;
 use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
@@ -67,7 +69,7 @@ fn office_host(folders: &Folders) -> OfficeHost {
 
 /// Hand core the host tools, and the models job's judge on `check_3d`'s
 /// browser.
-pub fn wire(host: &ServerHost) {
+pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     let s = &host.0;
     let tools = Arc::new(
         HostTools::new(
@@ -142,7 +144,7 @@ pub fn wire(host: &ServerHost) {
     s.core.set_memory_embedder(Arc::new(
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),
     ));
-    s.core.set_notifier(Arc::new(LogNotifier));
+    s.core.set_notifier(notifier);
     // A turn's writes of `.py` files carry ruff's findings; the tarball
     // ships ruff beside the program.
     s.core
@@ -292,8 +294,43 @@ fn email_watch_host(
 }
 
 /// A job that ran while nobody watched says how it ended. The server has no
-/// desktop to show it on, so it goes to the log.
+/// desktop to show it on, so it goes to the log, and to the admin's inbox
+/// when `--notify-email-to` names one.
 struct LogNotifier;
+
+/// Where notices go: always the log, then the admin's inbox when `to` is
+/// set, from the admin `account` named (else the first that may send).
+/// Web push would join them here.
+fn notifiers(
+    scopes: &UserScopes,
+    to: Option<&str>,
+    account: Option<&str>,
+) -> Result<Vec<Arc<dyn Notifier>>, String> {
+    let mut out: Vec<Arc<dyn Notifier>> = vec![Arc::new(LogNotifier)];
+    if let Some(to) = to {
+        let mail = haruspex_services::email::notices::NoticeMail::new(
+            scopes.clone(),
+            account.map(str::to_string),
+            to,
+        )
+        .map_err(|e| format!("notify-email-to: {e}"))?;
+        out.push(Arc::new(Batched::spawn(
+            Arc::new(mail),
+            BatchPolicy::default(),
+        )));
+        log::info!("[notice] notices are emailed to {to} too");
+    }
+    Ok(out)
+}
+
+/// The notifier [`wire`] hands core: [`notifiers`] together.
+pub fn notifier(
+    scopes: &UserScopes,
+    to: Option<&str>,
+    account: Option<&str>,
+) -> Result<Arc<dyn Notifier>, String> {
+    Ok(Arc::new(FanOut::new(notifiers(scopes, to, account)?)))
+}
 
 impl haruspex_core::notify::Notifier for LogNotifier {
     fn notify(&self, title: &str, body: &str) {
@@ -309,6 +346,28 @@ mod tests {
 
     const CAMERA: &str = r#"{"id":"c1","name":"Kitchen","permission":"ask","ptz":"none",
         "source":{"kind":"rtsp","url":"rtsp://cam/ch0"}}"#;
+
+    fn scopes() -> UserScopes {
+        let db = Arc::new(InstanceDb::open_in_memory());
+        UserScopes::new(
+            db,
+            haruspex_core::events::EventBus::default(),
+            std::env::temp_dir(),
+        )
+    }
+
+    #[tokio::test]
+    async fn notices_only_go_to_the_log_unless_an_address_is_set() {
+        assert_eq!(notifiers(&scopes(), None, Some("ops")).unwrap().len(), 1);
+        assert_eq!(
+            notifiers(&scopes(), Some("admin@example.com"), None)
+                .unwrap()
+                .len(),
+            2
+        );
+        let err = notifiers(&scopes(), Some("nobody"), None).err().unwrap();
+        assert!(err.contains("not an email address"), "{err}");
+    }
 
     #[test]
     fn the_cameras_come_from_settings_with_a_week_of_events_by_default() {

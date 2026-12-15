@@ -25,6 +25,7 @@ pub mod auth;
 pub mod auth_results;
 pub mod body;
 pub mod imap_client;
+pub mod notices;
 pub mod parser;
 pub mod parts;
 pub mod provider;
