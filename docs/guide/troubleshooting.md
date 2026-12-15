@@ -72,7 +72,7 @@ Haruspex won't open a database a newer version has changed, so going back a rele
 
 ## Can't reach a server on my network (macOS)
 
-Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. After an update, toggle it.
+Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. The first update from an older, unsigned version may need it toggled off and on once.
 
 ## The model server will not start
 
