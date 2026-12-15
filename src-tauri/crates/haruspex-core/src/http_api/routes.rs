@@ -71,7 +71,11 @@ impl HttpApiState {
         }
     }
 
+    /// The Code turn service, whose notice turns ask this API's browsers
+    /// (`code::notice_prompts`).
     pub fn with_code(mut self, code: Arc<CodeTurnService>) -> Self {
+        let web = self.web_interaction.clone();
+        code.set_notice_prompts(Arc::new(move |user| Arc::new(web.for_user(user))));
         self.code = Some(code);
         self
     }

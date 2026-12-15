@@ -866,10 +866,12 @@ that turn's tools and folders, once the session has no turn running. Core
 saves the turn into the session's thread, so it is there whether or not a
 browser has the session open. One that has it open follows the turn as its
 own: the text streams in, its steps show, a message steers it and Stop stops
-it. The turn asks nobody anything: a command
-it would need approved (a read-only session's) is declined. A command
-stopped before it ends, or one the server stops when it shuts down, gets no
-notice.
+it. Its questions and approvals (a read-only session's commands) go to that
+browser, and wait up to ten minutes for an answer. With no page following
+the turn, or none that answers in time, they are declined. If a page saves
+an older copy of the thread before it has read the turn, the server keeps
+the turn in the thread anyway. A command stopped before it ends, or one the
+server stops when it shuts down, gets no notice.
 
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers

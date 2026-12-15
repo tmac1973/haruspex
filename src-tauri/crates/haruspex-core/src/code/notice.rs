@@ -6,11 +6,17 @@
 //! the turn as its own and saves it as it saves its own turns; core's save
 //! then leaves what the page saved alone.
 //!
+//! A page that has the session open but missed the turn may still hold the
+//! thread as it was before it, and save that over core's copy before it reads
+//! the thread again. Core keeps each turn it saved until a page has read it
+//! ([`UnseenTurns`]), and puts it back into such a save.
+//!
 //! The thread is the page's `CodeSessionSnapshot` (`src/lib/code/session.ts`);
 //! what a turn keeps in it follows `collectTurnMessages`
 //! (`src/lib/stores/code/coreOutcome.ts`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
 
@@ -19,6 +25,7 @@ use crate::agent::HostTurnOptions;
 use crate::code::turn::{history_from_stored_thread, TurnHistoryMessage};
 use crate::code::{CodeSendTurnRequest, CodeTurnService};
 use crate::events::CoreEvent;
+use crate::sync_util::LockExt;
 
 /// The thread version the page writes and reads (`CODE_SESSION_VERSION`).
 const CODE_SESSION_VERSION: u64 = 1;
@@ -84,13 +91,16 @@ impl CodeTurnService {
             name_from: None,
             user_id: user.map(str::to_string),
         };
-        // No page is there to answer a question: core's headless delegate
-        // declines one.
-        let ack = match self.start_turn(req, None, None, policy, HostTurnOptions::default()) {
-            Ok(ack) => ack,
-            Err(e) => return NoticeEnd::Failed(e),
-        };
+        // A page that follows the turn answers its questions; with none,
+        // they are declined (`code::notice_prompts`).
+        let (prompts, prompts_turn) = self.notice_delegate(user, session_id);
+        let ack =
+            match self.start_turn(req, Some(prompts), None, policy, HostTurnOptions::default()) {
+                Ok(ack) => ack,
+                Err(e) => return NoticeEnd::Failed(e),
+            };
         let turn_id = ack.turn_id;
+        let _ = prompts_turn.set(turn_id.clone());
         scope.events.publish(CoreEvent::CodeSessionTurn {
             session_id: session_id.to_string(),
             turn_id: turn_id.clone(),
@@ -107,10 +117,15 @@ impl CodeTurnService {
                     Some(_) => Ending::Failed,
                 };
                 let kept = kept_messages(&outcome.added, &outcome.from_user, ending);
-                save_turn(&scope.db, session_id, checkpoint_at, &body, kept)
+                let (end, wrote) = save_turn(&scope.db, session_id, checkpoint_at, &body, &kept);
+                if wrote {
+                    self.unseen_turns().note(session_id, &body, kept);
+                }
+                end
             }
             _ => NoticeEnd::Busy,
         };
+        self.follow_notice_turn(session_id, &turn_id, false);
         scope.events.publish(CoreEvent::CodeSessionTurn {
             session_id: session_id.to_string(),
             turn_id,
@@ -122,30 +137,106 @@ impl CodeTurnService {
 }
 
 /// Put the turn in the session's thread as it stands now: a page that
-/// followed it may have saved it, or part of it, while it ran.
+/// followed it may have saved it, or part of it, while it ran. True with
+/// `Saved` when core wrote it, false when the page had.
 fn save_turn(
     db: &crate::db::UserDb,
     session_id: &str,
     at: usize,
     opening: &str,
-    kept: Vec<Value>,
-) -> NoticeEnd {
+    kept: &[Value],
+) -> (NoticeEnd, bool) {
     let row = match db.load_code_session(session_id) {
         Ok(row) => row,
-        Err(e) => return NoticeEnd::Gone(e),
+        Err(e) => return (NoticeEnd::Gone(e), false),
     };
-    let Some(thread) = place_turn(
-        &row.thread,
-        at,
-        opening,
-        kept,
-        crate::time_util::now_ms_u64(),
-    ) else {
-        return NoticeEnd::Saved;
+    let now = crate::time_util::now_ms_u64();
+    let Some(thread) = place_turn(&row.thread, at, opening, kept.to_vec(), now) else {
+        return (NoticeEnd::Saved, false);
     };
     match db.save_code_session(session_id, &thread, None) {
-        Ok(()) => NoticeEnd::Saved,
-        Err(e) => NoticeEnd::Gone(e),
+        Ok(()) => (NoticeEnd::Saved, true),
+        Err(e) => (NoticeEnd::Gone(e), false),
+    }
+}
+
+/// A notice turn core saved into a session's thread: its opening and the
+/// messages it kept.
+#[derive(Clone, Debug)]
+struct UnseenTurn {
+    opening: String,
+    kept: Vec<Value>,
+}
+
+/// The notice turns core saved that no page has read yet, by session. A
+/// page reads them when it loads the session, or saves a thread that holds
+/// them; until then, a thread a page saves without them gets them back.
+#[derive(Clone, Default)]
+pub(crate) struct UnseenTurns(Arc<Mutex<HashMap<String, Vec<UnseenTurn>>>>);
+
+impl UnseenTurns {
+    fn note(&self, session_id: &str, opening: &str, kept: Vec<Value>) {
+        self.0
+            .lock_or_recover()
+            .entry(session_id.to_string())
+            .or_default()
+            .push(UnseenTurn {
+                opening: opening.to_string(),
+                kept,
+            });
+    }
+
+    fn seen(&self, session_id: &str) {
+        self.0.lock_or_recover().remove(session_id);
+    }
+
+    /// `raw`, a thread a page is saving, with the turns core saved that it
+    /// lacks put back after its messages; None when it lacks none. Those it
+    /// holds are seen.
+    fn complete(&self, session_id: &str, raw: &str) -> Option<String> {
+        let mut unseen = self.0.lock_or_recover();
+        let turns = unseen.get_mut(session_id)?;
+        let messages = thread_messages(&parse_thread(raw));
+        let holds = |opening: &str| {
+            messages.iter().any(|m| {
+                m.get("role").and_then(Value::as_str) == Some("user")
+                    && m.get("content").and_then(Value::as_str) == Some(opening)
+            })
+        };
+        turns.retain(|t| !holds(&t.opening));
+        if turns.is_empty() {
+            unseen.remove(session_id);
+            return None;
+        }
+        let mut out = raw.to_string();
+        for turn in turns.iter() {
+            let at = thread_messages(&parse_thread(&out)).len();
+            let now = crate::time_util::now_ms_u64();
+            if let Some(next) = place_turn(&out, at, &turn.opening, turn.kept.clone(), now) {
+                out = next;
+            }
+        }
+        Some(out)
+    }
+}
+
+impl CodeTurnService {
+    /// A page read session `session_id`: the turns core saved there are its.
+    pub fn notice_turns_seen(&self, session_id: &str) {
+        self.unseen_turns().seen(session_id);
+    }
+
+    /// The thread to store when a page saves `thread` in `session_id`: with
+    /// any notice turn core saved that the page missed put back.
+    pub fn thread_to_save<'a>(
+        &self,
+        session_id: &str,
+        thread: &'a str,
+    ) -> std::borrow::Cow<'a, str> {
+        match self.unseen_turns().complete(session_id, thread) {
+            Some(out) => std::borrow::Cow::Owned(out),
+            None => std::borrow::Cow::Borrowed(thread),
+        }
     }
 }
 
@@ -485,6 +576,35 @@ mod tests {
         assert_eq!(out["version"], 1);
         assert_eq!(out["messages"].as_array().unwrap().len(), 1);
         assert_eq!(out["messageStats"], json!({}));
+    }
+
+    /// A page that missed core's turn and saves its old thread gets the
+    /// turn put back; once a page has it (a save that holds it, or a load),
+    /// its saves are kept as they are, so a rewind past it stays.
+    #[test]
+    fn a_stale_save_keeps_the_turn_core_saved() {
+        let unseen = UnseenTurns::default();
+        let answer = json!({ "role": "assistant", "content": "It passed." });
+        unseen.note("s1", "notice", vec![answer.clone()]);
+        let earlier = json!({ "role": "user", "content": "build it" });
+        let stale =
+            json!({ "version": 1, "messages": [earlier], "messageSteps": { "0": ["card"] } })
+                .to_string();
+
+        let out: Value = serde_json::from_str(&unseen.complete("s1", &stale).unwrap()).unwrap();
+        let notice = json!({ "role": "user", "content": "notice" });
+        assert_eq!(out["messages"], json!([earlier, notice, answer]));
+        assert_eq!(out["messageSteps"], json!({ "0": ["card"] }));
+        // Another session's saves are its own.
+        assert_eq!(unseen.complete("s2", &stale), None);
+
+        // A save that holds the turn: seen, and later saves are left alone.
+        assert_eq!(unseen.complete("s1", &out.to_string()), None);
+        assert_eq!(unseen.complete("s1", &stale), None);
+
+        unseen.note("s1", "notice", vec![answer]);
+        unseen.seen("s1");
+        assert_eq!(unseen.complete("s1", &stale), None);
     }
 
     /// A page that followed the turn saved it: all of it is left alone;

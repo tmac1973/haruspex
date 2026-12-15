@@ -28,6 +28,14 @@ struct SessionIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct NoticeFollowArgs {
+    session_id: String,
+    turn_id: String,
+    following: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SubtaskIdsArgs {
     subtask_ids: Vec<String>,
 }
@@ -106,7 +114,13 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             match user_db!(state, role, some).load_code_session(&a.id) {
-                Ok(v) => ok_json(v),
+                Ok(v) => {
+                    // The page has core's notice turns now (`code::notice`).
+                    if let Some(code) = state.code.as_ref() {
+                        code.notice_turns_seen(&a.id);
+                    }
+                    ok_json(v)
+                }
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
         }
@@ -141,8 +155,13 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            // A notice turn core saved that this page missed goes back in.
+            let thread = match state.code.as_ref() {
+                Some(code) => code.thread_to_save(&a.id, &a.thread),
+                None => std::borrow::Cow::Borrowed(a.thread.as_str()),
+            };
             if let Err(e) =
-                user_db!(state, role, some).save_code_session(&a.id, &a.thread, a.title.as_deref())
+                user_db!(state, role, some).save_code_session(&a.id, &thread, a.title.as_deref())
             {
                 return Some(err_500(state, &e));
             }
@@ -261,6 +280,23 @@ pub fn dispatch(
                 Err(e) => return Some(bad_args(e)),
             };
             ok_json(code_svc.cancel_turn(&a.session_id))
+        }
+        "code_notice_follow" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: NoticeFollowArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            // Only the session's owner may follow it: its prompts are theirs.
+            if let Err(e) = user_db!(state, role, some).load_code_session(&a.session_id) {
+                return Some(
+                    redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
+                );
+            }
+            code_svc.follow_notice_turn(&a.session_id, &a.turn_id, a.following);
+            ok_json(Value::Null)
         }
         "code_turn_outcome" => {
             let Some(code_svc) = state.code.as_ref() else {

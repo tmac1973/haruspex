@@ -19,6 +19,7 @@ import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
 import type { CodeCheckpointPathsArgs } from '#lib/ipc/gen/CodeCheckpointPathsArgs.ts';
 import type { CodeCheckpointPlanArgs } from '#lib/ipc/gen/CodeCheckpointPlanArgs.ts';
 import type { CodeCheckpointRewindArgs } from '#lib/ipc/gen/CodeCheckpointRewindArgs.ts';
+import type { CodeNoticeFollowArgs } from '#lib/ipc/gen/CodeNoticeFollowArgs.ts';
 import type { CodeSendTurnArgs } from '#lib/ipc/gen/CodeSendTurnArgs.ts';
 import type { CodeSessionCreateArgs } from '#lib/ipc/gen/CodeSessionCreateArgs.ts';
 import type { CodeSessionForkArgs } from '#lib/ipc/gen/CodeSessionForkArgs.ts';
@@ -133,6 +134,9 @@ export const rpc = {
 	},
 	code_checkpoint_rewind(args: CodeCheckpointRewindArgs): Promise<RewindReport> {
 		return callRpc<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
+	},
+	code_notice_follow(args: CodeNoticeFollowArgs): Promise<void> {
+		return callRpc<void>(IPC.code_notice_follow, { ...args });
 	},
 	code_send_turn(args: CodeSendTurnArgs): Promise<CodeTurnAck> {
 		return callRpc<CodeTurnAck>(IPC.code_send_turn, { ...args });

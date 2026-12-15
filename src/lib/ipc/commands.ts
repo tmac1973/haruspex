@@ -112,6 +112,7 @@ export const IPC = {
 	code_grep: 'code_grep',
 	code_lease_release: 'code_lease_release',
 	code_lease_take: 'code_lease_take',
+	code_notice_follow: 'code_notice_follow',
 	code_notice_record: 'code_notice_record',
 	code_notices_take: 'code_notices_take',
 	code_powershell: 'code_powershell',

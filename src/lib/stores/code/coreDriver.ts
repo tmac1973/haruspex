@@ -346,7 +346,8 @@ export async function runLiveCoreCodeTurn(
  * Follow a Code turn core started with no page asking (on the server, the
  * one that tells the session a watched background command has ended,
  * `noticeTurnWatch.ts`) as this window follows its own: its text as it
- * streams, its steps, steering and Stop. Returned as a turn run here is, for
+ * streams, its steps, steering and Stop, and its questions and approvals
+ * (core asks this page only while it follows, `code::notice_prompts`). Returned as a turn run here is, for
  * the session to commit and save the same way.
  */
 export async function attachCoreCodeTurn(
@@ -358,7 +359,19 @@ export async function attachCoreCodeTurn(
 ): Promise<CodeTurnResult> {
 	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
 	const { contextSize } = resolveBackendDescriptor(backend ?? undefined);
-	return followCoreTurn(host, signal, hooks, tracking, contextSize, () => Promise.resolve(turnId));
+	// While this page follows the turn, its questions come here.
+	const follow = (following: boolean) =>
+		rpc.code_notice_follow({ sessionId: host.id, turnId, following }).catch((e: unknown) => {
+			logDebug('code', 'following the turn failed', { id: host.id, error: errMessage(e) });
+		});
+	await follow(true);
+	try {
+		return await followCoreTurn(host, signal, hooks, tracking, contextSize, () =>
+			Promise.resolve(turnId)
+		);
+	} finally {
+		void follow(false);
+	}
 }
 
 /** Follow the turn `startTurn` starts (or names) until it ends. */
