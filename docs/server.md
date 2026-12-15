@@ -152,9 +152,9 @@ sudo apparmor_parser -r /etc/apparmor.d/haruspex-container
 and add `--security-opt apparmor=haruspex-container` to `docker run`.
 
 None of this needs `--privileged` or any capability. Without it the server
-still runs, but `run_python` and `run_command` refuse to run, with the
-error the sandbox hit. Chat, jobs, documents and the other tools work as
-before.
+still runs, but `run_python` and `run_command` refuse to run, and say
+which of these options to add. Chat, jobs, documents and the other tools
+work as before.
 
 ### Pair the first browser, or add users
 

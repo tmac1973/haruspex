@@ -62,7 +62,7 @@ Settings → Chat → Python Sandbox → **Network access** decides what the mod
 
 Sandbox traffic uses the Network Proxy.
 
-On Linux and Windows the code reads and writes the chat's working directory and nothing else of yours. On Windows, **Everything** reaches this computer only by web requests, and code can't run on a network or FAT drive. The Linux sandbox can't start in a plain Docker or Podman container, or where user namespaces are blocked; distrobox and toolbox work. macOS hides only key and password folders.
+On Linux and Windows the code reads and writes the chat's working directory and nothing else of yours. On Windows, **Everything** reaches this computer only by web requests, and code can't run on a network or FAT drive. The Linux sandbox can't start where user namespaces are blocked, or in a default container; the error names the options that allow it. macOS hides only key and password folders.
 
 ## Where API keys are kept
 
