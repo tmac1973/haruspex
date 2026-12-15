@@ -71,4 +71,11 @@ addonProjects: Array<string>,
 /**
  * Per-surface exposure defaults (Chat, Code default, Shell Full access).
  */
-access: McpServerAccess, };
+access: McpServerAccess, 
+/**
+ * On a server with users: everyone's turns may use it, with the
+ * credentials an admin set it up with. Otherwise only admins' do
+ * (`haruspex_core::tools::mcp::access::server_usable`). Means nothing
+ * on the desktop.
+ */
+shared?: boolean, };

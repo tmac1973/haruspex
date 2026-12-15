@@ -407,6 +407,23 @@ pub fn start(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: 
     tokio::spawn(run(scopes, factory, sink, watcher));
 }
 
+/// `factory`, for `user_id`'s pull requests: an MCP server they may not use
+/// (on a server with users, one an admin didn't share: it is the admin's
+/// GitHub account) is left out, so the PR is read with `gh` alone.
+fn mcp_for(
+    factory: &PrApiFactory,
+    instance: Arc<haruspex_core::db::InstanceDb>,
+    user_id: Option<&str>,
+) -> PrApiFactory {
+    let (factory, user) = (factory.clone(), user_id.map(str::to_string));
+    Arc::new(move |mut target: PrTarget| {
+        target.mcp_server = target.mcp_server.filter(|id| {
+            haruspex_core::tools::mcp::access::server_usable(&instance, user.as_deref(), id)
+        });
+        factory(target)
+    })
+}
+
 async fn run(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: Arc<PrWatcher>) {
     // The first round polls every open PR: the catch-up after a restart.
     let mut all = true;
@@ -415,6 +432,7 @@ async fn run(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: 
         let mut next = later(now, MAX_SLEEP);
         for scope in scopes.all() {
             let sink = sink(&scope);
+            let factory = mcp_for(&factory, scopes.instance().clone(), scope.user_id());
             next = next.min(poll_due(&scope.db, &factory, &sink, now, all).await);
         }
         let planned = (next - Utc::now()).to_std().unwrap_or_default();
@@ -1036,6 +1054,57 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(100), watcher.wake.notified())
             .await
             .expect("woken");
+    }
+
+    /// A user's pull requests are read over only the MCP servers theirs to
+    /// use: on a server with users, an admin's unshared GitHub server is
+    /// left out for someone who isn't an admin, and they fall back on gh.
+    #[test]
+    fn a_users_watcher_leaves_out_servers_not_shared_with_them() {
+        use crate::code::git::Place;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(haruspex_core::db::InstanceDb::open(&dir.path().join("i.db")).unwrap());
+        haruspex_core::settings::put_section_value(
+            &db,
+            haruspex_core::settings::SettingsSection::Integrations,
+            &serde_json::json!({ "integrations": { "mcp": { "servers": [
+                { "id": "mine", "enabled": true },
+                { "id": "ours", "enabled": true, "shared": true }
+            ] } } }),
+        )
+        .unwrap();
+        let ann = db.create_user("ann", "h", true, 0).unwrap().id;
+        let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (api, _) = fake(Err(PrError::Unavailable));
+        let inner: PrApiFactory = {
+            let seen = seen.clone();
+            Arc::new(move |t: PrTarget| {
+                seen.lock().unwrap().push(t.mcp_server);
+                api.clone() as Arc<dyn PrApi>
+            })
+        };
+        let target = |id: &str| PrTarget {
+            place: Place::Host,
+            mcp_server: Some(id.into()),
+        };
+        for user in [None, Some(ann.as_str()), Some(bob.as_str())] {
+            let factory = mcp_for(&inner, db.clone(), user);
+            factory(target("mine"));
+            factory(target("ours"));
+        }
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                some("mine"),
+                some("ours"),
+                some("mine"),
+                some("ours"),
+                None,
+                some("ours")
+            ]
+        );
     }
 
     /// By hand: `HARUSPEX_LIVE_PR=<url> cargo test watch::tests::live -- --ignored

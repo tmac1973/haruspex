@@ -80,6 +80,8 @@ pub struct McpServerSettings {
     pub access: McpServerAccess,
     /// The user's own choice per tool, by the tool's own name.
     pub tool_enabled: HashMap<String, bool>,
+    /// Everyone on a server with users may use it, not only admins.
+    pub shared: bool,
 }
 
 impl McpServerSettings {
@@ -116,6 +118,61 @@ pub fn read_mcp_servers(db: &InstanceDb) -> Vec<McpServerSettings> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Whether `user_id` may use only the servers an admin shared: anyone on a
+/// server with users who isn't an admin. The servers run with the
+/// credentials an admin set them up with, so an unshared one is the admin's
+/// own account.
+pub fn shared_only(db: &InstanceDb, user_id: Option<&str>) -> bool {
+    match user_id {
+        None => false,
+        Some(id) => !matches!(db.get_user(id), Ok(Some(user)) if user.admin),
+    }
+}
+
+/// Whether `user_id`'s work may call server `server_id` (a turn, a job, the
+/// PR watcher): always, but for [`shared_only`] users, only a shared server.
+pub fn server_usable(db: &InstanceDb, user_id: Option<&str>, server_id: &str) -> bool {
+    !shared_only(db, user_id)
+        || read_mcp_servers(db)
+            .iter()
+            .any(|s| s.id == server_id && s.shared)
+}
+
+/// The configured servers `user_id` may use (see [`shared_only`]).
+pub fn read_mcp_servers_for(db: &InstanceDb, user_id: Option<&str>) -> Vec<McpServerSettings> {
+    let servers = read_mcp_servers(db);
+    if shared_only(db, user_id) {
+        servers.into_iter().filter(|s| s.shared).collect()
+    } else {
+        servers
+    }
+}
+
+/// `integrations`, the Integrations section, as someone who may use only
+/// shared servers reads it: with the rest left out of its server list.
+pub fn hide_unshared(integrations: &mut Value) {
+    if let Some(Value::Array(servers)) = integrations.pointer_mut("/integrations/mcp/servers") {
+        servers.retain(|s| s.get("shared").and_then(Value::as_bool) == Some(true));
+    }
+}
+
+/// `snapshot` (every section, as a browser loads them) for `user_id`: see
+/// [`hide_unshared`].
+pub fn hide_unshared_for(
+    db: &InstanceDb,
+    user_id: Option<&str>,
+    snapshot: &mut crate::settings::SettingsSnapshot,
+) {
+    if shared_only(db, user_id) {
+        if let Some(integrations) = snapshot
+            .sections
+            .get_mut(SettingsSection::Integrations.as_str())
+        {
+            hide_unshared(integrations);
+        }
+    }
 }
 
 /// Settings → General → Lean mode.
@@ -228,6 +285,7 @@ pub fn turn_mcp_tools(
     db: &InstanceDb,
     bridge: Option<&dyn McpToolBridge>,
     scope: &McpTurnScope,
+    user_id: Option<&str>,
 ) -> HashSet<String> {
     let Some(bridge) = bridge else {
         return HashSet::new();
@@ -235,7 +293,9 @@ pub fn turn_mcp_tools(
     if *scope == McpTurnScope::Unattended {
         return HashSet::new();
     }
-    let servers = read_mcp_servers(db);
+    // A server not theirs to use isn't in the list, so neither its tools
+    // nor a Code session's own pick of it count.
+    let servers = read_mcp_servers_for(db, user_id);
     let connected = connected_tools(bridge);
     allowed_tools(&servers, scope, lean_mode(db), &connected, &|id| {
         bridge.default_tools(id)
@@ -479,5 +539,72 @@ mod tests {
         crate::settings::put_section_value(&db, SettingsSection::Ui, &json!({ "leanMode": true }))
             .unwrap();
         assert!(lean_mode(&db));
+    }
+
+    /// On a server with users, someone who isn't an admin uses and sees
+    /// only the servers an admin shared; an admin, the desktop and a server
+    /// with no users use them all.
+    #[test]
+    fn a_user_who_isnt_an_admin_gets_only_shared_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&dir.path().join("s.db")).unwrap();
+        let integrations = json!({ "integrations": { "mcp": { "servers": [
+            { "id": "mine", "enabled": true, "setupComplete": true },
+            { "id": "ours", "enabled": true, "setupComplete": true, "shared": true }
+        ] } } });
+        crate::settings::put_section_value(&db, SettingsSection::Integrations, &integrations)
+            .unwrap();
+        let ann = db.create_user("ann", "h", true, 0).unwrap().id;
+        let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+
+        let ids = |user: Option<&str>| -> Vec<String> {
+            read_mcp_servers_for(&db, user)
+                .into_iter()
+                .map(|s| s.id)
+                .collect()
+        };
+        assert_eq!(ids(None), ["mine", "ours"]);
+        assert_eq!(ids(Some(&ann)), ["mine", "ours"]);
+        assert_eq!(ids(Some(&bob)), ["ours"]);
+        // Someone the server doesn't know gets nothing unshared.
+        assert_eq!(ids(Some("gone")), ["ours"]);
+
+        assert!(server_usable(&db, None, "mine"));
+        assert!(server_usable(&db, Some(&ann), "mine"));
+        assert!(!server_usable(&db, Some(&bob), "mine"));
+        assert!(server_usable(&db, Some(&bob), "ours"));
+        assert!(!server_usable(&db, Some(&bob), "nowhere"));
+
+        // A Code session's own pick of an unshared server offers nothing.
+        let connected = [tool("mine", "t", true), tool("ours", "t", true)];
+        let pick = McpTurnScope::Code {
+            servers: Some(vec!["mine".into(), "ours".into()]),
+            read_only: false,
+        };
+        let on_all = |_: &str| vec!["t".to_string()];
+        let servers = read_mcp_servers_for(&db, Some(&bob));
+        assert_eq!(
+            names(allowed_tools(&servers, &pick, false, &connected, &on_all)),
+            ["mcp__ours__t"]
+        );
+
+        // Bob's settings list only the shared one.
+        let mut section = integrations.clone();
+        hide_unshared(&mut section);
+        assert_eq!(
+            section["integrations"]["mcp"]["servers"],
+            json!([integrations["integrations"]["mcp"]["servers"][1]])
+        );
+        let mut snapshot = crate::settings::load_all_frontend(&db).unwrap();
+        hide_unshared_for(&db, Some(&ann), &mut snapshot);
+        let listed = |snap: &crate::settings::SettingsSnapshot| {
+            snap.sections["integrations"]["integrations"]["mcp"]["servers"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(listed(&snapshot), 2);
+        hide_unshared_for(&db, Some(&bob), &mut snapshot);
+        assert_eq!(listed(&snapshot), 1);
     }
 }

@@ -677,6 +677,32 @@ const INSTANCE_CHANGES: &[&str] = &[
     "mcp_remote_sign_out",
 ];
 
+/// Commands that read one MCP server, named by `id`: its log can hold what
+/// it did with an admin's account, so on a server with users someone who
+/// isn't an admin reads only a server an admin shared.
+const SERVER_READS: &[&str] = &[
+    "mcp_server_logs",
+    "mcp_server_status",
+    "mcp_connection_info",
+    "mcp_list_tools",
+];
+
+/// Why `caller` may not read the server `cmd` names in `args`, when they may
+/// not (`access::server_usable`).
+fn hidden_server(
+    cmd: &str,
+    args: &Value,
+    caller: &HostRpcCaller,
+    db: &InstanceDb,
+) -> Option<String> {
+    if !SERVER_READS.contains(&cmd) || caller.admin {
+        return None;
+    }
+    let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+    (!haruspex_core::tools::mcp::access::server_usable(db, caller.user_id.as_deref(), id))
+        .then(|| "That MCP server isn't shared with you.".to_string())
+}
+
 /// Why `caller` may not run `cmd`, when they may not.
 fn refused(cmd: &str, caller: &HostRpcCaller) -> Option<String> {
     (INSTANCE_CHANGES.contains(&cmd) && caller.user_id.is_some() && !caller.admin).then(|| {
@@ -695,6 +721,9 @@ async fn call(
     }
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
+    if let Some(why) = hidden_server(cmd, &args, &caller, db) {
+        return Err(why);
+    }
     // The caller's own tables: their cached pictures and sounds.
     let user = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
     // The caller's own folder: their voices, notebook files and caches.
@@ -1244,6 +1273,49 @@ mod tests {
             assert!(refused(cmd, &HostRpcCaller::default()).is_none(), "{cmd}");
         }
         assert!(refused("mcp_server_status", &user(false)).is_none());
+    }
+
+    /// Someone who isn't an admin reads only a shared server's log, status
+    /// and tools; an admin, the desktop and a server with no users read any.
+    #[test]
+    fn a_user_reads_only_a_shared_servers_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&dir.path().join("i.db")).unwrap();
+        let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+        haruspex_core::settings::put_section_value(
+            &db,
+            haruspex_core::settings::SettingsSection::Integrations,
+            &serde_json::json!({ "integrations": { "mcp": { "servers": [
+                { "id": "mine", "enabled": true },
+                { "id": "ours", "enabled": true, "shared": true }
+            ] } } }),
+        )
+        .unwrap();
+        let bob = HostRpcCaller {
+            user_id: Some(bob),
+            admin: false,
+        };
+        let args = |id: &str| serde_json::json!({ "id": id });
+        for cmd in SERVER_READS {
+            assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
+            assert!(
+                hidden_server(cmd, &args("mine"), &bob, &db).is_some(),
+                "{cmd}"
+            );
+            assert!(
+                hidden_server(cmd, &args("ours"), &bob, &db).is_none(),
+                "{cmd}"
+            );
+            assert!(hidden_server(cmd, &serde_json::json!({}), &bob, &db).is_some());
+            let admin = HostRpcCaller {
+                admin: true,
+                ..bob.clone()
+            };
+            assert!(hidden_server(cmd, &args("mine"), &admin, &db).is_none());
+            let desktop = HostRpcCaller::default();
+            assert!(hidden_server(cmd, &args("mine"), &desktop, &db).is_none());
+        }
+        assert!(hidden_server("mcp_catalog", &args("mine"), &bob, &db).is_none());
     }
 
     #[test]

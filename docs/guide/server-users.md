@@ -45,6 +45,10 @@ Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, noteb
 
 The Shell tab's terminal is there if an admin gave them one in Settings → Users → Shell. A sandboxed terminal starts in their own folder, can change only their folders, and can't see the server's data or anyone else's folders; it can reach the network. An own login terminal is their account on the server. Nobody else, admins included, can see or type into someone's terminal. The Shell tab's assistant is there with a sandboxed terminal, and works only in your own terminal and folders. It isn't offered with an own login terminal, since its commands would run as you.
 
+## Share an MCP server
+
+An MCP server's tools act as the account an admin set it up with. So people who aren't admins get only the servers an admin ticked **Everyone** under **Available in**, in Settings → MCP servers. Their chats, Code sessions, Shell and jobs offer only those, and those are the only servers they see. Code's PR badge reads their pull requests with `gh` instead of an unshared GitHub server. Share only a server whose account you would hand to everyone.
+
 ## Your own settings
 
 Everyone has some settings of their own, in Settings → General (theme, highlight color, reply format, the Home and Notebooks tabs), Settings → Chat and Settings → Code (the additional system prompt, max steps, Code helpers), Settings → Memory and Settings → Notebooks. Controls that apply to the whole server are greyed out for people who aren't admins.
@@ -56,6 +60,6 @@ Until you change one, it follows the server's. When an admin changes the look, t
 ## What it doesn't do yet
 
 - Fully sandbox people. A sandboxed command still runs as the server's own account, and so do MCP servers. Give accounts only to people you would share one login with.
-- Give each person their own API keys or MCP servers. Only admins add MCP servers.
+- Give each person their own API keys or MCP servers. Only admins add MCP servers, and share each with everyone or nobody.
 - Give the Shell tab's assistant to someone whose terminal is their own login.
 - Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

@@ -119,6 +119,11 @@ pub struct UserScopes {
 }
 
 impl UserScopes {
+    /// The instance's own database: its users and settings.
+    pub fn instance(&self) -> &Arc<InstanceDb> {
+        &self.db
+    }
+
     /// Every scope over the data folder's file and folder: the desktop, and
     /// a server with no users.
     pub fn new(db: Arc<InstanceDb>, events: EventBus, data_dir: PathBuf) -> Self {
