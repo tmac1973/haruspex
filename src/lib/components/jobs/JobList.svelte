@@ -259,7 +259,7 @@
 			aria-pressed={oneAtATime}
 			aria-label="One run at a time"
 			title={oneAtATime
-				? 'One run at a time: on. Runs wait for the one before, even when the model has room. Click to let them run side by side.'
+				? 'One run at a time: on. Your runs wait for the one before, even when the model has room. Click to let them run side by side.'
 				: 'One run at a time: off. Runs start side by side when the model has room. Click to turn on, for benchmarks.'}
 			onclick={() => setOneRunAtATime(!oneAtATime)}
 		>
