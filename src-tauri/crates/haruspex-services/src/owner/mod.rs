@@ -10,6 +10,7 @@ pub mod forwarded;
 pub mod guest;
 pub mod host_rpc;
 pub mod identity;
+pub mod integrations_rpc;
 pub mod mcp_rpc;
 pub mod media;
 pub mod metrics;

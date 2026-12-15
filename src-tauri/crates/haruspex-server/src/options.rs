@@ -60,6 +60,11 @@ usage: haruspex-server [options]
                     send them from this admin email account (its address,
                     label or id; it needs Allow sending in Settings →
                     Integrations → Email); default: the first that has it
+  --google-client FILE
+                    sign in to Google calendars with this OAuth client (the
+                    JSON Google Cloud Console downloads) in place of the
+                    built-in one; a Web client whose redirect is
+                    https://ADDRESS/oauth/callback needs no pasted address
   --pair NAME       add a device and print a link that pairs a browser with it
                     (a server with no users only)
   --admin           with --pair: the device administers the server (every
@@ -142,6 +147,8 @@ pub struct Options {
     pub notify_email_to: Option<String>,
     /// `--notify-email-account`: the admin account they're sent from.
     pub notify_email_account: Option<String>,
+    /// `--google-client`: an OAuth client of the server's own for Google.
+    pub google_client: Option<PathBuf>,
     /// Where users' own folders are made (`workspaces`).
     pub workspaces: Option<PathBuf>,
     pub resources: Option<PathBuf>,
@@ -192,6 +199,7 @@ impl Options {
                 "--notify-email-account" => {
                     o.notify_email_account = Some(value("--notify-email-account")?)
                 }
+                "--google-client" => o.google_client = Some(value("--google-client")?.into()),
                 "--resources" => o.resources = Some(value("--resources")?.into()),
                 "--workspaces" => o.workspaces = Some(value("--workspaces")?.into()),
                 "--web" => o.web = Some(value("--web")?.into()),
@@ -295,6 +303,7 @@ impl Options {
                 || o.metrics_token_file.is_some()
                 || o.notify_email_to.is_some()
                 || o.notify_email_account.is_some()
+                || o.google_client.is_some()
                 || !o.trusted_proxies.is_empty())
         {
             return Err(
@@ -382,6 +391,7 @@ impl Options {
             .notify_email_account
             .take()
             .or(file.notify_email_account);
+        self.google_client = self.google_client.take().or(rel(file.google_client));
         if self.port.is_none() {
             self.port = match file.port {
                 Some(0) => return Err(at("port 0 is not a port".into())),
@@ -476,6 +486,7 @@ struct FileConfig {
     metrics_token_file: Option<PathBuf>,
     notify_email_to: Option<String>,
     notify_email_account: Option<String>,
+    google_client: Option<PathBuf>,
 }
 
 /// Remote control as Settings saved it, always on, with the command line's
@@ -760,6 +771,7 @@ mod tests {
             metrics-token-file = "metrics-token"
             notify-email-to = "admin@example.com"
             notify-email-account = "Server mail"
+            google-client = "google-web-client.json"
             "#,
         )
         .unwrap();
@@ -782,6 +794,10 @@ mod tests {
         );
         assert_eq!(o.notify_email_to.as_deref(), Some("admin@example.com"));
         assert_eq!(o.notify_email_account.as_deref(), Some("Server mail"));
+        assert_eq!(
+            o.google_client,
+            Some("/etc/haruspex-server/google-web-client.json".into())
+        );
     }
 
     #[test]

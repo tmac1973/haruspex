@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use haruspex_core::models::DownloadProgress;
 
+use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
 use crate::db::{InstanceDb, RestoreMode, UserDb};
@@ -600,6 +601,18 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // Settings → Inference → OpenRouter's Test key, and the image and video
     // models' probes: the key's status, with the saved key.
     ("openrouter_key_status", HostRpcAccess::Drive),
+    // Settings → Integrations (`integrations_rpc.rs`): each caller's own
+    // email and calendar accounts, read with their own passwords.
+    ("email_list_providers", HostRpcAccess::Read),
+    ("google_sign_in_available", HostRpcAccess::Read),
+    ("email_forget_session", HostRpcAccess::Drive),
+    ("email_test_connection", HostRpcAccess::Drive),
+    ("email_test_smtp", HostRpcAccess::Drive),
+    ("dav_discover_collections", HostRpcAccess::Drive),
+    ("google_sign_out", HostRpcAccess::Drive),
+    ("google_browser_sign_in_start", HostRpcAccess::Drive),
+    ("google_browser_sign_in_wait", HostRpcAccess::Drive),
+    ("google_browser_sign_in_cancel", HostRpcAccess::Drive),
     // Background tasks: their cards, Stop, and the notices a chat or Code
     // session takes when it opens in the browser.
     ("task_list", HostRpcAccess::Read),
@@ -815,6 +828,9 @@ async fn call(
     }
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
+    if integrations_rpc::COMMANDS.contains(&cmd) {
+        return integrations_rpc::call(cmd, args, &caller, stored_proxy(db)).await;
+    }
     // The caller's own file, for the MCP servers they added themselves.
     let own_file = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
     if SERVER_READS.contains(&cmd) && own_caller(&caller).is_some() {
@@ -1603,7 +1619,14 @@ mod tests {
         let src = include_str!("host_rpc.rs");
         let body = src.split("async fn call(").nth(1).unwrap();
         for (cmd, _) in COMMANDS {
+            // Settings → Integrations' commands have theirs in their module.
+            if integrations_rpc::COMMANDS.contains(cmd) {
+                continue;
+            }
             assert!(body.contains(&format!("\"{cmd}\" =>")), "{cmd}");
+        }
+        for cmd in integrations_rpc::COMMANDS {
+            assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd} is listed");
         }
     }
 

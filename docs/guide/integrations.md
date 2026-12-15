@@ -25,6 +25,8 @@ To find the link:
 - **Outlook:** Settings → Calendar → Shared calendars → Publish a calendar, then copy the ICS link.
 - **iCloud:** share the calendar as a Public Calendar and copy its link.
 
+From a browser on haruspex-server, **Sign in with Google** opens Google in a new tab. After you allow access, that tab ends on a `127.0.0.1` page that doesn't load: copy its address from the address bar, paste it into the box under the button, and click **Finish**. A server set up with a Google client of its own brings you back by itself, with nothing to paste.
+
 ## Add an MCP server
 
 MCP servers give the assistant tools from other software, from a catalog, from this computer, or hosted by a service you sign in to. See the `mcp-servers` page.

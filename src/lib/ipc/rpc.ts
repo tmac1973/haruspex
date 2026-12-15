@@ -4,6 +4,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { IPC } from '#lib/ipc/commands.ts';
 import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
+import type { AccountIdArgs } from '#lib/ipc/gen/AccountIdArgs.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
 import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
@@ -68,6 +69,8 @@ import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolRep
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
 import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
 import type { CoreRunPythonArgs } from '#lib/ipc/gen/CoreRunPythonArgs.ts';
+import type { DavAccountArgs } from '#lib/ipc/gen/DavAccountArgs.ts';
+import type { DavCollections } from '#lib/ipc/gen/DavCollections.ts';
 import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
 import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
 import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
@@ -76,9 +79,13 @@ import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversatio
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
+import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
+import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
+import type { GoogleSignIn } from '#lib/ipc/gen/GoogleSignIn.ts';
+import type { GoogleSignInArgs } from '#lib/ipc/gen/GoogleSignInArgs.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
@@ -309,6 +316,9 @@ export const rpc = {
 	core_run_python(args: CoreRunPythonArgs): Promise<PythonExecutionResult> {
 		return callRpc<PythonExecutionResult>(IPC.core_run_python, { ...args });
 	},
+	dav_discover_collections(args: DavAccountArgs): Promise<DavCollections> {
+		return callRpc<DavCollections>(IPC.dav_discover_collections, { ...args });
+	},
 	db_clear_all_conversations(): Promise<void> {
 		return callRpc<void>(IPC.db_clear_all_conversations);
 	},
@@ -342,6 +352,18 @@ export const rpc = {
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
 	},
+	email_forget_session(args: AccountIdArgs): Promise<void> {
+		return callRpc<void>(IPC.email_forget_session, { ...args });
+	},
+	email_list_providers(): Promise<Array<EmailProviderPreset>> {
+		return callRpc<Array<EmailProviderPreset>>(IPC.email_list_providers);
+	},
+	email_test_connection(args: EmailAccountArgs): Promise<void> {
+		return callRpc<void>(IPC.email_test_connection, { ...args });
+	},
+	email_test_smtp(args: EmailAccountArgs): Promise<void> {
+		return callRpc<void>(IPC.email_test_smtp, { ...args });
+	},
 	generation_spend_adopt(args: GenerationSpendAdoptArgs): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_adopt, { ...args });
 	},
@@ -353,6 +375,15 @@ export const rpc = {
 	},
 	generation_spend_reset(): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_reset);
+	},
+	google_sign_in(args: GoogleSignInArgs): Promise<GoogleSignIn> {
+		return callRpc<GoogleSignIn>(IPC.google_sign_in, { ...args });
+	},
+	google_sign_in_available(): Promise<boolean> {
+		return callRpc<boolean>(IPC.google_sign_in_available);
+	},
+	google_sign_out(args: DavAccountArgs): Promise<void> {
+		return callRpc<void>(IPC.google_sign_out, { ...args });
 	},
 	home_snapshot(): Promise<HomeDashboardSnapshot> {
 		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);

@@ -1,6 +1,78 @@
 {
   "commands": [
     {
+      "name": "email_list_providers",
+      "args": null,
+      "channel": null,
+      "ret": "Array<EmailProviderPreset>",
+      "imports": [
+        "EmailProviderPreset"
+      ]
+    },
+    {
+      "name": "email_forget_session",
+      "args": "AccountIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "AccountIdArgs"
+      ]
+    },
+    {
+      "name": "email_test_connection",
+      "args": "EmailAccountArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailAccountArgs"
+      ]
+    },
+    {
+      "name": "email_test_smtp",
+      "args": "EmailAccountArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailAccountArgs"
+      ]
+    },
+    {
+      "name": "dav_discover_collections",
+      "args": "DavAccountArgs",
+      "channel": null,
+      "ret": "DavCollections",
+      "imports": [
+        "DavAccountArgs",
+        "DavCollections"
+      ]
+    },
+    {
+      "name": "google_sign_in_available",
+      "args": null,
+      "channel": null,
+      "ret": "boolean",
+      "imports": []
+    },
+    {
+      "name": "google_sign_in",
+      "args": "GoogleSignInArgs",
+      "channel": null,
+      "ret": "GoogleSignIn",
+      "imports": [
+        "GoogleSignIn",
+        "GoogleSignInArgs"
+      ]
+    },
+    {
+      "name": "google_sign_out",
+      "args": "DavAccountArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DavAccountArgs"
+      ]
+    },
+    {
       "name": "inference_acquire",
       "args": "InferenceAcquireArgs",
       "channel": null,

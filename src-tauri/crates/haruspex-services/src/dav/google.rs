@@ -10,6 +10,15 @@
 //!
 //! The client comes from `google-oauth.json` at build time (see `build.rs`).
 //! A build without it offers no Google sign-in rather than a broken one.
+//!
+//! A browser on another device (haruspex-server) can't reach this
+//! computer's loopback port, so for it the sign-in starts here and hands the
+//! consent URL back ([`browser_sign_in_start`]). With the built-in client,
+//! a Desktop one that Google lets redirect only to `127.0.0.1`, the browser
+//! lands on a page it can't load and the user pastes that address back
+//! (`oauth_redirect::deliver_url`). A server may sign in with a Web client of
+//! its own instead ([`use_own_client`]), which redirects to the owner API's
+//! `/oauth/callback` and needs no paste.
 
 use super::REQUEST_TIMEOUT;
 use crate::proxy::{apply_proxy, ProxyConfig};
@@ -43,16 +52,73 @@ pub const CALDAV_BASE: &str = "https://apidata.googleusercontent.com/caldav/v2";
 /// How long the browser consent may take before the sign-in gives up.
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(300);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Client {
-    id: &'static str,
-    secret: &'static str,
+    id: String,
+    secret: String,
+    /// A Web client, whose redirect is an `https://` address, rather than a
+    /// Desktop one, whose redirect is a loopback port.
+    web: bool,
 }
 
+/// A client of the server's own, in place of the built-in one.
+static OWN_CLIENT: OnceLock<Client> = OnceLock::new();
+
 fn client() -> Option<Client> {
+    if let Some(own) = OWN_CLIENT.get() {
+        return Some(own.clone());
+    }
     Some(Client {
-        id: option_env!("HARUSPEX_GOOGLE_CLIENT_ID")?,
-        secret: option_env!("HARUSPEX_GOOGLE_CLIENT_SECRET")?,
+        id: option_env!("HARUSPEX_GOOGLE_CLIENT_ID")?.to_string(),
+        secret: option_env!("HARUSPEX_GOOGLE_CLIENT_SECRET")?.to_string(),
+        web: false,
     })
+}
+
+/// Read the client JSON Google Cloud Console downloads: `{"web": {...}}`
+/// for a Web application, `{"installed": {...}}` for a Desktop app.
+fn parse_client(json: &str) -> Result<Client, String> {
+    #[derive(Deserialize)]
+    struct Keys {
+        client_id: String,
+        client_secret: String,
+    }
+    #[derive(Deserialize)]
+    struct File {
+        web: Option<Keys>,
+        installed: Option<Keys>,
+    }
+    let file: File =
+        serde_json::from_str(json).map_err(|e| format!("Not a Google OAuth client file: {e}"))?;
+    let (keys, web) = match (file.web, file.installed) {
+        (Some(k), _) => (k, true),
+        (None, Some(k)) => (k, false),
+        (None, None) => {
+            return Err(
+                "Not a Google OAuth client file: it has neither \"web\" nor \"installed\".".into(),
+            )
+        }
+    };
+    if keys.client_id.trim().is_empty() || keys.client_secret.trim().is_empty() {
+        return Err("The Google OAuth client file has no client_id or client_secret.".into());
+    }
+    Ok(Client {
+        id: keys.client_id.trim().to_string(),
+        secret: keys.client_secret.trim().to_string(),
+        web,
+    })
+}
+
+/// Sign in with the client in `json` (Google's download, see
+/// [`parse_client`]) rather than the built-in one, for as long as this
+/// process runs. A server calls it once at start. Tokens one client issued
+/// don't refresh with another, so accounts signed in before must sign in
+/// again.
+pub fn use_own_client(json: &str) -> Result<(), String> {
+    let client = parse_client(json)?;
+    OWN_CLIENT
+        .set(client)
+        .map_err(|_| "A Google OAuth client is already set.".to_string())
 }
 
 /// What a finished sign-in hands back.
@@ -94,7 +160,11 @@ pub struct Consent {
 /// Run the consent flow: open the browser, wait for Google to redirect back,
 /// and trade the code for a refresh token.
 pub async fn sign_in(proxy: Option<&ProxyConfig>) -> Result<Grant, String> {
-    let consent = consent(SCOPES, proxy).await?;
+    grant_of(consent(SCOPES, proxy).await?)
+}
+
+/// A granted consent's scopes checked: calendars, contacts or both.
+fn grant_of(consent: Consent) -> Result<Grant, String> {
     let grant = Grant {
         email: consent.email,
         calendars: has_scope(&consent.granted, CALENDAR_SCOPE),
@@ -119,7 +189,7 @@ pub async fn consent(scopes: &str, proxy: Option<&ProxyConfig>) -> Result<Consen
     let verifier = random_token(48)?;
     let state = random_token(24)?;
     let url = consent_url(
-        client.id,
+        &client.id,
         scopes,
         &redirect_uri,
         &challenge(&verifier),
@@ -130,17 +200,27 @@ pub async fn consent(scopes: &str, proxy: Option<&ProxyConfig>) -> Result<Consen
     let code = tokio::time::timeout(CONSENT_TIMEOUT, receive_code(&listener, &state))
         .await
         .map_err(|_| "Google sign-in timed out. Try again.".to_string())??;
+    exchange(&client, &code, &redirect_uri, &verifier, proxy).await
+}
 
+/// Trade a consent's code for the refresh token and who signed in.
+async fn exchange(
+    client: &Client,
+    code: &str,
+    redirect_uri: &str,
+    verifier: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Consent, String> {
     let response = http(proxy)?
         .post(TOKEN_URL)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(form(&[
-            ("code", code.as_str()),
-            ("client_id", client.id),
-            ("client_secret", client.secret),
-            ("redirect_uri", redirect_uri.as_str()),
+            ("code", code),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
+            ("redirect_uri", redirect_uri),
             ("grant_type", "authorization_code"),
-            ("code_verifier", verifier.as_str()),
+            ("code_verifier", verifier),
         ]))
         .send()
         .await
@@ -180,8 +260,8 @@ pub async fn access_token(
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(form(&[
             ("refresh_token", refresh_token),
-            ("client_id", client.id),
-            ("client_secret", client.secret),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
             ("grant_type", "refresh_token"),
         ]))
         .send()
@@ -425,9 +505,230 @@ pub async fn google_sign_out(
     Ok(())
 }
 
+/// A sign-in a browser started, for it to open.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleBrowserSignIn {
+    /// Google's consent page.
+    pub url: String,
+    /// Whether the user must paste back the address the browser ends on:
+    /// the client only redirects to a loopback port, which the browser can't
+    /// load unless it runs on this computer.
+    pub paste: bool,
+}
+
+/// How long a browser's consent may take: it may include a paste.
+const BROWSER_CONSENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+type SignInTask = tokio::task::JoinHandle<Result<GoogleSignIn, String>>;
+
+/// A browser's sign-in while it runs. The task goes to whoever waits; the
+/// abort handle stays, so Cancel still stops it while the browser waits.
+struct Running {
+    abort: tokio::task::AbortHandle,
+    task: Option<SignInTask>,
+}
+
+impl Running {
+    fn new(task: SignInTask) -> Self {
+        Self {
+            abort: task.abort_handle(),
+            task: Some(task),
+        }
+    }
+}
+
+/// Sign-ins a browser started, by [`browser_key`], until they end.
+fn browser_sign_ins() -> &'static Mutex<HashMap<String, Running>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Running>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// A browser sign-in's key: the account, and the server user it is for, so
+/// no one waits on or cancels another's.
+fn browser_key(owner: Option<&str>, account_id: &str) -> String {
+    format!("{}\n{account_id}", owner.unwrap_or_default())
+}
+
+/// Start a sign-in for a browser at `origin` (its `location.origin`). The
+/// browser opens the URL this returns, then calls [`browser_sign_in_wait`].
+/// The refresh token is kept for `owner`, the server user signing in (none
+/// on a server with no users).
+pub async fn browser_sign_in_start(
+    account_id: String,
+    origin: String,
+    owner: Option<String>,
+    proxy: Option<ProxyConfig>,
+) -> Result<GoogleBrowserSignIn, String> {
+    let client = client().ok_or("This build of Haruspex has no Google sign-in.")?;
+    let password_ref = super::account::secret_key(&account_id);
+    let stored_key = crate::secrets::owned_key(owner.as_deref(), &password_ref)?;
+    // A Web client comes back to the owner API; a Desktop one to a loopback
+    // port, which only a browser on this computer reaches: the rest paste.
+    let (listener, redirect_uri) = if client.web {
+        (None, crate::oauth_redirect::redirect_uri(&origin)?)
+    } else {
+        let (listener, port) = crate::loopback::bind("Google").await?;
+        (Some(listener), format!("http://127.0.0.1:{port}"))
+    };
+    let verifier = random_token(48)?;
+    let state = random_token(24)?;
+    let url = consent_url(
+        &client.id,
+        SCOPES,
+        &redirect_uri,
+        &challenge(&verifier),
+        &state,
+    );
+    let answer = crate::oauth_redirect::expect(&state);
+    let paste = !client.web;
+    let task = tokio::spawn(async move {
+        let wait = async {
+            let redirect = match &listener {
+                Some(listener) => tokio::select! {
+                    r = answer => r.map_err(|_| "Google sign-in was stopped.".to_string())?,
+                    r = crate::loopback::receive(listener, "/", Some(&state), "Google") => r?,
+                },
+                None => answer
+                    .await
+                    .map_err(|_| "Google sign-in was stopped.".to_string())?,
+            };
+            redirect_code(redirect)
+        };
+        let code = tokio::time::timeout(BROWSER_CONSENT_TIMEOUT, wait)
+            .await
+            .map_err(|_| "Google sign-in timed out. Try again.".to_string())??;
+        let consent = exchange(&client, &code, &redirect_uri, &verifier, proxy.as_ref()).await?;
+        let grant = grant_of(consent)?;
+        crate::secrets::set(&stored_key, &grant.refresh_token).await?;
+        Ok(GoogleSignIn {
+            email: grant.email,
+            password_ref,
+            has_calendars: grant.calendars,
+            has_contacts: grant.contacts,
+        })
+    });
+    let key = browser_key(owner.as_deref(), &account_id);
+    if let Some(old) = browser_sign_ins()
+        .lock_or_recover()
+        .insert(key, Running::new(task))
+    {
+        old.abort.abort();
+    }
+    Ok(GoogleBrowserSignIn { url, paste })
+}
+
+/// Wait for the sign-in [`browser_sign_in_start`] began for this account.
+pub async fn browser_sign_in_wait(
+    account_id: &str,
+    owner: Option<&str>,
+) -> Result<GoogleSignIn, String> {
+    let key = browser_key(owner, account_id);
+    let task = browser_sign_ins()
+        .lock_or_recover()
+        .get_mut(&key)
+        .and_then(|r| r.task.take())
+        .ok_or("No Google sign-in is running for that account. Start it again.")?;
+    let abort = task.abort_handle();
+    let outcome = task.await;
+    // Forget it, unless a new sign-in for this account took its place.
+    let mut running = browser_sign_ins().lock_or_recover();
+    if running
+        .get(&key)
+        .is_some_and(|r| r.abort.id() == abort.id())
+    {
+        running.remove(&key);
+    }
+    drop(running);
+    match outcome {
+        Ok(result) => result,
+        Err(e) if e.is_cancelled() => Err("Google sign-in was cancelled.".into()),
+        Err(e) => Err(format!("Google sign-in stopped: {e}")),
+    }
+}
+
+/// Stop a browser's sign-in, if one is running for this account.
+pub fn browser_sign_in_cancel(account_id: &str, owner: Option<&str>) {
+    if let Some(running) = browser_sign_ins()
+        .lock_or_recover()
+        .remove(&browser_key(owner, account_id))
+    {
+        running.abort.abort();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_own_client_file_says_whether_it_is_a_web_client() {
+        let web = parse_client(r#"{"web":{"client_id":"w.apps","client_secret":"s","redirect_uris":["https://h/oauth/callback"]}}"#).unwrap();
+        assert_eq!(
+            web,
+            Client {
+                id: "w.apps".into(),
+                secret: "s".into(),
+                web: true
+            }
+        );
+        let desktop =
+            parse_client(r#"{"installed":{"client_id":"d.apps","client_secret":"s"}}"#).unwrap();
+        assert!(!desktop.web);
+        assert!(parse_client(r#"{"other":{}}"#).is_err());
+        assert!(parse_client(r#"{"web":{"client_id":"","client_secret":"s"}}"#).is_err());
+        assert!(parse_client("not json").is_err());
+    }
+
+    #[tokio::test]
+    async fn waiting_on_a_browser_sign_in_is_for_its_own_user_only() {
+        let key = browser_key(Some("ann"), "dav-1");
+        let task = tokio::spawn(async {
+            Ok(GoogleSignIn {
+                email: "ann@example.com".into(),
+                password_ref: "dav:dav-1".into(),
+                has_calendars: true,
+                has_contacts: false,
+            })
+        });
+        browser_sign_ins()
+            .lock_or_recover()
+            .insert(key, Running::new(task));
+        assert!(browser_sign_in_wait("dav-1", Some("bob")).await.is_err());
+        assert!(browser_sign_in_wait("dav-1", None).await.is_err());
+        let done = browser_sign_in_wait("dav-1", Some("ann")).await.unwrap();
+        assert_eq!(done.email, "ann@example.com");
+        assert!(
+            browser_sign_in_wait("dav-1", Some("ann")).await.is_err(),
+            "once"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_stops_a_sign_in_the_browser_is_waiting_on() {
+        let task: SignInTask = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Err("never".to_string())
+        });
+        browser_sign_ins()
+            .lock_or_recover()
+            .insert(browser_key(None, "dav-c"), Running::new(task));
+        let waiting = tokio::spawn(browser_sign_in_wait("dav-c", None));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        browser_sign_in_cancel("dav-c", None);
+        let outcome = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the wait ends")
+            .unwrap();
+        assert_eq!(
+            outcome.err().as_deref(),
+            Some("Google sign-in was cancelled.")
+        );
+        assert!(!browser_sign_ins()
+            .lock_or_recover()
+            .contains_key(&browser_key(None, "dav-c")));
+    }
 
     #[test]
     fn googles_message_is_cleaned_before_it_is_shown() {
