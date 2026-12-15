@@ -23,7 +23,7 @@ pub fn shell_cancel_turn(
     service: tauri::State<'_, Arc<ShellTurnService>>,
     session_id: String,
 ) -> Result<bool, String> {
-    Ok(service.cancel_turn(&session_id))
+    Ok(service.cancel_turn(None, &session_id))
 }
 
 #[tauri::command]
@@ -32,7 +32,7 @@ pub fn shell_turn_running(
     session_id: String,
     turn_id: String,
 ) -> Result<bool, String> {
-    Ok(service.turn_running(&session_id, &turn_id))
+    Ok(service.turn_running(None, &session_id, &turn_id))
 }
 
 #[tauri::command]
@@ -41,5 +41,5 @@ pub fn shell_steer_turn(
     session_id: String,
     message: String,
 ) -> Result<bool, String> {
-    Ok(service.steer_turn(&session_id, message))
+    Ok(service.steer_turn(None, &session_id, message))
 }
