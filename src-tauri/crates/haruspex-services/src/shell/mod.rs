@@ -65,6 +65,22 @@ pub struct ShellManager {
     pub scrollback_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
 }
 
+/// What a terminal starts: the program and its first arguments, where, and
+/// as whom.
+pub struct SpawnSpec {
+    pub program: String,
+    pub base_args: Vec<String>,
+    /// The WSL distro, for a WSL terminal.
+    pub wsl_distro: Option<String>,
+    pub cwd: String,
+    /// Add the OSC 133 hooks, for a shell we know.
+    pub integration: bool,
+    pub memory_limit_percent: Option<u8>,
+    /// Run it in the command sandbox, seeing only these folders.
+    pub confine: Option<crate::command_sandbox::Confine>,
+    pub owner: Option<String>,
+}
+
 impl ShellManager {
     pub fn new() -> Self {
         Self::default()
@@ -106,8 +122,9 @@ impl ShellManager {
         selection: Option<kind::ShellSelection>,
         cwd_override: Option<String>,
         memory_limit_percent: Option<u8>,
+        // The server user whose terminal it is (see `Session::owner`).
+        owner: Option<String>,
     ) -> Result<ShellSpawnResult, String> {
-        let id = self.alloc_id();
         let (program, mut base_args, wsl_distro) = resolve_spawn_target(selection, shell_override);
         // A WSL tab opened at a Linux folder (a Code session's): the distro
         // starts there; the host can't stat it, so its own cwd is the default.
@@ -119,25 +136,65 @@ impl ShellManager {
             Some(_) => pty::resolve_cwd(),
             None => pty::resolve_cwd_with_override(cwd_override.as_deref()),
         };
-        let integration_dir = integration_dir(io.resource_dir.as_deref());
-        let session = Session::spawn(
+        self.spawn_with(
             io,
-            id,
-            &program,
-            &cwd,
-            integration_dir.as_deref(),
-            &base_args,
-            wsl_distro.as_deref(),
             cols,
             rows,
-            memory_limit_percent.and_then(crate::command_scope::limit_bytes),
+            SpawnSpec {
+                program,
+                base_args,
+                wsl_distro,
+                cwd,
+                integration: true,
+                memory_limit_percent,
+                confine: None,
+                owner,
+            },
+        )
+    }
+
+    /// Start a terminal as `spec` says.
+    pub fn spawn_with(
+        &self,
+        io: ShellIo,
+        cols: u16,
+        rows: u16,
+        spec: SpawnSpec,
+    ) -> Result<ShellSpawnResult, String> {
+        let id = self.alloc_id();
+        let integration_dir = spec
+            .integration
+            .then(|| integration_dir(io.resource_dir.as_deref()))
+            .flatten();
+        let mut session = Session::spawn(
+            io,
+            id,
+            &spec.program,
+            &spec.cwd,
+            integration_dir.as_deref(),
+            &spec.base_args,
+            spec.wsl_distro.as_deref(),
+            cols,
+            rows,
+            spec.memory_limit_percent
+                .and_then(crate::command_scope::limit_bytes),
+            spec.confine.as_ref(),
         )?;
+        session.owner = spec.owner;
         let context = session.context.clone();
         self.sessions.lock_or_recover().insert(id, session);
         Ok(ShellSpawnResult {
             session_id: id,
             context,
         })
+    }
+
+    /// Whether the terminal `id` is there and is `owner`'s.
+    pub fn owned_by(&self, id: SessionId, owner: Option<&str>) -> bool {
+        self.sessions
+            .lock_or_recover()
+            .get(&id)
+            .is_some_and(|s| s.owner.as_deref() == owner)
     }
 
     /// Run `f` against the session for `id` under the sessions lock. Shared
@@ -180,7 +237,9 @@ pub fn integration_dir(resource_dir: Option<&std::path::Path>) -> Option<PathBuf
         let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../resources")
             .join("shell-integration");
-        if dev.is_dir() {
+        // Without its `..`: a confined terminal's sandbox can't walk the
+        // folders it hides.
+        if let Ok(dev) = dev.canonicalize() {
             return Some(dev);
         }
     }

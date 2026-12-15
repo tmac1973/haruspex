@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::context::SessionContext;
 use super::integration::{CapturedRegion, Integration};
-use super::pty::{plan_integration, SpawnPlan};
+use super::pty::{plan_integration_in, SpawnPlan};
 use crate::command_scope::{self, TerminalScope};
 
 pub type SessionId = u32;
@@ -114,6 +114,9 @@ pub struct Session {
     _tempdirs: Vec<PathBuf>,
     /// The memory-limited scope the shell runs in, when it has one.
     memory: Option<TerminalScope>,
+    /// The server user whose terminal this is: only they reach it. None on
+    /// the desktop and a server with no users.
+    pub owner: Option<String>,
 }
 
 /// Strip AppImage-mangled variables out of the spawned shell's env.
@@ -161,10 +164,25 @@ impl Session {
         // The ceiling for everything run in this terminal, in bytes. None for
         // no ceiling, and ignored where scopes aren't available.
         memory_limit: Option<u64>,
+        // Run the shell in the command sandbox, seeing only these folders:
+        // a server user's terminal that isn't the server's own.
+        confine: Option<&crate::command_sandbox::Confine>,
     ) -> Result<Self, String> {
+        // A confined shell's home is the first folder it may write.
+        let confined_home = confine.and_then(|c| c.writable.first());
         let plan = integration_dir
-            .map(|d| plan_integration(shell, d))
+            .map(|d| plan_integration_in(shell, d, confined_home.map(PathBuf::as_path)))
             .unwrap_or_else(SpawnPlan::passthrough);
+        let launcher = match confine {
+            Some(c) => {
+                let mut c = c.clone();
+                c.readable
+                    .extend(integration_dir.map(std::path::Path::to_path_buf));
+                c.readable.extend(plan.tempdirs.iter().cloned());
+                Some(crate::command_sandbox::confined_launcher(&c)?)
+            }
+            None => None,
+        };
 
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -183,16 +201,37 @@ impl Session {
             Some((args, scope)) => {
                 let mut cmd = CommandBuilder::new("systemd-run");
                 cmd.args(args);
+                if let Some((exe, args)) = &launcher {
+                    cmd.arg(exe);
+                    cmd.args(args);
+                }
                 cmd.arg(shell);
                 (cmd, Some(scope))
             }
-            None => (CommandBuilder::new(shell), None),
+            None => match &launcher {
+                Some((exe, args)) => {
+                    let mut cmd = CommandBuilder::new(exe);
+                    cmd.args(args);
+                    cmd.arg(shell);
+                    (cmd, None)
+                }
+                None => (CommandBuilder::new(shell), None),
+            },
         };
         cmd.cwd(cwd);
+        // A confined shell gets only what follows, not the server's own
+        // environment, and its folder as its home.
+        if launcher.is_some() {
+            cmd.env_clear();
+        }
         for var in &["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL"] {
             if let Ok(v) = std::env::var(var) {
                 cmd.env(var, v);
             }
+        }
+        if let Some(home) = confined_home {
+            cmd.env("HOME", home);
+            cmd.env("SHELL", shell);
         }
         // The frontend is always an xterm.js emulator, so advertise its real
         // capabilities. Don't inherit the parent process's TERM: GUI launchers,
@@ -262,6 +301,7 @@ impl Session {
             scrollback,
             _tempdirs: plan.tempdirs,
             memory,
+            owner: None,
         })
     }
 

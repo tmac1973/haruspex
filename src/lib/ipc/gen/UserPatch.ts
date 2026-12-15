@@ -4,4 +4,8 @@ import type { ShellAccess } from "./ShellAccess";
 /**
  * A change to a user; `None` leaves a field as it is.
  */
-export type UserPatch = { admin?: boolean, shell?: ShellAccess, workspaceRoots?: Array<string>, };
+export type UserPatch = { admin?: boolean, shell?: ShellAccess, workspaceRoots?: Array<string>, 
+/**
+ * An empty one clears it.
+ */
+hostLogin?: string, };

@@ -15,6 +15,9 @@
 		setUserAdmin,
 		setUserFolders,
 		setUserPassword,
+		setUserShell,
+		shellOptions,
+		type ShellAccess,
 		type User
 	} from '#lib/owner/users.ts';
 	import { sessionUserId } from '#lib/stores/sessionRole.svelte.ts';
@@ -34,6 +37,11 @@
 	let resetting = $state<string | null>(null);
 	let resetPassword = $state('');
 	let removing = $state<User | null>(null);
+	/** Which terminals this server can give; until known, every one. */
+	let options = $state({ sandboxed: true, hostAccount: true });
+	/** The user whose host account login is being typed. */
+	let loginFor = $state<string | null>(null);
+	let loginText = $state('');
 	/** The user whose extra folders are being edited, one per line. */
 	let foldering = $state<string | null>(null);
 	let foldersText = $state('');
@@ -41,7 +49,12 @@
 
 	const me = $derived(sessionUserId());
 
-	onMount(() => void refresh());
+	onMount(() => {
+		void refresh();
+		void shellOptions()
+			.then((o) => (options = o))
+			.catch((e: unknown) => console.warn('Shell options:', errMessage(e)));
+	});
 
 	async function refresh(): Promise<void> {
 		try {
@@ -107,6 +120,28 @@
 		}
 	}
 
+	/** A choice of shell; a host account one asks for its login first. */
+	async function chooseShell(user: User, box: HTMLSelectElement): Promise<void> {
+		const shell = box.value as ShellAccess;
+		if (shell === 'host_account') {
+			loginFor = user.id;
+			loginText = user.hostLogin ?? user.name.toLowerCase();
+			return;
+		}
+		loginFor = null;
+		if (!(await act(() => setUserShell(user.id, shell)))) {
+			box.value = user.shell;
+		}
+	}
+
+	async function saveLogin(user: User): Promise<void> {
+		const login = loginText.trim();
+		if (await act(() => setUserShell(user.id, 'host_account', login))) {
+			loginFor = null;
+			notice = `${user.name}'s terminal signs in to ${login} on the server.`;
+		}
+	}
+
 	async function saveFolders(user: User): Promise<void> {
 		const folders = foldersText
 			.split('\n')
@@ -158,6 +193,25 @@
 						/>
 						Admin
 					</label>
+					{#if !user.admin}
+						<label
+							class="admin"
+							title="Their Shell tab terminal. Sandboxed sees only their folders; own login signs in to their account on the server over ssh, which asks for its password. Admins' terminals are the server's own account."
+						>
+							Shell
+							<select
+								value={loginFor === user.id ? 'host_account' : user.shell}
+								disabled={busy}
+								onchange={(e) => void chooseShell(user, e.currentTarget)}
+							>
+								<option value="off">Off</option>
+								<option value="sandboxed" disabled={!options.sandboxed}>Sandboxed</option>
+								<option value="host_account" disabled={!options.hostAccount}>
+									Own login{user.hostLogin ? ` (${user.hostLogin})` : ''}
+								</option>
+							</select>
+						</label>
+					{/if}
 					<span class="spacer"></span>
 					{#if !user.admin}
 						<button
@@ -191,6 +245,44 @@
 					>
 						Remove
 					</button>
+					{#if loginFor === user.id}
+						<form
+							class="made reset"
+							onsubmit={(e) => {
+								e.preventDefault();
+								void saveLogin(user);
+							}}
+						>
+							<div class="field">
+								<label
+									for="user-login-{user.id}"
+									title="Their account on the server. Haruspex keeps no password for it."
+								>
+									Login on the server for {user.name}
+								</label>
+								<input
+									id="user-login-{user.id}"
+									maxlength="32"
+									autocomplete="off"
+									autocapitalize="none"
+									spellcheck="false"
+									bind:value={loginText}
+								/>
+							</div>
+							<div class="row">
+								<button
+									class="btn btn-small btn-primary"
+									type="submit"
+									disabled={busy || !loginText.trim()}
+								>
+									Save
+								</button>
+								<button class="btn btn-small" type="button" onclick={() => (loginFor = null)}>
+									Cancel
+								</button>
+							</div>
+						</form>
+					{/if}
 					{#if foldering === user.id}
 						<form
 							class="made reset"

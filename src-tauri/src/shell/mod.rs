@@ -65,6 +65,7 @@ pub fn shell_spawn(
         selection,
         cwd,
         memory_limit_percent,
+        None,
     )
 }
 
@@ -145,6 +146,7 @@ pub fn shell_restart(
         selection,
         cwd,
         memory_limit_percent,
+        None,
     )
 }
 

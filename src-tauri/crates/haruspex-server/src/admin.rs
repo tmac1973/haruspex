@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
     "user_set_password",
     "user_remove",
     "user_set_folders",
+    "user_set_shell",
+    "users_shell_options",
 ];
 
 /// The services' host commands, and the administrator's on top.
@@ -53,6 +55,16 @@ struct CreateArgs {
 #[derive(Deserialize)]
 struct IdArgs {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetShellArgs {
+    id: String,
+    shell: haruspex_core::db::ShellAccess,
+    /// The login a `host_account` terminal signs in to; left out, it stays.
+    #[serde(default)]
+    host_login: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -159,12 +171,92 @@ async fn call(
             let a: SetFoldersArgs = parse(args)?;
             to_json(set_folders(host, a)?)
         }
+        "user_set_shell" => {
+            let a: SetShellArgs = parse(args)?;
+            to_json(set_shell(host, a)?)
+        }
+        "users_shell_options" => to_json(shell_options()),
         // The page sends what it wants, but the server always serves, and the
         // command line's port and --bind-all win: it goes by the saved
         // settings, as at start.
         "owner_api_apply" => apply(host, owner).await,
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Which terminals this server can give a user who isn't an admin.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShellOptions {
+    /// The command sandbox needs Linux.
+    sandboxed: bool,
+    /// A `host_account` terminal needs ssh and an sshd on this computer.
+    host_account: bool,
+}
+
+fn shell_options() -> ShellOptions {
+    ShellOptions {
+        sandboxed: cfg!(target_os = "linux"),
+        host_account: host_shell_ready().is_ok(),
+    }
+}
+
+/// Whether a `host_account` terminal can start here: `ssh` on PATH, and
+/// something listening on localhost's ssh port.
+fn host_shell_ready() -> Result<(), String> {
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("ssh").is_file()));
+    if !on_path {
+        return Err("A host account shell needs ssh, which isn't installed on the server".into());
+    }
+    let port = std::net::SocketAddr::from(([127, 0, 0, 1], 22));
+    std::net::TcpStream::connect_timeout(&port, std::time::Duration::from_secs(1))
+        .map(drop)
+        .map_err(|_| "A host account shell needs sshd running on the server".to_string())
+}
+
+/// Settings → Users → Shell: what a user's terminal runs as, and for a
+/// `host_account` one, the login it signs in to.
+fn set_shell(host: &ServerHost, a: SetShellArgs) -> Result<haruspex_core::db::User, String> {
+    use haruspex_core::db::{valid_host_login, ShellAccess};
+    let login = a.host_login.as_deref().map(str::trim);
+    if let Some(login) = login.filter(|l| !l.is_empty()) {
+        if !valid_host_login(login) {
+            return Err(format!(
+                "'{login}' isn't a login name: lowercase letters, digits, - and _"
+            ));
+        }
+    }
+    if a.shell == ShellAccess::HostAccount {
+        let current = host.0.db.get_user(&a.id)?.ok_or("No such user")?;
+        let will_have = match login {
+            Some(l) => !l.is_empty(),
+            None => current.host_login.is_some(),
+        };
+        if !will_have {
+            return Err("A host account shell needs the login it signs in to".into());
+        }
+        host_shell_ready()?;
+    }
+    if a.shell == ShellAccess::Sandboxed && !cfg!(target_os = "linux") {
+        return Err("A sandboxed shell needs Linux".into());
+    }
+    let patch = haruspex_core::db::UserPatch {
+        shell: Some(a.shell),
+        host_login: login.map(str::to_string),
+        ..Default::default()
+    };
+    let user = host.0.db.update_user(&a.id, &patch)?;
+    log::info!(
+        "[admin] {}'s shell is now {:?}{}",
+        user.name,
+        user.shell,
+        user.host_login
+            .as_deref()
+            .map(|l| format!(" (login {l})"))
+            .unwrap_or_default()
+    );
+    Ok(user)
 }
 
 /// Settings → Users → Folders: the folders beyond their own a user may work

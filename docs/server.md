@@ -181,7 +181,8 @@ Once a server has a user, nobody gets in without being someone:
   a computer is no one in particular.
 - Only admins change the server's settings and run anything as the
   server's own account. Everyone else changes only their own settings (see
-  below), sees the rest read-only and has no Shell tab, and
+  below), sees the rest read-only, gets the Shell tab's terminal only as
+  Settings → Users → Shell says (below) and never its agent, and
   their chat and Code turns, subtasks included, are denied `run_command`,
   `install_package` and the terminal tools. A subtask is never offered a
   tool its parent turn was denied.
@@ -241,6 +242,32 @@ another folder before doesn't run. Admins work in any folder a remote client
 may name, as before. Make sure the server's account can write
 `--workspaces`; a folder it can't make is logged, and that user then has
 only the folders you give them.
+
+**The Shell tab.** An admin's terminal is the server's own account, as
+before. Anyone else's is what Settings → Users → Shell gives them
+(`users_shell_options` says which this server can):
+
+- **Off**, the default: no Shell tab.
+- **Sandboxed**: bash as the server's account in the command sandbox, with
+  the view of the disk Python gets (`python_confine.rs`). Their folders and
+  their worktree folders are writable, and their own folder is `$HOME`; the
+  system is read-only; the server's data folder, other users' folders, the
+  server account's home, other disks and `/tmp` are gone. It keeps the
+  network, so `git clone` and package installs work. Linux only.
+- **Own login**: `ssh -t -l <login> localhost`, to the user's own account
+  on the server. sshd asks for its password or takes its key, so Haruspex
+  keeps no credential for it, and the unit keeps `NoNewPrivileges=true`.
+  Agent and X11 forwarding are off, and localhost's host key is kept in the
+  data folder's `ssh_known_hosts`. Needs `ssh` and an sshd listening on
+  port 22 on the server; without them the choice is greyed out. To let that
+  login edit the user's folder, give it a group with the `haruspex` account
+  and make the folder group-writable with setgid
+  (`chgrp -R team DIR/name && chmod -R g+ws DIR/name`).
+
+A terminal is its user's alone: nobody else can type into it, read it or
+close it, admins included. Settings → Remote control → Allow remote shell
+access still has to be on. The Shell agent's turns run its tools as the
+server's account, so for now only admins get the agent.
 
 Folders aren't a full sandbox. A job type that runs commands (autonomous
 coding) still runs them as the server, and the server's account can read

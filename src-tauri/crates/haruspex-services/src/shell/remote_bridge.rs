@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use haruspex_core::http_api::ShellPtyBridge;
+use haruspex_core::http_api::{ShellPtyBridge, TerminalCaller, TerminalKind};
 use haruspex_core::tools::{CancellationToken, ShellPtyExecutor};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,6 +21,10 @@ pub struct ShellPtyBridgeImpl {
     /// A user's terminal's sink, whose events are theirs; without it every
     /// terminal uses `io`.
     io_for_user: Option<UserIo>,
+    /// The server's own data, which a confined terminal never sees.
+    hidden: Vec<std::path::PathBuf>,
+    /// Where a `host_account` terminal's ssh keeps the server's host key.
+    known_hosts: Option<std::path::PathBuf>,
 }
 
 type UserIo = std::sync::Arc<dyn Fn(&str) -> ShellIo + Send + Sync>;
@@ -31,7 +35,66 @@ impl ShellPtyBridgeImpl {
             shell,
             io,
             io_for_user: None,
+            hidden: Vec::new(),
+            known_hosts: None,
         }
+    }
+
+    /// Folders no confined terminal sees: the server's own data.
+    pub fn with_hidden(mut self, hidden: Vec<std::path::PathBuf>) -> Self {
+        self.hidden = hidden;
+        self
+    }
+
+    /// The file a `host_account` terminal's ssh keeps localhost's key in.
+    pub fn with_known_hosts(mut self, path: std::path::PathBuf) -> Self {
+        self.known_hosts = Some(path);
+        self
+    }
+
+    /// Start `caller`'s kind of terminal. A confined or `host_account` one
+    /// ignores the shell the browser asked for.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_for(
+        &self,
+        caller: &TerminalCaller,
+        cols: u16,
+        rows: u16,
+        shell_override: Option<String>,
+        selection: Option<kind::ShellSelection>,
+        cwd: Option<String>,
+        memory_limit_percent: Option<u8>,
+    ) -> Result<super::ShellSpawnResult, String> {
+        let io = self.io_for(caller.user_id.as_deref());
+        let owner = caller.user_id.clone();
+        let spec = match &caller.kind {
+            TerminalKind::Own => {
+                return self.shell.spawn_session(
+                    io,
+                    cols,
+                    rows,
+                    shell_override,
+                    selection,
+                    cwd,
+                    memory_limit_percent,
+                    owner,
+                )
+            }
+            TerminalKind::Confined { folders } => confined_spec(
+                folders,
+                cwd.as_deref(),
+                &self.hidden,
+                memory_limit_percent,
+                owner,
+            )?,
+            TerminalKind::HostAccount { login } => host_account_spec(
+                login,
+                self.known_hosts.as_deref(),
+                memory_limit_percent,
+                owner,
+            ),
+        };
+        self.shell.spawn_with(io, cols, rows, spec)
     }
 
     /// Give a server user's terminals a sink of their own (their bus handle).
@@ -48,6 +111,92 @@ impl ShellPtyBridgeImpl {
             (Some(user), Some(io_for_user)) => io_for_user(user),
             _ => self.io.clone(),
         }
+    }
+}
+
+/// A confined terminal: bash (sh without it) in the command sandbox,
+/// writing only in `folders` and their worktree folders, starting in `cwd`
+/// when that is inside them.
+fn confined_spec(
+    folders: &[std::path::PathBuf],
+    cwd: Option<&str>,
+    hidden: &[std::path::PathBuf],
+    memory_limit_percent: Option<u8>,
+    owner: Option<String>,
+) -> Result<super::SpawnSpec, String> {
+    let first = folders
+        .first()
+        .ok_or("None of your folders is there yet: ask an admin to make it.")?;
+    let start = cwd
+        .and_then(|c| std::fs::canonicalize(c).ok())
+        .filter(|c| haruspex_core::workspaces::inside(c, folders))
+        .unwrap_or_else(|| first.clone());
+    // Code puts a repository's worktrees beside it, in `<folder>-worktrees`.
+    let mut writable = folders.to_vec();
+    for folder in folders {
+        let mut name = folder.as_os_str().to_os_string();
+        name.push("-worktrees");
+        let worktrees = std::path::PathBuf::from(name);
+        if worktrees.is_dir() {
+            writable.push(worktrees);
+        }
+    }
+    let program = ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .unwrap_or("/bin/sh");
+    Ok(super::SpawnSpec {
+        program: program.to_string(),
+        base_args: Vec::new(),
+        wsl_distro: None,
+        cwd: start.to_string_lossy().into_owned(),
+        integration: true,
+        memory_limit_percent,
+        confine: Some(crate::command_sandbox::Confine {
+            writable,
+            readable: Vec::new(),
+            hidden: hidden.to_vec(),
+            home: std::env::var_os("HOME").map(std::path::PathBuf::from),
+        }),
+        owner,
+    })
+}
+
+/// A `host_account` terminal: ssh to `login` on this server. sshd asks for
+/// the password or takes the key; the agent and every forwarding are off.
+fn host_account_spec(
+    login: &str,
+    known_hosts: Option<&std::path::Path>,
+    memory_limit_percent: Option<u8>,
+    owner: Option<String>,
+) -> super::SpawnSpec {
+    let mut base_args: Vec<String> = [
+        "-t",
+        "-a",
+        "-x",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(file) = known_hosts {
+        base_args.push("-o".into());
+        base_args.push(format!("UserKnownHostsFile={}", file.display()));
+    }
+    // `login` is a plain unix name (`db::valid_host_login`), so it can't
+    // be taken for an option.
+    base_args.extend(["-l".to_string(), login.to_string(), "localhost".to_string()]);
+    super::SpawnSpec {
+        program: "ssh".into(),
+        base_args,
+        wsl_distro: None,
+        cwd: super::pty::resolve_cwd(),
+        integration: false,
+        memory_limit_percent,
+        confine: None,
+        owner,
     }
 }
 
@@ -130,16 +279,31 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
         &self,
         cmd: &str,
         args: Value,
-        user_id: Option<&str>,
+        caller: &TerminalCaller,
     ) -> Result<Option<Value>, String> {
         let state = &self.shell;
+        let user_id = caller.user_id.as_deref();
+        // A terminal is its user's alone: someone else's is "not found".
+        if let Some(id) = args
+            .get("sessionId")
+            .and_then(Value::as_u64)
+            .and_then(|id| SessionId::try_from(id).ok())
+        {
+            if cmd != "shell_take_scrollback"
+                && cmd != "shell_take_chat"
+                && !state.owned_by(id, user_id)
+            {
+                return Err("shell session not found".into());
+            }
+        }
+        let own = caller.kind == TerminalKind::Own;
         let val = match cmd {
             "shell_platform_supported" => json!(platform::platform_supported()),
             "shell_list_shells" => json!(catalog::enumerate_shells()),
             "shell_spawn" => {
                 let a: SpawnArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                let res = state.spawn_session(
-                    self.io_for(user_id),
+                let res = self.spawn_for(
+                    caller,
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -152,8 +316,8 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             "shell_restart" => {
                 let a: RestartArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 state.sessions.lock_or_recover().remove(&a.session_id);
-                let res = state.spawn_session(
-                    self.io_for(user_id),
+                let res = self.spawn_for(
+                    caller,
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -218,6 +382,11 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             "shell_get_recent_history" => {
                 let a: RecentHistoryArgs =
                     serde_json::from_value(args).map_err(|e| e.to_string())?;
+                // The history file is the server account's own, not a
+                // confined or ssh terminal's.
+                if !own {
+                    return Ok(Some(json!([])));
+                }
                 let lines = state.with_session(a.session_id, |s| {
                     Ok(read_recent_history(&s.context.shell_name, a.limit))
                 })?;
@@ -235,6 +404,11 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             }
             "shell_take_scrollback" => {
                 let a: SessionIdArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+                // Only the window stashes (a detached terminal's), and only
+                // for itself.
+                if user_id.is_some() {
+                    return Ok(Some(Value::Null));
+                }
                 json!(state
                     .scrollback_stash
                     .lock_or_recover()
@@ -242,6 +416,9 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             }
             "shell_take_chat" => {
                 let a: SessionIdArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+                if user_id.is_some() {
+                    return Ok(Some(Value::Null));
+                }
                 json!(state.chat_stash.lock_or_recover().remove(&a.session_id))
             }
             _ => return Ok(None),
@@ -389,6 +566,7 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
 mod tests {
     use super::*;
     use haruspex_core::events::{CoreEvent, EventBus};
+    use std::path::{Path, PathBuf};
 
     /// A user's terminal, from spawn to exit, early output included, is
     /// theirs on the event stream; a terminal nobody in particular opened
@@ -405,6 +583,11 @@ mod tests {
         .with_user_io(move |user| super::super::core_io(users_bus.for_user(Some(user)), None));
 
         let spawn = |user: Option<&str>| -> SessionId {
+            let caller = TerminalCaller {
+                user_id: user.map(str::to_string),
+                kind: TerminalKind::Own,
+            };
+            let user = &caller;
             let res = bridge
                 .dispatch(
                     "shell_spawn",
@@ -456,5 +639,115 @@ mod tests {
         assert!(ann.len() >= 2, "output and exit: {ann:?}");
         assert!(ann.iter().all(|u| u.as_deref() == Some("ann")), "{ann:?}");
         assert!(by_session[&nobodys].iter().all(Option::is_none));
+    }
+
+    fn caller(user: Option<&str>) -> TerminalCaller {
+        TerminalCaller {
+            user_id: user.map(str::to_string),
+            kind: TerminalKind::Own,
+        }
+    }
+
+    /// Someone else's terminal is not there: not to write to, resize, read
+    /// or kill, whoever opened it.
+    #[test]
+    fn a_terminal_is_its_users_alone() {
+        let bus = EventBus::default();
+        let bridge = ShellPtyBridgeImpl::new(
+            ShellManager::default(),
+            super::super::core_io(bus.clone(), None),
+        );
+        let spawn = |user: Option<&str>| -> SessionId {
+            let res = bridge
+                .dispatch(
+                    "shell_spawn",
+                    json!({ "cols": 80, "rows": 24, "shellOverride": "/bin/sh" }),
+                    &caller(user),
+                )
+                .unwrap()
+                .unwrap();
+            serde_json::from_value(res["sessionId"].clone()).unwrap()
+        };
+        let anns = spawn(Some("ann"));
+        let nobodys = spawn(None);
+        for (id, who) in [(anns, Some("bob")), (anns, None), (nobodys, Some("ann"))] {
+            for cmd in [
+                "shell_write",
+                "shell_resize",
+                "shell_get_scrollback",
+                "shell_kill",
+            ] {
+                let err = bridge
+                    .dispatch(
+                        cmd,
+                        json!({ "sessionId": id, "data": "x", "cols": 1, "rows": 1 }),
+                        &caller(who),
+                    )
+                    .unwrap_err();
+                assert_eq!(err, "shell session not found", "{cmd} by {who:?}");
+            }
+        }
+        bridge
+            .dispatch(
+                "shell_kill",
+                json!({ "sessionId": anns }),
+                &caller(Some("ann")),
+            )
+            .unwrap();
+        bridge
+            .dispatch("shell_kill", json!({ "sessionId": nobodys }), &caller(None))
+            .unwrap();
+    }
+
+    /// A confined terminal starts in the folder asked for only when it is one
+    /// of theirs, and may also write the worktrees Code puts beside one.
+    #[test]
+    fn a_confined_terminal_writes_only_in_its_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let bob = base.join("bob");
+        let proj = bob.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(base.join("bob-worktrees")).unwrap();
+        std::fs::create_dir_all(base.join("ann")).unwrap();
+        let hidden = vec![base.join("data")];
+        let folders = vec![bob.clone()];
+
+        let spec =
+            confined_spec(&folders, proj.to_str(), &hidden, None, Some("bob".into())).unwrap();
+        assert_eq!(spec.cwd, proj.to_string_lossy());
+        assert_eq!(spec.owner.as_deref(), Some("bob"));
+        let confine = spec.confine.unwrap();
+        assert_eq!(
+            confine.writable,
+            vec![bob.clone(), base.join("bob-worktrees")]
+        );
+        assert_eq!(confine.hidden, hidden);
+
+        for elsewhere in [base.join("ann"), base.clone(), PathBuf::from("/etc")] {
+            let spec = confined_spec(&folders, elsewhere.to_str(), &hidden, None, None).unwrap();
+            assert_eq!(spec.cwd, bob.to_string_lossy(), "{}", elsewhere.display());
+        }
+        assert!(confined_spec(&[], None, &hidden, None, None).is_err());
+    }
+
+    /// ssh to the user's own login, with nothing of the server's forwarded.
+    #[test]
+    fn a_host_account_terminal_is_ssh_to_their_login() {
+        let spec = host_account_spec("bob", Some(Path::new("/data/known_hosts")), Some(50), None);
+        assert_eq!(spec.program, "ssh");
+        assert!(!spec.integration);
+        assert!(spec.confine.is_none());
+        let args = spec.base_args.join(" ");
+        for wanted in [
+            "-t",
+            "-a",
+            "-x",
+            "ClearAllForwardings=yes",
+            "UserKnownHostsFile=/data/known_hosts",
+        ] {
+            assert!(args.contains(wanted), "{wanted} in {args}");
+        }
+        assert!(args.ends_with("-l bob localhost"), "{args}");
     }
 }

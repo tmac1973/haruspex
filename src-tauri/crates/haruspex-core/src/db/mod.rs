@@ -1452,6 +1452,9 @@ impl InstanceDb {
             // When the user archived a job (ms), NULL when not: the Jobs list
             // hides it until "Show archived" is on.
             "ALTER TABLE jobs ADD COLUMN archived_at INTEGER",
+            // The login a user's `host_account` terminal signs in to over
+            // ssh (db/users.rs); NULL when they have none.
+            "ALTER TABLE users ADD COLUMN host_login TEXT",
         ] {
             if let Err(e) = conn.execute(stmt, []) {
                 let msg = e.to_string();
@@ -1703,7 +1706,7 @@ pub use images::ImageRow;
 pub use notebook_backup::{BackupNotebook, RestoreCounts, RestoreMode};
 pub use notebooks::NewCard;
 pub use peer_lists::PeerLists;
-pub use users::{ShellAccess, User, UserPatch};
+pub use users::{valid_host_login, ShellAccess, User, UserPatch};
 
 #[cfg(test)]
 mod tests;

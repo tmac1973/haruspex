@@ -18,6 +18,11 @@ admin: boolean, shell: ShellAccess,
  */
 workspaceRoots: Array<string>, 
 /**
+ * The login on the server a `host_account` terminal signs in to over
+ * ssh. Haruspex keeps no password for it.
+ */
+hostLogin?: string, 
+/**
  * Unix seconds.
  */
 createdAt: number, };

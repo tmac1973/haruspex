@@ -70,7 +70,7 @@ Prompt:
 
 Example output:
 
-The browser asks for a name and password, then opens the app as that person. Settings → Users lists everyone with an **Admin** box, **New password…** and **Remove**, and each device in Settings → Remote control shows whose it is.
+The browser asks for a name and password, then opens the app as that person. Settings → Users lists everyone with an **Admin** box, **New password…** and **Remove**. For people who aren't admins it also has **Shell** (off, a sandboxed terminal, or their own login over ssh) and **Folders…**. Each device in Settings → Remote control shows whose it is.
 <!-- media: Settings → Users with two people, and the sign-in form on a phone -->
 
 Read more: server-users, remote-control

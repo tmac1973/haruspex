@@ -18,7 +18,8 @@ From then on everyone signs in. "These computers" and "My whole network" in Sett
 Settings → Users is there for admins only.
 
 - **Add a user…**: a name (case doesn't matter) and a password of at least 8 characters.
-- **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab. The last admin can't be unticked or removed.
+- **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab as the server's own account. The last admin can't be unticked or removed.
+- **Shell** (for people who aren't admins): **Off**, **Sandboxed** (a terminal that sees only their folders) or **Own login** (their own account on the server, over ssh, which asks for that account's password). Own login needs sshd on the server and the login's name.
 - **New password…**: signs that person out of every browser.
 - **Remove**: signs them out and revokes their devices.
 
@@ -40,7 +41,9 @@ If you aren't an admin, you work only in your own folders. Each person has one o
 
 ## What people who aren't admins get
 
-Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Anything that would run as the server's own account is for admins: they have no Shell tab, and their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
+Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Anything that would run as the server's own account is for admins: their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
+
+The Shell tab's terminal is there if an admin gave them one in Settings → Users → Shell. A sandboxed terminal starts in their own folder, can change only their folders, and can't see the server's data or anyone else's folders; it can reach the network. An own login terminal is their account on the server. Nobody else, admins included, can see or type into someone's terminal. The Shell tab's assistant is for admins only for now.
 
 ## Your own settings
 
@@ -53,5 +56,6 @@ Until you change one, it follows the server's. When an admin changes the look, t
 ## What it doesn't do yet
 
 - Fully sandbox people. A job that runs commands runs them as the server's own account. Give accounts only to people you would share one login with.
-- Give each person their own API keys, MCP servers or shell. Only admins add MCP servers.
+- Give each person their own API keys or MCP servers. Only admins add MCP servers.
+- Give people who aren't admins the Shell tab's assistant.
 - Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

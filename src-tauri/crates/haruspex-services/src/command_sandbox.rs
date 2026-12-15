@@ -628,10 +628,15 @@ fn helper_entry() -> ! {
 
 /// Enters the sandbox and execs the program with the scrubbed environment;
 /// never returns. Run from `main` before anything else starts a thread.
+/// Arguments that start with [`CONFINE_FLAG`] ask for a confined terminal
+/// instead ([`confined_main`]).
 #[cfg(target_os = "linux")]
 pub fn helper_main(args: Vec<OsString>) -> ! {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
+    if args.first().is_some_and(|a| a == CONFINE_FLAG) {
+        confined_main(args.into_iter().skip(1).collect());
+    }
     let mut args = args.into_iter().skip_while(|a| a == "--");
     let Some(program) = args.next() else {
         let _ = writeln!(std::io::stderr(), "Network sandbox: no command to run.");
@@ -660,6 +665,191 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
         program.to_string_lossy()
     );
     std::process::exit(127);
+}
+
+// ── A confined terminal ─────────────────────────────────────────────────
+
+/// After [`HELPER_FLAG`]: the helper confines a terminal's shell
+/// ([`confined_launcher`]) rather than sandboxing a command.
+pub const CONFINE_FLAG: &str = "--confine";
+
+/// What a confined terminal may reach on disk: a server user's terminal
+/// that isn't the server's own (`TerminalKind::Confined`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Confine {
+    /// Read and written: the user's folders. The first is where it starts.
+    pub writable: Vec<PathBuf>,
+    /// Only read: the shell integration's files.
+    pub readable: Vec<PathBuf>,
+    /// Never seen: the server's own data.
+    pub hidden: Vec<PathBuf>,
+    /// The server account's own home folder, covered whole.
+    pub home: Option<PathBuf>,
+}
+
+impl Confine {
+    fn to_args(&self) -> Vec<OsString> {
+        let mut out = vec![OsString::from(CONFINE_FLAG)];
+        let mut add = |flag: &str, paths: &[PathBuf]| {
+            for path in paths {
+                out.push(flag.into());
+                out.push(path.into());
+            }
+        };
+        add("--write", &self.writable);
+        add("--read", &self.readable);
+        add("--hide", &self.hidden);
+        add("--home", self.home.as_slice());
+        out.push("--".into());
+        out
+    }
+
+    /// The arguments [`Self::to_args`] made, and the program's after `--`.
+    fn from_args(args: Vec<OsString>) -> Result<(Self, Vec<OsString>), String> {
+        let mut out = Self::default();
+        let mut args = args.into_iter();
+        while let Some(flag) = args.next() {
+            if flag == "--" {
+                return Ok((out, args.collect()));
+            }
+            let value = PathBuf::from(
+                args.next()
+                    .ok_or_else(|| format!("{} needs a folder", flag.to_string_lossy()))?,
+            );
+            match flag.to_str() {
+                Some("--write") => out.writable.push(value),
+                Some("--read") => out.readable.push(value),
+                Some("--hide") => out.hidden.push(value),
+                Some("--home") => out.home = Some(value),
+                _ => return Err(format!("unknown option {}", flag.to_string_lossy())),
+            }
+        }
+        Err("no program to run".into())
+    }
+}
+
+/// The program and the first arguments that start a shell confined to
+/// `confine`: this binary again, as the sandbox's helper. The shell and its
+/// own arguments follow them. The shell keeps the network: it is a person's
+/// terminal, who clones and installs things. What it sees of the disk is
+/// Python's view (`python_confine.rs`): the system read-only, its folders
+/// writable, and the home folder, other disks, `/srv`, `/tmp` and the
+/// server's data gone.
+#[cfg(target_os = "linux")]
+pub fn confined_launcher(confine: &Confine) -> Result<(PathBuf, Vec<OsString>), String> {
+    if confine.writable.is_empty() {
+        return Err("A confined terminal needs a folder to work in".into());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("The terminal's sandbox can't find Haruspex itself: {e}"))?;
+    let mut args = vec![OsString::from(HELPER_FLAG)];
+    args.extend(confine.to_args());
+    Ok((exe, args))
+}
+
+#[cfg(test)]
+mod confine_args_tests {
+    use super::*;
+
+    /// What the terminal hands the helper is what the helper reads back,
+    /// with the shell's own arguments after `--` untouched.
+    #[test]
+    fn a_confined_terminals_folders_reach_the_helper() {
+        let confine = Confine {
+            writable: vec!["/srv/haruspex/bob".into(), "/srv/x y".into()],
+            readable: vec!["/opt/haruspex/shell-integration".into()],
+            hidden: vec!["/var/lib/haruspex-server".into()],
+            home: Some("/var/lib/haruspex-server".into()),
+        };
+        let mut args = confine.to_args();
+        assert_eq!(args[0], CONFINE_FLAG);
+        args.remove(0);
+        args.extend(["/bin/bash".into(), "--rcfile".into(), "--write".into()]);
+        let (back, rest) = Confine::from_args(args).unwrap();
+        assert_eq!(back, confine);
+        assert_eq!(
+            rest,
+            vec![
+                OsString::from("/bin/bash"),
+                "--rcfile".into(),
+                "--write".into()
+            ]
+        );
+        assert!(Confine::from_args(vec!["--write".into()]).is_err());
+        assert!(Confine::from_args(vec!["--nope".into(), "x".into(), "--".into()]).is_err());
+        assert!(Confine::from_args(vec!["--write".into(), "/a".into()]).is_err());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn confined_launcher(_confine: &Confine) -> Result<(PathBuf, Vec<OsString>), String> {
+    Err("A confined terminal needs Linux.".into())
+}
+
+/// The helper's confined terminal: builds the view of the disk, enters it
+/// with the network kept, and execs the shell with the environment it was
+/// given (the terminal already set it). Never returns.
+#[cfg(target_os = "linux")]
+fn confined_main(args: Vec<OsString>) -> ! {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    let fail = |message: String| -> ! {
+        let _ = writeln!(std::io::stderr(), "The terminal's sandbox: {message}");
+        std::process::exit(125);
+    };
+    let (confine, rest) = Confine::from_args(args).unwrap_or_else(|e| fail(e));
+    let mut rest = rest.into_iter();
+    let program = rest
+        .next()
+        .unwrap_or_else(|| fail("no shell to run".into()));
+    let canonical = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+    let writable: Vec<PathBuf> = confine.writable.iter().map(canonical).collect();
+    let hidden: Vec<PathBuf> = confine.hidden.iter().map(canonical).collect();
+    if let Some(dir) = writable
+        .iter()
+        .find(|w| hidden.iter().any(|h| w.starts_with(h)))
+    {
+        fail(format!("{} is inside the server's own data", dir.display()));
+    }
+    let home = confine.home.as_ref().map(canonical);
+    let under_home = |names: &[&str]| -> Vec<PathBuf> {
+        home.as_ref()
+            .map(|home| names.iter().map(|name| home.join(name)).collect())
+            .unwrap_or_default()
+    };
+    let (uid, gid) = ids();
+    let cwd = std::env::current_dir()
+        .ok()
+        .filter(|cwd| writable.iter().any(|w| cwd.starts_with(w)))
+        .unwrap_or_else(|| writable[0].clone());
+    let reach = confine::Reach {
+        home: home.clone(),
+        uid,
+        writable,
+        readable: confine.readable.iter().map(canonical).collect(),
+        private_dirs: hidden,
+        private_home_dirs: under_home(&HOME_DIRS),
+        private_files: under_home(&HOME_FILES),
+        links: Vec::new(),
+        cwd: cwd.clone(),
+    };
+    let confinement = confine::plan(&reach).unwrap_or_else(|e| fail(e));
+    let prepared = Prepared {
+        uid_map: format!("{uid} {uid} 1\n").into_bytes(),
+        gid_map: format!("{gid} {gid} 1\n").into_bytes(),
+        hides: Vec::new(),
+        confinement: Some(confinement),
+    };
+    // SAFETY: nothing else runs in this process yet.
+    if let Err(f) = unsafe { enter_with_net(&prepared, false).and_then(|()| become_init()) } {
+        fail(f.message());
+    }
+    let _ = std::env::set_current_dir(&cwd);
+    let error = std::process::Command::new(&program).args(rest).exec();
+    fail(format!(
+        "couldn't run {}: {error}",
+        program.to_string_lossy()
+    ))
 }
 
 // ── Wrapping a command ──────────────────────────────────────────────────
@@ -1460,7 +1650,7 @@ fn find_msvc_env() -> Option<Vec<(OsString, OsString)>> {
         "-property",
         "installationPath",
     ]);
-    crate::shell::platform::apply_no_window(&mut c);
+    crate::process_util::apply_no_window(&mut c);
     let out = c.output().ok()?;
     let has_tools = |install: &Path| {
         std::fs::read_dir(install.join(r"VC\Tools\MSVC")).is_ok_and(|mut d| d.next().is_some())
@@ -1483,7 +1673,7 @@ fn find_msvc_env() -> Option<Vec<(OsString, OsString)>> {
         "/d /s /c \"\"{}\" {arch} >nul 2>&1 && set\"",
         bat.display()
     ));
-    crate::shell::platform::apply_no_window(&mut c);
+    crate::process_util::apply_no_window(&mut c);
     let out = c.output().ok()?;
     if !out.status.success() {
         return None;
@@ -2028,7 +2218,7 @@ async fn probe_now() -> SandboxProbe {
             cmd.current_dir(&dir)
                 .stdin(std::process::Stdio::null())
                 .kill_on_drop(true);
-            crate::shell::platform::apply_no_window(cmd.as_std_mut());
+            crate::process_util::apply_no_window(cmd.as_std_mut());
             // The first run grants the toolchains, which takes a while.
             let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
                 .await
