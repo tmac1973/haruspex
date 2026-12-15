@@ -17,11 +17,11 @@ From then on everyone signs in. "These computers" and "My whole network" in Sett
 
 Settings → Users is there for admins only.
 
-- **Add a user…**: a name (case doesn't matter) and a password of at least 8 characters.
+- **Add a user…**: a name and a password of at least 8 characters.
 - **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab as the server's own account. The last admin can't be unticked or removed.
 - **Shell** (for people who aren't admins): **Off**, **Sandboxed** (a terminal that sees only their folders) or **Own login** (their own account on the server, over ssh, which asks for that account's password). Own login needs sshd on the server and the login's name.
 - **New password…**: signs that person out of every browser.
-- **Remove**: signs them out, revokes their devices, and stops their jobs, terminals and turns.
+- **Remove**: signs them out, revokes their devices, and stops their jobs, terminals and turns. Tick **Delete their data too** to delete their chats, notebooks, jobs, memories, pictures and saved passwords as well; their folder under `/srv/haruspex` stays.
 
 The command line does the same: `haruspex-server users`, `add-user NAME --admin` and `reset-password NAME`.
 
@@ -43,11 +43,11 @@ If you aren't an admin, you work only in your own folders. Each person has one o
 
 Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Only admins install Python packages. If an admin gave you a shell in Settings → Users → Shell, the agent in Code and your jobs run commands too, sandboxed like a sandboxed terminal and only in your folders. Set the name and email on your commits with `git config --global user.name` and `user.email` in your terminal. Without a shell neither can run commands, so an autonomous coding job stops at its first command; it reads and edits files and runs Python in its sandbox instead. **1×** in Jobs holds each person to one run, and the model serves everyone in turn, so one person's jobs don't hold up anyone else.
 
-The Shell tab's terminal is there if an admin gave them one in Settings → Users → Shell. A sandboxed terminal starts in their own folder, can change only their folders, and can't see the server's data or anyone else's folders; it can reach the network. An own login terminal is their account on the server. Nobody else, admins included, can see or type into someone's terminal. The Shell tab's assistant is there with a sandboxed terminal, and works only in your own terminal and folders. It isn't offered with an own login terminal, since its commands would run as you.
+The Shell tab's terminal is there if an admin gave them one in Settings → Users → Shell. A sandboxed terminal starts in their own folder, can change only their folders, and can't see the server's data or anyone else's folders; it can reach the network. An own login terminal is their account on the server. Nobody else, admins included, can see or type into someone's terminal. The Shell tab's assistant is there with a sandboxed terminal, and works only in your own terminal and folders. It isn't offered with an own login terminal.
 
 ## MCP servers: shared and your own
 
-An MCP server's tools act as the account it was set up with. People who aren't admins get only the servers an admin ticked **Everyone** under **Available in** (Settings → MCP servers), and their own. Code's PR badge reads their pull requests with `gh` instead of an unshared GitHub server. Share only a server whose account you would hand to everyone.
+An MCP server's tools act as the account it was set up with. People who aren't admins get only the servers an admin ticked **Everyone** under **Available in** (Settings → MCP servers), and their own. Share only a server whose account you would hand to everyone.
 
 If you aren't an admin, **Add a remote server** there adds one of your own: an address at a public host, with a token or a **Sign in**. Nobody else sees or uses it. The catalog stays with admins.
 

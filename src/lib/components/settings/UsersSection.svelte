@@ -17,6 +17,7 @@
 		setUserPassword,
 		setUserShell,
 		shellOptions,
+		type DeletedData,
 		type ShellAccess,
 		type User
 	} from '#lib/owner/users.ts';
@@ -37,6 +38,8 @@
 	let resetting = $state<string | null>(null);
 	let resetPassword = $state('');
 	let removing = $state<User | null>(null);
+	/** Whether removing them deletes their data too. */
+	let deleteData = $state(false);
 	/** Which terminals this server can give; until known, every one. */
 	let options = $state({ sandboxed: true, hostAccount: true });
 	/** The user whose host account login is being typed. */
@@ -155,8 +158,18 @@
 
 	function confirmRemove(): void {
 		const user = removing!;
+		const andData = deleteData;
 		removing = null;
-		void act(() => removeUser(user.id), user.id === me);
+		void act(async () => {
+			const deleted = await removeUser(user.id, andData);
+			if (deleted) notice = deletedNotice(user.name, deleted);
+		}, user.id === me);
+	}
+
+	function deletedNotice(name: string, deleted: DeletedData): string {
+		return deleted.folder
+			? `Removed ${name} and deleted their data.`
+			: `Removed ${name} and their saved passwords. They had no folder of their own yet.`;
 	}
 </script>
 
@@ -241,7 +254,10 @@
 						class="btn btn-small btn-danger"
 						title="Remove them, sign out their browsers and revoke their devices."
 						disabled={busy}
-						onclick={() => (removing = user)}
+						onclick={() => {
+							deleteData = false;
+							removing = user;
+						}}
 					>
 						Remove
 					</button>
@@ -429,14 +445,28 @@
 		message={removing.id === me
 			? 'You will be signed out here, and your devices revoked.'
 			: 'Their browsers are signed out and their devices revoked.'}
-		confirmLabel="Remove"
+		confirmLabel={deleteData ? 'Remove and delete' : 'Remove'}
 		destructive
 		onconfirm={confirmRemove}
 		oncancel={() => (removing = null)}
-	/>
+	>
+		<label
+			class="delete-data"
+			title="Their chats, Code sessions, notebooks, jobs, memories, pictures, sounds and saved passwords. Their workspace folder stays."
+		>
+			<input type="checkbox" bind:checked={deleteData} />
+			Delete their data too
+		</label>
+	</ConfirmDialog>
 {/if}
 
 <style>
+	.delete-data {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
 	.list {
 		list-style: none;
 		margin: 8px 0;

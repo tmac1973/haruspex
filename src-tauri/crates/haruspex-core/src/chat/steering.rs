@@ -78,6 +78,11 @@ impl ActiveChatTurns {
         n
     }
 
+    /// Whether a turn runs under any key `pick` takes.
+    pub fn any_where(&self, pick: impl Fn(&str) -> bool) -> bool {
+        self.inner.lock_or_recover().keys().any(|k| pick(k))
+    }
+
     /// Whether any turn is running in the conversation.
     pub fn has_turn(&self, conversation_id: &str) -> bool {
         self.inner.lock_or_recover().contains_key(conversation_id)

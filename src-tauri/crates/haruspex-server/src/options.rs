@@ -17,6 +17,7 @@ usage: haruspex-server [options]
        haruspex-server add-user NAME [--admin] [--password-file F] [--data-dir DIR]
        haruspex-server reset-password NAME [--password-file F] [--data-dir DIR]
        haruspex-server users [--data-dir DIR]
+       haruspex-server delete-user-data ID [--data-dir DIR]
 
   --data-dir DIR    where the database, models and caches live
                     (default: $HARUSPEX_DATA_DIR, else ~/.local/share/haruspex-server)
@@ -48,7 +49,8 @@ The first user is always an admin, and gets the devices paired before it;
 from then on nobody gets in without signing in as someone. reset-password
 gives a user a new password and signs out their browsers. The password
 comes from --password-file, $HARUSPEX_PASSWORD or a prompt. users lists
-them. Stop the server first.";
+them, and the folders removed users left. delete-user-data deletes one of
+those, with the removed user's saved secrets. Stop the server first.";
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -60,6 +62,8 @@ pub enum Command {
     AddUser(String),
     ResetPassword(String),
     Users,
+    /// What removing a user left: their folder and saved secrets.
+    DeleteUserData(String),
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -139,6 +143,9 @@ impl Options {
                     };
                 }
                 "users" if o.command == Command::Serve => o.command = Command::Users,
+                "delete-user-data" if o.command == Command::Serve => {
+                    o.command = Command::DeleteUserData(value(&arg)?);
+                }
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
@@ -147,7 +154,10 @@ impl Options {
         let backing_up = matches!(o.command, Command::Backup(_) | Command::Restore(_));
         let user_cmd = matches!(
             o.command,
-            Command::AddUser(_) | Command::ResetPassword(_) | Command::Users
+            Command::AddUser(_)
+                | Command::ResetPassword(_)
+                | Command::Users
+                | Command::DeleteUserData(_)
         );
         if !serving
             && (o.pair.is_some()
@@ -371,6 +381,14 @@ mod tests {
         );
         assert!(Options::parse(args(&["add-user"])).is_err());
         assert!(Options::parse(args(&["users", "--admin"])).is_err());
+        assert_eq!(
+            Options::parse(args(&["delete-user-data", "abc"]))
+                .unwrap()
+                .command,
+            Command::DeleteUserData("abc".into())
+        );
+        assert!(Options::parse(args(&["delete-user-data"])).is_err());
+        assert!(Options::parse(args(&["delete-user-data", "abc", "--admin"])).is_err());
         assert!(Options::parse(args(&["reset-password", "ann", "--admin"])).is_err());
         assert!(Options::parse(args(&["add-user", "ann", "--pair", "x"])).is_err());
         assert!(Options::parse(args(&["--password-file", "p"])).is_err());

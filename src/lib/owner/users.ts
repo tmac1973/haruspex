@@ -30,9 +30,21 @@ export async function setUserPassword(id: string, password: string): Promise<voi
 	await callRpc<null>('user_set_password', { id, password });
 }
 
-/** Remove a user, their sign-ins and their devices. Refused for the last admin. */
-export async function removeUser(id: string): Promise<void> {
-	await callRpc<null>('user_remove', { id });
+/** What deleting a removed user's data took away. */
+export interface DeletedData {
+	/** Their own folder on the server; false when they had none yet. */
+	folder: boolean;
+	/** How many saved secrets (passwords, tokens) of theirs were deleted. */
+	secrets: number;
+}
+
+/**
+ * Remove a user, their sign-ins and their devices. Refused for the last
+ * admin. With `deleteData`, their folder and saved secrets go too, and the
+ * server says what it deleted.
+ */
+export async function removeUser(id: string, deleteData = false): Promise<DeletedData | null> {
+	return await callRpc<DeletedData | null>('user_remove', { id, deleteData });
 }
 
 /**

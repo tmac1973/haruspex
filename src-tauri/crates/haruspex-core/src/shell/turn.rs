@@ -179,6 +179,12 @@ impl ShellTurnService {
             .is_running(&Self::active_key(user, session_id), turn_id)
     }
 
+    /// Whether any turn of `user`'s is running.
+    pub fn user_busy(&self, user: &str) -> bool {
+        let prefix = Self::active_key(Some(user), "");
+        self.active.any_where(|key| key.starts_with(&prefix))
+    }
+
     /// Cancel every turn of `user`'s, in a terminal or not. Returns how many.
     pub fn cancel_user(&self, user: &str) -> usize {
         let prefix = Self::active_key(Some(user), "");

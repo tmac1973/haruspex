@@ -596,6 +596,23 @@ fn note_key(key: &str, present: bool) {
 /// (the index and the encrypted file's own keys), with its value, for an
 /// instance backup. Blocking: call it off the async runtime.
 pub fn export_all() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let store = lasting_store();
+    let mut out = std::collections::BTreeMap::new();
+    for name in known_names() {
+        match store.get(&name) {
+            Ok(Some(v)) => {
+                out.insert(name, v);
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("Could not read the saved secret {name}: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// The names of every secret Haruspex knows it saved: the index's, and the
+/// encrypted file's own keys.
+fn known_names() -> BTreeSet<String> {
     let mut names: BTreeSet<String> = key_index()
         .map(|i| i.keys())
         .unwrap_or_default()
@@ -607,18 +624,34 @@ pub fn export_all() -> Result<std::collections::BTreeMap<String, String>, String
             Vec::new()
         }));
     }
-    let store = lasting_store();
-    let mut out = std::collections::BTreeMap::new();
-    for name in names {
-        match store.get(&name) {
-            Ok(Some(v)) => {
-                out.insert(name, v);
-            }
-            Ok(None) => {}
-            Err(e) => return Err(format!("Could not read the saved secret {name}: {e}")),
-        }
+    names
+}
+
+/// Delete every saved secret whose name starts with `prefix` (a removed
+/// user's `u:<id>:`), from every tier. Returns how many there were.
+/// Blocking: call it off the async runtime.
+pub fn delete_prefixed(prefix: &str) -> Result<usize, String> {
+    if prefix.is_empty() {
+        return Err("No prefix to delete secrets under".into());
     }
-    Ok(out)
+    let names: Vec<String> = known_names()
+        .into_iter()
+        .filter(|n| n.starts_with(prefix))
+        .collect();
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let store = store();
+    let mut n = 0;
+    for name in names {
+        store
+            .delete(&name)
+            .map_err(|e| format!("Could not delete the saved secret {name}: {e}"))?;
+        note_key(&name, false);
+        cache().lock_or_recover().remove(&name);
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Put secrets from a backup into this machine's store, where it keeps

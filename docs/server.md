@@ -161,6 +161,7 @@ haruspex-server add-user ann --admin
 haruspex-server add-user bob
 haruspex-server users
 haruspex-server reset-password bob
+haruspex-server delete-user-data <id>
 ```
 
 The password comes from `--password-file F`, `$HARUSPEX_PASSWORD` or a
@@ -173,6 +174,13 @@ their devices and stops what they have going: their job runs and the
 follow-ups of their mail, their inbox watchers, their terminals, their
 Shell turns (with a terminal or not), their chat and Code turns, and their Code sessions'
 background commands (`stop_users_work` in the server's `admin.rs`).
+**Delete their data too** in the dialog then waits up to 30 seconds for that
+work to end and deletes their folder in the data folder (`users/<id>/`) and
+their saved secrets (`u:<id>:…`). Their folder under `--workspaces` stays,
+since it may hold work shared with their own login; delete it yourself if you
+want it gone. Without the tick their data stays. `haruspex-server users`
+lists the folders removed users left, with their size, and
+`delete-user-data <id>` deletes one, with its secrets.
 
 Once a server has a user, nobody gets in without being someone:
 
@@ -218,8 +226,8 @@ folders. What the server keeps once is shared: its settings, models, MCP
 servers, cameras and search statistics, in the data folder's `haruspex.db`. The first time the server starts with users, it
 moves everything from before to the first admin, along with the devices
 paired before. A user added while the server runs gets their own data at the
-next start; until then they share what is there. Removing a user leaves
-their folder for you to keep or delete. A backup takes every user's folder.
+next start; until then they share what is there, and deleting their data
+when they are removed deletes only their saved secrets. A backup takes every user's folder.
 Pictures, sounds, notebook files, voices and files on their way to or from a
 browser are served only from the asking user's own data, so knowing a link
 isn't enough to fetch someone else's.
