@@ -6,6 +6,11 @@
 //! `fs_edit_text` writes a `.py` file, the tool's result gets a
 //! `<diagnostics>` block with what ruff found, so the model can fix it in its
 //! next step. With no linter set, or nothing found, the result is unchanged.
+//!
+//! `run_python` asks the same linter about its code before it runs
+//! ([`pre_run_failure`]) and refuses code with a bug Python would raise only
+//! late, after side effects, or never (an undefined name, say). Nothing runs
+//! then, and the model gets the findings to fix.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -34,6 +39,13 @@ pub trait PythonLinter: Send + Sync {
     /// What's wrong with the file at `path`. Empty when the linter is
     /// missing or fails: lint is advisory and never fails a write.
     async fn lint_file(&self, path: &Path) -> Vec<LintDiagnostic>;
+
+    /// What would stop `code` from running: only bugs that a run would
+    /// show late or not at all. Empty when the linter is missing or fails,
+    /// so a broken linter never blocks a run.
+    async fn lint_source(&self, _code: &str) -> Vec<LintDiagnostic> {
+        Vec::new()
+    }
 }
 
 /// Where a core keeps its linter. Shared with the file-writing tools, which
@@ -90,6 +102,36 @@ pub fn format_diagnostics(shown: &str, diags: &[LintDiagnostic]) -> String {
     )
 }
 
+/// The refusal `run_python` returns for `code`, or `None` when it may run:
+/// no linter, or nothing found.
+pub async fn pre_run_failure(slot: &PythonLinterSlot, code: &str) -> Option<String> {
+    let linter = linter_in(slot)?;
+    let diags = linter.lint_source(code).await;
+    (!diags.is_empty()).then(|| format_pre_run_failure(&diags))
+}
+
+/// The window sandbox's `formatLintFailure`, word for word, so a model sees
+/// one message wherever its Python runs.
+pub fn format_pre_run_failure(diags: &[LintDiagnostic]) -> String {
+    let head = if diags.len() == 1 {
+        "Lint failed before running (ruff caught 1 issue). No code was executed:".to_string()
+    } else {
+        format!(
+            "Lint failed before running (ruff caught {} issues). No code was executed:",
+            diags.len()
+        )
+    };
+    let body: Vec<String> = diags
+        .iter()
+        .map(|d| format!("  line {} [{}]: {}", d.line, d.code, d.message))
+        .collect();
+    format!(
+        "{head}\n{}\n\nFix the issues above and re-call run_python. \
+         If a diagnostic is a false positive, suppress it with `# noqa: <CODE>` at end of line.",
+        body.join("\n")
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -99,6 +141,10 @@ pub(crate) mod tests {
     #[async_trait]
     impl PythonLinter for Fixed {
         async fn lint_file(&self, _path: &Path) -> Vec<LintDiagnostic> {
+            self.0.clone()
+        }
+
+        async fn lint_source(&self, _code: &str) -> Vec<LintDiagnostic> {
             self.0.clone()
         }
     }
@@ -153,5 +199,27 @@ pub(crate) mod tests {
         assert!(block.contains("F821 [20:5]"));
         assert!(!block.contains("F821 [21:5]"));
         assert!(block.contains("\n... 3 more\n</diagnostics>"));
+    }
+
+    #[tokio::test]
+    async fn code_with_findings_is_refused_before_it_runs() {
+        let one = pre_run_failure(&slot_with(vec![diag("F821", 3)]), "print(x)")
+            .await
+            .unwrap();
+        assert_eq!(
+            one,
+            "Lint failed before running (ruff caught 1 issue). No code was executed:\n  \
+             line 3 [F821]: Undefined name `x`\n\nFix the issues above and re-call \
+             run_python. If a diagnostic is a false positive, suppress it with \
+             `# noqa: <CODE>` at end of line."
+        );
+        let two = pre_run_failure(&slot_with(vec![diag("F821", 1), diag("B006", 2)]), "")
+            .await
+            .unwrap();
+        assert!(two.starts_with("Lint failed before running (ruff caught 2 issues)."));
+        assert!(pre_run_failure(&slot_with(Vec::new()), "print(1)")
+            .await
+            .is_none());
+        assert!(pre_run_failure(&Arc::default(), "print(x)").await.is_none());
     }
 }

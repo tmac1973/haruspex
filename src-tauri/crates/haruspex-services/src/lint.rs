@@ -1,7 +1,8 @@
 //! Python lint with the bundled ruff (`haruspex-ruff`): a file a turn
-//! wrote, for the `<diagnostics>` its result carries ([`RuffLinter`], core's
-//! `python_lint::PythonLinter`), and a snippet the window's Python sandbox is
-//! about to run ([`lint_python_source`]). Both are advisory: a missing ruff,
+//! wrote, for the `<diagnostics>` its result carries, and the code core's
+//! `run_python` is about to run, refused when ruff finds a bug ([`RuffLinter`],
+//! core's `python_lint::PythonLinter`); and a snippet the window's Python
+//! sandbox is about to run ([`lint_python_source`]). All are advisory: a missing ruff,
 //! a crash or output that isn't its JSON gives no diagnostics, never an
 //! error.
 
@@ -23,6 +24,12 @@ pub struct RuffLinter;
 impl haruspex_core::python_lint::PythonLinter for RuffLinter {
     async fn lint_file(&self, path: &Path) -> Vec<LintDiagnostic> {
         lint_file(path).await
+    }
+
+    /// Each `run_python` is a fresh process, so no name is left over from an
+    /// earlier run: no builtins to declare.
+    async fn lint_source(&self, code: &str) -> Vec<LintDiagnostic> {
+        lint_python_source(code, &[]).await
     }
 }
 
@@ -261,6 +268,10 @@ mod tests {
         assert_eq!(file[0].code, "F821", "{file:?}");
         assert_eq!(snippet[0].code, "F821", "{snippet:?}");
         assert!(known.is_empty(), "{known:?}");
+        use haruspex_core::python_lint::PythonLinter;
+        let run = RuffLinter.lint_source("print(undefined_name)\n").await;
+        assert_eq!(run[0].code, "F821", "{run:?}");
+        assert!(RuffLinter.lint_source("x = 1\nprint(x)\n").await.is_empty());
     }
 
     #[tokio::test]
