@@ -80,6 +80,10 @@ fn one_off(options: &Options) -> Result<(), String> {
             users::reset_password(&data, name, options.password_file.as_deref())?
         ),
         options::Command::Users => println!("{}", users::list(&data)?),
+        options::Command::DeleteUserData(id) => {
+            haruspex_services::secrets::init(data.clone());
+            println!("{}", users::delete_left(&data, id)?);
+        }
         options::Command::Backup(file) => {
             let pass = backup::passphrase(options.passphrase_file.as_deref(), true)?;
             let r = backup::backup(&data, file, options.with_models, pass.as_deref())?;

@@ -83,14 +83,114 @@ pub fn reset_password(data: &Path, name: &str, file: Option<&Path>) -> Result<St
     ))
 }
 
-/// One line a user.
+/// What deleting a removed user's data took away.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedData {
+    /// Their own folder, `users/<id>/`. False when they had none (a user
+    /// added since the server started shares the data folder's).
+    pub folder: bool,
+    /// Their saved secrets (`u:<id>:…`): email and calendar passwords, their
+    /// own MCP servers' tokens.
+    pub secrets: usize,
+}
+
+/// Delete user `id`'s own folder in `data` (when `own_folder`: the server
+/// gives users folders of their own) and their saved secrets. Their
+/// workspace folder (`--workspaces`/<name>) stays: it may hold work shared
+/// with their login. Blocking.
+pub fn delete_data(data: &Path, id: &str, own_folder: bool) -> Result<DeletedData, String> {
+    let dir = haruspex_core::user_files::user_dir(data, id)?;
+    let folder = own_folder && dir.exists();
+    if folder {
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Could not delete {}: {e}", dir.display()))?;
+    }
+    let secrets = haruspex_services::secrets::delete_prefixed(&format!("u:{id}:"))?;
+    log::info!(
+        "[users] deleted user {id}'s data: {}, {secrets} saved secret(s)",
+        if folder { "their folder" } else { "no folder" }
+    );
+    Ok(DeletedData { folder, secrets })
+}
+
+/// `haruspex-server delete-user-data ID`: what removing user `id` left.
+/// Refused for someone who is still a user. The secret store must have been
+/// pointed at `data` (`secrets::init`).
+pub fn delete_left(data: &Path, id: &str) -> Result<String, String> {
+    let (_held, db) = open(data)?;
+    if Users::new(db).get(id).is_some() {
+        return Err(format!(
+            "{id} is still a user: remove them in Settings → Users, with Delete their data."
+        ));
+    }
+    let d = delete_data(data, id, true)?;
+    Ok(format!(
+        "Deleted {} and {} saved secret(s).",
+        if d.folder {
+            format!("users/{id}/")
+        } else {
+            "no folder".into()
+        },
+        d.secrets
+    ))
+}
+
+/// The folders in `users/` no current user owns: what removals left.
+fn left_behind(data: &Path, users: &[haruspex_services::db::User]) -> Vec<(String, u64)> {
+    let Ok(entries) = std::fs::read_dir(haruspex_core::user_files::users_dir(data)) else {
+        return Vec::new();
+    };
+    let mut left: Vec<(String, u64)> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| haruspex_core::user_files::user_dir(data, id).is_ok())
+        .filter(|id| !users.iter().any(|u| &u.id == id))
+        .map(|id| {
+            let size = dir_size(&haruspex_core::user_files::users_dir(data).join(&id));
+            (id, size)
+        })
+        .collect();
+    left.sort();
+    left
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| match e.file_type() {
+                    Ok(t) if t.is_dir() => dir_size(&e.path()),
+                    Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+                    _ => 0,
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// One line a user, then the folders removed users left.
 pub fn list(data: &Path) -> Result<String, String> {
     let (_held, db) = open(data)?;
     let users = Users::new(db).list()?;
-    if users.is_empty() {
-        return Ok("No users: paired devices and trusted computers get in.".into());
+    let mut out = if users.is_empty() {
+        "No users: paired devices and trusted computers get in.".to_string()
+    } else {
+        lines(&users)
+    };
+    for (id, size) in left_behind(data, &users) {
+        out.push_str(&format!(
+            "\nLeft by a removed user: users/{id}/ ({:.1} MB); delete-user-data {id} deletes it",
+            size as f64 / 1e6
+        ));
     }
-    Ok(users
+    Ok(out)
+}
+
+fn lines(users: &[haruspex_services::db::User]) -> String {
+    users
         .iter()
         .map(|u| {
             let shell = match u.shell {
@@ -101,7 +201,7 @@ pub fn list(data: &Path) -> Result<String, String> {
             format!("{}{}{shell}", u.name, if u.admin { " (admin)" } else { "" })
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -158,5 +258,53 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _server = lock(dir.path()).unwrap();
         assert!(list(dir.path()).unwrap_err().contains("Stop it first"));
+    }
+
+    /// Deleting what a removal left takes the folder, and is refused for
+    /// someone who is still a user; `users` lists what is left.
+    #[test]
+    fn a_removed_users_folder_is_listed_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        add(
+            data,
+            "ann",
+            true,
+            Some(&password_file(data, "ann-pass-123")),
+        )
+        .unwrap();
+        let ann = {
+            let (_held, db) = open(data).unwrap();
+            Users::new(db).by_name("ann").unwrap().id
+        };
+        let gone = "0f4e2c8a-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
+        let left = haruspex_core::user_files::user_dir(data, gone).unwrap();
+        std::fs::create_dir_all(left.join("images")).unwrap();
+        std::fs::write(left.join("images/a.png"), [0u8; 2000]).unwrap();
+        std::fs::create_dir_all(haruspex_core::user_files::user_dir(data, &ann).unwrap()).unwrap();
+
+        let listed = list(data).unwrap();
+        assert!(
+            listed.contains(&format!("users/{gone}/ (0.0 MB)")),
+            "{listed}"
+        );
+        assert!(!listed.contains(&ann), "Ann's own folder isn't left over");
+
+        assert!(delete_left(data, &ann)
+            .unwrap_err()
+            .contains("still a user"));
+        assert!(delete_left(data, "../etc").is_err());
+        assert!(delete_left(data, gone)
+            .unwrap()
+            .starts_with(&format!("Deleted users/{gone}/")));
+        assert!(!left.exists());
+        assert!(!list(data).unwrap().contains("Left by"));
+        assert_eq!(
+            delete_data(data, gone, true).unwrap(),
+            DeletedData {
+                folder: false,
+                secrets: 0
+            }
+        );
     }
 }

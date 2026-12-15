@@ -67,7 +67,7 @@ const backend = vi.hoisted(() => {
 					return users.find((u) => u.id === args.id);
 				case 'user_remove':
 					users = users.filter((u) => u.id !== args.id);
-					return null;
+					return args.deleteData ? { folder: true, secrets: 2 } : null;
 				default:
 					return null;
 			}
@@ -149,7 +149,31 @@ describe('Settings → Users', () => {
 			Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Remove')!
 		);
 		await waitFor(() => expect(screen.queryByText('bob')).toBeNull());
-		expect(backend.calls.some((c) => c.cmd === 'user_remove' && c.args.id === 'u2')).toBe(true);
+		expect(
+			backend.calls.some(
+				(c) => c.cmd === 'user_remove' && c.args.id === 'u2' && c.args.deleteData === false
+			)
+		).toBe(true);
+	});
+
+	it('deletes their data too when asked', async () => {
+		backend.reset([ann, { ...ann, id: 'u2', name: 'bob', admin: false }]);
+		render(UsersSection);
+		const removes = await screen.findAllByRole('button', { name: 'Remove' });
+		await fireEvent.click(removes[1]);
+		await fireEvent.click(await screen.findByLabelText('Delete their data too'));
+		const dialog = screen.getByRole('dialog');
+		await fireEvent.click(
+			Array.from(dialog.querySelectorAll('button')).find(
+				(b) => b.textContent?.trim() === 'Remove and delete'
+			)!
+		);
+		await screen.findByText('Removed bob and deleted their data.');
+		expect(
+			backend.calls.some(
+				(c) => c.cmd === 'user_remove' && c.args.id === 'u2' && c.args.deleteData === true
+			)
+		).toBe(true);
 	});
 
 	it('gives a user a new password', async () => {

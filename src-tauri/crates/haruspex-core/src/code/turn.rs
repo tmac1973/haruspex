@@ -418,6 +418,11 @@ impl CodeTurnService {
         self.active.cancel(session_id)
     }
 
+    /// Whether a turn is running in the session now.
+    pub fn session_busy(&self, session_id: &str) -> bool {
+        self.active.has_turn(session_id)
+    }
+
     pub fn cancel_subtask(&self, subtask_id: &str) -> bool {
         self.subtasks.cancel_subtask(subtask_id)
     }

@@ -60,6 +60,15 @@ struct IdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RemoveArgs {
+    id: String,
+    /// Delete their folder and their saved secrets too.
+    #[serde(default)]
+    delete_data: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SetShellArgs {
     id: String,
     shell: haruspex_core::db::ShellAccess,
@@ -146,9 +155,12 @@ async fn call(
         "owner_client_revoke" => to_json(api::revoke_client(owner, &parse::<IdArgs>(args)?.id)?),
         "owner_trusted_hosts" => to_json(owner.trust().resolve_all().await),
         "users_list" | "user_add" | "user_set_admin" | "user_set_password" | "user_remove" => {
-            let removed = match cmd {
-                "user_remove" => Some(parse::<IdArgs>(args.clone())?.id),
-                _ => None,
+            let (removed, delete_data) = match cmd {
+                "user_remove" => {
+                    let a = parse::<RemoveArgs>(args.clone())?;
+                    (Some(a.id), a.delete_data)
+                }
+                _ => (None, false),
             };
             let removed_scope = removed
                 .as_deref()
@@ -162,7 +174,7 @@ async fn call(
                 })
                 .unwrap_or_default();
             let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
-            let out = users_call(users, &*owner.clients()?, cmd, args).await?;
+            let mut out = users_call(users, &*owner.clients()?, cmd, args).await?;
             if let Some(id) = removed {
                 haruspex_services::owner::mcp_rpc::forget_own_servers(
                     &host.0.db,
@@ -173,8 +185,14 @@ async fn call(
                 .await;
                 if let Some(scope) = &removed_scope {
                     stop_users_work(&host.0, &id, scope).await;
+                    if delete_data {
+                        wait_for_users_work(&host.0, &id, scope).await;
+                    }
                 }
-                forget_user(&host.0.core.scopes, &host.0.folders.data, &id);
+                forget_user(&host.0.core.scopes, &host.0.folders.data, &id, !delete_data);
+                if delete_data {
+                    out = to_json(delete_users_data(&host.0, &id).await?)?;
+                }
             }
             if cmd == "user_add" {
                 if let Some(workspaces) = &host.0.core.workspaces {
@@ -381,11 +399,60 @@ async fn stop_users_work(server: &crate::host::Server, id: &str, scope: &UserSco
     );
 }
 
-/// A removed user's file is no longer held open. Their folder stays, for an
-/// admin to keep or delete.
-fn forget_user(scopes: &haruspex_core::scope::UserScopes, data: &std::path::Path, id: &str) {
+/// Give a removed user's cancelled work up to [`WORK_ENDS_WITHIN`] to end,
+/// so none of it writes into their folder once it is gone.
+async fn wait_for_users_work(server: &crate::host::Server, id: &str, scope: &UserScope) {
+    let conversations: Vec<String> = (scope.db.list_conversations().unwrap_or_default())
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    let sessions: Vec<String> = (scope.db.list_code_sessions().unwrap_or_default())
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    let busy = || {
+        !server.jobs.list_active(Some(id)).is_empty()
+            || server.shell.user_busy(id)
+            || conversations
+                .iter()
+                .any(|c| server.chat.conversation_busy(c))
+            || sessions.iter().any(|c| server.code.session_busy(c))
+    };
+    let until = std::time::Instant::now() + WORK_ENDS_WITHIN;
+    while busy() {
+        if std::time::Instant::now() >= until {
+            log::warn!("[admin] user {id}'s work is still ending; deleting their data anyway");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+const WORK_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Delete a removed user's folder and saved secrets (`users::delete_data`).
+async fn delete_users_data(
+    server: &crate::host::Server,
+    id: &str,
+) -> Result<crate::users::DeletedData, String> {
+    let (data, own_folder, id) = (
+        server.folders.data.clone(),
+        server.core.scopes.has_user_files(),
+        id.to_string(),
+    );
+    blocking(move || crate::users::delete_data(&data, &id, own_folder)).await
+}
+
+/// A removed user's file is no longer held open. Their folder stays, unless
+/// it is being deleted, for an admin to keep or delete.
+fn forget_user(
+    scopes: &haruspex_core::scope::UserScopes,
+    data: &std::path::Path,
+    id: &str,
+    kept: bool,
+) {
     scopes.forget(id);
-    if scopes.has_user_files() {
+    if kept && scopes.has_user_files() {
         if let Ok(dir) = haruspex_core::user_files::user_dir(data, id) {
             log::info!(
                 "[admin] user {id}'s data stays in {}: delete it to free the space",
