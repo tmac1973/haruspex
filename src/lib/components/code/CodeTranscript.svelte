@@ -192,7 +192,7 @@
 		if (session.readFile)
 			openRemoteFile(session, relativeToRoot(session.root, target.path) ?? target.path);
 		else if (session.capabilities.openInEditor)
-			openFileFromClick(session.root, target.path, session.wslDistro);
+			openFileFromClick(session.root, target.path, session.wslDistro, target.line);
 	}
 
 	/** Forks once the turn is over: the saved thread is then the one shown. */

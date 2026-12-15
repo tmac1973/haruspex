@@ -53,3 +53,13 @@ pub fn code_cancel_subtask(
 ) -> Result<bool, String> {
     Ok(service.cancel_subtask(&subtask_id))
 }
+
+/// Which of `subtask_ids` still run: a saved card that says running but is
+/// not among them was left by a quit.
+#[tauri::command]
+pub fn code_subtasks_live(
+    service: tauri::State<'_, Arc<CodeTurnService>>,
+    subtask_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    Ok(service.live_subtasks(&subtask_ids))
+}

@@ -844,6 +844,7 @@ pub fn run() {
             code_commands::code_cancel_turn,
             code_commands::code_turn_outcome,
             code_commands::code_cancel_subtask,
+            code_commands::code_subtasks_live,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,

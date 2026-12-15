@@ -128,7 +128,10 @@
 		update: (p) => updateImageModel(id, p),
 		rename: (n) => renameImageModel(id, n),
 		onChange: () => onChange(),
-		canProbe: ({ url }) => (!!server && !!url.trim()) || isOpenRouter,
+		// The bundled engine's probe only reads its status, so it runs as soon
+		// as a model is chosen: the tools try an entry no probe has answered last.
+		canProbe: ({ url }) =>
+			(!!server && !!url.trim()) || isOpenRouter || (isLocal && !!entryById(id)?.model.trim()),
 		errorResult: (detail) => ({ ok: false, detail }),
 		runProbe: async (saved) => {
 			const b = backendForEntry(saved);
@@ -319,6 +322,7 @@
 	async function selectModel(m: ImageModelInfo) {
 		ed.model = m.id;
 		ed.patch({ model: ed.model });
+		void ed.probe();
 		await refreshEngine();
 	}
 

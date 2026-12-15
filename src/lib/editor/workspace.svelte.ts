@@ -44,10 +44,11 @@ export class EditorWorkspace {
 	}
 
 	/**
-	 * Show `files`: a tab for each one not open yet, and the first in front.
-	 * Resolves once the new tabs have loaded.
+	 * Show `files`: a tab for each one not open yet, and the first in front,
+	 * at its line in `lines` when it has one. Resolves once the new tabs
+	 * have loaded.
 	 */
-	async open(files: string[]): Promise<void> {
+	async open(files: string[], lines: Record<string, number> = {}): Promise<void> {
 		const added: EditorDocument[] = [];
 		for (const f of files) {
 			if (this.tab(f)) continue;
@@ -56,6 +57,11 @@ export class EditorWorkspace {
 		}
 		if (added.length > 0) this.tabs = [...this.tabs, ...added];
 		if (files.length > 0) this.activePath = files[0];
+		for (const f of files) {
+			const line = lines[f];
+			const doc = this.tab(f);
+			if (doc && Number.isInteger(line) && line > 0) doc.goTo = { line };
+		}
 		await Promise.all(added.map((d) => d.load()));
 	}
 

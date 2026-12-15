@@ -4,6 +4,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SubtaskCard } from '#lib/ipc/gen/SubtaskCard.ts';
 import {
 	activeBackgroundSubtasks,
+	activeSubtasks,
 	addSubtaskCost,
 	applySessionSubtaskEvent,
 	applySubtaskEvent,
@@ -239,5 +240,25 @@ describe('applySessionSubtaskEvent', () => {
 		expect(marked.messageSteps[1][0].subtask).toMatchObject({ status: 'stopped', endedAt: 99 });
 		expect(marked.messageSteps[2][0].subtask).toMatchObject({ status: 'done', endedAt: 5 });
 		expect(activeBackgroundSubtasks(marked)).toEqual([]);
+	});
+
+	it('lists every card that says it runs, blocking ones too, for settling them on load', () => {
+		const blocking = applySubtaskEvent(
+			[delegateStep],
+			PARENT,
+			update({ status: 'running', startedAt: 50 })
+		)!.steps;
+		const background = applySubtaskEvent(
+			[{ ...delegateStep, id: 'call_2' }],
+			PARENT,
+			update({ id: 'call_2', status: 'queued', background: true })
+		)!.steps;
+		const view = { searchSteps: background, messageSteps: { 1: blocking } };
+		expect(activeSubtasks(view).sort()).toEqual(['call_1', 'call_2']);
+		expect(activeBackgroundSubtasks(view)).toEqual(['call_2']);
+		// Ended no earlier than it started, when the last save came first.
+		const marked = markSubtasksStopped(view, ['call_1'], 10);
+		expect(marked.messageSteps[1][0].subtask).toMatchObject({ status: 'stopped', endedAt: 50 });
+		expect(marked.searchSteps[0].subtask?.status).toBe('queued');
 	});
 });

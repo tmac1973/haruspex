@@ -106,6 +106,23 @@ describe('EditorRouter', () => {
 		await vi.waitFor(() => expect(w.api.send).toHaveBeenCalledWith(res[0].label, ROOT, ['a.ts']));
 	});
 
+	it('carries the line a link names, to an open window and to one still loading', async () => {
+		w.open.set(HOME, new Set());
+		await router.open(ROOT, ['a.ts', 'b.ts'], false, { 'b.ts': 7, 'z.ts': 2 });
+		expect(w.api.send).toHaveBeenLastCalledWith(HOME, ROOT, ['a.ts', 'b.ts'], { 'b.ts': 7 });
+
+		const other = '/home/me/other';
+		await router.open(other, ['x.ts'], false, { 'x.ts': 4 });
+		await router.open(other, ['y.ts'], false, { 'y.ts': 9 });
+		w.ready(folderLabel(other));
+		await vi.waitFor(() =>
+			expect(w.api.send).toHaveBeenLastCalledWith(folderLabel(other), other, ['x.ts', 'y.ts'], {
+				'x.ts': 4,
+				'y.ts': 9
+			})
+		);
+	});
+
 	it('forgets the queue when the window fails to open', async () => {
 		w.api.create.mockRejectedValueOnce(new Error('denied'));
 		await expect(router.open(ROOT, ['a.ts'])).rejects.toThrow('denied');

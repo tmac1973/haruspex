@@ -43,6 +43,19 @@ describe('EditorWorkspace', () => {
 		expect(ws.activePath).toBe('b.ts');
 	});
 
+	it('asks a tab to show the line a file link named, again each time', async () => {
+		const { ws } = setup();
+		await ws.open(['a.ts', 'b.ts'], { 'b.ts': 3 });
+		expect(ws.tab('a.ts')?.goTo).toBeNull();
+		const first = ws.tab('b.ts')?.goTo;
+		expect(first).toEqual({ line: 3 });
+		await ws.open(['b.ts'], { 'b.ts': 3 });
+		expect(ws.tab('b.ts')?.goTo).toEqual({ line: 3 });
+		expect(ws.tab('b.ts')?.goTo).not.toBe(first);
+		await ws.open(['a.ts'], { 'a.ts': 0 });
+		expect(ws.tab('a.ts')?.goTo).toBeNull();
+	});
+
 	it('routes a change on disk to the tab showing that file', async () => {
 		const { ws, disk } = setup();
 		await ws.open(['a.ts', 'b.ts']);

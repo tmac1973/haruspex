@@ -1081,6 +1081,18 @@ impl SubtaskManager {
         }
     }
 
+    /// Which of `ids` still run here (queued, waiting or running). A card
+    /// saved as running whose id is not among them was left by an app that
+    /// quit; nothing will move it on.
+    pub fn live_subtasks(&self, ids: &[String]) -> Vec<String> {
+        let running = running().lock_or_recover();
+        let active = self.active.lock_or_recover();
+        ids.iter()
+            .filter(|id| running.contains_key(*id) || active.contains_key(*id))
+            .cloned()
+            .collect()
+    }
+
     /// Execute a read subtask in `workdir` with its own cancellation token.
     pub async fn run_subtask(
         &self,
@@ -1110,6 +1122,17 @@ impl SubtaskManager {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_subtasks_still_registered_count_as_live() {
+        let manager = SubtaskManager::new();
+        let ids = vec!["live-1790".to_string(), "gone-1790".to_string()];
+        assert!(manager.live_subtasks(&ids).is_empty());
+        let running = Running::register("live-1790", CancellationToken::new());
+        assert_eq!(manager.live_subtasks(&ids), vec!["live-1790".to_string()]);
+        drop(running);
+        assert!(manager.live_subtasks(&ids).is_empty());
+    }
 
     #[test]
     fn the_label_is_the_models_else_the_start_of_the_task() {

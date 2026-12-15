@@ -89,7 +89,7 @@
 
 		<label
 			for="three-delegate-cost"
-			title="Counts the cost the server reports, or OpenRouter's prices for the model; a server with neither has no cost to limit."
+			title="Counts the cost the server reports, or OpenRouter's prices for the model; a server with neither has no cost to limit. It is checked between calls, so one large call can go past it."
 		>
 			Cost limit per asset
 		</label>

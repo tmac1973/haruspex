@@ -20,6 +20,10 @@
 		path?: string;
 		/** Take the keyboard on load. Off when stepping through a folder, so the arrow keys keep stepping. */
 		autofocus?: boolean;
+		/** Put the cursor on this line (1-based) and scroll to it; each new object moves again. */
+		goTo?: { line: number } | null;
+		/** Told once `goTo` is done, so a remount doesn't move there again. */
+		onwent?: () => void;
 	}
 	let {
 		value,
@@ -28,7 +32,9 @@
 		readonly = false,
 		label = 'Editor',
 		path,
-		autofocus = true
+		autofocus = true,
+		goTo = null,
+		onwent
 	}: Props = $props();
 
 	let host: HTMLDivElement;
@@ -61,6 +67,16 @@
 	$effect(() => {
 		const next = value;
 		if (editor && editor.getValue() !== next) editor.setValue(next);
+	});
+
+	// After the text above, so the line is there to go to.
+	let wentTo: { line: number } | null = null;
+	$effect(() => {
+		const at = goTo;
+		if (!editor || !at || at === wentTo) return;
+		wentTo = at;
+		editor.goToLine(at.line);
+		onwent?.();
 	});
 </script>
 

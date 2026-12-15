@@ -18,6 +18,7 @@
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import { sessionLabel } from '#lib/code/sessionList.ts';
 	import { detachSession, moveBlockedReason } from '#lib/code/windows.ts';
+	import { closeWarning } from '#lib/stores/code/closeWarning.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import {
@@ -39,7 +40,7 @@
 		return '';
 	}
 
-	let confirming = $state<CodeSessionView | null>(null);
+	let confirming = $state<{ session: CodeSessionView; warning: string } | null>(null);
 	let scroller = $state<HTMLDivElement>();
 
 	// Keep the active tab in view when it changes or a session opens.
@@ -65,7 +66,8 @@
 
 	function close(event: MouseEvent, session: CodeSessionView) {
 		event.stopPropagation();
-		if (session.background.some((p) => p.running)) confirming = session;
+		const warning = closeWarning(session);
+		if (warning) confirming = { session, warning };
 		else void closeView(session.id);
 	}
 </script>
@@ -125,13 +127,13 @@
 <ConfirmDialog
 	open={confirming !== null}
 	title="Close session?"
-	message="Closing it stops its background processes."
+	message={confirming?.warning ?? ''}
 	confirmLabel="Close and stop"
 	destructive
 	onconfirm={() => {
 		const s = confirming;
 		confirming = null;
-		if (s) void closeView(s.id);
+		if (s) void closeView(s.session.id);
 	}}
 	oncancel={() => (confirming = null)}
 />

@@ -27,11 +27,11 @@ A subtask takes up to 25 steps (model calls), then reports what it has. Settings
 
 ## Follow a subtask
 
-Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name are its tokens and, for a priced model, its cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds its whole report. A step's picture shows on the card, the newest one only. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows cards without their steps.
+Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name are its tokens and, for a priced model, its cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds its whole report. The newest step's picture shows on the card. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows cards without their steps.
 
 ## Run several at once
 
-Subtasks the agent starts together run at the same time when the model server takes several requests at once: raise Settings → Inference → Parallel streams for the bundled server. With one stream they run in turn but still save the session's context.
+Subtasks the agent starts together run at the same time when the model server takes several requests at once: raise Settings → Inference → Parallel streams for the bundled server. With one stream they run in turn, still saving context.
 
 Up to 4 run at once, and the agent starts at most 8 per turn.
 
@@ -39,11 +39,11 @@ Up to 4 run at once, and the agent starts at most 8 per turn.
 
 ## Let subtasks run in the background
 
-The agent can also start a subtask in the background, for work it doesn't need before answering. Its answer doesn't wait: the subtask runs on, its card marked **Background**, and when it finishes its report arrives as a new turn, shown as **Subtask finished**, which the agent answers. Up to 4 run at once per session. They keep running when the session moves to another window. A report that arrives while no window has the session open is lost.
+The agent can also start a subtask in the background, for work it doesn't need before answering. Its answer doesn't wait: the subtask runs on, its card marked **Background**, and when it finishes its report arrives as a new turn, shown as **Subtask finished**, which the agent answers. Up to 4 run at once per session. They keep running when the session moves to a window. A report that arrives while no window has the session open is lost.
 
 ## Stop subtasks
 
-**Stop** on a card stops that subtask; the agent carries on with what the others found, and is told you stopped it. **Stop** on the session stops the turn and the subtasks it is waiting for; background subtasks keep running, and a report that arrives after you stop waits until you send the session something. Closing or deleting the session stops them all.
+**Stop** on a card stops that subtask; the agent carries on, told you stopped it. **Stop** on the session stops the turn and the subtasks it is waiting for; background subtasks keep running, and a report that arrives after you stop waits until you send the session something. Closing or deleting the session stops them all; closing asks first. After a quit, their cards show **stopped**.
 
 ## Subtasks in autonomous coding jobs
 

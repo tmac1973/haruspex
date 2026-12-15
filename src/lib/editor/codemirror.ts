@@ -24,6 +24,8 @@ export interface EditorHandle {
 	/** The main selection, as document offsets. */
 	selection(): { anchor: number; head: number };
 	select(anchor: number, head?: number): void;
+	/** Put the cursor at the start of `line` (1-based, clamped to the text) and scroll it to the middle. */
+	goToLine(line: number): void;
 	focus(): void;
 	destroy(): void;
 }
@@ -165,6 +167,14 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
 		},
 		select(anchor, head = anchor) {
 			view.dispatch({ selection: { anchor, head } });
+		},
+		goToLine(line) {
+			const n = Math.min(Math.max(1, Math.floor(line)), view.state.doc.lines);
+			const pos = view.state.doc.line(n).from;
+			view.dispatch({
+				selection: { anchor: pos },
+				effects: EditorView.scrollIntoView(pos, { y: 'center' })
+			});
 		},
 		focus: () => view.focus(),
 		destroy() {

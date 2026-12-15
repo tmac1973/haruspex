@@ -707,6 +707,13 @@ pub struct CodeSubtaskIdArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct CodeSubtaskIdsArgs {
+    pub subtask_ids: Vec<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct CoreRunPythonArgs {
     pub session_id: String,
     pub code: String,
@@ -828,6 +835,7 @@ typed_commands! {
     code_cancel_turn(ShellSessionIdArgs) -> bool;
     code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
+    code_subtasks_live(CodeSubtaskIdsArgs) -> Vec<String>;
     image_rehydrate_local(ImageRehydrateLocalArgs) -> Vec<ImageRow>;
 }
 
