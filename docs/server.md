@@ -181,11 +181,14 @@ Once a server has a user, nobody gets in without being someone:
   a computer is no one in particular.
 - Only admins change the server's settings and run anything as the
   server's own account. Everyone else changes only their own settings (see
-  below), sees the rest read-only, gets the Shell tab's terminal only as
-  Settings → Users → Shell says (below) and never its agent, and
-  their chat and Code turns, subtasks included, are denied `run_command`,
-  `install_package` and the terminal tools. A subtask is never offered a
-  tool its parent turn was denied.
+  below), sees the rest read-only, and gets the Shell tab's terminal only
+  as Settings → Users → Shell says (below). Their chat, Code and notebook
+  turns, subtasks included, never get `install_package` or the terminal
+  tools. With a shell (Sandboxed or Own login) and remote shell access on,
+  their `run_command` runs in the command sandbox, as a sandboxed terminal
+  does (below), and only in a folder of theirs; with Shell Off they get no
+  `run_command`. A subtask is never offered a tool its parent turn was
+  denied, and its commands stay where its parent's do.
 
 Events carry the user whose work they are (`userId` on `/api/v1/events`):
 their chat, Code and shell turns, Code subtasks and session names, jobs,
@@ -266,8 +269,13 @@ before. Anyone else's is what Settings → Users → Shell gives them
 
 A terminal is its user's alone: nobody else can type into it, read it or
 close it, admins included. Settings → Remote control → Allow remote shell
-access still has to be on. The Shell agent's turns run its tools as the
-server's account, so for now only admins get the agent.
+access still has to be on.
+
+The Shell agent is for admins and for sandboxed users. A sandboxed user's
+agent drives only their own terminal, works in one of their folders, and
+runs `run_command` sandboxed like the terminal; it gets no
+`install_package`. An own login terminal gets no agent: its commands would
+run as that login.
 
 Folders aren't a full sandbox. A job type that runs commands (autonomous
 coding) still runs them as the server, and the server's account can read

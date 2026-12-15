@@ -96,6 +96,11 @@ pub struct ChatSendTurnRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub denied_tools: std::collections::HashSet<String>,
+    /// Where the turn's commands run (see `rpc_shell::command_policy`), set
+    /// by the HTTP API and never read from a request.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub command_reach: crate::agent::CommandReach,
 }
 
 /// How a turn ended: its final answer, or the error that stopped it.
@@ -190,6 +195,10 @@ pub struct TurnCaller {
     pub remote: bool,
     /// The server user, if any.
     pub user_id: Option<String>,
+    /// Tools the turn may not use, and where its commands run, as the HTTP
+    /// API decided for the caller (`rpc_shell::command_policy`).
+    pub denied_tools: std::collections::HashSet<String>,
+    pub command_reach: crate::agent::CommandReach,
 }
 
 impl TurnCaller {
@@ -203,6 +212,7 @@ impl TurnCaller {
         Self {
             remote: true,
             user_id: user_id.map(str::to_string),
+            ..Default::default()
         }
     }
 }
@@ -543,6 +553,7 @@ impl ChatTurnService {
             cfg.denied_tools.insert("fetch_url".into());
         }
         cfg.denied_tools.extend(req.denied_tools.iter().cloned());
+        cfg.command_reach = req.command_reach.clone();
         cfg.steering = steering;
 
         let delegate = interaction
@@ -632,7 +643,12 @@ impl ChatTurnService {
         host: HostTurnOptions,
         from: TurnCaller,
     ) -> Result<ChatTurnAck, String> {
-        let TurnCaller { remote, user_id } = from;
+        let TurnCaller {
+            remote,
+            user_id,
+            denied_tools,
+            command_reach,
+        } = from;
         let scope = self.core.scopes.get(user_id.as_deref())?;
         let user = &scope.db;
         let conversation_id = user.conversation_for_notebook(notebook_id)?;
@@ -646,6 +662,14 @@ impl ChatTurnService {
         .flatten();
         let settings = notebook_chat_settings(ui.as_ref(), notebook_id);
         let (workdir, folder) = match settings.picked_folder.clone() {
+            // A server user's picked folder is one of theirs, or none.
+            Some(dir) if user_id.is_some() => {
+                let dir = self.core.folder_for(user_id.as_deref(), &dir)?;
+                (
+                    Some(dir.to_string_lossy().into_owned()),
+                    NotebookFolder::Picked,
+                )
+            }
             Some(dir) => (Some(dir), NotebookFolder::Picked),
             None => {
                 let dir = notebook_work_dir(&scope.paths.notebook_work(), notebook_id)?;
@@ -661,7 +685,8 @@ impl ChatTurnService {
             .join("\n\n");
         let req = ChatSendTurnRequest {
             user_id,
-            denied_tools: Default::default(),
+            denied_tools,
+            command_reach,
             conversation_id,
             content,
             workdir,

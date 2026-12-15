@@ -218,6 +218,32 @@ pub trait CommandHost: Send + Sync {
         Err("this host can't run background commands".into())
     }
 
+    /// [`Self::run`], in the command sandbox, writing only in `folders`
+    /// (a server user's, `CommandReach::Confined`). A host that can't
+    /// confine refuses; it never runs such a command unconfined.
+    async fn run_confined(
+        &self,
+        _command: &str,
+        _cwd: &std::path::Path,
+        _folders: &[std::path::PathBuf],
+        _timeout_secs: u64,
+        _cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        Err("this computer can't hold a command to your folders".into())
+    }
+
+    /// [`Self::start_background`], confined as [`Self::run_confined`].
+    async fn start_background_confined(
+        &self,
+        _command: &str,
+        _cwd: &std::path::Path,
+        _owner: &str,
+        _watch: bool,
+        _folders: &[std::path::PathBuf],
+    ) -> Result<BackgroundStarted, String> {
+        Err("this computer can't hold a command to your folders".into())
+    }
+
     /// [`Self::run`], inside `sandbox` when one is given. A host with no
     /// sandbox refuses such a command; it never runs it unconfined.
     async fn run_sandboxed(

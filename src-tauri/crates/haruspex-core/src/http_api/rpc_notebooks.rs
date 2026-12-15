@@ -454,6 +454,14 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            // As a chat turn's: who may run commands, and where.
+            let (denied_tools, command_reach) =
+                crate::http_api::rpc_shell::command_policy(state, role);
+            let caller = crate::chat::turn::TurnCaller {
+                denied_tools,
+                command_reach,
+                ..crate::chat::turn::TurnCaller::browser(role.user_id())
+            };
             match state.chat.send_notebook_turn(
                 &a.notebook_id,
                 a.content,
@@ -462,7 +470,7 @@ pub async fn dispatch(
                 ))),
                 None,
                 HostTurnOptions::default(),
-                crate::chat::turn::TurnCaller::browser(role.user_id()),
+                caller,
             ) {
                 Ok(ack) => ok_json(ack),
                 Err(e) => err_500(state, &e),

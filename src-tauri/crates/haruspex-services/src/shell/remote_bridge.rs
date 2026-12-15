@@ -132,15 +132,7 @@ fn confined_spec(
         .filter(|c| haruspex_core::workspaces::inside(c, folders))
         .unwrap_or_else(|| first.clone());
     // Code puts a repository's worktrees beside it, in `<folder>-worktrees`.
-    let mut writable = folders.to_vec();
-    for folder in folders {
-        let mut name = folder.as_os_str().to_os_string();
-        name.push("-worktrees");
-        let worktrees = std::path::PathBuf::from(name);
-        if worktrees.is_dir() {
-            writable.push(worktrees);
-        }
-    }
+    let writable = crate::command_sandbox::with_worktrees(folders);
     let program = ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
         .into_iter()
         .find(|p| std::path::Path::new(p).exists())
@@ -424,6 +416,10 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             _ => return Ok(None),
         };
         Ok(Some(val))
+    }
+
+    fn owns(&self, session_id: u32, user_id: Option<&str>) -> bool {
+        self.shell.owned_by(session_id, user_id)
     }
 }
 

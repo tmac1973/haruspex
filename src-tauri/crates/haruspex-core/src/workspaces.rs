@@ -105,17 +105,9 @@ pub fn check_folder(
 }
 
 /// Whether `canon` is in one of `roots`, or in the `-worktrees` folder
-/// beside one.
+/// beside one (`tools::native::fs::inside_folders`).
 pub fn inside(canon: &Path, roots: &[PathBuf]) -> bool {
-    roots.iter().any(|root| {
-        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-        let worktrees = root.file_name().map(|name| {
-            let mut name = name.to_os_string();
-            name.push("-worktrees");
-            root.with_file_name(name)
-        });
-        canon.starts_with(&root) || worktrees.is_some_and(|w| canon.starts_with(w))
-    })
+    crate::tools::native::fs::inside_folders(canon, roots)
 }
 
 /// `roots` for a message.

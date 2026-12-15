@@ -122,6 +122,128 @@ fn local_port(url: &str) -> Option<u16> {
     local.then(|| url.port_or_known_default()).flatten()
 }
 
+impl OsCommandHost {
+    /// What a server user's command may reach: their folders and the
+    /// worktrees beside them; never the app's own folders or its account's
+    /// home.
+    fn confine(&self, folders: &[std::path::PathBuf]) -> crate::command_sandbox::Confine {
+        crate::command_sandbox::Confine {
+            writable: crate::command_sandbox::with_worktrees(folders),
+            readable: Vec::new(),
+            hidden: self.own.iter().filter_map(|d| d.path.clone()).collect(),
+            home: self.home.clone(),
+        }
+    }
+
+    /// A command's capture to its end, or its cancel's.
+    async fn finish(
+        &self,
+        capture: impl std::future::Future<Output = Result<crate::command_run::RunCommandResult, String>>,
+        command_id: String,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        tokio::pin!(capture);
+        let result = tokio::select! {
+            result = &mut capture => result,
+            _ = cancel.cancelled() => {
+                // Kills the process tree; the capture then ends with what it had.
+                if let Err(e) = code_tools::run_command_cancel(command_id).await {
+                    log::warn!("[run_command] cancel failed: {e}");
+                }
+                capture.await
+            }
+        }?;
+        Ok(CommandOutcome {
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exit_code: result.exit_code,
+            killed: result.killed,
+            duration_ms: result.duration_ms,
+            out_of_memory: result.out_of_memory,
+        })
+    }
+
+    /// A background command, confined when `confine` is given.
+    async fn start_background_in(
+        &self,
+        command: &str,
+        cwd: &Path,
+        owner: &str,
+        watch: bool,
+        confine: Option<crate::command_sandbox::Confine>,
+    ) -> Result<BackgroundStarted, String> {
+        let (cwd, wsl_distro) = match crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()) {
+            Some((distro, linux)) => (linux, Some(distro)),
+            None => (cwd.to_string_lossy().into_owned(), None),
+        };
+        let in_wsl = wsl_distro.is_some();
+        let memory_limit = self.memory_limit_percent();
+        let log_cap = code_tools::background::log_cap_bytes(
+            self.setting("codeBgLogCapMb")
+                .and_then(|v| v.as_u64())
+                .and_then(|mb| u32::try_from(mb).ok()),
+        );
+        let manager = &self.bg;
+        let (owner, command) = (owner.to_string(), command.to_string());
+        let started = match (confine, log_cap) {
+            (Some(confine), cap) => {
+                if in_wsl {
+                    return Err("A command held to your folders can't run in WSL.".into());
+                }
+                manager
+                    .start_confined(
+                        owner.clone(),
+                        cwd,
+                        command.clone(),
+                        Some(memory_limit),
+                        cap,
+                        confine,
+                    )
+                    .await
+            }
+            (None, Some(cap)) => {
+                manager
+                    .start_with_log_cap(
+                        owner.clone(),
+                        cwd,
+                        wsl_distro,
+                        command.clone(),
+                        Some(memory_limit),
+                        cap,
+                    )
+                    .await
+            }
+            (None, None) => {
+                manager
+                    .start(
+                        owner.clone(),
+                        cwd,
+                        wsl_distro,
+                        command.clone(),
+                        Some(memory_limit),
+                    )
+                    .await
+            }
+        }?;
+        // Only a window sends the turn a watch promises.
+        let watched = watch
+            && (self.watch)(BgWatch {
+                owner,
+                process_id: started.id.clone(),
+                command,
+                log_path: started.log_path.clone(),
+                started_at_ms: haruspex_core::time_util::now_ms_u64(),
+            });
+        Ok(BackgroundStarted {
+            // A WSL command's pid is the Windows relay, which `kill` in Linux
+            // can't reach.
+            process: (!in_wsl).then(|| format!("PID {}", started.pid)),
+            id: started.id,
+            watched,
+        })
+    }
+}
+
 #[async_trait]
 impl CommandHost for OsCommandHost {
     fn protected_targets(&self) -> ProtectedTargets {
@@ -175,60 +297,41 @@ impl CommandHost for OsCommandHost {
         owner: &str,
         watch: bool,
     ) -> Result<BackgroundStarted, String> {
-        let (cwd, wsl_distro) = match crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()) {
-            Some((distro, linux)) => (linux, Some(distro)),
-            None => (cwd.to_string_lossy().into_owned(), None),
-        };
-        let in_wsl = wsl_distro.is_some();
-        let memory_limit = self.memory_limit_percent();
-        let log_cap = code_tools::background::log_cap_bytes(
-            self.setting("codeBgLogCapMb")
-                .and_then(|v| v.as_u64())
-                .and_then(|mb| u32::try_from(mb).ok()),
+        self.start_background_in(command, cwd, owner, watch, None)
+            .await
+    }
+
+    async fn start_background_confined(
+        &self,
+        command: &str,
+        cwd: &Path,
+        owner: &str,
+        watch: bool,
+        folders: &[std::path::PathBuf],
+    ) -> Result<BackgroundStarted, String> {
+        let confine = self.confine(folders);
+        self.start_background_in(command, cwd, owner, watch, Some(confine))
+            .await
+    }
+
+    async fn run_confined(
+        &self,
+        command: &str,
+        cwd: &Path,
+        folders: &[std::path::PathBuf],
+        timeout_secs: u64,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        let command_id = uuid::Uuid::new_v4().to_string();
+        let capture = crate::command_run::run_command_capture_confined(
+            command.to_string(),
+            cwd.to_string_lossy().into_owned(),
+            Some(timeout_secs),
+            command_id.clone(),
+            Some(self.memory_limit_percent()),
+            self.confine(folders),
         );
-        let manager = &self.bg;
-        let (owner, command) = (owner.to_string(), command.to_string());
-        let started = match log_cap {
-            Some(cap) => {
-                manager
-                    .start_with_log_cap(
-                        owner.clone(),
-                        cwd,
-                        wsl_distro,
-                        command.clone(),
-                        Some(memory_limit),
-                        cap,
-                    )
-                    .await
-            }
-            None => {
-                manager
-                    .start(
-                        owner.clone(),
-                        cwd,
-                        wsl_distro,
-                        command.clone(),
-                        Some(memory_limit),
-                    )
-                    .await
-            }
-        }?;
-        // Only a window sends the turn a watch promises.
-        let watched = watch
-            && (self.watch)(BgWatch {
-                owner,
-                process_id: started.id.clone(),
-                command,
-                log_path: started.log_path.clone(),
-                started_at_ms: haruspex_core::time_util::now_ms_u64(),
-            });
-        Ok(BackgroundStarted {
-            // A WSL command's pid is the Windows relay, which `kill` in Linux
-            // can't reach.
-            process: (!in_wsl).then(|| format!("PID {}", started.pid)),
-            id: started.id,
-            watched,
-        })
+        self.finish(capture, command_id, cancel).await
     }
 
     async fn sandbox_probe(&self) -> SandboxProbe {
@@ -267,25 +370,7 @@ impl CommandHost for OsCommandHost {
             Some(memory_limit),
             sandbox,
         );
-        tokio::pin!(capture);
-        let result = tokio::select! {
-            result = &mut capture => result,
-            _ = cancel.cancelled() => {
-                // Kills the process tree; the capture then ends with what it had.
-                if let Err(e) = code_tools::run_command_cancel(command_id).await {
-                    log::warn!("[run_command] cancel failed: {e}");
-                }
-                capture.await
-            }
-        }?;
-        Ok(CommandOutcome {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exit_code: result.exit_code,
-            killed: result.killed,
-            duration_ms: result.duration_ms,
-            out_of_memory: result.out_of_memory,
-        })
+        self.finish(capture, command_id, cancel).await
     }
 }
 

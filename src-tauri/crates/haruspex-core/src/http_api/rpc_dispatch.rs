@@ -390,9 +390,12 @@ pub async fn handle_rpc(
             } else {
                 None
             };
+            let (denied_tools, command_reach) =
+                crate::http_api::rpc_shell::command_policy(&state, &role);
             let req = ChatSendTurnRequest {
                 user_id: role.user_id().map(str::to_string),
-                denied_tools: crate::http_api::rpc_shell::denied_for(&role),
+                denied_tools,
+                command_reach,
                 conversation_id: parsed.conversation_id,
                 content: parsed.content,
                 workdir: validated_workdir,

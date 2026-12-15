@@ -155,6 +155,53 @@ impl CodeBgManager {
         memory_limit_percent: Option<u8>,
         log_cap: u64,
     ) -> Result<BgStarted, String> {
+        self.start_in(
+            owner,
+            cwd,
+            wsl_distro,
+            command,
+            memory_limit_percent,
+            log_cap,
+            None,
+        )
+        .await
+    }
+
+    /// `start_with_log_cap` in the command sandbox, writing only in
+    /// `confine`'s folders: a server user's background command. No
+    /// `log_cap` keeps the manager's own.
+    pub async fn start_confined(
+        &self,
+        owner: String,
+        cwd: String,
+        command: String,
+        memory_limit_percent: Option<u8>,
+        log_cap: Option<u64>,
+        confine: crate::command_sandbox::Confine,
+    ) -> Result<BgStarted, String> {
+        self.start_in(
+            owner,
+            cwd,
+            None,
+            command,
+            memory_limit_percent,
+            log_cap.unwrap_or(self.log_cap),
+            Some(confine),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_in(
+        &self,
+        owner: String,
+        cwd: String,
+        wsl_distro: Option<String>,
+        command: String,
+        memory_limit_percent: Option<u8>,
+        log_cap: u64,
+        confine: Option<crate::command_sandbox::Confine>,
+    ) -> Result<BgStarted, String> {
         if owner.trim().is_empty() {
             return Err("A background command needs an owning session.".into());
         }
@@ -186,6 +233,11 @@ impl CodeBgManager {
             script(&command, &id)
         };
         let cmd = super::build_shell_command(&line, &cwd, shell.as_ref(), memory_limit_percent);
+        // Inside the memory scope, as a sandboxed run_command is.
+        let cmd = match &confine {
+            Some(confine) => crate::command_sandbox::confined(cmd, confine)?,
+            None => cmd,
+        };
         // The host's memory ceiling is a host-Linux scope; a WSL process's is
         // set inside the distro, by its wrapper.
         let limit = memory_limit_percent
