@@ -50,24 +50,18 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 
 // The task notices and store, reduced to what the chat store uses: the test
-// queues a notice and calls the handler the store registered.
+// calls the handler the store registered.
 const tasks = vi.hoisted(() => ({
-	handler: null as ((owner: string) => void) | null,
-	pending: new Map<string, string>()
+	handler: null as ((owner: string) => void) | null
 }));
 vi.mock('#lib/tasks/notices.ts', () => ({
 	setChatTaskHandler: (fn: (owner: string) => void) => {
 		tasks.handler = fn;
 		return () => {};
-	},
-	takeNotices: async (owner: string) => {
-		const text = tasks.pending.get(owner) ?? '';
-		tasks.pending.delete(owner);
-		return { text, images: [] };
 	}
 }));
 vi.mock('#lib/tasks/store.svelte.ts', () => ({
-	hasPendingNotices: (owner: string) => tasks.pending.has(owner),
+	hasPendingNotices: () => false,
 	initTasks: async () => {},
 	ownersWithNotices: () => [],
 	getTasks: () => []
@@ -213,78 +207,32 @@ describe('concurrent chat conversations', () => {
 	});
 
 	/** A video task ended for `id`. */
-	function taskEnded(id: string, notice: string): void {
-		tasks.pending.set(`chat:${id}`, notice);
+	function taskEnded(id: string): void {
 		tasks.handler!(`chat:${id}`);
 	}
 
-	it('runs a notice turn in an idle conversation that is not open, and says so', async () => {
-		const { finish } = await heldTurns();
-		const chat = await setup();
-		await chat.initChatStore();
-
-		const a = chat.createConversation();
-		const b = chat.createConversation();
-		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
-		await settle();
-
-		expect(chat.getActiveConversationId()).toBe(b);
-		expect(chat.getRun(a).generating).toBe(true);
-		expect(toasts.showToast).toHaveBeenCalledWith(
-			chat.noticeToast('New chat'),
-			expect.objectContaining({ actionLabel: 'Open' })
-		);
-
-		finish.get(a)!();
-		await settle();
-		const conv = chat.getConversations().find((c) => c.id === a)!;
-		expect(conv.messages[0].content).toBe('Video render finished: /tmp/a.mp4.');
-		expect(conv.unread).toBe(true);
-	});
-
-	it('holds a notice for a busy conversation until its turn ends', async () => {
-		const { finish, runLiveCoreChatTurn } = await heldTurns();
-		const chat = await setup();
-		await chat.initChatStore();
-
-		const a = chat.createConversation();
-		const sent = chat.sendMessage('first');
-		await settle();
-		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
-		await settle();
-		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
-
-		finish.get(a)!();
-		await sent;
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(2);
-		const conv = chat.getConversations().find((c) => c.id === a)!;
-		expect(conv.messages.map((m) => m.content).slice(0, 3)).toEqual([
-			'first',
-			`answer in ${a}`,
-			'Video render finished: /tmp/a.mp4.'
-		]);
-	});
-
-	it('holds notices after the user stops a turn', async () => {
+	it('announces a task that ended in a chat that is not open, and runs no turn itself', async () => {
 		const { runLiveCoreChatTurn } = await heldTurns();
 		const chat = await setup();
 		await chat.initChatStore();
 
 		const a = chat.createConversation();
-		const sent = chat.sendMessage('first');
+		const b = chat.createConversation();
+		taskEnded(a);
 		await settle();
-		chat.cancelGeneration(a);
-		await sent;
-		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
-		expect(chat.getRun(a).busy).toBe(false);
+
+		expect(chat.getActiveConversationId()).toBe(b);
+		// Core gives the notice turn; this window only hears of it.
+		expect(runLiveCoreChatTurn).not.toHaveBeenCalled();
+		expect(chat.getRun(a).generating).toBe(false);
+		expect(toasts.showToast).toHaveBeenCalledWith(
+			chat.noticeToast('New chat'),
+			expect.objectContaining({ actionLabel: 'Open' })
+		);
+		expect(chat.getConversations().find((c) => c.id === a)!.unread).toBe(true);
 	});
 
-	it('marks an answer core stopped at the turn limit, and holds notices until Continue', async () => {
+	it('marks an answer core stopped at the turn limit', async () => {
 		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options: CoreChatTurnArgs) => {
 			const text = `answer in ${options.conversationId}`;
@@ -299,24 +247,6 @@ describe('concurrent chat conversations', () => {
 		await chat.sendMessage('first');
 		const conv = () => chat.getConversations().find((c) => c.id === a)!;
 		expect(conv().messageStops[1]).toBe('max_iterations');
-
-		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
-
-		// Continue runs a turn of its own; the notice follows it.
-		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options: CoreChatTurnArgs) => {
-			options.onDelta('done');
-			options.onComplete?.(null);
-			return 'done';
-		});
-		await chat.continueTurn(a);
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(3);
-		expect(conv().messageStops[3]).toBeUndefined();
-		expect(conv().messages.map((m) => m.content)).toContain('Video render finished: /tmp/a.mp4.');
 	});
 
 	it('marks an answer core stopped early as such', async () => {

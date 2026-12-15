@@ -21,11 +21,7 @@ import {
 	lastUserImages,
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
-import {
-	heldNotices,
-	markUnreadUnlessOpen,
-	type Conversation
-} from '#lib/stores/chat/state.svelte.ts';
+import { markUnreadUnlessOpen, type Conversation } from '#lib/stores/chat/state.svelte.ts';
 import type { AgentStopReason } from '#lib/agent/turnTypes.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
@@ -164,10 +160,7 @@ function commitReply(
 	if (completedSteps.length > 0) conversation.messageSteps[msgIdx] = completedSteps;
 	const stats = computeStats(turnStats);
 	if (stats) conversation.messageStats[msgIdx] = stats;
-	if (stop) {
-		conversation.messageStops[msgIdx] = stop;
-		heldNotices.add(conversation.id);
-	}
+	if (stop) conversation.messageStops[msgIdx] = stop;
 	conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
 	conversation.searchSteps = [];
 	markUnreadUnlessOpen(conversation);

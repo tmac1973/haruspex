@@ -560,6 +560,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             Arc::new(CoreNoticeTurns {
                 code: code.clone(),
                 core: core.clone(),
+                gate_shell: true,
             }),
         )
     };
@@ -577,8 +578,11 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
                 code: CoreNoticeTurns {
                     code: code.clone(),
                     core: core.clone(),
+                    gate_shell: true,
                 },
             }),
+            // A task saved with no policy runs no commands here.
+            Default::default(),
         )
     };
     task_notices.start();

@@ -884,8 +884,8 @@ the task and with that turn's tools and command reach. Several tasks that
 end together share one turn. The turn waits while the chat or session has
 a turn running, and core saves it, so every browser with the chat or
 session open sees it, and none takes the notice for itself: two devices
-see the same turn, and neither runs it twice. Unlike the app, a chat whose
-last answer was stopped doesn't hold the notice for the next message. A
+see the same turn, and neither runs it twice. The desktop app gives the
+turn the same way. A
 turn that can't run, because no model answers, is tried again after 30
 seconds, then after twice as long each time; after six tries the server
 gives up and logs a warning, and the task's card still shows how it ended.

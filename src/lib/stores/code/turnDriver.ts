@@ -10,9 +10,7 @@ import {
 	consumeWatches,
 	peekCompletedCodeWatches
 } from '#lib/shell/backgroundWatch.ts';
-import { takeNotices } from '#lib/tasks/notices.ts';
 import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
-import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { attachCoreCodeTurn, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
@@ -143,7 +141,11 @@ export async function sendToSession(
 	if (namesFrom && !sent) host.named = false;
 }
 
-/** Deliver waiting watched commands, background tasks, and PR auto-fix events. */
+/**
+ * Deliver waiting watched commands and PR auto-fix events. A background
+ * task's notice turn is core's (`host_tools::task_notices`), and arrives
+ * like any turn core starts (`noticeTurnWatch.ts`).
+ */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
 	if (host.subtaskNotices.length > 0) {
@@ -153,7 +155,6 @@ export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<
 	}
 	const completed = peekCompletedCodeWatches(host.id);
 	if (completed.length === 0) {
-		if (await flushTaskNoticesOn(host)) return;
 		await flushPrEventsOn(host);
 		return;
 	}
@@ -167,22 +168,6 @@ export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<
 	if (host.busy || host.closed) return;
 	consumeWatches(completed.map((w) => w.id));
 	await runSessionTurn(host, { role: 'user', content: body });
-}
-
-async function flushTaskNoticesOn(host: CodeSessionHost): Promise<boolean> {
-	const owner = `code:${host.id}`;
-	if (!hasPendingNotices(owner)) return false;
-	host.flushing = true;
-	let notice: { text: string; images: string[] };
-	try {
-		notice = await takeNotices(owner);
-	} finally {
-		host.flushing = false;
-	}
-	if (!notice.text) return false;
-	if (host.busy) steerOrQueue(host, notice);
-	else await runSessionTurn(host, userMessage(notice.text, notice.images));
-	return true;
 }
 
 /** Auto-fix (#1391): hand pending PR events to a turn once idle. */

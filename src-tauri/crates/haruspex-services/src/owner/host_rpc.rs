@@ -471,11 +471,6 @@ struct TaskOwner {
     owner: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct TaskOwned {
-    owner: String,
-}
-
 /// `preview_serve`: a page of a Code session's, relative to its folder. The
 /// folder is the session's own, read from the caller's tables: a browser
 /// can't name one.
@@ -609,7 +604,6 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // session takes when it opens in the browser.
     ("task_list", HostRpcAccess::Read),
     ("task_cancel", HostRpcAccess::Drive),
-    ("task_take_notices", HostRpcAccess::Drive),
     // Code's web preview: a session's page, on this server's own origin.
     ("preview_serve", HostRpcAccess::Drive),
 ];
@@ -853,10 +847,6 @@ async fn call(
         "task_cancel" => {
             let a: CallId = parse(args)?;
             to_json(tasks(e)?.for_user(who).cancel(&a.id))
-        }
-        "task_take_notices" => {
-            let a: TaskOwned = parse(args)?;
-            to_json(tasks(e)?.for_user(who).take_notices(&a.owner))
         }
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;

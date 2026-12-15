@@ -11,7 +11,7 @@ import {
 import { resetSandbox } from '#lib/sandbox/sandbox.ts';
 import { resetContextUsage, setContextUsage } from '#lib/stores/context.svelte.ts';
 import { ChatRun } from '#lib/stores/chatRun.svelte.ts';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { dbSetUnread, dbSetWorkingDir } from '#lib/stores/db.ts';
 
@@ -82,7 +82,6 @@ export const runs = new SvelteMap<string, ChatRun>();
 export const IDLE = new ChatRun();
 let exhaustiveResearch = $state(false);
 let pendingDraft = $state<{ conversationId: string; text: string } | null>(null);
-export const heldNotices = new SvelteSet<string>();
 let viewedOnWeb: string | null = null;
 
 export function getConversations(): Conversation[] {
@@ -251,9 +250,7 @@ export function markUnreadUnlessOpen(conversation: Conversation): void {
 
 export function cancelGeneration(id = getActiveConversationId()): void {
 	if (!id) return;
-	const run = runs.get(id);
-	if (run?.busy) heldNotices.add(id);
-	run?.cancel();
+	runs.get(id)?.cancel();
 }
 
 export function resolveCheckpoint(

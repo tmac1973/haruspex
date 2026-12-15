@@ -452,7 +452,7 @@ impl OwnerTurns for CoreOwnerTurns {
         // As for a browser's turn: no commands at all while the remote shell
         // is off, though it was on when the task started.
         let (mut denied, mut reach) = (denied, reach);
-        if !self.core().remote_shell_allowed() {
+        if self.code.gate_shell && !self.core().remote_shell_allowed() {
             denied.extend(haruspex_core::tools::reach::command_tools());
             reach = haruspex_core::agent::CommandReach::Denied;
         }
@@ -488,6 +488,9 @@ struct Failing {
 struct Inner {
     tasks: BackgroundTasks,
     turns: Arc<dyn OwnerTurns>,
+    /// What a task saved with no policy of its own gets (one the desktop's
+    /// window created: its own turns).
+    default_policy: TurnPolicy,
     /// Owners whose notice turn runs now.
     delivering: Mutex<HashSet<OwnerKey>>,
     failing: Mutex<HashMap<OwnerKey, Failing>>,
@@ -501,14 +504,26 @@ struct Inner {
 pub struct TaskNoticer(Arc<Inner>);
 
 impl TaskNoticer {
-    pub fn new(tasks: BackgroundTasks, turns: Arc<dyn OwnerTurns>) -> Self {
-        Self::with_retry(tasks, turns, FIRST_RETRY)
+    /// `default_policy` is what a task with no policy in its spec gets: on
+    /// the server none (no commands), on the desktop the window's own reach.
+    pub fn new(
+        tasks: BackgroundTasks,
+        turns: Arc<dyn OwnerTurns>,
+        default_policy: TurnPolicy,
+    ) -> Self {
+        Self::with_retry(tasks, turns, default_policy, FIRST_RETRY)
     }
 
-    fn with_retry(tasks: BackgroundTasks, turns: Arc<dyn OwnerTurns>, first: Duration) -> Self {
+    fn with_retry(
+        tasks: BackgroundTasks,
+        turns: Arc<dyn OwnerTurns>,
+        default_policy: TurnPolicy,
+        first: Duration,
+    ) -> Self {
         Self(Arc::new(Inner {
             tasks,
             turns,
+            default_policy,
             delivering: Mutex::new(HashSet::new()),
             failing: Mutex::new(HashMap::new()),
             first_retry: first,
@@ -582,7 +597,7 @@ impl TaskNoticer {
         } else {
             // The policy of the turn that started the first of them: one
             // turn's tasks all have the same.
-            let policy = TurnPolicy::of(&tasks[0]);
+            let policy = TurnPolicy::of(&tasks[0]).unwrap_or_else(|| self.0.default_policy.clone());
             self.0
                 .turns
                 .run(user.clone(), owner.clone(), notice, policy)
@@ -684,7 +699,12 @@ mod tests {
     fn setup(first_retry: Duration) -> (TaskNoticer, BackgroundTasks, Arc<FakeTurns>) {
         let tasks = registry();
         let turns = Arc::new(FakeTurns::default());
-        let noticer = TaskNoticer::with_retry(tasks.clone(), turns.clone(), first_retry);
+        let noticer = TaskNoticer::with_retry(
+            tasks.clone(),
+            turns.clone(),
+            TurnPolicy::default(),
+            first_retry,
+        );
         (noticer, tasks, turns)
     }
 
@@ -891,11 +911,25 @@ mod tests {
             .unwrap();
         tick(&noticer).await;
         assert_eq!(turns.policies.lock().unwrap()[0], policy);
-        // One saved with none runs no commands.
+        // One saved with none runs no commands on the server.
         assert_eq!(
             TurnPolicy::default().command_reach(),
             haruspex_core::agent::CommandReach::Denied
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_with_no_policy_gets_the_noticers_default() {
+        let tasks = registry();
+        let turns = Arc::new(FakeTurns::default());
+        let own = TurnPolicy {
+            reach: crate::tasks::SavedReach::Own,
+            ..TurnPolicy::default()
+        };
+        let noticer = TaskNoticer::new(tasks.clone(), turns.clone(), own.clone());
+        end(&tasks, "chat:c1", "Song", TaskState::Cancelled);
+        tick(&noticer).await;
+        assert_eq!(turns.policies.lock().unwrap()[0], own);
     }
 
     fn task(kind: TaskKind, state: TaskState, result: Value, spec: Value) -> BackgroundTask {

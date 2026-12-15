@@ -440,6 +440,39 @@ pub fn run() {
                     }),
                 ));
             }
+            // A background task's notice turn, which core gives in its chat or
+            // Code session; no window or browser takes it.
+            {
+                use haruspex_services::host_tools::command_watch::CoreNoticeTurns;
+                use haruspex_services::host_tools::task_notices::{CoreOwnerTurns, TaskNoticer};
+                use std::sync::Arc;
+                let core = app.state::<Arc<haruspex_core::HaruspexCore>>().inner().clone();
+                let noticer = TaskNoticer::new(
+                    app.state::<tasks::BackgroundTasks>().inner().clone(),
+                    Arc::new(CoreOwnerTurns {
+                        chat: app
+                            .state::<Arc<haruspex_core::chat::ChatTurnService>>()
+                            .inner()
+                            .clone(),
+                        code: CoreNoticeTurns {
+                            code: app
+                                .state::<Arc<haruspex_core::code::CodeTurnService>>()
+                                .inner()
+                                .clone(),
+                            core,
+                            gate_shell: false,
+                        },
+                    }),
+                    // The window's own tasks: its reach, as its turns have it.
+                    tasks::TurnPolicy {
+                        reach: tasks::SavedReach::Own,
+                        ..Default::default()
+                    },
+                );
+                let start = noticer.clone();
+                tauri::async_runtime::spawn(async move { start.start() });
+                app.manage(noticer);
+            }
             // The model's scratch folder: created, and pruned of old sessions.
             if let Ok(cache) = app.path().app_cache_dir() {
                 fs_tools::scratch::init(&cache);
@@ -1522,6 +1555,9 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
     // Let the machine sleep again if a run was still holding the
     // inhibit when the window closed.
     app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
+    // What ends from here on is told at the next launch.
+    app.state::<haruspex_services::host_tools::task_notices::TaskNoticer>()
+        .stop();
     // A render's melt is kill_on_drop, but managed state need not
     // drop at exit.
     app.state::<tasks::BackgroundTasks>().cancel_all();

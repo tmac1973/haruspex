@@ -13,9 +13,9 @@ import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
-import { setChatTaskHandler, takeNotices } from '#lib/tasks/notices.ts';
+import { setChatTaskHandler } from '#lib/tasks/notices.ts';
 import type { BackgroundTask } from '#lib/tasks/types.ts';
-import { hasPendingNotices, initTasks, ownersWithNotices } from '#lib/tasks/store.svelte.ts';
+import { initTasks } from '#lib/tasks/store.svelte.ts';
 import { initDb, dbAdoptWorkingDir, type DbConversationSummary } from '#lib/stores/db.ts';
 import { ALL_CHAT_CAPABILITIES, type ChatSource } from '#lib/chat/source.ts';
 import {
@@ -33,14 +33,13 @@ import {
 	getIsWaitingForSlot,
 	getLastTurnFailed,
 	getQueuedForStartup,
-	getRun,
 	getSearchSteps,
 	getStreamingContent,
 	hasConversationDraft,
-	heldNotices,
 	isActiveConversationRemembered,
 	isActiveConversationRemote,
 	loadSharedWorkingDir,
+	markUnreadUnlessOpen,
 	registerStartupDispatcher,
 	resolveCheckpoint,
 	runFor,
@@ -57,8 +56,7 @@ import {
 	noticeToast,
 	rewindConversation,
 	setActiveConversation,
-	setConversationMemoryEnabled,
-	setDeliverNoticesHandler
+	setConversationMemoryEnabled
 } from '#lib/stores/chat/conversations.ts';
 import {
 	commitPartialOnAbort,
@@ -74,14 +72,11 @@ function queueTurnForStartup(run: ChatRun): void {
 	run.clearError();
 }
 
-async function deliverNotices(id: string): Promise<void> {
-	const owner = `chat:${id}`;
-	if (getRun(id).busy || heldNotices.has(id) || !hasPendingNotices(owner)) return;
-	if (!getConversations().some((c) => c.id === id)) return;
-	const notice = await takeNotices(owner);
-	if (notice.text) await sendMessageTo(id, notice.text, notice.images);
-}
-
+/**
+ * A task of a chat's ended. Core gives the chat its notice turn
+ * (`host_tools::task_notices`), which reaches the chat as any other
+ * device's turn does (`liveSync.ts`); here it is only announced.
+ */
 function onTaskEnded(owner: string, task?: BackgroundTask): void {
 	const id = owner.slice('chat:'.length);
 	const conv = getConversations().find((c) => c.id === id);
@@ -92,7 +87,7 @@ function onTaskEnded(owner: string, task?: BackgroundTask): void {
 			onAction: () => void setActiveConversation(id)
 		});
 	}
-	void deliverNotices(id);
+	markUnreadUnlessOpen(conv);
 }
 
 export async function initChatStore(): Promise<void> {
@@ -134,17 +129,12 @@ export async function initChatStore(): Promise<void> {
 	}
 	setChatTaskHandler(onTaskEnded);
 	startChatLiveSync();
-	void initTasks()
-		.then(() => {
-			for (const owner of ownersWithNotices('chat:')) void deliverNotices(owner.slice(5));
-		})
-		.catch((e: unknown) => console.warn('chat: could not deliver waiting notices:', e));
+	void initTasks().catch((e: unknown) => console.warn('chat: could not load background tasks:', e));
 }
 
 /** Run one agent turn against the conversation's existing history. */
 async function runCurrentTurn(conversation: Conversation): Promise<void> {
 	const run = runFor(conversation.id);
-	heldNotices.delete(conversation.id);
 	const signal = resetTurnState(conversation, run);
 	const exhaustive = getExhaustiveResearch();
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
@@ -162,13 +152,11 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 		conversation.updatedAt = Date.now();
 		if (!run.busy) {
 			run.handBack(run.takeSteering());
-			setTimeout(() => void deliverNotices(conversation.id), 0);
 		}
 	}
 }
 
 registerStartupDispatcher(runCurrentTurn);
-setDeliverNoticesHandler(deliverNotices);
 
 /** Resume after a turn-limit / forced stop. */
 export function continueTurn(id = getActiveConversationId()): Promise<boolean> {
