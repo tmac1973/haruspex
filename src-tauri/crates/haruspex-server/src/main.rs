@@ -744,8 +744,40 @@ mod tests {
         .unwrap();
         assert!(qr["size"].as_u64().unwrap() >= 21);
 
+        // A new link address changes the certificate: the answer comes
+        // first, and the server restarts with it just after.
+        let before = api::status(&owner).fingerprint.unwrap();
+        let named = serde_json::json!({ "config": {
+            "token": "a-link-token",
+            "access": {
+                "mode": "tokens",
+                "trustedHosts": [],
+                "extraHost": "chat.example.com",
+                "trustedSettings": false
+            }
+        } });
+        let answer = call("remote_start", named).await.unwrap();
+        assert_eq!(answer["running"], true);
+        assert_eq!(answer["port"], port);
+        let mut after = before.clone();
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if let Some(f) = api::status(&owner).fingerprint {
+                after = f;
+            }
+            if after != before {
+                break;
+            }
+        }
+        assert_ne!(after, before, "the server never took the new name");
+        let on = call("remote_status", serde_json::json!({})).await.unwrap();
+        assert_eq!(on["running"], true);
+        assert_eq!(on["bindAll"], false);
+
         let off = call("remote_stop", serde_json::json!({})).await.unwrap();
         assert_eq!(off["running"], false);
+        // Dropping the name restarts it too, just after.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         assert!(!server.auth.guests().enabled());
         // Remote control still serves.
         assert!(api::status(&owner).running);

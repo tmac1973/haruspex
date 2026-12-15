@@ -796,7 +796,11 @@ only, guests need a reverse proxy in front of it.
 The link names the address the administrator's browser reached the server
 at, so behind a reverse proxy it is the proxy's public address, with no
 port of the server's. If that address is loopback (`localhost`, or an SSH
-tunnel), the link names the server's network address and port instead. Set
+tunnel), the link names the server's network address and port instead, or,
+on a server that listens on this computer only, the page asks for a Link
+address. A new Link address gives the server's own certificate a new name,
+so the server restarts just after the page saves it. With the certificate
+the server makes, browsers warn about the new one once. Set
 Settings → Guest chat → Link address to name another: a bare name
 (`box.lan`) gets the server's port, and a full address
 (`https://chat.example.com`) is used as typed. With your own certificate
