@@ -523,10 +523,25 @@ const BROWSER_CONSENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 type SignInTask = tokio::task::JoinHandle<Result<GoogleSignIn, String>>;
 
-/// Sign-ins a browser started and hasn't waited for yet, by
-/// [`browser_key`].
-fn browser_sign_ins() -> &'static Mutex<HashMap<String, SignInTask>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, SignInTask>>> = OnceLock::new();
+/// A browser's sign-in while it runs. The task goes to whoever waits; the
+/// abort handle stays, so Cancel still stops it while the browser waits.
+struct Running {
+    abort: tokio::task::AbortHandle,
+    task: Option<SignInTask>,
+}
+
+impl Running {
+    fn new(task: SignInTask) -> Self {
+        Self {
+            abort: task.abort_handle(),
+            task: Some(task),
+        }
+    }
+}
+
+/// Sign-ins a browser started, by [`browser_key`], until they end.
+fn browser_sign_ins() -> &'static Mutex<HashMap<String, Running>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Running>>> = OnceLock::new();
     RUNNING.get_or_init(Default::default)
 }
 
@@ -595,8 +610,11 @@ pub async fn browser_sign_in_start(
         })
     });
     let key = browser_key(owner.as_deref(), &account_id);
-    if let Some(old) = browser_sign_ins().lock_or_recover().insert(key, task) {
-        old.abort();
+    if let Some(old) = browser_sign_ins()
+        .lock_or_recover()
+        .insert(key, Running::new(task))
+    {
+        old.abort.abort();
     }
     Ok(GoogleBrowserSignIn { url, paste })
 }
@@ -606,11 +624,24 @@ pub async fn browser_sign_in_wait(
     account_id: &str,
     owner: Option<&str>,
 ) -> Result<GoogleSignIn, String> {
+    let key = browser_key(owner, account_id);
     let task = browser_sign_ins()
         .lock_or_recover()
-        .remove(&browser_key(owner, account_id))
+        .get_mut(&key)
+        .and_then(|r| r.task.take())
         .ok_or("No Google sign-in is running for that account. Start it again.")?;
-    match task.await {
+    let abort = task.abort_handle();
+    let outcome = task.await;
+    // Forget it, unless a new sign-in for this account took its place.
+    let mut running = browser_sign_ins().lock_or_recover();
+    if running
+        .get(&key)
+        .is_some_and(|r| r.abort.id() == abort.id())
+    {
+        running.remove(&key);
+    }
+    drop(running);
+    match outcome {
         Ok(result) => result,
         Err(e) if e.is_cancelled() => Err("Google sign-in was cancelled.".into()),
         Err(e) => Err(format!("Google sign-in stopped: {e}")),
@@ -619,11 +650,11 @@ pub async fn browser_sign_in_wait(
 
 /// Stop a browser's sign-in, if one is running for this account.
 pub fn browser_sign_in_cancel(account_id: &str, owner: Option<&str>) {
-    if let Some(task) = browser_sign_ins()
+    if let Some(running) = browser_sign_ins()
         .lock_or_recover()
         .remove(&browser_key(owner, account_id))
     {
-        task.abort();
+        running.abort.abort();
     }
 }
 
@@ -661,7 +692,9 @@ mod tests {
                 has_contacts: false,
             })
         });
-        browser_sign_ins().lock_or_recover().insert(key, task);
+        browser_sign_ins()
+            .lock_or_recover()
+            .insert(key, Running::new(task));
         assert!(browser_sign_in_wait("dav-1", Some("bob")).await.is_err());
         assert!(browser_sign_in_wait("dav-1", None).await.is_err());
         let done = browser_sign_in_wait("dav-1", Some("ann")).await.unwrap();
@@ -673,16 +706,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_cancelled_browser_sign_in_says_so() {
+    async fn cancel_stops_a_sign_in_the_browser_is_waiting_on() {
         let task: SignInTask = tokio::spawn(async {
             tokio::time::sleep(Duration::from_secs(60)).await;
             Err("never".to_string())
         });
         browser_sign_ins()
             .lock_or_recover()
-            .insert(browser_key(None, "dav-c"), task);
+            .insert(browser_key(None, "dav-c"), Running::new(task));
+        let waiting = tokio::spawn(browser_sign_in_wait("dav-c", None));
+        tokio::time::sleep(Duration::from_millis(50)).await;
         browser_sign_in_cancel("dav-c", None);
-        assert!(browser_sign_in_wait("dav-c", None).await.is_err());
+        let outcome = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the wait ends")
+            .unwrap();
+        assert_eq!(
+            outcome.err().as_deref(),
+            Some("Google sign-in was cancelled.")
+        );
+        assert!(!browser_sign_ins()
+            .lock_or_recover()
+            .contains_key(&browser_key(None, "dav-c")));
     }
 
     #[test]
