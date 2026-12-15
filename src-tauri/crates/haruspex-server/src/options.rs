@@ -53,6 +53,13 @@ usage: haruspex-server [options]
                     serve Prometheus metrics at /api/v1/metrics to a scraper
                     that sends the token in FILE (its first line, 16
                     characters or more) as Authorization: Bearer
+  --notify-email-to ADDR
+                    email job notices to ADDR as well as logging them:
+                    gathered for a minute into one email, at most 6 an hour
+  --notify-email-account ACCOUNT
+                    send them from this admin email account (its address,
+                    label or id; it needs Allow sending in Settings →
+                    Integrations → Email); default: the first that has it
   --pair NAME       add a device and print a link that pairs a browser with it
                     (a server with no users only)
   --admin           with --pair: the device administers the server (every
@@ -131,6 +138,10 @@ pub struct Options {
     pub config: Option<PathBuf>,
     /// `--metrics-token-file`: where `/api/v1/metrics`' token is.
     pub metrics_token_file: Option<PathBuf>,
+    /// `--notify-email-to`: where job notices are emailed.
+    pub notify_email_to: Option<String>,
+    /// `--notify-email-account`: the admin account they're sent from.
+    pub notify_email_account: Option<String>,
     /// Where users' own folders are made (`workspaces`).
     pub workspaces: Option<PathBuf>,
     pub resources: Option<PathBuf>,
@@ -176,6 +187,10 @@ impl Options {
                 "--config" => o.config = Some(value("--config")?.into()),
                 "--metrics-token-file" => {
                     o.metrics_token_file = Some(value("--metrics-token-file")?.into())
+                }
+                "--notify-email-to" => o.notify_email_to = Some(value("--notify-email-to")?),
+                "--notify-email-account" => {
+                    o.notify_email_account = Some(value("--notify-email-account")?)
                 }
                 "--resources" => o.resources = Some(value("--resources")?.into()),
                 "--workspaces" => o.workspaces = Some(value("--workspaces")?.into()),
@@ -278,6 +293,8 @@ impl Options {
                 || o.cert.is_some()
                 || o.key.is_some()
                 || o.metrics_token_file.is_some()
+                || o.notify_email_to.is_some()
+                || o.notify_email_account.is_some()
                 || !o.trusted_proxies.is_empty())
         {
             return Err(
@@ -335,6 +352,9 @@ impl Options {
             }
             Err(_) => {}
         }
+        if o.notify_email_account.is_some() && o.notify_email_to.is_none() {
+            return Err("notify-email-account needs notify-email-to".into());
+        }
         Ok(o)
     }
 
@@ -357,6 +377,11 @@ impl Options {
             .metrics_token_file
             .take()
             .or(rel(file.metrics_token_file));
+        self.notify_email_to = self.notify_email_to.take().or(file.notify_email_to);
+        self.notify_email_account = self
+            .notify_email_account
+            .take()
+            .or(file.notify_email_account);
         if self.port.is_none() {
             self.port = match file.port {
                 Some(0) => return Err(at("port 0 is not a port".into())),
@@ -449,6 +474,8 @@ struct FileConfig {
     key: Option<PathBuf>,
     trusted_proxy: Option<Vec<String>>,
     metrics_token_file: Option<PathBuf>,
+    notify_email_to: Option<String>,
+    notify_email_account: Option<String>,
 }
 
 /// Remote control as Settings saved it, always on, with the command line's
@@ -731,6 +758,8 @@ mod tests {
             key = "/etc/h/privkey.pem"
             trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
             metrics-token-file = "metrics-token"
+            notify-email-to = "admin@example.com"
+            notify-email-account = "Server mail"
             "#,
         )
         .unwrap();
@@ -751,6 +780,31 @@ mod tests {
             o.metrics_token_file,
             Some("/etc/haruspex-server/metrics-token".into())
         );
+        assert_eq!(o.notify_email_to.as_deref(), Some("admin@example.com"));
+        assert_eq!(o.notify_email_account.as_deref(), Some("Server mail"));
+    }
+
+    #[test]
+    fn notices_are_emailed_only_when_an_address_is_given() {
+        let o = Options::parse(args(&[])).unwrap();
+        assert_eq!(o.notify_email_to, None);
+        let o = Options::parse(args(&[
+            "--notify-email-to",
+            "admin@example.com",
+            "--notify-email-account",
+            "ops@example.com",
+        ]))
+        .unwrap();
+        assert_eq!(o.notify_email_to.as_deref(), Some("admin@example.com"));
+        assert_eq!(o.notify_email_account.as_deref(), Some("ops@example.com"));
+        assert!(Options::parse(args(&["users", "--notify-email-to", "a@b.c"])).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("config.toml");
+        std::fs::write(&empty, "").unwrap();
+        let config = empty.to_string_lossy().to_string();
+        let err =
+            Options::load(args(&["--config", &config, "--notify-email-account", "x"])).unwrap_err();
+        assert!(err.contains("needs notify-email-to"), "{err}");
     }
 
     #[test]

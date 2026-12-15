@@ -365,6 +365,8 @@ cert = "/var/lib/haruspex-server/tls/fullchain.pem"
 key = "/var/lib/haruspex-server/tls/privkey.pem"
 trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
 metrics-token-file = "metrics-token"
+notify-email-to = "admin@example.com"
+# notify-email-account = "server@example.com"
 # resources = "/opt/haruspex-server"
 # web = "/opt/haruspex-server/build"
 ```
@@ -434,6 +436,31 @@ the token.
 
 Every number is a count across all users. No metric names a user, a chat,
 a model or a setting.
+
+## Email job notices to the admin
+
+The desktop app shows a desktop notification when a job that ran while
+nobody watched finishes or fails. The server has no desktop, so it writes
+each notice to its log, and with `--notify-email-to ADDR` (or
+`notify-email-to` in the config file) it emails them to ADDR as well.
+
+The mail goes out from one of an admin's email accounts in Settings →
+Integrations → Email, which must have **Allow sending** on.
+`--notify-email-account ACCOUNT` picks one by its address, label or id;
+without it the server uses the first admin account that may send. On a
+server with no users yet, that's the account saved before there were any.
+The account is looked up at each send, so adding one, or fixing its
+password, takes effect from the next email without a restart.
+
+Notices are gathered for a minute after the first one, then sent as one
+email. No more than six go out in any hour: past that, notices keep
+gathering and go together in the next email the cap allows. One email holds
+up to 100 notices and counts the rest, which the log still has. A send that
+fails is logged as a warning and isn't retried, so a broken mail server
+doesn't stall jobs or pile up mail for later.
+
+The address can't be changed from a browser: restart the server with a new
+one. Leave the option out and notices go to the log only.
 
 ## The administrator
 
@@ -950,7 +977,8 @@ after its first reply, so a phone that closed its tab mid-turn still finds
 it named. Leaving a chat in a browser distils it into memory then, as in
 the app. Memory's embedder and notebooks'
 scratch folder (`notebook_work/`) live in the data folder. A job's notice, which the app shows as a desktop notification,
-goes to the log. The Shell tab's live terminal works from a browser, when
+goes to the log, and by email to the admin when `--notify-email-to` is set
+(see "Email job notices to the admin"). The Shell tab's live terminal works from a browser, when
 Settings → Remote control → Allow remote shell access is on; its output goes
 out as core events. Research by email's inbox watchers start
 with the server and follow the saved jobs and accounts, checked every
