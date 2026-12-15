@@ -74,6 +74,10 @@ pub struct Server {
     pub bg_watch: haruspex_services::host_tools::command_watch::BgWatcher,
     /// Gives each chat and Code session its background tasks' notice turns.
     pub task_notices: haruspex_services::host_tools::task_notices::TaskNoticer,
+    /// Polls the pull requests Code sessions are bound to.
+    pub pr_watcher: Arc<haruspex_services::code::github_pr::watch::PrWatcher>,
+    /// Runs a session's Auto-fix turn when its PR needs one.
+    pub auto_fix: haruspex_services::code::github_pr::fixer::AutoFixer,
     pub video_whisper: VideoWhisper,
     pub koko: Arc<KokoServer>,
     pub web: WebHandles,

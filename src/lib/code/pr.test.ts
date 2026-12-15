@@ -212,24 +212,18 @@ describe('Auto-fix', () => {
 		expect(waitingItems({ ...held, auto_fix: true })).toEqual([]);
 	});
 
-	it('switches, takes and reads logs through Rust', async () => {
+	it('switches and takes through Rust', async () => {
 		route({
 			code_pr_set_auto_fix: { ...row(), auto_fix: true },
-			code_pr_take_pending: { kind: 'nothing' },
-			code_pr_failed_logs: []
+			code_pr_take_fix: { kind: 'nothing' }
 		});
 		const pr = new SessionPr('s1');
 		await pr.setAutoFix(true);
 		expect(pr.row?.auto_fix).toBe(true);
-		expect(await pr.takePending(4)).toEqual({ kind: 'nothing' });
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_take_pending', {
+		expect(await pr.takeFix(4)).toEqual({ kind: 'nothing' });
+		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_take_fix', {
 			sessionId: 's1',
 			maxTries: 4
-		});
-		await pr.failedLogs([]);
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_failed_logs', {
-			sessionId: 's1',
-			checks: []
 		});
 	});
 });

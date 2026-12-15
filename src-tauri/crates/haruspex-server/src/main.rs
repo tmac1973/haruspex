@@ -339,6 +339,7 @@ async fn run(options: Options) -> Result<(), String> {
     s.bg_watch.stop();
     // What ends while the server stops waits in the registry for its next start.
     s.task_notices.stop();
+    s.auto_fix.stop();
     s.code_bg.stop_all().await;
     s.email_watch.stop_all();
     // Before the video whisper-server: an event being logged holds a lease
@@ -590,6 +591,24 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         ),
     ));
     let mcp = haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP));
+    // With no window, Auto-fix runs a session's fix turn here too, when the
+    // PR watcher holds a failed check, a conflict or a comment for it.
+    let pr_watcher = Arc::new(haruspex_services::code::github_pr::watch::PrWatcher::default());
+    let auto_fix = {
+        use haruspex_services::code::github_pr::{fixer::AutoFixer, pr_api_factory};
+        use haruspex_services::host_tools::command_watch::CoreNoticeTurns;
+        let notifier = core.clone();
+        AutoFixer::new(
+            core.scopes.clone(),
+            pr_api_factory(mcp.clone()),
+            Arc::new(CoreNoticeTurns {
+                code: code.clone(),
+                core: core.clone(),
+            }),
+            pr_watcher.clone(),
+            Arc::new(move |title: &str, body: &str| notifier.notify(title, body)),
+        )
+    };
     let server = Arc::new(Server {
         chat,
         code,
@@ -610,6 +629,8 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         code_bg,
         bg_watch,
         task_notices,
+        pr_watcher,
+        auto_fix,
         terminals: haruspex_services::shell::ShellManager::new(),
         email_watch: Default::default(),
         cameras: Default::default(),

@@ -176,37 +176,7 @@ pub(crate) fn command_policy(
     }
 }
 
-/// A turn that runs no command.
-pub(crate) fn denied_policy() -> (
-    std::collections::HashSet<String>,
-    crate::agent::CommandReach,
-) {
-    (
-        command_tools().collect(),
-        crate::agent::CommandReach::Denied,
-    )
-}
-
-/// A confined turn: `run_command` in `folders`; the terminal's own tools
-/// too when `terminal` (a sandboxed user's Shell agent, whose terminal is
-/// confined the same way).
-fn confined_policy(
-    folders: Vec<std::path::PathBuf>,
-    terminal: bool,
-) -> (
-    std::collections::HashSet<String>,
-    crate::agent::CommandReach,
-) {
-    let mut denied: std::collections::HashSet<String> =
-        std::iter::once("install_package".to_string()).collect();
-    if !terminal {
-        denied.extend(["shell_input", "shell_interrupt"].map(String::from));
-    }
-    (
-        denied,
-        crate::agent::CommandReach::Confined(Arc::new(folders)),
-    )
-}
+pub(crate) use crate::tools::reach::{confined_policy, denied_policy};
 
 /// The Shell agent's commands, as against its terminal's.
 const SHELL_TURNS: &[&str] = &[
@@ -445,7 +415,15 @@ mod command_tool_tests {
             }
             assert_eq!(reach, CommandReach::Confined(Arc::new(folders.clone())));
             assert_eq!(state.core.command_reach_for(Some(&bob)), reach);
+            // A turn no page started (Auto-fix's) gets what bob's own would.
+            assert_eq!(
+                crate::code::unattended_policy(&state.core, Some(&bob)),
+                (denied, reach)
+            );
         }
+        assert!(crate::code::unattended_policy(&state.core, None)
+            .0
+            .is_empty());
 
         let (_dir, state, _ann, bob) = server(false);
         set_shell(&state, &bob, ShellAccess::Sandboxed, None);

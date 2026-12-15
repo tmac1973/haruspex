@@ -16,6 +16,8 @@
 
 pub mod autofix;
 pub mod commands;
+pub mod fix;
+pub mod fixer;
 pub mod gh;
 pub mod mcp;
 pub mod watch;

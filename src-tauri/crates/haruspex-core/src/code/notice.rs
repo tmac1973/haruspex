@@ -29,6 +29,23 @@ const SUMMARY_HEADER: &str = "[Summary of this session's earlier turns. Files ma
 
 pub use crate::notice_turn::NoticeEnd;
 
+/// What a Code turn no page started may use, as `user`: their command
+/// reach when nothing else decides it (`command_reach_for`), with the tools
+/// a browser's Code turn of theirs would be denied there. Auto-fix's turn
+/// on the server runs with this.
+pub fn unattended_policy(
+    core: &crate::HaruspexCore,
+    user: Option<&str>,
+) -> (HashSet<String>, CommandReach) {
+    match core.command_reach_for(user) {
+        CommandReach::Own => (HashSet::new(), CommandReach::Own),
+        CommandReach::Confined(folders) => {
+            crate::tools::reach::confined_policy(folders.as_ref().clone(), false)
+        }
+        CommandReach::Denied => crate::tools::reach::denied_policy(),
+    }
+}
+
 impl CodeTurnService {
     /// Run a turn in `session_id` that opens with `body` (and `images`, data
     /// URLs), as `user`, with

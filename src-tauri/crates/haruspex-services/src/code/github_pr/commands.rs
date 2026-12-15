@@ -312,28 +312,28 @@ pub fn api_for(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::code::github_pr::{FoundPr, Mergeable, PrAccess, PrSnapshot};
     use crate::server_util::BoxFuture;
     use std::sync::Mutex;
 
     /// Answers from canned values and counts its GitHub calls.
-    struct FakeApi {
-        via: PrResult<PrVia>,
-        state: PrState,
-        author: String,
-        found: Option<FoundPr>,
-        merge_queue_base: bool,
-        merge: PrResult<()>,
-        checks: Vec<crate::code::github_pr::PrCheck>,
+    pub(crate) struct FakeApi {
+        pub(crate) via: PrResult<PrVia>,
+        pub(crate) state: PrState,
+        pub(crate) author: String,
+        pub(crate) found: Option<FoundPr>,
+        pub(crate) merge_queue_base: bool,
+        pub(crate) merge: PrResult<()>,
+        pub(crate) checks: Vec<crate::code::github_pr::PrCheck>,
         /// Runs during `snapshot`, as another writer would.
-        on_snapshot: Option<Box<dyn Fn() + Send + Sync>>,
-        calls: Mutex<Vec<String>>,
+        pub(crate) on_snapshot: Option<Box<dyn Fn() + Send + Sync>>,
+        pub(crate) calls: Mutex<Vec<String>>,
     }
 
     impl FakeApi {
-        fn open() -> Self {
+        pub(crate) fn open() -> Self {
             Self {
                 via: Ok(PrVia::Gh),
                 state: PrState::Open,
@@ -347,7 +347,7 @@ mod tests {
             }
         }
 
-        fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             self.calls.lock().unwrap().clone()
         }
 
@@ -774,7 +774,7 @@ mod tests {
     use crate::code::github_pr::watch::PrEvent;
     use crate::code::github_pr::{CheckState, PrCheck};
 
-    fn check(name: &str, state: CheckState, job: Option<u64>) -> PrCheck {
+    pub(crate) fn check(name: &str, state: CheckState, job: Option<u64>) -> PrCheck {
         PrCheck {
             name: name.into(),
             state,
@@ -785,7 +785,7 @@ mod tests {
         }
     }
 
-    fn failed(sha: &str, names: &[&str]) -> PrEvent {
+    pub(crate) fn failed(sha: &str, names: &[&str]) -> PrEvent {
         PrEvent::ChecksFailed {
             head_sha: sha.into(),
             checks: names
@@ -796,9 +796,20 @@ mod tests {
     }
 
     async fn linked(api: &FakeApi) -> (UserDb, String) {
-        let (db, id) = db_with_session();
-        link(&db, api, &id, URL, None, origin()).await.unwrap();
+        let db = UserDb::open_in_memory();
+        let id = linked_in(&db, api).await;
         (db, id)
+    }
+
+    /// A new session in `db`, bound to its PR. Returns its id.
+    pub(crate) async fn linked_in(db: &UserDb, api: &FakeApi) -> String {
+        let dir = std::env::temp_dir();
+        let id = db
+            .create_code_session(dir.to_str().unwrap(), None, None)
+            .unwrap()
+            .id;
+        link(db, api, &id, URL, None, origin()).await.unwrap();
+        id
     }
 
     #[tokio::test]

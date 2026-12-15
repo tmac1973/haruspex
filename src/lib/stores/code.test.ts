@@ -22,7 +22,7 @@ const db = vi.hoisted(() => {
 	};
 	/** Commands that never answer, as a request the webview dropped. */
 	const hung = new Set<string>();
-	/** Sessions' PR rows, and what each `code_pr_take_pending` answers. */
+	/** Sessions' PR rows, and what each `code_pr_take_fix` answers. */
 	const prs = new Map<string, unknown>();
 	const takes: unknown[] = [];
 	/** Whether core takes steering (`code_steer_turn`): false once its turn has ended. */
@@ -116,14 +116,12 @@ const db = vi.hoisted(() => {
 					return [];
 				case 'code_pr_get':
 					return prs.get(args.sessionId as string) ?? null;
-				case 'code_pr_take_pending':
+				case 'code_pr_take_fix':
 					return takes.shift() ?? { kind: 'nothing' };
 				case 'code_steer_turn':
 					return steer.taken;
 				case 'code_subtasks_live':
 					return (args.subtaskIds as string[]).filter((id) => liveSubtasks.has(id));
-				case 'code_pr_failed_logs':
-					return [{ name: 'ci', log: 'error: expected 2, got 3' }];
 				default:
 					return this.windows(cmd, args);
 			}
@@ -1013,6 +1011,11 @@ describe('Auto-fix', () => {
 			}
 		]
 	};
+	/** What Rust answers when Auto-fix has a turn to run. */
+	const fixRun = {
+		kind: 'run',
+		message: '[Auto-fix] PR #7 needs attention:\n\nFailed checks:\n- ci'
+	};
 
 	/** Bind a PR with Auto-fix on and `pending` held to session `id`. */
 	function bindPr(id: string, pending: PrEvent[]): void {
@@ -1050,16 +1053,19 @@ describe('Auto-fix', () => {
 		const sending = s.send('build it');
 		await turn.running;
 		bindPr(s.id, [failed, comments]);
-		db.takes.push({ kind: 'run', events: [failed, comments], snapshot });
+		db.takes.push({
+			kind: 'run',
+			message: '[Auto-fix] PR #7 needs attention:\n\nFailed checks:\n- ci\n\n> Rename it'
+		});
 		pending(s.id);
 		await new Promise((r) => setTimeout(r, 0));
-		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_fix')).toHaveLength(0);
 
 		turn.finish();
 		await sending;
 		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(2));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
-		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')[0]).toEqual({
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_fix')[0]).toEqual({
 			sessionId: s.id,
 			maxTries: 3
 		});
@@ -1069,7 +1075,6 @@ describe('Auto-fix', () => {
 		const opening = String(s.messages.filter((m) => m.role === 'user')[1].content);
 		expect(opening).toMatch(/^\[Auto-fix\] PR #7 needs attention:/);
 		expect(opening).toContain('- ci');
-		expect(opening).toContain('expected 2, got 3');
 		expect(opening).toContain('> Rename it');
 		expect(mocks.notify).not.toHaveBeenCalled();
 	});
@@ -1078,7 +1083,7 @@ describe('Auto-fix', () => {
 		const s = await newSession('/proj');
 		bindPr(s.id, [failed]);
 		await s.pr.load();
-		db.takes.push({ kind: 'gave_up', key: 'check:ci', tries: 3, events: [failed] });
+		db.takes.push({ kind: 'gave_up', note: 'Auto-fix gave up on ci after 3 tries.' });
 		pending(s.id);
 		await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalled());
 		expect(mocks.notify).toHaveBeenCalledWith(
@@ -1093,10 +1098,10 @@ describe('Auto-fix', () => {
 		turns.mockImplementationOnce(answers('', { stopReason: 'max_iterations' }));
 		await s.send('go');
 		bindPr(s.id, [failed]);
-		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		db.takes.push(fixRun);
 		pending(s.id);
 		await new Promise((r) => setTimeout(r, 0));
-		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_fix')).toHaveLength(0);
 
 		await s.send('carry on');
 		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(3));
@@ -1106,7 +1111,7 @@ describe('Auto-fix', () => {
 	it('tells the user once when its turn waits for an approval', async () => {
 		const s = await newSession('/proj');
 		bindPr(s.id, [failed]);
-		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		db.takes.push(fixRun);
 		turns.mockImplementationOnce(
 			scripted(async (t) => {
 				t.hooks.onApprovalWait?.(true);
@@ -1155,7 +1160,7 @@ describe('Auto-fix', () => {
 		const closed = await newSession('/other');
 		await closeSession(closed.id);
 		bindPr(closed.id, [failed]);
-		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		db.takes.push(fixRun);
 		pending(closed.id);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(getOpenSessions().map((s) => s.id)).not.toContain(closed.id);
