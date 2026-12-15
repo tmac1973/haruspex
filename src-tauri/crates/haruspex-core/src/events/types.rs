@@ -138,11 +138,16 @@ pub enum CoreEvent {
     /// turn that tells it a watched background command has ended
     /// (`code::notice`). `finished` is false when it starts, and true once it
     /// has ended and its messages are in the session's saved thread, for an
-    /// open session to read again.
+    /// open session to read again. A started one carries its opening
+    /// message, for a page that has the session open to follow the turn as
+    /// its own.
     CodeSessionTurn {
         session_id: String,
         turn_id: String,
         finished: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        opening: Option<String>,
     },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.

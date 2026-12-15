@@ -15,7 +15,7 @@ import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import { attachCoreCodeTurn, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -143,27 +143,6 @@ export async function sendToSession(
 	if (namesFrom && !sent) host.named = false;
 }
 
-/**
- * Stop the turn core started in the session with no page asking
- * (`noticeTurnWatch.ts`). One already over whose end never arrived stops
- * showing.
- */
-export function stopCoreStartedTurn(host: CodeSessionHost): void {
-	const turn = host.externalTurn;
-	if (!turn) return;
-	void rpc
-		.code_cancel_turn({ sessionId: host.id })
-		.then((ran) => {
-			if (ran || host.externalTurn !== turn) return;
-			host.externalTurn = null;
-			host.status = 'idle';
-			host.coreTurnLive = false;
-		})
-		.catch((e: unknown) => {
-			console.warn('[code] stopping the turn failed:', e);
-		});
-}
-
 /** Deliver waiting watched commands, background tasks, and PR auto-fix events. */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
@@ -226,11 +205,14 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 	else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
 }
 
-/** Run a turn opening with `opening`. Resolves to whether the turn ran. */
+/**
+ * Run a turn opening with `opening`, or follow core's turn `attach` that
+ * opened with it. Resolves to whether the turn ran.
+ */
 export function runSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	opts: { typed?: boolean; autoFix?: boolean } = {}
+	opts: { typed?: boolean; autoFix?: boolean; attach?: string } = {}
 ): Promise<boolean> {
 	if (host.busy || host.closed) return Promise.resolve(false);
 	if (opts.typed) host.noticesHeld = false;
@@ -239,7 +221,8 @@ export function runSessionTurn(
 		host,
 		opening,
 		opts.typed ?? false,
-		opts.autoFix ?? false
+		opts.autoFix ?? false,
+		opts.attach ?? null
 	).finally(() => {
 		host.status = 'idle';
 		host.shellWait = null;
@@ -292,7 +275,8 @@ async function executeSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
 	typed: boolean,
-	autoFix: boolean
+	autoFix: boolean,
+	attach: string | null
 ): Promise<boolean> {
 	host.lastError = null;
 	host.contextNotice = null;
@@ -333,9 +317,18 @@ async function executeSessionTurn(
 			started = false;
 			return false;
 		}
-		const notice = await takeSessionNotice(host);
 		const callbacks = buildTurnCallbacks(host, tracking, () => coreTurnAdmitted(host), autoFix);
-		const result = await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking);
+		// Core's own turn has its opening already: what the session has to
+		// tell the model waits for the next turn.
+		const result = attach
+			? await attachCoreCodeTurn(host, abort.signal, attach, callbacks, tracking)
+			: await runLiveCoreCodeTurn(
+					host,
+					abort.signal,
+					await takeSessionNotice(host),
+					callbacks,
+					tracking
+				);
 		// What is sent from here on is kept, and handed back below.
 		host.coreTurnLive = false;
 		if (typed && result.outcome === 'aborted' && !tracking.admitted) started = false;

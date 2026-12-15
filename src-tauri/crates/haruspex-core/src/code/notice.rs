@@ -2,7 +2,9 @@
 //! a background command it watched has ended. In the app the window runs
 //! that turn and keeps the thread; with no window, core runs it, adds it to
 //! the session's saved thread itself, and says so with
-//! `CoreEvent::CodeSessionTurn` so an open page reads the thread again.
+//! `CoreEvent::CodeSessionTurn`. A page that has the session open follows
+//! the turn as its own and saves it as it saves its own turns; core's save
+//! then leaves what the page saved alone.
 //!
 //! The thread is the page's `CodeSessionSnapshot` (`src/lib/code/session.ts`);
 //! what a turn keeps in it follows `collectTurnMessages`
@@ -93,6 +95,7 @@ impl CodeTurnService {
             session_id: session_id.to_string(),
             turn_id: turn_id.clone(),
             finished: false,
+            opening: Some(body.clone()),
         });
         let outcome = self.wait_for_turn(session_id, &turn_id).await;
         let superseded = !self.is_latest_turn(session_id, &turn_id);
@@ -104,7 +107,7 @@ impl CodeTurnService {
                     Some(_) => Ending::Failed,
                 };
                 let kept = kept_messages(&outcome.added, &outcome.from_user, ending);
-                save_turn(&scope.db, session_id, &body, kept)
+                save_turn(&scope.db, session_id, checkpoint_at, &body, kept)
             }
             _ => NoticeEnd::Busy,
         };
@@ -112,16 +115,18 @@ impl CodeTurnService {
             session_id: session_id.to_string(),
             turn_id,
             finished: true,
+            opening: None,
         });
         end
     }
 }
 
-/// Add the turn to the session's thread as it stands now: the page may have
-/// saved it while the turn ran.
+/// Put the turn in the session's thread as it stands now: a page that
+/// followed it may have saved it, or part of it, while it ran.
 fn save_turn(
     db: &crate::db::UserDb,
     session_id: &str,
+    at: usize,
     opening: &str,
     kept: Vec<Value>,
 ) -> NoticeEnd {
@@ -129,7 +134,15 @@ fn save_turn(
         Ok(row) => row,
         Err(e) => return NoticeEnd::Gone(e),
     };
-    let thread = append_turn(&row.thread, opening, kept, crate::time_util::now_ms_u64());
+    let Some(thread) = place_turn(
+        &row.thread,
+        at,
+        opening,
+        kept,
+        crate::time_util::now_ms_u64(),
+    ) else {
+        return NoticeEnd::Saved;
+    };
     match db.save_code_session(session_id, &thread, None) {
         Ok(()) => NoticeEnd::Saved,
         Err(e) => NoticeEnd::Gone(e),
@@ -276,9 +289,27 @@ fn kept_messages(added: &[TurnHistoryMessage], from_user: &[usize], ending: Endi
     out
 }
 
-/// `raw` with the turn's opening message and `kept` after its messages. A
-/// thread the page can't read (none yet, or another version) starts again.
-fn append_turn(raw: &str, opening: &str, kept: Vec<Value>, now_ms: u64) -> String {
+/// The keys of a thread's index-keyed sidecars (`messageSteps` and the
+/// rest), as `fork_thread` names them.
+const INDEX_KEYED: [&str; 4] = [
+    "messageSteps",
+    "messageStats",
+    "messageStops",
+    "messageHistorySent",
+];
+
+/// `raw` with the turn in it: its opening message at `at` and `kept` after
+/// it. None when a page that followed the turn has saved all of it already.
+/// What a page saved of it part way through (its opening, the steps so far)
+/// is replaced. Otherwise the turn goes after the thread's messages. A thread
+/// the page can't read (none yet, or another version) starts again.
+fn place_turn(
+    raw: &str,
+    at: usize,
+    opening: &str,
+    kept: Vec<Value>,
+    now_ms: u64,
+) -> Option<String> {
     let mut thread = match parse_thread(raw) {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -288,20 +319,31 @@ fn append_turn(raw: &str, opening: &str, kept: Vec<Value>, now_ms: u64) -> Strin
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let ours = messages.get(at).is_some_and(|m| {
+        m.get("role").and_then(Value::as_str) == Some("user")
+            && m.get("content").and_then(Value::as_str) == Some(opening)
+    });
+    if ours {
+        if messages.len() >= at + 1 + kept.len() {
+            return None;
+        }
+        messages.truncate(at);
+        // A checkpoint's steps sat on its last message, which is gone.
+        for key in INDEX_KEYED {
+            if let Some(Value::Object(map)) = thread.get_mut(key) {
+                map.retain(|k, _| k.parse::<usize>().is_ok_and(|i| i < at));
+            }
+        }
+    }
     messages.push(json!({ "role": "user", "content": opening }));
     messages.extend(kept);
     thread.insert("version".into(), json!(CODE_SESSION_VERSION));
     thread.insert("savedAt".into(), json!(now_ms));
     thread.insert("messages".into(), Value::Array(messages));
-    for key in [
-        "messageSteps",
-        "messageStats",
-        "messageStops",
-        "messageHistorySent",
-    ] {
+    for key in INDEX_KEYED {
         thread.entry(key).or_insert_with(|| json!({}));
     }
-    Value::Object(thread).to_string()
+    Some(Value::Object(thread).to_string())
 }
 
 #[cfg(test)]
@@ -424,7 +466,8 @@ mod tests {
         })
         .to_string();
         let kept = vec![json!({ "role": "assistant", "content": "It passed." })];
-        let out: Value = serde_json::from_str(&append_turn(&raw, "A background", kept, 9)).unwrap();
+        let out: Value =
+            serde_json::from_str(&place_turn(&raw, 1, "A background", kept, 9).unwrap()).unwrap();
         let messages = out["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 3);
         assert_eq!(
@@ -437,10 +480,53 @@ mod tests {
         assert_eq!(out["savedAt"], 9);
 
         // Nothing the page can read: the thread starts with this turn.
-        let out: Value = serde_json::from_str(&append_turn("{}", "notice", vec![], 9)).unwrap();
+        let out: Value =
+            serde_json::from_str(&place_turn("{}", 0, "notice", vec![], 9).unwrap()).unwrap();
         assert_eq!(out["version"], 1);
         assert_eq!(out["messages"].as_array().unwrap().len(), 1);
         assert_eq!(out["messageStats"], json!({}));
+    }
+
+    /// A page that followed the turn saved it: all of it is left alone;
+    /// part of it (a checkpoint, with steps on its last message) is
+    /// replaced by the whole turn.
+    #[test]
+    fn what_a_following_page_saved_is_kept_or_completed() {
+        let answer = json!({ "role": "assistant", "content": "It passed." });
+        let thread = |messages: Value, steps: Value| {
+            json!({ "version": 1, "messages": messages, "messageSteps": steps }).to_string()
+        };
+        let earlier = json!({ "role": "user", "content": "build it" });
+        let notice = json!({ "role": "user", "content": "notice" });
+
+        let whole = thread(json!([earlier, notice, answer]), json!({ "2": ["card"] }));
+        assert_eq!(
+            place_turn(&whole, 1, "notice", vec![answer.clone()], 9),
+            None
+        );
+
+        let call = json!({ "role": "assistant", "content": "", "tool_calls": [] });
+        let part = thread(
+            json!([earlier, notice, call]),
+            json!({ "0": ["old"], "2": ["partial"] }),
+        );
+        let out: Value = serde_json::from_str(
+            &place_turn(&part, 1, "notice", vec![call.clone(), answer.clone()], 9).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["messages"], json!([earlier, notice, call, answer]));
+        assert_eq!(out["messageSteps"], json!({ "0": ["old"] }));
+
+        // Something else where the turn began: it goes after the thread.
+        let moved = thread(
+            json!([earlier, { "role": "user", "content": "other" }]),
+            json!({}),
+        );
+        let out: Value = serde_json::from_str(
+            &place_turn(&moved, 1, "notice", vec![answer.clone()], 9).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["messages"].as_array().unwrap().len(), 4);
     }
 
     /// A compacted thread is sent as the page sends it: the summary, then

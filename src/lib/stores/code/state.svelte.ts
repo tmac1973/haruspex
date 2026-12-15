@@ -70,8 +70,7 @@ import {
 	countSessionCall,
 	flushPrEventsOn,
 	flushWatchNotificationsOn,
-	sendToSession,
-	stopCoreStartedTurn
+	sendToSession
 } from '#lib/stores/code/turnDriver.ts';
 
 let onConstructedHook: (() => void) | null = null;
@@ -256,7 +255,6 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		compactSessionNow(this, instructions);
 
 	stop = (): void => {
-		stopCoreStartedTurn(this);
 		this.checkpointGate.cancel();
 		this.abortController?.abort();
 		this.cutCleanup?.();

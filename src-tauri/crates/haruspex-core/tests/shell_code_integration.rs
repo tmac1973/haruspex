@@ -1881,13 +1881,21 @@ async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
         if let CoreEvent::CodeSessionTurn {
             session_id,
             finished,
+            opening,
             ..
         } = ev.event
         {
-            told.push((session_id, finished));
+            told.push((session_id, finished, opening));
         }
     }
-    assert_eq!(told, [(row.id.clone(), false), (row.id.clone(), true)]);
+    // The start carries the opening, for an open page to follow the turn.
+    assert_eq!(
+        told,
+        [
+            (row.id.clone(), false, Some(notice.to_string())),
+            (row.id.clone(), true, None)
+        ]
+    );
 
     // A session that is gone has nobody to tell.
     let end = svc

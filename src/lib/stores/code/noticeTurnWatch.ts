@@ -1,16 +1,27 @@
 /**
  * Follow core's `codeSessionTurn` events: a turn no page started runs in a
  * Code session (on the server, the one that tells it a watched background
- * command has ended, `code::notice`). An open session shows it running,
- * so a message steers it and Stop stops it, and reads its thread again when
- * core has saved the turn into it. Its own module, as `titleWatch.ts` is.
+ * command has ended, `code::notice`). An open, idle session follows it as
+ * its own turn (`attachCoreCodeTurn`): its text streams, its steps show,
+ * a message steers it and Stop stops it, and the session saves it as it
+ * saves its own. One that missed the start reads its thread again when core
+ * has saved the turn into it. Its own module, as `titleWatch.ts` is.
  */
+import type { ChatMessage } from '#lib/api.ts';
 import { decodeCodeSession } from '#lib/code/session.ts';
 import { loadCodeSession } from '#lib/code/db.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getOpenSessions } from '#lib/stores/code/registry.svelte.ts';
+import { runSessionTurn } from '#lib/stores/code/turnDriver.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
 import { errMessage } from '#lib/utils/error.ts';
+
+/** How a followed turn is run: `runSessionTurn` with `attach`. */
+type Follow = (
+	host: CodeSessionHost,
+	opening: ChatMessage,
+	opts: { attach: string }
+) => Promise<boolean>;
 
 /** What of a session a turn core started touches. */
 export type NoticeTurnHost = Pick<
@@ -31,17 +42,26 @@ export type NoticeTurnHost = Pick<
 	| 'flushWatchNotifications'
 >;
 
-/** Core started turn `turnId` in `host`: show it running, unless the page has its own. */
-export function noteTurnStarted(host: NoticeTurnHost, turnId: string): void {
-	if (host.closed || host.busy) return;
+/**
+ * Core started turn `turnId` in `host`, opening with `opening`: follow it,
+ * unless the page has a turn of its own.
+ */
+export function noteTurnStarted(
+	host: NoticeTurnHost,
+	turnId: string,
+	opening: string | null | undefined,
+	follow: Follow = runSessionTurn
+): void {
+	if (host.closed || host.busy || !opening) return;
 	host.externalTurn = turnId;
-	host.status = 'running';
-	host.coreTurnLive = true;
+	void follow(host as CodeSessionHost, { role: 'user', content: opening }, { attach: turnId });
 }
 
 /**
- * Core's turn `turnId` has ended and is in the saved thread: read it again.
- * A session running a turn of its own keeps it, and saves over it.
+ * Core's turn `turnId` has ended and is in the saved thread. A session that
+ * followed it has it already, and saves its own copy, with its steps; one
+ * that didn't reads the thread again. A session running a turn of its own
+ * keeps it.
  */
 export async function noteTurnFinished(
 	host: NoticeTurnHost,
@@ -49,8 +69,11 @@ export async function noteTurnFinished(
 	load: (id: string) => Promise<{ thread: string | null }> = loadCodeSession
 ): Promise<void> {
 	if (host.closed) return;
-	const ours = host.externalTurn === turnId;
-	if (!ours && host.busy) return;
+	if (host.externalTurn === turnId) {
+		host.externalTurn = null;
+		return;
+	}
+	if (host.busy) return;
 	try {
 		const thread = decodeCodeSession((await load(host.id)).thread);
 		if (thread && !host.closed) {
@@ -65,11 +88,6 @@ export async function noteTurnFinished(
 	} catch (e) {
 		console.warn('code: could not read the session again:', errMessage(e));
 	}
-	if (ours) {
-		host.externalTurn = null;
-		host.status = 'idle';
-		host.coreTurnLive = false;
-	}
 	void host.flushWatchNotifications();
 }
 
@@ -80,6 +98,6 @@ export function watchCoreNoticeTurns(): () => void {
 		const session = getOpenSessions().find((s) => s.id === event.session_id);
 		if (!session) return;
 		if (event.finished) void noteTurnFinished(session, event.turn_id);
-		else noteTurnStarted(session, event.turn_id);
+		else noteTurnStarted(session, event.turn_id, event.opening);
 	});
 }
