@@ -75,6 +75,24 @@ The browser asks for a name and password, then opens the app as that person. Set
 
 Read more: server-users, remote-control
 
+## Share a household's GitHub, and add a server of your own
+
+On haruspex-server, an admin ticks **Everyone** on a server so the whole household can use it. Anyone else can add a remote server of their own, with their own token, and nobody else sees it.
+
+Tab: a browser signed in to haruspex-server
+Required settings: Settings → MCP servers → Available in → Everyone, as an admin; Settings → MCP servers → Add a remote server, as anyone else
+
+Prompt:
+
+> Which of my issues are due this week, and is anything on the family repo waiting for me?
+
+Example output:
+
+The answer draws on two servers: the shared GitHub an admin set up, and the remote server this person added with their own token. In Settings → MCP servers they see the shared one greyed out and their own with **Stop**, **Tools** and **Remove**. Someone else in the household sees only the shared one.
+<!-- media: Settings → MCP servers as a user who isn't an admin, a shared server and one of their own -->
+
+Read more: server-users, mcp-servers
+
 ## Drive Haruspex from a script
 
 Send operations to Remote control's HTTP API with a token: start chats and sessions, run jobs, or read Home's cards.

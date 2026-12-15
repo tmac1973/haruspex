@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::McpToolBridge;
-use crate::db::InstanceDb;
+use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, SettingsSection};
 
 /// The turn an MCP tool list is for.
@@ -110,20 +110,23 @@ pub fn read_mcp_servers(db: &InstanceDb) -> Vec<McpServerSettings> {
         .as_ref()
         .and_then(|v| v.pointer("/integrations/mcp/servers"))
         .and_then(Value::as_array)
-        .map(|servers| {
-            servers
-                .iter()
-                .filter_map(|s| serde_json::from_value::<McpServerSettings>(s.clone()).ok())
-                .filter(|s| !s.id.is_empty())
-                .collect()
-        })
+        .map(|servers| parse_servers(servers))
         .unwrap_or_default()
 }
 
-/// Whether `user_id` may use only the servers an admin shared: anyone on a
-/// server with users who isn't an admin. The servers run with the
-/// credentials an admin set them up with, so an unshared one is the admin's
-/// own account.
+/// `servers` as the rule reads them, leaving out one that doesn't parse.
+fn parse_servers(servers: &[Value]) -> Vec<McpServerSettings> {
+    servers
+        .iter()
+        .filter_map(|s| serde_json::from_value::<McpServerSettings>(s.clone()).ok())
+        .filter(|s| !s.id.is_empty())
+        .collect()
+}
+
+/// Whether `user_id` may use only the servers an admin shared, and their
+/// own: anyone on a server with users who isn't an admin. The instance's
+/// servers run with the credentials an admin set them up with, so an
+/// unshared one is the admin's own account.
 pub fn shared_only(db: &InstanceDb, user_id: Option<&str>) -> bool {
     match user_id {
         None => false,
@@ -131,47 +134,148 @@ pub fn shared_only(db: &InstanceDb, user_id: Option<&str>) -> bool {
     }
 }
 
-/// Whether `user_id`'s work may call server `server_id` (a turn, a job, the
-/// PR watcher): always, but for [`shared_only`] users, only a shared server.
-pub fn server_usable(db: &InstanceDb, user_id: Option<&str>, server_id: &str) -> bool {
-    !shared_only(db, user_id)
-        || read_mcp_servers(db)
-            .iter()
-            .any(|s| s.id == server_id && s.shared)
-}
+/// Where a server user keeps the MCP servers they added for themselves: a
+/// key of the Integrations section in their own file, beside their
+/// personal keys and never one of them, so only their own saves
+/// ([`put_own_servers`]) change it. Each is a remote server, run with the
+/// token they gave it, kept as `u:<their id>:mcp:<server id>:token`.
+pub const OWN_SERVERS_KEY: &str = "ownMcpServers";
 
-/// The configured servers `user_id` may use (see [`shared_only`]).
-pub fn read_mcp_servers_for(db: &InstanceDb, user_id: Option<&str>) -> Vec<McpServerSettings> {
-    let servers = read_mcp_servers(db);
-    if shared_only(db, user_id) {
-        servers.into_iter().filter(|s| s.shared).collect()
-    } else {
-        servers
+/// The servers `user` added for themselves, as stored. None on the desktop
+/// and on a server with no users, where their file is the instance's.
+pub fn own_servers_json(instance: &InstanceDb, user: &UserDb) -> Vec<Value> {
+    if user.same_file_as(instance) {
+        return Vec::new();
     }
+    get_section_value(&user.settings_file(), SettingsSection::Integrations)
+        .ok()
+        .flatten()
+        .and_then(|section| section.get(OWN_SERVERS_KEY).cloned())
+        .and_then(|own| match own {
+            Value::Array(servers) => Some(servers),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
-/// `integrations`, the Integrations section, as someone who may use only
-/// shared servers reads it: with the rest left out of its server list.
-pub fn hide_unshared(integrations: &mut Value) {
-    if let Some(Value::Array(servers)) = integrations.pointer_mut("/integrations/mcp/servers") {
-        servers.retain(|s| s.get("shared").and_then(Value::as_bool) == Some(true));
+/// Keep `servers` as the ones `user` added for themselves. The caller has
+/// checked each (`haruspex_services::owner::mcp_rpc::save_own_servers`).
+pub fn put_own_servers(
+    instance: &InstanceDb,
+    user: &UserDb,
+    servers: Vec<Value>,
+) -> Result<(), String> {
+    if user.same_file_as(instance) {
+        return Err("Only a server user has servers of their own.".into());
+    }
+    let file = user.settings_file();
+    let mut section = match get_section_value(&file, SettingsSection::Integrations)? {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    section.insert(OWN_SERVERS_KEY.to_string(), Value::Array(servers));
+    crate::settings::put_section_value(
+        &file,
+        SettingsSection::Integrations,
+        &Value::Object(section),
+    )
+}
+
+/// The servers `user_id` may use, as stored: every configured one, or, for
+/// a [`shared_only`] user, the shared ones and their own after them.
+pub fn servers_json_for(instance: &InstanceDb, user_id: Option<&str>, user: &UserDb) -> Vec<Value> {
+    let configured = get_section_value(instance, SettingsSection::Integrations)
+        .ok()
+        .flatten()
+        .and_then(|v| v.pointer("/integrations/mcp/servers").cloned())
+        .and_then(|v| match v {
+            Value::Array(servers) => Some(servers),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !shared_only(instance, user_id) {
+        return configured;
+    }
+    let mut servers: Vec<Value> = configured
+        .into_iter()
+        .filter(|s| s.get("shared").and_then(Value::as_bool) == Some(true))
+        .collect();
+    servers.extend(own_servers_json(instance, user));
+    servers
+}
+
+/// [`servers_json_for`], read as the rule reads them.
+pub fn read_mcp_servers_for(
+    instance: &InstanceDb,
+    user_id: Option<&str>,
+    user: &UserDb,
+) -> Vec<McpServerSettings> {
+    parse_servers(&servers_json_for(instance, user_id, user))
+}
+
+/// Whether `user_id`'s work may call server `server_id` (a turn, a job, the
+/// PR watcher, a browser reading its log): always, but for a
+/// [`shared_only`] user only a shared server or one of their own.
+pub fn server_usable(
+    instance: &InstanceDb,
+    user_id: Option<&str>,
+    user: &UserDb,
+    server_id: &str,
+) -> bool {
+    !shared_only(instance, user_id)
+        || read_mcp_servers_for(instance, user_id, user)
+            .iter()
+            .any(|s| s.id == server_id)
+}
+
+/// Whether `server_id` is one `user` added for themselves.
+pub fn is_own_server(instance: &InstanceDb, user: &UserDb, server_id: &str) -> bool {
+    own_servers_json(instance, user)
+        .iter()
+        .any(|s| s.get("id").and_then(Value::as_str) == Some(server_id))
+}
+
+/// `integrations`, the Integrations section, as `user_id` reads it: its
+/// server list is [`servers_json_for`] theirs.
+pub fn show_servers_for(
+    instance: &InstanceDb,
+    user_id: Option<&str>,
+    user: &UserDb,
+    integrations: &mut Value,
+) {
+    if !shared_only(instance, user_id) {
+        return;
+    }
+    let servers = servers_json_for(instance, user_id, user);
+    if let Some(object) = integrations.as_object_mut() {
+        object.remove(OWN_SERVERS_KEY);
+        let mcp = object
+            .entry("integrations")
+            .or_insert_with(|| Value::Object(Default::default()))
+            .as_object_mut()
+            .map(|i| {
+                i.entry("mcp")
+                    .or_insert_with(|| Value::Object(Default::default()))
+            });
+        if let Some(Value::Object(mcp)) = mcp {
+            mcp.insert("servers".into(), Value::Array(servers));
+        }
     }
 }
 
 /// `snapshot` (every section, as a browser loads them) for `user_id`: see
-/// [`hide_unshared`].
-pub fn hide_unshared_for(
-    db: &InstanceDb,
+/// [`show_servers_for`].
+pub fn show_servers_in_snapshot(
+    instance: &InstanceDb,
     user_id: Option<&str>,
+    user: &UserDb,
     snapshot: &mut crate::settings::SettingsSnapshot,
 ) {
-    if shared_only(db, user_id) {
-        if let Some(integrations) = snapshot
-            .sections
-            .get_mut(SettingsSection::Integrations.as_str())
-        {
-            hide_unshared(integrations);
-        }
+    if let Some(integrations) = snapshot
+        .sections
+        .get_mut(SettingsSection::Integrations.as_str())
+    {
+        show_servers_for(instance, user_id, user, integrations);
     }
 }
 
@@ -286,6 +390,7 @@ pub fn turn_mcp_tools(
     bridge: Option<&dyn McpToolBridge>,
     scope: &McpTurnScope,
     user_id: Option<&str>,
+    user: &UserDb,
 ) -> HashSet<String> {
     let Some(bridge) = bridge else {
         return HashSet::new();
@@ -295,7 +400,7 @@ pub fn turn_mcp_tools(
     }
     // A server not theirs to use isn't in the list, so neither its tools
     // nor a Code session's own pick of it count.
-    let servers = read_mcp_servers_for(db, user_id);
+    let servers = read_mcp_servers_for(db, user_id, user);
     let connected = connected_tools(bridge);
     allowed_tools(&servers, scope, lean_mode(db), &connected, &|id| {
         bridge.default_tools(id)
@@ -542,10 +647,10 @@ mod tests {
     }
 
     /// On a server with users, someone who isn't an admin uses and sees
-    /// only the servers an admin shared; an admin, the desktop and a server
-    /// with no users use them all.
+    /// only the servers an admin shared, and their own; an admin, the
+    /// desktop and a server with no users use the configured ones.
     #[test]
-    fn a_user_who_isnt_an_admin_gets_only_shared_servers() {
+    fn a_user_who_isnt_an_admin_gets_shared_servers_and_their_own() {
         let dir = tempfile::tempdir().unwrap();
         let db = InstanceDb::open(&dir.path().join("s.db")).unwrap();
         let integrations = json!({ "integrations": { "mcp": { "servers": [
@@ -556,55 +661,78 @@ mod tests {
             .unwrap();
         let ann = db.create_user("ann", "h", true, 0).unwrap().id;
         let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+        let (ann_db, bob_db) = (UserDb::open_in_memory(), UserDb::open_in_memory());
+        let bobs = json!({ "id": "bobs", "enabled": true, "setupComplete": true,
+                           "source": { "kind": "remote", "url": "https://mcp.example.test/" } });
+        put_own_servers(&db, &bob_db, vec![bobs.clone()]).unwrap();
+        // The desktop's file is the instance's: nobody there has their own.
+        let desktop = db.user();
+        assert!(put_own_servers(&db, &desktop, vec![bobs.clone()]).is_err());
 
-        let ids = |user: Option<&str>| -> Vec<String> {
-            read_mcp_servers_for(&db, user)
+        let ids = |user: Option<&str>, file: &UserDb| -> Vec<String> {
+            read_mcp_servers_for(&db, user, file)
                 .into_iter()
                 .map(|s| s.id)
                 .collect()
         };
-        assert_eq!(ids(None), ["mine", "ours"]);
-        assert_eq!(ids(Some(&ann)), ["mine", "ours"]);
-        assert_eq!(ids(Some(&bob)), ["ours"]);
+        assert_eq!(ids(None, &desktop), ["mine", "ours"]);
+        assert_eq!(ids(Some(&ann), &ann_db), ["mine", "ours"]);
+        assert_eq!(ids(Some(&bob), &bob_db), ["ours", "bobs"]);
         // Someone the server doesn't know gets nothing unshared.
-        assert_eq!(ids(Some("gone")), ["ours"]);
+        assert_eq!(ids(Some("gone"), &ann_db), ["ours"]);
+        assert!(is_own_server(&db, &bob_db, "bobs"));
+        assert!(!is_own_server(&db, &ann_db, "bobs"));
 
-        assert!(server_usable(&db, None, "mine"));
-        assert!(server_usable(&db, Some(&ann), "mine"));
-        assert!(!server_usable(&db, Some(&bob), "mine"));
-        assert!(server_usable(&db, Some(&bob), "ours"));
-        assert!(!server_usable(&db, Some(&bob), "nowhere"));
+        assert!(server_usable(&db, None, &desktop, "mine"));
+        assert!(server_usable(&db, Some(&ann), &ann_db, "mine"));
+        assert!(!server_usable(&db, Some(&bob), &bob_db, "mine"));
+        assert!(server_usable(&db, Some(&bob), &bob_db, "ours"));
+        assert!(server_usable(&db, Some(&bob), &bob_db, "bobs"));
+        assert!(!server_usable(&db, Some(&bob), &bob_db, "nowhere"));
+        // Nobody else's work reaches Bob's own.
+        assert!(!server_usable(&db, Some("gone"), &ann_db, "bobs"));
 
         // A Code session's own pick of an unshared server offers nothing.
-        let connected = [tool("mine", "t", true), tool("ours", "t", true)];
+        let connected = [
+            tool("mine", "t", true),
+            tool("ours", "t", true),
+            tool("bobs", "t", true),
+        ];
         let pick = McpTurnScope::Code {
-            servers: Some(vec!["mine".into(), "ours".into()]),
+            servers: Some(vec!["mine".into(), "ours".into(), "bobs".into()]),
             read_only: false,
         };
         let on_all = |_: &str| vec!["t".to_string()];
-        let servers = read_mcp_servers_for(&db, Some(&bob));
+        let offered = |user: Option<&str>, file: &UserDb| {
+            let servers = read_mcp_servers_for(&db, user, file);
+            names(allowed_tools(&servers, &pick, false, &connected, &on_all))
+        };
         assert_eq!(
-            names(allowed_tools(&servers, &pick, false, &connected, &on_all)),
-            ["mcp__ours__t"]
+            offered(Some(&bob), &bob_db),
+            ["mcp__bobs__t", "mcp__ours__t"]
+        );
+        assert_eq!(
+            offered(Some(&ann), &ann_db),
+            ["mcp__mine__t", "mcp__ours__t"]
         );
 
-        // Bob's settings list only the shared one.
-        let mut section = integrations.clone();
-        hide_unshared(&mut section);
-        assert_eq!(
-            section["integrations"]["mcp"]["servers"],
-            json!([integrations["integrations"]["mcp"]["servers"][1]])
-        );
-        let mut snapshot = crate::settings::load_all_frontend(&db).unwrap();
-        hide_unshared_for(&db, Some(&ann), &mut snapshot);
-        let listed = |snap: &crate::settings::SettingsSnapshot| {
-            snap.sections["integrations"]["integrations"]["mcp"]["servers"]
+        // Bob's settings list the shared one and his own; Ann's, the
+        // configured ones.
+        let listed = |user: &str, file: &UserDb| {
+            let mut snapshot = crate::settings::load_all_frontend(&db).unwrap();
+            show_servers_in_snapshot(&db, Some(user), file, &mut snapshot);
+            snapshot.sections["integrations"]["integrations"]["mcp"]["servers"]
                 .as_array()
                 .unwrap()
-                .len()
+                .iter()
+                .map(|s| s["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
         };
-        assert_eq!(listed(&snapshot), 2);
-        hide_unshared_for(&db, Some(&bob), &mut snapshot);
-        assert_eq!(listed(&snapshot), 1);
+        assert_eq!(listed(&ann, &ann_db), ["mine", "ours"]);
+        assert_eq!(listed(&bob, &bob_db), ["ours", "bobs"]);
+        let mut section = json!({ OWN_SERVERS_KEY: [bobs], "memoryEnabled": true });
+        show_servers_for(&db, Some(&bob), &bob_db, &mut section);
+        assert!(section.get(OWN_SERVERS_KEY).is_none());
+        assert_eq!(section["integrations"]["mcp"]["servers"][1]["id"], "bobs");
     }
 }

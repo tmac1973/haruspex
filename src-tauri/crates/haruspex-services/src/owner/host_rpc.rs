@@ -32,7 +32,7 @@ use haruspex_core::models::DownloadProgress;
 
 use super::mcp_rpc;
 use super::staging;
-use crate::db::{InstanceDb, RestoreMode};
+use crate::db::{InstanceDb, RestoreMode, UserDb};
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
 use crate::mcp::core_bridge::SupervisorMcpBridge;
@@ -662,7 +662,8 @@ async fn llama_server_action(env: &dyn HostRpcEnv, action: &str) -> Result<Value
 /// Commands that change what the instance runs for everyone: its MCP
 /// servers, their installs, sign-ins and setup commands. On a server with
 /// users only an admin may run them (#1782), as only an admin's turns may
-/// run commands (#1802); each user gets MCP servers of their own later.
+/// run commands (#1802), but for [`OWN_SERVER_CHANGES`] on the caller's own
+/// servers.
 const INSTANCE_CHANGES: &[&str] = &[
     "mcp_install_server",
     "mcp_cancel_install",
@@ -677,9 +678,15 @@ const INSTANCE_CHANGES: &[&str] = &[
     "mcp_remote_sign_out",
 ];
 
+/// Of [`INSTANCE_CHANGES`], the ones someone who isn't an admin runs on the
+/// remote servers they added for themselves (`mcp_rpc::save_own_servers`):
+/// saving their list, and connecting and stopping one of theirs. Each
+/// handler checks the server is theirs.
+const OWN_SERVER_CHANGES: &[&str] = &["mcp_start_server", "mcp_stop_server", "mcp_servers_save"];
+
 /// Commands that read one MCP server, named by `id`: its log can hold what
 /// it did with an admin's account, so on a server with users someone who
-/// isn't an admin reads only a server an admin shared.
+/// isn't an admin reads only a server an admin shared, or their own.
 const SERVER_READS: &[&str] = &[
     "mcp_server_logs",
     "mcp_server_status",
@@ -694,19 +701,41 @@ fn hidden_server(
     args: &Value,
     caller: &HostRpcCaller,
     db: &InstanceDb,
+    file: &UserDb,
 ) -> Option<String> {
     if !SERVER_READS.contains(&cmd) || caller.admin {
         return None;
     }
     let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-    (!haruspex_core::tools::mcp::access::server_usable(db, caller.user_id.as_deref(), id))
+    (!haruspex_core::tools::mcp::access::server_usable(db, caller.user_id.as_deref(), file, id))
         .then(|| "That MCP server isn't shared with you.".to_string())
 }
 
 /// Why `caller` may not run `cmd`, when they may not.
 fn refused(cmd: &str, caller: &HostRpcCaller) -> Option<String> {
-    (INSTANCE_CHANGES.contains(&cmd) && caller.user_id.is_some() && !caller.admin).then(|| {
-        "Only an admin can change this: it applies to everyone on this server.".to_string()
+    (INSTANCE_CHANGES.contains(&cmd)
+        && !OWN_SERVER_CHANGES.contains(&cmd)
+        && own_caller(caller).is_some())
+    .then(|| "Only an admin can change this: it applies to everyone on this server.".to_string())
+}
+
+/// The caller, when they are a server user who isn't an admin: one whose MCP
+/// changes reach only their own servers.
+fn own_caller(caller: &HostRpcCaller) -> Option<&str> {
+    caller.user_id.as_deref().filter(|_| !caller.admin)
+}
+
+/// Where a key `user` names is kept when it is one of their own servers'
+/// tokens, `mcp:<server id>:remoteToken`: under their prefix, so it can't
+/// reach anyone else's, the instance's included. `None` for any other key.
+fn own_server_key(user: &str, key: &str) -> Option<Result<String, String>> {
+    let rest = key.strip_prefix("mcp:")?;
+    let (id, which) = rest.rsplit_once(':')?;
+    Some(if which != crate::mcp::server_config::REMOTE_TOKEN_KEY {
+        Err("Only an admin can change this: it applies to everyone on this server.".into())
+    } else {
+        mcp_rpc::check_id(id)
+            .and_then(|()| crate::mcp::server_config::own_secret_key(Some(user), id, which))
     })
 }
 
@@ -721,8 +750,12 @@ async fn call(
     }
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
-    if let Some(why) = hidden_server(cmd, &args, &caller, db) {
-        return Err(why);
+    // The caller's own file, for the MCP servers they added themselves.
+    let own_file = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
+    if SERVER_READS.contains(&cmd) && own_caller(&caller).is_some() {
+        if let Some(why) = hidden_server(cmd, &args, &caller, db, &own_file()?) {
+            return Err(why);
+        }
     }
     // The caller's own tables: their cached pictures and sounds.
     let user = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
@@ -991,7 +1024,9 @@ async fn call(
         }
         "mcp_list_tools" => {
             let a: McpLogs = parse(args)?;
-            to_json(mcp_rpc::list_tools(db, e.mcp(), &e.mcp_bridge(), &a.id).await?)
+            let file = own_caller(&caller).map(|_| own_file()).transpose()?;
+            let owner = own_caller(&caller).zip(file.as_ref());
+            to_json(mcp_rpc::list_tools(db, e.mcp(), &e.mcp_bridge(), &a.id, owner).await?)
         }
         "mcp_install_server" => {
             let a: McpInstall = parse(args)?;
@@ -1018,7 +1053,20 @@ async fn call(
         }
         "mcp_start_server" => {
             let a: McpLogs = parse(args)?;
-            mcp_rpc::start_server(db, &mcp_root(e)?, e.mcp(), &a.id).await?;
+            match own_caller(&caller) {
+                Some(user) => {
+                    mcp_rpc::start_own_server(
+                        db,
+                        e.mcp(),
+                        &e.mcp_bridge(),
+                        user,
+                        &own_file()?,
+                        &a.id,
+                    )
+                    .await?
+                }
+                None => mcp_rpc::start_server(db, &mcp_root(e)?, e.mcp(), &a.id).await?,
+            }
             Ok(Value::Null)
         }
         "mcp_remote_sign_in_start" => {
@@ -1048,13 +1096,19 @@ async fn call(
         "secret_store_kind" => to_json(crate::secrets::store_kind().await),
         "secret_set" => {
             let a: SecretValue = parse(args)?;
-            let key = crate::secrets::key_for_caller(who, caller.admin, &a.key)?;
+            let key = match own_caller(&caller).and_then(|u| own_server_key(u, &a.key)) {
+                Some(key) => key?,
+                None => crate::secrets::key_for_caller(who, caller.admin, &a.key)?,
+            };
             crate::secrets::set(&key, &a.value).await?;
             Ok(Value::Null)
         }
         "secret_delete" => {
             let a: SecretKey = parse(args)?;
-            let key = crate::secrets::key_for_caller(who, caller.admin, &a.key)?;
+            let key = match own_caller(&caller).and_then(|u| own_server_key(u, &a.key)) {
+                Some(key) => key?,
+                None => crate::secrets::key_for_caller(who, caller.admin, &a.key)?,
+            };
             crate::secrets::delete(&key).await?;
             Ok(Value::Null)
         }
@@ -1064,11 +1118,23 @@ async fn call(
         }
         "mcp_servers_save" => {
             let a: McpServers = parse(args)?;
-            mcp_rpc::save_servers(db, a.servers)?;
+            match own_caller(&caller) {
+                Some(user) => {
+                    let taken = mcp_rpc::ids_taken(db, e.scopes(), user);
+                    let gone = mcp_rpc::save_own_servers(db, &own_file()?, &taken, a.servers)?;
+                    mcp_rpc::forget_own_servers(e.mcp(), &e.mcp_bridge(), user, &gone).await;
+                }
+                None => mcp_rpc::save_servers(db, a.servers)?,
+            }
             Ok(Value::Null)
         }
         "mcp_stop_server" => {
             let a: McpLogs = parse(args)?;
+            if own_caller(&caller).is_some()
+                && !haruspex_core::tools::mcp::access::is_own_server(db, &own_file()?, &a.id)
+            {
+                return Err("Only an admin can stop a server everyone shares.".into());
+            }
             mcp_rpc::stop_server(e.mcp(), &e.mcp_bridge(), &a.id).await?;
             Ok(Value::Null)
         }
@@ -1267,7 +1333,9 @@ mod tests {
         };
         for cmd in INSTANCE_CHANGES {
             assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
-            assert!(refused(cmd, &user(false)).is_some(), "{cmd}");
+            // Their own servers' changes are checked by the handler.
+            let own = OWN_SERVER_CHANGES.contains(cmd);
+            assert_eq!(refused(cmd, &user(false)).is_none(), own, "{cmd}");
             assert!(refused(cmd, &user(true)).is_none(), "{cmd}");
             // The desktop, and a server with no users.
             assert!(refused(cmd, &HostRpcCaller::default()).is_none(), "{cmd}");
@@ -1276,9 +1344,10 @@ mod tests {
     }
 
     /// Someone who isn't an admin reads only a shared server's log, status
-    /// and tools; an admin, the desktop and a server with no users read any.
+    /// and tools, and their own; an admin, the desktop and a server with no
+    /// users read any.
     #[test]
-    fn a_user_reads_only_a_shared_servers_log() {
+    fn a_user_reads_only_a_shared_servers_log_and_their_own() {
         let dir = tempfile::tempdir().unwrap();
         let db = InstanceDb::open(&dir.path().join("i.db")).unwrap();
         let bob = db.create_user("bob", "h", false, 0).unwrap().id;
@@ -1291,6 +1360,13 @@ mod tests {
             ] } } }),
         )
         .unwrap();
+        let file = UserDb::open_in_memory();
+        haruspex_core::tools::mcp::access::put_own_servers(
+            &db,
+            &file,
+            vec![serde_json::json!({ "id": "bobs", "enabled": true })],
+        )
+        .unwrap();
         let bob = HostRpcCaller {
             user_id: Some(bob),
             admin: false,
@@ -1298,24 +1374,38 @@ mod tests {
         let args = |id: &str| serde_json::json!({ "id": id });
         for cmd in SERVER_READS {
             assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
-            assert!(
-                hidden_server(cmd, &args("mine"), &bob, &db).is_some(),
-                "{cmd}"
-            );
-            assert!(
-                hidden_server(cmd, &args("ours"), &bob, &db).is_none(),
-                "{cmd}"
-            );
-            assert!(hidden_server(cmd, &serde_json::json!({}), &bob, &db).is_some());
+            let hidden = |id: &str| hidden_server(cmd, &args(id), &bob, &db, &file).is_some();
+            assert!(hidden("mine"), "{cmd}");
+            assert!(!hidden("ours"), "{cmd}");
+            assert!(!hidden("bobs"), "{cmd}");
+            assert!(hidden_server(cmd, &serde_json::json!({}), &bob, &db, &file).is_some());
             let admin = HostRpcCaller {
                 admin: true,
                 ..bob.clone()
             };
-            assert!(hidden_server(cmd, &args("mine"), &admin, &db).is_none());
-            let desktop = HostRpcCaller::default();
-            assert!(hidden_server(cmd, &args("mine"), &desktop, &db).is_none());
+            assert!(hidden_server(cmd, &args("mine"), &admin, &db, &file).is_none());
         }
-        assert!(hidden_server("mcp_catalog", &args("mine"), &bob, &db).is_none());
+        assert!(hidden_server("mcp_catalog", &args("mine"), &bob, &db, &file).is_none());
+    }
+
+    /// A token someone who isn't an admin keeps for a server is under their
+    /// own prefix, whatever server id they name; any other MCP secret is
+    /// the instance's, and theirs to change only as an admin.
+    #[test]
+    fn a_users_server_token_is_kept_under_their_prefix() {
+        let bob = "0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80";
+        assert_eq!(
+            own_server_key(bob, "mcp:s1:remoteToken").unwrap().unwrap(),
+            format!("u:{bob}:mcp:s1:remoteToken")
+        );
+        assert!(own_server_key(bob, "mcp:s1:oauth").unwrap().is_err());
+        assert!(own_server_key(bob, "mcp:../x:remoteToken")
+            .unwrap()
+            .is_err());
+        assert!(own_server_key(bob, "apikey:k1").is_none());
+        assert!(own_server_key("not-a-user", "mcp:s1:remoteToken")
+            .unwrap()
+            .is_err());
     }
 
     #[test]

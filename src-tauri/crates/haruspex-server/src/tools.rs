@@ -116,13 +116,15 @@ pub fn wire(host: &ServerHost) {
 
     // The servers the user turned on start now, as the desktop app starts
     // them, after an update a previous run left half done is put right.
-    let (db, supervisor) = (s.db.clone(), s.mcp.clone());
+    // Then each server user's own servers connect.
+    let (db, supervisor, scopes) = (s.db.clone(), s.mcp.clone(), s.core.scopes.clone());
     tokio::spawn(async move {
         for id in haruspex_services::mcp::update::recover(&servers_root) {
             log::info!("[mcp] rolled back an interrupted update of {id}");
         }
         haruspex_services::mcp::autostart::start_enabled(&db, &servers_root, &supervisor, &mcp)
             .await;
+        haruspex_services::owner::mcp_rpc::start_all_own(&db, &scopes, &supervisor, &mcp).await;
     });
 
     // A Code turn's writes take the folder's lease, save files for Rewind and

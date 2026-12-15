@@ -3,7 +3,7 @@
 use super::core_bridge::SupervisorMcpBridge;
 use super::install::spawn_config_for;
 use super::process::McpSupervisor;
-use super::server_config::McpServerConfig;
+use super::server_config::{McpServerConfig, McpServerSource};
 use crate::db::InstanceDb;
 use crate::proxy::ProxyConfig;
 use crate::sidecar_util::SidecarStatus;
@@ -33,6 +33,18 @@ pub async fn start_enabled(
             supervisor.status(&id).await,
             SidecarStatus::Ready | SidecarStatus::Starting
         ) {
+            continue;
+        }
+        // A remote server connects; there is nothing to launch for one.
+        if matches!(config.source, McpServerSource::Remote { .. }) {
+            match super::remote::connect(supervisor, config, proxy.as_ref()).await {
+                Ok(()) => {
+                    if let Ok(tools) = supervisor.list_tools(&id).await {
+                        bridge.set_server_tools(&id, Some(&label), &tools);
+                    }
+                }
+                Err(e) => log::warn!("[mcp] headless connect failed for '{id}': {e}"),
+            }
             continue;
         }
         match config.resolved().await {

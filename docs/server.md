@@ -247,6 +247,22 @@ out of their turns' tools, a Code session's own server list, the GitHub
 requests job and the PR watcher (which falls back on `gh`), and out of the
 settings they read; its log, status and tools are refused them.
 
+They may add remote servers of their own (`mcp_rpc::save_own_servers`), kept
+as `ownMcpServers` in the Integrations section of their own file
+(`access::OWN_SERVERS_KEY`) and listed after the shared ones when they read
+it. Each is a remote server at a public address: the URL is checked when it
+is saved, and the connection resolves names to public addresses only and
+checks every redirect, as a fetch of a model-chosen URL does. Its token is
+kept as `u:<user id>:mcp:<server id>:remoteToken`, whatever id a browser
+names, so it never reaches the instance's or anyone else's. An id must not be
+any other server's on the instance, since the supervisor and the tools'
+names know a server by id alone. No sign-in for them yet, no catalog
+installs, at most 32 each. They connect at start (`mcp_rpc::start_all_own`),
+stop and lose their tokens when removed from the list or when their owner is
+removed, and survive their owner's reset to defaults. Turns, the GitHub
+requests job (their own GitHub first, then a shared one) and the PR watcher
+use them for their owner alone.
+
 Someone who isn't an admin works only in their own folders: `DIR/<name>`
 under `--workspaces` (`/srv/haruspex` unless you name another; the server
 makes it at start and when you add them), and any more you give them in

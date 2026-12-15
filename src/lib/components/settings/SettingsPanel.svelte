@@ -310,7 +310,8 @@
 		'chat',
 		'memory',
 		'notebooks',
-		'code'
+		'code',
+		'mcp'
 	]);
 
 	/** A device paired without Settings sees the section, but every control is off. */

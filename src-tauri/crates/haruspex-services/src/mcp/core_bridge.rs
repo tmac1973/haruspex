@@ -35,6 +35,8 @@ pub struct SupervisorMcpBridge {
     /// Where [`McpToolBridge::default_tools`] reads a server's source (the
     /// settings) and what is installed for it (the servers' folder).
     defaults_from: RwLock<Option<(InstanceDb, PathBuf)>>,
+    /// Server users' own servers' sources ([`SupervisorMcpBridge::note_source`]).
+    own_sources: RwLock<HashMap<String, McpServerSource>>,
 }
 
 impl SupervisorMcpBridge {
@@ -43,6 +45,7 @@ impl SupervisorMcpBridge {
             supervisor,
             servers: RwLock::new(BTreeMap::new()),
             defaults_from: RwLock::new(None),
+            own_sources: RwLock::new(HashMap::new()),
         })
     }
 
@@ -103,6 +106,15 @@ impl SupervisorMcpBridge {
             guard.remove(server_id);
         }
     }
+
+    /// Remember where `server_id` came from, for its catalog's default
+    /// tools: a server user's own server, which the instance's settings
+    /// don't hold.
+    pub fn note_source(&self, server_id: &str, source: McpServerSource) {
+        if let Ok(mut guard) = self.own_sources.write() {
+            guard.insert(server_id.to_string(), source);
+        }
+    }
 }
 
 /// `server_id`'s configuration in Settings → MCP servers.
@@ -161,10 +173,19 @@ impl McpToolBridge for SupervisorMcpBridge {
         let Some((db, root)) = self.defaults_from.read().ok().and_then(|g| g.clone()) else {
             return Vec::new();
         };
-        let Some(config) = server_config(&db, server_id) else {
+        let noted = || {
+            self.own_sources
+                .read()
+                .ok()
+                .and_then(|g| g.get(server_id).cloned())
+        };
+        let Some(source) = server_config(&db, server_id)
+            .map(|c| c.source)
+            .or_else(noted)
+        else {
             return Vec::new();
         };
-        default_tools_for(&config.source, &root.join(server_id), bundled_catalog())
+        default_tools_for(&source, &root.join(server_id), bundled_catalog())
     }
 
     fn list_tools_sync(&self) -> Vec<ToolDefinition> {

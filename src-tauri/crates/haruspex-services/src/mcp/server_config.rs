@@ -212,6 +212,15 @@ pub struct McpServerConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub shared: bool,
+
+    /// The server user who added it for themselves
+    /// (`haruspex_core::tools::mcp::access::OWN_SERVERS_KEY`), set by Rust
+    /// when it reads one from their file: its secrets are theirs
+    /// ([`McpServerConfig::secret_key`]), and it may reach only public
+    /// addresses. None for the instance's servers. Never stored or sent.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub owner: Option<String>,
 }
 
 /// By hand, so a `{:?}` in a log or an error shows which secrets are set but
@@ -231,6 +240,7 @@ impl std::fmt::Debug for McpServerConfig {
             addon_projects,
             access,
             shared,
+            owner,
         } = self;
         let secrets: BTreeMap<&str, &str> = secrets
             .iter()
@@ -249,6 +259,7 @@ impl std::fmt::Debug for McpServerConfig {
             .field("addon_projects", addon_projects)
             .field("access", access)
             .field("shared", shared)
+            .field("owner", owner)
             .finish()
     }
 }
@@ -256,6 +267,17 @@ impl std::fmt::Debug for McpServerConfig {
 /// Where a server's setup secret is kept in the secret store.
 pub fn secret_store_key(server_id: &str, key: &str) -> String {
     format!("mcp:{server_id}:{key}")
+}
+
+/// [`secret_store_key`] for a server `owner` added for themselves, under
+/// their prefix (`secrets::owned_key`), so a server of the same id that
+/// someone else has, or had, never shares their token.
+pub fn own_secret_key(owner: Option<&str>, server_id: &str, key: &str) -> Result<String, String> {
+    let key = secret_store_key(server_id, key);
+    match owner {
+        Some(user) => haruspex_core::secrets::user_key(user, &key),
+        None => Ok(key),
+    }
 }
 
 impl McpServerConfig {
@@ -273,7 +295,7 @@ impl McpServerConfig {
             .filter(|k| *k != super::oauth::OAUTH_KEY && *k != super::oauth::CLIENT_KEY)
         {
             let value = crate::secrets::require(
-                &secret_store_key(&self.id, key),
+                &self.secret_key(key)?,
                 &format!("'{key}' value for {}", self.label),
             )
             .await?;
@@ -322,6 +344,12 @@ impl McpServerConfig {
     /// Whether the user signed in to this server in the browser. The tokens
     /// themselves never reach the config; the frontend lists their key once
     /// the sign-in finished.
+    /// Where this server's secret `key` is kept: `mcp:<id>:<key>`, under
+    /// its [`owner`](Self::owner)'s prefix for one of their own.
+    pub fn secret_key(&self, key: &str) -> Result<String, String> {
+        own_secret_key(self.owner.as_deref(), &self.id, key)
+    }
+
     pub fn signed_in(&self) -> bool {
         self.stored_secrets
             .iter()
@@ -369,6 +397,7 @@ mod tests {
             addon_projects: Vec::new(),
             access: McpServerAccess::default(),
             shared: false,
+            owner: None,
         }
     }
 

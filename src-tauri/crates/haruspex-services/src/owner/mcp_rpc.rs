@@ -21,7 +21,7 @@ use std::sync::Arc;
 use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::models::DownloadProgress;
 
-use crate::db::InstanceDb;
+use crate::db::{InstanceDb, UserDb};
 use crate::mcp::autostart::{saved, SavedServers};
 use crate::mcp::core_bridge::SupervisorMcpBridge;
 use crate::mcp::install::{self, InstallEnv, McpInstaller};
@@ -30,6 +30,8 @@ use crate::mcp::server_config::{McpServerConfig, McpServerSource};
 use crate::mcp::types::{McpConnectionInfo, McpToolDescriptor};
 use crate::mcp::{catalog, McpSupervisor};
 use crate::runtimes::NpmPlaces;
+use haruspex_core::scope::UserScopes;
+use haruspex_core::tools::mcp::access;
 
 /// The id a browser's install progress carries on core's `downloadProgress`
 /// events, so a model's progress bar leaves it alone.
@@ -403,6 +405,220 @@ pub async fn connection_info(supervisor: &McpSupervisor, id: &str) -> Option<Mcp
     supervisor.connection(id).await
 }
 
+// ── A server user's own servers ─────────────────────────────────────────
+//
+// Someone on a server with users who isn't an admin may add remote servers
+// for themselves (`access::OWN_SERVERS_KEY`, in their own file). Nothing of
+// theirs installs or runs on the host: a URL, and a token kept under their
+// own prefix. Their ids are unique across the server, since the supervisor
+// and the tools' names (`mcp__<id>__<tool>`) know a server by id alone.
+
+/// How many servers one person may add for themselves.
+pub const MAX_OWN_SERVERS: usize = 32;
+
+/// The servers `user_id` (their file `file`) added for themselves, each with
+/// its owner set.
+pub fn own_servers(db: &InstanceDb, user_id: &str, file: &UserDb) -> Vec<McpServerConfig> {
+    access::own_servers_json(db, file)
+        .into_iter()
+        .filter_map(|raw| serde_json::from_value::<McpServerConfig>(raw).ok())
+        .map(|mut config| {
+            config.owner = Some(user_id.to_string());
+            config
+        })
+        .collect()
+}
+
+/// `user_id`'s own server `id`.
+pub fn own_server(
+    db: &InstanceDb,
+    user_id: &str,
+    file: &UserDb,
+    id: &str,
+) -> Result<McpServerConfig, String> {
+    check_id(id)?;
+    own_servers(db, user_id, file)
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("You have no MCP server '{id}' of your own"))
+}
+
+/// Connect `user_id`'s own server `id`, and give core its tools.
+pub async fn start_own_server(
+    db: &InstanceDb,
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+    user_id: &str,
+    file: &UserDb,
+    id: &str,
+) -> Result<(), String> {
+    let config = own_server(db, user_id, file, id)?;
+    let label = config.label.clone();
+    bridge.note_source(id, config.source.clone());
+    crate::mcp::remote::connect(supervisor, config, saved(db).proxy.as_ref()).await?;
+    if let Ok(tools) = supervisor.list_tools(id).await {
+        bridge.set_server_tools(id, Some(&label), &tools);
+    }
+    Ok(())
+}
+
+/// Every server id in use on this server except `user_id`'s own: the
+/// instance's, and everyone else's own.
+pub fn ids_taken(db: &InstanceDb, scopes: &UserScopes, user_id: &str) -> Vec<String> {
+    let mut ids: Vec<String> = saved(db).servers.into_iter().map(|s| s.id).collect();
+    for user in db.list_users().unwrap_or_default() {
+        if user.id == user_id {
+            continue;
+        }
+        if let Ok(scope) = scopes.get(Some(&user.id)) {
+            ids.extend(
+                access::own_servers_json(db, &scope.db)
+                    .iter()
+                    .filter_map(|s| s.get("id").and_then(serde_json::Value::as_str))
+                    .map(str::to_string),
+            );
+        }
+    }
+    ids
+}
+
+/// Save Settings → MCP servers for `user_id`, who isn't an admin: the
+/// servers in `incoming` that aren't the instance's (which they see, shared,
+/// and can't change) become their own. Each must be a remote server at a
+/// public address, with its token in the secret store, and an id nobody
+/// else's server has (`taken`). Returns the ids of their servers that are
+/// gone, for the caller to stop and forget.
+pub fn save_own_servers(
+    db: &InstanceDb,
+    file: &UserDb,
+    taken: &[String],
+    incoming: Vec<serde_json::Value>,
+) -> Result<Vec<String>, String> {
+    use haruspex_core::settings::preserve_redacted_values;
+    use serde_json::{json, Value};
+
+    let instance: Vec<String> = saved(db).servers.into_iter().map(|s| s.id).collect();
+    let before = access::own_servers_json(db, file);
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for mut server in incoming {
+        let id = id_of(&server)?.to_string();
+        // A shared one, sent back as it was read.
+        if instance.contains(&id) {
+            continue;
+        }
+        if !seen.insert(id.clone()) {
+            return Err(format!("MCP server '{id}' is listed twice"));
+        }
+        let label = label_of(&server).to_string();
+        let previous = before.iter().find(|s| id_of(s).ok() == Some(id.as_str()));
+        if previous.is_none() && taken.contains(&id) {
+            return Err(format!("'{label}': that id is in use; add it again"));
+        }
+        if source_kind(&server) != "remote" {
+            return Err(format!(
+                "'{label}': you can add remote servers only; ask an admin for this one"
+            ));
+        }
+        let url = server
+            .pointer("/source/url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        crate::proxy::validate_url(url)
+            .map_err(|e| format!("'{label}': {e}. Your own servers reach only public addresses"))?;
+        if !preserve_redacted_values(previous, &mut server) {
+            return Err(format!("'{label}' holds a [REDACTED] placeholder"));
+        }
+        let obj = server
+            .as_object_mut()
+            .ok_or("an MCP server is not an object")?;
+        obj.remove("shared");
+        obj.insert("addonProjects".into(), json!([]));
+        let config: McpServerConfig = serde_json::from_value(server.clone())
+            .map_err(|e| format!("'{label}' is not a valid MCP server: {e}"))?;
+        // Its token lives in the secret store, under their prefix.
+        if config.secrets.values().any(|v| !v.is_empty()) {
+            return Err(format!("'{label}': keep its token in the secret store"));
+        }
+        if config
+            .stored_secrets
+            .iter()
+            .flatten()
+            .any(|k| k != crate::mcp::server_config::REMOTE_TOKEN_KEY)
+        {
+            return Err(format!(
+                "'{label}': sign-in isn't available for your own servers yet"
+            ));
+        }
+        out.push(server);
+    }
+    if out.len() > MAX_OWN_SERVERS {
+        return Err(format!(
+            "You can add up to {MAX_OWN_SERVERS} MCP servers of your own"
+        ));
+    }
+    let gone = before
+        .iter()
+        .filter_map(|s| id_of(s).ok())
+        .filter(|id| !seen.contains(*id))
+        .map(str::to_string)
+        .collect();
+    access::put_own_servers(db, file, out)?;
+    Ok(gone)
+}
+
+/// Stop `user_id`'s servers in `ids` and forget their tokens.
+pub async fn forget_own_servers(
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+    user_id: &str,
+    ids: &[String],
+) {
+    for id in ids {
+        bridge.clear_server(id);
+        let _ = supervisor.stop(id).await;
+        let key = crate::mcp::server_config::own_secret_key(
+            Some(user_id),
+            id,
+            crate::mcp::server_config::REMOTE_TOKEN_KEY,
+        );
+        if let Ok(key) = key {
+            if let Err(e) = crate::secrets::delete(&key).await {
+                log::warn!("[mcp] couldn't forget the token of a removed server: {e}");
+            }
+        }
+    }
+}
+
+/// Connect every enabled server each server user added for themselves: at
+/// start, as `autostart::start_enabled` does the instance's.
+pub async fn start_all_own(
+    db: &InstanceDb,
+    scopes: &UserScopes,
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+) {
+    for user in db.list_users().unwrap_or_default() {
+        if user.admin {
+            continue;
+        }
+        let Ok(scope) = scopes.get(Some(&user.id)) else {
+            continue;
+        };
+        for config in own_servers(db, &user.id, &scope.db) {
+            if !config.is_startable() {
+                continue;
+            }
+            let id = config.id.clone();
+            if let Err(e) = start_own_server(db, supervisor, bridge, &user.id, &scope.db, &id).await
+            {
+                log::warn!("[mcp] a user's own server didn't connect at start: {e}");
+            }
+        }
+    }
+}
+
 /// A running server's tools, handed to core under the stored server's name
 /// as the window hands them.
 pub async fn list_tools(
@@ -410,12 +626,16 @@ pub async fn list_tools(
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
     id: &str,
+    owner: Option<(&str, &UserDb)>,
 ) -> Result<Vec<McpToolDescriptor>, String> {
-    let label = saved(db)
-        .servers
-        .into_iter()
-        .find(|s| s.id == id)
-        .map(|s| s.label);
+    let label = match owner.and_then(|(user, file)| own_server(db, user, file, id).ok()) {
+        Some(own) => Some(own.label),
+        None => saved(db)
+            .servers
+            .into_iter()
+            .find(|s| s.id == id)
+            .map(|s| s.label),
+    };
     let tools = supervisor.list_tools(id).await?;
     bridge.set_server_tools(id, label.as_deref(), &tools);
     Ok(tools)
@@ -668,5 +888,76 @@ mod tests {
             section["integrations"]["email"]["accounts"][0]["id"],
             json!("e1")
         );
+    }
+
+    /// Someone who isn't an admin saves their own remote servers: what they
+    /// send of the instance's is left alone, and each of theirs must be
+    /// remote, public, with its token in the store and an id nobody else's
+    /// server has.
+    #[test]
+    fn a_user_saves_only_remote_servers_of_their_own() {
+        let db = with_servers(json!([{ "id": "inst", "label": "Shared", "enabled": true,
+            "source": { "kind": "remote", "url": "https://shared.example.com/mcp" },
+            "toolEnabled": {}, "shared": true }]));
+        let file = UserDb::open_in_memory();
+        let taken = vec!["inst".to_string(), "anns".to_string()];
+        let remote = |id: &str, url: &str| {
+            json!({ "id": id, "label": id, "enabled": true, "setupComplete": true,
+                    "source": { "kind": "remote", "url": url },
+                    "secrets": { "remoteToken": "" }, "storedSecrets": ["remoteToken"],
+                    "toolEnabled": {}, "shared": true })
+        };
+        let save = |servers: Vec<serde_json::Value>| save_own_servers(&db, &file, &taken, servers);
+        let shared = saved(&db).servers[0].clone();
+        let gone = save(vec![
+            serde_json::to_value(&shared).unwrap(),
+            remote("b1", "https://mcp.example.com/mcp"),
+        ])
+        .unwrap();
+        assert!(gone.is_empty());
+        let own = access::own_servers_json(&db, &file);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["id"], "b1");
+        assert!(own[0].get("shared").is_none(), "theirs is never shared");
+        let config = own_server(&db, "u1", &file, "b1").unwrap();
+        assert_eq!(config.owner.as_deref(), Some("u1"));
+        assert!(own_server(&db, "u1", &file, "inst").is_err());
+
+        let refused = |server: serde_json::Value| save(vec![server]).unwrap_err();
+        assert!(refused(remote("anns", "https://mcp.example.com/mcp")).contains("in use"));
+        for url in [
+            "http://127.0.0.1:8765/mcp",
+            "http://192.168.1.2/mcp",
+            "http://localhost/mcp",
+            "file:///etc/passwd",
+        ] {
+            assert!(refused(remote("b2", url)).contains("public"), "{url}");
+        }
+        let mut catalog = remote("b2", "https://mcp.example.com/mcp");
+        catalog["source"] = json!({ "kind": "catalog", "entryId": "github" });
+        assert!(refused(catalog).contains("remote servers only"));
+        let mut inline = remote("b2", "https://mcp.example.com/mcp");
+        inline["secrets"]["remoteToken"] = json!("ghp_inline");
+        assert!(refused(inline).contains("secret store"));
+        let mut signed_in = remote("b2", "https://mcp.example.com/mcp");
+        signed_in["storedSecrets"] = json!(["remoteToken", "oauth"]);
+        assert!(refused(signed_in).contains("sign-in"));
+        let twice = vec![
+            remote("b2", "https://mcp.example.com/mcp"),
+            remote("b2", "https://mcp.example.com/mcp"),
+        ];
+        assert!(save(twice).unwrap_err().contains("twice"));
+        let many = (0..=MAX_OWN_SERVERS)
+            .map(|i| remote(&format!("m{i}"), "https://mcp.example.com/mcp"))
+            .collect();
+        assert!(save(many).unwrap_err().contains("up to"));
+        // A refused save keeps what was there.
+        assert_eq!(access::own_servers_json(&db, &file).len(), 1);
+
+        // Leaving one out removes it, and says so for the caller to stop.
+        assert_eq!(save(vec![]).unwrap(), ["b1"]);
+        assert!(access::own_servers_json(&db, &file).is_empty());
+        // The desktop has no servers of its own.
+        assert!(save_own_servers(&db, &db.user(), &taken, vec![]).is_err());
     }
 }

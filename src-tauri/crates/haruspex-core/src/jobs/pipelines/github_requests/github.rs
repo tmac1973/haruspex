@@ -41,7 +41,27 @@ pub fn github_server(db: &InstanceDb) -> Option<GitHubServer> {
     let section = get_section_value(db, SettingsSection::Integrations)
         .ok()
         .flatten()?;
-    let servers = section.pointer("/integrations/mcp/servers")?.as_array()?;
+    github_server_in(section.pointer("/integrations/mcp/servers")?.as_array()?)
+}
+
+/// The GitHub server `user_id` may use (`access::servers_json_for`): their
+/// own first, since it is their own account, then a shared one.
+pub fn github_server_for(
+    db: &InstanceDb,
+    user_id: Option<&str>,
+    user: &crate::db::UserDb,
+) -> Option<GitHubServer> {
+    use crate::tools::mcp::access;
+    let mut servers = access::own_servers_json(db, user);
+    if !access::shared_only(db, user_id) {
+        servers.clear();
+    }
+    servers.extend(access::servers_json_for(db, user_id, user));
+    github_server_in(&servers)
+}
+
+/// [`github_server`], of `servers`.
+fn github_server_in(servers: &[Value]) -> Option<GitHubServer> {
     let find = |kind: &str, entry: &str| {
         servers.iter().find_map(|s| {
             let source = s.get("source")?;
@@ -65,21 +85,23 @@ pub fn github_server(db: &InstanceDb) -> Option<GitHubServer> {
     token.or(hosted)
 }
 
-/// The GitHub server `user_id`'s job may call, or why it can't be called
-/// now. On a server with users, someone who isn't an admin may call it only
-/// when an admin shared it (`access::server_usable`): it is the admin's
-/// GitHub account.
+/// The GitHub server `scope`'s job may call, or why it can't be called
+/// now. On a server with users, someone who isn't an admin may call their
+/// own, or one an admin shared ([`github_server_for`]); an unshared one is
+/// the admin's GitHub account.
 pub fn connect(
     db: &InstanceDb,
     bridge: Option<Arc<dyn McpToolBridge>>,
-    user_id: Option<&str>,
+    scope: &crate::scope::UserScope,
 ) -> Result<GitHub, &'static str> {
-    let Some(server) = github_server(db) else {
+    let Some(server) = github_server_for(db, scope.user_id(), &scope.db) else {
+        if github_server(db).is_some() {
+            return Err(
+                "Add your own GitHub, or ask an admin to share theirs, in Settings → MCP servers.",
+            );
+        }
         return Err("Add GitHub in Settings → MCP servers.");
     };
-    if !crate::tools::mcp::access::server_usable(db, user_id, &server.id) {
-        return Err("Ask an admin to share GitHub in Settings → MCP servers.");
-    }
     if !server.enabled {
         return Err("Turn on GitHub in Settings → MCP servers.");
     }

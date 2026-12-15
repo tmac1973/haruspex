@@ -1250,6 +1250,7 @@ mod tests {
             setup_complete: true,
             access: Default::default(),
             shared: false,
+            owner: None,
         }
     }
 

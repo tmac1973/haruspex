@@ -51,18 +51,28 @@ pub struct HttpConfig {
     /// The full `Authorization` header value, e.g. `Bearer ghp_…`. `None` for a
     /// server that needs no credential.
     pub auth_header: Option<String>,
+    /// Reach only public addresses, as a fetch of a URL the model chose
+    /// does (`proxy::validate_url`, `proxy::public_only_resolver`): a
+    /// server user's own server, whose URL they typed on a machine that may
+    /// see a network they can't.
+    pub public_only: bool,
 }
 
 /// By hand, so a `{:?}` in a log or an error never prints the credential.
 impl std::fmt::Debug for HttpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { url, auth_header } = self;
+        let Self {
+            url,
+            auth_header,
+            public_only,
+        } = self;
         f.debug_struct("HttpConfig")
             .field("url", url)
             .field(
                 "auth_header",
                 &auth_header.as_deref().map(crate::text_util::redacted),
             )
+            .field("public_only", public_only)
             .finish()
     }
 }
@@ -85,6 +95,15 @@ impl HttpConfig {
         Self {
             url: url.into(),
             auth_header,
+            public_only: false,
+        }
+    }
+
+    /// This, held to public addresses ([`HttpConfig::public_only`]).
+    pub fn public_only(self, public_only: bool) -> Self {
+        Self {
+            public_only,
+            ..self
         }
     }
 }
@@ -124,7 +143,7 @@ pub fn transport(
 ) -> Result<StreamableHttpClientTransport<reqwest::Client>, String> {
     validate_url(&config.url)?;
     Ok(StreamableHttpClientTransport::with_client(
-        http_client(proxy, proxy_use)?,
+        http_client(config, proxy, proxy_use)?,
         transport_config(config),
     ))
 }
@@ -143,22 +162,29 @@ pub fn signed_in_transport(
     let mut transport_config = transport_config(config);
     transport_config.auth_header = None;
     Ok(StreamableHttpClientTransport::with_client(
-        AuthClient::new(http_client(proxy, proxy_use)?, manager),
+        AuthClient::new(http_client(config, proxy, proxy_use)?, manager),
         transport_config,
     ))
 }
 
 fn http_client(
+    config: &HttpConfig,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<reqwest::Client, String> {
-    apply_proxy_with(
-        reqwest::Client::builder().timeout(HTTP_TIMEOUT),
-        proxy,
-        proxy_use,
-    )?
-    .build()
-    .map_err(|e| format!("could not create an HTTP client: {e}"))
+    let mut builder = reqwest::Client::builder().timeout(HTTP_TIMEOUT);
+    if config.public_only {
+        // A literal address here, a name when it is looked up, and every
+        // redirect on the way.
+        crate::proxy::validate_url(config.url.trim())
+            .map_err(|e| format!("{e}: your own MCP servers reach only public addresses"))?;
+        builder = builder
+            .dns_resolver(crate::proxy::public_only_resolver(proxy))
+            .redirect(crate::proxy::validating_redirect_policy());
+    }
+    apply_proxy_with(builder, proxy, proxy_use)?
+        .build()
+        .map_err(|e| format!("could not create an HTTP client: {e}"))
 }
 
 fn transport_config(config: &HttpConfig) -> StreamableHttpClientTransportConfig {
