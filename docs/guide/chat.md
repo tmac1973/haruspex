@@ -37,7 +37,7 @@ Small models may forget to write the file, or claim they did.
 
 ## Run Python for charts, maths and documents
 
-The assistant can write and run Python in a sandbox inside the app. It comes with numpy, pandas, matplotlib, scipy and others, installs more, shows its charts in the answer, and saves files to your working directory. It is on by default and works best with a larger model. Click **code** on a run's step to see it. The assistant sees up to about 20 KB of each run's output; the middle is cut.
+The assistant can write and run Python in a sandbox inside the app. It comes with numpy, pandas, matplotlib, scipy and others, installs more, shows its charts in the answer, and saves files to your working directory. It is on by default and works best with a larger model. Click **code** on a run's step to see it. Code with a bug ruff can spot, such as an undefined name, doesn't run: the assistant gets the findings and fixes it. The assistant sees up to about 20 KB of each run's output; the middle is cut.
 
 Reopening an older chat reruns its code to restore its variables, saving no files and sending nothing but downloads. A timeout loses them.
 
