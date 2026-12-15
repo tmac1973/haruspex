@@ -482,11 +482,15 @@ export async function removeMcpServer(
 	// The row hands its config over: one never started this session is not in
 	// `configs`, and its secrets would otherwise be left behind.
 	const config = saved ?? configs[serverId];
-	try {
-		await callRpc('mcp_uninstall_server', { serverId });
-	} catch (e) {
-		patch(serverId, { error: errMessage(e) });
-		return;
+	// A remote server has nothing installed, and someone on a server who
+	// isn't an admin may remove their own but uninstall nothing.
+	if (config?.source.kind !== 'remote') {
+		try {
+			await callRpc('mcp_uninstall_server', { serverId });
+		} catch (e) {
+			patch(serverId, { error: errMessage(e) });
+			return;
+		}
 	}
 	// Ask the service to end the sign-in too, so Haruspex is not left listed
 	// in its settings with a grant nothing holds. Best effort.

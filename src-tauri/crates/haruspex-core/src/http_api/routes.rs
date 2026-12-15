@@ -636,7 +636,12 @@ async fn get_settings(
     match crate::settings::personal::load_all_frontend_for(&state.core.db, &user) {
         Ok(mut snap) => {
             // Only the MCP servers theirs to use.
-            crate::tools::mcp::access::hide_unshared_for(&state.core.db, role.user_id(), &mut snap);
+            crate::tools::mcp::access::show_servers_in_snapshot(
+                &state.core.db,
+                role.user_id(),
+                &user,
+                &mut snap,
+            );
             let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
             crate::settings::redact_for_remote(&mut val, &state.core.redactor);
             (StatusCode::OK, Json(val)).into_response()

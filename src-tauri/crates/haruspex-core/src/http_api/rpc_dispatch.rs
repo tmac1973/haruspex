@@ -809,9 +809,10 @@ pub async fn handle_rpc(
             match crate::settings::personal::load_all_frontend_for(&state.core.db, &user) {
                 Ok(mut snap) => {
                     // Only the MCP servers theirs to use.
-                    crate::tools::mcp::access::hide_unshared_for(
+                    crate::tools::mcp::access::show_servers_in_snapshot(
                         &state.core.db,
                         role.user_id(),
+                        &user,
                         &mut snap,
                     );
                     let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
@@ -878,7 +879,17 @@ pub async fn handle_rpc(
             let user = user_db!(state, role);
             let own = !user.same_file_as(&state.core.db);
             if own {
-                if let Err(e) = crate::settings::personal::reset_personal(&user) {
+                // Their own MCP servers aren't settings to reset: they stay,
+                // with their tokens.
+                let servers = crate::tools::mcp::access::own_servers_json(&state.core.db, &user);
+                let reset = crate::settings::personal::reset_personal(&user).and_then(|()| {
+                    if servers.is_empty() {
+                        Ok(())
+                    } else {
+                        crate::tools::mcp::access::put_own_servers(&state.core.db, &user, servers)
+                    }
+                });
+                if let Err(e) = reset {
                     return redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                         .into_response();
                 }
@@ -962,13 +973,13 @@ pub async fn handle_rpc(
                 Ok(mut val) => {
                     if let Some(ref mut inner) = val {
                         crate::settings::redact_for_remote(inner, &state.core.redactor);
-                        if parsed.section == SettingsSection::Integrations
-                            && crate::tools::mcp::access::shared_only(
+                        if parsed.section == SettingsSection::Integrations {
+                            crate::tools::mcp::access::show_servers_for(
                                 &state.core.db,
                                 role.user_id(),
-                            )
-                        {
-                            crate::tools::mcp::access::hide_unshared(inner);
+                                &user,
+                                inner,
+                            );
                         }
                     }
                     (

@@ -37,17 +37,20 @@ pub fn is_personal(key: &str) -> bool {
 /// instance's own secrets).
 pub fn owned_key(owner: Option<&str>, key: &str) -> Result<String, String> {
     match owner {
-        Some(id) if is_personal(key) => {
-            // `user_files::is_user_id`, which this module can't reach without a cycle.
-            let is_user_id =
-                uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id);
-            if !is_user_id {
-                return Err(format!("{id:?} is not a user"));
-            }
-            Ok(format!("u:{id}:{key}"))
-        }
+        Some(id) if is_personal(key) => user_key(id, key),
         _ => Ok(key.to_string()),
     }
+}
+
+/// `key` under server user `user`'s prefix, `u:<user id>:<key>`: one of
+/// theirs alone, whatever its kind.
+pub fn user_key(user: &str, key: &str) -> Result<String, String> {
+    // `user_files::is_user_id`, which this module can't reach without a cycle.
+    let is_user_id = uuid::Uuid::parse_str(user).is_ok_and(|u| u.hyphenated().to_string() == user);
+    if !is_user_id {
+        return Err(format!("{user:?} is not a user"));
+    }
+    Ok(format!("u:{user}:{key}"))
 }
 
 /// In-memory [`SecretStore`] for unit/integration tests and headless harnesses.

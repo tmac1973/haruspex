@@ -407,18 +407,25 @@ pub fn start(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: 
     tokio::spawn(run(scopes, factory, sink, watcher));
 }
 
-/// `factory`, for `user_id`'s pull requests: an MCP server they may not use
-/// (on a server with users, one an admin didn't share: it is the admin's
-/// GitHub account) is left out, so the PR is read with `gh` alone.
+/// `factory`, for `user_id`'s pull requests (`user` their file): an MCP
+/// server they may not use (on a server with users, one an admin didn't
+/// share: it is the admin's GitHub account) is left out, so the PR is read
+/// with `gh` alone.
 fn mcp_for(
     factory: &PrApiFactory,
     instance: Arc<haruspex_core::db::InstanceDb>,
     user_id: Option<&str>,
+    user: UserDb,
 ) -> PrApiFactory {
-    let (factory, user) = (factory.clone(), user_id.map(str::to_string));
+    let (factory, user_id) = (factory.clone(), user_id.map(str::to_string));
     Arc::new(move |mut target: PrTarget| {
         target.mcp_server = target.mcp_server.filter(|id| {
-            haruspex_core::tools::mcp::access::server_usable(&instance, user.as_deref(), id)
+            haruspex_core::tools::mcp::access::server_usable(
+                &instance,
+                user_id.as_deref(),
+                &user,
+                id,
+            )
         });
         factory(target)
     })
@@ -432,7 +439,12 @@ async fn run(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: 
         let mut next = later(now, MAX_SLEEP);
         for scope in scopes.all() {
             let sink = sink(&scope);
-            let factory = mcp_for(&factory, scopes.instance().clone(), scope.user_id());
+            let factory = mcp_for(
+                &factory,
+                scopes.instance().clone(),
+                scope.user_id(),
+                scope.db.clone(),
+            );
             next = next.min(poll_due(&scope.db, &factory, &sink, now, all).await);
         }
         let planned = (next - Utc::now()).to_std().unwrap_or_default();
@@ -1089,7 +1101,11 @@ mod tests {
             mcp_server: Some(id.into()),
         };
         for user in [None, Some(ann.as_str()), Some(bob.as_str())] {
-            let factory = mcp_for(&inner, db.clone(), user);
+            let file = match user {
+                None => db.user(),
+                Some(_) => UserDb::open_in_memory(),
+            };
+            let factory = mcp_for(&inner, db.clone(), user, file);
             factory(target("mine"));
             factory(target("ours"));
         }

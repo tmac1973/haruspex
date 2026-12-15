@@ -18,6 +18,7 @@
 		setMcpServers
 	} from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
+	import { personalSettingsOnly } from '#lib/stores/sessionRole.svelte.ts';
 	import { storeCustomEnv, storeMcpSecret } from '#lib/stores/mcpSecrets.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
@@ -54,6 +55,11 @@
 
 	/** The window, rather than a browser on Remote control. */
 	const desktop = isTauriRuntime();
+	/**
+	 * Someone on a server who isn't an admin: they see the servers an admin
+	 * shared, and add remote servers of their own (`save_own_servers`).
+	 */
+	const ownOnly = personalSettingsOnly();
 	let servers = $state<McpServerConfig[]>(snapshot(getSettings().integrations.mcp.servers));
 	let catalog = $state<CatalogEntry[]>([]);
 	let runtimes = $state<RuntimeAvailability | null>(null);
@@ -259,8 +265,13 @@
 	<h2>MCP integrations</h2>
 	<p class="section-help">Connect Haruspex to other services through MCP servers.</p>
 
-	{#if runtimeWarning}
+	{#if runtimeWarning && !ownOnly}
 		<p class="warning">{runtimeWarning}</p>
+	{/if}
+	{#if ownOnly}
+		<p class="section-help">
+			Servers an admin shares are listed here too. You can add remote servers of your own.
+		</p>
 	{/if}
 	{#if error}
 		<p class="error">{error}</p>
@@ -271,13 +282,15 @@
 	{/if}
 
 	<div class="actions">
-		<button
-			type="button"
-			title="Servers Haruspex knows how to set up for you."
-			onclick={() => (showCatalog = true)}
-		>
-			Add from the catalog
-		</button>
+		{#if !ownOnly}
+			<button
+				type="button"
+				title="Servers Haruspex knows how to set up for you."
+				onclick={() => (showCatalog = true)}
+			>
+				Add from the catalog
+			</button>
+		{/if}
 		{#if desktop}
 			<!-- Its program would run on the host, so only the app adds one. -->
 			<button
@@ -336,7 +349,15 @@
 				Token or API key (optional)
 				<input type="password" bind:value={remoteToken} placeholder="Leave blank if none" />
 			</label>
-			<p class="section-help">Leave the token blank for a server you sign in to in the browser.</p>
+			{#if ownOnly}
+				<p class="section-help" title="It may reach only public addresses.">
+					Your own servers connect with a token, or with none.
+				</p>
+			{:else}
+				<p class="section-help">
+					Leave the token blank for a server you sign in to in the browser.
+				</p>
+			{/if}
 			<button type="button" disabled={!remoteUrl.trim()} onclick={addRemote}>Add</button>
 		</div>
 	{/if}
@@ -353,12 +374,20 @@
 	 a configured server has its own status, tools, setup and proxy choice, which
 	 is more than a row can carry legibly. -->
 {#each servers as config (config.id)}
-	<McpServerRow
-		{config}
-		entry={entryFor(config)}
-		onchange={(next) => persist(servers.map((s) => (s.id === next.id ? next : s)))}
-		onremove={() => persist(servers.filter((s) => s.id !== config.id))}
-	/>
+	{#if ownOnly && config.shared}
+		<!-- An admin's: theirs to change, with their account. -->
+		<fieldset class="shared" disabled title="An admin shared it. Only an admin can change it.">
+			<McpServerRow {config} entry={entryFor(config)} onchange={() => {}} onremove={() => {}} />
+		</fieldset>
+	{:else}
+		<McpServerRow
+			{config}
+			entry={entryFor(config)}
+			own={ownOnly}
+			onchange={(next) => persist(servers.map((s) => (s.id === next.id ? next : s)))}
+			onremove={() => persist(servers.filter((s) => s.id !== config.id))}
+		/>
+	{/if}
 {/each}
 
 <style>
@@ -378,6 +407,11 @@
 	}
 	.advanced {
 		font-size: 0.9em;
+	}
+	.shared {
+		border: none;
+		margin: 0;
+		padding: 0;
 	}
 	.custom-form {
 		margin-top: 0.75rem;

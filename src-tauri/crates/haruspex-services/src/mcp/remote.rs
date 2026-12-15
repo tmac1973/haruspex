@@ -19,6 +19,15 @@ pub async fn connect(
     let url = config
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    // A server user's own server: their token, public addresses only, and
+    // no sign-in yet (its tokens would be kept as the instance's).
+    let own = config.owner.is_some();
+    if own {
+        let http = http::HttpConfig::bearer(url, config.remote_token()).public_only(true);
+        return supervisor
+            .connect_remote(&config.id, &http, None, proxy, config.proxy_use)
+            .await;
+    }
     let signed_in = config.signed_in();
     let manager = if signed_in {
         Some(

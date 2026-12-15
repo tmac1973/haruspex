@@ -604,15 +604,16 @@ impl CodeTurnService {
         // back are named here, for `load_tools`.
         // Settings → MCP servers: as the window decided, or as it would have.
         let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
-            let scope = McpTurnScope::Code {
+            let mcp_scope = McpTurnScope::Code {
                 servers: code_session_servers(row.as_ref().and_then(|r| r.mcp_servers.as_deref())),
                 read_only: req.read_only,
             };
             turn_mcp_tools(
                 &self.core.db,
                 self.core.tools.mcp_bridge().as_deref(),
-                &scope,
+                &mcp_scope,
                 req.user_id.as_deref(),
+                &scope.db,
             )
         });
         let defer_tools = crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);

@@ -149,9 +149,28 @@ async fn call(
                 "user_remove" => Some(parse::<IdArgs>(args.clone())?.id),
                 _ => None,
             };
+            // A removed user's own MCP servers stop, and their tokens go.
+            let own_servers: Vec<String> = removed
+                .as_deref()
+                .and_then(|id| host.0.core.scopes.get(Some(id)).ok())
+                .map(|scope| {
+                    haruspex_core::tools::mcp::access::own_servers_json(&host.0.db, &scope.db)
+                        .iter()
+                        .filter_map(|s| s.get("id").and_then(Value::as_str))
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
             let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
             let out = users_call(users, &*owner.clients()?, cmd, args).await?;
             if let Some(id) = removed {
+                haruspex_services::owner::mcp_rpc::forget_own_servers(
+                    &host.0.mcp,
+                    &host.0.mcp_bridge,
+                    &id,
+                    &own_servers,
+                )
+                .await;
                 forget_user(&host.0.core.scopes, &host.0.folders.data, &id);
             }
             if cmd == "user_add" {

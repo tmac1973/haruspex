@@ -55,9 +55,11 @@
 		entry: CatalogEntry | null;
 		onchange: (next: McpServerConfig) => void;
 		onremove: () => void;
+		/** One a server user added for themselves: a token, no sign-in. */
+		own?: boolean;
 	}
 
-	const { config, entry, onchange, onremove }: Props = $props();
+	const { config, entry, onchange, onremove, own = false }: Props = $props();
 
 	let showTools = $state(false);
 	let showSetup = $state(false);
@@ -514,7 +516,7 @@
 		<button type="button" onclick={() => (showTools = !showTools)}>
 			{showTools ? 'Hide tools' : 'Tools'}
 		</button>
-		{#if config.source.kind === 'remote'}
+		{#if config.source.kind === 'remote' && !own}
 			<button
 				type="button"
 				title="Sign in as an app you registered with the service, for one that lets no app register itself."

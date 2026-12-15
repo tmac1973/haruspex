@@ -206,6 +206,7 @@ impl ShellTurnService {
         let mut allowed = shell_allowed_tools(req.full_access, nested);
         // The MCP tools Settings → MCP servers allows this tab: as the window
         // decided, or as it would have.
+        let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
             turn_mcp_tools(
                 &self.core.db,
@@ -214,6 +215,7 @@ impl ShellTurnService {
                     full_access: req.full_access,
                 },
                 req.user_id.as_deref(),
+                &scope.db,
             )
         });
         allowed.extend(mcp_tools.iter().cloned());
@@ -224,7 +226,6 @@ impl ShellTurnService {
             os_name: req.os_name.clone(),
         });
         let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
-        let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             Some(&scope.paths.skills()),
             cwd_path.as_deref(),
