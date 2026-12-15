@@ -4,7 +4,6 @@ import { prEndedNotice } from '#lib/code/prNotice.ts';
 import { branchNotice, branchSeen, gitStatus } from '#lib/code/git.ts';
 import { formatFileNotices, takeFileNotices } from '#lib/code/folders.ts';
 import { logDebug } from '#lib/debugLog.ts';
-import { autoFixMessage, failingChecksOf, problemLabel } from '#lib/code/prFix.ts';
 import { notifyAutoFix } from '#lib/code/prNotify.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import { getSettings } from '#lib/stores/settings.ts';
@@ -84,23 +83,12 @@ export async function takeSessionAutoFix(
 	host: CodeSessionHost,
 	row: CodeSessionPr
 ): Promise<string | null> {
-	const taken = await host.pr.takePending(getSettings().codePrFixTries);
+	const taken = await host.pr.takeFix(getSettings().codePrFixTries);
 	if (taken.kind === 'gave_up') {
-		notifyAutoFix(
-			row,
-			`Auto-fix gave up on ${problemLabel(taken.key)} after ${taken.tries} tries.`
-		);
+		notifyAutoFix(row, taken.note);
 		return null;
 	}
-	if (taken.kind !== 'run') return null;
-	const checks = failingChecksOf(taken.events);
-	const logs = checks.length
-		? await host.pr.failedLogs(checks).catch((e: unknown) => {
-				logDebug('code', 'Auto-fix could not read failed logs', { error: errMessage(e) });
-				return [];
-			})
-		: [];
-	return autoFixMessage(taken.events, taken.snapshot, logs);
+	return taken.kind === 'run' ? taken.message : null;
 }
 
 /** Refresh `background` via typed RPC, and keep polling while any process runs. */

@@ -15,7 +15,7 @@ use haruspex_services::camera::watcher::WatcherHost;
 use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
 use haruspex_services::code::github_pr::pr_api_factory;
-use haruspex_services::code::github_pr::watch::{self as pr_watch, PrEvent, PrSink, PrWatcher};
+use haruspex_services::code::github_pr::watch::{self as pr_watch, PrEvent, PrSink};
 use haruspex_services::code::job_worktree::OsJobWorktreeHost;
 use haruspex_services::code::subtask_git::OsSubtaskWorktreeHost;
 use haruspex_services::code::write_host::OsCodeWriteHost;
@@ -167,17 +167,20 @@ pub fn wire(host: &ServerHost) {
     });
 
     // The PR watcher polls the pull requests Code sessions are bound to.
+    // Its news goes to the log, and Auto-fix runs the fix turns it holds,
+    // starting with any held from before a restart.
+    let fixer = s.auto_fix.clone();
     pr_watch::start(
         s.core.scopes.clone(),
         pr_api_factory(s.mcp.clone()),
-        Arc::new(|scope: &haruspex_core::scope::UserScope| {
-            let sink: Arc<dyn PrSink> = Arc::new(LogPrSink {
-                user: scope.user_id().map(str::to_string),
-            });
-            sink
+        Arc::new(move |scope: &haruspex_core::scope::UserScope| {
+            let user = scope.user_id().map(str::to_string);
+            let log: Arc<dyn PrSink> = Arc::new(LogPrSink { user: user.clone() });
+            fixer.sink(log, user)
         }),
-        Arc::new(PrWatcher::default()),
+        s.pr_watcher.clone(),
     );
+    s.auto_fix.catch_up();
 
     // The cameras' watchers, which the app's window starts from Settings →
     // Cameras: here they follow the stored settings, checked as often.

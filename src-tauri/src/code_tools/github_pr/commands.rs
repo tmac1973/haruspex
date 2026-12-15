@@ -1,10 +1,10 @@
 pub use haruspex_services::code::github_pr::commands::*;
 
-use super::autofix::TakeResult;
 use super::watch::{AppSink, PrSink, PrWatcher};
 use super::*;
 use crate::code_tools::git;
 use crate::db::{CodeSessionPr, UserDb};
+use haruspex_services::code::github_pr::fix::{take_fix, FixTake};
 
 /// The session's bound PR, if any.
 #[tauri::command]
@@ -104,45 +104,29 @@ pub async fn code_pr_set_auto_fix(
     Ok(row)
 }
 
-/// Take what Auto-fix holds for the session. `max_tries`: Settings → Code →
-/// Auto-fix tries.
+/// Take what Auto-fix holds for the session, and what its turn opens
+/// with. `max_tries`: Settings → Code → Auto-fix tries.
 #[tauri::command]
-pub async fn code_pr_take_pending(
+pub async fn code_pr_take_fix(
     app: tauri::AppHandle,
     db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     session_id: String,
     max_tries: u32,
-) -> Result<TakeResult, String> {
+) -> Result<FixTake, String> {
     let Some(row) = db.code_session_pr(&session_id)? else {
-        return Ok(TakeResult::Nothing);
+        return Ok(FixTake::Nothing);
     };
     if !row.auto_fix || row.pending.is_empty() {
-        return Ok(TakeResult::Nothing);
+        return Ok(FixTake::Nothing);
     }
     let (place, _) = session_place(&db, &session_id)?;
     let api = api_for(&factory, place, &row.mcp_server_id);
-    let (result, saved) = take_pending(&db, &*api, &session_id, max_tries).await?;
+    let (take, saved) = take_fix(&db, &*api, &session_id, max_tries).await?;
     if let Some(saved) = saved {
         AppSink(app).changed(&saved, None);
     }
-    Ok(result)
-}
-
-/// The failed logs of a session's PR's checks, for the Auto-fix message.
-#[tauri::command]
-pub async fn code_pr_failed_logs(
-    db: tauri::State<'_, UserDb>,
-    factory: tauri::State<'_, PrApiFactory>,
-    session_id: String,
-    checks: Vec<PrCheck>,
-) -> Result<Vec<CheckLog>, String> {
-    let row = db
-        .code_session_pr(&session_id)?
-        .ok_or_else(|| "This session has no PR.".to_string())?;
-    let (place, _) = session_place(&db, &session_id)?;
-    let api = api_for(&factory, place, &row.mcp_server_id);
-    Ok(failed_logs(&*api, row.via, &row.repo, checks).await)
+    Ok(take)
 }
 
 /// Stop watching the session's PR and forget it.

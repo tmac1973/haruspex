@@ -11,7 +11,7 @@ pub mod subtasks;
 pub mod turn;
 
 pub use compaction::{build_action_lines, should_compact_code, COMPACT_AT, KEEP_RECENT};
-pub use notice::NoticeEnd;
+pub use notice::{unattended_policy, NoticeEnd};
 pub use subtasks::SubtaskManager;
 pub use turn::{
     load_agents_md, CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome, CodeTurnService,

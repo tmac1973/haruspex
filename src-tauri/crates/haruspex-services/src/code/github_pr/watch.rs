@@ -411,7 +411,7 @@ pub fn start(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: 
 /// server they may not use (on a server with users, one an admin didn't
 /// share: it is the admin's GitHub account) is left out, so the PR is read
 /// with `gh` alone.
-fn mcp_for(
+pub(crate) fn mcp_for(
     factory: &PrApiFactory,
     instance: Arc<haruspex_core::db::InstanceDb>,
     user_id: Option<&str>,

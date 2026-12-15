@@ -3,6 +3,7 @@
 //! (`agent::iteration`), so `run_command` and a sub-agent's turn read it
 //! from the call they run in.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -52,6 +53,25 @@ tokio::task_local! {
 /// Run `fut` with `reach` as its commands' reach.
 pub async fn with_reach<F: std::future::Future>(reach: CommandReach, fut: F) -> F::Output {
     REACH.scope(reach, fut).await
+}
+
+/// A turn that runs no command.
+pub fn denied_policy() -> (HashSet<String>, CommandReach) {
+    (command_tools().collect(), CommandReach::Denied)
+}
+
+/// A confined turn: `run_command` in `folders`; the terminal's own tools
+/// too when `terminal` (a sandboxed user's Shell agent, whose terminal is
+/// confined the same way).
+pub fn confined_policy(
+    folders: Vec<std::path::PathBuf>,
+    terminal: bool,
+) -> (HashSet<String>, CommandReach) {
+    let mut denied: HashSet<String> = std::iter::once("install_package".to_string()).collect();
+    if !terminal {
+        denied.extend(["shell_input", "shell_interrupt"].map(String::from));
+    }
+    (denied, CommandReach::Confined(Arc::new(folders)))
 }
 
 /// The reach of the tool call running now; the app's own account outside a

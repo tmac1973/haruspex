@@ -890,6 +890,23 @@ gives up and logs a warning, and the task's card still shows how it ended.
 A task that ends while the server is stopped is reported when it starts
 again. A notebook's chat gets no notice turn.
 
+Auto-fix for a Code session's pull request runs on the server the same way
+(`code::github_pr::fixer`). When the PR watcher holds a failed check, a
+conflict or a comment for a session with Auto-fix on, the server waits until
+the session has no turn running, takes what is held (re-checked against
+GitHub), and core runs the fix turn as the session's user and saves it into
+the session's thread. The turn's commands run where that user's do with no
+device to go by: as the server for an admin and on a server with no users,
+in the sandbox for a user with a shell, and not at all for anyone else or
+while remote shell access is off (then it can't push). A turn that starts
+meanwhile is steered with the message instead. Settings → Code → Auto-fix
+tries is read from the user's own settings. When Auto-fix gives up, the
+notification goes to the log. Events held before a restart are taken when
+the server starts. The window builds the same opening message through the
+same code (`code::github_pr::fix`), so both say the same thing. A browser
+can't yet show the PR badge or turn Auto-fix on: the `code_pr_*` commands
+are the desktop's only.
+
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers
 Settings names, video editing and transcription, documents, spreadsheets and
@@ -919,8 +936,8 @@ out as core events. Research by email's inbox watchers start
 with the server and follow the saved jobs and accounts, checked every
 minute. The cameras' watchers follow Settings → Cameras the same way; their
 events go to the database, with no window to show them. The PR watcher polls the pull requests
-Code sessions are bound to and saves what it sees; Auto-fix, which a window
-drives, doesn't run. The scheduler, the inbox watchers and the PR watcher
+Code sessions are bound to and saves what it sees, and Auto-fix runs the
+fix turns it holds (see below). The scheduler, the inbox watchers and the PR watcher
 go through every user's data on each pass, so a user added while the server
 runs is picked up within a minute. The cameras are the server's, an admin's
 to set up. **1×** in Jobs (`jobsOneAtATime`) holds each user to one run at a

@@ -277,8 +277,7 @@ export const CODE_DB: Record<string, Handler> = {
 		pr.auto_fix = Boolean(a?.enabled);
 		return pr;
 	},
-	code_pr_take_pending: () => ({ kind: 'nothing' }),
-	code_pr_failed_logs: () => [],
+	code_pr_take_fix: () => ({ kind: 'nothing' }),
 	code_git_switch: (a) => {
 		if (git.changed > 0)
 			throw new Error('error: Your local changes would be overwritten by checkout');

@@ -10,11 +10,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { logDebug } from '#lib/debugLog.ts';
 import { githubServer } from '#lib/home/github.ts';
-import type { CheckLog } from '#lib/ipc/gen/CheckLog.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
+import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
 import type { GitStatus } from '#lib/ipc/gen/GitStatus.ts';
 import type { PrCheck } from '#lib/ipc/gen/PrCheck.ts';
-import type { TakeResult } from '#lib/ipc/gen/TakeResult.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /** What the badge's dot says. */
@@ -237,14 +236,9 @@ export class SessionPr {
 		});
 	}
 
-	/** Take what Auto-fix holds, re-checked against GitHub now. */
-	takePending(maxTries: number): Promise<TakeResult> {
-		return invoke<TakeResult>('code_pr_take_pending', { sessionId: this.sessionId, maxTries });
-	}
-
-	/** The failed logs of up to three of `checks`. */
-	failedLogs(checks: PrCheck[]): Promise<CheckLog[]> {
-		return invoke<CheckLog[]>('code_pr_failed_logs', { sessionId: this.sessionId, checks });
+	/** Take what Auto-fix holds, re-checked against GitHub now, with its turn's opening. */
+	takeFix(maxTries: number): Promise<FixTake> {
+		return invoke<FixTake>('code_pr_take_fix', { sessionId: this.sessionId, maxTries });
 	}
 
 	async unlink(): Promise<void> {
