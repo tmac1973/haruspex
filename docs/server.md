@@ -40,6 +40,9 @@ sudo systemd-run --pty --uid=haruspex -p StateDirectory=haruspex-server \
 sudo systemctl enable --now haruspex-server
 ```
 
+For a server several people sign in to, add users instead of pairing
+(see "Set up folders and logins").
+
 The data folder is `/var/lib/haruspex-server`. The server listens on this
 computer only until a paired browser turns on Settings → Remote control's
 choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
@@ -296,14 +299,13 @@ before. Anyone else's is what Settings → Users → Shell gives them
   server account's home, other disks and `/tmp` are gone. It keeps the
   network, so `git clone` and package installs work. Linux only.
 - **Own login**: `ssh -t -l <login> localhost`, to the user's own account
-  on the server. sshd asks for its password or takes its key, so Haruspex
-  keeps no credential for it, and the unit keeps `NoNewPrivileges=true`.
-  Agent and X11 forwarding are off, and localhost's host key is kept in the
-  data folder's `ssh_known_hosts`. Needs `ssh` and an sshd listening on
-  port 22 on the server; without them the choice is greyed out. To let that
-  login edit the user's folder, give it a group with the `haruspex` account
-  and make the folder group-writable with setgid
-  (`chgrp -R team DIR/name && chmod -R g+ws DIR/name`).
+  on the server. sshd asks for its password, so Haruspex keeps no
+  credential for it, and the unit keeps `NoNewPrivileges=true`. Agent and
+  X11 forwarding are off, and localhost's host key is kept in the data
+  folder's `ssh_known_hosts`. Needs `ssh` and an sshd listening on port 22
+  on the server; without them the choice is greyed out. See "Set up
+  folders and logins" below for sshd and for sharing the user's folder
+  with that login.
 
 A terminal is its user's alone: nobody else can type into it, read it or
 close it, admins included. Settings → Remote control → Allow remote shell
@@ -326,6 +328,102 @@ for the server, at `/oauth/callback`. A service that only takes a
 `127.0.0.1` redirect leaves the tab on a page that won't load, and the card
 asks for that address. Signing a calendar in to Google still needs the
 desktop app.
+
+## Set up folders and logins
+
+This is the setup for a household or small team: everyone signs in with
+their own name, works in their own folder under `/srv/haruspex`, and
+some of them get a terminal on their own account.
+
+### Add the first users
+
+Stop the service, add yourself as an admin and the others as users, and
+start it again. The server makes each user's folder when it starts.
+
+```bash
+sudo systemctl stop haruspex-server
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server add-user ann --admin
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server add-user bob
+sudo systemctl start haruspex-server
+```
+
+From then on, add people from Settings → Users while it runs; their
+folder is made as you add them. To put the folders somewhere else, add
+`--workspaces DIR` to the unit's `ExecStart` with a drop-in
+(`sudo systemctl edit haruspex-server`). Keep it out of `/var`, which
+remote clients may not name as a working folder, and out of the data
+folder, which the sandbox hides.
+
+### Keep each folder to its user
+
+The server makes `/srv/haruspex/<name>` owned by `haruspex` with mode
+755, so anyone with a login on the machine can read it. Close them:
+
+```bash
+sudo chmod 700 /srv/haruspex/*
+```
+
+Haruspex itself already keeps users apart: someone who isn't an admin can
+only name their own folders, and a sandboxed command or terminal sees no
+one else's. The mode matters for people who also have a login on the
+server.
+
+### Share a folder with a user's own login
+
+To let Bob edit his folder from his own account (an **Own login**
+terminal, or ssh from his laptop) while the agent edits it as
+`haruspex`, give the folder a group that holds just the two of them. The
+setgid bit keeps new files in that group, and the default ACL keeps them
+writable by it, whatever umask Bob's shell or the service has.
+
+```bash
+sudo groupadd hx-bob
+sudo usermod -aG hx-bob bob
+sudo usermod -aG hx-bob haruspex
+sudo chgrp -R hx-bob /srv/haruspex/bob
+sudo chmod -R g+rwX,o-rwx /srv/haruspex/bob
+sudo find /srv/haruspex/bob -type d -exec chmod g+s {} +
+sudo setfacl -R -m d:g::rwX /srv/haruspex/bob
+sudo systemctl restart haruspex-server   # haruspex picks up its new group
+```
+
+`setfacl` comes in the `acl` package; ext4, XFS and Btrfs all take ACLs.
+Git refuses to work in a repository someone else owns, so each side lists
+the other's repositories as safe: Bob in his own `~/.gitconfig`, and
+the agent in `/srv/haruspex/bob/.gitconfig`, which is the home its
+commands run with:
+
+```bash
+git config --global --add safe.directory /srv/haruspex/bob/project
+```
+
+A Folder… you add in Settings → Users needs the same treatment if Bob is
+to edit it from his login.
+
+### Turn on Own login terminals
+
+**Own login** in Settings → Users → Shell needs `ssh` and an sshd
+listening on port 22 of the server. Install them (`openssh-server` on
+Debian and Ubuntu, `openssh-server` and `systemctl enable --now sshd` on
+Fedora), then reload Settings → Users: the choice stops being greyed out.
+
+Bob types his own password each time the terminal opens, so sshd must
+take passwords from localhost at least. If the rest of the network should
+use keys only, allow passwords from this computer alone, at the end of
+`/etc/ssh/sshd_config`, and reload sshd:
+
+```text
+PasswordAuthentication no
+Match Address 127.0.0.1,::1
+    PasswordAuthentication yes
+```
+
+Haruspex keeps no key of its own for these terminals. Don't put a key of
+the `haruspex` account in anyone's `authorized_keys`: every Own login
+terminal runs ssh as `haruspex`, so whoever was given that login in
+Settings → Users would get in without the password.
 
 ## What it runs
 
