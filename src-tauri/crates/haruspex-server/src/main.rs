@@ -44,6 +44,8 @@ fn main() {
         return;
     }
     haruspex_services::app_log::init();
+    // Before any secret is touched: the server's keychain entries are its own.
+    haruspex_services::secrets::use_service(SECRET_SERVICE);
     if options.command != options::Command::Serve {
         if let Err(e) = one_off(&options) {
             log::error!("{e}");
@@ -60,6 +62,27 @@ fn main() {
         log::error!("{e}");
         eprintln!("haruspex-server: {e}");
         std::process::exit(1);
+    }
+}
+
+/// The system keychain service the server files its secrets under. Until it
+/// had one of its own it shared the desktop app's, [`OLD_SECRET_SERVICE`],
+/// and on a computer running both, a secret saved by one overwrote the
+/// other's.
+const SECRET_SERVICE: &str = "com.haruspex.server";
+const OLD_SECRET_SERVICE: &str = "com.haruspex.app";
+
+/// Point the secret store at `data`, and the first time, copy the secrets
+/// the server saved under the desktop app's keychain service into its own.
+fn init_secrets(data: &std::path::Path) {
+    haruspex_services::secrets::init(data.to_path_buf());
+    match haruspex_services::secrets::move_from_service(OLD_SECRET_SERVICE) {
+        Ok(0) => {}
+        Ok(n) => log::info!(
+            "Moved {n} saved secrets to the keychain service {SECRET_SERVICE}; \
+             the copies under {OLD_SECRET_SERVICE} are left for the desktop app"
+        ),
+        Err(e) => log::warn!("Could not move the saved secrets to {SECRET_SERVICE}: {e}"),
     }
 }
 
@@ -81,11 +104,14 @@ fn one_off(options: &Options) -> Result<(), String> {
         ),
         options::Command::Users => println!("{}", users::list(&data)?),
         options::Command::DeleteUserData(id) => {
-            haruspex_services::secrets::init(data.clone());
+            init_secrets(&data);
             println!("{}", users::delete_left(&data, id)?);
         }
         options::Command::Backup(file) => {
             let pass = backup::passphrase(options.passphrase_file.as_deref(), true)?;
+            if pass.is_some() {
+                init_secrets(&data);
+            }
             let r = backup::backup(&data, file, options.with_models, pass.as_deref())?;
             println!(
                 "Backed up {} to {} ({:.1} MB).",
@@ -281,7 +307,10 @@ fn python_runner(
 /// window.
 async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String> {
     let data = folders.data.clone();
-    haruspex_services::secrets::init(data.clone());
+    let moving = data.clone();
+    tokio::task::spawn_blocking(move || init_secrets(&moving))
+        .await
+        .map_err(|e| format!("The secret store's setup failed: {e}"))?;
     let db = InstanceDb::open(&data.join("haruspex.db"))
         .map_err(|e| format!("Failed to initialize database: {e}"))?;
     // With users, each has `users/<id>/` of their own: the first start with
