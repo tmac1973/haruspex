@@ -75,6 +75,8 @@ pub struct OwnerApi {
     own_certificate: Mutex<Option<(PathBuf, PathBuf)>>,
     /// Reverse proxies whose `X-Forwarded-For` is believed (`forwarded.rs`).
     trusted_proxies: Mutex<Arc<TrustedProxies>>,
+    /// `/api/v1/metrics` (`metrics.rs`), when the server has a token for it.
+    metrics: Mutex<Option<Arc<super::metrics::Metrics>>>,
 }
 
 /// What Settings → Guest chat asks of the server: the link's token, and who
@@ -140,6 +142,7 @@ impl OwnerApi {
             reconciling: tokio::sync::Mutex::new(()),
             own_certificate: Mutex::new(None),
             trusted_proxies: Mutex::new(Arc::default()),
+            metrics: Mutex::new(None),
         }
     }
 
@@ -165,6 +168,7 @@ impl OwnerApi {
             reconciling: tokio::sync::Mutex::new(()),
             own_certificate: Mutex::new(None),
             trusted_proxies: Mutex::new(Arc::default()),
+            metrics: Mutex::new(None),
         }
     }
 
@@ -222,6 +226,11 @@ impl OwnerApi {
     /// Believe `X-Forwarded-For` from these proxies, from the next start.
     pub fn set_trusted_proxies(&self, proxies: TrustedProxies) {
         *self.trusted_proxies.lock_or_recover() = Arc::new(proxies);
+    }
+
+    /// Serve `/api/v1/metrics` from the next start.
+    pub fn set_metrics(&self, metrics: Arc<super::metrics::Metrics>) {
+        *self.metrics.lock_or_recover() = Some(metrics);
     }
 
     /// Stop the HTTPS listener and flush any pending device updates on app exit
@@ -440,6 +449,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         owner_local_only,
         users: host.users(),
         trusted_proxies: api.trusted_proxies.lock_or_recover().clone(),
+        metrics: api.metrics.lock_or_recover().clone(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -636,6 +646,7 @@ mod tests {
             owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
+            metrics: None,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();

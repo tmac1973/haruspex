@@ -3,10 +3,14 @@
 //! the port and with the access Settings → Remote control saved.
 //!
 //! ```text
-//! haruspex-server [--data-dir DIR] [--resources DIR] [--web DIR]
+//! haruspex-server [--config FILE] [--data-dir DIR] [--resources DIR] [--web DIR]
 //!                 [--port N] [--bind-all] [--pair NAME [--admin]]
 //!                 [--cert FILE --key FILE] [--trusted-proxy ADDR]...
+//!                 [--metrics-token-file FILE]
 //! ```
+//!
+//! A config file (`--config`, else `/etc/haruspex-server/config.toml`) can
+//! set any of those but `--pair`; the command line wins over it.
 //!
 //! `--pair NAME` adds a device and prints a link that pairs a browser with
 //! it, valid for 10 minutes. With `--admin` the device has Settings, which on
@@ -15,6 +19,7 @@
 mod admin;
 mod backup;
 mod host;
+mod metrics;
 mod options;
 mod tools;
 mod user_export;
@@ -34,7 +39,7 @@ fn main() {
     // nothing else may start first (a new user namespace needs a single
     // thread).
     haruspex_services::command_sandbox::run_helper_if_asked();
-    let options = match Options::parse(std::env::args().skip(1)) {
+    let options = match Options::load(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}\n\n{}", options::USAGE);
@@ -200,6 +205,7 @@ fn one_off(options: &Options) -> Result<(), String> {
 }
 
 async fn run(options: Options) -> Result<(), String> {
+    let started = std::time::Instant::now();
     let folders = options.folders()?;
     for dir in [&folders.data, &folders.cache] {
         std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
@@ -218,6 +224,15 @@ async fn run(options: Options) -> Result<(), String> {
     }
     if !options.trusted_proxies.is_empty() {
         owner.set_trusted_proxies(options.trusted_proxies.clone());
+    }
+    if let Some(file) = &options.metrics_token_file {
+        let source = Arc::new(metrics::ServerMetrics {
+            server: server.clone(),
+            started,
+        });
+        let m = haruspex_services::owner::metrics::Metrics::from_token_file(file, source)?;
+        owner.set_metrics(Arc::new(m));
+        log::info!("[server] metrics at /api/v1/metrics");
     }
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);

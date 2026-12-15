@@ -172,19 +172,110 @@ The link works for 10 minutes. Each run with `--pair` adds another device.
 it the administrator (see below). Without it the device can read, drive and
 approve, but not change settings.
 
-| Option             | Default                                                                            |
-| ------------------ | ---------------------------------------------------------------------------------- |
-| `--data-dir DIR`   | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                        |
-| `--resources DIR`  | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/` |
-| `--web DIR`        | `RESOURCES/build`                                                                  |
-| `--port N`         | Settings → Remote control's port, else 8788                                        |
-| `--bind-all`       | Settings → Remote control's choice, else this computer only                        |
-| `--admin`          | with `--pair`: the device administers the server; with `add-user`: the user does   |
-| `--workspaces DIR` | `/srv/haruspex`: each user's own folder is `DIR/<name>`                            |
+| Option                      | Default                                                                             |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `--config FILE`             | `$HARUSPEX_CONFIG`, else `/etc/haruspex-server/config.toml` when it's there         |
+| `--data-dir DIR`            | the config file's, else `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server` |
+| `--resources DIR`           | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/`  |
+| `--web DIR`                 | `RESOURCES/build`                                                                   |
+| `--port N`                  | Settings → Remote control's port, else 8788                                         |
+| `--bind-all`                | Settings → Remote control's choice, else this computer only                         |
+| `--admin`                   | with `--pair`: the device administers the server; with `add-user`: the user does    |
+| `--workspaces DIR`          | `/srv/haruspex`: each user's own folder is `DIR/<name>`                             |
+| `--cert`, `--key`           | a certificate the server makes (see "Use your own certificate")                     |
+| `--trusted-proxy`           | none (see "Use your own certificate, or a reverse proxy")                           |
+| `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                               |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
 generation and the rest.
+
+## Keep the options in a config file
+
+Anything you'd pass on the command line, bar `--pair` and `--admin`, can go
+in a TOML file instead. The server reads `/etc/haruspex-server/config.toml`
+when it's there, or the file `--config FILE` or `$HARUSPEX_CONFIG` names
+(that one has to exist). Keys are the option names without the dashes:
+
+```toml
+# /etc/haruspex-server/config.toml
+data-dir = "/var/lib/haruspex-server"
+port = 8788
+bind-all = true
+workspaces = "/srv/haruspex"
+cert = "/var/lib/haruspex-server/tls/fullchain.pem"
+key = "/var/lib/haruspex-server/tls/privkey.pem"
+trusted-proxy = ["127.0.0.1", "10.0.0.0/24"]
+metrics-token-file = "metrics-token"
+# resources = "/opt/haruspex-server"
+# web = "/opt/haruspex-server/build"
+```
+
+The command line wins over the file, and the file over the defaults.
+`trusted-proxy` is a list; one `--trusted-proxy` on the command line
+replaces all of it. `--cert` and `--key` replace the file's pair together.
+`bind-all = false` doesn't undo `--bind-all`. A relative path is taken from
+the file's folder.
+
+`data-dir` wins over `$HARUSPEX_DATA_DIR`, which the systemd unit sets, so
+the file can move the data without a drop-in. `backup`, `restore` and the
+user commands read the file too, but take only its `data-dir`.
+
+A key the server doesn't know, or a value of the wrong type, stops it with
+the file, the line and what's wrong (for a typo like `bind_all`, "unknown
+field `bind_all`" and the keys it expected), rather than being ignored.
+
+The file lives outside the data folder because it can say where the data
+folder is. Settings → Remote control's port and network choice are still
+used when neither the file nor the command line sets them.
+
+## Watch it with Prometheus
+
+`--metrics-token-file FILE` (or `metrics-token-file` in the config file)
+serves `/api/v1/metrics` in Prometheus' text format. The first line of the
+file is the token, at least 16 characters; a scraper sends it as
+`Authorization: Bearer`. Without the option the path isn't served.
+
+```bash
+sudo sh -c 'head -c 32 /dev/urandom | base64 > /etc/haruspex-server/metrics-token'
+sudo chown haruspex /etc/haruspex-server/metrics-token
+sudo chmod 600 /etc/haruspex-server/metrics-token
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: haruspex
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true # or ca_file, with your own certificate
+    authorization:
+      credentials_file: /etc/prometheus/haruspex-token
+    static_configs:
+      - targets: ['box.lan:8788']
+```
+
+The token reads the numbers and nothing else, and no device token or
+signed-in browser reads them: a scraper can't sign in, and an admin's
+password shouldn't sit in a scraper's config. It isn't limited to this
+computer, since a scraper usually runs somewhere else, and behind a proxy
+every request would look local anyway. Restart the server after changing
+the token.
+
+| Metric                               | What it counts                                  |
+| ------------------------------------ | ----------------------------------------------- |
+| `haruspex_build_info{version}`       | always 1; the label is the server's version     |
+| `haruspex_uptime_seconds`            | seconds since the server started                |
+| `haruspex_users`                     | users who can sign in (0 on a server with none) |
+| `haruspex_turns_running{kind}`       | turns running now, `chat`, `code` or `shell`    |
+| `haruspex_job_runs{state}`           | job runs `queued` or `running`                  |
+| `haruspex_inference_queue{state}`    | requests for the model, `waiting` or `running`  |
+| `haruspex_llama_server_up`           | 1 while llama-server is ready                   |
+| `haruspex_http_requests_total{code}` | requests answered, by class `1xx` to `5xx`      |
+| `haruspex_http_auth_failures_total`  | requests answered 401 or 403                    |
+
+Every number is a count across all users. No metric names a user, a chat,
+a model or a setting.
 
 ## The administrator
 
