@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use haruspex_core::db::{InstanceDb, JobRunWithSteps, UserDb};
+use haruspex_core::db::{InstanceDb, JobRunWithSteps, ShellAccess, UserDb, UserPatch};
 use haruspex_core::events::{ChecklistEntry, CoreEvent};
 use haruspex_core::jobs::pipelines::autonomous_coding::loop_state::{
     parse_todo_plan, render_todo_plan, LoopPlan, PhaseInfo, PhaseVerify, TaskItem, TaskStatus,
@@ -36,6 +36,7 @@ use haruspex_core::jobs::pipelines::autonomous_coding::{
 };
 use haruspex_core::jobs::JobRunner;
 use haruspex_core::notify::Notifier;
+use haruspex_core::scope::UserFilesMode;
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedTargets};
 use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
@@ -226,6 +227,9 @@ struct FakeHost {
     probe: SandboxProbe,
     /// A folder of the app's own, which the project's commands leave alone.
     protected: PathBuf,
+    /// Every command run held to a user's folders, and whether it had the
+    /// network (`CommandHost::run_confined`).
+    confined: Mutex<Vec<(String, bool)>>,
 }
 
 fn git_command(command: &str, cwd: &Path) -> std::process::Output {
@@ -284,6 +288,30 @@ impl CommandHost for FakeHost {
             .lock()
             .unwrap()
             .push((command.to_string(), sandbox));
+        self.answer(command, cwd).await
+    }
+
+    async fn run_confined(
+        &self,
+        command: &str,
+        cwd: &Path,
+        _folders: &[PathBuf],
+        network: bool,
+        _timeout_secs: u64,
+        _cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        self.confined
+            .lock()
+            .unwrap()
+            .push((command.to_string(), network));
+        self.answer(command, cwd).await
+    }
+}
+
+impl FakeHost {
+    /// What a command gives: git for real, the verification command its
+    /// next exit code.
+    async fn answer(&self, command: &str, cwd: &Path) -> Result<CommandOutcome, String> {
         if !command.starts_with("git ") {
             self.checks.lock().unwrap().push(command.to_string());
             let mut exits = self.verify_exits.lock().unwrap();
@@ -344,6 +372,9 @@ struct Opts {
     init_repo: bool,
     /// The title of a Code session that holds the folder's lease.
     held_by: Option<&'static str>,
+    /// Whose job it is on a server with users: Bob, who isn't an admin, with
+    /// this shell, while remote shell access is on. `None` is the desktop.
+    bob: Option<ShellAccess>,
 }
 
 impl Default for Opts {
@@ -362,6 +393,7 @@ impl Default for Opts {
             cancel_at: None,
             init_repo: false,
             held_by: None,
+            bob: None,
         }
     }
 }
@@ -451,6 +483,7 @@ struct Ended {
     /// Every live checklist the run sent, in order.
     checklists: Vec<Vec<ChecklistEntry>>,
     _dir: tempfile::TempDir,
+    _workspaces: tempfile::TempDir,
 }
 
 /// A notifier that keeps what it was asked to show.
@@ -578,7 +611,13 @@ async fn run(opts: Opts) -> Ended {
     descriptor.base_url = format!("http://{addr}");
 
     let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
+    // Bob's job works in a folder of his, outside the data folder.
+    let workspaces_dir = tempfile::tempdir().unwrap();
+    let workspaces = workspaces_dir.path().join("ws");
+    let repo = match opts.bob {
+        Some(_) => workspaces.join("bob/repo"),
+        None => dir.path().join("repo"),
+    };
     std::fs::create_dir_all(repo.join(PLAN_DIR)).unwrap();
     for (rel, content) in &opts.files {
         let path = repo.join(rel);
@@ -594,10 +633,29 @@ async fn run(opts: Opts) -> Ended {
         );
     }
     let db = Arc::new(InstanceDb::open(&dir.path().join("jobs.db")).unwrap());
-    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        db.clone(),
-        dir.path().join("models"),
-    )));
+    let mut core_config = HaruspexCoreConfig::headless(db.clone(), dir.path().join("models"));
+    let bob = opts.bob.map(|shell| {
+        db.create_user("ann", "h", true, 0).unwrap();
+        let bob = db.create_user("bob", "h", false, 0).unwrap().id;
+        let patch = UserPatch {
+            shell: Some(shell),
+            host_login: Some("bob".into()),
+            ..Default::default()
+        };
+        db.update_user(&bob, &patch).unwrap();
+        core_config.user_files = UserFilesMode::PerUser {
+            prepare: None,
+            workspaces: Some(workspaces.clone()),
+        };
+        bob
+    });
+    let core = Arc::new(HaruspexCore::new(core_config));
+    haruspex_core::settings::put_section_value(
+        &core.db,
+        haruspex_core::settings::SettingsSection::Remote,
+        &json!({ "ownerApiAllowShell": true }),
+    )
+    .unwrap();
     let host = Arc::new(FakeHost {
         commands: Mutex::new(Vec::new()),
         checks: Mutex::new(Vec::new()),
@@ -605,6 +663,7 @@ async fn run(opts: Opts) -> Ended {
         sign_fails: opts.sign_fails,
         probe: opts.probe,
         protected: PathBuf::from("/haruspex-test-app-data"),
+        confined: Mutex::new(Vec::new()),
     });
     core.tools.set_command_host(host.clone());
     if let Some(title) = opts.held_by {
@@ -623,7 +682,7 @@ async fn run(opts: Opts) -> Ended {
     for (key, value) in opts.config.as_object().unwrap() {
         config[key] = value.clone();
     }
-    let scope = core.scopes.local();
+    let scope = core.scopes.get(bob.as_deref()).unwrap();
     let job_id = make_job(
         &scope.db,
         "autonomous_coding",
@@ -655,6 +714,7 @@ async fn run(opts: Opts) -> Ended {
         notes,
         checklists,
         _dir: dir,
+        _workspaces: workspaces_dir,
     }
 }
 
@@ -722,6 +782,46 @@ async fn a_run_goes_through_every_stage_and_commits_each() {
             )
         )]
     );
+}
+
+/// A server user's run goes through every stage as anyone's does, with each
+/// of its commands, git and checks alike, held to their folders; one with no
+/// shell runs none and stops.
+#[tokio::test]
+async fn a_server_users_run_holds_its_commands_to_their_folders() {
+    let r = run(Opts {
+        bob: Some(ShellAccess::Sandboxed),
+        ..Opts::default()
+    })
+    .await;
+    assert_eq!(r.run.status, "succeeded", "{}", r.error());
+    assert!(r.commands().is_empty(), "{:?}", r.commands());
+    let confined = r.host.confined.lock().unwrap().clone();
+    assert!(confined.iter().any(|(c, _)| c.starts_with("git commit")));
+    assert!(confined.iter().any(|(c, _)| c == VERIFY_CMD));
+    assert!(confined.iter().all(|(_, network)| *network), "{confined:?}");
+    assert_eq!(r.commits().len(), 4);
+
+    // A confined run asks for no network: its commands get none.
+    let r = run(Opts {
+        bob: Some(ShellAccess::HostAccount),
+        config: json!({ "confined": true }),
+        ..Opts::default()
+    })
+    .await;
+    let confined = r.host.confined.lock().unwrap().clone();
+    assert!(r.commands().is_empty(), "{:?}", r.commands());
+    assert!(!confined.is_empty());
+    assert!(confined.iter().all(|(_, network)| !network), "{confined:?}");
+
+    let r = run(Opts {
+        bob: Some(ShellAccess::Off),
+        ..Opts::default()
+    })
+    .await;
+    assert_eq!(r.run.status, "failed");
+    assert!(r.commands().is_empty(), "{:?}", r.commands());
+    assert!(r.host.confined.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

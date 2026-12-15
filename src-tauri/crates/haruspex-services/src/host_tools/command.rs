@@ -126,12 +126,17 @@ impl OsCommandHost {
     /// What a server user's command may reach: their folders and the
     /// worktrees beside them; never the app's own folders or its account's
     /// home.
-    fn confine(&self, folders: &[std::path::PathBuf]) -> crate::command_sandbox::Confine {
+    fn confine(
+        &self,
+        folders: &[std::path::PathBuf],
+        network: bool,
+    ) -> crate::command_sandbox::Confine {
         crate::command_sandbox::Confine {
             writable: crate::command_sandbox::with_worktrees(folders),
             readable: Vec::new(),
             hidden: self.own.iter().filter_map(|d| d.path.clone()).collect(),
             home: self.home.clone(),
+            no_network: !network,
         }
     }
 
@@ -309,7 +314,7 @@ impl CommandHost for OsCommandHost {
         watch: bool,
         folders: &[std::path::PathBuf],
     ) -> Result<BackgroundStarted, String> {
-        let confine = self.confine(folders);
+        let confine = self.confine(folders, true);
         self.start_background_in(command, cwd, owner, watch, Some(confine))
             .await
     }
@@ -319,6 +324,7 @@ impl CommandHost for OsCommandHost {
         command: &str,
         cwd: &Path,
         folders: &[std::path::PathBuf],
+        network: bool,
         timeout_secs: u64,
         cancel: CancellationToken,
     ) -> Result<CommandOutcome, String> {
@@ -329,7 +335,7 @@ impl CommandHost for OsCommandHost {
             Some(timeout_secs),
             command_id.clone(),
             Some(self.memory_limit_percent()),
-            self.confine(folders),
+            self.confine(folders, network),
         );
         self.finish(capture, command_id, cancel).await
     }

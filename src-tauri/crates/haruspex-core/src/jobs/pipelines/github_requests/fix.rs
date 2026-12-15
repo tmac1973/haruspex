@@ -116,7 +116,7 @@ impl Run<'_> {
         if let Some(known) = self.sandbox {
             return known;
         }
-        let ok = match self.ctx.core.tools.command_host() {
+        let ok = match self.ctx.command_host() {
             Some(host) => host.sandbox_probe().await.available,
             None => false,
         };
@@ -421,7 +421,7 @@ impl Run<'_> {
             self.fail(&row, "verify_failed", "no checks to run")?;
             return Ok(None);
         };
-        let Some(host) = self.ctx.core.tools.command_host() else {
+        let Some(host) = self.ctx.command_host() else {
             self.post_failure(&row, "this computer can't run the checks")
                 .await;
             self.fail(&row, "verify_failed", "no command host")?;

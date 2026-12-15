@@ -188,7 +188,15 @@ Once a server has a user, nobody gets in without being someone:
   their `run_command` runs in the command sandbox, as a sandboxed terminal
   does (below), and only in a folder of theirs; with Shell Off they get no
   `run_command`. A subtask is never offered a tool its parent turn was
-  denied, and its commands stay where its parent's do.
+  denied, and its commands stay where its parent's do. Their jobs follow
+  the same rule, however a run starts (by hand, on a schedule, from an
+  inbox): a job's `run_command` and a pipeline's own commands (autonomous
+  coding's git and checks, a GitHub request's checks) run confined to
+  their folders, with no network where the job asks for none, or don't run
+  at all (`HaruspexCore::command_reach_for`, `tools::reach::host_for`).
+  A confined command's home is the user's first folder, so git reads their
+  own `.gitconfig` there; with none, it commits with
+  `EMAIL=<folder>@haruspex.invalid` and the server account's name.
 
 Events carry the user whose work they are (`userId` on `/api/v1/events`):
 their chat, Code and shell turns, Code subtasks and session names, jobs,
@@ -277,10 +285,10 @@ runs `run_command` sandboxed like the terminal; it gets no
 `install_package`. An own login terminal gets no agent: its commands would
 run as that login.
 
-Folders aren't a full sandbox. A job type that runs commands (autonomous
-coding) still runs them as the server, and the server's account can read
-everything every user has. Give accounts only to people you'd trust with
-the server's own login.
+Folders aren't a full sandbox. A confined command still runs as the
+server's account, which can read everything every user has, and an MCP
+server runs as it too. Give accounts only to people you'd trust with the
+server's own login.
 
 **Sign in** on a hosted MCP server (Settings → MCP servers) works from any
 device's browser: the service sends it back to the address that browser uses

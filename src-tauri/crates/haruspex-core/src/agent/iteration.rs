@@ -246,7 +246,13 @@ async fn run_tool(
     // A job turn's own rules come first, whoever would run the tool.
     if let Some(scope) = config.job_scope.as_ref() {
         if let Some(out) = scope
-            .intercept(name, &args, exec_ctx, registry.command_host())
+            .intercept(
+                name,
+                &args,
+                exec_ctx,
+                // Held to the turn's reach: a job's commands are its owner's.
+                crate::tools::reach::host_for(&config.command_reach, registry.command_host()),
+            )
             .await
         {
             return out;

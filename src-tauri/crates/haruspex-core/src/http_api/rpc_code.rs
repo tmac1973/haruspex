@@ -231,7 +231,7 @@ pub fn dispatch(
             let (mut denied, mut reach) = crate::http_api::rpc_shell::command_policy(state, role);
             if !crate::http_api::rpc_shell::is_remote_shell_allowed(state) {
                 denied.extend(crate::http_api::rpc_shell::command_tools());
-                reach = crate::agent::CommandReach::Own;
+                reach = crate::agent::CommandReach::Denied;
             }
             match code_svc.send_turn_with_denied_tools(
                 req,

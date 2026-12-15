@@ -551,6 +551,11 @@ pub async fn execute_shell_command(
             }
             Some(folders.clone())
         }
+        crate::tools::reach::CommandReach::Denied => {
+            return ToolOutput::err(
+                "Error: your account runs no commands on this server: an admin can give you a shell in Settings → Users.",
+            )
+        }
     };
 
     if let Err(refusal) = approve_command(&cmd, ctx, live_pty.is_some(), host.as_deref()).await {
@@ -607,7 +612,7 @@ pub async fn execute_shell_command(
                 .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
             match &folders {
                 Some(folders) => {
-                    host.run_confined(&cmd, cwd, folders, timeout_secs, ctx.cancel.clone())
+                    host.run_confined(&cmd, cwd, folders, true, timeout_secs, ctx.cancel.clone())
                         .await
                 }
                 None => host.run(&cmd, cwd, timeout_secs, ctx.cancel.clone()).await,
