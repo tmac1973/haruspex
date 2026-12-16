@@ -287,6 +287,31 @@ impl GitHub {
             .ok_or_else(|| "GitHub did not say who the token belongs to.".into())
     }
 
+    /// Whether any open issue in the repo was updated at or after `since`
+    /// (ms): one `list_issues` call for one issue, for the poll.
+    pub async fn has_changed_issue(&self, repo: &str, since: i64) -> Result<bool, String> {
+        let (owner, name) = split(repo);
+        let reply = self
+            .call(
+                "list_issues",
+                json!({
+                    "owner": owner,
+                    "repo": name,
+                    "state": "OPEN",
+                    "since": iso(since),
+                    "orderBy": "UPDATED_AT",
+                    "direction": "DESC",
+                    "perPage": 1,
+                }),
+            )
+            .await?;
+        Ok(reply
+            .get("issues")
+            .and_then(Value::as_array)
+            .and_then(|issues| issues.first())
+            .is_some_and(|i| ms(i.get("updated_at").and_then(Value::as_str)) >= since))
+    }
+
     /// The repo's open issues updated at or after `since` (ms), newest first.
     pub async fn changed_issues(
         &self,

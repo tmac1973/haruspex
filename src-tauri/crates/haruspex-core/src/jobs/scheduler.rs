@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
 use crate::db::{InstanceDb, JobSummary, UserDb};
+use crate::jobs::pipelines::github_requests::watch::GitHubWatch;
 use crate::jobs::runner::JobRunner;
 use crate::scope::UserScope;
 use crate::settings::{get_section_value, SettingsSection};
@@ -281,8 +282,11 @@ impl JobScheduler {
         queued
     }
 
-    /// Start ticking, on the current Tokio runtime.
+    /// Start ticking, on the current Tokio runtime, and GitHub requests'
+    /// poll beside it.
     pub fn start(self: &Arc<Self>) {
+        Arc::new(GitHubWatch::new(self.core.clone(), self.runner.clone()))
+            .start(self.cancel.clone());
         let sched = self.clone();
         tokio::spawn(async move {
             loop {

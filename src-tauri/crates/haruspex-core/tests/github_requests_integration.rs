@@ -19,6 +19,7 @@ use haruspex_core::db::{GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
 use haruspex_core::job_worktree::{JobWorktree, JobWorktreeHost, JobWorktreePush};
 use haruspex_core::jobs::pipelines::github_requests::prompt::INVESTIGATE_TOOLS;
 use haruspex_core::jobs::pipelines::github_requests::trigger::{claim_marker, post_marker};
+use haruspex_core::jobs::pipelines::github_requests::watch::GitHubWatch;
 use haruspex_core::settings::{put_section_value, section_for_app_key};
 use haruspex_core::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
 use haruspex_core::tools::native::boundary::ProtectedTargets;
@@ -49,6 +50,8 @@ struct FakeGitHub {
     calls: Mutex<Vec<String>>,
     /// The arguments of every `create_pull_request`.
     pulls: Mutex<Vec<Value>>,
+    /// `list_issues` fails with GitHub's rate limit.
+    rate_limited: Mutex<bool>,
 }
 
 fn iso(ms: i64) -> String {
@@ -179,6 +182,14 @@ impl McpToolBridge for Bridge {
         _request_state: Option<String>,
     ) -> Result<McpRound, String> {
         assert_eq!(server_id, "gh");
+        if tool_name == "list_issues" && *self.0.rate_limited.lock().unwrap() {
+            self.0.calls.lock().unwrap().push(tool_name.into());
+            return Ok(McpRound::Complete {
+                content: json!([{ "type": "text", "text": "403 API rate limit exceeded" }]),
+                structured: None,
+                is_error: true,
+            });
+        }
         let reply = self.0.reply(tool_name, &args);
         Ok(McpRound::Complete {
             content: json!([{ "type": "text", "text": reply.to_string() }]),
@@ -418,6 +429,88 @@ async fn a_trigger_is_claimed_investigated_in_its_worktree_and_answered_once() {
     assert_eq!(s.h.llm.request_count(), 1);
     assert_eq!(s.gh.posted().len(), 2);
     assert_eq!(again.steps[0].output.as_deref(), Some("No new requests."));
+}
+
+/// How many times the fake was asked `tool`.
+fn calls_of(s: &Setup, tool: &str) -> usize {
+    s.gh.calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| *c == tool)
+        .count()
+}
+
+/// The job's newest run.
+fn newest_run(s: &Setup) -> haruspex_core::db::JobRunSummary {
+    s.h.user
+        .list_job_runs(s.job_id)
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a run")
+}
+
+#[tokio::test]
+async fn the_poll_runs_a_job_only_when_a_repo_changed_and_backs_off_on_the_rate_limit() {
+    let s = setup(vec![Reply::Text("**Cause**: a typo.".into())]).await;
+    let watch = GitHubWatch::new(s.h.core.clone(), s.h.runner.clone());
+
+    // A repo never checked: the poll runs the job, as a `github` run.
+    assert_eq!(watch.tick().await, 1);
+    let first = newest_run(&s);
+    assert_eq!(first.trigger, "github");
+    let run = wait_for_run(&s.h.user, first.id).await;
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+
+    // Nothing changed since: one `list_issues` call, and no run.
+    let before = calls_of(&s, "list_issues");
+    assert_eq!(watch.tick().await, 0);
+    assert_eq!(calls_of(&s, "list_issues"), before + 1);
+    assert_eq!(newest_run(&s).id, first.id);
+
+    // A new comment updates the issue: the next poll runs the job, which
+    // answers it.
+    s.gh.add(OWNER, "/haruspex investigate", now() + 1_000);
+    assert_eq!(watch.tick().await, 1);
+    let second = newest_run(&s);
+    assert_eq!(second.trigger, "github");
+    assert_eq!(wait_for_run(&s.h.user, second.id).await.status, "succeeded");
+    assert_eq!(s.h.llm.request_count(), 1);
+
+    // GitHub's rate limit: no run, and the job waits before it asks again.
+    *s.gh.rate_limited.lock().unwrap() = true;
+    s.gh.add(OWNER, "/haruspex investigate again", now() + 2_000);
+    let before = calls_of(&s, "list_issues");
+    assert_eq!(watch.tick().await, 0);
+    assert_eq!(calls_of(&s, "list_issues"), before + 1);
+    assert_eq!(watch.tick().await, 0);
+    assert_eq!(calls_of(&s, "list_issues"), before + 1, "it backs off");
+    assert_eq!(newest_run(&s).id, second.id);
+}
+
+#[tokio::test]
+async fn the_poll_leaves_a_job_whose_github_is_off_or_that_is_archived() {
+    let s = setup(vec![]).await;
+    let watch = GitHubWatch::new(s.h.core.clone(), s.h.runner.clone());
+    put_section_value(
+        &s.h.db,
+        section_for_app_key("integrations"),
+        &github_settings(false),
+    )
+    .unwrap();
+    assert_eq!(watch.tick().await, 0);
+    assert!(s.gh.calls.lock().unwrap().is_empty());
+
+    put_section_value(
+        &s.h.db,
+        section_for_app_key("integrations"),
+        &github_settings(true),
+    )
+    .unwrap();
+    s.h.user.set_job_archived(s.job_id, true).unwrap();
+    assert_eq!(watch.tick().await, 0);
+    assert!(s.gh.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

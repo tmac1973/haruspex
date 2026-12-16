@@ -29,6 +29,7 @@ pub mod github;
 pub mod prompt;
 pub mod triage;
 pub mod trigger;
+pub mod watch;
 
 use std::sync::Arc;
 

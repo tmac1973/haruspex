@@ -28,7 +28,7 @@ Comment on an open issue in a listed repository:
 
 The line can be anywhere in the comment, in any case. Anything after the verb, and the rest of the comment, are your notes, which the model takes as its instructions. A `/haruspex` line inside a code block or a `>` quote is not a request.
 
-While Haruspex is open, it looks at the listed repositories every 5 minutes.
+Haruspex looks at the listed repositories every 5 minutes while it runs.
 
 ## What it checks
 
@@ -74,5 +74,5 @@ If a step fails, Haruspex comments "Couldn't finish" and the reason, with the en
 - A coding run that takes more than 6 hours is stopped.
 - Investigate reads the default branch only, so it won't see work on another branch.
 - It doesn't act on closed issues or on pull requests.
-- Haruspex must be open. A comment written while it is closed is picked up the next time it looks.
+- Haruspex must be running. A comment written while it is closed is picked up the next time it looks.
 - It posts and pushes as you, with your token and your git credentials.
