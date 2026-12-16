@@ -172,7 +172,7 @@ async fn call(
     args: Value,
 ) -> Result<Value, String> {
     match cmd {
-        "owner_api_status" => to_json(api::status(owner)),
+        "owner_api_status" => to_json(with_command_line(host, api::status(owner))),
         "owner_clients_list" => to_json(owner.clients()?.list()),
         "owner_client_create" => {
             let a: CreateArgs = parse(args)?;
@@ -675,10 +675,19 @@ async fn apply(host: &ServerHost, owner: &Arc<OwnerApi>) -> Result<Value, String
             log::error!("[server] Remote control could not go back either: {e}");
         }
     });
-    let mut status = api::status(owner);
+    let mut status = with_command_line(host, api::status(owner));
     status.port = Some(wanted.port);
     status.bind_all = wanted.bind_all;
     to_json(status)
+}
+
+/// `status`, saying which of its port and network the command line fixes:
+/// Settings → Remote control shows those as they are served, not as saved.
+fn with_command_line(host: &ServerHost, mut status: api::OwnerApiStatus) -> api::OwnerApiStatus {
+    let cli = host.0.cli_owner.get().copied().unwrap_or_default();
+    status.fixed_port = cli.port.is_some();
+    status.fixed_bind_all = cli.bind_all;
+    status
 }
 
 #[cfg(test)]

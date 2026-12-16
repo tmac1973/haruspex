@@ -88,6 +88,11 @@
 	let port = $state(getSettings().ownerApiPort);
 	let bindAll = $state(getSettings().ownerApiBindAll);
 	let linkBase = $state(getSettings().ownerApiLinkBase);
+	/** The Link address the server's certificate names now. */
+	let servedLinkBase = getSettings().ownerApiLinkBase.trim();
+	/** A new Link address gave the server a new certificate, and it restarts
+	 *  with it: this page's next request fails until it is reloaded. */
+	let reloadNeeded = $state(false);
 	let mode = $state<AccessMode>(getSettings().ownerApiAccess);
 	let trustedHosts = $state<string[]>([...getSettings().ownerApiTrustedHosts]);
 	let trustedSettings = $state(getSettings().ownerApiTrustedSettings);
@@ -173,6 +178,8 @@
 		});
 		try {
 			status = await applyOwnerApi();
+			if (!isDesktop && linkBase.trim() !== servedLinkBase) reloadNeeded = true;
+			servedLinkBase = linkBase.trim();
 			found = await ownerTrustedHosts();
 		} catch (e) {
 			error = errMessage(e);
@@ -199,9 +206,11 @@
 	async function show(made: CreatedOwnerClient): Promise<void> {
 		const link = base ? pairingLink(base, made.pairCode) : null;
 		shown = { name: made.client.name, token: made.token, link };
-		// The QR code is drawn by the desktop app.
+		// The QR code is drawn by the desktop app, or for an administrator
+		// by the server (`remote_link_qr`): a phone scans it rather than
+		// have the pairing code typed in.
 		qr =
-			link && isDesktop
+			link && (isDesktop || isAdmin)
 				? await getLinkQr(link).catch(
 						loggedFallback(null, 'settings', 'could not make the pairing QR code')
 					)
@@ -277,7 +286,7 @@
 		{#if isDesktop}
 			<label
 				class="toggle-row"
-				title="Serves a web page for using your Code sessions from another computer's browser. Turns still run here, with this computer's files and models."
+				title="Serves a web page for using this Haruspex from another device's browser. Turns still run here, with this computer's files and models."
 			>
 				<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
 				<span>Let your other computers use this Haruspex</span>
@@ -525,22 +534,42 @@
 				>
 					Port
 				</label>
-				<input
-					id="owner-port"
-					class="short"
-					type="number"
-					min="1024"
-					max="65535"
-					bind:value={port}
-					onchange={apply}
-					disabled={busy}
-				/>
+				{#if status?.fixedPort && status.port}
+					<input
+						id="owner-port"
+						class="short"
+						type="number"
+						value={status.port}
+						disabled
+						title="Set by the server's --port (or its config file), which wins over this field."
+					/>
+				{:else}
+					<input
+						id="owner-port"
+						class="short"
+						type="number"
+						min="1024"
+						max="65535"
+						bind:value={port}
+						onchange={apply}
+						disabled={busy}
+					/>
+				{/if}
 			</div>
 			<label
 				class="toggle-row"
 				title="On: other computers on your networks can reach the port (choosing These computers or My whole network turns it on). Off: only this computer, or a proxy running on it."
 			>
-				<input type="checkbox" bind:checked={bindAll} onchange={apply} disabled={busy} />
+				{#if status?.fixedBindAll}
+					<input
+						type="checkbox"
+						checked
+						disabled
+						title="Set by the server's --bind-all (or its config file)."
+					/>
+				{:else}
+					<input type="checkbox" bind:checked={bindAll} onchange={apply} disabled={busy} />
+				{/if}
 				<span>Listen on all networks</span>
 			</label>
 			<div class="field">
@@ -558,6 +587,14 @@
 					onchange={apply}
 				/>
 			</div>
+			{#if reloadNeeded}
+				<div class="row reload" role="status">
+					<span title={CERT_HINT}>
+						The server restarted with a new certificate: reload this page.
+					</span>
+					<button class="btn btn-small" onclick={() => location.reload()}>Reload</button>
+				</div>
+			{/if}
 			{#if status?.fingerprint}
 				<div class="field">
 					<span class="label" title={CERT_HINT}>Certificate</span>
@@ -699,6 +736,11 @@
 
 	.short {
 		width: 8rem;
+	}
+
+	.reload {
+		color: var(--warning, var(--text-secondary));
+		font-size: 0.85rem;
 	}
 
 	.error {

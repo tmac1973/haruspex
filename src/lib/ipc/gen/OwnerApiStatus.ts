@@ -17,4 +17,14 @@ fingerprint: string | null,
 /**
  * The certificate itself (PEM), for a script to trust it.
  */
-certificate: string | null, };
+certificate: string | null, 
+/**
+ * The port is the server's command line's (`--port`), which wins over
+ * Settings → Remote control's. Never on the desktop.
+ */
+fixedPort: boolean, 
+/**
+ * Every network is the command line's (`--bind-all`). Never on the
+ * desktop.
+ */
+fixedBindAll: boolean, };

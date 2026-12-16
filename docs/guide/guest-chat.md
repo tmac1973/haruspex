@@ -9,7 +9,7 @@ Guest chat serves a small chat page on your local network, so another device can
 
 It is useful when your main machine is busy with something else, like a game, and you want to ask a question from another device.
 
-To use your own Code sessions from another computer instead, see the `remote-control` page.
+To use your own Haruspex from another device instead, see the `remote-control` page.
 
 ## Turn it on
 

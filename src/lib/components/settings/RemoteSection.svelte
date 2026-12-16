@@ -59,6 +59,13 @@
 	let mode = $state<AccessMode>(getSettings().remoteAccessMode);
 	let trustedHosts = $state<string[]>([...getSettings().remoteAccessTrustedHosts]);
 	let linkHost = $state(getSettings().remoteAccessLinkHost);
+	/** The Link address the server's certificate names now. */
+	let servedLinkHost = getSettings().remoteAccessEnabled
+		? getSettings().remoteAccessLinkHost.trim()
+		: '';
+	/** A new Link address gave the server a new certificate, and it restarts
+	 *  with it: this page's next request fails until it is reloaded. */
+	let reloadNeeded = $state(false);
 	let found = $state<TrustedHost[]>([]);
 	/** Read back from the secret store on mount; needed for the link and QR. */
 	let token = $state('');
@@ -153,6 +160,10 @@
 				remoteAccessLinkHost: linkHost.trim()
 			});
 			const result = await syncRemoteServer();
+			// Guest chat's Link address is in the certificate only while it is on.
+			const served = enabled ? linkHost.trim() : '';
+			if (inBrowser && served !== servedLinkHost) reloadNeeded = true;
+			servedLinkHost = served;
 			if (enabled && !result?.running) {
 				error = `Could not start on port ${port}. Another program may already be using it.`;
 			}
@@ -287,6 +298,12 @@
 			disabled={busy}
 		/>
 	</div>
+	{#if reloadNeeded}
+		<p class="help warn" role="status">
+			The server restarted with a new certificate: reload this page.
+			<button onclick={() => location.reload()}>Reload</button>
+		</p>
+	{/if}
 
 	<div class="who">
 		<WhoCanConnect
