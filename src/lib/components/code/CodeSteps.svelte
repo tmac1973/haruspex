@@ -107,12 +107,14 @@
 	}
 
 	/**
-	 * The page a `show_preview` step opened, so its row can open it again
-	 * once the window is closed; null when it failed or the session can't.
+	 * The page a `show_preview` step opened or served, so its row can open
+	 * it (again, once the window is closed); null when it failed or the
+	 * session can't.
 	 */
 	function previewedOf(step: SearchStep): string | null {
 		if (!onPreview || step.toolName !== 'show_preview' || step.status !== 'done') return null;
-		if (!step.result?.startsWith('Opened ')) return null;
+		// The window's tool opens it ("Opened …"); a server's serves it for the browser ("Serving …").
+		if (!/^(Opened|Serving) /.test(step.result ?? '')) return null;
 		const path = step.args?.path;
 		return typeof path === 'string' && path.trim() ? path.trim() : null;
 	}
