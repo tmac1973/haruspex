@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { coreAnswerText, coreQuestionRequest } from './userQuestionReply.ts';
 import { imageSrc } from '#lib/images/url.ts';
+import { sessions } from '#lib/stores/code/registry.svelte.ts';
+import type { CodeSession } from '#lib/stores/code/state.svelte.ts';
 
 describe('coreQuestionRequest', () => {
 	it('shows the question with each option core offered', () => {
@@ -60,6 +62,28 @@ describe('coreQuestionRequest', () => {
 			options: []
 		});
 		expect(coreQuestionRequest({ question: 'Keep?', body: 7 }).body).toBe(undefined);
+	});
+
+	it('names the job run or the open Code session that asks, so a client elsewhere knows whose question it is', () => {
+		expect(coreQuestionRequest({ question: 'Approve?', session_id: 'job-4-run-17' }).runId).toBe(
+			17
+		);
+		sessions.push({ id: 'code-1' } as CodeSession);
+		try {
+			const req = coreQuestionRequest({ question: 'Fill in AGENTS.md?', session_id: 'code-1' });
+			expect(req.sessionId).toBe('code-1');
+			expect(req.runId).toBe(undefined);
+		} finally {
+			sessions.length = 0;
+		}
+	});
+
+	it('names no owner for a chat, a shell, or an id it cannot read', () => {
+		for (const session_id of ['chat-uuid', 'job-4-run-x', '', 7]) {
+			const req = coreQuestionRequest({ question: 'Which?', session_id });
+			expect(req.sessionId).toBe(undefined);
+			expect(req.runId).toBe(undefined);
+		}
 	});
 
 	it('drops what is not a question or an option', () => {
