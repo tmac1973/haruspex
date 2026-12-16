@@ -65,14 +65,6 @@ pub fn is_code_context(messages: &[ChatMessage]) -> bool {
     false
 }
 
-pub fn looks_like_image_only_request(content: &str) -> bool {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(show|find|get|give|send)\s+(me\s+)?(a\s+|some\s+|the\s+)?(pic(ture)?s?|photos?|images?|shots?)\b|\bwhat\s+do(es)?\s+.*look\s+like\b|\bpic(ture)?s?\s+of\b|\bimages?\s+of\b").unwrap()
-    });
-    re.is_match(content)
-}
-
 /// True if `content` contains remote `http(s)` markdown image links not in `allowed_urls`
 /// (and not local `haruspex-img.localhost` cache URLs).
 pub fn wrote_remote_image_markdown(content: &str, allowed_urls: &HashSet<String>) -> bool {
@@ -129,20 +121,11 @@ pub fn phantom_image_nudge_prompt() -> &'static str {
     "STOP. Your answer contains image links, but you never called image_search, so those URLs are ones you made up. They do not exist and nothing will be displayed. You MUST call image_search now to find real pictures. Your NEXT output must be a tool_calls block invoking image_search — do not reply with text. When the results come back, use a thumb_url exactly as it appears in them, and never write an image URL from memory."
 }
 
-pub fn research_nudge_prompt() -> &'static str {
-    "STOP. The only tool you have called this turn is image_search, which finds pictures and tells you nothing about the subject. You MUST now call web_search for the topic, then fetch_url or research_url on 2-3 of the results. Do NOT reply with text describing what you plan to search for — your NEXT output must be a tool_calls block."
-}
+/// Appended to a `web_search` result while the turn has read at most one page.
+pub const READ_SOURCES_HINT: &str = "Before you answer, open two or three of these results and read them. A complete answer needs more than one source.";
 
-pub fn diversity_nudge_prompt(fetched_count: usize) -> String {
-    let how_many = if fetched_count == 0 {
-        "no pages"
-    } else {
-        "only one page"
-    };
-    format!(
-        "STOP. You have opened {how_many} this turn. A complete answer needs 2–3 distinct sources. You MUST now call fetch_url on two or three additional URLs from the prior web_search results. Do NOT reply with text — your NEXT output must be a tool_calls block."
-    )
-}
+/// Appended to an `image_search` result while the turn has done no web research.
+pub const IMAGE_SEARCH_HINT: &str = "image_search finds pictures, not facts. If the question needs facts, call web_search and read two or three of its results before you answer.";
 
 pub fn file_write_nudge_prompt() -> &'static str {
     "STOP. The user asked for a file to be created on disk, but you have not called any fs_write_* tool yet. Call the appropriate fs_write_* tool now with the complete content — do not reply with prose."
