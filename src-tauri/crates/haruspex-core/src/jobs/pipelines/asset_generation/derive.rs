@@ -55,20 +55,9 @@ pub fn default_transition_out(id: &str) -> String {
 }
 
 /// Runs of anything but `a-z0-9` become one `_`, then leading and trailing
-/// `_` go. Expects lowercased input. The result is ASCII.
-fn slug_runs(lower: &str) -> String {
-    let mut out = String::with_capacity(lower.len());
-    let mut in_run = false;
-    for c in lower.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            out.push(c);
-            in_run = false;
-        } else if !in_run {
-            out.push('_');
-            in_run = true;
-        }
-    }
-    out.trim_matches('_').to_string()
+/// `_` go. The result is ASCII.
+fn slug_runs(s: &str) -> String {
+    crate::text_util::slug(s, '_')
 }
 
 /// A title as an id: slugged, prefixed when it would not start with a letter,

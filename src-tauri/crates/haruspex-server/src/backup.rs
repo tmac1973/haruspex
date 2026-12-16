@@ -335,12 +335,7 @@ pub(crate) fn append_bytes<W: Write>(
     let mut header = tar::Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o600);
-    header.set_mtime(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-    );
+    header.set_mtime(haruspex_core::time_util::now_secs_u64());
     header.set_cksum();
     tar.append_data(&mut header, name, bytes)
         .map_err(|e| format!("Can't add {name}: {e}"))

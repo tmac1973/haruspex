@@ -8,6 +8,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 use crate::jobs::pipelines::autonomous_coding::plan_parse::extract_decision_command;
+use crate::text_util::shell_quote;
 use crate::tools::{CommandHost, CommandSandbox};
 
 use super::prompt::CHECKS_HEADING;
@@ -30,11 +31,6 @@ pub fn checks_block(plan: &str) -> Option<String> {
     extract_decision_command(plan, CHECKS_HEADING)
         .map(|b| b.trim().to_string())
         .filter(|b| !b.is_empty())
-}
-
-/// `text` quoted for a POSIX shell.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// The last [`TAIL_LINES`] lines of the output, stderr after stdout.
@@ -92,11 +88,6 @@ mod tests {
         let plan = "# Phase 01 — x\n\n## Checks\n\n```sh\nnpm test\n```\n";
         assert_eq!(checks_block(plan).as_deref(), Some("npm test"));
         assert_eq!(checks_block("# Phase 01 — x\n"), None);
-    }
-
-    #[test]
-    fn quoting_survives_a_single_quote() {
-        assert_eq!(shell_quote("echo 'hi'"), r"'echo '\''hi'\'''");
     }
 
     #[test]

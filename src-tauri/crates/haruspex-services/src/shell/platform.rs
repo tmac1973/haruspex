@@ -71,14 +71,7 @@ pub use crate::process_util::apply_no_window;
 /// Search PATH for `exe`, returning its full path if found.
 #[cfg(windows)]
 pub fn find_on_path(exe: &str) -> Option<String> {
-    let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
-        let candidate = dir.join(exe);
-        if candidate.is_file() {
-            return Some(candidate.to_string_lossy().into_owned());
-        }
-    }
-    None
+    crate::process_util::find_on_path(exe).map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

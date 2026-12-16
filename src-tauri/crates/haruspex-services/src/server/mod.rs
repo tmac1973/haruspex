@@ -1249,11 +1249,8 @@ impl LlamaServer {
 /// per-slot context size (`default_generation_settings.n_ctx`). Best-effort:
 /// returns `None` if `/props` is unavailable or unparseable.
 async fn probe_actual_ctx(port: u16, api_key: &str) -> Option<u32> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-        .ok()?;
-    let url = format!("http://127.0.0.1:{port}/props");
+    let client = crate::sidecar_util::http_client(Duration::from_secs(3));
+    let url = format!("{}/props", crate::sidecar_util::base_url(port));
     let resp = client.get(&url).bearer_auth(api_key).send().await.ok()?;
     if !resp.status().is_success() {
         return None;

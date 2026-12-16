@@ -193,9 +193,9 @@ pub fn discover_uv_binary() -> Option<PathBuf> {
     {
         return Some(PathBuf::from("uv"));
     }
-    if let Ok(home) = std::env::var("HOME") {
+    if let Some(home) = crate::host_util::home_dir() {
         for rel in [".local/bin/uv", ".cargo/bin/uv"] {
-            let cand = PathBuf::from(&home).join(rel);
+            let cand = home.join(rel);
             if cand.is_file() {
                 return Some(cand);
             }

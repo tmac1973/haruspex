@@ -151,12 +151,6 @@ pub fn trusted_project_root(
         .then(|| root.to_path_buf())
 }
 
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
-
 /// `~` and `~/…` against `home`.
 fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
     match (path.strip_prefix('~'), home) {
@@ -180,7 +174,13 @@ pub fn list_skill_catalog(
     db: Option<&InstanceDb>,
     user: Option<&UserDb>,
 ) -> Vec<SkillCatalogEntry> {
-    list_skill_catalog_for(user_skills, workdir, db, user, home_dir().as_deref())
+    list_skill_catalog_for(
+        user_skills,
+        workdir,
+        db,
+        user,
+        crate::host_util::home_dir().as_deref(),
+    )
 }
 
 /// [`list_skill_catalog`] for a user whose home folder is `home`.

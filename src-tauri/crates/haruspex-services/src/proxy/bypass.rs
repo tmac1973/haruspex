@@ -3,6 +3,7 @@
 //! together at the leaf.
 
 use super::ProxyConfig;
+use crate::net_util::is_loopback_host;
 use std::net::IpAddr;
 
 pub(super) enum BypassEntry {
@@ -29,25 +30,19 @@ pub(super) fn parse_bypass_list(raw: &str) -> Vec<BypassEntry> {
         .collect()
 }
 
-/// Loopback is never proxied, whatever the Proxy Bypass List says.
-///
-/// Nobody routes `127.0.0.1` through a corporate proxy, and doing it produces a
-/// connection failure that reads as "the local server is broken" rather than as
-/// "the proxy rejected it". Standard `no_proxy` conventions have carved out
-/// loopback for decades; this makes the app match them.
-///
-/// Deliberately loopback only. Private ranges like `10.0.0.0/8` are a judgement
-/// call — some networks genuinely do proxy internal traffic — so those stay in
-/// the user's own Proxy Bypass List rather than being assumed here.
-fn is_loopback(host: &str) -> bool {
-    crate::net_util::is_loopback_host(host)
-}
-
 pub(super) fn should_bypass(target: &reqwest::Url, entries: &[BypassEntry]) -> bool {
     let Some(host) = target.host_str() else {
         return false;
     };
-    if is_loopback(host) {
+    // Loopback is never proxied, whatever the Proxy Bypass List says.
+    //
+    // Nobody routes `127.0.0.1` through a corporate proxy, and doing it
+    // produces a connection failure that reads as "the local server is
+    // broken" rather than as "the proxy rejected it". Standard `no_proxy`
+    // conventions have carved out loopback for decades. Deliberately
+    // loopback only: private ranges like `10.0.0.0/8` are a judgement call,
+    // so those stay in the user's own Proxy Bypass List.
+    if is_loopback_host(host) {
         return true;
     }
     // url::Url returns IPv6 hosts wrapped in brackets (`[::1]`); strip
@@ -102,7 +97,7 @@ pub fn routes_through_proxy(proxy: Option<&ProxyConfig>, target: &reqwest::Url) 
     if cfg.mode != "manual" || cfg.url.trim().is_empty() {
         return false;
     }
-    let loopback = target.host_str().is_some_and(is_loopback);
+    let loopback = target.host_str().is_some_and(is_loopback_host);
     !loopback && !should_bypass(target, &parse_bypass_list(&cfg.bypass))
 }
 
@@ -143,7 +138,7 @@ pub fn apply_proxy_with(
     // for, and it is how a local server stops working.
     let ignore_list = mode == ProxyUse::Always;
     let rp = reqwest::Proxy::custom(move |target| {
-        let bypassed = target.host_str().is_some_and(is_loopback)
+        let bypassed = target.host_str().is_some_and(is_loopback_host)
             || (!ignore_list && should_bypass(target, &bypass));
         if bypassed {
             None

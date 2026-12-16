@@ -265,18 +265,8 @@ impl BrowserProcess {
     }
 
     async fn request_close(&self) -> Result<(), String> {
-        let version: serde_json::Value =
-            reqwest::get(format!("http://127.0.0.1:{}/json/version", self.port))
-                .await
-                .map_err(|e| format!("browser not answering: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("no version info: {e}"))?;
-        let ws = version
-            .get("webSocketDebuggerUrl")
-            .and_then(|v| v.as_str())
-            .ok_or("no debugger URL")?;
-        let mut conn = super::cdp::CdpConnection::connect(ws).await?;
+        let ws = super::cdp::browser_socket_url(self.port).await?;
+        let mut conn = super::cdp::CdpConnection::connect(&ws).await?;
         // Browser.close returns as the browser is going away, so a transport
         // error here is success rather than failure.
         let _ = conn.call("Browser.close", serde_json::json!({})).await;

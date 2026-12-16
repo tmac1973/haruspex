@@ -534,14 +534,6 @@ pub fn catalogue() -> Vec<ComfyModelSet> {
     all
 }
 
-/// True for a base URL on this machine.
-pub fn is_loopback(base_url: &str) -> bool {
-    reqwest::Url::parse(base_url.trim()).is_ok_and(|url| {
-        url.host_str()
-            .is_some_and(crate::net_util::is_loopback_host)
-    })
-}
-
 /// A directory this process can write into.
 fn writable(dir: &Path) -> bool {
     if !dir.is_dir() {
@@ -642,7 +634,7 @@ pub fn comfy_model_catalogue() -> Vec<ComfyModelSet> {
 
 /// Whether Haruspex can write the server's model folders directly.
 pub async fn comfy_can_install_directly(base_url: String, api_key: String) -> bool {
-    if !is_loopback(&base_url) {
+    if !crate::net_util::is_loopback_url(&base_url) {
         return false;
     }
     match folder_answer(&base_url, &api_key).await {
@@ -662,7 +654,7 @@ pub async fn comfy_install_direct(
     family: String,
     proxy: Option<crate::proxy::ProxyConfig>,
 ) -> Result<Vec<String>, String> {
-    if !is_loopback(&base_url) {
+    if !crate::net_util::is_loopback_url(&base_url) {
         return Err("The image backend is not on this machine.".into());
     }
     let set = catalogue()
@@ -804,18 +796,6 @@ mod tests {
                 "{family}"
             );
         }
-    }
-
-    #[test]
-    fn loopback_is_this_machine_and_nothing_else_is() {
-        assert!(is_loopback("http://127.0.0.1:8188"));
-        assert!(is_loopback("http://localhost:8188/"));
-        assert!(is_loopback("http://[::1]:8188"));
-        assert!(is_loopback("http://comfy.localhost:8188"));
-        assert!(!is_loopback("http://192.168.1.20:8188"));
-        assert!(!is_loopback("http://localhost.example.com:8188"));
-        assert!(!is_loopback("http://gpu-box:8188"));
-        assert!(!is_loopback("not a url"));
     }
 
     /// One made folder per name, inside a fresh temp folder that goes when
