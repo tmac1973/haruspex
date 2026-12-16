@@ -224,6 +224,8 @@ struct FakeHost {
     verify_exits: Mutex<VecDeque<i32>>,
     /// `git commit` fails unless signing is turned off.
     sign_fails: bool,
+    /// A phase's `git commit` fails as git does when it can't lock `HEAD`.
+    phase_commit_fails: bool,
     probe: SandboxProbe,
     /// A folder of the app's own, which the project's commands leave alone.
     protected: PathBuf,
@@ -330,6 +332,13 @@ impl FakeHost {
                 ..CommandOutcome::default()
             });
         }
+        if self.phase_commit_fails && command.contains(" commit") && command.contains("Phase ") {
+            return Ok(CommandOutcome {
+                stderr: "fatal: cannot lock ref 'HEAD': unable to create directory".into(),
+                exit_code: Some(128),
+                ..CommandOutcome::default()
+            });
+        }
         if self.sign_fails
             && command.contains(" commit")
             && !command.contains("commit.gpgsign=false")
@@ -365,6 +374,7 @@ struct Opts {
     turns: Vec<(&'static str, Script)>,
     verify_exits: Vec<i32>,
     sign_fails: bool,
+    phase_commit_fails: bool,
     probe: SandboxProbe,
     /// The kind of turn at whose start the run is cancelled.
     cancel_at: Option<&'static str>,
@@ -386,6 +396,7 @@ impl Default for Opts {
             turns: Vec::new(),
             verify_exits: vec![0],
             sign_fails: false,
+            phase_commit_fails: false,
             probe: SandboxProbe {
                 available: true,
                 reason: None,
@@ -661,6 +672,7 @@ async fn run(opts: Opts) -> Ended {
         checks: Mutex::new(Vec::new()),
         verify_exits: Mutex::new(opts.verify_exits.into()),
         sign_fails: opts.sign_fails,
+        phase_commit_fails: opts.phase_commit_fails,
         probe: opts.probe,
         protected: PathBuf::from("/haruspex-test-app-data"),
         confined: Mutex::new(Vec::new()),
@@ -1357,6 +1369,25 @@ async fn a_readme_never_written_does_not_fail_a_run_that_did_its_work() {
 }
 
 // ── The loop: phase verification ────────────────────────────────────────
+
+/// A verified phase git won't commit fails the run with git's reason, rather
+/// than reporting the work done while it never reaches the branch.
+#[tokio::test]
+async fn a_phase_git_refuses_to_commit_fails_the_run() {
+    let r = run(Opts {
+        phase_commit_fails: true,
+        ..Opts::default()
+    })
+    .await;
+
+    assert_eq!(r.run.status, "failed");
+    let error = r.error();
+    assert!(
+        error.contains("Phase commit failed") && error.contains("cannot lock ref 'HEAD'"),
+        "{error}"
+    );
+    assert!(!r.commits().iter().any(|c| c.contains("Phase 01")));
+}
 
 #[tokio::test]
 async fn a_built_phase_is_verified_with_the_decisions_command_then_committed() {

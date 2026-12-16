@@ -2190,6 +2190,11 @@ fn wrap(
     let tools = windows_toolchains(get, &hidden);
     let (git_write, git_read) = worktree_git(&cwd);
     see_folders_above(&cwd);
+    // git checks every folder on the way to a worktree's `HEAD` before it
+    // locks it, the main checkout's among them, which nothing else grants.
+    for dir in git_write.iter().chain(&git_read) {
+        see_folders_above(dir);
+    }
     let mut shared_readable = tools.read;
     let scripts = powershell_scripts();
     let _ = std::fs::create_dir_all(&scripts);
@@ -4644,6 +4649,83 @@ npm.cmd test 2>&1\n\
             "{tail}"
         );
         assert!(!tail.contains("after"), "{tail}");
+    }
+
+    /// A coding job's commit in a worktree of the user's checkout, as a
+    /// GitHub request fix makes it: staged and committed in the sandbox,
+    /// though the main checkout above its git folder isn't granted.
+    #[tokio::test]
+    async fn a_worktree_commit_is_made_in_the_sandbox() {
+        use haruspex_core::tools::{CommandHost, CommandSandbox};
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let repo = home.path("repo");
+        let wt = home.path("repo-worktrees/fix");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "fix", wt.to_str().unwrap()],
+        );
+        std::fs::write(wt.join("a.txt"), "two\n").unwrap();
+        let host = crate::host_tools::command::OsCommandHost::new(
+            haruspex_core::db::InstanceDb::open_in_memory(),
+            crate::command_run::background::CodeBgManager::new(home.path("logs"), None),
+            Vec::new(),
+            None,
+            std::sync::Arc::new(|_| false),
+        );
+        let cancel = haruspex_core::tools::CancellationToken::new();
+        let mut report = String::new();
+        for cmd in [
+            "git config --show-origin --get user.email",
+            "git add -A",
+            "git commit -m \"feat: the fix\"",
+            "git log --oneline -1",
+        ] {
+            let r = host
+                .run_sandboxed(
+                    cmd,
+                    &wt,
+                    60,
+                    Some(CommandSandbox::NoNetwork),
+                    cancel.clone(),
+                )
+                .await
+                .unwrap();
+            report.push_str(&format!(
+                "$ {cmd} -> {:?}\n{}{}\n",
+                r.exit_code, r.stdout, r.stderr
+            ));
+        }
+        let log = std::process::Command::new("git")
+            .args(["log", "--format=%s", "-1"])
+            .current_dir(&wt)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&log.stdout).trim(),
+            "feat: the fix",
+            "{report}"
+        );
     }
 
     #[tokio::test]
