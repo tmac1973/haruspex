@@ -142,10 +142,33 @@ pub struct StreamChunk {
 
 /// Incremental SSE `data:` line parser tolerating single-newline delimiters and
 /// optional space after `data:`.
+///
+/// It buffers raw bytes and decodes only whole lines, so a multi-byte UTF-8
+/// character split across two network chunks stays intact.
 #[derive(Default)]
 pub struct SseLineParser {
-    buffer: String,
+    buffer: Vec<u8>,
     done: bool,
+}
+
+/// What one complete line holds.
+enum SseLine {
+    Data(String),
+    Done,
+    Other,
+}
+
+fn classify_line(raw: &[u8]) -> SseLine {
+    let text = String::from_utf8_lossy(raw);
+    let Some(rest) = text.trim().strip_prefix("data:") else {
+        return SseLine::Other;
+    };
+    let data = rest.trim_start();
+    if data == "[DONE]" {
+        SseLine::Done
+    } else {
+        SseLine::Data(data.to_string())
+    }
 }
 
 impl SseLineParser {
@@ -158,39 +181,42 @@ impl SseLineParser {
         if self.done {
             return Vec::new();
         }
-        self.buffer.push_str(&String::from_utf8_lossy(bytes));
+        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some(nl) = self.buffer.find('\n') {
-            let line = self.buffer[..nl].trim().to_string();
-            self.buffer.drain(..=nl);
-            if let Some(rest) = line.strip_prefix("data:") {
-                let data = rest.trim_start();
-                if data == "[DONE]" {
+        let mut start = 0;
+        while let Some(offset) = self.buffer[start..].iter().position(|&b| b == b'\n') {
+            let end = start + offset;
+            let line = classify_line(&self.buffer[start..end]);
+            start = end + 1;
+            match line {
+                SseLine::Data(data) => out.push(data),
+                SseLine::Done => {
                     self.done = true;
-                    break;
+                    self.buffer.clear();
+                    return out;
                 }
-                out.push(data.to_string());
+                SseLine::Other => {}
             }
         }
+        self.buffer.drain(..start);
         out
     }
 
     /// Flush any remaining buffered line at EOF.
     pub fn finish(&mut self) -> Vec<String> {
-        if self.done || self.buffer.trim().is_empty() {
+        if self.done {
             return Vec::new();
         }
-        let line = self.buffer.trim().to_string();
+        let line = classify_line(&self.buffer);
         self.buffer.clear();
-        if let Some(rest) = line.strip_prefix("data:") {
-            let data = rest.trim_start();
-            if data == "[DONE]" {
+        match line {
+            SseLine::Data(data) => vec![data],
+            SseLine::Done => {
                 self.done = true;
-                return Vec::new();
+                Vec::new()
             }
-            return vec![data.to_string()];
+            SseLine::Other => Vec::new(),
         }
-        Vec::new()
     }
 
     pub fn is_done(&self) -> bool {
@@ -283,4 +309,207 @@ pub fn parse_sse_data(data: &str, model: Option<&str>) -> Option<StreamChunk> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn feed(chunks: &[&[u8]]) -> (Vec<String>, SseLineParser) {
+        let mut parser = SseLineParser::new();
+        let mut out = Vec::new();
+        for chunk in chunks {
+            out.extend(parser.push_bytes(chunk));
+        }
+        (out, parser)
+    }
+
+    #[test]
+    fn multi_byte_chars_survive_a_split_at_every_byte() {
+        for text in ["🦀 crab", "漢字テキスト", "a😀b€c"] {
+            let frame = format!("data: {{\"t\":\"{text}\"}}\n");
+            let bytes = frame.as_bytes();
+            for cut in 0..=bytes.len() {
+                let (out, _) = feed(&[&bytes[..cut], &bytes[cut..]]);
+                assert_eq!(out, vec![format!("{{\"t\":\"{text}\"}}")], "cut at {cut}");
+                assert!(!out[0].contains('\u{FFFD}'));
+            }
+        }
+    }
+
+    #[test]
+    fn data_with_and_without_a_space() {
+        let (out, _) = feed(&[b"data: one\ndata:two\n"]);
+        assert_eq!(out, vec!["one", "two"]);
+    }
+
+    #[test]
+    fn crlf_lines_and_other_fields() {
+        let (out, _) = feed(&[b"event: x\r\ndata: one\r\n\r\n: comment\r\ndata:two\r\n"]);
+        assert_eq!(out, vec!["one", "two"]);
+    }
+
+    #[test]
+    fn a_line_split_across_chunks_waits_for_its_newline() {
+        let mut parser = SseLineParser::new();
+        assert!(parser.push_bytes(b"data: hal").is_empty());
+        assert_eq!(parser.push_bytes(b"f\ndata: x"), vec!["half"]);
+        assert_eq!(parser.push_bytes(b"y\n"), vec!["xy"]);
+    }
+
+    #[test]
+    fn finish_flushes_a_trailing_line_without_newline() {
+        let (out, mut parser) = feed(&[b"data: one\ndata: tail"]);
+        assert_eq!(out, vec!["one"]);
+        assert_eq!(parser.finish(), vec!["tail"]);
+        assert!(parser.finish().is_empty());
+    }
+
+    #[test]
+    fn finish_with_a_split_multi_byte_tail() {
+        let bytes = "data: ☃".as_bytes();
+        let (out, mut parser) = feed(&[&bytes[..bytes.len() - 1], &bytes[bytes.len() - 1..]]);
+        assert!(out.is_empty());
+        assert_eq!(parser.finish(), vec!["☃"]);
+    }
+
+    #[test]
+    fn finish_ignores_blank_and_non_data_tails() {
+        let (_, mut parser) = feed(&[b"data: a\n  "]);
+        assert!(parser.finish().is_empty());
+        let (_, mut parser) = feed(&[b"event: x"]);
+        assert!(parser.finish().is_empty());
+    }
+
+    #[test]
+    fn nothing_after_done() {
+        let mut parser = SseLineParser::new();
+        let out = parser.push_bytes(b"data: a\ndata: [DONE]\ndata: b\n");
+        assert_eq!(out, vec!["a"]);
+        assert!(parser.is_done());
+        assert!(parser.push_bytes(b"data: c\n").is_empty());
+        assert!(parser.finish().is_empty());
+    }
+
+    #[test]
+    fn done_flushed_by_finish() {
+        let (_, mut parser) = feed(&[b"data: [DONE]"]);
+        assert!(!parser.is_done());
+        assert!(parser.finish().is_empty());
+        assert!(parser.is_done());
+    }
+
+    #[test]
+    fn clip_error_body_keeps_short_text() {
+        assert_eq!(clip_error_body("short"), "short");
+        let exact = "é".repeat(MAX_ERROR_BODY_CHARS);
+        assert_eq!(clip_error_body(&exact), exact);
+    }
+
+    #[test]
+    fn clip_error_body_cuts_on_chars() {
+        let long = "é".repeat(MAX_ERROR_BODY_CHARS + 5);
+        let clipped = clip_error_body(&long);
+        assert!(clipped.starts_with(&"é".repeat(MAX_ERROR_BODY_CHARS)));
+        assert!(clipped.ends_with("… (+5 more chars)"));
+    }
+
+    #[test]
+    fn parse_content_delta_with_finish_reason() {
+        let data = json!({
+            "choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]
+        })
+        .to_string();
+        let chunk = parse_sse_data(&data, None).unwrap();
+        assert_eq!(chunk.delta.content.as_deref(), Some("hi"));
+        assert_eq!(chunk.finish_reason.as_deref(), Some("stop"));
+        assert!(chunk.error.is_none() && chunk.error_payload.is_none());
+    }
+
+    #[test]
+    fn parse_usage_only_chunk() {
+        let data = json!({
+            "choices": [],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
+        })
+        .to_string();
+        let chunk = parse_sse_data(&data, None).unwrap();
+        let usage = chunk.usage.unwrap();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (3, 4));
+        assert_eq!(usage.total_tokens, 7);
+        assert_eq!(chunk.delta, StreamDelta::default());
+        assert!(chunk.finish_reason.is_none());
+    }
+
+    #[test]
+    fn parse_timings_only_chunk() {
+        let data =
+            json!({"timings": {"prompt_n": 10, "cache_n": 2, "predicted_ms": 1.5}}).to_string();
+        let chunk = parse_sse_data(&data, None).unwrap();
+        let timings = chunk.timings.unwrap();
+        assert_eq!(timings.prompt_n, Some(10));
+        assert_eq!(timings.cache_n, Some(2));
+        assert_eq!(timings.predicted_ms, Some(1.5));
+        assert!(chunk.usage.is_none());
+    }
+
+    #[test]
+    fn parse_ignores_non_object_timings() {
+        let data = json!({"timings": 5}).to_string();
+        assert!(parse_sse_data(&data, None).is_none());
+    }
+
+    #[test]
+    fn parse_rejects_empty_and_malformed() {
+        assert!(parse_sse_data("", None).is_none());
+        assert!(parse_sse_data("{not json", None).is_none());
+        assert!(parse_sse_data("{}", None).is_none());
+    }
+
+    #[test]
+    fn served_by_needs_model_and_provider() {
+        let with = json!({"provider": "Acme", "choices": [{"delta": {}}]}).to_string();
+        let chunk = parse_sse_data(&with, Some("m1")).unwrap();
+        assert_eq!(
+            chunk.served_by,
+            Some(ServedBy {
+                provider: "Acme".into(),
+                model: "m1".into()
+            })
+        );
+        assert!(parse_sse_data(&with, None).unwrap().served_by.is_none());
+        assert!(parse_sse_data(&with, Some("")).unwrap().served_by.is_none());
+        let empty = json!({"provider": "", "choices": [{"delta": {}}]}).to_string();
+        assert!(parse_sse_data(&empty, Some("m1"))
+            .unwrap()
+            .served_by
+            .is_none());
+    }
+
+    #[test]
+    fn error_frame_keeps_a_partial_delta() {
+        let data = json!({
+            "error": {"message": "boom"},
+            "choices": [{"delta": {"content": "par"}}]
+        })
+        .to_string();
+        let chunk = parse_sse_data(&data, None).unwrap();
+        assert_eq!(chunk.delta.content.as_deref(), Some("par"));
+        assert_eq!(chunk.finish_reason.as_deref(), Some("error"));
+        assert_eq!(chunk.error, Some(json!({"message": "boom"})));
+        assert_eq!(chunk.error_payload.as_deref(), Some(data.as_str()));
+    }
+
+    #[test]
+    fn error_frame_keeps_its_own_finish_reason() {
+        let data = json!({
+            "error": "bad",
+            "choices": [{"delta": {}, "finish_reason": "length"}]
+        })
+        .to_string();
+        let chunk = parse_sse_data(&data, None).unwrap();
+        assert_eq!(chunk.finish_reason.as_deref(), Some("length"));
+        assert_eq!(chunk.delta, StreamDelta::default());
+    }
 }
