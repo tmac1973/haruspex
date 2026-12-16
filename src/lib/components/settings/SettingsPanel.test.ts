@@ -206,4 +206,48 @@ describe('settings in a browser', () => {
 			__setTransportRuntimeForTest(null);
 		}
 	});
+
+	it("opens a server user's own accounts and MCP servers, and keeps the server's shut", async () => {
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		const { resolveSessionRole, __resetSessionRoleForTest } =
+			await import('#lib/stores/sessionRole.svelte.ts');
+		const origFetch = globalThis.fetch;
+		const json = (body: unknown) =>
+			new Response(JSON.stringify(body), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		// A user who isn't an admin and has no Settings scope; every section's
+		// own call gets the empty list the Tauri mock above gives.
+		globalThis.fetch = vi.fn(async (url: RequestInfo | URL) =>
+			String(url).endsWith('/api/v1/session')
+				? json({
+						role: 'owner',
+						scopes: { read: true, drive: true, approve: true, settings: false, admin: false },
+						user_id: 'bob-id',
+						shell: 'off'
+					})
+				: json([])
+		) as unknown as typeof fetch;
+		__setTransportRuntimeForTest('browser');
+		try {
+			await resolveSessionRole();
+			render(SettingsPanel);
+			for (const name of ['Integrations', 'MCP servers']) {
+				rail('Cameras').click();
+				await shows('Change these on the computer Haruspex runs on.');
+				rail(name).click();
+				await hides('Change these on the computer Haruspex runs on.');
+				expect(document.body.textContent).not.toContain('can look at settings but not change them');
+			}
+			for (const name of ['Skills', 'API keys', 'Network', 'Guest chat']) {
+				rail(name).click();
+				await shows('Change these on the computer Haruspex runs on.');
+			}
+		} finally {
+			globalThis.fetch = origFetch;
+			__setTransportRuntimeForTest(null);
+			__resetSessionRoleForTest();
+		}
+	});
 });

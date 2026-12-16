@@ -607,8 +607,9 @@ a browser's `secret_set` and `secret_delete` reach only the caller's own.
 Every other saved secret (API keys, proxy and MCP passwords) is the server's,
 and only an admin changes it. The first start after this change gives the
 accounts saved before there were users, and their passwords, to the first
-admin. Adding an account from a browser still waits on Settings →
-Integrations working there. MCP servers stay the server's: installing,
+admin. Someone who isn't an admin adds and changes theirs in Settings →
+Integrations from their own browser, and adds remote MCP servers of their
+own in Settings → MCP servers (below). MCP servers stay the server's: installing,
 saving, starting, stopping and signing them in is for admins. They run with
 the account an admin set them up with, so someone who isn't an admin uses
 only a server an admin shared (**Everyone** under **Available in**; `shared`

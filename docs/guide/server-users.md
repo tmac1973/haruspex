@@ -55,7 +55,7 @@ If you aren't an admin, **Add a remote server** there adds one of your own: an a
 
 Everyone has some settings of their own, in Settings → General (theme, highlight color, reply format, the Home and Notebooks tabs), Settings → Chat and Settings → Code (the additional system prompt, max steps, Code helpers), Settings → Memory and Settings → Notebooks. Controls that apply to the whole server are greyed out for people who aren't admins.
 
-Email and calendar accounts are yours alone. Nobody else sees them, and their passwords are kept apart from everyone else's. Accounts that were set up before the server had users now belong to the first admin.
+Email and calendar accounts are yours alone: add them in Settings → Integrations. Nobody else sees them or their passwords. Accounts that were set up before the server had users now belong to the first admin.
 
 Until you change one, it follows the server's. When an admin changes the look, the tabs, step limits, thinking, memory or the voice, that becomes the default for everyone who hasn't chosen their own. An admin's system prompts stay theirs.
 
