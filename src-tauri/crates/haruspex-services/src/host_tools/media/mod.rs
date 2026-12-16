@@ -459,7 +459,8 @@ pub fn prepare_save(
 ) -> Result<SaveTarget, String> {
     let Some(workdir) = ctx.workdir.as_ref() else {
         return Err(
-            "There is no folder to save into. In Chat, the user picks one with the folder button."
+            "There is no folder to save into. Leave out path to make it without saving it, and \
+             it shows here; in Chat, the user picks a folder with the folder button."
                 .into(),
         );
     };
