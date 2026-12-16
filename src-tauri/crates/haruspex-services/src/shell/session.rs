@@ -179,6 +179,10 @@ impl Session {
                 c.readable
                     .extend(integration_dir.map(std::path::Path::to_path_buf));
                 c.readable.extend(plan.tempdirs.iter().cloned());
+                // The helper scrubs the environment: these are set below.
+                c.keep_env.push("COLORTERM".into());
+                c.keep_env
+                    .extend(plan.env.iter().map(|(name, _)| name.clone()));
                 Some(crate::command_sandbox::confined_launcher(&c)?)
             }
             None => None,
@@ -223,6 +227,15 @@ impl Session {
         // environment, and its folder as its home.
         if launcher.is_some() {
             cmd.env_clear();
+            // systemd-run reaches the user's service manager through these;
+            // the sandbox's helper drops them before the shell starts.
+            if memory.is_some() {
+                for var in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+                    if let Some(v) = std::env::var_os(var) {
+                        cmd.env(var, v);
+                    }
+                }
+            }
         }
         for var in &["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL"] {
             if let Ok(v) = std::env::var(var) {

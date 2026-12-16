@@ -684,6 +684,10 @@ pub const CONFINE_FLAG: &str = "--confine";
 #[cfg(any(target_os = "linux", test))]
 const NO_NETWORK_FLAG: &str = "--no-net";
 
+/// [`Confine`]'s flag for a variable the helper keeps.
+#[cfg(any(target_os = "linux", test))]
+const KEEP_ENV_FLAG: &str = "--keep-env";
+
 /// What a confined terminal may reach on disk: a server user's terminal
 /// that isn't the server's own (`TerminalKind::Confined`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -699,6 +703,11 @@ pub struct Confine {
     /// Cut off from the network too (a job's checks): a terminal and an
     /// agent's command keep it.
     pub no_network: bool,
+    /// Variables the caller set on purpose that the helper keeps besides
+    /// [`scrubbed_env`]'s (a terminal's `COLORTERM`, a command's `EMAIL`).
+    /// The helper scrubs the rest itself, since `systemd-run`, when it
+    /// wraps the helper, hands it the server's own environment.
+    pub keep_env: Vec<String>,
 }
 
 // Only the Linux launcher and helper (and the tests) read or write these.
@@ -719,6 +728,10 @@ impl Confine {
         if self.no_network {
             out.push(NO_NETWORK_FLAG.into());
         }
+        for name in &self.keep_env {
+            out.push(KEEP_ENV_FLAG.into());
+            out.push(name.into());
+        }
         out.push("--".into());
         out
     }
@@ -733,6 +746,14 @@ impl Confine {
             }
             if flag == NO_NETWORK_FLAG {
                 out.no_network = true;
+                continue;
+            }
+            if flag == KEEP_ENV_FLAG {
+                let name = args
+                    .next()
+                    .and_then(|n| n.into_string().ok())
+                    .ok_or_else(|| format!("{KEEP_ENV_FLAG} needs a variable's name"))?;
+                out.keep_env.push(name);
                 continue;
             }
             let value = PathBuf::from(
@@ -784,6 +805,7 @@ mod confine_args_tests {
             hidden: vec!["/var/lib/haruspex-server".into()],
             home: Some("/var/lib/haruspex-server".into()),
             no_network: false,
+            keep_env: vec!["COLORTERM".into()],
         };
         let mut args = confine.to_args();
         assert_eq!(args[0], CONFINE_FLAG);
@@ -811,6 +833,37 @@ mod confine_args_tests {
         assert!(Confine::from_args(vec!["--write".into(), "/a".into()]).is_err());
     }
 
+    /// Inside a memory scope the helper gets systemd-run's environment, the
+    /// server's whole one: it keeps only a sandboxed command's variables and
+    /// the ones its caller named.
+    #[test]
+    fn a_confined_helper_keeps_only_what_it_was_told_to() {
+        let vars: Vec<(OsString, OsString)> = [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/srv/haruspex/bob"),
+            ("API_TOKEN", "hunter2"),
+            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("COLORTERM", "truecolor"),
+            ("EMAIL", "bob@haruspex.invalid"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+        let env = helper_env(vars, &["COLORTERM".into(), "ZDOTDIR".into()]);
+        let names: Vec<&str> = env.iter().filter_map(|(k, _)| k.to_str()).collect();
+        assert!(names.contains(&"PATH") && names.contains(&"HOME"));
+        assert!(names.contains(&"COLORTERM"));
+        for gone in [
+            "API_TOKEN",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "XDG_RUNTIME_DIR",
+            "EMAIL",
+        ] {
+            assert!(!names.contains(&gone), "{gone} reached the shell");
+        }
+    }
+
     /// A server user's command runs as this binary's helper, confined, with
     /// its own program and arguments after `--`, its folder as its home and
     /// no secret from the server's environment.
@@ -829,6 +882,7 @@ mod confine_args_tests {
             hidden: vec!["/var/lib/haruspex-server".into()],
             home: Some("/var/lib/haruspex-server".into()),
             no_network: false,
+            keep_env: Vec::new(),
         };
         let out = confined(cmd, &confine).unwrap();
         let std_out = out.as_std();
@@ -892,7 +946,9 @@ pub fn confined(
     cmd: tokio::process::Command,
     confine: &Confine,
 ) -> Result<tokio::process::Command, String> {
-    let (exe, launcher) = confined_launcher(confine)?;
+    let mut confine = confine.clone();
+    confine.keep_env.push("EMAIL".into());
+    let (exe, launcher) = confined_launcher(&confine)?;
     let std_cmd = cmd.as_std();
     let mut env: Vec<(OsString, OsString)> = scrubbed_env(merged_env(std_cmd))
         .into_iter()
@@ -922,6 +978,20 @@ pub fn confined(
 #[cfg(not(target_os = "linux"))]
 pub fn confined_launcher(_confine: &Confine) -> Result<(PathBuf, Vec<OsString>), String> {
     Err("A confined terminal needs Linux.".into())
+}
+
+/// What a confined helper's program gets of `vars`: what a sandboxed command
+/// keeps, and the variables in `keep`.
+#[cfg(any(target_os = "linux", test))]
+fn helper_env(vars: Vec<(OsString, OsString)>, keep: &[String]) -> Vec<(OsString, OsString)> {
+    let mut env = scrubbed_env(vars.iter().cloned());
+    for name in keep {
+        if let Some((_, value)) = vars.iter().find(|(k, _)| k == name.as_str()) {
+            env.retain(|(k, _)| k != name.as_str());
+            env.push((name.into(), value.clone()));
+        }
+    }
+    env
 }
 
 /// The helper's confined terminal: builds the view of the disk, enters it
@@ -984,7 +1054,15 @@ fn confined_main(args: Vec<OsString>) -> ! {
         fail(f.message());
     }
     let _ = std::env::set_current_dir(&cwd);
-    let error = std::process::Command::new(&program).args(rest).exec();
+    // What reaches the shell is what a sandboxed command keeps, and what the
+    // caller named: systemd-run, when it wraps this, passes on the server's
+    // whole environment.
+    let env = helper_env(std::env::vars_os().collect(), &confine.keep_env);
+    let error = std::process::Command::new(&program)
+        .args(rest)
+        .env_clear()
+        .envs(env)
+        .exec();
     fail(format!(
         "couldn't run {}: {error}",
         program.to_string_lossy()

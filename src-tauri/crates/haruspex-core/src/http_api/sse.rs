@@ -53,6 +53,15 @@ pub fn event_visible_to(event: &CoreEvent, user: Option<&str>, role: &Role) -> b
     }
 }
 
+/// Whether a terminal's output or exit, stamped with `user` (whose terminal
+/// it is), may reach `role`. Anyone who may use the server's own shell sees
+/// its terminals. A user without that (a sandboxed or host account shell
+/// from Settings → Users) sees only the terminals they opened, never the
+/// server's own: [`event_visible_to`] already keeps other users' out.
+fn terminal_visible_to(user: Option<&str>, role: &Role) -> bool {
+    role.may_use_shell() || user.is_some_and(|whose| role.user_id() == Some(whose))
+}
+
 /// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
 /// `resync` event if the client's `last_event_id` is behind the current sequence.
 /// `shell_allowed` checks whether `CoreEvent::ShellOutput`/`ShellExit` may be streamed.
@@ -120,7 +129,8 @@ fn async_stream(
                 if matches!(
                     next.event,
                     CoreEvent::ShellOutput { .. } | CoreEvent::ShellExit { .. }
-                ) && (!role.may_use_shell() || !remote_shell_enabled(&db))
+                ) && (!terminal_visible_to(next.user_id.as_deref(), &role)
+                    || !remote_shell_enabled(&db))
                 {
                     continue;
                 }
@@ -181,5 +191,33 @@ mod tests {
         // The desktop's owner, and a server's own token, are no one in
         // particular and get everything.
         assert!(event_visible_to(&turn, Some("bob"), &Role::owner_all()));
+    }
+
+    #[test]
+    fn a_user_without_the_servers_shell_sees_their_own_terminal_only() {
+        let bob = Role::Owner {
+            scopes: crate::http_api::auth::OwnerScopes {
+                admin: false,
+                settings: false,
+                ..crate::http_api::auth::OwnerScopes::ALL
+            },
+            device_id: None,
+            user_id: Some("bob".into()),
+        };
+        assert!(!bob.may_use_shell());
+        // A sandboxed terminal bob opened is his.
+        assert!(terminal_visible_to(Some("bob"), &bob));
+        // The server's own terminals, and anyone else's, are not.
+        assert!(!terminal_visible_to(None, &bob));
+        assert!(!terminal_visible_to(Some("ann"), &bob));
+        // An admin, or a server with no users, sees the server's terminals.
+        assert!(terminal_visible_to(None, &Role::owner_all()));
+        let guest = Role::Guest {
+            conversation_id: "c1".into(),
+            allowed_tools: vec![],
+            guest_id: None,
+            name: None,
+        };
+        assert!(!terminal_visible_to(None, &guest));
     }
 }

@@ -138,6 +138,7 @@ impl OsCommandHost {
             hidden: self.own.iter().filter_map(|d| d.path.clone()).collect(),
             home: self.home.clone(),
             no_network: !network,
+            keep_env: Vec::new(),
         }
     }
 
