@@ -3,7 +3,8 @@
  * it takes back. Core sends `{ question, options: string[], multi_select }`,
  * and may add `option_details` (an option's description and mark, by label),
  * `image` (a picture in the image cache the question is about) and `body`
- * (longer markdown shown under the question). It reads
+ * (longer markdown shown under the question), and names who asks in
+ * `session_id`. It reads
  * the reply's `answer` as ONE STRING: an answer sent in the dialog's own shape
  * reached the model, and a job's approval check, as a blob of JSON. The
  * desktop window and the browser page both answer through here.
@@ -15,6 +16,7 @@ import type {
 	UserQuestionRequest
 } from '#lib/stores/userQuestion.svelte.ts';
 import { registerLocalImage } from '#lib/images/resolve.svelte.ts';
+import { getOpenViews } from '#lib/stores/code/registry.svelte.ts';
 
 /** What core says about one option, by its label. */
 function optionOf(label: string, details: unknown): UserQuestionOption {
@@ -46,6 +48,19 @@ function imageUrlOf(image: unknown): string | null {
 	});
 }
 
+/**
+ * Who asks, from core's `session_id`: a job run's is `job-<job>-run-<run>`
+ * (the pipelines' `format!`), and a Code session's is its own id. A chat and
+ * a shell send their ids too, which look like a Code session's; one this
+ * window doesn't have open as a Code session is left unnamed.
+ */
+function ownerOf(sessionId: unknown): Pick<UserQuestionRequest, 'sessionId' | 'runId'> {
+	if (typeof sessionId !== 'string' || !sessionId) return {};
+	const run = /^job-\d+-run-(\d+)$/.exec(sessionId);
+	if (run) return { runId: Number(run[1]) };
+	return getOpenViews().some((v) => v.id === sessionId) ? { sessionId } : {};
+}
+
 /** The dialog request for a question core sent. */
 export function coreQuestionRequest(payload: Record<string, unknown>): UserQuestionRequest {
 	const options = Array.isArray(payload.options)
@@ -58,7 +73,8 @@ export function coreQuestionRequest(payload: Record<string, unknown>): UserQuest
 		options: options.map((label) => optionOf(label, payload.option_details)),
 		...(payload.multi_select === true ? { allowMultiple: true } : {}),
 		...(imageUrl ? { imageUrl } : {}),
-		...(body ? { body } : {})
+		...(body ? { body } : {}),
+		...ownerOf(payload.session_id)
 	};
 }
 
