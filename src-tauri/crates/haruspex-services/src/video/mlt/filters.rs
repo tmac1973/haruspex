@@ -256,3 +256,170 @@ pub fn limiter_filter(style: &FilterStyle, id: &str) -> String {
     props.push((style.ours, "1"));
     render_filter(style, &format!("id=\"{id}\""), props)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OURS: &str = "haruspex:ours";
+
+    const STYLE: FilterStyle = FilterStyle {
+        indent: "  ",
+        prop_indent: "   ",
+        ours: OURS,
+        ours_lufs: "haruspex:lufs",
+        keyframed_gain: false,
+        volume_tags: &[],
+        crop_tags: &[],
+        limiter_tags: &[],
+    };
+
+    fn chain(id: &str, props: &[(&str, &str)]) -> String {
+        let props: String = props
+            .iter()
+            .map(|(k, v)| format!("  <property name=\"{k}\">{v}</property>\n"))
+            .collect();
+        format!(" <chain id=\"{id}\">\n{props} </chain>\n")
+    }
+
+    fn tree(body: &str) -> Tree {
+        Tree::parse(&format!("<mlt>\n{body}</mlt>\n")).unwrap()
+    }
+
+    #[test]
+    fn chain_speed_is_a_timewarps_warp_speed() {
+        let t = tree(&chain(
+            "c",
+            &[("mlt_service", "timewarp"), ("warp_speed", " 2.5 ")],
+        ));
+        assert_eq!(chain_speed(&t, "c"), 2.5);
+    }
+
+    #[test]
+    fn chain_speed_is_one_for_anything_else() {
+        let t = tree(&format!(
+            "{}{}{}{}{}",
+            // Not a timewarp: its warp_speed means nothing.
+            chain("plain", &[("mlt_service", "avformat"), ("warp_speed", "2")]),
+            chain("no_speed", &[("mlt_service", "timewarp")]),
+            chain("zero", &[("mlt_service", "timewarp"), ("warp_speed", "0")]),
+            chain(
+                "backwards",
+                &[("mlt_service", "timewarp"), ("warp_speed", "-1")]
+            ),
+            chain(
+                "junk",
+                &[("mlt_service", "timewarp"), ("warp_speed", "fast")]
+            ),
+        ));
+        for id in ["plain", "no_speed", "zero", "backwards", "junk", "missing"] {
+            assert_eq!(chain_speed(&t, id), 1.0, "{id}");
+        }
+    }
+
+    #[test]
+    fn chain_stream_reads_the_index_it_is_given() {
+        let t = tree(&chain("c", &[("audio_index", " 3 "), ("video_index", "0")]));
+        assert_eq!(chain_stream(&t, "c", "audio_index"), Some(3));
+        assert_eq!(chain_stream(&t, "c", "video_index"), Some(0));
+    }
+
+    #[test]
+    fn chain_stream_is_none_for_minus_one_junk_or_no_chain() {
+        let t = tree(&chain(
+            "c",
+            &[("audio_index", "-1"), ("video_index", "first")],
+        ));
+        assert_eq!(chain_stream(&t, "c", "audio_index"), None);
+        assert_eq!(chain_stream(&t, "c", "video_index"), None);
+        assert_eq!(chain_stream(&t, "missing", "audio_index"), None);
+    }
+
+    #[test]
+    fn chain_stream_unsaid_is_mlts_first() {
+        let t = tree(&chain("c", &[]));
+        assert_eq!(chain_stream(&t, "c", "audio_index"), Some(1));
+        assert_eq!(chain_stream(&t, "c", "video_index"), Some(0));
+    }
+
+    fn with_filters(filters: &str) -> (Tree, usize) {
+        let t = tree(&format!(" <chain id=\"c\">\n{filters} </chain>\n"));
+        let c = t.by_id("c").unwrap();
+        (t, c)
+    }
+
+    fn fps() -> Fps {
+        Fps { num: 25, den: 1 }
+    }
+
+    #[test]
+    fn is_range_tells_a_range_from_a_constant_gain() {
+        let range = GainRange {
+            from_frame: 10,
+            to_frame: 20,
+            gain_db: -6.0,
+        };
+        let mut n = 0;
+        let ranges = range_filters(
+            &STYLE,
+            || {
+                n += 1;
+                format!("r{n}")
+            },
+            &[range],
+            &fps(),
+        );
+        let gain = gain_filter(&STYLE, "g", 3.0, None);
+        let (t, c) = with_filters(&format!("{ranges}{gain}"));
+        let filters: Vec<usize> = t.children_named(c, "filter").collect();
+        assert_eq!(filters.len(), 2);
+        assert!(is_range(&t, filters[0]));
+        assert!(!is_range(&t, filters[1]));
+    }
+
+    #[test]
+    fn our_gain_ranges_reads_back_what_range_filters_wrote() {
+        let ranges = [
+            GainRange {
+                from_frame: 0,
+                to_frame: 24,
+                gain_db: -60.0,
+            },
+            GainRange {
+                from_frame: 50,
+                to_frame: 75,
+                gain_db: 4.5,
+            },
+        ];
+        let mut n = 0;
+        let written = range_filters(
+            &STYLE,
+            || {
+                n += 1;
+                format!("r{n}")
+            },
+            &ranges,
+            &fps(),
+        );
+        let gain = gain_filter(&STYLE, "g", 3.0, None);
+        let (t, c) = with_filters(&format!("{written}{gain}"));
+        assert_eq!(our_gain_ranges(&t, c, OURS), ranges);
+        // The constant gain beside them is not a range.
+        assert_eq!(our_gain(&t, c, OURS).map(|(_, db)| db), Some(3.0));
+    }
+
+    #[test]
+    fn our_gain_ranges_skips_filters_that_are_not_ours() {
+        // A range-shaped filter the user added, without our marker.
+        let theirs = "  <filter id=\"x\">\n\
+                      \x20  <property name=\"mlt_service\">volume</property>\n\
+                      \x20  <property name=\"haruspex:range_from\">1</property>\n\
+                      \x20  <property name=\"haruspex:range_to\">2</property>\n\
+                      \x20  <property name=\"haruspex:range_db\">-3</property>\n\
+                      \x20 </filter>\n";
+        let (t, c) = with_filters(theirs);
+        let f = t.children_named(c, "filter").next().unwrap();
+        assert!(is_range(&t, f), "it has a range's shape");
+        assert!(our_gain_ranges(&t, c, OURS).is_empty());
+    }
+}

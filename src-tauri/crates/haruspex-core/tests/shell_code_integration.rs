@@ -1,18 +1,13 @@
 //! Integration tests for `haruspex-core::shell` and `haruspex-core::code`
 //! against a local mock `axum` SSE server.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnService};
@@ -28,72 +23,7 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-type ScriptFn = Arc<dyn Fn(usize, &Value) -> String + Send + Sync>;
-
-#[derive(Clone)]
-struct MockState {
-    calls: Arc<AtomicUsize>,
-    recorded: Arc<Mutex<Vec<Value>>>,
-    script: ScriptFn,
-}
-
-async fn mock_handler(
-    State(state): State<MockState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
-    state.recorded.lock().unwrap().push(body.clone());
-    let sse = (state.script)(idx, &body);
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
-}
-
-async fn spawn_mock_llm(
-    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
-) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let state = MockState {
-        calls: Arc::new(AtomicUsize::new(0)),
-        recorded: recorded.clone(),
-        script: Arc::new(script),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_handler))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), recorded)
-}
-
-fn sse_text(text: &str) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 15, "completion_tokens": 8, "total_tokens": 23 } })
-    )
-}
-
-fn sse_tool(id: &str, name: &str, args: Value) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": id,
-                        "type": "function",
-                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
-                    }]
-                },
-                "finish_reason": null
-            }]
-        }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
-    )
-}
+use common::sse::{spawn_scripted_llm, sse_text, sse_tool};
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -167,7 +97,7 @@ impl InteractionDelegate for ApprovalMockDelegate {
 
 #[tokio::test]
 async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool("sc1", "run_command", json!({ "command": "ls -la" })),
         _ => sse_text("Listed directory."),
     })
@@ -266,7 +196,7 @@ fn answer_repo_trust(db: &InstanceDb, repo: &std::path::Path, trusted: bool) {
 /// The system prompt of one Code turn in a repository whose `AGENTS.md` says
 /// "Always run cargo test.", after `prepare` has had the database.
 async fn code_system_prompt(prepare: impl FnOnce(&InstanceDb, &std::path::Path)) -> String {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
@@ -328,7 +258,7 @@ async fn a_repository_instructions_reach_a_code_turn_only_once_trusted() {
 
 #[tokio::test]
 async fn code_turn_injects_agents_md_and_runs_a_subtask() {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Code analysis complete.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Code analysis complete.")).await;
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
@@ -403,7 +333,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
 
 #[tokio::test]
 async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Noted.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Noted.")).await;
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("hist.db")).unwrap());
@@ -645,7 +575,7 @@ impl haruspex_core::code::CodeWriteHost for RecordingWriteHost {
 
 #[tokio::test]
 async fn a_code_turn_leaves_its_messages_and_file_changes_and_saves_files_for_rewind() {
-    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "c1",
             "fs_write_text",
@@ -729,7 +659,7 @@ async fn a_code_turn_leaves_its_messages_and_file_changes_and_saves_files_for_re
 
 #[tokio::test]
 async fn a_second_session_cannot_write_a_folder_another_is_writing() {
-    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "c1",
             "fs_write_text",
@@ -773,7 +703,7 @@ async fn a_second_session_cannot_write_a_folder_another_is_writing() {
 
 #[tokio::test]
 async fn a_wsl_session_works_in_its_distro_through_the_share() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool("r1", "fs_read_text", json!({ "path": "README.md" })),
         1 => sse_tool("r2", "fs_read_text", json!({ "path": "/etc/passwd" })),
         2 => sse_tool("c1", "run_command", json!({ "command": "ls" })),
@@ -842,7 +772,7 @@ async fn a_wsl_session_works_in_its_distro_through_the_share() {
 async fn a_read_subtask_cannot_write_is_told_to_report_and_its_report_is_cut() {
     let long_report = format!("src/lib.rs:1 {}", "x".repeat(4_200));
     let report = long_report.clone();
-    let (base_url, recorded) = spawn_mock_llm(move |idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(move |idx, _| match idx {
         0 => sse_tool(
             "w1",
             "fs_write_text",
@@ -911,7 +841,8 @@ async fn a_read_subtask_cannot_write_is_told_to_report_and_its_report_is_cut() {
 #[tokio::test]
 async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
     let (base_url, _) =
-        spawn_mock_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does.")).await;
+        spawn_scripted_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does."))
+            .await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -1178,7 +1109,7 @@ fn write_cards(
 
 #[tokio::test]
 async fn a_writing_subtask_works_in_its_own_copy_and_its_changes_are_applied() {
-    let (base_url, recorded) = spawn_mock_llm(writer_script).await;
+    let (base_url, recorded) = spawn_scripted_llm(writer_script).await;
     let (_dir, core, git, folder, ctx) = writing_setup(base_url);
     let mut rx = core.events.subscribe();
     let out = haruspex_core::code::subtasks::execute_delegate(
@@ -1228,12 +1159,12 @@ async fn a_writing_subtask_works_in_its_own_copy_and_its_changes_are_applied() {
 
 #[tokio::test]
 async fn a_writing_subtask_that_clashes_keeps_its_copy_and_hands_over_the_patch() {
-    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (base_url, _) = spawn_scripted_llm(writer_script).await;
     let (_dir, core, git, folder, ctx) = writing_setup(base_url);
     // The folder changes while the subtask works: before its report, the
     // parent edits the same file.
     let changing = folder.clone();
-    let (base_url2, _) = spawn_mock_llm(move |idx, body| {
+    let (base_url2, _) = spawn_scripted_llm(move |idx, body| {
         if idx == 1 {
             std::fs::write(changing.join("score.ts"), "export const top = 3;\n").unwrap();
         }
@@ -1276,7 +1207,7 @@ async fn a_writing_subtask_that_clashes_keeps_its_copy_and_hands_over_the_patch(
 
 #[tokio::test]
 async fn a_writer_that_changed_nothing_is_told_once_to_make_the_change() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, body| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, body| match idx {
         0 => sse_text("Let me write the module now."),
         _ => writer_script(idx - 1, body),
     })
@@ -1305,7 +1236,7 @@ async fn a_writer_that_changed_nothing_is_told_once_to_make_the_change() {
 
 #[tokio::test]
 async fn mode_write_is_refused_where_it_isnt_offered() {
-    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (base_url, _) = spawn_scripted_llm(writer_script).await;
     let (_dir, core, git, _folder, mut ctx) = writing_setup(base_url);
     let args = json!({ "task": "Keep the top ten scores.", "mode": "write" });
     ctx.read_only = true;
@@ -1355,7 +1286,8 @@ async fn until_notice(
 #[tokio::test]
 async fn a_background_subtask_returns_at_once_and_outlives_its_turn() {
     let (base_url, _) =
-        spawn_mock_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does.")).await;
+        spawn_scripted_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does."))
+            .await;
     let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
     let mut rx = core.events.subscribe();
     let out = haruspex_core::code::subtasks::execute_delegate(
@@ -1387,7 +1319,7 @@ async fn a_long_background_report_is_cut_with_no_recall_and_shown_whole_on_its_c
         "More detail. ".repeat(400)
     );
     let reply = long.clone();
-    let (base_url, _) = spawn_mock_llm(move |_, _| sse_text(&reply)).await;
+    let (base_url, _) = spawn_scripted_llm(move |_, _| sse_text(&reply)).await;
     let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
     let mut rx = core.events.subscribe();
     let _ = haruspex_core::code::subtasks::execute_delegate(
@@ -1410,7 +1342,7 @@ async fn a_long_background_report_is_cut_with_no_recall_and_shown_whole_on_its_c
 #[tokio::test]
 async fn a_background_subtask_stops_only_from_its_card() {
     // A model that never answers: the subtask runs until it is stopped.
-    let (base_url, _) = spawn_mock_llm(|_, _| {
+    let (base_url, _) = spawn_scripted_llm(|_, _| {
         std::thread::sleep(Duration::from_secs(30));
         sse_text("late")
     })
@@ -1444,7 +1376,7 @@ async fn a_background_subtask_stops_only_from_its_card() {
 
 #[tokio::test]
 async fn a_subtask_stopped_from_its_card_tells_the_agent_not_to_start_it_again() {
-    let (base_url, _) = spawn_mock_llm(|_, _| {
+    let (base_url, _) = spawn_scripted_llm(|_, _| {
         std::thread::sleep(Duration::from_secs(30));
         sse_text("late")
     })
@@ -1478,7 +1410,7 @@ async fn a_subtask_stopped_from_its_card_tells_the_agent_not_to_start_it_again()
 
 #[tokio::test]
 async fn background_is_refused_outside_a_code_session() {
-    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (base_url, _) = spawn_scripted_llm(writer_script).await;
     let (_dir, core, _git, _folder, mut ctx) = writing_setup(base_url);
     ctx.session_id = "job-3-run-9".into();
     let out = haruspex_core::code::subtasks::execute_delegate(
@@ -1496,7 +1428,7 @@ async fn background_is_refused_outside_a_code_session() {
 /// Send one turn in a new session, naming it from `name_from`, and return
 /// the events core sent until it named the session or gave up waiting.
 async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String, Vec<String>) {
-    let (base_url, _recorded) = spawn_mock_llm(|_, req| {
+    let (base_url, _recorded) = spawn_scripted_llm(|_, req| {
         let system = req["messages"][0]["content"].as_str().unwrap_or_default();
         if system.starts_with("You name coding sessions") {
             sse_text("Title: \"Fix the build.\"")
@@ -1595,7 +1527,7 @@ async fn core_names_a_code_session_after_its_first_turn() {
 /// either: `delegate`'s child is denied what its parent was.
 #[tokio::test]
 async fn a_subtask_never_gets_a_tool_its_parent_was_denied() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "d1",
             "delegate",
@@ -1751,7 +1683,7 @@ impl InteractionDelegate for HoldingDelegate {
 #[tokio::test]
 async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
     let (base_url, _) =
-        spawn_mock_llm(|_, _| sse_tool("h1", "run_command", json!({ "command": "ls" }))).await;
+        spawn_scripted_llm(|_, _| sse_tool("h1", "run_command", json!({ "command": "ls" }))).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -1813,7 +1745,7 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
 /// says so before and after for an open page.
 #[tokio::test]
 async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("The build passed.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("The build passed.")).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
     let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();

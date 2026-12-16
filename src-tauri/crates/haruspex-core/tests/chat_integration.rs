@@ -1,18 +1,13 @@
 //! Integration tests for `haruspex-core::chat` against a local mock `axum`
 //! SSE server. Memory has its own: `memory_integration.rs`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+mod common;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
@@ -28,72 +23,7 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-type ScriptFn = Arc<dyn Fn(usize, &Value) -> String + Send + Sync>;
-
-#[derive(Clone)]
-struct MockState {
-    calls: Arc<AtomicUsize>,
-    recorded: Arc<Mutex<Vec<Value>>>,
-    script: ScriptFn,
-}
-
-async fn mock_handler(
-    State(state): State<MockState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
-    state.recorded.lock().unwrap().push(body.clone());
-    let sse = (state.script)(idx, &body);
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
-}
-
-async fn spawn_mock_llm(
-    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
-) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let state = MockState {
-        calls: Arc::new(AtomicUsize::new(0)),
-        recorded: recorded.clone(),
-        script: Arc::new(script),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_handler))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), recorded)
-}
-
-fn sse_text(text: &str) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 } })
-    )
-}
-
-fn sse_tool(id: &str, name: &str, args: Value) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": id,
-                        "type": "function",
-                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
-                    }]
-                },
-                "finish_reason": null
-            }]
-        }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
-    )
-}
+use common::sse::{spawn_scripted_llm, sse_text, sse_tool};
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -176,7 +106,7 @@ impl InteractionDelegate for TestInteractionDelegate {
 
 #[tokio::test]
 async fn chat_turn_streams_persists_and_invokes_delegates() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool("c1", "run_python", json!({ "code": "print('chart')" })),
         1 => sse_tool("c2", "ask_user_question", json!({ "question": "Color?" })),
         _ => sse_text("All done with your chart!"),
@@ -317,7 +247,7 @@ async fn an_ephemeral_turn_stops_when_cancelled_by_its_request_id() {
 
 #[tokio::test]
 async fn compaction_persists_to_sqlite() {
-    let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Summary of earlier turns.")).await;
+    let (base_url, _) = spawn_scripted_llm(|_, _| sse_text("Summary of earlier turns.")).await;
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("compact.db")).unwrap());
@@ -362,7 +292,7 @@ async fn compaction_persists_to_sqlite() {
 
 #[tokio::test]
 async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Checked image.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Checked image.")).await;
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("chat_mm.db")).unwrap());
@@ -471,7 +401,7 @@ async fn first_request(
     req: ChatSendTurnRequest,
     host: haruspex_core::agent::HostTurnOptions,
 ) -> Value {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("chat_host.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -551,7 +481,7 @@ async fn notebook_turn(
     script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
     ui: impl FnOnce(&str) -> Value,
 ) -> (Vec<Value>, String, std::path::PathBuf, tempfile::TempDir) {
-    let (base_url, recorded) = spawn_mock_llm(script).await;
+    let (base_url, recorded) = spawn_scripted_llm(script).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("notebook_chat.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -674,7 +604,7 @@ async fn a_notebook_turn_works_in_the_folder_picked_for_it() {
 /// The tool names and system prompt of one Chat turn's first request, with
 /// Settings → General → Load tools when needed set to `defer`.
 async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("defer.db")).unwrap());
     haruspex_core::settings::put_section_value(
@@ -836,7 +766,7 @@ async fn mcp_turn(
     defer: &str,
     script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
 ) -> Vec<Value> {
-    let (base_url, recorded) = spawn_mock_llm(script).await;
+    let (base_url, recorded) = spawn_scripted_llm(script).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("mcp.db")).unwrap());
     haruspex_core::settings::put_section_value(
@@ -951,7 +881,7 @@ async fn a_turn_that_defers_holds_each_mcp_server_back_until_it_is_loaded() {
 
 #[tokio::test]
 async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
-    let (base_url, _recorded) = spawn_mock_llm(|_, _| sse_text("Hello, Ann.")).await;
+    let (base_url, _recorded) = spawn_scripted_llm(|_, _| sse_text("Hello, Ann.")).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("chat.db")).unwrap());
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -1008,7 +938,7 @@ async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
 /// so every page that has the chat open reads the same turn, once.
 #[tokio::test]
 async fn a_notice_turn_is_saved_into_the_chat_once() {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("The song is ready.")).await;
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("The song is ready.")).await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notice.db");
     let db = Arc::new(InstanceDb::open(&path).unwrap());
@@ -1108,7 +1038,7 @@ async fn a_notice_turn_that_failed_is_tried_again_without_saving_it_twice() {
         haruspex_core::code::NoticeEnd::Failed(_)
     ));
 
-    let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Noted.")).await;
+    let (base_url, _) = spawn_scripted_llm(|_, _| sse_text("Noted.")).await;
     svc.set_test_descriptor(Some(mock_descriptor(base_url)));
     assert_eq!(run().await, haruspex_core::code::NoticeEnd::Saved);
     let messages = user.get_conversation("conv-r").unwrap().messages;
