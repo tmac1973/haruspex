@@ -349,6 +349,8 @@ impl Run<'_> {
 
     /// Commit a phase as a unit on its verification outcome. Whether it was
     /// committed, and the note to add when the commit is unsigned or skipped.
+    /// A commit git refuses fails the run, as a step's does: the work would
+    /// otherwise be reported done and never reach the branch.
     pub(super) async fn commit_phase_outcome(
         &self,
         phase_id: &str,
@@ -374,6 +376,11 @@ impl Run<'_> {
                 false,
             )
             .await?;
+        if let Some(error) = c.error {
+            return Err(format!(
+                "Phase commit failed — is git user.name/user.email configured? {error}"
+            ));
+        }
         let note = if c.unsigned {
             "\n\nNOTE: commit made UNSIGNED — the signing authorization (e.g. 1Password) was \
              unavailable. If the branch needs signed commits, re-sign it before pushing (e.g. \
