@@ -94,10 +94,7 @@ impl HostRpcEnv for AppEnv {
         self.0.path().resource_dir().ok()
     }
     fn data_dir(&self) -> Result<PathBuf, String> {
-        self.0
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("No app data folder: {e}"))
+        crate::app_paths::data_dir(&self.0)
     }
     fn local_data_dir(&self) -> Result<PathBuf, String> {
         self.0

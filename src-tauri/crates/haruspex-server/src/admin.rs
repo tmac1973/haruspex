@@ -14,11 +14,11 @@ use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
 use haruspex_services::owner::clients::{Clients, Scope};
 use haruspex_services::owner::guest;
 use haruspex_services::owner::host_rpc::EnvHostRpc;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::host::ServerHost;
+use haruspex_core::rpc_args::{blocking, parse, to_json};
 
 const COMMANDS: &[&str] = &[
     "owner_api_status",
@@ -132,14 +132,6 @@ struct SetAdminArgs {
 struct SetPasswordArgs {
     id: String,
     password: String,
-}
-
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
-    serde_json::from_value(args).map_err(|e| format!("Invalid arguments: {e}"))
-}
-
-fn to_json<T: serde::Serialize>(value: T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
 impl HostRpc for ServerHostRpc {
@@ -614,14 +606,6 @@ fn forget_user(
             );
         }
     }
-}
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// Add a device. On a server with users it must belong to one of them.

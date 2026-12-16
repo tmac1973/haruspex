@@ -4,12 +4,10 @@
 pub use haruspex_services::orphans::*;
 
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 fn app_data(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_data_dir()
-        .map_err(|e| format!("no app data dir: {e}"))
+    crate::app_paths::data_dir(app)
 }
 
 /// `<app_data>/<kind>/running.json`.

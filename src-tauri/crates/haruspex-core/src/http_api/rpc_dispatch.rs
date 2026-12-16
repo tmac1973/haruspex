@@ -1,7 +1,7 @@
 //! Typed `POST /api/v1/rpc/{cmd}` dispatcher directly on `HttpApiState`
 //! enforcing `Role::Owner` vs `Role::Guest` RBAC per command.
 
-use crate::http_api::rpc_util::user_db;
+use crate::http_api::rpc_util::{bad_args, user_db};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -185,14 +185,6 @@ struct SettingsUpdateArgs {
 
 fn forbidden() -> axum::response::Response {
     (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response()
-}
-
-fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(json!({ "error": format!("Invalid RPC arguments: {err}") })),
-    )
-        .into_response()
 }
 
 fn forbidden_msg(msg: impl Into<String>) -> axum::response::Response {

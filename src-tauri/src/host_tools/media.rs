@@ -11,10 +11,7 @@ use tauri::Manager;
 /// The app's folders, registries, sidecars and engines, for the media tools.
 pub fn media_host(app: &tauri::AppHandle) -> MediaHost {
     MediaHost {
-        data_dir: app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("Failed to resolve app data dir: {}", e)),
+        data_dir: crate::app_paths::data_dir(app),
         // The desktop's one user's folder is the app's.
         user_dir: None,
         events: app

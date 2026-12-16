@@ -5,14 +5,11 @@ use crate::memory::embedder;
 use haruspex_core::chat::ChatTurnService;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// Where this install caches the ONNX weights.
 fn model_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    let data_dir = crate::app_paths::data_dir(app)?;
     Ok(embedder::cache_dir(&data_dir))
 }
 

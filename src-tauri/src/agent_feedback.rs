@@ -5,13 +5,9 @@ use std::path::PathBuf;
 
 use haruspex_services::agent_feedback as service;
 pub use haruspex_services::agent_feedback::AgentFeedbackExport;
-use tauri::Manager;
 
 fn feedback_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_data_dir()
-        .map(|d| service::feedback_dir_in(&d))
-        .map_err(|e| format!("no app data dir: {e}"))
+    crate::app_paths::data_dir(app).map(|d| service::feedback_dir_in(&d))
 }
 
 /// Append one report. Returns the file it went into.

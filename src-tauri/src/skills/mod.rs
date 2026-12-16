@@ -48,7 +48,7 @@ fn roots(app: &AppHandle, extra_dirs: &[String], project_root: Option<&str>) -> 
 /// somewhere to go.
 fn user_skills_dir(app: &AppHandle) -> Option<PathBuf> {
     Some(haruspex_services::skills::user_skills_dir_in(
-        &app.path().app_data_dir().ok()?,
+        &crate::app_paths::data_dir(app).ok()?,
     ))
 }
 
@@ -172,13 +172,13 @@ pub async fn agents_md_save(cwd: String, text: String) -> Result<String, String>
 /// `<app data>/shipped-skills.json`: what was last copied in from `shipped`.
 fn shipped_record(app: &AppHandle) -> Option<PathBuf> {
     Some(haruspex_services::skills::shipped_record_in(
-        &app.path().app_data_dir().ok()?,
+        &crate::app_paths::data_dir(app).ok()?,
     ))
 }
 
 /// Copy the skills this build ships into the user's folder, at startup.
 pub fn seed_shipped(app: &AppHandle) {
-    if let Ok(data) = app.path().app_data_dir() {
+    if let Ok(data) = crate::app_paths::data_dir(app) {
         haruspex_services::skills::seed_shipped_in(&data);
     }
 }

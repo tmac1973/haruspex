@@ -9,16 +9,11 @@ use super::server_config::McpServerConfig;
 use crate::proxy::ProxyConfig;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 /// `<app_data>/mcp/servers/`.
 pub fn servers_root(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("no app data dir: {e}"))?
-        .join("mcp")
-        .join("servers"))
+    Ok(crate::app_paths::data_dir(app)?.join("mcp").join("servers"))
 }
 
 pub fn server_dir(app: &AppHandle, server_id: &str) -> Result<PathBuf, String> {

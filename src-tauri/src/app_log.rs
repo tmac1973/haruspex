@@ -2,12 +2,8 @@
 
 pub use haruspex_services::app_log::*;
 
-use tauri::Manager;
-
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    app.path()
-        .app_data_dir()
-        .map_err(|e| format!("no app data dir: {e}"))
+    crate::app_paths::data_dir(app)
 }
 
 /// The buffer for the App log viewer, with every secret value seen this

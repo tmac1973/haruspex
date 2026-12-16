@@ -5,7 +5,7 @@ pub use haruspex_services::models::*;
 use haruspex_core::events::EventBus;
 pub use haruspex_services::whisper::WHISPER_VIDEO_MODEL;
 use log::info;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 #[tauri::command]
 pub async fn list_models(state: tauri::State<'_, ModelManager>) -> Result<Vec<ModelInfo>, ()> {
@@ -189,10 +189,7 @@ pub async fn whisper_vad_model_download(
 
 /// The app's model folder, announcing on `bus`.
 pub fn manager(app: &AppHandle, bus: EventBus) -> Result<ModelManager, String> {
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let data = crate::app_paths::data_dir(app)?;
     Ok(ModelManager::new_in(&data, bus))
 }
 

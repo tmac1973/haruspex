@@ -20,6 +20,7 @@ use crate::dav::account::DavAccount;
 use crate::dav::google;
 use crate::email::auth::EmailAccount;
 use crate::proxy::ProxyConfig;
+use haruspex_core::rpc_args::{parse, to_json};
 
 /// The commands this module answers.
 pub const COMMANDS: &[&str] = &[
@@ -70,14 +71,6 @@ fn own_email(caller: &HostRpcCaller, mut account: EmailAccount) -> EmailAccount 
 fn own_dav(caller: &HostRpcCaller, mut account: DavAccount) -> DavAccount {
     account.secret_owner = caller.user_id.clone();
     account
-}
-
-fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, String> {
-    serde_json::from_value(args).map_err(|e| format!("Invalid RPC arguments: {e}"))
-}
-
-fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
-    serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
 /// Run `cmd`, one of [`COMMANDS`].

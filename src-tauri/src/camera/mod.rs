@@ -14,7 +14,7 @@ pub fn watcher_host(app: &tauri::AppHandle) -> watcher::WatcherHost {
     let events = app.clone();
     watcher::WatcherHost {
         db: app.state::<crate::db::InstanceDb>().inner().clone(),
-        data_dir: app.path().app_data_dir().ok(),
+        data_dir: crate::app_paths::data_dir(app).ok(),
         transcriber: crate::video::transcriber(app),
         emit: Arc::new(move |event: &str, payload: serde_json::Value| {
             let _ = events.emit(event, payload);

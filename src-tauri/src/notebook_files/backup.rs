@@ -5,7 +5,7 @@ pub use haruspex_services::notebook_files::backup::*;
 
 use crate::db::{RestoreMode, UserDb};
 use haruspex_services::notebook_files::backup as service;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[tauri::command]
 pub async fn notebook_backup_create(
@@ -31,9 +31,6 @@ pub async fn notebook_backup_restore(
     path: String,
     mode: RestoreMode,
 ) -> Result<RestoreResult, String> {
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No app data folder: {e}"))?;
+    let data = crate::app_paths::data_dir(&app)?;
     service::restore_in(&state, super::dir(&app)?, &data, path, mode).await
 }
