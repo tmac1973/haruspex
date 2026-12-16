@@ -104,7 +104,7 @@ pub async fn dav_discover_collections(
     if account.is_link() {
         return check_link(&account, proxy.as_ref()).await;
     }
-    if !account.is_usable() {
+    if !account.has_credentials() {
         return Err("This account still needs an address, username and password.".into());
     }
     let account = account.resolved(proxy.as_ref()).await?;
@@ -194,7 +194,7 @@ async fn check_link(
     account: &DavAccount,
     proxy: Option<&ProxyConfig>,
 ) -> Result<DavCollections, String> {
-    if !account.is_usable() {
+    if !account.has_credentials() {
         return Err("Paste the calendar link first.".into());
     }
     let account = account.resolved(proxy).await?;
