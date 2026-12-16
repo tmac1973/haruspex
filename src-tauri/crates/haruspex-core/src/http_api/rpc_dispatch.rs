@@ -1125,6 +1125,24 @@ async fn dispatch(
                 Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
             }
         }
+        // The same picker's New folder: only inside the folders it may list.
+        "host_folder_create" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let parsed: crate::services::HostFolderCreateArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            let roots = match state.core.roots_for(role.user_id()) {
+                Ok(roots) => roots,
+                Err(e) => return forbidden_msg(e),
+            };
+            match crate::services::create_host_folder_within(&parsed, roots.as_deref()) {
+                Ok(path) => (StatusCode::OK, Json(json!(path))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
+            }
+        }
         _ => {
             if let Some(access) = state.host_rpc.access(cmd.as_str()) {
                 let allowed = match access {
@@ -1328,6 +1346,11 @@ mod tests {
             ),
             (
                 "host_folder_list",
+                json!({}),
+                [Some(DRIVE), Some(DRIVE), none, none, none],
+            ),
+            (
+                "host_folder_create",
                 json!({}),
                 [Some(DRIVE), Some(DRIVE), none, none, none],
             ),

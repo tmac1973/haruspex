@@ -696,6 +696,15 @@
       ]
     },
     {
+      "name": "host_folder_create",
+      "args": "HostFolderCreateArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "HostFolderCreateArgs"
+      ]
+    },
+    {
       "name": "task_list",
       "args": "TaskListArgs",
       "channel": null,

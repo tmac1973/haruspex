@@ -19,6 +19,9 @@
 	let error = $state<string | null>(null);
 	let loading = $state(false);
 	let showHidden = $state(false);
+	/** The New folder name while its field is open, else null. */
+	let newName = $state<string | null>(null);
+	let creating = $state(false);
 	/** Drops a slow answer once a newer request has gone out. */
 	let seq = 0;
 
@@ -31,6 +34,7 @@
 			if (mine !== seq) return false;
 			listing = next;
 			typed = next.path;
+			newName = null;
 			return true;
 		} catch (e) {
 			if (mine === seq) error = errMessage(e);
@@ -49,6 +53,7 @@
 		untrack(() => {
 			listing = null;
 			showHidden = false;
+			newName = null;
 			void load(start).then((ok) => {
 				if (!ok && start) void load(undefined);
 			});
@@ -63,6 +68,32 @@
 	function go(e: SubmitEvent) {
 		e.preventDefault();
 		void load(typed.trim() || undefined);
+	}
+
+	/** Make the named folder here, then open it so it can be chosen. */
+	async function createFolder(e: SubmitEvent) {
+		e.preventDefault();
+		const name = newName?.trim();
+		if (!listing || !name || creating) return;
+		creating = true;
+		error = null;
+		try {
+			const made = await rpc.host_folder_create({ parent: listing.path, name });
+			await load(made);
+		} catch (err) {
+			error = errMessage(err);
+		} finally {
+			creating = false;
+		}
+	}
+
+	function newFolderKeydown(e: KeyboardEvent) {
+		// Escape closes the field, not the whole picker.
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			e.stopPropagation();
+			newName = null;
+		}
 	}
 
 	function toggleHidden() {
@@ -99,18 +130,46 @@
 		/>
 		<button type="submit" class="btn" disabled={loading}>Go</button>
 	</form>
-	{#if listing && listing.roots.length > 0}
+	{#if listing}
 		<div class="roots">
 			{#each listing.roots as r, i (r)}
 				<button type="button" class="link" onclick={() => void load(r)}>
 					{i === 0 && r !== '/' && !/^[A-Z]:\\$/.test(r) ? 'Home' : r}
 				</button>
 			{/each}
+			<button
+				type="button"
+				class="link new-folder"
+				disabled={loading || newName !== null}
+				title="Make a folder in {listing.path}"
+				onclick={() => (newName = '')}
+			>
+				New folder
+			</button>
 			<label class="hidden-toggle">
 				<input type="checkbox" checked={showHidden} onchange={toggleHidden} />
 				Hidden folders
 			</label>
 		</div>
+	{/if}
+	{#if newName !== null}
+		<form class="path-row" onsubmit={createFolder}>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input
+				type="text"
+				bind:value={newName}
+				aria-label="New folder name"
+				placeholder="Folder name"
+				spellcheck="false"
+				autocomplete="off"
+				autofocus
+				onkeydown={newFolderKeydown}
+			/>
+			<button type="submit" class="btn" disabled={creating || !newName.trim()}>Make</button>
+			<button type="button" class="btn" disabled={creating} onclick={() => (newName = null)}>
+				Cancel
+			</button>
+		</form>
 	{/if}
 	{#if error}
 		<p class="error" role="alert">{error}</p>
@@ -189,6 +248,19 @@
 		color: var(--accent);
 		cursor: pointer;
 		font: inherit;
+	}
+
+	.link:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	.new-folder {
+		margin-left: auto;
+	}
+
+	.new-folder + .hidden-toggle {
+		margin-left: 10px;
 	}
 
 	.hidden-toggle {

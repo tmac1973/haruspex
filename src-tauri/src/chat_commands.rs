@@ -228,3 +228,13 @@ pub async fn host_folder_list(
         .await
         .map_err(|e| e.to_string())?
 }
+
+/// Make a folder on the host, for the browser's folder picker. Registered
+/// here too so it has a typed wrapper.
+#[tauri::command]
+pub async fn host_folder_create(parent: String, name: String) -> Result<String, String> {
+    let args = haruspex_core::services::HostFolderCreateArgs { parent, name };
+    tauri::async_runtime::spawn_blocking(move || haruspex_core::services::create_host_folder(&args))
+        .await
+        .map_err(|e| e.to_string())?
+}

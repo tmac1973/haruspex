@@ -31,7 +31,7 @@ use haruspex_core::image_ops::stats::ImageStats;
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::services::home::HomeDashboardSnapshot;
-use haruspex_core::services::{HostFolderListArgs, HostFolderListing};
+use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFolderListing};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
@@ -1023,6 +1023,7 @@ typed_commands! {
     core_reset_python(CoreResetPythonArgs) -> ();
     home_snapshot() -> HomeDashboardSnapshot;
     host_folder_list(HostFolderListArgs) -> HostFolderListing;
+    host_folder_create(HostFolderCreateArgs) -> String;
     task_list(TaskListArgs) -> Vec<BackgroundTask>;
     task_cancel(TaskIdArgs) -> bool;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
