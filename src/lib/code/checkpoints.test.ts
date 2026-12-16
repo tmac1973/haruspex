@@ -2,9 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );

@@ -11,9 +11,6 @@ const mocks = vi.hoisted(() => ({
 	enabled: false
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'code-1' }) }));
 vi.mock('#lib/engine/dispatch.ts', () => ({

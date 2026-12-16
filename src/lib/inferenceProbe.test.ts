@@ -6,10 +6,6 @@ const mocks = vi.hoisted(() => ({
 	getApiKeyValue: vi.fn<(id: string | null | undefined) => string | undefined>(() => undefined)
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 vi.mock('#lib/stores/apiKeySecrets.ts', () => ({
 	apiKeysReady: mocks.apiKeysReady
 }));

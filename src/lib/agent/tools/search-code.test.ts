@@ -7,9 +7,6 @@ import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { executeTool } from '#lib/agent/tools/index.ts';
 
 const mocks = vi.hoisted(() => ({ rerank: vi.fn() }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/rerank.ts', () => ({ rerankDocuments: mocks.rerank }));
 
 const ctx = makeToolContext({ workingDir: '/work', codeMode: true });

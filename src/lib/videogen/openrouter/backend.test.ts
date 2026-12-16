@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('#lib/generation/spend.svelte.ts', () => ({ recordSpend: vi.fn() }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/toolchest/models.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	toolchestKeyFor: async (id: string | null) => (id === 'or' ? 'sk-or-test' : '')

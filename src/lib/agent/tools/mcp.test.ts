@@ -30,10 +30,6 @@ import {
 } from '#lib/stores/mcpApproval.svelte.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const SERVER = 'srv-1';
 const OTHER = 'srv-2';
 

@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { EngineClient } from '#lib/engine/client.svelte.ts';
 import type { StreamEvent, Transport } from '#lib/engine/transport.ts';
 import type { SessionState } from '#lib/engine/types.ts';

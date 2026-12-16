@@ -7,9 +7,6 @@ import { defaultSkills, getSettings, updateSettings, updateSkills } from '#lib/s
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => '/picked/skills') }));
 
 function skill(name: string, extra: Partial<SkillSummary> = {}): SkillSummary {

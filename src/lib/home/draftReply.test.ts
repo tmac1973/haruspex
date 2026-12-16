@@ -4,10 +4,6 @@ import { invokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { draftReply } from './draftReply';
 import { anyDraftInFlight } from '#lib/home/draftsInFlight.svelte.ts';
 

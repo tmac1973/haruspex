@@ -4,9 +4,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const tauri = vi.hoisted(() => ({
 	handler: null as ((e: { payload: unknown }) => void) | null
 }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({
 	listen: vi.fn(async (_name: string, h: (e: { payload: unknown }) => void) => {
 		tauri.handler = h;

@@ -3,10 +3,6 @@ import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { mcpState, showRunningMcpServers, startMcpServer } from './mcpServers.svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 function config(over: Partial<McpServerConfig> = {}): McpServerConfig {
 	return {
 		id: 'srv-b',

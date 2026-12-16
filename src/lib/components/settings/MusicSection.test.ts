@@ -6,9 +6,6 @@ import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import asmodean from '#lib/toolchest/fixtures/models-asmodean.json';
 import aceProps from '#lib/music/ace/fixtures/props-asmodean.json';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/utils/async.ts', () => ({ sleep: () => Promise.resolve() }));
 
 const settings = vi.hoisted(() => ({

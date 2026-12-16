@@ -1,11 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import ChatMessage from './ChatMessage.svelte';
 import { renderSlashMessage } from '#lib/skills/content.ts';
-
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 
 describe('ChatMessage', () => {
 	it('renders user messages as escaped plain text', () => {

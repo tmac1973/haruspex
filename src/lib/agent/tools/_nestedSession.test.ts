@@ -4,10 +4,6 @@ import { preloadToolRegistry } from '#lib/testing/toolRegistry.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 /** Shell tab, Code mode, bound to a live PTY — the configuration where the
  *  file tools and the terminal can drift onto different machines. */
 preloadToolRegistry();

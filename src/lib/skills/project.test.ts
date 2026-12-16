@@ -11,9 +11,6 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		updateSkills: settings.updateSkills
 	})
 );
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 
 import { invoke } from '@tauri-apps/api/core';
 import { noteProjectSkill, trustApprovedAgentsMd } from './project';

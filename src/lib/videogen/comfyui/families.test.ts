@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { listVideoModels, missingNodes, resolveCompanions, videoFamilyOf } from './families';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 const cfg = { baseUrl: 'http://box:8188', apiKey: '' };
 
 /** `object_info/<class>` answers, by class: the options of its one listed input. */

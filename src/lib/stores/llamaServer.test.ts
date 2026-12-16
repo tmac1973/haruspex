@@ -7,9 +7,6 @@ const tauri = vi.hoisted(() => ({
 	listeners: new Map<string, (event: { payload: unknown }) => void>()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({
 	listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
 		tauri.listeners.set(name, handler);

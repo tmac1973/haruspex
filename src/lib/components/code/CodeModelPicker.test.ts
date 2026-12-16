@@ -5,9 +5,6 @@ import type { BackendOverride } from '#lib/api.ts';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
 import { updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const llama = vi.hoisted(() => ({ startServer: vi.fn(), restartServerWhenIdle: vi.fn() }));
 vi.mock('#lib/stores/llamaServer.svelte.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/stores/llamaServer.svelte.ts')>()),

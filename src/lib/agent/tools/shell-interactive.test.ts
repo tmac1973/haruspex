@@ -3,10 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { invokeCalls, invokeRouter } from '#lib/testing/invoke.ts';
 import type { ToolContext } from '#lib/agent/tools/types.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { executeTool, getDisplayLabel } from '#lib/agent/tools/index.ts';
 import { resetShownOutput } from '#lib/agent/tools/shell-interactive.ts';
 

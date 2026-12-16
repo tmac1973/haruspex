@@ -5,10 +5,6 @@ import CalendarSection from './CalendarSection.svelte';
 import { getSettings, setDavAccounts } from '#lib/stores/settings.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 function answer(signIn: () => Promise<unknown>) {
 	vi.mocked(invoke).mockImplementation(
 		invokeRouter(

@@ -2,9 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import { nextTask as settle } from '#lib/testing/flush.ts';
 import { flushSync } from 'svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const peers = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('#lib/peers/store.svelte.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/peers/store.svelte.ts')>()),

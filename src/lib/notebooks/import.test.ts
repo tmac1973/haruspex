@@ -1,8 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: vi.fn() }));
 

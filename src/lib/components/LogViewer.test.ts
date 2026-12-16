@@ -2,10 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import LogViewer from './LogViewer.svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import { _resetForTests, beginTurn, logDebug } from '#lib/debugLog.ts';

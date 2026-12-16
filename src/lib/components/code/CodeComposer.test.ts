@@ -2,9 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/window', () => ({
 	getCurrentWindow: () => ({ hide: async () => {}, show: async () => {}, setFocus: async () => {} })
 }));

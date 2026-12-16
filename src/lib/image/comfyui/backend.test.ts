@@ -5,6 +5,9 @@ import { TEMPLATES } from './templates';
 import type { ImageRequest } from '../types';
 import { imageModel } from '#lib/testing/imageModels.ts';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 const saved = getSettings().imageModels;
 
 /** The one ComfyUI entry, as the test names it; anything unnamed is the default. */

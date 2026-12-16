@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { invoke } from '@tauri-apps/api/core';
 import { invokeCalls, invokeRouter } from '#lib/testing/invoke.ts';
 import { peerImageUrl, releasePeerImages } from './images.ts';

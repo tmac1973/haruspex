@@ -18,6 +18,9 @@ import {
 	type RateLimitWait
 } from '#lib/rateLimitWait.ts';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 // Mock the settings module so resolveChatEndpoint (via resolveBackendDescriptor)
 // sees the backend we want. vi.hoisted ensures the mock fns are available when
 // the hoisted vi.mock factory runs. The descriptor resolver also reads

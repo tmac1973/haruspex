@@ -6,9 +6,6 @@ const mocks = vi.hoisted(() => ({
 	openWindows: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 // Real routing rules (windows.test.ts covers them); only the windows are fake.
 vi.mock('#lib/editor/windows.ts', async (importOriginal) => {
 	const real = await importOriginal<typeof import('#lib/editor/windows.ts')>();

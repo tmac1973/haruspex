@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const settings = vi.hoisted(() => ({ imageModels: [] as ImageModelEntry[] }));
 // The window's canvas isn't in the test DOM; `frame.test.ts` covers the framing.
 const frame = vi.hoisted(() => ({ frameMaskedEdit: vi.fn(async (): Promise<unknown> => null) }));

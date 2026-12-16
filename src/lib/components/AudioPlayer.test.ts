@@ -3,9 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const tauri = vi.hoisted(() => ({ save: vi.fn() }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: tauri.save }));
 
 import AudioPlayer from './AudioPlayer.svelte';

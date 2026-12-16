@@ -1,8 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
+import { describe, expect, it } from 'vitest';
 
 import type { BackendOverride } from '#lib/api.ts';
 import { emptyModelForm, writeBackModelForm } from '#lib/agent/jobs/jobModelForm.ts';

@@ -8,9 +8,6 @@ const mocks = vi.hoisted(() => ({
 	settings: { memoryConfirmWrites: false, sandboxEnabled: false }
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: mocks.showToast }));
 vi.mock('#lib/stores/memory.svelte.ts', () => ({
 	refreshMemoryCount: vi.fn(),

@@ -1,10 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const settings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {

@@ -4,9 +4,6 @@ import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import type { SetupStep } from '#lib/ipc/gen/SetupStep.ts';
 
 const openFileDialog = vi.hoisted(() => vi.fn());
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openFileDialog }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {

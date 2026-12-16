@@ -5,10 +5,6 @@ const mocks = vi.hoisted(() => ({
 	listGlobals: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 vi.mock('./sandbox', () => ({
 	listSandboxGlobals: mocks.listGlobals
 }));

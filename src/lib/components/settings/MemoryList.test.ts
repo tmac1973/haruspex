@@ -3,9 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/memory.svelte.ts', () => ({
 	refreshMemoryCount: vi.fn(),
 	getMemoryRevision: () => 0

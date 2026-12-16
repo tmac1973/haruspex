@@ -1,3 +1,5 @@
+import { vi } from 'vitest';
+
 /**
  * Restore a working `localStorage` under jsdom on Node >= 24.
  *
@@ -63,3 +65,14 @@ function installStorage(name: 'localStorage' | 'sessionStorage'): void {
 
 installStorage('localStorage');
 installStorage('sessionStorage');
+
+/**
+ * Every test file gets a stand-in for `@tauri-apps/api/core`: `invoke` is a
+ * `vi.fn` that resolves to null for any command, and `isTauri` says yes. A
+ * file that needs routes, a fallback or its own hoisted mock declares its own
+ * `vi.mock('@tauri-apps/api/core', ...)`, which replaces this one. A file that
+ * drives this one imports `invoke` and takes `vi.mocked(invoke)`.
+ */
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore()
+);

@@ -17,9 +17,6 @@ const mocks = vi.hoisted(() => ({
 	registerCodeBgWatch: vi.fn(() => 'watch-2')
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/codeCommandApproval.svelte.ts', () => ({
 	askCommandApproval: mocks.askCommandApproval,
 	isSessionApproved: mocks.isSessionApproved,

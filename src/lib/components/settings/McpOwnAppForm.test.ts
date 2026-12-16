@@ -4,10 +4,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import McpOwnAppForm from '#lib/components/settings/McpOwnAppForm.svelte';
 
 function remote(over: Partial<McpServerConfig> = {}): McpServerConfig {

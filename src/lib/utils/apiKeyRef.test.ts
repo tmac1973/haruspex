@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { invoke } from '@tauri-apps/api/core';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { apiKeyRef, isApiKeyRef, ownKey } from './apiKeyRef';

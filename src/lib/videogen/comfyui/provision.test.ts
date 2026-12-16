@@ -3,6 +3,9 @@ import { missingVideoFiles } from './provision';
 import type { ComfyModelSet } from '#lib/ipc/gen/ComfyModelSet.ts';
 import type { ComfyModelFile } from '#lib/ipc/gen/ComfyModelFile.ts';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 const cfg = { baseUrl: 'http://box:8188', apiKey: '' };
 let lists: Record<string, Record<string, string[]>> = {};
 

@@ -6,9 +6,6 @@ const events = vi.hoisted(() => ({
 	unlistened: [] as string[]
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({
 	listen: vi.fn(async (name: string, handler: (e: { payload: unknown }) => void) => {
 		events.handlers.set(name, handler);

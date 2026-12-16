@@ -2,9 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const tauri = vi.hoisted(() => ({ listen: vi.fn(async () => () => {}) }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }));
 
 import { isTaskNotice, joinNotices, noticeFor, taskNoticeTitle } from './noticeText.ts';

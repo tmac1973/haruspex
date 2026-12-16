@@ -1,10 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { MAX_CHARS, MAX_LINES, parseSpeechArgs, parseSpeechLines, shortNote } from './speech-gen';
 import { makeToolContext } from '#lib/testing/toolContext.ts';

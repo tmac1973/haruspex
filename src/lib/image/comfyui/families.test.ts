@@ -8,6 +8,9 @@ import {
 	sameRelease
 } from './families';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 describe('familyOf', () => {
 	it('recognises the DiT families by the filenames they ship under', () => {
 		expect(familyOf('ming_image_0.1_design_int8_convrot.safetensors')).toBe('ming');

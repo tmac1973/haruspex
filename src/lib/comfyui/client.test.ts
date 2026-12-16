@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as api from './client';
 import { ImageBackendError } from '#lib/image/types.ts';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 const cfg = { baseUrl: 'http://box:8188/', apiKey: '' };
 const withKey = { baseUrl: 'http://box:8188', apiKey: 'sekrit' };
 

@@ -19,10 +19,6 @@ const mocks = vi.hoisted(() => ({
 	sheets: { sheets: ['data:image/jpeg;base64,AAAA'], shown: 3, total: 3 }
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 vi.mock('#lib/agent/pdfRender.ts', () => ({ renderPdfSheets: async () => mocks.sheets }));
 
 vi.mock('#lib/slides/pptx.ts', () => ({

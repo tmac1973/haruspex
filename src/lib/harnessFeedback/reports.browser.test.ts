@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const dl = vi.hoisted(() => ({ downloadUrl: vi.fn() }));
 vi.mock('#lib/utils/download.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/utils/download.ts')>()),

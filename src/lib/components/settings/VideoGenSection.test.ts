@@ -5,9 +5,6 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 import type { VideoModelEntry } from '#lib/videogen/types.ts';
 import { videoCaps, videoModel } from '#lib/testing/videoModels.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()
 );

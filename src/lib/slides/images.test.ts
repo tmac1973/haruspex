@@ -1,10 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { imageDimensions, loadSlideImages, MAX_SLIDE_IMAGE_BYTES, slideImageMime } from './images';
 import { gifHeader, jpegHeader, pngHeader } from './testImages';
 

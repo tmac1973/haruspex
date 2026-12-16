@@ -2,6 +2,9 @@
  * Test helpers for code that calls Tauri's `invoke`. Not shipped: only test
  * files import this.
  *
+ * `vitest.setup.ts` already gives every test file `mockTauriCore()` with no
+ * routes. A file that needs routes declares its own, which replaces it:
+ *
  *   vi.mock('@tauri-apps/api/core', async () =>
  *     (await import('#lib/testing/invoke.ts')).mockTauriCore({ secret_available: true })
  *   );

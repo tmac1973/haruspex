@@ -6,9 +6,6 @@ const mocks = vi.hoisted(() => ({
 	askFileConflict: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/approvalOverride.ts', () => ({
 	isAutoApproveActive: mocks.isAutoApproveActive
 }));

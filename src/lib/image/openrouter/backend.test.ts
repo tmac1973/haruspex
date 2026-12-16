@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const settings = vi.hoisted(() => ({
 	imageModels: [] as ImageModelEntry[],
 	inferenceBackend: {

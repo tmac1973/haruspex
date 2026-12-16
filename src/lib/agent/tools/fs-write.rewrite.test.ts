@@ -5,9 +5,6 @@ const mocks = vi.hoisted(() => ({
 	disk: new Map<string, string>()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/approvalOverride.ts', () => ({ isAutoApproveActive: () => true }));
 
 import { executeTool } from '#lib/agent/tools/index.ts';

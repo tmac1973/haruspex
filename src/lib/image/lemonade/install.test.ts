@@ -1,9 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/utils/async.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/utils/async.ts')>()),
 	sleep: () => Promise.resolve()

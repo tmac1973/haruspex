@@ -4,9 +4,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const tauri = vi.hoisted(() => ({
 	calls: [] as string[]
 }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/window', () => ({
 	getCurrentWindow: () => ({
 		hide: async () => void tauri.calls.push('hide'),

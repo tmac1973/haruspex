@@ -5,9 +5,6 @@ const mocks = vi.hoisted(() => ({
 	calls: [] as string[]
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/window', () => ({
 	getCurrentWindow: () => ({
 		hide: async () => void mocks.calls.push('hide'),
