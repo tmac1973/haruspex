@@ -45,6 +45,10 @@ pub async fn hf_drift(targets: &[(&str, u64, &str)]) -> Vec<String> {
             failures.push(format!("{url}: HTTP {}", resp.status()));
             continue;
         }
+        if let Some(to) = renamed_to(&resp) {
+            failures.push(format!("{url}: moved to {to}; re-point the entry"));
+            continue;
+        }
         let header = |name: &str| {
             resp.headers()
                 .get(name)
@@ -66,4 +70,17 @@ pub async fn hf_drift(targets: &[(&str, u64, &str)]) -> Vec<String> {
         }
     }
     failures
+}
+
+/// Where Hugging Face sends a download whose repo was renamed: a redirect to
+/// a path on huggingface.co itself, not the CDN. Its headers describe the
+/// redirect page, not the file, so reading a size from them reports a
+/// 160-byte file (#1692).
+fn renamed_to(resp: &reqwest::Response) -> Option<String> {
+    if !resp.status().is_redirection() {
+        return None;
+    }
+    let loc = resp.headers().get("location")?.to_str().ok()?;
+    loc.strip_prefix('/')
+        .map(|path| format!("https://huggingface.co/{path}"))
 }

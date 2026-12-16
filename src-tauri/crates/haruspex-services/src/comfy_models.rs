@@ -334,11 +334,11 @@ pub const LTX23_LICENCE: Licence = Licence {
 pub fn comfy_video_sets() -> Vec<ComfyModelSet> {
     use ComfyFolder::*;
     const WAN22: Hf = Hf(
-        "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "Comfy-Org/Wan-2.2",
         "ee6f4a40737a995bf5818954cfce6d59443b0f04",
     );
     const WAN21: Hf = Hf(
-        "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+        "Comfy-Org/Wan-2.1",
         "123acf1cc74bccbb9bfff8ac1ee72edc08c2341d",
     );
     let umt5 = || {
