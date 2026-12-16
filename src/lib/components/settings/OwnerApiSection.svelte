@@ -17,6 +17,7 @@
 	} from '#lib/stores/sessionRole.svelte.ts';
 
 	import { getLinkQr, otherPortNamed, qrPath, type QrMatrix } from '#lib/remote/api.ts';
+	import { PAIR_LINK_LIFETIME_MS, forgetLink, keepLink, openLink } from '#lib/owner/openLinks.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import {
 		ALL_SCOPES,
@@ -113,6 +114,24 @@
 	/** The link and token just made, until the user says they have them. */
 	let shown = $state<{ name: string; token: string; link: string | null } | null>(null);
 	let qr = $state<QrMatrix | null>(null);
+	/** Bumped when a kept link may have expired, so its Show link button goes. */
+	let linksTick = $state(0);
+
+	interface Shown {
+		shown: NonNullable<typeof shown>;
+		qr: QrMatrix | null;
+	}
+
+	/** Device `device`'s link this page made, while it may still work. */
+	function keptLink(device: OwnerClient): Shown | null {
+		void linksTick;
+		return openLink<Shown>(device.id, device.lastSeen);
+	}
+
+	function showAgain(device: OwnerClient): void {
+		const link = keptLink(device);
+		if (link) ({ shown, qr } = link);
+	}
 	let copied = $state<string | null>(null);
 
 	/** Where it answers, from this computer's point of view. */
@@ -203,7 +222,7 @@
 		void apply();
 	}
 
-	async function show(made: CreatedOwnerClient): Promise<void> {
+	async function show(made: CreatedOwnerClient, lastSeen: number | null): Promise<void> {
 		const link = base ? pairingLink(base, made.pairCode) : null;
 		shown = { name: made.client.name, token: made.token, link };
 		// The QR code is drawn by the desktop app, or for an administrator
@@ -215,12 +234,16 @@
 						loggedFallback(null, 'settings', 'could not make the pairing QR code')
 					)
 				: null;
+		if (link) {
+			keepLink(made.client.id, { shown, qr }, lastSeen);
+			setTimeout(() => linksTick++, PAIR_LINK_LIFETIME_MS);
+		}
 	}
 
 	async function add(): Promise<void> {
 		error = null;
 		try {
-			await show(await createOwnerClient(newName, newScopes, newOwner ?? sessionUserId()));
+			await show(await createOwnerClient(newName, newScopes, newOwner ?? sessionUserId()), null);
 			adding = false;
 			newName = '';
 			newScopes = [...DEFAULT_SCOPES];
@@ -234,7 +257,7 @@
 	async function newLink(device: OwnerClient): Promise<void> {
 		error = null;
 		try {
-			await show(await pairOwnerClient(device.id));
+			await show(await pairOwnerClient(device.id), device.lastSeen);
 		} catch (e) {
 			error = errMessage(e);
 		}
@@ -244,6 +267,11 @@
 		error = null;
 		try {
 			await revokeOwnerClient(device.id);
+			forgetLink(device.id);
+			if (shown?.name === device.name) {
+				shown = null;
+				qr = null;
+			}
 			devices = await listOwnerClients();
 		} catch (e) {
 			error = errMessage(e);
@@ -382,6 +410,15 @@
 									.filter(Boolean)
 									.join(' · ')} · {seen(device.lastSeen)}
 							</span>
+							{#if keptLink(device) && shown?.name !== device.name}
+								<button
+									class="btn btn-small"
+									title="The link made for this device in this page. It works once, within 10 minutes of being made."
+									onclick={() => showAgain(device)}
+								>
+									Show link
+								</button>
+							{/if}
 							<button
 								class="btn btn-small"
 								title="A new one-time link for this device. It also gets a new token, so anything using the old one must use the new one."
