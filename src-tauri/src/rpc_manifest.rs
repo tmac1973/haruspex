@@ -12,6 +12,8 @@ use crate::code_tools::background::BgProcess;
 use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
+use crate::skills::agents_md::AgentsMdDraft;
+use crate::skills::write::{SkillDraft, SkillWriteRequest};
 use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
@@ -22,6 +24,10 @@ use haruspex_core::db::{
 use haruspex_core::generation_spend::{
     GenerationSpend, GenerationSpendAdoptArgs, GenerationSpendRecordArgs,
 };
+use haruspex_core::image_ops::checks::CheckReport;
+use haruspex_core::image_ops::ops::NormalizeResult;
+use haruspex_core::image_ops::profile::{AssetKind, Background, NormalizeProfile};
+use haruspex_core::image_ops::stats::ImageStats;
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::services::home::HomeDashboardSnapshot;
@@ -44,6 +50,7 @@ use haruspex_services::code::github_pr::ops::{
 };
 use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_services::db::CameraEvent;
+use haruspex_services::image_engine::ImageEngineStatus;
 use haruspex_services::skills::catalog::{
     SkillDoc, SkillNameArgs, SkillReadArgs, SkillRestoreArgs, SkillSummary, SkillsListArgs,
 };
@@ -412,6 +419,127 @@ pub struct InferenceResolveDescriptorArgs {
 #[ts(export)]
 #[allow(dead_code)]
 pub struct InferenceCompleteResponse(#[ts(type = "Record<string, unknown>")] pub Value);
+
+// ---- Skills, folders, secrets and image tools ------------------------------
+//
+// These take a type that is only `Deserialize` (`SkillWriteRequest`), so the
+// argument structs derive only `TS` and name their fields with `ts(...)`.
+
+/// Arguments for `skill_read_file`: one file from inside a skill's folder.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SkillReadFileArgs {
+    pub name: String,
+    pub path: String,
+    pub extra_dirs: Vec<String>,
+    #[ts(optional = nullable)]
+    pub project_root: Option<String>,
+}
+
+/// Arguments for `skill_draft`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SkillDraftArgs {
+    pub request: SkillWriteRequest,
+    pub extra_dirs: Vec<String>,
+    #[ts(optional = nullable)]
+    pub project_root: Option<String>,
+}
+
+/// Arguments for `skill_save`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SkillSaveArgs {
+    pub request: SkillWriteRequest,
+    pub text: String,
+    pub extra_dirs: Vec<String>,
+    #[ts(optional = nullable)]
+    pub project_root: Option<String>,
+}
+
+/// Arguments for `agents_md_draft`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct AgentsMdDraftArgs {
+    pub cwd: String,
+}
+
+/// Arguments for `agents_md_save`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct AgentsMdSaveArgs {
+    pub cwd: String,
+    pub text: String,
+}
+
+/// Arguments for `folder_open`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct FolderOpenArgs {
+    pub path: String,
+}
+
+/// Arguments for `secret_get`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct SecretKeyArgs {
+    pub key: String,
+}
+
+/// Arguments for `image_normalize`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct ImageNormalizeArgs {
+    pub bytes: Vec<u8>,
+    pub profile: NormalizeProfile,
+    pub kind: AssetKind,
+}
+
+/// Arguments for `image_check`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct ImageCheckArgs {
+    pub stats: ImageStats,
+    pub profile: NormalizeProfile,
+    pub kind: AssetKind,
+}
+
+/// Arguments for `image_contact_sheet`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct ImageContactSheetArgs {
+    pub images: Vec<Vec<u8>>,
+    pub cell: u32,
+}
+
+/// Arguments for `image_extract_palette`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct ImageExtractPaletteArgs {
+    pub bytes: Vec<u8>,
+    pub count: u32,
+    pub background: Option<Background>,
+}
+
+/// Arguments for `image_effective_profile`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct ImageEffectiveProfileArgs {
+    pub profile: NormalizeProfile,
+    pub kind: AssetKind,
+}
 
 // ---- Manifest representation & macro --------------------------------------
 
@@ -914,6 +1042,22 @@ typed_commands! {
     skills_shipped() -> Vec<ShippedSkill>;
     skill_restore_shipped(SkillRestoreArgs) -> ();
     skill_delete_user(SkillNameArgs) -> ();
+    skill_read_file(SkillReadFileArgs) -> String;
+    skill_draft(SkillDraftArgs) -> SkillDraft;
+    skill_save(SkillSaveArgs) -> String;
+    skills_user_dir() -> String;
+    agents_md_draft(AgentsMdDraftArgs) -> AgentsMdDraft;
+    agents_md_save(AgentsMdSaveArgs) -> String;
+    folder_open(FolderOpenArgs) -> ();
+    secret_get(SecretKeyArgs) -> Option<String>;
+    image_engine_status() -> ImageEngineStatus;
+    image_engine_stop() -> ();
+    image_normalize(ImageNormalizeArgs) -> NormalizeResult;
+    image_default_profile() -> NormalizeProfile;
+    image_check(ImageCheckArgs) -> CheckReport;
+    image_contact_sheet(ImageContactSheetArgs) -> Vec<u8>;
+    image_extract_palette(ImageExtractPaletteArgs) -> Vec<u32>;
+    image_effective_profile(ImageEffectiveProfileArgs) -> NormalizeProfile;
     camera_position(CameraIdArgs) -> CameraPosition;
     camera_uvc_supported(CameraDeviceArgs) -> bool;
     camera_usb_devices(CameraOverridesArgs) -> UsbDevices;

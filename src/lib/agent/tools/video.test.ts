@@ -22,7 +22,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 );
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
-import { clipLine, formatDuration, mixNotes, probeReport } from '#lib/video/report.ts';
+import { clipLine, formatSeconds, mixNotes, probeReport } from '#lib/video/report.ts';
 import { _setVideoBinariesForTests } from '#lib/video/binaries.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import type { ClipInfo } from '#lib/ipc/gen/ClipInfo.ts';
@@ -147,9 +147,9 @@ describe('video_probe', () => {
 
 describe('formatting', () => {
 	it('durations', () => {
-		expect(formatDuration(5.04)).toBe('0:05');
-		expect(formatDuration(1943.25)).toBe('32:23');
-		expect(formatDuration(3723)).toBe('1:02:03');
+		expect(formatSeconds(5.04)).toBe('0:05');
+		expect(formatSeconds(1943.25)).toBe('32:23');
+		expect(formatSeconds(3723)).toBe('1:02:03');
 	});
 
 	it('a rotated NTSC phone clip and a sound-only file', () => {

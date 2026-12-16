@@ -6,13 +6,8 @@
 	 */
 	import { open } from '@tauri-apps/plugin-dialog';
 	import * as api from '#lib/notebooks/api.ts';
-	import {
-		fileMeta,
-		formatSize,
-		keepFile,
-		openFileCard,
-		saveFileCopy
-	} from '#lib/notebooks/files.ts';
+	import { fileMeta, keepFile, openFileCard, saveFileCopy } from '#lib/notebooks/files.ts';
+	import { formatBytes } from '#lib/utils/format.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { pickBrowserFiles } from '#lib/ipc/upload.ts';
 	import { getOpenBackend, saveCard } from '#lib/stores/notebooks.svelte.ts';
@@ -83,7 +78,7 @@
 		<span class="icon" aria-hidden="true">{icon(file.mime)}</span>
 		<div class="info">
 			<span class="name">{file.name}</span>
-			<span class="size">{formatSize(file.size)}</span>
+			<span class="size">{formatBytes(file.size)}</span>
 		</div>
 		<div class="actions">
 			{#if local && isTauriRuntime()}

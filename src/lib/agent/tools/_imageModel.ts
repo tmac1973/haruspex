@@ -10,7 +10,7 @@
  */
 
 import type { ToolDefinition } from '#lib/api.ts';
-import { entryNamesFor, imageEntries } from '#lib/image/entries.ts';
+import { imageEntryNamesFor, imageEntries } from '#lib/image/entries.ts';
 import { upscalerEntries } from '#lib/upscale/entries.ts';
 
 type Properties = Record<string, Record<string, unknown>>;
@@ -54,7 +54,7 @@ export function imageToolSchema(
 
 	const params = schema.function.parameters as { properties: Properties };
 	const properties = { ...params.properties };
-	const names = entryNamesFor(op);
+	const names = imageEntryNamesFor(op);
 	if (names.length < 2) delete properties.model;
 	else properties.model = { ...MODEL_PARAM, enum: names };
 	const live = shape(properties)

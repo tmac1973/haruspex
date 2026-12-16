@@ -8,7 +8,8 @@ import * as api from '#lib/notebooks/api.ts';
 import { fileUrl } from '#lib/notebooks/api.ts';
 import { fullNotebook, notebookFile, type NotebookFormat } from '#lib/notebooks/export.ts';
 import { scoped, shareTitle } from '#lib/notebooks/share.ts';
-import { MAX_MESSAGE_BYTES, formatSize, stagePart, type StagedFile } from '#lib/email/parts.ts';
+import { MAX_MESSAGE_BYTES, stagePart, type StagedFile } from '#lib/email/parts.ts';
+import { formatBytes } from '#lib/utils/format.ts';
 import { resolveNotebook, str } from '#lib/agent/tools/_notebookShared.ts';
 
 /** The formats `notebook_format` takes, first the default. */
@@ -62,7 +63,7 @@ export async function composeAttachment(
 		file = await notebookFile(full, shareTitle(full, card), format);
 	}
 	if (file.bytes.length > MAX_MESSAGE_BYTES) {
-		return `${file.name} is ${formatSize(file.bytes.length)}, more than an email can carry (${formatSize(MAX_MESSAGE_BYTES)}).`;
+		return `${file.name} is ${formatBytes(file.bytes.length)}, more than an email can carry (${formatBytes(MAX_MESSAGE_BYTES)}).`;
 	}
 	const partId = await stagePart(file.name, file.mime, file.bytes);
 	return { partId, name: file.name, mime: file.mime, size: file.bytes.length };

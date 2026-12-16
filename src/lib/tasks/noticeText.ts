@@ -4,7 +4,7 @@
  * the result without being asked.
  */
 import type { RenderCheck } from '#lib/ipc/gen/RenderCheck.ts';
-import { formatDuration } from '#lib/video/report.ts';
+import { formatSeconds } from '#lib/video/report.ts';
 import { renderResult, type BackgroundTask } from '#lib/tasks/types.ts';
 import { imageAnswerText, upscaleAnswerText } from '#lib/agent/tools/_imageAnswer.ts';
 import type { ImageTaskResult, ImageTaskSpec } from '#lib/agent/tools/_imageJob.ts';
@@ -19,7 +19,7 @@ function megabytes(bytes: number): string {
 }
 
 export function describeCheck(c: RenderCheck): string {
-	const parts = [formatDuration(c.durationSecs), megabytes(c.sizeBytes)];
+	const parts = [formatSeconds(c.durationSecs), megabytes(c.sizeBytes)];
 	if (c.width) parts.push(`${c.width}×${c.height}`);
 	if (c.loudness) parts.push(`${c.loudness.lufs.toFixed(1)} LUFS`);
 	const problems = c.problems.length ? `Problems: ${c.problems.join(' ')}` : 'No problems.';

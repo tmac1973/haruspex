@@ -15,12 +15,12 @@
 //! Project overrides user, the convention every client follows; Haruspex's
 //! own folder overrides folders shared with other tools.
 
-mod agents_md;
+pub(crate) mod agents_md;
 pub(crate) mod origin;
 pub(crate) use haruspex_services::skills::discover;
 use haruspex_services::skills::parse;
 use haruspex_services::skills::shipped;
-mod write;
+pub(crate) mod write;
 
 pub use haruspex_services::skills::catalog::{
     builds_on_of, delete_user_skill, SkillDoc, SkillNeed, SkillSource, SkillSummary, BUILTINS,

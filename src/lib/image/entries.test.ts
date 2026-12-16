@@ -17,14 +17,14 @@ vi.mock('#lib/stores/apiKeySecrets.ts', () => ({ apiKeysReady: () => Promise.res
 import {
 	addImageModel,
 	allImageEntries,
-	anyEntryCan,
-	entryApiKey,
-	entryNames,
-	entryNamesFor,
-	entryForHandle,
+	anyImageEntryCan,
+	imageEntryApiKey,
+	imageEntryNames,
+	imageEntryNamesFor,
+	imageEntryForHandle,
 	firstImageEntry,
 	imageEntries,
-	entryOfKind,
+	imageEntryOfKind,
 	maxEditPictures,
 	moveImageModel,
 	removeImageModel,
@@ -57,8 +57,8 @@ describe('the image models', () => {
 			imageModel('comfyui', { id: 'a', model: 'one' }),
 			imageModel('comfyui', { id: 'b', model: 'two' })
 		];
-		expect(entryOfKind('comfyui').id).toBe('a');
-		expect(entryOfKind('lemonade')).toMatchObject({
+		expect(imageEntryOfKind('comfyui').id).toBe('a');
+		expect(imageEntryOfKind('lemonade')).toMatchObject({
 			id: 'lemonade',
 			backend: 'lemonade',
 			name: 'Lemonade',
@@ -112,13 +112,13 @@ describe('the image models', () => {
 	});
 
 	it('send their named key, and none without one', async () => {
-		expect(await entryApiKey(toolchest())).toBe('sekrit');
-		expect(await entryApiKey(imageModel('llama-toolchest'))).toBe('');
-		expect(await entryApiKey(imageModel('comfyui', { keyId: 'k1' }))).toBe('sekrit');
+		expect(await imageEntryApiKey(toolchest())).toBe('sekrit');
+		expect(await imageEntryApiKey(imageModel('llama-toolchest'))).toBe('');
+		expect(await imageEntryApiKey(imageModel('comfyui', { keyId: 'k1' }))).toBe('sekrit');
 	});
 });
 
-describe('entryForHandle', () => {
+describe('imageEntryForHandle', () => {
 	const handle = {
 		backend: 'llama-toolchest' as const,
 		baseUrl: 'http://old:3000',
@@ -131,13 +131,13 @@ describe('entryForHandle', () => {
 
 	it('is the saved entry with the handle’s id', () => {
 		settings.imageModels = [{ ...toolchest(), id: 'saved', model: 'ming' }];
-		expect(entryForHandle({ ...handle, entryId: 'saved' })?.model).toBe('ming');
+		expect(imageEntryForHandle({ ...handle, entryId: 'saved' })?.model).toBe('ming');
 	});
 
 	it('is made from the handle alone for one from before the list', () => {
 		settings.imageModels = [toolchest()];
 		for (const h of [{ ...handle, entryId: 'legacy' }, handle]) {
-			expect(entryForHandle(h)).toMatchObject({
+			expect(imageEntryForHandle(h)).toMatchObject({
 				backend: 'llama-toolchest',
 				url: 'http://old:3000',
 				keyId: null,
@@ -148,7 +148,9 @@ describe('entryForHandle', () => {
 
 	it('is made from the handle when its entry is gone', () => {
 		settings.imageModels = [];
-		expect(entryForHandle({ ...handle, entryId: 'gone', extra: { keyId: 'k2' } })).toMatchObject({
+		expect(
+			imageEntryForHandle({ ...handle, entryId: 'gone', extra: { keyId: 'k2' } })
+		).toMatchObject({
 			id: 'gone',
 			url: 'http://old:3000',
 			keyId: 'k2',
@@ -168,7 +170,7 @@ describe('what the image models can do, together', () => {
 	it('takes as many pictures as the most able model, or 4 for one not probed', () => {
 		settings.imageModels = [entry('a', {}), entry('b', { edit: true, maxEditImages: 10 })];
 		expect(maxEditPictures()).toBe(10);
-		expect(entryNames()).toEqual(['a', 'b']);
+		expect(imageEntryNames()).toEqual(['a', 'b']);
 		settings.imageModels = [entry('a', {}), entry('c', null)];
 		expect(maxEditPictures()).toBe(4);
 		settings.imageModels = [entry('a', {})];
@@ -182,13 +184,13 @@ describe('what the image models can do, together', () => {
 			entry('klein', { edit: true, maxEditImages: 4 }),
 			entry('new', null)
 		];
-		expect(entryNamesFor('draw')).toEqual(['Ming', 'klein', 'new']);
-		expect(entryNamesFor('edit')).toEqual(['klein', 'new']);
+		expect(imageEntryNamesFor('draw')).toEqual(['Ming', 'klein', 'new']);
+		expect(imageEntryNamesFor('edit')).toEqual(['klein', 'new']);
 		// A toolchest model never upscales: its server's upscalers are in the list.
-		expect(entryNamesFor('upscale')).toEqual([]);
+		expect(imageEntryNamesFor('upscale')).toEqual([]);
 		settings.imageModels.push({ ...entry('comfy', null), backend: 'comfyui' });
 		settings.imageUpscalers = [{ id: 'u', name: 'real-esrgan' }];
-		expect(entryNamesFor('upscale')).toEqual(['real-esrgan', 'comfy']);
+		expect(imageEntryNamesFor('upscale')).toEqual(['real-esrgan', 'comfy']);
 	});
 
 	it('can edit or upscale when one model can, or may', () => {
@@ -196,14 +198,14 @@ describe('what the image models can do, together', () => {
 			entry('a', {}),
 			{ ...entry('b', { upscale: true }), backend: 'comfyui' }
 		];
-		expect(anyEntryCan('upscale')).toBe(true);
-		expect(anyEntryCan('edit')).toBe(false);
+		expect(anyImageEntryCan('upscale')).toBe(true);
+		expect(anyImageEntryCan('edit')).toBe(false);
 		settings.imageModels = [entry('a', {}), entry('b', { upscale: true })];
-		expect(anyEntryCan('upscale')).toBe(false);
+		expect(anyImageEntryCan('upscale')).toBe(false);
 		settings.imageUpscalers = [{ id: 'u', name: 'real-esrgan' }];
-		expect(anyEntryCan('upscale')).toBe(true);
+		expect(anyImageEntryCan('upscale')).toBe(true);
 		settings.imageModels = [entry('a', {}), entry('c', null)];
-		expect(anyEntryCan('edit')).toBe(true);
+		expect(anyImageEntryCan('edit')).toBe(true);
 	});
 });
 
@@ -220,7 +222,7 @@ describe('turning an image model off', () => {
 		expect(allImageEntries().map((e) => e.name)).toEqual(['ming', 'klein']);
 		expect(ids()).toEqual(['klein']);
 		expect(firstImageEntry()?.name).toBe('klein');
-		expect(entryNames()).toEqual(['klein']);
+		expect(imageEntryNames()).toEqual(['klein']);
 	});
 
 	it('gives it back as it was when turned on again', () => {
@@ -245,6 +247,6 @@ describe('turning an image model off', () => {
 			width: 1024,
 			height: 1024
 		};
-		expect(entryForHandle(handle)?.name).toBe('old ming');
+		expect(imageEntryForHandle(handle)?.name).toBe('old ming');
 	});
 });

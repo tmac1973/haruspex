@@ -11,6 +11,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { randomSeed } from '#lib/utils/random.ts';
 import type { ImageEngineStatus } from '#lib/ipc/gen/ImageEngineStatus.ts';
@@ -51,7 +52,7 @@ import {
 const GENERATE_TIMEOUT_MS = 600_000;
 
 async function engineStatus(): Promise<ImageEngineStatus> {
-	return await invoke<ImageEngineStatus>('image_engine_status');
+	return await rpc.image_engine_status();
 }
 
 /**

@@ -874,6 +874,151 @@
       ]
     },
     {
+      "name": "skill_read_file",
+      "args": "SkillReadFileArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "SkillReadFileArgs"
+      ]
+    },
+    {
+      "name": "skill_draft",
+      "args": "SkillDraftArgs",
+      "channel": null,
+      "ret": "SkillDraft",
+      "imports": [
+        "SkillDraft",
+        "SkillDraftArgs"
+      ]
+    },
+    {
+      "name": "skill_save",
+      "args": "SkillSaveArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "SkillSaveArgs"
+      ]
+    },
+    {
+      "name": "skills_user_dir",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
+      "name": "agents_md_draft",
+      "args": "AgentsMdDraftArgs",
+      "channel": null,
+      "ret": "AgentsMdDraft",
+      "imports": [
+        "AgentsMdDraft",
+        "AgentsMdDraftArgs"
+      ]
+    },
+    {
+      "name": "agents_md_save",
+      "args": "AgentsMdSaveArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "AgentsMdSaveArgs"
+      ]
+    },
+    {
+      "name": "folder_open",
+      "args": "FolderOpenArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "FolderOpenArgs"
+      ]
+    },
+    {
+      "name": "secret_get",
+      "args": "SecretKeyArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "SecretKeyArgs"
+      ]
+    },
+    {
+      "name": "image_engine_status",
+      "args": null,
+      "channel": null,
+      "ret": "ImageEngineStatus",
+      "imports": [
+        "ImageEngineStatus"
+      ]
+    },
+    {
+      "name": "image_engine_stop",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "image_normalize",
+      "args": "ImageNormalizeArgs",
+      "channel": null,
+      "ret": "NormalizeResult",
+      "imports": [
+        "ImageNormalizeArgs",
+        "NormalizeResult"
+      ]
+    },
+    {
+      "name": "image_default_profile",
+      "args": null,
+      "channel": null,
+      "ret": "NormalizeProfile",
+      "imports": [
+        "NormalizeProfile"
+      ]
+    },
+    {
+      "name": "image_check",
+      "args": "ImageCheckArgs",
+      "channel": null,
+      "ret": "CheckReport",
+      "imports": [
+        "CheckReport",
+        "ImageCheckArgs"
+      ]
+    },
+    {
+      "name": "image_contact_sheet",
+      "args": "ImageContactSheetArgs",
+      "channel": null,
+      "ret": "Array<number>",
+      "imports": [
+        "ImageContactSheetArgs"
+      ]
+    },
+    {
+      "name": "image_extract_palette",
+      "args": "ImageExtractPaletteArgs",
+      "channel": null,
+      "ret": "Array<number>",
+      "imports": [
+        "ImageExtractPaletteArgs"
+      ]
+    },
+    {
+      "name": "image_effective_profile",
+      "args": "ImageEffectiveProfileArgs",
+      "channel": null,
+      "ret": "NormalizeProfile",
+      "imports": [
+        "ImageEffectiveProfileArgs",
+        "NormalizeProfile"
+      ]
+    },
+    {
       "name": "camera_position",
       "args": "CameraIdArgs",
       "channel": null,

@@ -11,7 +11,7 @@
 	import VideoGenResult from '#lib/components/tasks/VideoGenResult.svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { cancelTask, getTask, refreshTasks } from '#lib/tasks/store.svelte.ts';
-	import { formatDuration } from '#lib/video/report.ts';
+	import { formatSeconds } from '#lib/video/report.ts';
 	import { progressLine } from '#lib/tasks/progress.ts';
 
 	let { taskId, label }: { taskId: string; label: string } = $props();
@@ -42,7 +42,7 @@
 		<span class="label">{task?.label ?? label}</span>
 		{#if task?.state === 'running'}
 			<span class="detail">
-				{progressLine(task)}{task.etaSecs != null ? ` · ${formatDuration(task.etaSecs)} left` : ''}
+				{progressLine(task)}{task.etaSecs != null ? ` · ${formatSeconds(task.etaSecs)} left` : ''}
 			</span>
 		{/if}
 	</div>

@@ -312,18 +312,21 @@ export function slugFromProviderName(name: string): string {
 
 let providerSlugs: Promise<Map<string, string>> | null = null;
 
+async function fetchProviderSlugs(): Promise<Map<string, string>> {
+	const res = await fetch(`${OPENROUTER_BASE_URL}/v1/providers`, {
+		headers: OPENROUTER_ATTRIBUTION_HEADERS
+	});
+	if (!res.ok) throw new Error(`OpenRouter provider list failed (${res.status})`);
+	return parseOpenRouterProviders(await res.json());
+}
+
 /**
  * The routing slug for the provider a response names. Fetches OpenRouter's
  * provider list once per run (no auth); when that fails, the next call tries
  * again and this one falls back to `slugFromProviderName`.
  */
 export async function openRouterProviderSlug(name: string): Promise<string> {
-	providerSlugs ??= fetch(`${OPENROUTER_BASE_URL}/v1/providers`, {
-		headers: OPENROUTER_ATTRIBUTION_HEADERS
-	}).then(async (res) => {
-		if (!res.ok) throw new Error(`OpenRouter provider list failed (${res.status})`);
-		return parseOpenRouterProviders(await res.json());
-	});
+	providerSlugs ??= fetchProviderSlugs();
 	try {
 		return (await providerSlugs).get(name) ?? slugFromProviderName(name);
 	} catch (err) {

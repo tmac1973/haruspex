@@ -34,14 +34,14 @@ export const imageEntries = (): ImageModelEntry[] => store.enabled();
 export const firstImageEntry = (): ImageModelEntry | null => store.first();
 
 /** The image models' names, in order: what the tools' `model` may be. */
-export const entryNames = (): string[] => store.names();
+export const imageEntryNames = (): string[] => store.names();
 
 /**
  * The names of the models that can do `op`, or may (no probe has said), in
  * Settings order: what a tool offers as its `model` argument, so a model a
  * probe found can't edit isn't offered for edits. Every model draws.
  */
-export function entryNamesFor(op: 'draw' | 'edit' | 'upscale'): string[] {
+export function imageEntryNamesFor(op: 'draw' | 'edit' | 'upscale'): string[] {
 	const models = imageEntries()
 		.filter((e) => (op === 'upscale' ? modelUpscales(e) : op === 'draw' || !e.caps || !!e.caps[op]))
 		.map((e) => e.name);
@@ -78,7 +78,7 @@ export function maxEditPictures(): number {
  * Some image model can `op`, or may: one no probe has answered for counts.
  * For an upscale, so does an upscaler in the list.
  */
-export function anyEntryCan(op: 'edit' | 'upscale'): boolean {
+export function anyImageEntryCan(op: 'edit' | 'upscale'): boolean {
 	if (op === 'upscale') {
 		return upscalerEntries('image').length > 0 || imageEntries().some(modelUpscales);
 	}
@@ -86,14 +86,14 @@ export function anyEntryCan(op: 'edit' | 'upscale'): boolean {
 }
 
 /** The image model with this id, turned off or not, or undefined. */
-export const entryById = (id: string): ImageModelEntry | undefined => store.byId(id);
+export const imageEntryById = (id: string): ImageModelEntry | undefined => store.byId(id);
 
 /**
  * The first image model on a `kind` backend, or a blank one when there is
  * none: for the one-backend-per-kind exports (`legacyBackend`) and the
  * toolchest views that default to one.
  */
-export function entryOfKind(kind: EntryKind): ImageModelEntry {
+export function imageEntryOfKind(kind: EntryKind): ImageModelEntry {
 	return imageEntries().find((e) => e.backend === kind) ?? store.blank(kind);
 }
 
@@ -146,11 +146,11 @@ export function saveImageCaps(id: string, caps: ImageBackendCapabilities): void 
  * The key a call for `e` sends: its named key's value, or none. A ComfyUI or
  * Lemonade entry waits for its old key to become a named one first.
  */
-export async function entryApiKey(e: ImageModelEntry): Promise<string> {
+export async function imageEntryApiKey(e: ImageModelEntry): Promise<string> {
 	if (!e.keyId && (e.backend === 'comfyui' || e.backend === 'lemonade')) {
 		await imageKeysReady();
 		// A backend built before the migration holds the entry as it was.
-		e = entryById(e.id) ?? e;
+		e = imageEntryById(e.id) ?? e;
 	}
 	return e.keyId ? toolchestKeyFor(e.keyId) : '';
 }
@@ -161,7 +161,7 @@ export async function entryApiKey(e: ImageModelEntry): Promise<string> {
  * from before the list, which names none). Either way `resume` asks the
  * server and key the handle names.
  */
-export function entryForHandle(handle: ImageJobHandle): ImageModelEntry | null {
+export function imageEntryForHandle(handle: ImageJobHandle): ImageModelEntry | null {
 	if (handle.backend === 'none') return null;
 	const saved = allImageEntries().find(
 		(e) => e.id === handle.entryId && e.backend === handle.backend
