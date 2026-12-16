@@ -2,17 +2,12 @@
 //! that hosts `check_3d`: its own model and prompt, its file limit, the final
 //! check on disk with one nudge, its caps, and its result.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::code::delegate_3d::{execute_delegate_3d, NO_DELEGATE};
@@ -25,47 +20,12 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-type ScriptFn = Arc<dyn Fn(usize, &Value) -> String + Send + Sync>;
-
-#[derive(Clone)]
-struct MockState {
-    calls: Arc<AtomicUsize>,
-    recorded: Arc<Mutex<Vec<Value>>>,
-    script: ScriptFn,
-}
-
-async fn mock_handler(
-    State(state): State<MockState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
-    state.recorded.lock().unwrap().push(body.clone());
-    let sse = (state.script)(idx, &body);
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
-}
-
-async fn spawn_mock_llm(
-    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
-) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let state = MockState {
-        calls: Arc::new(AtomicUsize::new(0)),
-        recorded: recorded.clone(),
-        script: Arc::new(script),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_handler))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), recorded)
-}
+use common::sse::{
+    self, spawn_scripted_llm, spawn_scripted_llm_async, sse_stream, text_delta, tool_calls_delta,
+};
 
 fn usage(cost: Option<f64>) -> Value {
-    let mut u = json!({ "prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500 });
+    let mut u = sse::usage(1000, 500);
     if let Some(cost) = cost {
         u["cost"] = cost.into();
     }
@@ -73,30 +33,14 @@ fn usage(cost: Option<f64>) -> Value {
 }
 
 fn sse_text(text: &str, cost: Option<f64>) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": usage(cost) })
-    )
+    sse_stream(&[text_delta(text)], "stop", Some(usage(cost)))
 }
 
 fn sse_tool(id: &str, name: &str, args: Value, cost: Option<f64>) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": id,
-                        "type": "function",
-                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
-                    }]
-                },
-                "finish_reason": null
-            }]
-        }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }], "usage": usage(cost) })
+    sse_stream(
+        &[tool_calls_delta(&[(id, name, args)])],
+        "tool_calls",
+        Some(usage(cost)),
     )
 }
 
@@ -252,7 +196,7 @@ fn user_texts(body: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn builds_on_its_own_model_is_nudged_once_by_the_final_check_and_reports() {
-    let (url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "w1",
             "fs_write_text",
@@ -366,7 +310,7 @@ async fn builds_on_its_own_model_is_nudged_once_by_the_final_check_and_reports()
 
 #[tokio::test]
 async fn may_write_only_its_own_files() {
-    let (url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "w1",
             "fs_write_text",
@@ -412,7 +356,7 @@ async fn may_write_only_its_own_files() {
 
 #[tokio::test]
 async fn a_cost_cap_stops_it_with_a_last_call_for_its_report() {
-    let (url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (url, recorded) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "w1",
             "fs_write_text",
@@ -582,7 +526,7 @@ async fn until_notice(rx: &mut haruspex_core::events::EventReceiver) -> Vec<Subt
 
 #[tokio::test]
 async fn runs_in_the_background_by_default_and_reports_in_its_cards_notice() {
-    let (url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (url, _) = spawn_scripted_llm(|idx, _| match idx {
         0 => sse_tool(
             "w1",
             "fs_write_text",
@@ -635,9 +579,19 @@ async fn runs_in_the_background_by_default_and_reports_in_its_cards_notice() {
 
 #[tokio::test]
 async fn a_background_delegate_stops_from_its_card_and_says_the_user_stopped_it() {
-    let (url, _) = spawn_mock_llm(|_, _| {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        sse_tool("r1", "fs_list_dir", json!({ "path": "." }), None)
+    // The model says it got each request, then holds its answer until the
+    // test lets it go, so the stop lands while the delegate waits on it.
+    let (arrived_tx, mut arrived) = tokio::sync::mpsc::unbounded_channel();
+    let (release_tx, release) = tokio::sync::watch::channel(false);
+    let (url, _) = spawn_scripted_llm_async(move |_, _| {
+        let arrived_tx = arrived_tx.clone();
+        let mut release = release.clone();
+        async move {
+            let _ = arrived_tx.send(());
+            let _ = release.wait_for(|go| *go).await;
+            let reply = sse_tool("r1", "fs_list_dir", json!({ "path": "." }), None);
+            (axum::http::StatusCode::OK, reply)
+        }
     })
     .await;
     let s = setup(Some(&url), json!({}));
@@ -659,7 +613,9 @@ async fn a_background_delegate_stops_from_its_card_and_says_the_user_stopped_it(
             }
         }
     }
+    arrived.recv().await.expect("the delegate asks the model");
     assert!(haruspex_core::code::subtasks::stop_subtask(&id.unwrap()));
+    release_tx.send(true).unwrap();
     let cards = until_notice(&mut rx).await;
     let last = cards.last().unwrap();
     assert_eq!(last.status, "stopped");

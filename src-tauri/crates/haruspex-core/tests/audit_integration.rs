@@ -4,15 +4,15 @@
 
 mod common;
 
-use std::time::Duration;
-
 use serde_json::{json, Value};
 
 use haruspex_core::jobs::pipelines::audit::{
     DEFAULT_SAMPLE_INSTRUCTIONS, MAX_VERIFICATIONS, SYNTHESIS_PROMPT,
 };
 
-use common::{harness_with, make_job, result_of, run_job, wait_for_run, Harness, Reply};
+use common::{
+    harness_with, make_job, result_of, run_job, wait_for_run, wait_until, Harness, Reply,
+};
 
 const PROMPT: &str = "Audit the repo";
 
@@ -340,15 +340,20 @@ async fn cancelling_during_a_sample_marks_the_run_and_that_step_cancelled() {
     let (job_id, _ws) = audit_job(&h, json!({ "num_runs": 3 }));
 
     let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    wait_until("the first sample reaches the model", || {
+        h.llm.in_flight() == 1
+    })
+    .await;
     assert!(h.runner.cancel_run(None, run_id));
     let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "cancelled");
     assert_eq!(run.steps[0].status, "cancelled");
     assert_eq!(run.steps[1].status, "pending");
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(h.llm.request_count() <= 1, "no later sample started");
+    // The run has ended, so no later sample can start: one request was all
+    // it ever sent.
+    assert!(!h.runner.is_busy(&h.scope(), job_id));
+    assert_eq!(h.llm.received_count(), 1, "no later sample started");
 }
 
 // ── Saving to a notebook ────────────────────────────────────────────────

@@ -16,7 +16,7 @@ use haruspex_core::tools::native::email::{
     EmailListingSummary, EmailReplyRequest, EmailRequestCandidate, EmailService,
 };
 
-use common::{harness_with, job_input, result_of, run_job, Harness, Reply};
+use common::{harness_with, job_input, result_of, run_job, wait_until, Harness, Reply};
 
 const PHRASE: &str = "[ask]";
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -789,17 +789,6 @@ async fn a_request_another_computer_moved_first_is_left_alone_for_good() {
     assert_eq!(f.h.llm.request_count(), 0);
 }
 
-/// Wait until `done` holds, for at most a few seconds.
-async fn eventually(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..300 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("never happened: {what}");
-}
-
 fn finished_runs(f: &Fixture) -> usize {
     f.h.user
         .list_job_runs(f.job_id)
@@ -819,20 +808,27 @@ async fn an_arrival_is_followed_up_until_the_sent_copy_lands() {
     f.mail
         .deliver_untrusted("m1@x", "[ask] early", "A question");
 
+    let arrived_at = tokio::time::Instant::now();
     f.h.runner.request_arrived(&f.h.scope(), f.job_id);
-    eventually("the first run", || finished_runs(&f) == 1).await;
+    wait_until("the first run", || finished_runs(&f) == 1).await;
     assert_eq!(f.row("m1@x").state, "waiting_sent");
 
     // The copy lands; nothing wakes the watcher for it, the follow-up finds it.
     f.mail.sent_copies.lock().unwrap().insert("m1@x".into());
-    eventually("the follow-up answers it", || {
+    wait_until("the follow-up answers it", || {
         f.row("m1@x").state == "answered"
     })
     .await;
-    eventually("the follow-up run ends", || finished_runs(&f) == 2).await;
+    wait_until("the follow-up run ends", || finished_runs(&f) == 2).await;
 
-    // Nothing waits any more, so the second follow-up starts no run.
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Nothing waits any more, so the second follow-up starts no run. It is
+    // due 600 ms after the arrival. Once that time has passed, yielding lets
+    // it run on this one-thread runtime, and it starts any run before it
+    // yields back, so after this it has looked and gone.
+    tokio::time::sleep_until(arrived_at + Duration::from_millis(650)).await;
+    for _ in 0..3 {
+        tokio::task::yield_now().await;
+    }
     let runs = f.h.user.list_job_runs(f.job_id).unwrap();
     assert_eq!(runs.len(), 2);
     assert!(runs.iter().all(|r| r.trigger == "email"));
@@ -856,7 +852,7 @@ async fn an_arrival_while_the_job_runs_starts_one_more_run_after_it() {
     f.mail.deliver("m1@x", "[ask] first", "One");
 
     f.h.runner.request_arrived(&f.h.scope(), f.job_id);
-    eventually("the first request is claimed", || {
+    wait_until("the first request is claimed", || {
         f.mail.calls().iter().any(|c| c.starts_with("move "))
     })
     .await;
@@ -866,7 +862,7 @@ async fn an_arrival_while_the_job_runs_starts_one_more_run_after_it() {
 
     // No second run beside the first: the job has one run at a time.
     assert_eq!(f.h.user.list_job_runs(f.job_id).unwrap().len(), 1);
-    eventually("the second is answered", || {
+    wait_until("the second is answered", || {
         f.h.user
             .email_request_get(f.job_id, "m2@x")
             .unwrap()

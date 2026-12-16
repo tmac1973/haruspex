@@ -2,15 +2,12 @@
 //! Guest scope isolation, `WebInteractionDelegate` prompt round-trip, `SecretRedactor`
 //! error scrubbing, SSE `Last-Event-ID` resync, and 2-hop peer-to-peer turn execution.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
@@ -24,11 +21,9 @@ use haruspex_core::inference::{
 use haruspex_core::jobs::JobRunner;
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-async fn mock_llm_handler(
-    State(calls): State<Arc<AtomicUsize>>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let idx = calls.fetch_add(1, Ordering::SeqCst);
+use common::sse::{spawn_scripted_llm, sse_stream, sse_tool, text_delta};
+
+fn mock_llm_reply(idx: usize, body: &Value) -> String {
     let has_tool = body["messages"]
         .as_array()
         .map(|arr| arr.iter().any(|m| m["role"] == "tool"))
@@ -39,56 +34,25 @@ async fn mock_llm_handler(
         .and_then(|m| m["content"].as_str())
         .unwrap_or("");
 
-    let sse = if first_user == "ask-me" && !has_tool {
-        format!(
-            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-            json!({
-                "choices": [{
-                    "delta": {
-                        "tool_calls": [{
-                            "index": 0,
-                            "id": "wp1",
-                            "type": "function",
-                            "function": {
-                                "name": "ask_user_question",
-                                "arguments": r#"{"question":"Pick a color"}"#
-                            }
-                        }]
-                    },
-                    "finish_reason": null
-                }]
-            }),
-            json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
+    if first_user == "ask-me" && !has_tool {
+        sse_tool(
+            "wp1",
+            "ask_user_question",
+            json!({ "question": "Pick a color" }),
         )
     } else if has_tool {
         let last = body["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
             .unwrap_or("");
-        format!(
-            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-            json!({ "choices": [{ "delta": { "content": format!("Got: {last}") }, "finish_reason": null }] }),
-            json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] })
-        )
+        sse_stream(&[text_delta(&format!("Got: {last}"))], "stop", None)
     } else {
-        format!(
-            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-            json!({ "choices": [{ "delta": { "content": format!("Peer reply #{idx}: {first_user}") }, "finish_reason": null }] }),
-            json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] })
-        )
-    };
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
+        let reply = format!("Peer reply #{idx}: {first_user}");
+        sse_stream(&[text_delta(&reply)], "stop", None)
+    }
 }
 
 async fn spawn_mock_llm() -> String {
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_llm_handler))
-        .with_state(Arc::new(AtomicUsize::new(0)));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    format!("http://{addr}")
+    spawn_scripted_llm(mock_llm_reply).await.0
 }
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {

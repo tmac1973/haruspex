@@ -4,6 +4,8 @@
 // Each test binary uses its own part of this module.
 #![allow(dead_code)]
 
+pub mod sse;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -46,6 +48,8 @@ pub struct MockLlm {
     /// The body of every request received.
     requests: Arc<Mutex<Vec<Value>>>,
     delay_ms: u64,
+    /// Requests that have arrived, counted before their delay.
+    received: Arc<AtomicUsize>,
     in_flight: Arc<AtomicUsize>,
     pub max_concurrent: Arc<AtomicUsize>,
 }
@@ -67,6 +71,16 @@ impl MockLlm {
     /// The body of request `index`, as it was sent.
     pub fn request(&self, index: usize) -> Value {
         self.requests.lock().unwrap()[index].clone()
+    }
+
+    /// How many requests have arrived, answered or not.
+    pub fn received_count(&self) -> usize {
+        self.received.load(Ordering::SeqCst)
+    }
+
+    /// How many requests are being answered now.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
     }
 
     pub fn request_count(&self) -> usize {
@@ -106,6 +120,7 @@ fn last_message(request: &Value) -> String {
 }
 
 async fn mock_handler(State(llm): State<MockLlm>, Json(body): Json<Value>) -> impl IntoResponse {
+    llm.received.fetch_add(1, Ordering::SeqCst);
     let cur = llm.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
     llm.max_concurrent.fetch_max(cur, Ordering::SeqCst);
     if llm.delay_ms > 0 {
@@ -121,13 +136,9 @@ async fn mock_handler(State(llm): State<MockLlm>, Json(body): Json<Value>) -> im
         .unwrap()
         .pop_front()
         .unwrap_or_else(|| llm.fallback.clone());
-    let usage = json!({ "prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20 });
     let (delta, finish) = match reply {
-        Reply::Text(text) => (json!({ "content": text }), "stop"),
-        Reply::Echo => (
-            json!({ "content": format!("Report for: {prompt}") }),
-            "stop",
-        ),
+        Reply::Text(text) => (sse::text_delta(&text), "stop"),
+        Reply::Echo => (sse::text_delta(&format!("Report for: {prompt}")), "stop"),
         Reply::ToolCall(name, arguments) => (
             json!({ "tool_calls": [{
                 "index": 0,
@@ -141,11 +152,7 @@ async fn mock_handler(State(llm): State<MockLlm>, Json(body): Json<Value>) -> im
             return (StatusCode::INTERNAL_SERVER_ERROR, "the model fell over").into_response()
         }
     };
-    let sse = format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": delta, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": finish }], "usage": usage })
-    );
+    let sse = sse::sse_stream(&[delta], finish, Some(sse::usage(12, 8)));
     (StatusCode::OK, [("content-type", "text/event-stream")], sse).into_response()
 }
 
@@ -160,6 +167,7 @@ pub async fn spawn_mock_llm(
         fallback,
         requests: Arc::new(Mutex::new(Vec::new())),
         delay_ms,
+        received: Arc::new(AtomicUsize::new(0)),
         in_flight: Arc::new(AtomicUsize::new(0)),
         max_concurrent: Arc::new(AtomicUsize::new(0)),
     };
@@ -306,6 +314,16 @@ pub async fn wait_for_run(db: &UserDb, run_id: i64) -> JobRunWithSteps {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("run {run_id} did not finish in time");
+}
+
+/// Wait for `cond` to hold, checking every 10 ms; panic with `what` after
+/// five seconds.
+pub async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !cond() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// Run job `job_id` by hand and wait for it to end.

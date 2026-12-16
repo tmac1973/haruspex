@@ -3,17 +3,13 @@
 //! and `remember_this` — against a mock `axum` SSE model and a fake embedder
 //! whose vectors the tests choose.
 
+mod common;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
@@ -27,6 +23,15 @@ use haruspex_core::memory_pipeline::{
 };
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+
+use common::sse::{spawn_scripted_llm, sse_text, sse_tool};
+
+/// The memory tests' model sees only the request, not its number.
+async fn spawn_memory_llm(
+    script: impl Fn(&Value) -> String + Send + Sync + 'static,
+) -> (String, common::sse::Recorded) {
+    spawn_scripted_llm(move |_, body| script(body)).await
+}
 
 const MODEL: &str = "test-table";
 const DIM: usize = 10;
@@ -83,70 +88,6 @@ impl MemoryEmbedder for TableEmbedder {
             })
             .collect()
     }
-}
-
-type ScriptFn = Arc<dyn Fn(&Value) -> String + Send + Sync>;
-
-#[derive(Clone)]
-struct MockState {
-    recorded: Arc<Mutex<Vec<Value>>>,
-    script: ScriptFn,
-}
-
-async fn mock_handler(
-    State(state): State<MockState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    state.recorded.lock().unwrap().push(body.clone());
-    let sse = (state.script)(&body);
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
-}
-
-async fn spawn_mock_llm(
-    script: impl Fn(&Value) -> String + Send + Sync + 'static,
-) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let state = MockState {
-        recorded: recorded.clone(),
-        script: Arc::new(script),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_handler))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), recorded)
-}
-
-fn sse_text(text: &str) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 } })
-    )
-}
-
-fn sse_tool(id: &str, name: &str, args: Value) -> String {
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": id,
-                        "type": "function",
-                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
-                    }]
-                },
-                "finish_reason": null
-            }]
-        }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
-    )
 }
 
 fn descriptor(base_url: String, context_size: u32) -> BackendDescriptor {
@@ -334,7 +275,7 @@ fn recall_embedder() -> Arc<TableEmbedder> {
 
 #[tokio::test]
 async fn recall_puts_only_similar_memories_in_the_latest_user_message() {
-    let (base_url, recorded) = spawn_mock_llm(|_| sse_text("Here is your chart.")).await;
+    let (base_url, recorded) = spawn_memory_llm(|_| sse_text("Here is your chart.")).await;
     let embedder = recall_embedder();
     let f = fixture(base_url, 65_536, Some(embedder.clone()));
     store(&f.user, &embedder, "Prefers dark mode charts.", "extracted");
@@ -400,7 +341,7 @@ async fn recall_puts_only_similar_memories_in_the_latest_user_message() {
 
 #[tokio::test]
 async fn recall_keeps_to_its_budget_and_skips_incognito_and_guest_turns() {
-    let (base_url, recorded) = spawn_mock_llm(|_| sse_text("Done.")).await;
+    let (base_url, recorded) = spawn_memory_llm(|_| sse_text("Done.")).await;
     let embedder = recall_embedder();
     // 2% of 4,096 is 81 tokens: room for one of these, not both.
     let f = fixture(base_url, 4_096, Some(embedder.clone()));
@@ -532,7 +473,7 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
         { "content": "Speaks French fluently.", "category": "fact" },
         { "content": "tiny", "category": "fact" }
     ]);
-    let (base_url, recorded) = spawn_mock_llm(extraction_model(candidates, |review| {
+    let (base_url, recorded) = spawn_memory_llm(extraction_model(candidates, |review| {
         json!({ "decisions": [
             { "fact": 1, "action": "update", "memory_id": shown_id(review, "Is building Haruspex."),
               "content": "Is building Haruspex, a Tauri desktop app." },
@@ -660,7 +601,7 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
 #[tokio::test]
 async fn a_users_extraction_says_whose_memory_changed() {
     let candidates = json!([{ "content": "Speaks French fluently.", "category": "fact" }]);
-    let (base_url, _) = spawn_mock_llm(move |body| {
+    let (base_url, _) = spawn_memory_llm(move |body| {
         if system_text(body).contains("memory extractor") {
             sse_tool("x1", "submit_memories", json!({ "memories": candidates }))
         } else {
@@ -697,7 +638,7 @@ async fn a_users_extraction_says_whose_memory_changed() {
 async fn a_failed_review_stores_the_facts_as_new() {
     let candidates =
         json!([{ "content": "Is building Haruspex in Tauri.", "category": "project" }]);
-    let (base_url, _) = spawn_mock_llm(move |body| {
+    let (base_url, _) = spawn_memory_llm(move |body| {
         let sys = system_text(body);
         if sys.contains("memory extractor") {
             sse_tool("x1", "submit_memories", json!({ "memories": candidates }))
@@ -726,7 +667,7 @@ async fn a_failed_review_stores_the_facts_as_new() {
 
 #[tokio::test]
 async fn extraction_skips_incognito_short_and_inactive_conversations() {
-    let (base_url, recorded) = spawn_mock_llm(extraction_model(json!([]), |_| json!({}))).await;
+    let (base_url, recorded) = spawn_memory_llm(extraction_model(json!([]), |_| json!({}))).await;
     let embedder = extraction_embedder();
     let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
     let desc = descriptor(base_url.clone(), 32_768);
@@ -805,7 +746,7 @@ async fn extraction_skips_incognito_short_and_inactive_conversations() {
 #[tokio::test]
 async fn a_chat_is_distilled_after_its_quiet_delay_or_when_left() {
     let candidates = json!([{ "content": "Speaks French fluently.", "category": "fact" }]);
-    let (base_url, recorded) = spawn_mock_llm(extraction_model(candidates, |_| json!({}))).await;
+    let (base_url, recorded) = spawn_memory_llm(extraction_model(candidates, |_| json!({}))).await;
     let embedder = extraction_embedder();
     let f = fixture(base_url, 32_768, Some(embedder.clone()));
     let extraction_calls = |recorded: &Arc<Mutex<Vec<Value>>>| {
@@ -864,7 +805,7 @@ async fn a_chat_is_distilled_after_its_quiet_delay_or_when_left() {
 async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
-    let (base_url, recorded) = spawn_mock_llm(move |body| {
+    let (base_url, recorded) = spawn_memory_llm(move |body| {
         let last_is_tool = body["messages"]
             .as_array()
             .and_then(|m| m.last())
@@ -945,7 +886,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
 
 #[tokio::test]
 async fn remember_this_is_not_offered_or_run_while_memory_is_off() {
-    let (base_url, recorded) = spawn_mock_llm(|body| {
+    let (base_url, recorded) = spawn_memory_llm(|body| {
         let last_is_tool = body["messages"]
             .as_array()
             .and_then(|m| m.last())

@@ -1,18 +1,14 @@
 //! Mock-LLM integration tests for `HaruspexCore` and `run_agent_loop`
 //! against a local `axum` SSE server.
 
+mod common;
+
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::agent::{AgentTurnConfig, ChatMessage};
@@ -30,96 +26,20 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-type ScriptFn = Arc<dyn Fn(usize, &Value) -> (StatusCode, String) + Send + Sync>;
-
-#[derive(Clone)]
-struct MockServerState {
-    calls: Arc<AtomicUsize>,
-    recorded: Arc<Mutex<Vec<Value>>>,
-    script: ScriptFn,
-}
-
-async fn mock_completions(
-    State(state): State<MockServerState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
-    state.recorded.lock().unwrap().push(body.clone());
-    let (status, payload) = (state.script)(idx, &body);
-    let content_type = if status.is_success() {
-        "text/event-stream"
-    } else {
-        "application/json"
-    };
-    (status, [("content-type", content_type)], payload)
-}
-
-async fn spawn_mock_llm(
-    script: impl Fn(usize, &Value) -> (StatusCode, String) + Send + Sync + 'static,
-) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let state = MockServerState {
-        calls: Arc::new(AtomicUsize::new(0)),
-        recorded: recorded.clone(),
-        script: Arc::new(script),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_completions))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), recorded)
-}
+use common::sse::{
+    spawn_scripted_llm_with_status, sse_stream, text_delta, tool_calls_delta, usage,
+};
 
 fn sse_text(chunks: &[&str]) -> String {
-    let mut out = String::new();
-    for c in chunks {
-        out.push_str(&format!(
-            "data: {}\n\n",
-            json!({
-                "choices": [{ "delta": { "content": c }, "finish_reason": null }]
-            })
-        ));
-    }
-    out.push_str(&format!(
-        "data: {}\n\n",
-        json!({
-            "choices": [{ "delta": {}, "finish_reason": "stop" }],
-            "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 }
-        })
-    ));
-    out.push_str("data: [DONE]\n\n");
-    out
+    let deltas: Vec<Value> = chunks.iter().map(|c| text_delta(c)).collect();
+    sse_stream(&deltas, "stop", Some(usage(20, 10)))
 }
 
 fn sse_tool_calls(calls: &[(&str, &str, Value)]) -> String {
-    let tc_deltas: Vec<Value> = calls
-        .iter()
-        .enumerate()
-        .map(|(i, (id, name, args))| {
-            json!({
-                "index": i,
-                "id": id,
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": serde_json::to_string(args).unwrap()
-                }
-            })
-        })
-        .collect();
-    format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({
-            "choices": [{ "delta": { "tool_calls": tc_deltas }, "finish_reason": null }]
-        }),
-        json!({
-            "choices": [{ "delta": {}, "finish_reason": "tool_calls" }],
-            "usage": { "prompt_tokens": 30, "completion_tokens": 15, "total_tokens": 45 }
-        })
+    sse_stream(
+        &[tool_calls_delta(calls)],
+        "tool_calls",
+        Some(usage(30, 15)),
     )
 }
 
@@ -254,7 +174,8 @@ impl InteractionDelegate for TaggedInteractionDelegate {
 #[tokio::test]
 async fn streaming_answer_and_core_events() {
     let (base_url, _) =
-        spawn_mock_llm(|_, _| (StatusCode::OK, sse_text(&["Hello ", "world!"]))).await;
+        spawn_scripted_llm_with_status(|_, _| (StatusCode::OK, sse_text(&["Hello ", "world!"])))
+            .await;
     let (_dir, core) = make_core(None);
     let mut rx = core.events.subscribe();
 
@@ -292,7 +213,7 @@ async fn streaming_answer_and_core_events() {
 #[tokio::test]
 async fn parallel_tool_batch_and_secret_redaction() {
     let secret = "sk-super-secret-value-99999";
-    let (base_url, _) = spawn_mock_llm(move |idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm_with_status(move |idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[
@@ -343,7 +264,7 @@ async fn parallel_tool_batch_and_secret_redaction() {
 
 #[tokio::test]
 async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool() {
-    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("c1", "load_tools", json!({ "families": ["slides_fam"] }))]),
@@ -403,7 +324,7 @@ async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool()
 #[tokio::test]
 async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_triggers_it() {
     // Case A: fetched hero image skips phantom-image nudge.
-    let (url_a, _) = spawn_mock_llm(|idx, _| match idx {
+    let (url_a, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("c1", "fetch_url", json!({ "url": "https://example.com" }))]),
@@ -445,7 +366,7 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
     }
 
     // Case B: hallucinated image triggers CoreEvent::Nudge { reason: "phantom_image" }.
-    let (url_b, _) = spawn_mock_llm(|idx, _| match idx {
+    let (url_b, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_text(&["![Fake](https://upload.wikimedia.org/made_up.jpg)"]),
@@ -499,7 +420,7 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
 /// turn's end (the Shell tab's prompt) would otherwise wait forever.
 #[tokio::test]
 async fn a_failed_final_synthesis_ends_the_turn_with_an_error() {
-    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("c1", "haruspex_docs", json!({ "page": "getting-started" }))]),
@@ -544,7 +465,7 @@ async fn a_failed_final_synthesis_ends_the_turn_with_an_error() {
 #[tokio::test]
 async fn context_overflow_retries_during_final_synthesis_and_force_final_preserves_tools() {
     // Overflow retry during final synthesis.
-    let (url_ov, _) = spawn_mock_llm(|idx, _| match idx {
+    let (url_ov, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::BAD_REQUEST,
             json!({
@@ -578,7 +499,7 @@ async fn context_overflow_retries_during_final_synthesis_and_force_final_preserv
     assert_eq!(res_ov.final_answer, "Recovered after overflow.");
 
     // force_final_tool preserves the full `tools` list on the wire.
-    let (url_ff, recorded_ff) = spawn_mock_llm(|idx, _| match idx {
+    let (url_ff, recorded_ff) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (StatusCode::OK, sse_text(&["Investigating..."])),
         _ => (
             StatusCode::OK,
@@ -627,7 +548,7 @@ async fn context_overflow_retries_during_final_synthesis_and_force_final_preserv
 
 #[tokio::test]
 async fn concurrent_turns_isolate_interaction_delegates_and_external_delegate_runs_python() {
-    let (base_url, _) = spawn_mock_llm(|idx, body| {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, body| {
         let has_tool_result = body["messages"]
             .as_array()
             .map(|arr| arr.iter().any(|m| m["role"] == "tool"))
@@ -754,7 +675,7 @@ async fn tool_results_for(
     tool: &'static str,
     configure: impl FnOnce(&mut AgentTurnConfig),
 ) -> String {
-    let (base_url, _) = spawn_mock_llm(move |idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm_with_status(move |idx, _| match idx {
         0 => (StatusCode::OK, sse_tool_calls(&[("c1", tool, json!({}))])),
         _ => (StatusCode::OK, sse_text(&["Done."])),
     })
@@ -851,7 +772,7 @@ async fn record_only_tools_never_reach_the_registry() {
 async fn a_tool_switched_off_in_settings_is_not_offered_and_does_not_run() {
     use haruspex_core::settings::{put_section_value, section_for_app_key};
 
-    let (base_url, recorded) = spawn_mock_llm(move |idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(move |idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("c1", "run_snake", json!({}))]),
@@ -936,7 +857,7 @@ impl NativeTool for KeepWholeTool {
 
 #[tokio::test]
 async fn a_result_that_keeps_its_whole_text_names_the_id_that_reads_it_back() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("c1", "long_report", json!({}))]),
@@ -1005,7 +926,7 @@ impl NativeTool for CallIdTool {
 
 #[tokio::test]
 async fn a_tool_knows_the_id_of_the_call_it_answers_alone_or_in_a_batch() {
-    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
             sse_tool_calls(&[("solo", "which_call", json!({}))]),
