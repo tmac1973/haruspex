@@ -142,7 +142,7 @@ impl OwnerHost for AppOwnerHost {
         .with_speech(Arc::new(speech::KokoSpeech {
             koko: app.state::<crate::tts::TtsEngine>().koko(),
             host: crate::sidecar_util::sidecar_host(app),
-            data_dir: app.path().app_data_dir().ok(),
+            data_dir: crate::app_paths::data_dir(app).ok(),
         }))
         .with_secure_cookies(true);
         if let Some(spa_dir) = unified_spa_dir(app) {

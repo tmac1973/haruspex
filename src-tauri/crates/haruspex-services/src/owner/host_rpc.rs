@@ -23,8 +23,7 @@
 //! `/api/v1/media/staged/{id}` after.
 
 use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,6 +46,7 @@ use crate::server::LlamaServer;
 use crate::tasks::BackgroundTasks;
 use crate::video::binaries::BinaryOverrides;
 use crate::whisper::WhisperServer;
+use haruspex_core::rpc_args::{parse, to_json};
 
 /// What the host RPC commands run on: the services a desktop app or a
 /// server keeps, and its folders.
@@ -225,14 +225,6 @@ fn comfy_err(e: crate::comfy::ComfyError) -> String {
 /// The ffmpeg and melt Settings → Video editing chose, from the stored settings.
 fn stored_overrides(db: &InstanceDb) -> BinaryOverrides {
     crate::host_tools::media::job_media::video_overrides(db)
-}
-
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
-    serde_json::from_value(args).map_err(|e| format!("Invalid RPC arguments: {e}"))
-}
-
-fn to_json<T: Serialize>(v: T) -> Result<Value, String> {
-    serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
 /// A conversation's generated pictures by hash (`image_rehydrate_local`).

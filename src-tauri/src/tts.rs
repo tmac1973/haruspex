@@ -7,7 +7,7 @@ use log::{error, warn};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 pub use haruspex_services::tts::{
     stretch_cached, synthesize_to_cache, KokoServer, StoredSpeech, SAMPLE_RATE,
@@ -48,7 +48,7 @@ impl TtsEngine {
     /// Start the server if it is not up, and wait for it to be ready, so the
     /// caller can synthesize as soon as this returns.
     pub async fn start_and_wait(&self, app: &AppHandle) -> Result<(), String> {
-        let data = app.path().app_data_dir().ok();
+        let data = crate::app_paths::data_dir(app).ok();
         self.koko
             .start_and_wait(&sidecar_host(app), data.as_deref())
             .await
@@ -221,7 +221,7 @@ pub async fn tts_synthesize_to_cache(
     conversation_id: Option<String>,
     code_session_id: Option<String>,
 ) -> Result<StoredSpeech, String> {
-    let data = app.path().app_data_dir().ok();
+    let data = crate::app_paths::data_dir(&app).ok();
     synthesize_to_cache(
         &state.koko,
         &sidecar_host(&app),

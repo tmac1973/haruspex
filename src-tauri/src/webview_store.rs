@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::sync_util::LockExt;
 
@@ -47,7 +47,11 @@ pub struct WebviewStore {
 
 impl WebviewStore {
     pub fn new(app: &AppHandle) -> Self {
-        Self::at(app.path().app_data_dir().ok().map(|d| d.join(FILE_NAME)))
+        Self::at(
+            crate::app_paths::data_dir(app)
+                .ok()
+                .map(|d| d.join(FILE_NAME)),
+        )
     }
 
     fn at(path: Option<PathBuf>) -> Self {

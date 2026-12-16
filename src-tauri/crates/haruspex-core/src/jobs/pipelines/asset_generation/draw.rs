@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::image_ops::ops::{image_contact_sheet, texture_ground_preview, texture_render};
 use crate::image_ops::texture::TextureRecipe;
+use crate::rpc_args::blocking;
 
 use super::code_texture::CodeTextureDraw;
 use super::config::DEFAULT_TARGET_SIZE;
@@ -48,15 +49,6 @@ pub fn preview_scale(size: u32) -> u32 {
 /// repeats: a lane line in every copy, or a stain at the same spot in each.
 pub fn tiled_preview(tile: &[u8], size: u32) -> Result<Vec<u8>, String> {
     image_contact_sheet(vec![tile.to_vec(); 9], size * preview_scale(size))
-}
-
-/// Run blocking image work off the async threads.
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// [`CodeTextureDraw`] on `image_ops` and the recipe turn.

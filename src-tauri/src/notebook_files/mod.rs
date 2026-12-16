@@ -22,11 +22,7 @@ pub use haruspex_core::notebook_files::{
 pub use haruspex_services::notebook_files::{load_in, sweep};
 
 pub fn dir(app: &AppHandle) -> Result<PathBuf, String> {
-    use tauri::Manager;
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let data = crate::app_paths::data_dir(app)?;
     haruspex_core::notebook_files::dir(&data)
 }
 
@@ -136,11 +132,7 @@ pub async fn notebook_file_from_image(
     db: tauri::State<'_, haruspex_core::db::UserDb>,
     hash: String,
 ) -> Result<StoredFile, String> {
-    use tauri::Manager;
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let data = crate::app_paths::data_dir(&app)?;
     let db = db.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         haruspex_core::notebook_files::store_from_image(&db, &data, &hash)

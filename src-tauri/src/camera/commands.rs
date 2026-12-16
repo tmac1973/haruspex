@@ -448,8 +448,5 @@ pub async fn camera_events_clear(
 }
 
 fn app_data(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    use tauri::Manager;
-    app.path()
-        .app_data_dir()
-        .map_err(|e| format!("No app data folder: {e}"))
+    crate::app_paths::data_dir(app)
 }

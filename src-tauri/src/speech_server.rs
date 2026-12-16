@@ -23,11 +23,7 @@ pub async fn speech_server_synthesize(
     conversation_id: Option<String>,
     code_session_id: Option<String>,
 ) -> Result<ServerSpeech, String> {
-    use tauri::Manager;
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e));
+    let data = crate::app_paths::data_dir(&app);
     synthesize_to_cache(
         data.as_deref().map_err(Clone::clone),
         &db,

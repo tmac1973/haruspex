@@ -45,6 +45,7 @@ pub mod notify;
 pub mod path_util;
 pub mod prompts;
 pub mod python_lint;
+pub mod rpc_args;
 pub mod scope;
 pub mod secrets;
 pub mod services;

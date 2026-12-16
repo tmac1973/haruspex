@@ -253,11 +253,7 @@ pub async fn notebook_trash_list(state: Db<'_>) -> Result<NotebookTrash, String>
 
 /// Where the embedding model lives (shared with Memory).
 fn embed_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    use tauri::Manager;
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let data = crate::app_paths::data_dir(app)?;
     Ok(crate::memory::embedder::cache_dir(&data))
 }
 

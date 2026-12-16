@@ -9,13 +9,10 @@ pub mod protocol;
 pub use haruspex_services::image_cache::*;
 
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// `<app_data_dir>/images/`, created if absent.
 pub fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    let data = crate::app_paths::data_dir(app)?;
     cache_dir_in(&data)
 }

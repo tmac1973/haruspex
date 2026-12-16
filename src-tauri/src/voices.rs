@@ -7,11 +7,7 @@ use crate::video::binaries::BinaryOverrides;
 use std::path::PathBuf;
 
 pub(crate) fn voices_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    use tauri::Manager;
-    app.path()
-        .app_data_dir()
-        .map(|d| voices_dir_in(&d))
-        .map_err(|e| format!("No app data folder: {e}"))
+    crate::app_paths::data_dir(app).map(|d| voices_dir_in(&d))
 }
 
 #[tauri::command]

@@ -13,6 +13,7 @@ use super::server::{Audio, Images, StoredImage};
 use super::staging;
 use crate::db::{ImageRow, UserDb};
 use crate::{audio_cache, image_cache, notebook_files, voices};
+use haruspex_core::rpc_args::to_json;
 use haruspex_core::scope::{UserScope, UserScopes};
 
 /// The app's files, by the folders they live in.
@@ -117,25 +118,24 @@ impl haruspex_core::http_api::UploadResolver for DataMedia {
         bytes: Vec<u8>,
     ) -> Option<Result<Value, String>> {
         match kind {
-            "notebook-file" => Some(to_json(
+            "notebook-file" => Some(
                 self.scopes
                     .get(user)
                     .and_then(|scope| notebook_files::dir(&scope.paths.root))
-                    .and_then(|dir| notebook_files::keep_upload(&dir, name, mime, &bytes)),
-            )),
-            "notebook-sheets" => Some(to_json(notebook_files::read_sheets_from_bytes(bytes))),
-            "staged" => Some(to_json(
+                    .and_then(|dir| notebook_files::keep_upload(&dir, name, mime, &bytes))
+                    .and_then(to_json),
+            ),
+            "notebook-sheets" => {
+                Some(notebook_files::read_sheets_from_bytes(bytes).and_then(to_json))
+            }
+            "staged" => Some(
                 self.staging_dir(user)
                     .and_then(|dir| staging::put_in(&dir, name, &bytes))
                     .map(|id| serde_json::json!({ "id": id })),
-            )),
+            ),
             _ => None,
         }
     }
-}
-
-fn to_json<T: serde::Serialize>(v: Result<T, String>) -> Result<Value, String> {
-    v.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
 /// The audio cache, for the server's audio route.

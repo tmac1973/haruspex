@@ -74,9 +74,8 @@ pub async fn fs_write_bytes_absolute(
     wsl_distro: Option<String>,
     dry_run: Option<bool>,
 ) -> Result<(), String> {
-    use tauri::Manager;
     haruspex_services::fs_tools::absolute::fs_write_bytes_absolute(
-        app.path().app_data_dir().ok(),
+        crate::app_paths::data_dir(&app).ok(),
         path,
         bytes,
         overwrite,

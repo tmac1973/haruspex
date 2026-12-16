@@ -19,6 +19,7 @@
 use std::path::PathBuf;
 
 use haruspex_core::http_api::HostRpcCaller;
+use haruspex_core::rpc_args::{blocking, parse, to_json};
 use haruspex_core::scope::UserScopes;
 use haruspex_services::camera::commands as cam;
 use haruspex_services::camera::rpc_args::*;
@@ -29,8 +30,6 @@ use haruspex_services::email::auth::EmailAccount;
 use haruspex_services::skills::catalog::SkillsListArgs;
 use haruspex_services::skills::catalog::{self, SkillNameArgs, SkillReadArgs, SkillRestoreArgs};
 use haruspex_services::skills::shipped;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::Value;
 
 pub const COMMANDS: &[&str] = &[
@@ -74,22 +73,6 @@ pub struct SettingsRpc {
     pub cameras: WatcherRegistry,
     /// The home folder whose `~/.agents/skills` is searched.
     pub home: Option<PathBuf>,
-}
-
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
-    serde_json::from_value(args).map_err(|e| format!("Invalid arguments: {e}"))
-}
-
-fn to_json<T: Serialize>(value: T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|e| e.to_string())
-}
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// The secret-store namespace a camera's password is kept in.
@@ -523,7 +506,7 @@ mod tests {
             .unwrap_err();
         // Refused for the account before it is parsed for sending.
         assert!(
-            err.contains("isn't saved") || err.contains("Invalid arguments"),
+            err.contains("isn't saved") || err.contains("Invalid RPC arguments"),
             "{err}"
         );
         let events = rpc

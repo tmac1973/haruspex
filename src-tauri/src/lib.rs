@@ -8,6 +8,7 @@ pub use haruspex_services::{
 mod ace;
 mod agent_feedback;
 mod app_log;
+mod app_paths;
 mod app_update;
 mod app_windows;
 mod artifact_frame;
@@ -192,10 +193,7 @@ pub fn run() {
             }));
             // A failure here ends startup with the reason in the log, rather
             // than a panic backtrace.
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+            let data_dir = crate::app_paths::data_dir(app)?;
             secrets::use_service(&app.config().identifier);
             secrets::init(data_dir.clone());
             let db_path = data_dir.join("haruspex.db");
@@ -616,11 +614,11 @@ pub fn run() {
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
-                match app.path().app_data_dir() {
+                match crate::app_paths::data_dir(app) {
                     Ok(data_dir) => core_arc.set_memory_embedder(std::sync::Arc::new(
                         memory::host::AppMemoryEmbedder::new(&data_dir),
                     )),
-                    Err(e) => log::warn!("memory is off: no app data dir: {}", e),
+                    Err(e) => log::warn!("memory is off: {e}"),
                 }
                 core_arc.set_python_linter(std::sync::Arc::new(lint::RuffLinter));
                 core_arc.tools.set_command_host(std::sync::Arc::new(

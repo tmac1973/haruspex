@@ -10,7 +10,7 @@ use crate::http_api::routes::{redacted_error, HttpApiState};
 pub(crate) fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
     (
         StatusCode::BAD_REQUEST,
-        Json(json!({ "error": format!("Invalid RPC arguments: {err}") })),
+        Json(json!({ "error": crate::rpc_args::bad_args_message(err) })),
     )
         .into_response()
 }
