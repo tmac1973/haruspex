@@ -280,6 +280,37 @@ pub async fn kill_child(child: &Mutex<Option<SidecarChild>>, name: &str) -> Resu
     Ok(())
 }
 
+/// The level a `tracing` line names (`<time>  INFO target: message`, maybe
+/// coloured), or `None` for anything else: a panic, or a C++ sidecar's
+/// own output.
+fn tracing_level(line: &str) -> Option<Level> {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // An ANSI colour: ESC [ ... m
+            for c in chars.by_ref() {
+                if c == 'm' {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
+        .split_whitespace()
+        .take(3)
+        .find_map(|word| match word {
+            "ERROR" => Some(Level::Error),
+            "WARN" => Some(Level::Warn),
+            "INFO" => Some(Level::Info),
+            "DEBUG" => Some(Level::Debug),
+            "TRACE" => Some(Level::Trace),
+            _ => None,
+        })
+}
+
 /// Spawn the async task that drains a sidecar's `SidecarEvent` stream into
 /// its log ring buffer and status. Shared by whisper-server and koko (the
 /// llama-server reader is richer — GPU classify, crash telemetry, fallback —
@@ -287,7 +318,8 @@ pub async fn kill_child(child: &Mutex<Option<SidecarChild>>, name: &str) -> Resu
 ///
 /// - stdout/stderr lines are logged and pushed to `log`. Stderr goes at
 ///   `stderr_level`: whisper-server writes routine progress there, while
-///   sd-server and koko write their errors there.
+///   sd-server and koko write their errors there. A `tracing` line (koko's)
+///   goes at the level it names instead, its INFO at debug.
 /// - if a stdout line contains any `ready_markers` substring, status flips
 ///   `Starting → Ready` (koko's "listening" sniff; pass `&[]` to disable).
 /// - on `Terminated`, status flips to `Error` unless it was already `Stopped`.
@@ -305,7 +337,14 @@ pub fn spawn_log_reader(
                 SidecarEvent::Stderr(line) => {
                     let s = String::from_utf8_lossy(&line);
                     let trimmed = s.trim();
-                    log!(stderr_level, "{name}: {}", trimmed);
+                    let level = match tracing_level(trimmed) {
+                        // A Rust sidecar's own routine lines (koko's voice
+                        // list, each request) are no warnings.
+                        Some(Level::Info | Level::Debug | Level::Trace) => Level::Debug,
+                        Some(level) => level,
+                        None => stderr_level,
+                    };
+                    log!(level, "{name}: {}", trimmed);
                     let mut buf = log.lock().await;
                     push_log(&mut buf, trimmed);
                 }
@@ -629,6 +668,31 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tracing_line_is_logged_at_its_own_level() {
+        use log::Level;
+        let coloured = "\x1b[2m1797451470.840\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mkoko\x1b[0m: \
+                        Initializing TTS instance [00] (1/2)";
+        assert_eq!(super::tracing_level(coloured), Some(Level::Info));
+        assert_eq!(
+            super::tracing_level("1797451470.84  WARN kokoros: voice missing"),
+            Some(Level::Warn)
+        );
+        assert_eq!(
+            super::tracing_level("1797451470.84 ERROR koko: no model"),
+            Some(Level::Error)
+        );
+        // Not a tracing line: the sidecar's stderr level stands.
+        assert_eq!(
+            super::tracing_level("thread 'main' panicked at src/main.rs:12: INFO"),
+            None
+        );
+        assert_eq!(
+            super::tracing_level("whisper_init_from_file: loading"),
+            None
+        );
+    }
+
     #[test]
     fn library_path_env_searches_the_given_dirs_first() {
         let (var, value) = library_path_env(vec!["/first".into(), "/second".into()]);
