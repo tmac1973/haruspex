@@ -16,7 +16,7 @@
 		sessionUserId
 	} from '#lib/stores/sessionRole.svelte.ts';
 
-	import { getLinkQr, qrPath, type QrMatrix } from '#lib/remote/api.ts';
+	import { getLinkQr, otherPortNamed, qrPath, type QrMatrix } from '#lib/remote/api.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import {
 		ALL_SCOPES,
@@ -587,6 +587,15 @@
 					onchange={apply}
 				/>
 			</div>
+			{#if status?.running && status.port && otherPortNamed(base, status.port)}
+				<p
+					class="warn"
+					title="Links and QR codes use the Link address. Leave out the port when a proxy in front of the server takes it."
+				>
+					The Link address names port {otherPortNamed(base, status.port)}, but the server is on port
+					{status.port}.
+				</p>
+			{/if}
 			{#if reloadNeeded}
 				<div class="row reload" role="status">
 					<span title={CERT_HINT}>
@@ -620,6 +629,12 @@
 </section>
 
 <style>
+	.warn {
+		margin: 0;
+		color: var(--warning, var(--error, #b42318));
+		font-size: 0.85rem;
+	}
+
 	.fingerprint {
 		overflow-wrap: anywhere;
 		font-size: 0.75rem;

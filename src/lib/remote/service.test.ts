@@ -27,7 +27,8 @@ import {
 	guestBase,
 	guestLink,
 	linkHostName,
-	namesServerPort
+	namesServerPort,
+	otherPortNamed
 } from '#lib/remote/api.ts';
 
 const RUNNING = { running: true, port: 8788, bindAll: true, sessions: 0 };
@@ -211,5 +212,16 @@ describe('a link that goes straight to the server', () => {
 		expect(namesServerPort('https://chat.example.com', 8790)).toBe(false);
 		expect(namesServerPort('https://chat.example.com:8443', 8790)).toBe(false);
 		expect(namesServerPort(null, 8790)).toBe(false);
+	});
+});
+
+describe('a link address that names another port', () => {
+	it('names the port only when it is not the one the server serves on', () => {
+		expect(otherPortNamed('https://demogorgon.lan:8788', 8790)).toBe('8788');
+		expect(otherPortNamed('https://demogorgon.lan:8790', 8790)).toBeNull();
+		// A proxy's address with no port, and nothing set.
+		expect(otherPortNamed('https://chat.example.com', 8790)).toBeNull();
+		expect(otherPortNamed(null, 8790)).toBeNull();
+		expect(otherPortNamed('not a url', 8790)).toBeNull();
 	});
 });

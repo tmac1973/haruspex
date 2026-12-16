@@ -176,6 +176,21 @@ export function namesServerPort(base: string | null, port: number): boolean {
 }
 
 /**
+ * The port a link at `base` names when it isn't the server's own `port`:
+ * most likely a port the server served on before. `null` with no port named,
+ * as a reverse proxy's address usually has, or with the server's.
+ */
+export function otherPortNamed(base: string | null, port: number): string | null {
+	if (!base) return null;
+	try {
+		const named = new URL(base).port;
+		return named && named !== String(port) ? named : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * A URL-safe token with 160 bits of entropy — enough that guessing it is not a
  * strategy, short enough to survive being retyped from a phone screen if the
  * QR code (phase 04) fails someone.
