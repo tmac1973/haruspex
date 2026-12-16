@@ -681,6 +681,7 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
 pub const CONFINE_FLAG: &str = "--confine";
 
 /// [`Confine`]'s flag for no network.
+#[cfg(any(target_os = "linux", test))]
 const NO_NETWORK_FLAG: &str = "--no-net";
 
 /// What a confined terminal may reach on disk: a server user's terminal
@@ -700,6 +701,8 @@ pub struct Confine {
     pub no_network: bool,
 }
 
+// Only the Linux launcher and helper (and the tests) read or write these.
+#[cfg(any(target_os = "linux", test))]
 impl Confine {
     fn to_args(&self) -> Vec<OsString> {
         let mut out = vec![OsString::from(CONFINE_FLAG)];
