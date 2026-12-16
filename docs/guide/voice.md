@@ -13,6 +13,10 @@ Voice input works in the Chat tab, the Shell tab's assistant sidebar and the Cod
 
 Hold the microphone button, or hold `F2`, and speak. Let go and what you said is sent as a message. On the button, press `Esc` or move the pointer off it to throw the recording away.
 
+## Talk from a browser
+
+On the web page for Settings → Remote control, or on haruspex-server, push-to-talk records with the microphone of the device you're using, and the computer Haruspex runs on turns it into text. The browser asks to use the microphone the first time; the page has to be open over HTTPS, as it is. Constant listening needs the desktop app.
+
 ## Dictate with constant listening
 
 For brainstorming or a long message, right-click the microphone button and choose **Constant listening**, or press `Shift + F2`. The microphone stays on, and each phrase you say is added to the end of the chat box when you pause. Nothing is sent until you say so, and you can type or edit in the box while it listens.

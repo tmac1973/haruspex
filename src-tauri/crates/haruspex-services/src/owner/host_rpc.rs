@@ -257,6 +257,15 @@ struct VoiceAddUpload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct VoiceTranscribeUpload {
+    upload: String,
+    /// Settings → Audio → Speech model is large-v3-turbo.
+    #[serde(default)]
+    turbo: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LinksCheck {
     notebook_id: String,
     urls: Vec<String>,
@@ -487,6 +496,8 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voice_set_ref_text", HostRpcAccess::Drive),
     ("voice_delete", HostRpcAccess::Drive),
     ("voice_add_upload", HostRpcAccess::Drive),
+    // Push-to-talk from a browser: its recording, as text.
+    ("voice_transcribe_upload", HostRpcAccess::Drive),
     // Notebooks → ⋯ → Check links: through Settings → Network's proxy as
     // stored, never one the browser names.
     ("notebook_links_check", HostRpcAccess::Drive),
@@ -1072,6 +1083,22 @@ async fn call(
             .await?;
             let _ = std::fs::remove_file(&path);
             to_json(voice)
+        }
+        "voice_transcribe_upload" => {
+            let a: VoiceTranscribeUpload = parse(args)?;
+            let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
+            let progress = e.progress();
+            let text = crate::dictation::transcribe_clip(
+                &e.media_host().transcriber,
+                e.models(),
+                &*progress,
+                &stored_overrides(db),
+                &path,
+                a.turbo,
+            )
+            .await;
+            let _ = std::fs::remove_file(&path);
+            to_json(text?)
         }
         "notebook_links_check" => {
             let a: LinksCheck = parse(args)?;

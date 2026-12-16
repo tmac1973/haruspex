@@ -21,6 +21,7 @@ pub mod command_run;
 pub mod command_sandbox;
 pub mod command_scope;
 pub mod dav;
+pub mod dictation;
 pub mod email;
 pub mod env_util;
 pub mod feedback;

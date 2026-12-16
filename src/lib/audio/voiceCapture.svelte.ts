@@ -18,6 +18,17 @@ import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { ListenEvent } from '#lib/ipc/gen/ListenEvent.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { appendPhrase, parseDictation, removeAppended } from '#lib/audio/dictation.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import {
+	cancelBrowserRecording,
+	startBrowserRecording,
+	stopBrowserRecording
+} from '#lib/audio/browserMic.ts';
+
+/** A browser page records with its own microphone, push-to-talk only. */
+export function constantListeningAvailable(): boolean {
+	return isTauriRuntime();
+}
 
 export type VoiceCaptureStatus =
 	'idle' | 'recording' | 'processing' | 'downloading' | 'listening' | 'paused';
@@ -88,6 +99,10 @@ export async function startListening(
 	dictationTarget: DictationTarget
 ): Promise<void> {
 	if (status !== 'idle') return;
+	if (!constantListeningAvailable()) {
+		showToast('Constant listening needs the desktop app: hold the mic button to talk.');
+		return;
+	}
 	status = 'processing';
 	// One event at a time, so a slow send can't race the next phrase.
 	listening ??= listen<ListenEvent>('voice://listen', (e) => {
@@ -270,6 +285,19 @@ async function onListenEvent(e: ListenEvent): Promise<void> {
 
 export async function startVoiceCapture(): Promise<void> {
 	if (status !== 'idle') return;
+	if (!isTauriRuntime()) {
+		// Set first: the button's release may come while the browser asks.
+		status = 'recording';
+		try {
+			await startBrowserRecording();
+			// Let go while the browser was asking: nothing to keep.
+			if (status !== 'recording') await cancelBrowserRecording();
+		} catch (e) {
+			status = 'idle';
+			toastError(`Mic error: ${micMessage(e)}`);
+		}
+		return;
+	}
 	try {
 		const deviceName = getSettings().audioInputDevice || undefined;
 		await invoke('start_recording', { deviceName });
@@ -286,6 +314,11 @@ export async function startVoiceCapture(): Promise<void> {
  */
 export async function cancelVoiceCapture(): Promise<void> {
 	if (status !== 'recording') return;
+	if (!isTauriRuntime()) {
+		await cancelBrowserRecording();
+		status = 'idle';
+		return;
+	}
 	try {
 		await invoke('stop_recording');
 	} catch {
@@ -302,6 +335,7 @@ export async function cancelVoiceCapture(): Promise<void> {
 export async function stopAndTranscribe(): Promise<string | null> {
 	if (status !== 'recording') return null;
 	status = 'processing';
+	if (!isTauriRuntime()) return finishBrowserCapture();
 	try {
 		const audioData = await invoke<number[]>('stop_recording');
 		const ready = await ensureWhisperReady();
@@ -323,6 +357,32 @@ export async function stopAndTranscribe(): Promise<string | null> {
 		status = 'idle';
 		return null;
 	}
+}
+
+/** A browser's push-to-talk: its clip, transcribed where Haruspex runs. */
+async function finishBrowserCapture(): Promise<string | null> {
+	try {
+		const text = await stopBrowserRecording(getSettings().speechModel === 'large-v3-turbo');
+		if (!text) {
+			toastError('No speech detected');
+			return null;
+		}
+		return text;
+	} catch (e) {
+		toastError(`Transcription failed: ${errMessage(e)}`);
+		return null;
+	} finally {
+		status = 'idle';
+	}
+}
+
+/** The browser's refusal, in words: "Permission denied" says little. */
+function micMessage(e: unknown): string {
+	if (e instanceof DOMException && e.name === 'NotAllowedError') {
+		return "the browser wasn't allowed to use the microphone. Allow it in the site's settings.";
+	}
+	if (e instanceof DOMException && e.name === 'NotFoundError') return 'no microphone found.';
+	return errMessage(e);
 }
 
 /**
