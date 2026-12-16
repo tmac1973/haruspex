@@ -73,8 +73,10 @@ impl HeadlessPreview {
         let root = workdir.to_string_lossy();
         match self.server.serve(&key, &root, &rel).await {
             Ok(url) => ToolOutput::ok(format!(
-                "Serving {rel}. The user opens it from its link in this session; it doesn't \
-                 reload by itself. Address on this computer for browser_navigate: {url}"
+                "Serving {rel}. The user opens it with the Preview button this step shows in \
+                 the session; it doesn't reload by itself. Don't give the user the address \
+                 below: it is on the server's own loopback, which their browser can't reach. \
+                 Address for browser_navigate: {url}"
             )),
             Err(e) => ToolOutput::err(format!("Error: {e}")),
         }
@@ -194,6 +196,12 @@ mod tests {
             .await
             .unwrap();
         assert!(!out.is_error, "{}", out.content);
+        // The session's Preview button looks for this start (`CodeSteps.svelte`).
+        assert!(
+            out.content.starts_with("Serving index.html."),
+            "{}",
+            out.content
+        );
         let url = out.content.rsplit(' ').next().unwrap().to_string();
         assert!(url.starts_with("http://127.0.0.1:"), "{url}");
         assert_eq!(

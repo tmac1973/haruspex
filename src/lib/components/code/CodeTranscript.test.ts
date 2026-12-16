@@ -379,7 +379,9 @@ describe('CodeTranscript previews', () => {
 		const messageSteps = {
 			1: [
 				step('p1', 'Opened site/a.html in the preview window on this computer.'),
-				step('p2', '{"error":"Not found"}')
+				step('p2', '{"error":"Not found"}'),
+				// A server's show_preview serves the page for the browser to open.
+				step('p3', 'Serving site/a.html. The user opens it with the Preview button.')
 			]
 		};
 		render(CodeTranscript, {
@@ -392,8 +394,8 @@ describe('CodeTranscript previews', () => {
 			})
 		});
 		const rows = screen.getAllByTestId('previewed');
-		expect(rows).toHaveLength(1);
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		expect(rows).toHaveLength(2);
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Preview' })[1]);
 		expect(openPreview).toHaveBeenCalledWith('s1', '/p/app', 'site/a.html');
 		previewOn.value = false;
 	});
