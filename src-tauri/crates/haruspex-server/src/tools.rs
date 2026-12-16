@@ -235,13 +235,31 @@ impl LogPrSink {
 impl PrSink for LogPrSink {
     fn changed(&self, row: &CodeSessionPr, error: Option<String>) {
         if let Some(error) = error {
-            log::info!("[pr] user {} {}: {error}", self.whose(), row.session_id);
+            log::warn!("[pr] user {} {}: {error}", self.whose(), row.session_id);
         }
     }
     fn event(&self, row: &CodeSessionPr, event: &PrEvent) {
-        log::info!("[pr] user {} {}: {event:?}", self.whose(), row.session_id);
+        log::info!(
+            "[pr] user {} {}: {}",
+            self.whose(),
+            row.session_id,
+            pr_event_summary(event)
+        );
     }
     fn pending(&self, _row: &CodeSessionPr) {}
+}
+
+/// What a PR event was, for the log: its kind and counts. Comment bodies,
+/// authors and check URLs stay out of the server log.
+fn pr_event_summary(event: &PrEvent) -> String {
+    match event {
+        PrEvent::ChecksFailed { checks, .. } => format!("checks failed ({})", checks.len()),
+        PrEvent::ChecksPassed { .. } => "checks passed".into(),
+        PrEvent::Conflict { .. } => "conflict".into(),
+        PrEvent::Comments { comments } => format!("{} new comment(s)", comments.len()),
+        PrEvent::Merged => "merged".into(),
+        PrEvent::Closed => "closed".into(),
+    }
 }
 
 /// The watchers' host. There is no window to tell of an event; it is in the
@@ -342,8 +360,9 @@ pub fn notifier(
 }
 
 impl haruspex_core::notify::Notifier for LogNotifier {
-    fn notify(&self, title: &str, body: &str) {
-        log::info!("[notice] {title}: {body}");
+    fn notify(&self, title: &str, _body: &str) {
+        // The title only: a body can carry what a job read or wrote.
+        log::info!("[notice] {title}");
     }
 }
 

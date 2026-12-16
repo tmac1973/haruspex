@@ -51,6 +51,7 @@ use crate::jobs::pipelines::{
 };
 use crate::jobs::specs::assets as assets_spec;
 use crate::jobs::specs::models as models_spec;
+use crate::sync_util::LockExt;
 use crate::tools::{QuestionOptionDetail, ReviewEditorRequest, UserQuestionRequest};
 
 use checks::{
@@ -294,32 +295,33 @@ impl Planner<'_> {
 
     /// Close `stage` with `summary`, and under it what its turns answered.
     fn finish(&self, stage: i64, summary: &str) {
-        let notes = self.notes.lock().ok().and_then(|mut n| n.remove(&stage));
+        let notes = self.notes.lock_or_recover().remove(&stage);
         let output = match notes {
             Some(notes) if !notes.is_empty() => {
                 format!("{summary}\n\n---\n\n{}", notes.join("\n\n---\n\n"))
             }
             _ => summary.to_string(),
         };
-        let stats = self.stats.lock().ok().and_then(|mut s| s.remove(&stage));
+        let stats = self.stats.lock_or_recover().remove(&stage);
         self.ctx.finish_step(stage, &output, stats.as_ref());
     }
 
     fn record(&self, stage: i64, res: &AgentTurnResult, elapsed_ms: i64) {
         let note = res.final_answer.trim();
         if !note.is_empty() {
-            if let Ok(mut notes) = self.notes.lock() {
-                notes.entry(stage).or_default().push(note.to_string());
-            }
+            self.notes
+                .lock_or_recover()
+                .entry(stage)
+                .or_default()
+                .push(note.to_string());
         }
         let spent = step_stats_from_turn(res, elapsed_ms);
-        if let Ok(mut stats) = self.stats.lock() {
-            let total = match stats.get(&stage) {
-                Some(so_far) => add_step_stats(so_far, &spent),
-                None => spent,
-            };
-            stats.insert(stage, total);
-        }
+        let mut stats = self.stats.lock_or_recover();
+        let total = match stats.get(&stage) {
+            Some(so_far) => add_step_stats(so_far, &spent),
+            None => spent,
+        };
+        stats.insert(stage, total);
     }
 
     fn path(&self, rel: &str) -> Option<PathBuf> {
@@ -985,9 +987,7 @@ impl Planner<'_> {
         match verify::verify_plan(lite, &mut review).await {
             Ok(outcome) => {
                 let summary = verification_summary(lite, &outcome);
-                if let Ok(mut review) = self.review.lock() {
-                    *review = Some(summary.findings);
-                }
+                *self.review.lock_or_recover() = Some(summary.findings);
                 self.finish(VERIFY, &summary.message);
                 Ok(())
             }
@@ -1146,7 +1146,7 @@ impl Planner<'_> {
     }
 
     fn specs(&self) -> std::sync::MutexGuard<'_, SpecsMade> {
-        self.specs.lock().unwrap_or_else(|e| e.into_inner())
+        self.specs.lock_or_recover()
     }
 
     /// Write `text` at `rel` in the working folder, making its folder.
@@ -1545,7 +1545,7 @@ impl Planner<'_> {
         }
         // "Reviewed and imperfect" and "nothing has looked at this" are
         // different states, and only the second is unsafe.
-        let Some(open_findings) = self.review.lock().ok().and_then(|r| r.clone()) else {
+        let Some(open_findings) = self.review.lock_or_recover().clone() else {
             return "Not started — verification did not run, so nothing has checked this plan"
                 .into();
         };

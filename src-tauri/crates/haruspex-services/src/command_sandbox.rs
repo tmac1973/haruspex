@@ -1763,9 +1763,10 @@ fn folders_above(cwd: &Path) -> Vec<PathBuf> {
 #[cfg(windows)]
 fn see_folders_above(cwd: &Path) {
     use crate::python_container::{grant_sandbox_see, sandbox_sees};
+    use crate::sync_util::LockExt;
     static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     for folder in folders_above(cwd) {
-        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut done = DONE.lock_or_recover();
         if done.contains(&folder) {
             continue;
         }
