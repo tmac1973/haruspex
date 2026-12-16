@@ -26,7 +26,8 @@ import {
 	generateRemoteToken,
 	guestBase,
 	guestLink,
-	linkHostName
+	linkHostName,
+	namesServerPort
 } from '#lib/remote/api.ts';
 
 const RUNNING = { running: true, port: 8788, bindAll: true, sessions: 0 };
@@ -199,5 +200,16 @@ describe('the link the host hands out', () => {
 		// A 2×2 with the top-left and bottom-right dark.
 		const path = qrPath({ size: 2, modules: [true, false, false, true] });
 		expect(path).toBe('M0 0h1v1h-1zM1 1h1v1h-1z');
+	});
+});
+
+describe('a link that goes straight to the server', () => {
+	it('names the server port, unlike a reverse proxy in front of it', () => {
+		// A bare Link address gets the server's port: on a server listening on
+		// this computer only, nobody else can open it.
+		expect(namesServerPort(guestBase('demogorgon', null, 8790), 8790)).toBe(true);
+		expect(namesServerPort('https://chat.example.com', 8790)).toBe(false);
+		expect(namesServerPort('https://chat.example.com:8443', 8790)).toBe(false);
+		expect(namesServerPort(null, 8790)).toBe(false);
 	});
 });

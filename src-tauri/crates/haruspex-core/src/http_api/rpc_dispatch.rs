@@ -316,6 +316,28 @@ async fn read_args(
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid JSON: {e}")))
 }
 
+/// An administrator's commands that only read, which the settings pages ask
+/// for as they open or every few seconds (Settings → Guest chat polls its
+/// status and guests): logged at debug, so the log keeps what changed.
+const ADMIN_READS: &[&str] = &[
+    "owner_api_status",
+    "owner_clients_list",
+    "owner_trusted_hosts",
+    "users_list",
+    "users_shell_options",
+    "audit_log_list",
+    "remote_status",
+    "remote_lan_address",
+    "remote_link_qr",
+    "remote_trusted_hosts",
+    "remote_sessions",
+    "skills_list",
+    "skill_read",
+    "skills_shipped",
+    "camera_watch_status",
+    "camera_events_list",
+];
+
 /// Dispatch `POST /api/v1/rpc/{cmd}` with strict Owner/Guest RBAC enforcement.
 ///
 /// The caller is authenticated before the body is read, so only an owner's
@@ -1118,7 +1140,11 @@ async fn dispatch(
                     return resp;
                 }
                 if access == crate::http_api::HostRpcAccess::Admin {
-                    log::info!("[api] device {device}: {cmd}");
+                    if ADMIN_READS.contains(&cmd.as_str()) {
+                        log::debug!("[api] device {device}: {cmd}");
+                    } else {
+                        log::info!("[api] device {device}: {cmd}");
+                    }
                 }
                 let caller = crate::http_api::HostRpcCaller {
                     user_id: role.user_id().map(str::to_string),

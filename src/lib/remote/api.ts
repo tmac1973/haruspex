@@ -162,6 +162,20 @@ export function guestBase(
 }
 
 /**
+ * Whether a link at `base` goes straight to the server's own `port`, rather
+ * than to a reverse proxy in front of it. While the server listens on this
+ * computer only, such a link reaches nobody on another device.
+ */
+export function namesServerPort(base: string | null, port: number): boolean {
+	if (!base) return false;
+	try {
+		return new URL(base).port === String(port);
+	} catch {
+		return false;
+	}
+}
+
+/**
  * A URL-safe token with 160 bits of entropy — enough that guessing it is not a
  * strategy, short enough to survive being retyped from a phone screen if the
  * QR code (phase 04) fails someone.
