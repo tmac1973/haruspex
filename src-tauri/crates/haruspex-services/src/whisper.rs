@@ -216,6 +216,7 @@ impl WhisperServer {
             stderr_level: Level::Info,
             health_url: health_url(self.port),
             accept_any: false,
+            health_timeout: crate::sidecar_util::timing::HEALTH_POLL_TIMEOUT,
         };
         start_sidecar(host, spec, &self.child, &self.status, &self.log_buffer).await
     }

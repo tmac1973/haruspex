@@ -407,6 +407,8 @@ pub struct SidecarStart {
     pub health_url: String,
     /// Count any HTTP answer as up; see `watch_health`.
     pub accept_any: bool,
+    /// How long it may take to answer before it counts as failed.
+    pub health_timeout: Duration,
 }
 
 /// Free the port, spawn the sidecar and start its log reader and health
@@ -446,7 +448,7 @@ pub async fn start_sidecar(
         status,
         spec.health_url,
         name,
-        timing::HEALTH_POLL_TIMEOUT,
+        spec.health_timeout,
         spec.accept_any,
     );
     Ok(())

@@ -14,7 +14,8 @@ use tokio::time::sleep;
 
 use crate::sidecar_util::{
     base_url, clear_logs, kill_child, new_log_buffer, ports, require_ready, resource_roots,
-    snapshot_logs, start_sidecar, LogBuffer, SidecarHost, SidecarStart, SidecarStatus, LOOPBACK,
+    snapshot_logs, start_sidecar, timing, LogBuffer, SidecarHost, SidecarStart, SidecarStatus,
+    LOOPBACK,
 };
 
 const TTS_PORT: u16 = ports::TTS;
@@ -23,8 +24,11 @@ const TTS_PORT: u16 = ports::TTS;
 /// `SidecarStatus` so all three sidecars share one wire shape.
 type TtsStatus = SidecarStatus;
 
-/// How long `start_and_wait` waits for koko to load its model: 30 s.
-const READY_ATTEMPTS: usize = 60;
+/// How long `start_and_wait` waits for koko to load its model.
+const READY_WAIT: Duration = timing::HEALTH_POLL_TIMEOUT;
+/// How long it waits when koko first has to download its model and voices
+/// (about 350 MB), as a server or an install without them does.
+const DOWNLOAD_WAIT: Duration = timing::HEALTH_POLL_TIMEOUT_SLOW;
 const READY_INTERVAL: Duration = Duration::from_millis(500);
 
 /// The koko sidecar.
@@ -32,6 +36,8 @@ pub struct KokoServer {
     child: Mutex<Option<SidecarChild>>,
     status: Arc<Mutex<TtsStatus>>,
     log_buffer: LogBuffer,
+    /// How long the start under way may take: longer while koko downloads.
+    ready_wait: std::sync::Mutex<Duration>,
 }
 
 impl Default for KokoServer {
@@ -85,6 +91,7 @@ impl KokoServer {
             child: Mutex::new(None),
             status: Arc::new(Mutex::new(TtsStatus::Stopped)),
             log_buffer: new_log_buffer(),
+            ready_wait: std::sync::Mutex::new(READY_WAIT),
         }
     }
 
@@ -114,6 +121,18 @@ impl KokoServer {
         let model_path =
             resolve_koko_path(&roots, &app_data_dir, "checkpoints", "kokoro-v1.0.onnx");
         let data_path = resolve_koko_path(&roots, &app_data_dir, "data", "voices-v1.0.bin");
+        let downloads = [&model_path, &data_path]
+            .into_iter()
+            .any(|p| p.as_deref().is_some_and(|p| !p.exists()));
+        let wait = if downloads {
+            info!("koko is downloading its model and voices first (about 350 MB)");
+            DOWNLOAD_WAIT
+        } else {
+            READY_WAIT
+        };
+        if let Ok(mut w) = self.ready_wait.lock() {
+            *w = wait;
+        }
 
         let mut args: Vec<String> = Vec::new();
         if let Some(p) = &model_path {
@@ -164,6 +183,7 @@ impl KokoServer {
             stderr_level: Level::Warn,
             health_url: format!("{}/", base_url(TTS_PORT)),
             accept_any: true,
+            health_timeout: wait,
         };
         start_sidecar(host, spec, &self.child, &self.status, &self.log_buffer).await
     }
@@ -186,9 +206,13 @@ impl KokoServer {
         data_dir: Option<&Path>,
     ) -> Result<(), String> {
         self.start(host, data_dir).await?;
-        for _ in 0..READY_ATTEMPTS {
-            if self.is_ready().await {
-                return Ok(());
+        let wait = self.ready_wait.lock().map_or(READY_WAIT, |w| *w);
+        let deadline = tokio::time::Instant::now() + wait;
+        while tokio::time::Instant::now() < deadline {
+            match &*self.status.lock().await {
+                TtsStatus::Ready => return Ok(()),
+                TtsStatus::Error(e) => return Err(format!("TTS server failed: {e}")),
+                _ => {}
             }
             sleep(READY_INTERVAL).await;
         }

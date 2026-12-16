@@ -318,8 +318,17 @@ sudo systemctl start haruspex-server
 npm run build                                   # the web client, into build/
 cd src-tauri
 cargo build --release -p haruspex-server
+# The sidecars sit beside the program, as in the tarball (after dev-setup.sh)
+for bin in binaries/haruspex-*-x86_64-unknown-linux-gnu; do
+  name=$(basename "$bin" -x86_64-unknown-linux-gnu)
+  ln -sfn "../../$bin" "target/release/$name"
+done
+ln -sfn ../../binaries target/release/binaries
 ./target/release/haruspex-server --resources target/release --web ../build --pair laptop --admin
 ```
+
+Without the sidecars beside it, the server runs but can't start speech,
+voice input, the bundled image engine or the media tools.
 
 On a server with users (see Users below), add an admin with `add-user`
 instead of `--pair`.

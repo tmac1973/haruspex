@@ -39,7 +39,10 @@ impl KokoSpeech {
             self.koko
                 .start_and_wait(&self.host, self.data_dir.as_deref())
                 .await
-                .map_err(|_| "The speech engine didn't start.".to_string())?;
+                .map_err(|e| {
+                    log::warn!("[speak] the speech engine didn't start: {e}");
+                    "The speech engine didn't start.".to_string()
+                })?;
         }
         let client = crate::sidecar_util::http_client(Duration::from_secs(120));
         let response =
