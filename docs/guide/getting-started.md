@@ -35,13 +35,13 @@ To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Yo
 
 ## The main tabs
 
-| Tab       | What it is for                                                                                                                                                                                       |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Home**  | Cards at a glance: running jobs, and Code sessions that need you (see the `home` page).                                                                                                              |
-| **Chat**  | Ask questions. The assistant can search the web, read and write files in a working folder, run Python, look at images, and use your email, calendar or other connected services if you turn them on. |
-| **Jobs**  | Save a task and run it later, by hand or on a schedule: research, audit, guided planning, autonomous coding and asset generation.                                                                    |
-| **Shell** | A real terminal with an assistant beside it. Read-only by default: it suggests commands for you to run.                                                                                              |
-| **Code**  | A coding agent that works in one project folder: it edits files and runs commands, showing diffs and command output. On Windows, inside WSL.                                                         |
+| Tab | What it is for |
+|---|---|
+| **Home** | Cards at a glance: running jobs, and Code sessions that need you (see the `home` page). |
+| **Chat** | Ask questions. The assistant can search the web, read and write files in a working folder, run Python, look at images, and use your email, calendar or other connected services if you turn them on. |
+| **Jobs** | Save a task and run it later, by hand or on a schedule: research, audit, guided planning, autonomous coding and asset generation. |
+| **Shell** | A real terminal with an assistant beside it. Read-only by default: it suggests commands for you to run. |
+| **Code** | A coding agent that works in one project folder: it edits files and runs commands, showing diffs and command output. On Windows, inside WSL. |
 
 A dot on a tab means it is working. Lean mode shows Chat and Jobs only (see the `lean-mode` page).
 
