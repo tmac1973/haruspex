@@ -186,13 +186,18 @@ impl DavAccount {
     /// account half-filled-in produces a message about the missing field
     /// instead of a 401.
     pub fn is_usable(&self) -> bool {
+        self.enabled && self.has_credentials()
+    }
+
+    /// Whether the form holds enough to authenticate, switched on or not.
+    /// Settings' Check uses this: a new account starts off, and a check that
+    /// works is what turns it on.
+    pub fn has_credentials(&self) -> bool {
+        let secret = !self.password.is_empty() || self.password_ref.is_some();
         if self.is_link() || self.is_google() {
-            return self.enabled && (!self.password.is_empty() || self.password_ref.is_some());
+            return secret;
         }
-        self.enabled
-            && !self.address.trim().is_empty()
-            && !self.username.trim().is_empty()
-            && (!self.password.is_empty() || self.password_ref.is_some())
+        !self.address.trim().is_empty() && !self.username.trim().is_empty() && secret
     }
 
     /// The account's secret — password, link or refresh token — read from the
@@ -340,6 +345,27 @@ mod tests {
         };
         assert!(bare.auth_header().starts_with("Basic "));
         assert_ne!(bare.auth_header(), account().auth_header());
+    }
+
+    #[test]
+    fn a_new_account_switched_off_can_still_be_checked() {
+        let off = DavAccount {
+            enabled: false,
+            ..account()
+        };
+        assert!(off.has_credentials());
+        assert!(!off.is_usable());
+        assert!(DavAccount {
+            enabled: false,
+            ..link()
+        }
+        .has_credentials());
+        assert!(!DavAccount {
+            enabled: false,
+            address: String::new(),
+            ..account()
+        }
+        .has_credentials());
     }
 
     #[test]
