@@ -11,7 +11,7 @@
 import type { GenerateOptions, ImageBackend } from '#lib/image/backend.ts';
 import type { ImageBackendKind, ImageModelEntry, ImageResult } from '#lib/image/types.ts';
 import { entryConfigKey } from '#lib/generation/entry.ts';
-import { entryOfKind } from '#lib/image/entries.ts';
+import { imageEntryOfKind } from '#lib/image/entries.ts';
 
 type Factory = (entry: ImageModelEntry) => ImageBackend;
 
@@ -71,10 +71,10 @@ export function backendForEntry(entry: ImageModelEntry): ImageBackend | undefine
 	return backend;
 }
 
-/** `kind`'s backend, built from the first image model on that kind (`entryOfKind`). */
+/** `kind`'s backend, built from the first image model on that kind (`imageEntryOfKind`). */
 export function getImageBackend(kind: ImageBackendKind): ImageBackend | undefined {
 	if (kind === 'none') return kinds.get('none')?.fixed;
-	return backendForEntry(entryOfKind(kind));
+	return backendForEntry(imageEntryOfKind(kind));
 }
 
 /** Each registered kind's backend, in registration order. */

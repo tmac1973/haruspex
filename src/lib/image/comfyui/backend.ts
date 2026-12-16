@@ -48,14 +48,14 @@ import { uploadImage, uploadInpaint } from '#lib/comfyui/upload.ts';
 import { UPSCALE_OUTPUT, upscaleGraph, upscalerOf } from '#lib/image/comfyui/upscale.ts';
 import { resumePrompt, run } from '#lib/comfyui/run.ts';
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
-import { entryApiKey } from '#lib/image/entries.ts';
+import { imageEntryApiKey } from '#lib/image/entries.ts';
 import { toolchestKeyFor } from '#lib/toolchest/models.ts';
 
 /** What a custom workflow samples with when a request says nothing. */
 export const DEFAULT_SAMPLER: SamplerSettings = { name: 'euler_ancestral', steps: 28, cfg: 7 };
 
 async function config(entry: ImageModelEntry): Promise<api.ClientConfig> {
-	return { baseUrl: entry.url, apiKey: await entryApiKey(entry) };
+	return { baseUrl: entry.url, apiKey: await imageEntryApiKey(entry) };
 }
 
 /**

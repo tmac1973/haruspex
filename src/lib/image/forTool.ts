@@ -15,7 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ImageJobHandle } from '#lib/image/backend.ts';
 import type { ImageResultCheck } from '#lib/ipc/gen/ImageResultCheck.ts';
 import { backendForEntry } from '#lib/image/registry.ts';
-import { entryForHandle, imageEntries } from '#lib/image/entries.ts';
+import { imageEntryForHandle, imageEntries } from '#lib/image/entries.ts';
 import { needOf, routeImage, upscaleNeed, type RouteOptions } from '#lib/image/route.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
@@ -252,7 +252,7 @@ export async function resumeForTool(
 	handle: ImageJobHandle,
 	opts: ForToolOptions = {}
 ): Promise<ToolImage> {
-	const entry = entryForHandle(handle);
+	const entry = imageEntryForHandle(handle);
 	const backend = entry ? backendForEntry(entry) : undefined;
 	if (!backend?.resume) {
 		throw new ImageBackendError('unconfigured', `${handle.backend} can't pick a job up again.`);

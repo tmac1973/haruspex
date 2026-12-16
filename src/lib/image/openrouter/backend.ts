@@ -31,7 +31,7 @@ import { imageDataUrl, isFullyOpaque, readCachedImage } from '#lib/image/bytes.t
 import { formatUsd } from '#lib/utils/format.ts';
 import { fromBase64 } from '#lib/image/local/adapter.ts';
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
-import { entryApiKey } from '#lib/image/entries.ts';
+import { imageEntryApiKey } from '#lib/image/entries.ts';
 import { toImageResult } from '#lib/image/result.ts';
 import { recordSpend } from '#lib/generation/spend.svelte.ts';
 import type { GenerateOptions, ImageBackend, ProbeResult } from '#lib/image/backend.ts';
@@ -161,7 +161,7 @@ async function chosenModel(
 
 /** The key `entry` sends, or why it has none. */
 async function keyOf(entry: ImageModelEntry): Promise<string> {
-	const key = (await entryApiKey(entry)).trim();
+	const key = (await imageEntryApiKey(entry)).trim();
 	if (!key) {
 		throw new ImageBackendError(
 			'unconfigured',
@@ -293,7 +293,7 @@ async function probeEntry(entry: ImageModelEntry): Promise<ProbeResult> {
 		return { ok: false, detail: errMessage(e) };
 	}
 	const options = modelOptions(models);
-	const key = (await entryApiKey(entry)).trim();
+	const key = (await imageEntryApiKey(entry)).trim();
 	if (!key) {
 		return {
 			ok: false,

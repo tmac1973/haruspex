@@ -12,6 +12,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { FeedbackEntry } from '#lib/harnessFeedback/report.ts';
 import type { AgentFeedbackExport } from '#lib/ipc/gen/AgentFeedbackExport.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
@@ -169,7 +170,7 @@ export async function shareReports(reports: readonly StoredReport[]): Promise<Sh
 	});
 	const folder = saved.path.replace(/[\\/][^\\/]*$/, '');
 	const zipName = saved.path.slice(folder.length + 1);
-	await invoke('folder_open', { path: folder });
+	await rpc.folder_open({ path: folder });
 	const body = await redact(issueSummary(reports, zipName));
 	await invoke('open_url', { url: issueUrl(reports, body, reports[0]?.os ?? '') });
 	return saved;

@@ -4,7 +4,7 @@
  * The webview needs it back to show the link and QR code, so it is one of the
  * two kinds of secret `secret_get` will read (inference keys are the other).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { settingSecret } from '#lib/stores/settingSecrets.ts';
@@ -29,7 +29,7 @@ export async function getRemoteToken(): Promise<string> {
 	const s = getSettings();
 	if (s.remoteAccessTokenSaved) {
 		try {
-			const stored = await invoke<string | null>('secret_get', { key: KEY });
+			const stored = await rpc.secret_get({ key: KEY });
 			if (stored) return stored;
 		} catch (e) {
 			console.warn('Could not read the remote-access token from the secret store:', e);

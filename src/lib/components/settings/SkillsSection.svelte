@@ -13,7 +13,6 @@
 	 */
 	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { onMount } from 'svelte';
-	import { invoke } from '@tauri-apps/api/core';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
@@ -91,7 +90,7 @@
 
 	async function openFolder(path: string) {
 		try {
-			await invoke('folder_open', { path });
+			await rpc.folder_open({ path });
 		} catch (e) {
 			loadError = errMessage(e);
 		}
@@ -99,7 +98,7 @@
 
 	async function openUserFolder() {
 		try {
-			await openFolder(await invoke<string>('skills_user_dir'));
+			await openFolder(await rpc.skills_user_dir());
 		} catch (e) {
 			loadError = errMessage(e);
 		}

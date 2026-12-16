@@ -8,7 +8,7 @@
  * path waits for that load first (`apiKeysReady`), so a request made during
  * startup still carries its key.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -46,7 +46,7 @@ export function apiKeysReady(): Promise<void> {
 		for (const k of getApiKeys()) {
 			if (!k.stored || rememberedApiKey(k.id) !== undefined) continue;
 			try {
-				const value = await invoke<string | null>('secret_get', { key: apiKeySecretKey(k.id) });
+				const value = await rpc.secret_get({ key: apiKeySecretKey(k.id) });
 				if (value) {
 					rememberApiKey(k.id, value);
 				} else {

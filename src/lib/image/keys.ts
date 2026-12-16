@@ -12,7 +12,7 @@
  * is deleted only once its named key exists.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import {
 	forgetLegacyImageFields,
@@ -71,7 +71,7 @@ async function move(k: OldKey, old: LegacyImageFields): Promise<void> {
 	const url = normalizeServerUrl(old[k.url] ?? '');
 	const inline = (old[k.inline] ?? '').trim();
 	// Throws when the store can't be read: nothing is deleted then.
-	const stored = ((await invoke<string | null>('secret_get', { key: k.secret })) ?? '').trim();
+	const stored = ((await rpc.secret_get({ key: k.secret })) ?? '').trim();
 	for (const value of new Set([inline, stored])) {
 		if (!value) continue;
 		const id = namedKeyHolding(value) ?? (await addStoredApiKey(k.name, value));

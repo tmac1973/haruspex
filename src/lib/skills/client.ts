@@ -9,7 +9,6 @@
  *    overridden by a same-named skill, and not switched off.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { BackendOverride } from '#lib/api.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -150,7 +149,7 @@ export function readSkillFile(
 	path: string,
 	projectRoot?: string | null
 ): Promise<string> {
-	return invoke<string>('skill_read_file', { name, path, ...searchArgs(projectRoot) });
+	return rpc.skill_read_file({ name, path, ...searchArgs(projectRoot) });
 }
 
 /**
@@ -161,7 +160,7 @@ export function draftSkill(
 	request: SkillWriteRequest,
 	projectRoot?: string | null
 ): Promise<SkillDraft> {
-	return invoke<SkillDraft>('skill_draft', { request, ...searchArgs(projectRoot) });
+	return rpc.skill_draft({ request, ...searchArgs(projectRoot) });
 }
 
 /** Write the text the user approved; resolves to the file written. */
@@ -170,17 +169,17 @@ export function saveSkill(
 	text: string,
 	projectRoot?: string | null
 ): Promise<string> {
-	return invoke<string>('skill_save', { request, text, ...searchArgs(projectRoot) });
+	return rpc.skill_save({ request, text, ...searchArgs(projectRoot) });
 }
 
 /** Where `write_agents_md` writes for a shell in `cwd`, and what is there now. */
 export function draftAgentsMd(cwd: string): Promise<AgentsMdDraft> {
-	return invoke<AgentsMdDraft>('agents_md_draft', { cwd });
+	return rpc.agents_md_draft({ cwd });
 }
 
 /** Write the repo's AGENTS.md as the user approved it; resolves to its path. */
 export function saveAgentsMd(cwd: string, text: string): Promise<string> {
-	return invoke<string>('agents_md_save', { cwd, text });
+	return rpc.agents_md_save({ cwd, text });
 }
 
 /**

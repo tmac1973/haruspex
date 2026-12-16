@@ -3,8 +3,7 @@
  * (Settings → Inference → Server) and the bundled image engine. Main window
  * only: it holds their state.
  */
-import { invoke } from '@tauri-apps/api/core';
-import type { ImageEngineStatus } from '#lib/ipc/gen/ImageEngineStatus.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { ServersOp } from '#lib/engine/types.ts';
 import {
 	getServerState,
@@ -46,9 +45,9 @@ export async function dispatchServers(op: ServersOp): Promise<unknown> {
 			return { stopped: running };
 		}
 		case 'imageEngine.stop': {
-			const before = await invoke<ImageEngineStatus>('image_engine_status');
+			const before = await rpc.image_engine_status();
 			const running = before.status.type !== 'Stopped';
-			await invoke('image_engine_stop');
+			await rpc.image_engine_stop();
 			return { stopped: running };
 		}
 		default:

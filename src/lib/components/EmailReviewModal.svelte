@@ -22,7 +22,8 @@
 		stagedIds
 	} from '#lib/stores/emailReview.svelte.ts';
 	import { keptAttachments, messageBody, previewHtml, sentSize } from '#lib/email/draftSend.ts';
-	import { dropParts, formatSize, MAX_MESSAGE_BYTES, stagePart } from '#lib/email/parts.ts';
+	import { dropParts, MAX_MESSAGE_BYTES, stagePart } from '#lib/email/parts.ts';
+	import { formatBytes } from '#lib/utils/format.ts';
 	import type { OutgoingMessage } from '#lib/ipc/gen/OutgoingMessage.ts';
 	import type { SendOutcome } from '#lib/ipc/gen/SendOutcome.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -221,7 +222,7 @@
 				<div class="files" aria-label="Attachments">
 					{#each attachments as a (a.partId)}
 						<span class="chip">
-							📎 {a.name} <span class="size">{formatSize(a.size)}</span>
+							📎 {a.name} <span class="size">{formatBytes(a.size)}</span>
 							<button
 								type="button"
 								class="chip-x"
@@ -245,8 +246,8 @@
 			{#if size > 0}
 				<p class="total" class:error-text={tooLarge}>
 					{tooLarge
-						? `The files add up to ${formatSize(size)}, over the ${formatSize(MAX_MESSAGE_BYTES)} an email can carry.`
-						: `Files: ${formatSize(size)}`}
+						? `The files add up to ${formatBytes(size)}, over the ${formatBytes(MAX_MESSAGE_BYTES)} an email can carry.`
+						: `Files: ${formatBytes(size)}`}
 				</p>
 			{/if}
 			{#if pending.draft.skipped?.length}

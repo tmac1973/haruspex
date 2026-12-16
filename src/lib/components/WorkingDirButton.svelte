@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { getWorkingDir, setWorkingDir } from '#lib/stores/chat.svelte.ts';
@@ -69,7 +69,7 @@
 		closeMenu();
 		if (!workingDir) return;
 		try {
-			await invoke('folder_open', { path: workingDir });
+			await rpc.folder_open({ path: workingDir });
 		} catch (e) {
 			console.error('Failed to open folder:', e);
 		}

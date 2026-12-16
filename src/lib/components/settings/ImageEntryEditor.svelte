@@ -40,8 +40,8 @@
 	import { backendForEntry } from '#lib/image/index.ts';
 	import {
 		IMAGE_BACKEND_LABEL,
-		entryApiKey,
-		entryById,
+		imageEntryApiKey,
+		imageEntryById,
 		imageEntries,
 		renameImageModel,
 		saveImageCaps,
@@ -124,19 +124,19 @@
 	// svelte-ignore state_referenced_locally
 	const ed = new EntryEditor<ImageModelEntry, ProbeResult>({
 		initial: entry,
-		current: () => entryById(id) ?? entry,
+		current: () => imageEntryById(id) ?? entry,
 		update: (p) => updateImageModel(id, p),
 		rename: (n) => renameImageModel(id, n),
 		onChange: () => onChange(),
 		// The bundled engine's probe only reads its status, so it runs as soon
 		// as a model is chosen: the tools try an entry no probe has answered last.
 		canProbe: ({ url }) =>
-			(!!server && !!url.trim()) || isOpenRouter || (isLocal && !!entryById(id)?.model.trim()),
+			(!!server && !!url.trim()) || isOpenRouter || (isLocal && !!imageEntryById(id)?.model.trim()),
 		errorResult: (detail) => ({ ok: false, detail }),
 		runProbe: async (saved) => {
 			const b = backendForEntry(saved);
 			if (!b) throw new Error(`${IMAGE_BACKEND_LABEL[saved.backend]} isn't in this build.`);
-			apiKey = await entryApiKey(saved);
+			apiKey = await imageEntryApiKey(saved);
 			if (saved.backend === 'lemonade') useLemonadeServer({ baseUrl: saved.url, apiKey });
 			const result = await b.probe();
 			if (result.models) {

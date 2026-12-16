@@ -6,6 +6,9 @@ import { IPC } from '#lib/ipc/commands.ts';
 import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
 import type { AccountIdArgs } from '#lib/ipc/gen/AccountIdArgs.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
+import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
+import type { AgentsMdDraftArgs } from '#lib/ipc/gen/AgentsMdDraftArgs.ts';
+import type { AgentsMdSaveArgs } from '#lib/ipc/gen/AgentsMdSaveArgs.ts';
 import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
 import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
@@ -38,6 +41,7 @@ import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
 import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
 import type { ChatTurnAck } from '#lib/ipc/gen/ChatTurnAck.ts';
 import type { ChatTurnRunningArgs } from '#lib/ipc/gen/ChatTurnRunningArgs.ts';
+import type { CheckReport } from '#lib/ipc/gen/CheckReport.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
 import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
 import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
@@ -88,6 +92,7 @@ import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
+import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
@@ -96,6 +101,12 @@ import type { GoogleSignInArgs } from '#lib/ipc/gen/GoogleSignInArgs.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
+import type { ImageCheckArgs } from '#lib/ipc/gen/ImageCheckArgs.ts';
+import type { ImageContactSheetArgs } from '#lib/ipc/gen/ImageContactSheetArgs.ts';
+import type { ImageEffectiveProfileArgs } from '#lib/ipc/gen/ImageEffectiveProfileArgs.ts';
+import type { ImageEngineStatus } from '#lib/ipc/gen/ImageEngineStatus.ts';
+import type { ImageExtractPaletteArgs } from '#lib/ipc/gen/ImageExtractPaletteArgs.ts';
+import type { ImageNormalizeArgs } from '#lib/ipc/gen/ImageNormalizeArgs.ts';
 import type { ImageRehydrateLocalArgs } from '#lib/ipc/gen/ImageRehydrateLocalArgs.ts';
 import type { ImageRow } from '#lib/ipc/gen/ImageRow.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
@@ -112,6 +123,8 @@ import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { Light } from '#lib/ipc/gen/Light.ts';
 import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
+import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
+import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
 import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
 import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
@@ -121,6 +134,7 @@ import type { References } from '#lib/ipc/gen/References.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
+import type { SecretKeyArgs } from '#lib/ipc/gen/SecretKeyArgs.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
@@ -132,9 +146,13 @@ import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts';
 import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
+import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
+import type { SkillDraftArgs } from '#lib/ipc/gen/SkillDraftArgs.ts';
 import type { SkillNameArgs } from '#lib/ipc/gen/SkillNameArgs.ts';
 import type { SkillReadArgs } from '#lib/ipc/gen/SkillReadArgs.ts';
+import type { SkillReadFileArgs } from '#lib/ipc/gen/SkillReadFileArgs.ts';
 import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
+import type { SkillSaveArgs } from '#lib/ipc/gen/SkillSaveArgs.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
@@ -144,6 +162,12 @@ import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
 
 export const rpc = {
+	agents_md_draft(args: AgentsMdDraftArgs): Promise<AgentsMdDraft> {
+		return callRpc<AgentsMdDraft>(IPC.agents_md_draft, { ...args });
+	},
+	agents_md_save(args: AgentsMdSaveArgs): Promise<string> {
+		return callRpc<string>(IPC.agents_md_save, { ...args });
+	},
 	app_update_check(): Promise<AppUpdateOffer | null> {
 		return callRpc<AppUpdateOffer | null>(IPC.app_update_check);
 	},
@@ -395,6 +419,9 @@ export const rpc = {
 	email_test_smtp(args: EmailAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.email_test_smtp, { ...args });
 	},
+	folder_open(args: FolderOpenArgs): Promise<void> {
+		return callRpc<void>(IPC.folder_open, { ...args });
+	},
 	generation_spend_adopt(args: GenerationSpendAdoptArgs): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_adopt, { ...args });
 	},
@@ -421,6 +448,30 @@ export const rpc = {
 	},
 	host_folder_list(args: HostFolderListArgs): Promise<HostFolderListing> {
 		return callRpc<HostFolderListing>(IPC.host_folder_list, { ...args });
+	},
+	image_check(args: ImageCheckArgs): Promise<CheckReport> {
+		return callRpc<CheckReport>(IPC.image_check, { ...args });
+	},
+	image_contact_sheet(args: ImageContactSheetArgs): Promise<Array<number>> {
+		return callRpc<Array<number>>(IPC.image_contact_sheet, { ...args });
+	},
+	image_default_profile(): Promise<NormalizeProfile> {
+		return callRpc<NormalizeProfile>(IPC.image_default_profile);
+	},
+	image_effective_profile(args: ImageEffectiveProfileArgs): Promise<NormalizeProfile> {
+		return callRpc<NormalizeProfile>(IPC.image_effective_profile, { ...args });
+	},
+	image_engine_status(): Promise<ImageEngineStatus> {
+		return callRpc<ImageEngineStatus>(IPC.image_engine_status);
+	},
+	image_engine_stop(): Promise<void> {
+		return callRpc<void>(IPC.image_engine_stop);
+	},
+	image_extract_palette(args: ImageExtractPaletteArgs): Promise<Array<number>> {
+		return callRpc<Array<number>>(IPC.image_extract_palette, { ...args });
+	},
+	image_normalize(args: ImageNormalizeArgs): Promise<NormalizeResult> {
+		return callRpc<NormalizeResult>(IPC.image_normalize, { ...args });
 	},
 	image_rehydrate_local(args: ImageRehydrateLocalArgs): Promise<Array<ImageRow>> {
 		return callRpc<Array<ImageRow>>(IPC.image_rehydrate_local, { ...args });
@@ -478,6 +529,9 @@ export const rpc = {
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
 		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
 	},
+	secret_get(args: SecretKeyArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.secret_get, { ...args });
+	},
 	settings_get_section(args: SettingsGetSectionArgs): Promise<SettingsSectionPayload> {
 		return callRpc<SettingsSectionPayload>(IPC.settings_get_section, { ...args });
 	},
@@ -505,17 +559,29 @@ export const rpc = {
 	skill_delete_user(args: SkillNameArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_delete_user, { ...args });
 	},
+	skill_draft(args: SkillDraftArgs): Promise<SkillDraft> {
+		return callRpc<SkillDraft>(IPC.skill_draft, { ...args });
+	},
 	skill_read(args: SkillReadArgs): Promise<SkillDoc> {
 		return callRpc<SkillDoc>(IPC.skill_read, { ...args });
 	},
+	skill_read_file(args: SkillReadFileArgs): Promise<string> {
+		return callRpc<string>(IPC.skill_read_file, { ...args });
+	},
 	skill_restore_shipped(args: SkillRestoreArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_restore_shipped, { ...args });
+	},
+	skill_save(args: SkillSaveArgs): Promise<string> {
+		return callRpc<string>(IPC.skill_save, { ...args });
 	},
 	skills_list(args: SkillsListArgs): Promise<Array<SkillSummary>> {
 		return callRpc<Array<SkillSummary>>(IPC.skills_list, { ...args });
 	},
 	skills_shipped(): Promise<Array<ShippedSkill>> {
 		return callRpc<Array<ShippedSkill>>(IPC.skills_shipped);
+	},
+	skills_user_dir(): Promise<string> {
+		return callRpc<string>(IPC.skills_user_dir);
 	},
 	task_cancel(args: TaskIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.task_cancel, { ...args });

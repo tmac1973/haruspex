@@ -23,7 +23,7 @@ import { isFullyOpaque } from '#lib/image/bytes.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
 import { toImageResult } from '#lib/image/result.ts';
-import { entryApiKey } from '#lib/image/entries.ts';
+import { imageEntryApiKey } from '#lib/image/entries.ts';
 import type { GenerateOptions, ImageBackend, ProbeResult } from '#lib/image/backend.ts';
 import {
 	ImageBackendError,
@@ -190,7 +190,7 @@ async function lostTransparency(png: Uint8Array): Promise<string | undefined> {
 }
 
 async function configOf(entry: ImageModelEntry): Promise<LemonadeConfig> {
-	return { baseUrl: entry.url.trim(), apiKey: await entryApiKey(entry) };
+	return { baseUrl: entry.url.trim(), apiKey: await imageEntryApiKey(entry) };
 }
 
 /** The backend for one Lemonade entry: its server, key and catalogue model. */

@@ -14,7 +14,7 @@ import type { TimelineTranscript } from '#lib/ipc/gen/TimelineTranscript.ts';
 import { plural } from '#lib/utils/format.ts';
 
 /** `12:03`, or `1:02:03` past an hour. */
-export function formatDuration(secs: number): string {
+export function formatSeconds(secs: number): string {
 	const total = Math.max(0, Math.round(secs));
 	const h = Math.floor(total / 3600);
 	const m = Math.floor((total % 3600) / 60);
@@ -31,7 +31,7 @@ function formatFps(num: number, den: number): string {
 
 /** One line per clip: `ep010/raw/obs.mp4 · 32:23 · 1920×1080 @ 60 · h264 · aac 2ch`. */
 export function clipLine(c: ClipInfo): string {
-	const parts = [c.path, formatDuration(c.durationSecs)];
+	const parts = [c.path, formatSeconds(c.durationSecs)];
 	if (c.video) {
 		const turned = Math.abs(c.video.rotation) === 90 || Math.abs(c.video.rotation) === 270;
 		const size = `${c.video.width}×${c.video.height}`;
@@ -78,7 +78,7 @@ export function probeReport(episode: string, probe: EpisodeProbe): string {
 		lines.push(`${probe.clips.length} clips in ${where}:`);
 		for (const c of probe.clips) lines.push(`- ${clipLine(c)}`);
 		const total = probe.clips.reduce((n, c) => n + c.durationSecs, 0);
-		lines.push(`Total: ${formatDuration(total)}.`);
+		lines.push(`Total: ${formatSeconds(total)}.`);
 		lines.push(...mixNotes(probe.clips));
 	}
 	if (probe.unreadable.length > 0) {
@@ -163,7 +163,7 @@ export const EDITOR_NAMES: Record<Format, string> = { shotcut: 'Shotcut', kdenli
 export function summaryReport(p: ProjectSummary): string {
 	const fps = Number.isInteger(p.fps) ? p.fps : p.fps.toFixed(2);
 	const lines = [
-		`${p.project} · ${p.width}×${p.height} @ ${fps} fps · ${formatDuration(p.totalSecs)} long · ${EDITOR_NAMES[p.editor]} ${p.editorVersion || '?'}`
+		`${p.project} · ${p.width}×${p.height} @ ${fps} fps · ${formatSeconds(p.totalSecs)} long · ${EDITOR_NAMES[p.editor]} ${p.editorVersion || '?'}`
 	];
 	if (p.readOnly) lines.push(p.readOnly);
 	if (p.items.length === 0) lines.push('The main track (V1/A1) is empty.');
@@ -229,7 +229,7 @@ export function timelineTranscriptReport(
 	for (const l of t.lines) {
 		if (l.start < from - 0.05) continue;
 		const source = l.audio ? ` (audio ${l.index})` : '';
-		const line = `[${formatDuration(l.start)}]${source} ${l.text}`;
+		const line = `[${formatSeconds(l.start)}]${source} ${l.text}`;
 		if (used + line.length > cap) {
 			// Say where the rest starts, so it isn't read as speech that isn't there.
 			const at = formatTime(l.start);

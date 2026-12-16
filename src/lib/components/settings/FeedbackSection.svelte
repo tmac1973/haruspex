@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { openFeedbackIssue, saveFullDiagnostics } from '#lib/feedback.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import ModelFeedbackModal from '#lib/components/settings/ModelFeedbackModal.svelte';
@@ -17,7 +18,7 @@
 	async function openReports() {
 		folderError = '';
 		try {
-			await invoke('folder_open', { path: await invoke<string>('agent_feedback_dir') });
+			await rpc.folder_open({ path: await invoke<string>('agent_feedback_dir') });
 		} catch (e) {
 			folderError = errMessage(e);
 		}

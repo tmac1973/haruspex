@@ -9,7 +9,7 @@ import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult, type ToolContext } from '#lib/agent/tools/types.ts';
 import { parseChapters, parseTime, videoSettings, episodeArg } from '#lib/video/args.ts';
-import { formatDuration, formatTime } from '#lib/video/report.ts';
+import { formatSeconds, formatTime } from '#lib/video/report.ts';
 import type { Transcript } from '#lib/ipc/gen/Transcript.ts';
 import type { TranscribeProgress } from '#lib/ipc/gen/TranscribeProgress.ts';
 import type { SilenceRange } from '#lib/ipc/gen/SilenceRange.ts';
@@ -22,7 +22,7 @@ export const TRANSCRIPT_CAP = 12_000;
 
 /** `[1:02:03] text` / `[12:03] text`. */
 function stamp(secs: number): string {
-	return `[${formatDuration(secs)}]`;
+	return `[${formatSeconds(secs)}]`;
 }
 
 /** Each clip's speech from `from` (s, in its own time), as long as it fits in `cap`. */
@@ -31,7 +31,7 @@ export function transcriptReport(list: Transcript[], cap = TRANSCRIPT_CAP, from 
 	let used = 0;
 	let cut: { path: string; at: number } | null = null;
 	for (const t of list) {
-		const head = `${t.path} (${formatDuration(t.durationSecs)}${t.language ? `, ${t.language}` : ''}${from > 0 ? `, from ${formatTime(from)}` : ''}):`;
+		const head = `${t.path} (${formatSeconds(t.durationSecs)}${t.language ? `, ${t.language}` : ''}${from > 0 ? `, from ${formatTime(from)}` : ''}):`;
 		parts.push(head);
 		used += head.length;
 		for (const s of t.segments) {
@@ -77,7 +77,7 @@ async function withProgress<T>(
 	channel.onmessage = (p) => {
 		const of = p.count > 1 ? ` (${p.index} of ${p.count})` : '';
 		ctx.onProgress?.(
-			`Transcribing ${p.clip}${of}, ${formatDuration(p.doneSecs)} of ${formatDuration(p.totalSecs)}`
+			`Transcribing ${p.clip}${of}, ${formatSeconds(p.doneSecs)} of ${formatSeconds(p.totalSecs)}`
 		);
 	};
 	const abort = () => void invoke('video_transcribe_cancel', { job }).catch(() => {});
@@ -158,11 +158,10 @@ async function silences(args: Record<string, unknown>, ctx: ToolContext) {
 		if (found.length === 0) return toolResult(`No silences of ${minSecs} s or more in ${path}.`);
 		const total = found.reduce((n, r) => n + r.end - r.start, 0);
 		const lines = found.map(
-			(r) =>
-				`${formatDuration(r.start)}–${formatDuration(r.end)} (${(r.end - r.start).toFixed(1)} s)`
+			(r) => `${formatSeconds(r.start)}–${formatSeconds(r.end)} (${(r.end - r.start).toFixed(1)} s)`
 		);
 		return toolResult(
-			`${found.length} silences in ${path}, ${formatDuration(total)} in all, in the clip's own time:\n${lines.join('\n')}`
+			`${found.length} silences in ${path}, ${formatSeconds(total)} in all, in the clip's own time:\n${lines.join('\n')}`
 		);
 	} catch (e) {
 		return toolResult(toolError(errMessage(e)));

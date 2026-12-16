@@ -6,7 +6,7 @@
 	 * MCP servers (ExtrasMenu), the repo's AGENTS.md, how full the context is, the
 	 * tokens and cost so far, and its background processes.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import AgentsMdBadge from '#lib/components/shell/AgentsMdBadge.svelte';
 	import ContextGauge from '#lib/components/ContextGauge.svelte';
 	import BackgroundChip from '#lib/components/code/BackgroundChip.svelte';
@@ -56,9 +56,11 @@
 
 	function openFolder() {
 		if (!session.capabilities.localFiles) return;
-		void invoke('folder_open', { path: ioRoot(session.root, session.wslDistro) }).catch(
-			(e: unknown) => showToast(`Couldn't open the folder: ${errMessage(e)}`, { kind: 'error' })
-		);
+		void rpc
+			.folder_open({ path: ioRoot(session.root, session.wslDistro) })
+			.catch((e: unknown) =>
+				showToast(`Couldn't open the folder: ${errMessage(e)}`, { kind: 'error' })
+			);
 	}
 
 	function ignoreProject() {

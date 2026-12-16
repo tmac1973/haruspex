@@ -41,9 +41,3 @@ export async function dropParts(ids: string[]): Promise<void> {
 		console.warn('email: staged files were not dropped', e);
 	}
 }
-
-/** "1.2 MB", "340 KB". */
-export function formatSize(bytes: number): string {
-	if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-	return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}

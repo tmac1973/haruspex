@@ -19,7 +19,7 @@
  */
 
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
-import { entryOfKind } from '#lib/image/entries.ts';
+import { imageEntryOfKind } from '#lib/image/entries.ts';
 import { toImageResult, type MadeImages } from '#lib/image/result.ts';
 import { entryConfigKey } from '#lib/generation/entry.ts';
 import type {
@@ -93,7 +93,7 @@ export function _resetForTests(): void {
 }
 
 /** The first llama-toolchest image model, which the exports below default to. */
-const settingsEntry = () => entryOfKind('llama-toolchest');
+const settingsEntry = () => imageEntryOfKind('llama-toolchest');
 
 function asImageError(e: unknown): unknown {
 	if (!(e instanceof ToolchestError)) return e;

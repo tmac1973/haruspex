@@ -30,12 +30,6 @@ export function kindFor(file: NotebookFile): 'image' | 'attachment' {
 	return /^image\/(png|jpe?g|gif|webp|bmp|avif|svg\+xml)$/.test(file.mime) ? 'image' : 'attachment';
 }
 
-export function formatSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 /** Keep a file: one at a path on this computer, or one a browser picked. */
 export function keepFile(from: string | File): Promise<NotebookFile> {
 	return typeof from === 'string'

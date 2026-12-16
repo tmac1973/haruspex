@@ -12,6 +12,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { buildFeedbackUrl, buildFullBundle, gatherDiagnostics } from '#lib/feedback.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
 
@@ -90,7 +91,7 @@ export async function reportIssue(r: IssueReport): Promise<string> {
 		contents: buildFullBundle(d)
 	});
 	const folder = path.replace(/[\\/][^\\/]*$/, '');
-	await invoke('folder_open', { path: folder });
+	await rpc.folder_open({ path: folder });
 	const report = { ...r, error, log };
 	const url = buildFeedbackUrl(d, {
 		title: issueTitle(report),

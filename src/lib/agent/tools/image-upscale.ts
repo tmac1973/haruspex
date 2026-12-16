@@ -33,7 +33,7 @@ import { ImageBackendError } from '#lib/image/types.ts';
 import { registerLocalImage } from '#lib/images/resolve.svelte.ts';
 import type { StoredUpscale } from '#lib/ipc/gen/StoredUpscale.ts';
 import { imageToolSchema, MODEL_PARAM, namedModel } from '#lib/agent/tools/_imageModel.ts';
-import { anyEntryCan } from '#lib/image/entries.ts';
+import { anyImageEntryCan } from '#lib/image/entries.ts';
 
 /** The longest edge a result may have: a 16 MP picture stays inside the cache. */
 export const MAX_EDGE = 4096;
@@ -142,7 +142,7 @@ registerTool({
 			}
 		}
 	},
-	liveSchema: (schema) => imageToolSchema(schema, 'upscale', () => anyEntryCan('upscale')),
+	liveSchema: (schema) => imageToolSchema(schema, 'upscale', () => anyImageEntryCan('upscale')),
 	displayLabel: (args) => `upscale: ${String(args.image ?? '').slice(0, 60)}`,
 	execute: async (args, ctx) => {
 		const scale = args.scale === 2 ? 2 : 4;

@@ -24,7 +24,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 
 import { executeTool } from '#lib/agent/tools/index.ts';
 import { transcriptReport } from './video-transcribe';
-import { formatDuration } from '#lib/video/report.ts';
+import { formatSeconds } from '#lib/video/report.ts';
 import { parseChapters, parseOp, parseTime } from '#lib/video/args.ts';
 import { _setVideoBinariesForTests } from '#lib/video/binaries.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
@@ -124,7 +124,7 @@ describe('the transcript report', () => {
 		expect(text).toContain(`ask again with paths: ["ep010/raw/obs.mp4"] and from: "${at}"`);
 		const rest = transcriptReport([long], 2000, parseTime(at)!);
 		expect(rest).toContain(`ep010/raw/obs.mp4 (32:23, en, from ${at}):`);
-		expect(rest).toContain(`[${formatDuration(parseTime(at)!)}] words`);
+		expect(rest).toContain(`[${formatSeconds(parseTime(at)!)}] words`);
 		expect(rest).not.toContain('[0:00]');
 	});
 

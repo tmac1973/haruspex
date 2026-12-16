@@ -11,7 +11,7 @@
  * and whose layering test forbids the word.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { AssetKind } from '#lib/ipc/gen/AssetKind.ts';
@@ -26,11 +26,7 @@ export function normalizeImage(
 	profile: NormalizeProfile,
 	kind: AssetKind
 ): Promise<NormalizeResult> {
-	return invoke<NormalizeResult>('image_normalize', {
-		bytes: Array.from(bytes),
-		profile,
-		kind
-	});
+	return rpc.image_normalize({ bytes: Array.from(bytes), profile, kind });
 }
 
 /**
@@ -41,7 +37,7 @@ export function normalizeImage(
  * those measurements the day one of them changed.
  */
 export function defaultProfile(): Promise<NormalizeProfile> {
-	return invoke<NormalizeProfile>('image_default_profile');
+	return rpc.image_default_profile();
 }
 
 /**
@@ -56,15 +52,16 @@ export function checkImage(
 	profile: NormalizeProfile,
 	kind: AssetKind
 ): Promise<CheckReport> {
-	return invoke<CheckReport>('image_check', { stats, profile, kind });
+	return rpc.image_check({ stats, profile, kind });
 }
 
 /** Tile a run's assets into one sheet — the artifact the set is judged on. */
-export function contactSheet(images: Uint8Array[], cell: number): Promise<Uint8Array> {
-	return invoke<number[]>('image_contact_sheet', {
+export async function contactSheet(images: Uint8Array[], cell: number): Promise<Uint8Array> {
+	const sheet = await rpc.image_contact_sheet({
 		images: images.map((b) => Array.from(b)),
 		cell
-	}).then((b) => new Uint8Array(b));
+	});
+	return new Uint8Array(sheet);
 }
 
 /** The main colours of an image, `count` of them. */
@@ -73,7 +70,7 @@ export function extractPalette(
 	count: number,
 	background?: NormalizeProfile['background']
 ): Promise<number[]> {
-	return invoke<number[]>('image_extract_palette', {
+	return rpc.image_extract_palette({
 		bytes: Array.from(bytes),
 		count,
 		background: background ?? null
@@ -90,5 +87,5 @@ export function effectiveProfile(
 	profile: NormalizeProfile,
 	kind: AssetKind
 ): Promise<NormalizeProfile> {
-	return invoke<NormalizeProfile>('image_effective_profile', { profile, kind });
+	return rpc.image_effective_profile({ profile, kind });
 }
