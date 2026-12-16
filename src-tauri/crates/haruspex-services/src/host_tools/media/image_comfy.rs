@@ -44,7 +44,7 @@ const HTTP_TIMEOUT_MS: u64 = 120_000;
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Where a picture for `LoadImage` goes (`uploadImage`).
-const UPLOAD_ROUTE: &str = "/upload/image";
+pub const UPLOAD_ROUTE: &str = "/upload/image";
 
 /// An edit asked of a model with no edit workflow (`templateFor`).
 const NO_EDIT_WORKFLOW: &str = "This model can't edit pictures here — choose Qwen-Image-2.1, FLUX.2 klein 4B or Qwen-Image-Edit-2511 in Settings → Image generation.";

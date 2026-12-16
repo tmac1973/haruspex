@@ -20,6 +20,7 @@ use haruspex_core::job_media::SongRequest;
 use serde_json::{json, Map, Value};
 
 use super::music::{Format, MusicArgs, Song, INSTRUMENTAL};
+use super::toolchest_job::Polled;
 use crate::comfy::{ComfyCall, ComfyError, FilePart, FormShape};
 
 /// Settings → Music generation's name for an ace-server.
@@ -29,8 +30,6 @@ const SECTION: &str = "Settings → Music generation";
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// An upload of a song takes longer to send (`BACKEND_UPLOAD_TIMEOUT_MS`).
 const UPLOAD_TIMEOUT_MS: u64 = 300_000;
-/// Polls that may fail in a row before the song is given up on.
-const MAX_FAILED_POLLS: u32 = 20;
 
 const PROPS: &str = "/props";
 const LM: &str = "/lm";
@@ -450,42 +449,46 @@ async fn follow(
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<(), String> {
-    let mut failed_polls = 0;
-    loop {
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                cancel_job(server, id);
-                return Err("Cancelled.".into());
-            }
-            _ = tokio::time::sleep(every) => {}
-        }
-        match call(server, "GET", &job_route(id), None).await {
-            Ok(v) => {
-                failed_polls = 0;
-                match read_status(&v) {
-                    Status::Running => {}
-                    Status::Done => return Ok(()),
-                    Status::Cancelled => return Err("Cancelled.".into()),
-                    Status::Failed => {
-                        let step = match phase {
-                            Phase::Composing => "composing",
-                            Phase::Synthesizing => "synthesis",
-                        };
-                        return Err(format!("ace-server: {step} failed."));
-                    }
+    let path = job_route(id);
+    super::toolchest_job::follow(
+        false,
+        cancel,
+        every,
+        |done| !*done,
+        |_| {
+            let path = path.clone();
+            async move {
+                match call(server, "GET", &path, None).await {
+                    Ok(v) => Polled::Answer(v),
+                    Err(CallError::Cancelled) => Polled::Stop("Cancelled.".into()),
+                    // A job the server doesn't know is gone, not a server that is down.
+                    Err(e @ CallError::Refused { status: 404, .. }) => Polled::Stop(e.message()),
+                    Err(e) => Polled::Failed(e.message()),
                 }
             }
-            Err(CallError::Cancelled) => return Err("Cancelled.".into()),
-            // A job the server doesn't know is gone, not a server that is down.
-            Err(e @ CallError::Refused { status: 404, .. }) => return Err(e.message()),
-            Err(e) => {
-                failed_polls += 1;
-                if failed_polls >= MAX_FAILED_POLLS {
-                    return Err(e.message());
-                }
+        },
+        |done, v| match read_status(&v) {
+            Status::Running => Ok(()),
+            Status::Done => {
+                *done = true;
+                Ok(())
             }
-        }
-    }
+            Status::Cancelled => Err("Cancelled.".into()),
+            Status::Failed => {
+                let step = match phase {
+                    Phase::Composing => "composing",
+                    Phase::Synthesizing => "synthesis",
+                };
+                Err(format!("ace-server: {step} failed."))
+            }
+        },
+        |_| {
+            cancel_job(server, id);
+            "Cancelled.".into()
+        },
+    )
+    .await
+    .map(|_| ())
 }
 
 /// A finished `synth` job: its id, and what composing settled on.

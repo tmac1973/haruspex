@@ -32,7 +32,11 @@ use haruspex_core::job_video::{
 };
 use serde_json::{json, Map, Value};
 
-use super::image_openrouter::{format_usd, nearest_aspect_ratio, ratio_of, request, said};
+use crate::sync_util::LockExt;
+
+use super::image_openrouter::{
+    format_usd, nearest_aspect_ratio, ratio_of, request, said, SEED_LIMIT,
+};
 use super::setting;
 use super::video::{cache_url_of, what_was_made, Entry, Env, Run, SECTION};
 
@@ -47,8 +51,6 @@ const DEFAULT_SECONDS: u32 = 5;
 const DEFAULT_MAX_CLIP_USD: f64 = 2.0;
 /// The most reference pictures sent with one clip.
 const MAX_REFERENCES: usize = 3;
-/// Some providers take a seed only below 2³¹.
-const SEED_LIMIT: u64 = 1 << 31;
 /// The model list and a poll.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Sending the job: its pictures go with it.
@@ -760,15 +762,14 @@ async fn video_models(
 ) -> Result<Vec<VideoModel>, VideoError> {
     let base = &env.openrouter_base;
     if let Some((_, _, models)) = MODELS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .iter()
         .find(|(b, at, _)| b == base && at.elapsed() < LIST_TTL)
     {
         return Ok(models.clone());
     }
     let models = parse_models(&get_json(env, "/v1/videos/models", None, cancel).await?);
-    let mut kept = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = MODELS.lock_or_recover();
     kept.retain(|(b, _, _)| b != base);
     kept.push((base.clone(), Instant::now(), models.clone()));
     Ok(models)

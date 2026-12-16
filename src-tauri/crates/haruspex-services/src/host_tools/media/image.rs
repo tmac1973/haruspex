@@ -35,11 +35,11 @@ use super::{
 };
 use haruspex_core::db::{InstanceDb, UserDb};
 
+use super::toolchest_job::{Polled, GONE};
 /// The image backend this module speaks to.
-pub const TOOLCHEST: &str = "llama-toolchest";
+pub use super::toolchest_job::{MODELS_ROUTE, TOOLCHEST};
 
 pub const SECTION: &str = "Settings → Image generation";
-pub const MODELS_ROUTE: &str = "/v1/models";
 const GENERATE_ROUTE: &str = "/v1/images/generations";
 const JOBS_ROUTE: &str = "/v1/images/jobs";
 /// The blocking edit form, for a build without edit jobs.
@@ -52,8 +52,6 @@ pub const MAX_EXTRAS_CHARS: usize = 20_000;
 const CLEAR_START_STRENGTH: &str = "0.9";
 /// How often a job is asked how it is doing.
 const POLL: Duration = Duration::from_secs(1);
-/// Polls that may fail in a row before the job is given up on.
-const MAX_FAILED_POLLS: u32 = 20;
 
 pub const NOT_SET_UP: &str =
     "Image generation is not set up. The user can add an image model in Settings → Image generation.";
@@ -62,7 +60,7 @@ const BLANK_NOTE: &str = "It came out blank, one flat colour with nothing in it:
 const NO_ALPHA_NOTE: &str = "No part of it is transparent: the background is solid, and a checkerboard in it is painted, not real transparency. Say so to the user rather than using it as a cutout.";
 
 fn job_route(id: &str) -> String {
-    format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
+    super::toolchest_job::job_route(JOBS_ROUTE, id)
 }
 
 /// Whether an image model on `backend` can be run from here.
@@ -692,53 +690,47 @@ pub fn read_job(v: &Value) -> Option<Job> {
 
 /// Ask the server to drop a job, without waiting on the answer.
 fn remove_job(server: &Server, id: &str) {
-    let call = server.request("DELETE", &job_route(id), None);
-    tokio::spawn(async move {
-        let _ = crate::toolchest::toolchest_json(call).await;
-    });
+    super::toolchest_job::remove_job(server, &job_route(id));
 }
 
 /// Follow `job` until it ends. A stopped turn deletes it.
 async fn follow_job(
     server: &Server,
-    mut job: Job,
+    job: Job,
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<Job, Miss> {
-    let mut failed_polls = 0;
-    while !job.ended() {
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                remove_job(server, &job.id);
-                return Err(Miss::stop("Cancelled."));
+    super::toolchest_job::follow(
+        job,
+        cancel,
+        every,
+        |job| !job.ended(),
+        |job| {
+            let path = job_route(&job.id);
+            let call = server.request("GET", &path, None);
+            async move {
+                match crate::toolchest::toolchest_json(call).await {
+                    Ok(v) => Polled::Answer(v),
+                    Err(e) => match call_error(e, &path) {
+                        CallError::Cancelled => Polled::Stop(Miss::stop("Cancelled.")),
+                        CallError::Refused { status: 404, .. } => Polled::Stop(Miss::stop(GONE)),
+                        other => Polled::Failed(Miss::stop(other.message())),
+                    },
+                }
             }
-            _ = tokio::time::sleep(every) => {}
-        }
-        let path = job_route(&job.id);
-        match crate::toolchest::toolchest_json(server.request("GET", &path, None)).await {
-            Ok(v) => {
-                if let Some(next) = read_job(&v) {
-                    job = next;
-                }
-                failed_polls = 0;
+        },
+        |job, v| {
+            if let Some(next) = read_job(&v) {
+                *job = next;
             }
-            Err(e) => match call_error(e, &path) {
-                CallError::Cancelled => return Err(Miss::stop("Cancelled.")),
-                CallError::Refused { status: 404, .. } => {
-                    return Err(Miss::stop(
-                        "llama-toolchest no longer has this job: it was deleted, or ended over a day ago.",
-                    ));
-                }
-                other => {
-                    failed_polls += 1;
-                    if failed_polls >= MAX_FAILED_POLLS {
-                        return Err(Miss::stop(other.message()));
-                    }
-                }
-            },
-        }
-    }
-    Ok(job)
+            Ok(())
+        },
+        |job| {
+            remove_job(server, &job.id);
+            Miss::stop("Cancelled.")
+        },
+    )
+    .await
 }
 
 /// One call that a stopped turn drops (`comfy_cancel`, as the window does).

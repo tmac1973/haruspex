@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::video_args::{episode, number, parse_time, text};
 use super::video_look::refused;
-use super::video_report::{format_duration, format_time};
+use super::video_report::{format_duration, format_time, TRANSCRIPT_CAP};
 use super::MediaHost;
 use crate::video::ops::{self as video, AudioFile, EpisodeClips};
 use crate::video::project::VideoSettings;
@@ -24,9 +24,6 @@ pub const TOOLS: &[&str] = &[
     "video_captions",
     "video_chapters",
 ];
-
-/// A transcript longer than this is cut, pointing at the rest.
-pub const TRANSCRIPT_CAP: usize = 12_000;
 
 /// At most this many words in one answer; past it, the list says where to go on.
 pub const WORD_CAP: usize = 600;
