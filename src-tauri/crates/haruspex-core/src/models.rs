@@ -1944,6 +1944,22 @@ mod tests {
                     failures.push(format!("{}: HTTP {}", url, resp.status()));
                     continue;
                 }
+                // A repo rename answers with a redirect to a path on
+                // huggingface.co, whose headers describe the redirect page,
+                // not the file (#1692).
+                if resp.status().is_redirection() {
+                    if let Some(path) = resp
+                        .headers()
+                        .get("location")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.strip_prefix('/'))
+                    {
+                        failures.push(format!(
+                            "{url}: moved to https://huggingface.co/{path}; re-point the entry"
+                        ));
+                        continue;
+                    }
+                }
                 // `content_length()` is None for a HEAD response, so read the
                 // header. HF also exposes `x-linked-size` for LFS objects.
                 let header = |name: &str| {
