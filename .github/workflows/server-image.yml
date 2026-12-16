@@ -11,12 +11,14 @@ name: Server image
 # out doesn't take it back; a workflow_dispatch moves it too when its tag is
 # the newest.
 #
-# It runs on `release: published`, not inside release.yml: release.yml makes
+# It runs on `release: released`, not inside release.yml: release.yml makes
 # a draft, and the tarball is only final once someone publishes it.
+# `released` fires for a full release published, and for a pre-release
+# turned into one, so a promoted beta gets its image then.
 
 on:
   release:
-    types: [published]
+    types: [released]
   workflow_dispatch:
     inputs:
       tag:

@@ -1,9 +1,11 @@
 name: AUR
 
 # Pushes haruspex-bin to the AUR when a release is published, from
-# packaging/aur/haruspex-bin/PKGBUILD (see scripts/aur-publish.sh). A draft
-# doesn't trigger it, and neither does a media-* pre-release. The
-# workflow_dispatch input republishes a tag by hand, e.g. after a PKGBUILD fix.
+# packaging/aur/haruspex-bin/PKGBUILD (see scripts/aur-publish.sh). It runs on
+# `released`: publishing a full release, or turning a pre-release into one
+# (a beta promoted). A draft doesn't trigger it, nor does publishing a
+# pre-release (a beta, or media-*). The workflow_dispatch input republishes
+# a tag by hand, e.g. after a PKGBUILD fix.
 #
 # A release older than the newest published one (a fix from release/0.2.x
 # after 0.3.0 is out, say) is skipped, so the package never goes backwards.
@@ -14,7 +16,7 @@ name: AUR
 
 on:
   release:
-    types: [published]
+    types: [released]
   workflow_dispatch:
     inputs:
       tag:
