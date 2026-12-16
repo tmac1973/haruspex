@@ -308,6 +308,25 @@ function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
 }
 
 /**
+ * The settings a page starts from: `served` (the sections SQLite holds) over
+ * what this page kept (`existing`). The window merges them, so a section not
+ * yet written keeps its keys. A browser takes the server's as they are, bar
+ * the desktop-only keys it keeps for itself: whoever used this browser
+ * before may have been another of a server's users, and a setting they had
+ * and the user now signed in hasn't (a Code folder, a voice) must not carry
+ * over to them.
+ */
+export function hydratedSettings(
+	existing: Record<string, unknown>,
+	served: Record<string, unknown>,
+	browser: boolean
+): Record<string, unknown> {
+	if (!browser) return { ...existing, ...served };
+	const own = Object.fromEntries(Object.entries(existing).filter(([k]) => isDesktopOnlyKey(k)));
+	return { ...own, ...served };
+}
+
+/**
  * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
  * startup before any Svelte route loads. Merges SQLite sections on top of any
  * existing `localStorage` object so partial SQLite updates never wipe out
@@ -325,9 +344,11 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 				Object.assign(merged, payload);
 			}
 		}
-		if (Object.keys(merged).length > 0) {
+		const browser = !isTauriRuntime();
+		if (browser || Object.keys(merged).length > 0) {
 			const existing = readLocalSettingsObject(storageKey);
-			localStorage.setItem(storageKey, JSON.stringify({ ...existing, ...merged }));
+			const next = hydratedSettings(existing, merged, browser);
+			localStorage.setItem(storageKey, JSON.stringify(next));
 		}
 	} catch (e) {
 		logDebug('settings', 'Could not hydrate settings from SQLite; falling back to localStorage', {
