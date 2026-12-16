@@ -26,8 +26,10 @@ on:
   # would not do: release.yml makes the tag with GITHUB_TOKEN, which starts
   # no workflows, and the draft is not what users can download yet. The
   # release run only re-runs this workflow on main (see `on-release`).
+  # `released`, not `published`: a pre-release doesn't move /guide/, and a
+  # pre-release turned into a full release (a beta promoted) does.
   release:
-    types: [published]
+    types: [released]
   workflow_dispatch:
 
 permissions:
