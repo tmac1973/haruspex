@@ -40,7 +40,7 @@ for want in decoder:libdav1d decoder:vp8 decoder:vp9 decoder:opus decoder:h264 \
         muxer) list="$MUXERS" ;;
         demuxer) list="$DEMUXERS" ;;
     esac
-    if ! echo "$list" | grep -Eq "^ +[A-Z.]+ +$name( |\$)"; then
+    if ! grep -Eq "^ +[A-Z.]+ +$name( |\$)" <<<"$list"; then
         echo "::error::ffmpeg has no ${want%%:*} $name"
         fail=1
     fi

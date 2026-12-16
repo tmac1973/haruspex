@@ -93,7 +93,11 @@ case "$suite" in
         export E2E_TARGET_DIR="$HOME/.haruspex-test/cache/target-e2e"
         npm run e2e:app:build
         id=com.haruspex.app.e2e
-        rm -rf "$HOME/Library/Application Support/$id" "$HOME/Library/Caches/$id" "$HOME/Library/WebKit/$id"
+        # A bare binary's WebKit data goes under its executable's name, not
+        # the bundle id, and e2e-app leaves its seeded settings (a remote fake
+        # model, so no model server) there.
+        rm -rf "$HOME/Library/Application Support/$id" "$HOME/Library/Caches/$id" \
+            "$HOME/Library/WebKit/$id" "$HOME/Library/WebKit/haruspex"
         mkdir -p "$HOME/Library/Application Support/$id/models"
         echo 'not a real model' >"$HOME/Library/Application Support/$id/models/e2e-stub.gguf"
         E2E_STUB_PIDS=$(mktemp -d)
