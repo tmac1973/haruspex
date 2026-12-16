@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { invoke } from '@tauri-apps/api/core';
 import { allInvokeArgs } from '#lib/testing/invoke.ts';
 // Side-effect import registers the contact tools in the shared registry.

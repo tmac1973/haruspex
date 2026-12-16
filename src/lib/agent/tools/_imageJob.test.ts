@@ -9,9 +9,6 @@ const state = vi.hoisted(() => ({
 	register: vi.fn((hash: string) => `haruspex-img://localhost/${hash}`)
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()
 );

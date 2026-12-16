@@ -11,9 +11,6 @@ const m = vi.hoisted(() => ({
 	setActiveTab: vi.fn(),
 	showToast: vi.fn()
 }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/code/db.ts', () => ({
 	listCodeSessions: async () => [
 		{ root: '/old/app', updated_at: 1, wsl_distro: null },

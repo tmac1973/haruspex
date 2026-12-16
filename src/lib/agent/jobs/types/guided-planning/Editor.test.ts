@@ -4,9 +4,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const mocks = vi.hoisted(() => ({ imageKind: 'none' }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/jobs.svelte.ts', () => ({
 	getJobs: () => [],
 	getJob: vi.fn()

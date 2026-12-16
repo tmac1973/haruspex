@@ -4,9 +4,6 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 import vupscale from '#lib/toolchest/fixtures/models-vupscale.json';
 import type { UpscalerEntry } from '#lib/upscale/types.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/apiKeySecrets.ts', () => ({ apiKeysReady: () => Promise.resolve() }));
 
 const settings = vi.hoisted(() => ({

@@ -2,10 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { ToolchestError, hostOf, toolchestBytes, toolchestJson } from './client.ts';
 
 const cfg = { baseUrl: 'http://gpu.lan:8080', apiKey: 'k' };

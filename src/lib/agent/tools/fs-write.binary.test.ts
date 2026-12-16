@@ -4,10 +4,6 @@ import { preloadToolRegistry } from '#lib/testing/toolRegistry.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import type { ToolContext } from '#lib/agent/tools/types.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 beforeEach(() => {
 	vi.mocked(invoke).mockReset();
 });

@@ -1,10 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { createPendingAudio } from './pendingAudio.svelte.ts';
 import { getToasts } from '#lib/stores/toasts.svelte.ts';
 

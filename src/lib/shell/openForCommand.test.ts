@@ -6,9 +6,6 @@ const mocks = vi.hoisted(() => ({
 	exitHandler: null as null | ((e: { payload: { session_id: number } }) => void)
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 vi.mock('#lib/utils/async.ts', () => ({ sleep: mocks.sleep }));
 

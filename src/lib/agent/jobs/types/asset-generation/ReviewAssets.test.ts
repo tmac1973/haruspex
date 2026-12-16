@@ -24,9 +24,6 @@ const mocks = vi.hoisted(() => ({
 	probe: vi.fn(async () => ({ ok: true, detail: 'Connected.' }))
 }));
 vi.mock('#lib/image/index.ts', () => ({ resolveImageBackend: () => ({ probe: mocks.probe }) }));
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({ enqueue: mocks.enqueue }));
 
 import ReviewAssets from './ReviewAssets.svelte';

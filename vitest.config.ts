@@ -13,7 +13,8 @@ export default defineConfig({
 		environment: 'jsdom',
 		globals: true,
 		// Repairs `localStorage` when Node's own inert Web Storage global
-		// shadows jsdom's (Node >= 24). No-op on CI's Node 22 — see the file.
+		// shadows jsdom's (Node >= 24), and mocks `@tauri-apps/api/core` for
+		// every file (a file's own vi.mock or vi.unmock wins) — see the file.
 		setupFiles: ['./vitest.setup.ts'],
 		// Replay a failing order with --sequence.seed=<the seed Vitest prints>.
 		sequence: { shuffle: true }

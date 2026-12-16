@@ -5,6 +5,9 @@ import { imageModel } from '#lib/testing/imageModels.ts';
 import { upscaleGraph } from './upscale';
 import { findUpscaler } from './families';
 
+// The browser path: the real module, so isTauri() is false (vitest.setup.ts mocks it).
+vi.unmock('@tauri-apps/api/core');
+
 const saved = getSettings().imageModels;
 
 /** Change what the one ComfyUI entry names; whatever is not named stays. */

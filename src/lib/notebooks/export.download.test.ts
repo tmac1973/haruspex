@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const dialog = vi.hoisted(() => ({ save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => dialog);
 vi.mock('#lib/sandbox/sandbox.ts', () => ({ runPython: vi.fn() }));

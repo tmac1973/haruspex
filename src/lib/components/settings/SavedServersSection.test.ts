@@ -1,10 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import type { InferenceBackendConfig, SavedServer } from '#lib/stores/settings.ts';
-
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 
 import SavedServersSection from './SavedServersSection.svelte';
 import { updateSettings } from '#lib/stores/settings.ts';

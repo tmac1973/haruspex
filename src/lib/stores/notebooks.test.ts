@@ -10,10 +10,6 @@ import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import type { LinkStatus } from '#lib/notebooks/links.ts';
 import type { InvokeRoute } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const sync = vi.hoisted(() => ({
 	forwarded: [] as { notebookId: string; cardIds: string[] }[],
 	fromOtherWindows: null as ((c: { notebookId: string; cardIds: string[] }) => void) | null

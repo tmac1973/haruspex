@@ -7,9 +7,6 @@ const setCodeHelperConfig = vi.hoisted(() =>
 		state.config = { ...state.config, [id]: value };
 	})
 );
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		overDefaults: true,

@@ -1,10 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 // Side-effect import registers the camera tools in the shared registry.
 import '#lib/agent/tools/camera.ts';
 import '#lib/agent/tools/camera-log.ts';

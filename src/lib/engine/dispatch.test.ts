@@ -27,9 +27,6 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	})
 );
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/code.svelte.ts', () => ({
 	getOpenSessions: () => mocks.open,
 	openSession: mocks.openSession,

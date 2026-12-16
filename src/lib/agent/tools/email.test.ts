@@ -4,10 +4,6 @@ const mocks = vi.hoisted(() => ({
 	chatCompletion: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 // _helpers.runSubAgent drives the summarizer through chatCompletion.
 vi.mock('#lib/api.ts', () => ({
 	chatCompletion: mocks.chatCompletion

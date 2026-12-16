@@ -3,10 +3,6 @@ import { render, screen, fireEvent } from '@testing-library/svelte';
 import type { InferenceBackendConfig, SavedServer } from '#lib/stores/settings.ts';
 import type { NormalizedModel, ProbeResult } from '#lib/inferenceProbe.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const probe = vi.fn<(...args: unknown[]) => Promise<ProbeResult>>();
 vi.mock('#lib/inferenceProbe.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/inferenceProbe.ts')>()),

@@ -14,9 +14,6 @@ const mocks = vi.hoisted(() => ({
 	build: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/approvalOverride.ts', () => ({ isAutoApproveActive: () => false }));
 vi.mock('#lib/stores/fileConflict.svelte.ts', () => ({ askFileConflict: mocks.askFileConflict }));
 // The PDF itself is built and tested in `documents/`; here it is bytes to write.

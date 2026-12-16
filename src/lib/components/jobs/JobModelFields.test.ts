@@ -4,10 +4,6 @@ import JobModelFields from '#lib/components/jobs/JobModelFields.svelte';
 import { emptyModelForm } from '#lib/agent/jobs/jobModelForm.ts';
 import type { OpenRouterModel } from '#lib/openrouter.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 function model(id: string, name: string): OpenRouterModel {
 	return {
 		id,

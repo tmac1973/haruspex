@@ -2,9 +2,6 @@ import { tick } from 'svelte';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const mocks = vi.hoisted(() => ({
 	gitBranches: vi.fn(async () => ['feature', 'main']),
 	gitSwitch: vi.fn(async () => {}),

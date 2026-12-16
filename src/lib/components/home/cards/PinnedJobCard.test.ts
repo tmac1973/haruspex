@@ -3,9 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
 import type { LatestRun } from '#lib/home/latestRun.svelte.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 // jsdom has none; the card measures its output to decide on Show more.
 vi.stubGlobal(
 	'ResizeObserver',

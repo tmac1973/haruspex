@@ -5,9 +5,6 @@ const mocks = vi.hoisted(() => ({
 	listener: null as ((e: { payload: unknown }) => void) | null
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/api/event', () => ({
 	listen: async (_name: string, fn: (e: { payload: unknown }) => void) => {
 		mocks.listener = fn;

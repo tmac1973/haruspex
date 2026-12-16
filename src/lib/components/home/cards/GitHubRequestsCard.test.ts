@@ -15,9 +15,6 @@ const m = vi.hoisted(() => ({
 	openCodeSessionAt: vi.fn(async () => {})
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/home/latestRun.svelte.ts', () => ({ getLatestRun: () => m.latest }));
 vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
 	getActiveRunForJob: () => null,

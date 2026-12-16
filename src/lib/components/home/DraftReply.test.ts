@@ -3,10 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { EmailDraft } from '#lib/stores/emailReview.svelte.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const m = vi.hoisted(() => ({
 	finish: null as ((d: EmailDraft) => void) | null,
 	askEmailReview: vi.fn(async () => ({ kind: 'discarded', note: '' }))

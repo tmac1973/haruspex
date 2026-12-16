@@ -3,10 +3,6 @@ import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import ApiKeysSection from './ApiKeysSection.svelte';
 import { getSettings, updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
 

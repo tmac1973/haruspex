@@ -5,9 +5,6 @@ const mocks = vi.hoisted(() => ({
 	sleep: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/utils/async.ts', () => ({ sleep: mocks.sleep }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {

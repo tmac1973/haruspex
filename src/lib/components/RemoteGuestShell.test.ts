@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const bridge = vi.hoisted(() => ({
 	startCoreEventBridge: vi.fn(async () => {}),
 	stopCoreEventBridge: vi.fn(),

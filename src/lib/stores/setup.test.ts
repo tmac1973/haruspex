@@ -5,9 +5,6 @@ const mocks = vi.hoisted(() => ({
 	download: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/models/download.ts', () => ({ downloadModelWithProgress: mocks.download }));
 // The ready poll waits 500 ms a tick; the tests only care about the sequence.
 vi.mock('#lib/utils/async.ts', () => ({ sleep: () => Promise.resolve() }));

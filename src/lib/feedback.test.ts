@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 const dl = vi.hoisted(() => ({ downloadBytes: vi.fn() }));
 vi.mock('#lib/utils/download.ts', async (orig) => ({

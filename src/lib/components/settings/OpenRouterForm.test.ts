@@ -3,10 +3,6 @@ import { render, screen, fireEvent } from '@testing-library/svelte';
 import type { InferenceBackendConfig, SavedServer } from '#lib/stores/settings.ts';
 import type { OpenRouterModel } from '#lib/openrouter.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 const card = (id: string, context: number, image = false) =>
 	({
 		id,

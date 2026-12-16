@@ -1,10 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import CodePane from '#lib/components/code/CodePane.svelte';
 import CodeTabStrip from '#lib/components/code/CodeTabStrip.svelte';
 import { registerOpenView, unregisterOpenView } from '#lib/stores/code.svelte.ts';

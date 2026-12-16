@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const settings = vi.hoisted(() => ({
 	musicToolchestBaseUrl: 'http://box:3000/',
 	musicToolchestApiKeyId: 'k1' as string | null,

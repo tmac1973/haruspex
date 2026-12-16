@@ -6,9 +6,6 @@ const mocks = vi.hoisted(() => ({
 	readSkillForTurn: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 // jsdom draws nothing: a picture is "downscaled" by marking it.
 vi.mock('#lib/utils/image.ts', () => ({ downscaleDataUrl: async (u: string) => `${u}#small` }));
 vi.mock('#lib/skills/client.ts', async (importOriginal) => ({

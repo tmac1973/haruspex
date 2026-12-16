@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import '#lib/agent/tools/haruspex-feedback.ts';
 import { MAX_REPORTS_PER_TURN } from '#lib/agent/tools/haruspex-feedback.ts';
 import { executeTool, getToolSchemas } from '#lib/agent/tools/registry.ts';

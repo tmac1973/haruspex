@@ -7,9 +7,6 @@ const mocks = vi.hoisted(() => ({
 	loadContactAddresses: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('#lib/stores/emailReview.svelte.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/stores/emailReview.svelte.ts')>()),
 	askEmailReview: mocks.askEmailReview

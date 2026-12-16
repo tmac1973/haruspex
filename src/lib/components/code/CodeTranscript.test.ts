@@ -3,9 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { ChatMessage } from '#lib/api.ts';
 import { buildWriteDiff } from '#lib/code/diff.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 const openWindows = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock('#lib/editor/windows.ts', () => ({
 	openInEditorWindows: openWindows,

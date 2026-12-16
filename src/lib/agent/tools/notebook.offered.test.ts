@@ -1,8 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
+import { afterEach, describe, expect, it } from 'vitest';
 
 import '#lib/agent/tools/index.ts';
 import { getToolSchemas, type ToolSchemaOpts } from '#lib/agent/tools/registry.ts';

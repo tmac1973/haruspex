@@ -3,10 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { OWN_APP_KEY, clearOwnApp, hasOwnApp, ownAppRedirect, saveOwnApp } from './mcpOwnApp';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 function remote(over: Partial<McpServerConfig> = {}): McpServerConfig {
 	return {
 		id: 'srv-own',

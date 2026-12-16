@@ -5,9 +5,6 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 import type { VideoBinariesStatus } from '#lib/ipc/gen/VideoBinariesStatus.ts';
 import type { BinarySource } from '#lib/ipc/gen/BinarySource.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()

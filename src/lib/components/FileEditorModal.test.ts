@@ -5,10 +5,6 @@ import FileEditorModal from './FileEditorModal.svelte';
 import { editWorkdirFiles, getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 // A stand-in editor: a textarea, so a test can type into it. The real one is
 // covered by codemirror.test.ts.
 vi.mock('#lib/editor/codemirror.ts', () => ({

@@ -6,10 +6,6 @@ const mocks = vi.hoisted(() => ({
 	renderPdfPages: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 vi.mock('#lib/agent/pdfRender.ts', () => ({ renderPdfPages: mocks.renderPdfPages }));
 
 import { IMAGE_EXT_RE, MAX_PENDING_IMAGES } from './fs-read';

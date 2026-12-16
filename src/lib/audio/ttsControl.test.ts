@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { DEFAULT_TTS_VOICE, getSettings, updateSettings } from '#lib/stores/settings.ts';
 import {
 	isTtsInitializing,

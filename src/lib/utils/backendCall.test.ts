@@ -2,10 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { fromBackendError, invokeBackend, type Backend } from './backendCall.ts';
 
 class TestError extends Error {

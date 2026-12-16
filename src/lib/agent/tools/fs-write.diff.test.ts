@@ -5,10 +5,6 @@ const mocks = vi.hoisted(() => ({
 	disk: new Map<string, string>()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore()
-);
-
 import { executeTool } from '#lib/agent/tools/index.ts';
 import type { ToolContext } from './types';
 import { invokeRouter } from '#lib/testing/invoke.ts';
