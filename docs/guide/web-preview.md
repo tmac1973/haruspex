@@ -48,6 +48,6 @@ Switch off Settings → Code → Helpers → Web preview, or untick it in a sess
 - Nothing outside the session's folder, and no hidden files (names starting with a dot, such as `.env`).
 - Only `.html` and `.htm` pages open with `show_preview` or **Preview**; links inside a page can reach the folder's other files.
 - Not for a session on another computer, or one in a WSL folder.
-- Not viewable from the web page for Settings → Remote control: a turn sent from there opens the window on this computer.
+- Not viewable from the web page for Settings → Remote control: a turn sent from there opens the window on this computer. On haruspex-server there is no window: the step's **Preview** button opens the page in a new browser tab.
 - No `file://` pages in the agent's browser: it opens the preview address instead, so it can't check how a page behaves opened straight from disk.
 - Not in Chat, the Shell or subtasks.
