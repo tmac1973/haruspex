@@ -166,7 +166,7 @@ pub async fn name_session(
         ..Default::default()
     };
     if let Err(e) = scope.db.update_code_session_meta(&session_id, &patch) {
-        log::debug!("[code] saving the title of {session_id} failed: {e}");
+        log::warn!("[code] saving the title of {session_id} failed: {e}");
         return;
     }
     scope

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::events::{CoreEvent, EventBus};
 use crate::secrets::SecretRedactor;
+use crate::sync_util::LockExt;
 
 /// Where a running call reports its progress. Cheap to clone; a clone may be
 /// moved into a spawned task, which the task-local scope does not reach.
@@ -61,7 +62,7 @@ impl StepProgress {
         }
         let line = self.inner.redactor.redact(line);
         {
-            let mut last = self.inner.last.lock().unwrap_or_else(|e| e.into_inner());
+            let mut last = self.inner.last.lock_or_recover();
             if last.as_deref() == Some(line.as_str()) {
                 return;
             }

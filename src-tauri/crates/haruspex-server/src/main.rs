@@ -35,6 +35,7 @@ use haruspex_core::events::EventBus;
 use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::api::{self, OwnerApi};
 use haruspex_services::owner::clients::Scope;
+use haruspex_services::sync_util::LockExt;
 use host::{Server, ServerHost};
 use options::Options;
 
@@ -59,7 +60,7 @@ fn main() {
     haruspex_services::secrets::use_service(SECRET_SERVICE);
     if options.command != options::Command::Serve {
         if let Err(e) = one_off(&options) {
-            log::error!("{e}");
+            log::error!("[server] {e}");
             eprintln!("haruspex-server: {e}");
             std::process::exit(1);
         }
@@ -70,7 +71,7 @@ fn main() {
         .build()
         .expect("a tokio runtime");
     if let Err(e) = runtime.block_on(run(options)) {
-        log::error!("{e}");
+        log::error!("[server] {e}");
         eprintln!("haruspex-server: {e}");
         std::process::exit(1);
     }
@@ -90,10 +91,10 @@ fn init_secrets(data: &std::path::Path) {
     match haruspex_services::secrets::move_from_service(OLD_SECRET_SERVICE) {
         Ok(0) => {}
         Ok(n) => log::info!(
-            "Moved {n} saved secrets to the keychain service {SECRET_SERVICE}; \
+            "[server] Moved {n} saved secrets to the keychain service {SECRET_SERVICE}; \
              the copies under {OLD_SECRET_SERVICE} are left for the desktop app"
         ),
-        Err(e) => log::warn!("Could not move the saved secrets to {SECRET_SERVICE}: {e}"),
+        Err(e) => log::warn!("[server] Could not move the saved secrets to {SECRET_SERVICE}: {e}"),
     }
 }
 
@@ -288,7 +289,7 @@ async fn run(options: Options) -> Result<(), String> {
         );
     }
     let config = options::owner_config(&server.db, &options);
-    *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
+    *owner.wanted_owner.lock_or_recover() = Some(config);
     // Guest chat as Settings → Guest chat saved it, on the port and network
     // the server already serves: behind a reverse proxy on loopback, turning
     // it on mustn't open the port to every network.
@@ -822,9 +823,17 @@ mod tests {
 
         let off = call("remote_stop", serde_json::json!({})).await.unwrap();
         assert_eq!(off["running"], false);
-        // Dropping the name restarts it too, just after.
-        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        assert!(!server.auth.guests().enabled());
+        // Dropping the name restarts it too, just after, with guest chat
+        // off.
+        let mut restarted = false;
+        for _ in 0..100 {
+            if !server.auth.guests().enabled() && api::status(&owner).running {
+                restarted = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(restarted, "the server never restarted without the name");
         // Remote control still serves.
         assert!(api::status(&owner).running);
         owner.shutdown().await;

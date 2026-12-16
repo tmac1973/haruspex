@@ -37,6 +37,7 @@ use crate::jobs::pipelines::{
     add_step_stats, step_stats_from_turn, PipelineContext, PipelineOutcome,
 };
 use crate::settings::{get_section_value, section_for_app_key};
+use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
 use crate::tools::native::job_scope::{JobTurnScope, RefusalLog};
 use crate::tools::{CommandHost, CommandOutcome, CommandSandbox, ToolModeProfile, ToolPolicy};
@@ -370,14 +371,12 @@ impl Run<'_> {
     }
 
     fn start(&self, step: i64, label: &str) {
-        if let Ok(mut stats) = self.stage_stats.lock() {
-            *stats = None;
-        }
+        *self.stage_stats.lock_or_recover() = None;
         self.ctx.start_step(step, label);
     }
 
     fn finish(&self, step: i64, output: &str) {
-        let stats = self.stage_stats.lock().ok().and_then(|mut s| s.take());
+        let stats = self.stage_stats.lock_or_recover().take();
         self.ctx.finish_step(step, output, stats.as_ref());
     }
 
@@ -450,7 +449,8 @@ impl Run<'_> {
             .await
             .map_err(|e| e.to_string())?;
         let spent = step_stats_from_turn(&res, now_ms() - started);
-        if let Ok(mut stats) = self.stage_stats.lock() {
+        {
+            let mut stats = self.stage_stats.lock_or_recover();
             *stats = Some(match stats.as_ref() {
                 Some(so_far) => add_step_stats(so_far, &spent),
                 None => spent,
@@ -703,16 +703,13 @@ impl Run<'_> {
 
     fn boundary_refusals(&self) -> Vec<BoundaryRefusal> {
         self.refusals
-            .lock()
-            .map(|log| {
-                log.iter()
-                    .map(|r| BoundaryRefusal {
-                        command: r.command.clone(),
-                        reasons: r.reasons.clone(),
-                    })
-                    .collect()
+            .lock_or_recover()
+            .iter()
+            .map(|r| BoundaryRefusal {
+                command: r.command.clone(),
+                reasons: r.reasons.clone(),
             })
-            .unwrap_or_default()
+            .collect()
     }
 }
 

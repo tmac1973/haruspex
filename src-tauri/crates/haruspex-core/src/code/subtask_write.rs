@@ -213,7 +213,7 @@ pub struct ApplyTarget<'a> {
 
 async fn discard_quietly(target: &ApplyTarget<'_>, wt: &SubtaskWorktree) {
     if let Err(e) = target.host.discard(&wt.path, target.wsl).await {
-        log::debug!("discarding a subtask worktree failed: {e}");
+        log::warn!("[code] discarding a subtask worktree failed: {e}");
     }
 }
 

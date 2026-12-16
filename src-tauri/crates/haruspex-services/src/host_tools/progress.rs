@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use haruspex_core::agent::iteration::current_step_progress;
 use haruspex_core::agent::step_progress::StepProgress;
 
+use crate::sync_util::LockExt;
+
 tokio::task_local! {
     static PHASE: Arc<Mutex<String>>;
 }
@@ -58,7 +60,7 @@ async fn ticking_on<F: Future>(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let what = shown.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let what = shown.lock_or_recover().clone();
             progress.report(&line(&what, started.elapsed().as_secs()));
         }
     }));
@@ -75,7 +77,7 @@ pub fn watched() -> bool {
 /// "Drawing"). Nothing outside it.
 pub fn set_phase(what: &str) {
     let _ = PHASE.try_with(|phase| {
-        *phase.lock().unwrap_or_else(|e| e.into_inner()) = what.to_string();
+        *phase.lock_or_recover() = what.to_string();
     });
 }
 
