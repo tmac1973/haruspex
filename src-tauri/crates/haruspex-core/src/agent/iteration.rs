@@ -559,13 +559,19 @@ pub async fn execute_tool_batch(
             .nudges
             .record_tool_outcome(&call.name, out.is_error, args_url, &hero_images);
 
-        let annotated = state.stuckness.record_tool_call(
+        let mut annotated = state.stuckness.record_tool_call(
             &call.name,
             &call.arguments,
             &scrubbed_content,
             out.is_error,
             out.is_blocked_web_read,
         );
+        // Here, not after the answer: a nudge then would throw away the answer
+        // the user has watched stream.
+        if let Some(hint) = state.nudges.search_hint(&call.name, out.is_error) {
+            annotated.push_str("\n\n");
+            annotated.push_str(hint);
+        }
 
         let label = exec_ctx
             .redactor

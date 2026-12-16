@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use crate::agent::heuristics::{IMAGE_SEARCH_HINT, READ_SOURCES_HINT};
+
 pub const MAKING_TOOLS: &[&str] = &[
     "generate_image",
     "edit_image",
@@ -32,9 +34,7 @@ pub struct NudgeState {
     pub web_search_used: bool,
     pub image_search_used: bool,
     pub something_made: bool,
-    pub research_nudged: bool,
     pub phantom_image_nudged: bool,
-    pub diversity_nudged: bool,
     pub pending_narrate_recovery: bool,
     pub fetched_urls: HashSet<String>,
     pub fetched_image_urls: HashSet<String>,
@@ -74,25 +74,23 @@ impl NudgeState {
         }
     }
 
-    pub fn needs_research_nudge(&self, used_tools: bool, image_only_request: bool) -> bool {
-        used_tools
-            && self.image_search_used
-            && !self.web_search_used
-            && self.fetched_urls.is_empty()
-            && !image_only_request
-            && !self.something_made
-            && !self.research_nudged
+    /// What to add to a search result so the model reads enough before it
+    /// writes. Call after `record_tool_outcome` for the same call.
+    pub fn search_hint(&self, tool_name: &str, is_error: bool) -> Option<&'static str> {
+        if is_error || self.something_made || self.fetched_urls.len() > 1 {
+            return None;
+        }
+        match tool_name {
+            "web_search" => Some(READ_SOURCES_HINT),
+            "image_search" if !self.web_search_used && self.fetched_urls.is_empty() => {
+                Some(IMAGE_SEARCH_HINT)
+            }
+            _ => None,
+        }
     }
 
     pub fn needs_phantom_image_nudge(&self, wrote_unverified_image: bool) -> bool {
         wrote_unverified_image && !self.image_search_used && !self.phantom_image_nudged
-    }
-
-    pub fn needs_diversity_nudge(&self) -> bool {
-        self.web_search_used
-            && self.fetched_urls.len() <= 1
-            && !self.something_made
-            && !self.diversity_nudged
     }
 
     pub fn needs_file_write_nudge(&self, expects_file_output: bool) -> bool {
@@ -132,5 +130,44 @@ mod tests {
         assert!(state.needs_phantom_image_nudge(true));
         state.phantom_image_nudged = true;
         assert!(!state.needs_phantom_image_nudge(true));
+    }
+
+    #[test]
+    fn search_hint_asks_for_more_pages_until_two_are_read() {
+        let mut state = NudgeState::new();
+        state.record_tool_outcome("web_search", false, None, &[]);
+        assert_eq!(
+            state.search_hint("web_search", false),
+            Some(READ_SOURCES_HINT)
+        );
+        assert_eq!(state.search_hint("web_search", true), None);
+        state.record_tool_outcome("fetch_url", false, Some("https://a.example"), &[]);
+        assert_eq!(
+            state.search_hint("web_search", false),
+            Some(READ_SOURCES_HINT)
+        );
+        state.record_tool_outcome("fetch_url", false, Some("https://b.example"), &[]);
+        assert_eq!(state.search_hint("web_search", false), None);
+        assert_eq!(state.search_hint("fetch_url", false), None);
+    }
+
+    #[test]
+    fn image_search_hint_only_before_web_research() {
+        let mut state = NudgeState::new();
+        state.record_tool_outcome("image_search", false, None, &[]);
+        assert_eq!(
+            state.search_hint("image_search", false),
+            Some(IMAGE_SEARCH_HINT)
+        );
+        state.record_tool_outcome("web_search", false, None, &[]);
+        assert_eq!(state.search_hint("image_search", false), None);
+    }
+
+    #[test]
+    fn no_search_hint_once_something_is_made() {
+        let mut state = NudgeState::new();
+        state.record_tool_outcome("generate_image", false, None, &[]);
+        state.record_tool_outcome("web_search", false, None, &[]);
+        assert_eq!(state.search_hint("web_search", false), None);
     }
 }

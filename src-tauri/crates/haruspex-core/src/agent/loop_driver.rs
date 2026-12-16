@@ -239,7 +239,6 @@ pub async fn run_agent_loop(
         }
     };
     let asked = messages.iter().rev().find(|m| m.role == "user");
-    let user_prompt = asked.map(|m| m.text()).unwrap_or_default();
     let user_images = asked.map(|m| m.content.image_urls()).unwrap_or_default();
     let user_audio = crate::agent::types::latest_user_audio(&messages);
 
@@ -538,8 +537,6 @@ pub async fn run_agent_loop(
                     if maybe_nudge_before_final_answer(
                         &config,
                         &text,
-                        &user_prompt,
-                        tool_calls_executed > 0,
                         &mut messages,
                         &mut nudges,
                         runtime.bus,
