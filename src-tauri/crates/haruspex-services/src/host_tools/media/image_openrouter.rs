@@ -15,6 +15,8 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, SamplerSettings};
 use serde_json::{json, Map, Value};
 
+use crate::sync_util::LockExt;
+
 use super::image::{seen_notes, Drawn, Entry, Env, ImageArgs, Made, Miss, Resolved, SECTION};
 
 /// The image backend this module speaks to.
@@ -26,7 +28,8 @@ const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a model list is kept before it is asked for again.
 const LIST_TTL: Duration = Duration::from_secs(60 * 60);
-const SEED_LIMIT: u64 = 1 << 31;
+/// Some providers take a seed only below 2³¹.
+pub const SEED_LIMIT: u64 = 1 << 31;
 /// Said of every tiling request (`NO_TILING`).
 const NO_TILING: &str = "OpenRouter cannot make tiling textures, so the edges may not wrap.";
 pub const TRANSPARENCY_LOST: &str =
@@ -358,8 +361,7 @@ static MODELS: Mutex<Vec<(String, Instant, Vec<ImageModel>)>> = Mutex::new(Vec::
 async fn image_models(env: &Env, cancel: &CancellationToken) -> Result<Vec<ImageModel>, Miss> {
     let base = &env.openrouter_base;
     if let Some((_, _, models)) = MODELS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .iter()
         .find(|(b, at, _)| b == base && at.elapsed() < LIST_TTL)
     {
@@ -378,7 +380,7 @@ async fn image_models(env: &Env, cancel: &CancellationToken) -> Result<Vec<Image
     )
     .await?;
     let models = parse_models(&payload);
-    let mut kept = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = MODELS.lock_or_recover();
     kept.retain(|(b, _, _)| b != base);
     kept.push((base.clone(), Instant::now(), models.clone()));
     Ok(models)

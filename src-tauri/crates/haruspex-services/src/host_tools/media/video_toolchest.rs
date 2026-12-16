@@ -27,22 +27,20 @@ use super::video::{cache_url_of, what_was_made, Entry, Listen, Run, SECTION};
 use crate::comfy::{ComfyCall, ComfyError, FormShape, UploadCache, UploadFile};
 
 /// The video backend this module speaks to.
-pub const TOOLCHEST: &str = "llama-toolchest";
+pub use super::toolchest_job::TOOLCHEST;
+use super::toolchest_job::{Polled, GONE, MODELS_ROUTE};
 
-const MODELS_ROUTE: &str = "/v1/models";
 const JOBS_ROUTE: &str = "/v1/videos/jobs";
 /// What a clip is downloaded as when the server doesn't say.
 const WEBM: &str = "video/webm";
 const AVI: &str = "video/x-msvideo";
-/// Polls that may fail in a row before the job is given up on.
-const MAX_FAILED_POLLS: u32 = 20;
 /// An upload's time to answer (`BACKEND_UPLOAD_TIMEOUT_MS`).
 const UPLOAD_TIMEOUT_MS: u64 = 120_000;
 /// States an instance can make nothing in.
 const UNUSABLE: [&str; 3] = ["failed", "error", "disabled"];
 
 fn job_route(id: &str) -> String {
-    format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
+    super::toolchest_job::job_route(JOBS_ROUTE, id)
 }
 
 /// Where a video upscaler's jobs are sent.
@@ -51,7 +49,7 @@ const UPSCALE_JOBS_ROUTE: &str = "/v1/videos/upscale/jobs";
 const UPSCALE_UPLOAD_TIMEOUT_MS: u64 = 600_000;
 
 fn upscale_job_route(id: &str) -> String {
-    format!("{UPSCALE_JOBS_ROUTE}/{}", urlencoding::encode(id))
+    super::toolchest_job::job_route(UPSCALE_JOBS_ROUTE, id)
 }
 
 /// A clip's job or an upscale's: where it is asked after, and how it reads.
@@ -579,58 +577,56 @@ pub fn job_files(req: &VideoRequest) -> Vec<UploadFile> {
 
 /// Ask the server to drop a job, without waiting on the answer.
 fn remove_job(server: &Server, kind: JobKind, id: &str) {
-    let call = server.request("DELETE", &(kind.route)(id), None);
-    tokio::spawn(async move {
-        let _ = crate::toolchest::toolchest_json(call).await;
-    });
+    super::toolchest_job::remove_job(server, &(kind.route)(id));
 }
 
 /// Follow `job` until it ends, telling `on` how it is doing. A stop deletes it.
 async fn follow_job(
     server: &Server,
     kind: JobKind,
-    mut job: Job,
+    job: Job,
     on: Listen<'_>,
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<Job, VideoError> {
-    let mut failed_polls = 0;
-    while !job.ended() {
-        on(VideoUpdate::Progress(progress_of(&job)));
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                remove_job(server, kind, &job.id);
-                return Err(VideoError::cancelled());
+    super::toolchest_job::follow(
+        job,
+        cancel,
+        every,
+        |job| {
+            if job.ended() {
+                return false;
             }
-            _ = tokio::time::sleep(every) => {}
-        }
-        let path = (kind.route)(&job.id);
-        match crate::toolchest::toolchest_json(server.request("GET", &path, None)).await {
-            Ok(v) => {
-                if let Some(next) = (kind.read)(&v) {
-                    job = next;
-                }
-                failed_polls = 0;
-            }
-            Err(ComfyError::Cancelled) => return Err(VideoError::cancelled()),
-            Err(ComfyError::Rejected { status: 404, .. }) => {
-                return Err(VideoError {
-                    status: Some(404),
-                    ..VideoError::new(
-                        VideoErrorKind::Rejected,
-                        "llama-toolchest no longer has this job: it was deleted, or ended over a day ago.",
-                    )
-                });
-            }
-            Err(e) => {
-                failed_polls += 1;
-                if failed_polls >= MAX_FAILED_POLLS {
-                    return Err(video_error(e, &path));
+            on(VideoUpdate::Progress(progress_of(job)));
+            true
+        },
+        |job| {
+            let path = (kind.route)(&job.id);
+            let call = server.request("GET", &path, None);
+            async move {
+                match crate::toolchest::toolchest_json(call).await {
+                    Ok(v) => Polled::Answer(v),
+                    Err(ComfyError::Cancelled) => Polled::Stop(VideoError::cancelled()),
+                    Err(ComfyError::Rejected { status: 404, .. }) => Polled::Stop(VideoError {
+                        status: Some(404),
+                        ..VideoError::new(VideoErrorKind::Rejected, GONE)
+                    }),
+                    Err(e) => Polled::Failed(video_error(e, &path)),
                 }
             }
-        }
-    }
-    Ok(job)
+        },
+        |job, v| {
+            if let Some(next) = (kind.read)(&v) {
+                *job = next;
+            }
+            Ok(())
+        },
+        |job| {
+            remove_job(server, kind, &job.id);
+            VideoError::cancelled()
+        },
+    )
+    .await
 }
 
 /// Follow a job to its end and keep the clip (`finish`); `model` is what the

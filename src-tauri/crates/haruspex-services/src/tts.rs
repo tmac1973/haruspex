@@ -305,6 +305,29 @@ fn without_empty_sentences(text: &str) -> String {
     out
 }
 
+/// A request for koko to speak `text` as raw PCM. With a `speed` it is
+/// streamed a sentence at a time; without one it comes back whole.
+pub fn speech_request(
+    client: &reqwest::Client,
+    text: &str,
+    voice: &str,
+    speed: Option<f32>,
+) -> reqwest::RequestBuilder {
+    let mut body = serde_json::json!({
+        "model": "tts-1",
+        "input": text,
+        "voice": voice,
+        "response_format": "pcm"
+    });
+    if let Some(speed) = speed {
+        body["speed"] = speed.into();
+        body["stream"] = true.into();
+    }
+    client
+        .post(format!("{}/v1/audio/speech", base_url(TTS_PORT)))
+        .json(&body)
+}
+
 /// Ask koko to speak `text` and hand each piece of audio to `on_samples` as
 /// it arrives. koko streams raw PCM one sentence at a time, far faster than
 /// it plays. `on_samples` returns false to stop early. Returns how many
@@ -334,18 +357,7 @@ async fn stream_speech(
         .build()
         .map_err(|e| format!("TTS client: {}", e))?;
 
-    let body = serde_json::json!({
-        "model": "tts-1",
-        "input": text,
-        "voice": voice,
-        "speed": speed,
-        "response_format": "pcm",
-        "stream": true
-    });
-
-    let resp = client
-        .post(format!("{}/v1/audio/speech", base_url(TTS_PORT)))
-        .json(&body)
+    let resp = speech_request(&client, text, voice, Some(speed))
         .send()
         .await
         .map_err(|e| format!("TTS request failed: {}", e))?;

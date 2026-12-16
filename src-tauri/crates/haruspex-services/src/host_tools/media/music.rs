@@ -27,7 +27,8 @@ use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
-pub const TOOLCHEST: &str = "llama-toolchest";
+pub use super::toolchest_job::TOOLCHEST;
+use super::toolchest_job::{Polled, GONE, MODELS_ROUTE};
 
 const MIN_SECONDS: i64 = 5;
 const MAX_SECONDS: i64 = 240;
@@ -43,15 +44,12 @@ const SHORT_BY_SECONDS: f64 = 2.0;
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// How often a job is asked how it is doing.
 pub const POLL: Duration = Duration::from_secs(1);
-/// Polls that may fail in a row before the job is given up on.
-const MAX_FAILED_POLLS: u32 = 20;
 
 const SECTION: &str = "Settings → Music generation";
-const MODELS_ROUTE: &str = "/v1/models";
 const JOBS_ROUTE: &str = "/v1/music/jobs";
 
 fn job_route(id: &str) -> String {
-    format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
+    super::toolchest_job::job_route(JOBS_ROUTE, id)
 }
 
 /// The file a song is written as.
@@ -509,52 +507,44 @@ pub async fn ready_instance_tasks(
 
 /// Ask the server to drop a job, without waiting on the answer.
 fn remove_job(server: &Server, id: &str) {
-    let server = server.clone();
-    let path = job_route(id);
-    tokio::spawn(async move {
-        let _ = call(&server, "DELETE", &path, None).await;
-    });
+    super::toolchest_job::remove_job(server, &job_route(id));
 }
 
 /// Follow `job` until it ends, asking every `every`. A stopped turn deletes it.
 async fn follow_job(
     server: &Server,
-    mut job: Job,
+    job: Job,
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<Job, String> {
-    let mut failed_polls = 0;
-    while !job.ended() {
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                remove_job(server, &job.id);
-                return Err("Cancelled.".into());
-            }
-            _ = tokio::time::sleep(every) => {}
-        }
-        match call(server, "GET", &job_route(&job.id), None).await {
-            Ok(v) => {
-                if let Some(next) = read_job(&v) {
-                    job = next;
-                }
-                failed_polls = 0;
-            }
-            Err(CallError::Cancelled) => return Err("Cancelled.".into()),
-            Err(CallError::Refused { status: 404, .. }) => {
-                return Err(
-                    "llama-toolchest no longer has this job: it was deleted, or ended over a day ago."
-                        .into(),
-                );
-            }
-            Err(e) => {
-                failed_polls += 1;
-                if failed_polls >= MAX_FAILED_POLLS {
-                    return Err(e.message());
+    super::toolchest_job::follow(
+        job,
+        cancel,
+        every,
+        |job| !job.ended(),
+        |job| {
+            let path = job_route(&job.id);
+            async move {
+                match call(server, "GET", &path, None).await {
+                    Ok(v) => Polled::Answer(v),
+                    Err(CallError::Cancelled) => Polled::Stop("Cancelled.".into()),
+                    Err(CallError::Refused { status: 404, .. }) => Polled::Stop(GONE.into()),
+                    Err(e) => Polled::Failed(e.message()),
                 }
             }
-        }
-    }
-    Ok(job)
+        },
+        |job, v| {
+            if let Some(next) = read_job(&v) {
+                *job = next;
+            }
+            Ok(())
+        },
+        |job| {
+            remove_job(server, &job.id);
+            "Cancelled.".into()
+        },
+    )
+    .await
 }
 
 /// Make the song on `server`: check the instance, queue the job, and follow

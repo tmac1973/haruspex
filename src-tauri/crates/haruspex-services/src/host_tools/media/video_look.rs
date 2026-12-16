@@ -20,6 +20,7 @@ use super::job_media::video_settings;
 use super::video_args::{episode, number, parse_time, text};
 use super::video_report::format_time;
 use super::MediaHost;
+use crate::video::frames::MAX_FRAMES;
 use crate::video::ops::{
     self as video, ContactSheet, FrameRequest, StillRequest, ThumbnailWritten,
 };
@@ -31,9 +32,6 @@ pub const TOOLS: &[&str] = &[
     "video_still",
     "video_thumbnail",
 ];
-
-/// The most frames one sheet holds (`MAX_FRAMES`).
-const MAX_FRAMES: usize = 16;
 
 /// The size a thumbnail is drawn at before it is fitted to 1280×720.
 const DRAW_SIZE: (u32, u32) = (1344, 768);

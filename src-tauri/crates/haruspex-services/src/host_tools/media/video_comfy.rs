@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use super::comfy_graph::{
     matches, options_in, pick_companion, rejection_message, run_failure, OutputImage,
 };
-use super::image_comfy::{call, cancel_prompt, queue_state, view_path};
+use super::image_comfy::{call, cancel_prompt, queue_state, view_path, UPLOAD_ROUTE};
 use super::music::Server;
 use super::video::{cache_url_of, what_was_made, Entry, Env, Listen, Run, SECTION};
 use crate::comfy::{ComfyCall, ComfyError, FormShape, UploadCache, UploadFile};
@@ -45,7 +45,6 @@ pub const KIND: &str = "comfyui";
 const VIDEO_TIMEOUT: Duration = Duration::from_secs(3600);
 /// The node every graph saves its clip with (`OUTPUT_NODE`).
 const OUTPUT_NODE: &str = "save";
-const UPLOAD_ROUTE: &str = "/upload/image";
 const AVI: &str = "video/x-msvideo";
 
 // ---- Families -------------------------------------------------------------------

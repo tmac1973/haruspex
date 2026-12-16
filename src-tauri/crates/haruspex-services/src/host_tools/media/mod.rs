@@ -43,6 +43,7 @@ pub mod music_ace;
 pub mod music_source;
 pub mod speech;
 pub mod test_runs;
+pub mod toolchest_job;
 pub mod video;
 pub mod video_args;
 pub mod video_comfy;
