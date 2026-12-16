@@ -4038,6 +4038,45 @@ attempt('read the app data', read('{h}/app-data/haruspex.db'))
             }
 
             #[tokio::test]
+            async fn a_notebooks_scratch_folder_inside_the_apps_data_runs_alone() {
+                if !available().await || !have_uv() {
+                    return;
+                }
+                let home = Home::new("notebook");
+                let notebook = home.path("app-data/notebook_work/ab12");
+                std::fs::create_dir_all(&notebook).unwrap();
+                std::fs::write(
+                    notebook.join("script.py"),
+                    "open('ran.txt', 'w').write('x')\n",
+                )
+                .unwrap();
+                let code = format!(
+                    "{ATTEMPT}\
+import runpy
+attempt('run its script', lambda: runpy.run_path('script.py'))
+attempt('write beside it', write('out.txt'))
+attempt('read the app data', read('{db}'))
+attempt('write the app data', write('{planted}'))
+",
+                    db = home.path("app-data/haruspex.db").display(),
+                    planted = home.path("app-data/planted").display(),
+                );
+                let result = run_python(&home.runner(), &notebook, "none", &code).await;
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "run its script: ok",
+                        "write beside it: ok",
+                        "read the app data: refused",
+                        "write the app data: refused",
+                    ]
+                );
+                assert!(notebook.join("ran.txt").is_file());
+                assert!(!home.path("app-data/planted").exists());
+            }
+
+            #[tokio::test]
             async fn with_no_network_python_reaches_nothing() {
                 if !available().await || !have_uv() {
                     return;
@@ -4252,6 +4291,46 @@ attempt('change its environment', write(r'{venv}\\pyvenv.cfg'))
                 "change its environment: refused",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_notebooks_scratch_folder_inside_the_apps_data_runs_alone() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = Home::new();
+        let notebook = home.path("app-data/notebook_work/ab12");
+        std::fs::create_dir_all(&notebook).unwrap();
+        std::fs::write(
+            notebook.join("script.py"),
+            "open('ran.txt', 'w').write('x')\n",
+        )
+        .unwrap();
+        let code = format!(
+            "{ATTEMPT}\
+import runpy
+attempt('run its script', lambda: runpy.run_path('script.py'))
+attempt('write beside it', write('out.txt'))
+attempt('read the app data', read(r'{db}'))
+attempt('write the app data', write(r'{planted}'))
+",
+            db = home.path("app-data/haruspex.db").display(),
+            planted = home.path("app-data/planted").display(),
+        );
+        let result = run(&home.runner(), &notebook, "none", &code, 60).await;
+        assert!(result.ok, "stderr: {}", result.stderr);
+        assert_eq!(
+            lines(&result),
+            [
+                "run its script: ok",
+                "write beside it: ok",
+                "read the app data: refused",
+                "write the app data: refused",
+            ]
+        );
+        assert!(notebook.join("ran.txt").is_file());
+        assert!(!home.path("app-data/planted").exists());
     }
 
     #[tokio::test]
