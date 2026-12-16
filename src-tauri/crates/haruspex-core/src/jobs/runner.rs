@@ -204,7 +204,7 @@ impl JobRunner {
     }
 
     /// Whether `scope`'s job `job_id` has a run queued or running.
-    fn is_busy(&self, scope: &UserScope, job_id: i64) -> bool {
+    pub fn is_busy(&self, scope: &UserScope, job_id: i64) -> bool {
         self.shared
             .active
             .lock_or_recover()
