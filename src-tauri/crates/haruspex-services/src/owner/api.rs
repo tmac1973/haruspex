@@ -300,6 +300,14 @@ pub struct OwnerApiStatus {
     pub fingerprint: Option<String>,
     /// The certificate itself (PEM), for a script to trust it.
     pub certificate: Option<String>,
+    /// The port is the server's command line's (`--port`), which wins over
+    /// Settings → Remote control's. Never on the desktop.
+    #[serde(default)]
+    pub fixed_port: bool,
+    /// Every network is the command line's (`--bind-all`). Never on the
+    /// desktop.
+    #[serde(default)]
+    pub fixed_bind_all: bool,
 }
 
 /// A new device and its token, which is never shown again, with a one-time
@@ -345,6 +353,8 @@ pub fn status(api: &OwnerApi) -> OwnerApiStatus {
             } else {
                 "127.0.0.1".into()
             }),
+            fixed_port: false,
+            fixed_bind_all: false,
         },
         None => OwnerApiStatus {
             running: false,
@@ -354,6 +364,8 @@ pub fn status(api: &OwnerApi) -> OwnerApiStatus {
             hostname: trust::system_hostname(),
             fingerprint: None,
             certificate: None,
+            fixed_port: false,
+            fixed_bind_all: false,
         },
     }
 }

@@ -72,7 +72,7 @@ In Chat or the Shell assistant, ask things like "how do I add a calendar?" or "i
 - `mcp-servers` — tools from other apps, local or hosted.
 - `search-and-network` — search providers and proxies.
 - `guest-chat` — let people on your network chat with Haruspex from a browser.
-- `remote-control` — use your Code sessions from your other computers.
+- `remote-control` — use this Haruspex from your other devices.
 - `remote-control-api` — drive Haruspex from a script.
 - `settings` — a tour of every settings section.
 - `shortcuts` — keyboard shortcuts.

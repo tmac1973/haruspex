@@ -85,7 +85,7 @@ See the `guest-chat` page.
 
 ## Remote control
 
-Use your Code sessions from other computers. Off; port 8788.
+Use this Haruspex from your other devices. Off; port 8788.
 
 See the `remote-control` page.
 
