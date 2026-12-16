@@ -99,6 +99,7 @@ import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendReco
 import type { GoogleSignIn } from '#lib/ipc/gen/GoogleSignIn.ts';
 import type { GoogleSignInArgs } from '#lib/ipc/gen/GoogleSignInArgs.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
+import type { HostFolderCreateArgs } from '#lib/ipc/gen/HostFolderCreateArgs.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
 import type { ImageCheckArgs } from '#lib/ipc/gen/ImageCheckArgs.ts';
@@ -445,6 +446,9 @@ export const rpc = {
 	},
 	home_snapshot(): Promise<HomeDashboardSnapshot> {
 		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);
+	},
+	host_folder_create(args: HostFolderCreateArgs): Promise<string> {
+		return callRpc<string>(IPC.host_folder_create, { ...args });
 	},
 	host_folder_list(args: HostFolderListArgs): Promise<HostFolderListing> {
 		return callRpc<HostFolderListing>(IPC.host_folder_list, { ...args });

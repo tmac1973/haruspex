@@ -944,6 +944,29 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
     let listing: serde_json::Value = listed.json().await.unwrap();
     assert_eq!(listing["folders"], json!(["project"]));
 
+    // Its New folder: the same rule, and the reply is the new folder's path.
+    let create_args = json!({ "parent": pick_root.path().to_string_lossy(), "name": "fresh" });
+    let create_denied = client
+        .post(format!("{api_url}/api/v1/rpc/host_folder_create"))
+        .bearer_auth("read-only-tok")
+        .json(&create_args)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_denied.status(), StatusCode::FORBIDDEN);
+    assert!(!pick_root.path().join("fresh").exists());
+    let created = client
+        .post(format!("{api_url}/api/v1/rpc/host_folder_create"))
+        .bearer_auth("drive-no-settings-tok")
+        .json(&create_args)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let made: String = created.json().await.unwrap();
+    assert!(made.ends_with("fresh"), "{made}");
+    assert!(pick_root.path().join("fresh").is_dir());
+
     // Redacted settings round-trip preserves inline secrets instead of overwriting with [REDACTED].
     core.redactor.register("super-secret-proxy-pass");
     haruspex_core::settings::put_section_value(
