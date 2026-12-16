@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 
@@ -178,12 +177,6 @@ fn basename<'a>(rel: &'a str, fallback: &'a str) -> &'a str {
         .next()
         .filter(|b| !b.is_empty())
         .unwrap_or(fallback)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// [`GenerateDeps`] over the run (`depsFor`).
@@ -362,7 +355,7 @@ impl GenerateDeps for Deps<'_> {
     }
 
     fn now_ms(&self) -> u64 {
-        now_ms()
+        crate::time_util::now_ms_u64()
     }
 
     async fn pause(&self, ms: u64) -> Result<(), StageError> {

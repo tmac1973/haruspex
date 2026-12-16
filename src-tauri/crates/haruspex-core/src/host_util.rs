@@ -1,6 +1,15 @@
 //! This computer's name, for text that tells the user which computer did
 //! something: the Remote control page's notice, and a GitHub request's
-//! "picked up on" comment.
+//! "picked up on" comment. And the user's home folder.
+
+/// The user's home folder from the environment: `%USERPROFILE%` on Windows,
+/// `$HOME` elsewhere. For code with no `AppHandle` to ask Tauri.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
 
 /// The computer's host name. Best effort by design: the fallback still says
 /// something true.

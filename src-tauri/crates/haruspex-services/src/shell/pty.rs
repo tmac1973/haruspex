@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::platform;
+use crate::text_util::shell_quote;
 
 /// User-configured shell binary takes priority over $SHELL. Invalid
 /// overrides (empty string, missing file) fall back to the default
@@ -327,21 +328,6 @@ fn rand_suffix() -> String {
 fn write_file(path: &Path, contents: &str) -> std::io::Result<()> {
     let mut f = std::fs::File::create(path)?;
     f.write_all(contents.as_bytes())
-}
-
-/// Single-quote a path for safe interpolation into a shell sourcing line.
-fn shell_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
-    for c in s.chars() {
-        if c == '\'' {
-            out.push_str("'\\''");
-        } else {
-            out.push(c);
-        }
-    }
-    out.push('\'');
-    out
 }
 
 #[cfg(test)]

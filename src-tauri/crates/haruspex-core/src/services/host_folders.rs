@@ -38,10 +38,7 @@ pub struct HostFolderListing {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+    crate::host_util::home_dir().filter(|p| p.is_dir())
 }
 
 fn jump_points() -> Vec<String> {

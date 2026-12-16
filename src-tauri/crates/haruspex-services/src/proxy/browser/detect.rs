@@ -273,14 +273,6 @@ fn version_resource(path: &Path) -> Result<String, String> {
     Ok(format!("{product} {version}").trim().to_string())
 }
 
-/// Resolve an executable name against `PATH`.
-fn which(name: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
 /// Locate a usable browser: override, then per-OS candidates, each verified.
 ///
 /// `override_path` comes from settings. An override that fails verification is
@@ -312,7 +304,10 @@ pub fn detect(override_path: Option<&str>) -> DetectionResult {
         }
     }
 
-    let mut candidates: Vec<PathBuf> = PATH_CANDIDATES.iter().filter_map(|n| which(n)).collect();
+    let mut candidates: Vec<PathBuf> = PATH_CANDIDATES
+        .iter()
+        .filter_map(|n| crate::process_util::find_on_path(n))
+        .collect();
     candidates.extend(ABSOLUTE_CANDIDATES.iter().map(PathBuf::from));
     candidates.extend(home_relative_candidates());
     #[cfg(target_os = "windows")]

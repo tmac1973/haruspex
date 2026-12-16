@@ -42,6 +42,12 @@ pub fn is_loopback_host(host: &str) -> bool {
         .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// True for a URL, such as a server's base URL, whose host is on this
+/// machine ([`is_loopback_host`]). False for one that doesn't parse.
+pub fn is_loopback_url(url: &str) -> bool {
+    reqwest::Url::parse(url.trim()).is_ok_and(|u| u.host_str().is_some_and(is_loopback_host))
+}
+
 /// Anything but the open internet.
 pub fn is_non_public(ip: IpAddr) -> bool {
     reach(ip) != Reach::Public
@@ -109,6 +115,18 @@ fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loopback_url_is_this_machine_and_nothing_else_is() {
+        assert!(is_loopback_url("http://127.0.0.1:8188"));
+        assert!(is_loopback_url("http://localhost:8188/"));
+        assert!(is_loopback_url("http://[::1]:8188"));
+        assert!(is_loopback_url("http://comfy.localhost:8188"));
+        assert!(!is_loopback_url("http://192.168.1.20:8188"));
+        assert!(!is_loopback_url("http://localhost.example.com:8188"));
+        assert!(!is_loopback_url("http://gpu-box:8188"));
+        assert!(!is_loopback_url("not a url"));
+    }
 
     fn r(ip: &str) -> Reach {
         reach(ip.parse().unwrap())

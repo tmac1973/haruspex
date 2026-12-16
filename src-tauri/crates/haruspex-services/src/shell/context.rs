@@ -185,8 +185,7 @@ fn read_history_from(path: &Path, shell_name: &str, n: usize) -> Vec<String> {
 }
 
 fn history_path(shell_name: &str) -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    let home_dir = PathBuf::from(&home);
+    let home_dir = crate::env_util::home_dir()?;
     // Honor HISTFILE only when it resolves to an existing regular file under $HOME.
     if let Ok(h) = std::env::var("HISTFILE") {
         if !h.is_empty() {

@@ -32,7 +32,7 @@
 
 use crate::db::{StoredNotice, UserDb};
 use crate::sync_util::LockExt;
-use crate::wsl_path::wsl_key;
+use crate::wsl_path::{linux_within, wsl_key};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -103,11 +103,6 @@ fn overlaps(a: &str, b: &str) -> bool {
         }
         _ => false,
     }
-}
-
-/// `path` is `dir` or inside it (Linux paths, compared as text by component).
-fn linux_within(path: &str, dir: &str) -> bool {
-    dir == "/" || path == dir || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
 }
 
 /// The distro and Linux path of a [`wsl_key`]; None for a host folder.

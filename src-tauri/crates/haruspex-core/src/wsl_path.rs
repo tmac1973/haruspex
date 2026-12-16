@@ -96,6 +96,67 @@ pub const ESCAPES: &str = "path escapes working directory";
 /// must still land inside the root.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn resolve_in_share(distro: &str, root: &str, rel: &str) -> Result<std::path::PathBuf, String> {
+    resolve_in_share_with(distro, root, rel, probe_share, realpath_lenient)
+}
+
+/// What a share path is, as [`resolve_in_share`] needs to know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    /// Not there: nothing below it can be a symlink.
+    Missing,
+    /// A file or folder that is not a symlink.
+    Plain,
+    /// A symlink, or something that couldn't be read.
+    Unsure,
+}
+
+fn probe_share(share: &std::path::Path) -> Entry {
+    match std::fs::symlink_metadata(share) {
+        Ok(m) if !m.file_type().is_symlink() => Entry::Plain,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Entry::Missing,
+        _ => Entry::Unsure,
+    }
+}
+
+/// [`resolve_in_share`] with the file probe and `realpath` passed in.
+///
+/// Every component below the root is probed, nearest first, and not just
+/// the last one: a symlinked folder on the way out of the root (`root/link
+/// -> /etc`, `rel` = `link/passwd`) must be resolved even if the share
+/// would follow it and report the file it leads to as a plain one.
+fn resolve_in_share_with(
+    distro: &str,
+    root: &str,
+    rel: &str,
+    probe: impl Fn(&std::path::Path) -> Entry,
+    realpath: impl Fn(&str, &str) -> Result<String, String>,
+) -> Result<std::path::PathBuf, String> {
+    let linux = lexical_in_share(distro, root, rel)?;
+    let base = root.trim_end_matches('/');
+    let mut cur = base.to_string();
+    for part in linux[base.len()..].split('/').filter(|c| !c.is_empty()) {
+        cur.push('/');
+        cur.push_str(part);
+        match probe(&share_path(distro, &cur)) {
+            Entry::Plain => continue,
+            // A new file or folder to write: no symlink below it.
+            Entry::Missing => break,
+            Entry::Unsure => {
+                let real = realpath(distro, &linux)?;
+                if !linux_within(&real, root) {
+                    return Err(ESCAPES.to_string());
+                }
+                return Ok(share_path(distro, &real));
+            }
+        }
+    }
+    Ok(share_path(distro, &linux))
+}
+
+/// The Linux path `rel` names in `root`, tidied, before any symlink is
+/// looked at; [`ESCAPES`] for `..`, a Windows path, another distro's share
+/// or anything outside the root.
+fn lexical_in_share(distro: &str, root: &str, rel: &str) -> Result<String, String> {
     if rel.split(['/', '\\']).any(|seg| seg == "..") {
         return Err(ESCAPES.to_string());
     }
@@ -121,20 +182,7 @@ pub fn resolve_in_share(distro: &str, root: &str, rel: &str) -> Result<std::path
     if !linux_within(&linux, root) {
         return Err(ESCAPES.to_string());
     }
-    let share = share_path(distro, &linux);
-    match std::fs::symlink_metadata(&share) {
-        Ok(m) if !m.file_type().is_symlink() => return Ok(share),
-        // "File not found" (not "path not found"): its folder is a real one,
-        // so no symlink is in the way; a new file to write.
-        Err(e) if e.raw_os_error() == Some(2) => return Ok(share),
-        _ => {}
-    }
-    // A symlink, or a folder on the way that is one (or is missing).
-    let real = realpath_lenient(distro, &linux)?;
-    if !linux_within(&real, root) {
-        return Err(ESCAPES.to_string());
-    }
-    Ok(share_path(distro, &real))
+    Ok(linux)
 }
 
 /// `realpath -m` inside `distro`: symlinks resolved, missing components
@@ -198,4 +246,322 @@ pub fn share_display(workdir: &std::path::Path, resolved: &std::path::Path) -> O
     } else {
         rel.to_string()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    const ROOT: &str = "/home/tim/proj";
+
+    fn share(linux: &str) -> PathBuf {
+        share_path("Ubuntu", linux)
+    }
+
+    /// A fake distro: Linux paths that are symlinks, with what `realpath`
+    /// gives for them, and paths that are there. Anything else is missing.
+    struct Distro {
+        plain: Vec<&'static str>,
+        links: HashMap<&'static str, &'static str>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Distro {
+        fn new(plain: &[&'static str], links: &[(&'static str, &'static str)]) -> Self {
+            Distro {
+                plain: plain.to_vec(),
+                links: links.iter().copied().collect(),
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn resolve(&self, rel: &str) -> Result<PathBuf, String> {
+            resolve_in_share_with(
+                "Ubuntu",
+                ROOT,
+                rel,
+                |p: &Path| {
+                    let (_, linux) = parse_wsl_unc(&p.to_string_lossy()).unwrap();
+                    if self.links.contains_key(linux.as_str()) {
+                        Entry::Unsure
+                    } else if self.plain.contains(&linux.as_str()) {
+                        Entry::Plain
+                    } else {
+                        Entry::Missing
+                    }
+                },
+                |d: &str, linux: &str| {
+                    assert_eq!(d, "Ubuntu");
+                    self.asked.borrow_mut().push(linux.to_string());
+                    // `realpath -m`: swap the first symlinked prefix.
+                    for (link, target) in &self.links {
+                        if let Some(rest) = linux.strip_prefix(link) {
+                            if rest.is_empty() || rest.starts_with('/') {
+                                return Ok(format!("{target}{rest}"));
+                            }
+                        }
+                    }
+                    Ok(linux.to_string())
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn a_path_leaving_the_root_is_refused_before_any_file_is_touched() {
+        let fs = Distro::new(&[], &[]);
+        for rel in [
+            "..",
+            "../x",
+            "src/../../x",
+            r"src\..\..\x",
+            "src/..",
+            "/home/tim/other/x",
+            "/home/tim/projects/x",
+            "/home/tim",
+            "/etc/passwd",
+            "/",
+            r"C:\Users\tim\x",
+            "c:/x",
+            "C:",
+            r"\\server\share\x",
+            r"\\?\C:\x",
+            r"\\.\pipe\x",
+            r"\\wsl.localhost\Debian\home\tim\proj\x",
+            r"\\?\UNC\wsl.localhost\Debian\home\tim\proj\x",
+            "//wsl.localhost/Debian/home/tim/proj/x",
+            r"\\wsl$\Ubuntu\etc\passwd",
+            r"\\wsl.localhost\Ubuntu\home\tim\projx",
+            r"\\wsl.localhost\-d\home\tim\proj",
+        ] {
+            assert_eq!(fs.resolve(rel), Err(ESCAPES.to_string()), "{rel}");
+        }
+        assert!(fs.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_path_inside_the_root_maps_to_its_share_path() {
+        let fs = Distro::new(&["/home/tim/proj/src"], &[]);
+        let ok = |rel: &str, linux: &str| assert_eq!(fs.resolve(rel), Ok(share(linux)), "{rel}");
+        ok("", ROOT);
+        ok(".", ROOT);
+        ok("./", ROOT);
+        ok("src/a.ts", "/home/tim/proj/src/a.ts");
+        ok(r"src\a.ts", "/home/tim/proj/src/a.ts");
+        ok("./src//./a.ts", "/home/tim/proj/src/a.ts");
+        ok("/home/tim/proj/src/a.ts", "/home/tim/proj/src/a.ts");
+        ok("/home/tim/proj", ROOT);
+        ok("/home/tim/proj/", ROOT);
+        ok(
+            r"\\wsl.localhost\Ubuntu\home\tim\proj\src\a.ts",
+            "/home/tim/proj/src/a.ts",
+        );
+        ok(r"\\WSL$\ubuntu\home\tim\proj\a", "/home/tim/proj/a");
+        ok(
+            r"\\?\UNC\wsl.localhost\Ubuntu\home\tim\proj\a",
+            "/home/tim/proj/a",
+        );
+        ok("//wsl.localhost/Ubuntu/home/tim/proj/a", "/home/tim/proj/a");
+        // `..` inside a name is just a name.
+        ok("a..b/...", "/home/tim/proj/a..b/...");
+        // No symlink on the way: realpath is never asked.
+        assert!(fs.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_root_of_slash_takes_any_linux_path() {
+        let fs = |rel: &str| {
+            resolve_in_share_with(
+                "Ubuntu",
+                "/",
+                rel,
+                |_: &Path| Entry::Missing,
+                |_: &str, _: &str| unreachable!(),
+            )
+        };
+        assert_eq!(fs("etc/hosts"), Ok(share("/etc/hosts")));
+        assert_eq!(fs("/etc/hosts"), Ok(share("/etc/hosts")));
+        assert_eq!(fs("../etc"), Err(ESCAPES.to_string()));
+    }
+
+    #[test]
+    fn a_symlink_leading_outside_the_root_is_refused() {
+        let fs = Distro::new(
+            &["/home/tim/proj/src"],
+            &[
+                ("/home/tim/proj/etc", "/etc"),
+                ("/home/tim/proj/src/key", "/home/tim/.ssh/id_ed25519"),
+                ("/home/tim/proj/sibling", "/home/tim/projects"),
+            ],
+        );
+        for rel in [
+            "etc",
+            "etc/passwd",
+            "etc/new-file",
+            "src/key",
+            "/home/tim/proj/etc/passwd",
+            r"\\wsl.localhost\Ubuntu\home\tim\proj\etc\passwd",
+            "sibling/x",
+        ] {
+            assert_eq!(fs.resolve(rel), Err(ESCAPES.to_string()), "{rel}");
+        }
+    }
+
+    #[test]
+    fn a_symlink_staying_inside_the_root_resolves_to_its_target() {
+        let fs = Distro::new(
+            &["/home/tim/proj/docs", "/home/tim/proj/src"],
+            &[
+                ("/home/tim/proj/CLAUDE.md", "/home/tim/proj/AGENTS.md"),
+                ("/home/tim/proj/lib", "/home/tim/proj/src"),
+            ],
+        );
+        assert_eq!(
+            fs.resolve("CLAUDE.md"),
+            Ok(share("/home/tim/proj/AGENTS.md"))
+        );
+        assert_eq!(fs.resolve("lib/a.ts"), Ok(share("/home/tim/proj/src/a.ts")));
+        assert_eq!(
+            fs.resolve("docs/a.md"),
+            Ok(share("/home/tim/proj/docs/a.md"))
+        );
+    }
+
+    #[test]
+    fn a_folder_on_the_way_is_checked_even_when_the_file_looks_plain() {
+        // A share that follows `etc` and reports `etc/passwd` as a plain
+        // file must not let it through: `etc` itself is probed first.
+        let fs = Distro::new(
+            &["/home/tim/proj/etc/passwd"],
+            &[("/home/tim/proj/etc", "/etc")],
+        );
+        assert_eq!(fs.resolve("etc/passwd"), Err(ESCAPES.to_string()));
+        assert_eq!(fs.asked.borrow().as_slice(), ["/home/tim/proj/etc/passwd"]);
+    }
+
+    #[test]
+    fn a_realpath_that_fails_is_an_error_not_a_pass() {
+        let r = resolve_in_share_with(
+            "Ubuntu",
+            ROOT,
+            "link/x",
+            |_: &Path| Entry::Unsure,
+            |_: &str, _: &str| Err("Couldn't resolve".to_string()),
+        );
+        assert_eq!(r, Err("Couldn't resolve".to_string()));
+    }
+
+    #[test]
+    fn share_paths_are_parsed_in_every_spelling() {
+        let p = |s: &str| parse_wsl_unc(s);
+        let ub = |l: &str| Some(("Ubuntu".to_string(), l.to_string()));
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu\home\tim"), ub("/home/tim"));
+        assert_eq!(p(r"\\wsl$\Ubuntu\home\tim"), ub("/home/tim"));
+        assert_eq!(p(r"\\WSL.LOCALHOST\Ubuntu\home"), ub("/home"));
+        assert_eq!(p(r"\\?\UNC\wsl.localhost\Ubuntu\home\tim"), ub("/home/tim"));
+        assert_eq!(p("//wsl.localhost/Ubuntu/home/tim/"), ub("/home/tim"));
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu"), ub("/"));
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu\"), ub("/"));
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu\\a\\b"), ub("/a/b"));
+        // `..` is kept for realpath; resolve_in_share refuses it first.
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu\a\..\b"), ub("/a/../b"));
+        assert_eq!(
+            p(r"\\wsl.localhost\Ubuntu-24.04\x"),
+            Some(("Ubuntu-24.04".to_string(), "/x".to_string()))
+        );
+        for not in [
+            r"C:\Users\tim",
+            r"\\server\share\x",
+            r"\\wsl.localhost",
+            r"\\wsl.localhost\",
+            r"\\wsl.localhost\..\x",
+            r"\\wsl.localhost\-d\x",
+            r"\\wsl.localhost\a b\x",
+            r"\\?\C:\x",
+            "/home/tim",
+            "relative",
+            "",
+        ] {
+            assert_eq!(p(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn linux_within_compares_by_component() {
+        assert!(linux_within("/a/b", "/a"));
+        assert!(linux_within("/a", "/a"));
+        assert!(linux_within("/a", "/a/"));
+        assert!(linux_within("/a/b", "/a/"));
+        assert!(!linux_within("/ab", "/a"));
+        assert!(!linux_within("/a", "/a/b"));
+        assert!(!linux_within("/", "/a"));
+        assert!(linux_within("/anything", "/"));
+        assert!(linux_within("/", "/"));
+    }
+
+    #[test]
+    fn tidy_linux_drops_dots_and_doubled_slashes() {
+        assert_eq!(tidy_linux("/home//tim/./proj/"), "/home/tim/proj");
+        assert_eq!(tidy_linux("/"), "/");
+        assert_eq!(tidy_linux(""), "/");
+        assert_eq!(tidy_linux("."), "/");
+        assert_eq!(tidy_linux("a/b"), "/a/b");
+        assert_eq!(tidy_linux("/a/.../b"), "/a/.../b");
+    }
+
+    #[test]
+    fn share_paths_and_display_paths_map_both_ways() {
+        assert_eq!(
+            share_path("Ubuntu", "/home/tim/a b"),
+            PathBuf::from(r"\\wsl.localhost\Ubuntu\home\tim\a b")
+        );
+        let root = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        let d = |p: &str| share_display(root, Path::new(p));
+        assert_eq!(
+            d(r"\\wsl.localhost\Ubuntu\home\tim\proj\src\a.ts").as_deref(),
+            Some("src/a.ts")
+        );
+        assert_eq!(
+            d(r"\\wsl.localhost\Ubuntu\home\tim\proj").as_deref(),
+            Some(".")
+        );
+        assert_eq!(d(r"\\wsl$\ubuntu\home\tim\proj\a").as_deref(), Some("a"));
+        assert_eq!(d(r"\\wsl.localhost\Ubuntu\home\tim\projx"), None);
+        assert_eq!(d(r"\\wsl.localhost\Debian\home\tim\proj\a"), None);
+        assert_eq!(d(r"C:\home\tim\proj\a"), None);
+    }
+
+    #[test]
+    fn keys_and_session_folders() {
+        assert_eq!(wsl_key("Ubuntu", "/home/tim/"), "wsl:Ubuntu:/home/tim");
+        assert_eq!(wsl_key("Ubuntu", "/"), "wsl:Ubuntu:/");
+        assert_eq!(
+            share_key(Path::new(r"\\wsl$\Ubuntu\home\tim\")).as_deref(),
+            Some("wsl:Ubuntu:/home/tim")
+        );
+        assert_eq!(share_key(Path::new("/home/tim")), None);
+        assert_eq!(
+            session_folder("/home/tim", Some("Ubuntu")),
+            Ok(share("/home/tim"))
+        );
+        assert_eq!(session_folder("/x", None), Ok(PathBuf::from("/x")));
+        assert!(session_folder("home/tim", Some("Ubuntu")).is_err());
+        assert!(session_folder("/x", Some("-d")).is_err());
+    }
+
+    #[test]
+    fn distro_names_are_checked() {
+        assert!(valid_distro("Ubuntu-24.04"));
+        assert!(valid_distro("my_distro"));
+        assert!(!valid_distro(""));
+        assert!(!valid_distro("-d"));
+        assert!(!valid_distro(".."));
+        assert!(!valid_distro("a b"));
+        assert!(!valid_distro("a\\b"));
+        assert!(!valid_distro("a;b"));
+        assert!(!valid_distro("a/b"));
+    }
 }

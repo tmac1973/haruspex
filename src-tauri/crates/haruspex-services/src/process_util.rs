@@ -4,19 +4,12 @@
 //! each had their own copy, and only one hid the `taskkill` console window.
 
 /// Suppress the console window that would otherwise flash when we shell out
-/// from the GUI app on Windows.
+/// from the GUI app on Windows (core's `no_window`).
 #[cfg(windows)]
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub use haruspex_core::no_window::CREATE_NO_WINDOW;
 
 /// Apply `CREATE_NO_WINDOW` to a command on Windows (no-op elsewhere).
-#[cfg(windows)]
-pub fn apply_no_window(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-pub fn apply_no_window(_cmd: &mut std::process::Command) {}
+pub use haruspex_core::no_window::apply as apply_no_window;
 
 /// An executable's file name on this platform.
 pub fn exe_name(stem: &str) -> String {
@@ -60,6 +53,15 @@ pub fn which_any(dirs: &[std::path::PathBuf], names: &[&str]) -> Option<std::pat
     names
         .iter()
         .find_map(|name| which_in(dirs.iter().cloned(), name))
+}
+
+/// The first file called exactly `name` in a `PATH` directory. Unlike
+/// [`which_in`], no `.exe` is added and the file need not be executable.
+pub fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    path_dirs()
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 pub fn path_dirs() -> Vec<std::path::PathBuf> {

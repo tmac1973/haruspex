@@ -260,15 +260,7 @@ pub fn test_suite_ordering_problem(command: Option<&str>, phases: &[Phase]) -> O
 
 /// A lowercase file-name part made from `s`: letters and digits, dashes between.
 pub fn slugify(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.trim().to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
+    crate::text_util::slug(s, '-')
 }
 
 /// Number the phases a model submitted by position, and name their files.

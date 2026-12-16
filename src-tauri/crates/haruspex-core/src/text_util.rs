@@ -303,8 +303,51 @@ pub fn escape_xml(s: &str) -> String {
     quick_xml::escape::escape(s).into_owned()
 }
 
+/// `text` single-quoted for a POSIX shell: safe to splice into a command
+/// line or a sourced script, whatever it holds.
+pub fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// `s` lowercased, with each run of anything but `a-z` and `0-9` made one
+/// `sep`, and none at either end. The result is ASCII.
+pub fn slug(s: &str, sep: char) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_run = false;
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+            in_run = false;
+        } else if !in_run {
+            out.push(sep);
+            in_run = true;
+        }
+    }
+    out.trim_matches(sep).to_string()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_quote_survives_quotes_and_empty_strings() {
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("plain"), "'plain'");
+        assert_eq!(shell_quote("echo 'hi'"), r"'echo '\''hi'\'''");
+        assert_eq!(shell_quote("'"), r"''\'''");
+        assert_eq!(shell_quote(r#"$HOME `x` "\ ;|&"#), r#"'$HOME `x` "\ ;|&'"#);
+        assert_eq!(shell_quote("a\nb"), "'a\nb'");
+    }
+
+    #[test]
+    fn slug_joins_runs_with_the_separator() {
+        assert_eq!(slug("Iron Sword (rusty)", '_'), "iron_sword_rusty");
+        assert_eq!(slug("  Phase 2: Set up -- CI!  ", '-'), "phase-2-set-up-ci");
+        assert_eq!(slug("Café au lait", '-'), "caf-au-lait");
+        assert_eq!(slug("!!!", '_'), "");
+        assert_eq!(slug("", '-'), "");
+        assert_eq!(slug("a_b-c", '_'), "a_b_c");
+    }
+
     #[test]
     fn url_for_log_keeps_only_scheme_and_host() {
         assert_eq!(

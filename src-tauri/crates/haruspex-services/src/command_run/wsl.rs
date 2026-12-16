@@ -13,8 +13,6 @@
 
 pub use crate::db::types::CodeLocation;
 pub use crate::wsl_path::{follow_share_link, parse_wsl_unc, share_path, valid_distro};
-#[cfg(test)]
-use crate::wsl_path::{linux_within, resolve_in_share, share_display, tidy_linux, ESCAPES};
 
 /// Why a folder is refused on Windows. Shown as-is in the picker.
 pub const NATIVE_WINDOWS_REFUSED: &str =
@@ -471,51 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn a_path_leaving_the_root_is_refused_before_any_file_is_touched() {
-        let r = |rel: &str| resolve_in_share("Ubuntu", "/home/tim/proj", rel);
-        for rel in [
-            "../x",
-            "src/../../x",
-            r"src\..\..\x",
-            "/home/tim/other/x",
-            "/home/tim/projects/x",
-            "/etc/passwd",
-            r"C:\Users\tim\x",
-            "c:/x",
-            r"\\server\share\x",
-            r"\\wsl.localhost\Debian\home\tim\proj\x",
-            r"\\wsl$\Ubuntu\etc\passwd",
-        ] {
-            assert_eq!(r(rel), Err(ESCAPES.to_string()), "{rel}");
-        }
-    }
-
-    #[test]
-    fn share_paths_and_display_paths_map_both_ways() {
-        assert_eq!(
-            share_path("Ubuntu", "/home/tim/a b"),
-            std::path::PathBuf::from(r"\\wsl.localhost\Ubuntu\home\tim\a b")
-        );
-        assert_eq!(tidy_linux("/home//tim/./proj/"), "/home/tim/proj");
-        let root = std::path::Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
-        let d = |p: &str| share_display(root, std::path::Path::new(p));
-        assert_eq!(
-            d(r"\\wsl.localhost\Ubuntu\home\tim\proj\src\a.ts").as_deref(),
-            Some("src/a.ts")
-        );
-        assert_eq!(
-            d(r"\\wsl.localhost\Ubuntu\home\tim\proj").as_deref(),
-            Some(".")
-        );
-        assert_eq!(d(r"\\wsl.localhost\Ubuntu\home\tim\projx"), None);
-        assert_eq!(d(r"\\wsl.localhost\Debian\home\tim\proj\a"), None);
-        assert!(linux_within("/a/b", "/a"));
-        assert!(linux_within("/a", "/a/"));
-        assert!(!linux_within("/ab", "/a"));
-        assert!(linux_within("/anything", "/"));
-    }
-
-    #[test]
     fn a_stop_before_the_group_is_known_is_carried_out_when_it_arrives() {
         // Stopped first: nothing to signal yet; the report says to.
         let early = GroupState::default();
@@ -526,18 +479,6 @@ mod tests {
         assert!(!late.reported(42));
         assert_eq!(late.pgid(), 42);
         assert_eq!(late.stop(), Some(42));
-    }
-
-    #[test]
-    fn distro_names_are_checked() {
-        assert!(valid_distro("Ubuntu-24.04"));
-        assert!(valid_distro("my_distro"));
-        assert!(!valid_distro(""));
-        assert!(!valid_distro("-d"));
-        assert!(!valid_distro(".."));
-        assert!(!valid_distro("a b"));
-        assert!(!valid_distro("a\\b"));
-        assert!(!valid_distro("a;b"));
     }
 
     #[cfg(not(windows))]

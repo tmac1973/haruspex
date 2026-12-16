@@ -19,15 +19,7 @@
 //! `HOME`, `PATH`, `SHELL`, `XDG_*`, `USERPROFILE`, `APPDIR`, `HF_HOME` — are
 //! read where they are used, bar the home folder ([`home_dir`]).
 
-/// The user's home folder from the environment: `%USERPROFILE%` on Windows,
-/// `$HOME` elsewhere. For code with no `AppHandle` to ask Tauri.
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    #[cfg(windows)]
-    let key = "USERPROFILE";
-    #[cfg(not(windows))]
-    let key = "HOME";
-    std::env::var_os(key).map(std::path::PathBuf::from)
-}
+pub use haruspex_core::host_util::home_dir;
 
 /// [`home_dir`] as a string, for code that compares or rewrites text.
 pub fn home_dir_string() -> Option<String> {
