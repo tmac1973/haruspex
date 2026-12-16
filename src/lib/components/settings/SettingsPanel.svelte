@@ -302,8 +302,19 @@
 		'cameras'
 	]);
 
+	/**
+	 * Of those, what a server user who isn't an admin has of their own: their
+	 * email and calendar accounts, with passwords under their own prefix, and
+	 * the remote MCP servers they add. Core keeps each user's apart and
+	 * refuses what applies to everyone.
+	 */
+	const USER_OPEN: ReadonlySet<Category> = new Set<Category>(['integrations', 'mcp']);
+
 	const hostOnly = (id: Category): boolean =>
-		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
+		!isTauriRuntime() &&
+		HOST_ONLY.has(id) &&
+		!(isAdminSession() && ADMIN_OPEN.has(id)) &&
+		!(personalSettingsOnly() && USER_OPEN.has(id));
 
 	/** Sections that only show things, open to a device that can't change settings. */
 	const READ_ONLY_OPEN: ReadonlySet<Category> = new Set<Category>(['feedback', 'licences']);
@@ -319,7 +330,8 @@
 		'memory',
 		'notebooks',
 		'code',
-		'mcp'
+		'mcp',
+		'integrations'
 	]);
 
 	/** A device paired without Settings sees the section, but every control is off. */
