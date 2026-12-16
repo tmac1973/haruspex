@@ -30,6 +30,21 @@ test('detects a forbidden db -> domain upward import', () => {
 	assert.deepEqual(res.dbViolations[0].files, ['db/commands.rs']);
 });
 
+test('ignores #[cfg(all(test, …))] blocks too', () => {
+	const src = `
+		pub fn ok() {}
+		#[cfg(all(test, windows))]
+		mod windows_tests {
+			use crate::host_tools::command::OsCommandHost;
+		}
+		pub fn kept() { use crate::shell::Kept; }
+	`;
+	const out = stripTestAndComments(src);
+	assert.equal(out.includes('OsCommandHost'), false);
+	assert.equal(out.includes('Kept'), true);
+	assert.equal(stripTestAndComments('#[cfg(all(unix, test))] mod t { use crate::x::Y; }').includes('Y'), true);
+});
+
 test('ignores #[cfg(test)] blocks and comments', () => {
 	const src = `
 		// use crate::server::Fake;

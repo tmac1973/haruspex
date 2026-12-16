@@ -89,8 +89,9 @@ export function stripTestAndComments(source) {
 		i++;
 	}
 
-	// Second pass: drop `#[cfg(test)]` items (modules/functions/impls/uses).
-	const cfgTestRe = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
+	// Second pass: drop `#[cfg(test)]` items (modules/functions/impls/uses),
+	// and `#[cfg(all(test, …))]` ones such as Windows-only tests.
+	const cfgTestRe = /#\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\s*,[^\]]*\))\s*\)\s*\]/g;
 	let result = '';
 	let cursor = 0;
 	for (const match of out.matchAll(cfgTestRe)) {
