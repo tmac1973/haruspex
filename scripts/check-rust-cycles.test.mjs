@@ -42,7 +42,10 @@ test('ignores #[cfg(all(test, …))] blocks too', () => {
 	const out = stripTestAndComments(src);
 	assert.equal(out.includes('OsCommandHost'), false);
 	assert.equal(out.includes('Kept'), true);
-	assert.equal(stripTestAndComments('#[cfg(all(unix, test))] mod t { use crate::x::Y; }').includes('Y'), true);
+	assert.equal(
+		stripTestAndComments('#[cfg(all(unix, test))] mod t { use crate::x::Y; }').includes('Y'),
+		true
+	);
 });
 
 test('ignores #[cfg(test)] blocks and comments', () => {
