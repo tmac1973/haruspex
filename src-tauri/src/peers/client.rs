@@ -20,15 +20,13 @@ use super::{
     token_key, PeerAuthKind, PeerConfig, PeerProbe, CERTIFICATE_CHANGED, NOT_LET_IN, OFFLINE,
 };
 use crate::sync_util::LockExt;
+use haruspex_core::http_api::auth::CSRF_HEADER;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
 /// A 16 MB picture over a slow link.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// The header a token-less request needs (`owner/server.rs`).
-const CSRF_HEADER: &str = "x-haruspex";
 
 /// `https://<ip>:<port>` for `address`, IPv4 first.
 async fn base_url(address: &str, port: u16) -> Result<String, String> {

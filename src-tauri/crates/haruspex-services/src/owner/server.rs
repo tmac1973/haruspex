@@ -56,10 +56,7 @@ const THROTTLE_WINDOW: Duration = Duration::from_secs(60);
 
 /// The web client's cookie: a device token, set by `/api/v1/pair`.
 pub const OWNER_COOKIE: &str = "haruspex_owner";
-use haruspex_core::http_api::auth::SESSION_COOKIE;
-
-/// The header a cookie-authenticated request must carry (see the module doc).
-const CSRF_HEADER: &str = "x-haruspex";
+use haruspex_core::http_api::auth::{CSRF_HEADER, SESSION_COOKIE};
 
 /// The web client's pages: nothing but its own files, and no framing.
 const WEB_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \

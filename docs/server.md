@@ -345,6 +345,9 @@ approve, but not change settings.
 | `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                               |
 | `--google-client FILE`      | the built-in Google client (see "Users": **Sign in with Google**)                   |
 
+`$HARUSPEX_CONFIG` and `$HARUSPEX_DATA_DIR` have to be absolute paths, and the
+server won't start with a data folder that is a file.
+
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
 generation and the rest.
