@@ -191,3 +191,168 @@ pub(crate) fn turn_delegate(state: &HttpApiState, role: &Role) -> Arc<dyn Intera
         Arc::new(GuestInteraction::new(delegate))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::InstanceDb;
+    use crate::http_api::guests::GUEST_COOKIE;
+    use axum::http::HeaderValue;
+    use serde_json::Value;
+
+    fn state(secure: bool) -> (tempfile::TempDir, HttpApiState) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(InstanceDb::open(&dir.path().join("i.db")).unwrap());
+        let cfg = crate::HaruspexCoreConfig::headless(db, dir.path().join("models"));
+        let core = Arc::new(crate::HaruspexCore::new(cfg));
+        let chat = Arc::new(crate::chat::ChatTurnService::new(core.clone()));
+        let jobs = Arc::new(crate::jobs::JobRunner::new(core.clone()));
+        let auth = crate::http_api::AuthConfig::new();
+        auth.add_owner_token("owner-tok");
+        let state = HttpApiState::new(core, chat, jobs, auth).with_secure_cookies(secure);
+        (dir, state)
+    }
+
+    fn set_cookie(resp: &Response) -> String {
+        resp.headers()
+            .get(header::SET_COOKIE)
+            .expect("a Set-Cookie")
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    async fn body(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// The headers a browser sends with the cookie `set` gave it.
+    fn with(set: &str) -> HeaderMap {
+        let pair = set.split(';').next().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(pair).unwrap());
+        h.insert(
+            crate::http_api::auth::CSRF_HEADER,
+            HeaderValue::from_static("1"),
+        );
+        h
+    }
+
+    #[tokio::test]
+    async fn nobody_is_admitted_while_guest_chat_is_off() {
+        let (_dir, state) = state(false);
+        let resp = admit(&state);
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert!(resp.headers().get(header::SET_COOKIE).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_admitted_guest_gets_a_cookie_for_its_first_chat() {
+        let (_dir, state) = state(false);
+        state.auth.guests().set_link(Some("link".into()));
+        let resp = admit(&state);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cookie = set_cookie(&resp);
+        assert!(cookie.starts_with(&format!("{GUEST_COOKIE}=")), "{cookie}");
+        assert!(cookie.contains("HttpOnly"), "{cookie}");
+        assert!(cookie.contains("SameSite=Lax"), "{cookie}");
+        assert!(!cookie.contains("Secure"), "{cookie}");
+        let role = body(resp).await;
+        let conv = role["conversation_id"].as_str().unwrap().to_string();
+        assert!(conv.ends_with("-0"), "{conv}");
+        // The cookie is a guest's credential for that chat.
+        let back = state
+            .auth
+            .authenticate_request(&with(&cookie), None)
+            .unwrap();
+        assert!(!back.is_owner());
+        assert!(back.can_drive_conversation(&conv));
+        assert!(!back.can_read());
+    }
+
+    #[tokio::test]
+    async fn a_secure_server_marks_the_cookie_secure() {
+        let (_dir, state) = state(true);
+        state.auth.guests().set_link(Some("link".into()));
+        let cookie = set_cookie(&admit(&state));
+        assert!(cookie.ends_with("; Secure"), "{cookie}");
+    }
+
+    #[tokio::test]
+    async fn a_new_chat_moves_the_cookie_on() {
+        let (_dir, state) = state(false);
+        state.auth.guests().set_link(Some("link".into()));
+        let first = set_cookie(&admit(&state));
+        let resp = new_chat(State(state.clone()), None, with(&first)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let second = set_cookie(&resp);
+        assert_ne!(first, second);
+        let conv = body(resp).await["conversation_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(conv.ends_with("-1"), "{conv}");
+        let role = state
+            .auth
+            .authenticate_request(&with(&second), None)
+            .unwrap();
+        assert!(role.can_drive_conversation(&conv));
+        // The same guest, so an old chat's cookie is still theirs, but it
+        // reaches only that chat.
+        let old = state
+            .auth
+            .authenticate_request(&with(&first), None)
+            .unwrap();
+        assert!(!old.can_drive_conversation(&conv));
+    }
+
+    #[tokio::test]
+    async fn a_guest_gives_its_name() {
+        let (_dir, state) = state(false);
+        state.auth.guests().set_link(Some("link".into()));
+        let cookie = set_cookie(&admit(&state));
+        let resp = set_name(
+            State(state.clone()),
+            None,
+            with(&cookie),
+            Json(NameBody {
+                name: "  Ann  ".into(),
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body(resp).await["name"], "Ann");
+    }
+
+    #[tokio::test]
+    async fn only_a_guest_has_a_guest_chat() {
+        let (_dir, state) = state(false);
+        state.auth.guests().set_link(Some("link".into()));
+        let mut owner = HeaderMap::new();
+        owner.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer owner-tok"),
+        );
+        let resp = new_chat(State(state.clone()), None, owner.clone()).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp = set_name(
+            State(state.clone()),
+            None,
+            owner,
+            Json(NameBody { name: "x".into() }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        // Nobody signed in at all.
+        let resp = new_chat(State(state.clone()), None, HeaderMap::new()).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        // A cookie from before the link changed is no credential.
+        let cookie = set_cookie(&admit(&state));
+        state.auth.guests().set_link(Some("another".into()));
+        let resp = new_chat(State(state.clone()), None, with(&cookie)).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+}

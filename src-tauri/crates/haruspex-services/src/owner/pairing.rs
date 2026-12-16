@@ -49,8 +49,15 @@ impl PairingCodes {
 
     /// The token a code stands for, once. A used or expired code is `None`.
     pub fn redeem(&self, code: &str) -> Option<String> {
+        let code = code.trim();
         let mut codes = self.codes.lock_or_recover();
-        let pending = codes.remove(code.trim())?;
+        // Compare in constant time rather than hashing the guess: only a
+        // few codes are ever live.
+        let key = codes
+            .keys()
+            .find(|k| crate::net_auth::token_matches(k, code))?
+            .clone();
+        let pending = codes.remove(&key)?;
         (pending.expires > Instant::now()).then_some(pending.token)
     }
 }
@@ -80,5 +87,25 @@ mod tests {
         let codes = PairingCodes::default();
         codes.issue("hsx_t").unwrap();
         assert_eq!(codes.redeem("00"), None);
+        assert_eq!(codes.redeem(""), None);
+    }
+
+    #[test]
+    fn a_code_with_spaces_around_it_works() {
+        let codes = PairingCodes::default();
+        let code = codes.issue("hsx_t").unwrap();
+        assert_eq!(
+            codes.redeem(&format!(" {code}\n")).as_deref(),
+            Some("hsx_t")
+        );
+    }
+
+    #[test]
+    fn each_code_redeems_its_own_token() {
+        let codes = PairingCodes::default();
+        let a = codes.issue("hsx_a").unwrap();
+        let b = codes.issue("hsx_b").unwrap();
+        assert_eq!(codes.redeem(&b).as_deref(), Some("hsx_b"));
+        assert_eq!(codes.redeem(&a).as_deref(), Some("hsx_a"));
     }
 }

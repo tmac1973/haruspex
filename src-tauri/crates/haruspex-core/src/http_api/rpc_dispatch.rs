@@ -1184,3 +1184,194 @@ fn conversation_ids(db: &crate::db::UserDb) -> Vec<String> {
         .map(|c| c.id)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::InstanceDb;
+    use crate::http_api::auth::OwnerScopes;
+    use crate::http_api::host_rpc::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
+    use std::sync::Arc;
+
+    /// A host with one command at each access level, which always succeeds.
+    struct LevelledHost;
+
+    impl HostRpc for LevelledHost {
+        fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
+            match cmd {
+                "test_host_read" => Some(HostRpcAccess::Read),
+                "test_host_drive" => Some(HostRpcAccess::Drive),
+                "test_host_admin" => Some(HostRpcAccess::Admin),
+                _ => None,
+            }
+        }
+
+        fn call(&self, _: &str, _: Value, _: HostRpcCaller) -> HostRpcFuture {
+            Box::pin(async { Ok(json!(true)) })
+        }
+    }
+
+    fn state() -> (tempfile::TempDir, HttpApiState) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(InstanceDb::open(&dir.path().join("i.db")).unwrap());
+        let cfg = crate::HaruspexCoreConfig::headless(db, dir.path().join("models"));
+        let core = Arc::new(crate::HaruspexCore::new(cfg));
+        let chat = Arc::new(crate::chat::ChatTurnService::new(core.clone()));
+        let jobs = Arc::new(crate::jobs::JobRunner::new(core.clone()));
+        let state = HttpApiState::new(core, chat, jobs, crate::http_api::AuthConfig::new())
+            .with_host_rpc(Arc::new(LevelledHost));
+        (dir, state)
+    }
+
+    fn owner(read: bool, drive: bool, settings: bool, admin: bool) -> Role {
+        Role::Owner {
+            scopes: OwnerScopes {
+                read,
+                drive,
+                approve: drive,
+                settings,
+                admin,
+            },
+            device_id: Some("dev".into()),
+            user_id: None,
+        }
+    }
+
+    fn guest() -> Role {
+        Role::Guest {
+            conversation_id: "guest-conv".into(),
+            allowed_tools: vec![],
+            guest_id: None,
+            name: None,
+        }
+    }
+
+    const FORBIDDEN: &str = "Forbidden";
+    const DRIVE: &str = "Drive scope required";
+    const SETTINGS: &str = "Settings scope required";
+    const ADMIN: &str = "Only an administrator's device may do this";
+
+    /// What `role` gets for `cmd`: `None` when it is let through (whatever
+    /// the command then makes of its arguments), else the refusal.
+    async fn refusal(state: &HttpApiState, role: &Role, cmd: &str, args: Value) -> Option<String> {
+        let resp = dispatch(state.clone(), role, cmd, args).await;
+        if resp.status() != StatusCode::FORBIDDEN {
+            return None;
+        }
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        Some(v["error"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Every class of command against every kind of caller: a guest, and an
+    /// owner's device with read, drive, settings or administrator scope.
+    #[tokio::test]
+    async fn each_command_class_refuses_who_lacks_its_scope() {
+        let (_dir, state) = state();
+        let roles = [
+            ("guest", guest()),
+            ("read", owner(true, false, false, false)),
+            ("drive", owner(true, true, false, false)),
+            ("settings", owner(true, true, true, false)),
+            ("admin", owner(true, true, true, true)),
+        ];
+        // The command, its arguments, and the refusal for each role above in
+        // turn (`None`: let through).
+        let none = None::<&str>;
+        let cases: Vec<(&str, Value, [Option<&str>; 5])> = vec![
+            // Reads.
+            (
+                "home_snapshot",
+                json!({}),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            (
+                "db_list_jobs",
+                json!({}),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            (
+                "settings_get_section",
+                json!({ "section": "ui" }),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            (
+                "test_host_read",
+                json!({}),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            // Drives.
+            (
+                "core_ephemeral_cancel",
+                json!({ "requestId": "r" }),
+                [Some(DRIVE), Some(DRIVE), none, none, none],
+            ),
+            (
+                "host_folder_list",
+                json!({}),
+                [Some(DRIVE), Some(DRIVE), none, none, none],
+            ),
+            (
+                "test_host_drive",
+                json!({}),
+                [Some(DRIVE), Some(DRIVE), none, none, none],
+            ),
+            // An owner command this table doesn't name drives.
+            (
+                "db_delete_job",
+                json!({ "id": "j" }),
+                [Some(DRIVE), Some(DRIVE), none, none, none],
+            ),
+            // Settings.
+            (
+                "generation_spend_reset",
+                json!({}),
+                [Some(SETTINGS), Some(SETTINGS), Some(SETTINGS), none, none],
+            ),
+            (
+                "settings_update_section",
+                json!({ "section": "ui", "value": {} }),
+                [Some(SETTINGS), Some(SETTINGS), Some(SETTINGS), none, none],
+            ),
+            (
+                "settings_reset_defaults",
+                json!({}),
+                [Some(FORBIDDEN), Some(SETTINGS), Some(SETTINGS), none, none],
+            ),
+            // The administrator's.
+            (
+                "test_host_admin",
+                json!({}),
+                [Some(ADMIN), Some(ADMIN), Some(ADMIN), Some(ADMIN), none],
+            ),
+            // A guest's own chat, and someone else's.
+            (
+                "chat_cancel_turn",
+                json!({ "conversationId": "guest-conv" }),
+                [none, Some(FORBIDDEN), none, none, none],
+            ),
+            (
+                "chat_cancel_turn",
+                json!({ "conversationId": "owner-conv" }),
+                [Some(FORBIDDEN), Some(FORBIDDEN), none, none, none],
+            ),
+            (
+                "db_get_conversation",
+                json!({ "id": "owner-conv" }),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (cmd, args, expected) in &cases {
+            for ((who, role), want) in roles.iter().zip(expected) {
+                let got = refusal(&state, role, cmd, args.clone()).await;
+                if got.as_deref() != *want {
+                    wrong.push(format!("{cmd} as {who}: got {got:?}, want {want:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}

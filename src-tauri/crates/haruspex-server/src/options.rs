@@ -347,9 +347,7 @@ impl Options {
         if o.help {
             return Ok(o);
         }
-        let env = std::env::var_os("HARUSPEX_CONFIG")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
+        let env = env_path("HARUSPEX_CONFIG", std::env::var_os("HARUSPEX_CONFIG"))?;
         let (path, named) = config_path(o.config.clone(), env);
         match std::fs::read_to_string(&path) {
             Ok(text) => o.merge_file(&path, &text)?,
@@ -427,13 +425,14 @@ impl Options {
     pub fn folders(&self) -> Result<Folders, String> {
         let data = match &self.data_dir {
             Some(d) => d.clone(),
-            None => match std::env::var_os("HARUSPEX_DATA_DIR").filter(|v| !v.is_empty()) {
-                Some(d) => PathBuf::from(d),
+            None => match env_path("HARUSPEX_DATA_DIR", std::env::var_os("HARUSPEX_DATA_DIR"))? {
+                Some(d) => d,
                 None => haruspex_services::env_util::home_dir_string()
                     .map(|h| PathBuf::from(h).join(".local/share/haruspex-server"))
                     .ok_or("No home folder: name one with --data-dir.")?,
             },
         };
+        check_data_dir(&data)?;
         let resources = self.resources.clone().or_else(|| {
             std::env::current_exe()
                 .ok()
@@ -454,6 +453,33 @@ impl Options {
             resources,
             web,
         })
+    }
+}
+
+/// A path from the environment variable `name`, when it is set and not
+/// empty. It must be absolute: a service's working folder is rarely the one
+/// its unit file was written for.
+fn env_path(name: &str, value: Option<std::ffi::OsString>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = value.filter(|v| !v.is_empty()).map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !path.is_absolute() {
+        return Err(format!(
+            "${name} must be an absolute path, not {}",
+            path.display()
+        ));
+    }
+    Ok(Some(path))
+}
+
+/// The data folder may not be there yet, but must not be something else.
+fn check_data_dir(data: &Path) -> Result<(), String> {
+    match std::fs::metadata(data) {
+        Ok(m) if !m.is_dir() => Err(format!(
+            "The data folder {} is not a folder",
+            data.display()
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -909,6 +935,37 @@ mod tests {
             ("b.toml".into(), true)
         );
         assert_eq!(config_path(None, None), (DEFAULT_CONFIG.into(), false));
+    }
+
+    #[test]
+    fn a_path_from_the_environment_must_be_absolute() {
+        assert_eq!(env_path("HARUSPEX_CONFIG", None), Ok(None));
+        assert_eq!(env_path("HARUSPEX_CONFIG", Some("".into())), Ok(None));
+        assert_eq!(
+            env_path("HARUSPEX_CONFIG", Some("/etc/h.toml".into())),
+            Ok(Some(PathBuf::from("/etc/h.toml")))
+        );
+        let err = env_path("HARUSPEX_DATA_DIR", Some("data".into())).unwrap_err();
+        assert!(
+            err.contains("$HARUSPEX_DATA_DIR must be an absolute path"),
+            "{err}"
+        );
+        assert!(env_path("HARUSPEX_CONFIG", Some("./c.toml".into())).is_err());
+    }
+
+    #[test]
+    fn the_data_folder_must_be_a_folder_when_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_data_dir(dir.path()).is_ok());
+        assert!(check_data_dir(&dir.path().join("not-yet")).is_ok());
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "").unwrap();
+        let err = check_data_dir(&file).unwrap_err();
+        assert!(err.contains("is not a folder"), "{err}");
+        let o = Options::parse(args(&["--data-dir", file.to_str().unwrap()])).unwrap();
+        assert!(o.folders().is_err());
+        let o = Options::parse(args(&["--data-dir", dir.path().to_str().unwrap()])).unwrap();
+        assert_eq!(o.folders().unwrap().data, dir.path());
     }
 
     #[test]

@@ -205,3 +205,58 @@ impl ServerCertVerifier for Pinned {
         self.sig.schemes()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(v: &dyn ServerCertVerifier, der: &[u8]) -> Result<ServerCertVerified, Error> {
+        let name = ServerName::try_from("192.0.2.1").unwrap();
+        v.verify_server_cert(
+            &CertificateDer::from(der.to_vec()),
+            &[],
+            &name,
+            &[],
+            UnixTime::now(),
+        )
+    }
+
+    #[test]
+    fn capture_accepts_any_certificate_and_records_it() {
+        let capture = Capture::new();
+        assert_eq!(capture.seen(), None);
+        assert!(check(capture.as_ref(), b"cert a").is_ok());
+        assert_eq!(capture.seen(), Some(fingerprint(b"cert a")));
+        assert!(check(capture.as_ref(), b"cert b").is_ok());
+        assert_eq!(capture.seen(), Some(fingerprint(b"cert b")));
+    }
+
+    #[test]
+    fn pinned_accepts_its_certificate_however_the_pin_was_typed() {
+        let typed = format!("  {}\n", fingerprint(b"ours").to_ascii_lowercase());
+        let pinned = Pinned::new(&typed);
+        assert!(check(pinned.as_ref(), b"ours").is_ok());
+        assert!(!pinned.mismatched());
+    }
+
+    #[test]
+    fn pinned_refuses_another_certificate_and_says_so() {
+        let pinned = Pinned::new(&fingerprint(b"ours"));
+        let err = check(pinned.as_ref(), b"theirs").unwrap_err();
+        assert!(matches!(
+            err,
+            Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure)
+        ));
+        assert!(pinned.mismatched());
+        // A later good handshake doesn't clear what was seen.
+        assert!(check(pinned.as_ref(), b"ours").is_ok());
+        assert!(pinned.mismatched());
+    }
+
+    #[test]
+    fn an_empty_pin_matches_nothing() {
+        let pinned = Pinned::new("");
+        assert!(check(pinned.as_ref(), b"").is_err());
+        assert!(pinned.mismatched());
+    }
+}

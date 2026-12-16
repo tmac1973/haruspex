@@ -127,7 +127,7 @@ impl MediaServer {
     fn resolve(&self, path: &str) -> Option<PathBuf> {
         let rest = path.strip_prefix("/m/")?;
         let (token, rest) = rest.split_once('/')?;
-        if !constant_time_eq(token.as_bytes(), self.token.as_bytes()) {
+        if !haruspex_core::net_auth::token_matches(&self.token, token) {
             return None;
         }
         let (id, rel) = rest.split_once('/')?;
@@ -143,10 +143,6 @@ impl MediaServer {
         let real = std::fs::canonicalize(&file).ok()?;
         (real.starts_with(&root) && real.is_file()).then_some(real)
     }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn router(server: MediaServer) -> axum::Router {
