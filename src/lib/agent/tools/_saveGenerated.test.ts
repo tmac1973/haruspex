@@ -76,7 +76,7 @@ describe('prepareSave', () => {
 	it('refuses a turn with no folder', async () => {
 		const out = await prepareSave('a.png', false, makeToolContext(), 'save_generated');
 		expect(errorOf(out)).toBe(
-			'There is no folder to save into. In Chat, the user picks one with the folder button.'
+			'There is no folder to save into. Leave out path to make it without saving it, and it shows here; in Chat, the user picks a folder with the folder button.'
 		);
 	});
 

@@ -70,7 +70,7 @@ export type SaveTarget =
 function saveRefusal(ctx: ToolContext): string | null {
 	if (ctx.codeReadOnly) return "This Code session is read-only; it can't save files.";
 	if (!ctx.workingDir || ctx.shellMode) {
-		return 'There is no folder to save into. In Chat, the user picks one with the folder button.';
+		return 'There is no folder to save into. Leave out path to make it without saving it, and it shows here; in Chat, the user picks a folder with the folder button.';
 	}
 	return null;
 }
