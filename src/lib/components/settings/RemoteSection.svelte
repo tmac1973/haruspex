@@ -10,6 +10,7 @@
 		getLinkQr,
 		getRemoteStatus,
 		guestBase,
+		namesServerPort,
 		guestLink,
 		listRemoteSessions,
 		qrPath,
@@ -327,6 +328,15 @@
 
 	{#if enabled && status?.running}
 		<div class="link-block">
+			{#if link && pageUrl && !lanReachable && namesServerPort(base, port)}
+				<p
+					class="help warn"
+					title="The link goes straight to this server's port. Turn on Settings → Remote control → Listen on all networks, or set Link address to a reverse proxy's full address (https://…)."
+				>
+					Guests can't open this link while the server listens on this computer only (Settings →
+					Remote control).
+				</p>
+			{/if}
 			{#if (!link || !pageUrl) && !lanReachable}
 				<p
 					class="help"
@@ -556,6 +566,10 @@
 		max-height: 7rem;
 		overflow-y: auto;
 		white-space: pre-wrap;
+	}
+
+	.warn {
+		color: var(--warning, var(--error, #b42318));
 	}
 
 	.error {
