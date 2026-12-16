@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import MicButton from './MicButton.svelte';
 import {
 	cancelVoiceCapture,
+	constantListeningAvailable,
 	getVoiceCaptureStatus,
 	isListeningOwner,
 	startListening,
@@ -15,6 +16,7 @@ import {
 // status getter and the start / stop / cancel actions.
 vi.mock('#lib/audio/voiceCapture.svelte.ts', () => ({
 	cancelVoiceCapture: vi.fn(async () => {}),
+	constantListeningAvailable: vi.fn(() => true),
 	getVoiceCaptureStatus: vi.fn(() => 'idle'),
 	startVoiceCapture: vi.fn(async () => {}),
 	stopAndTranscribe: vi.fn(async () => 'hello world'),
@@ -112,6 +114,15 @@ describe('MicButton constant listening', () => {
 		await fireEvent.contextMenu(button);
 		await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Constant listening/ }));
 		expect(startListening).toHaveBeenCalledWith(expect.any(Symbol), dictation);
+	});
+
+	it('offers no constant listening in a browser, which records push-to-talk only', async () => {
+		vi.mocked(constantListeningAvailable).mockReturnValueOnce(false);
+		render(MicButton, { props: { onTranscription: vi.fn(), dictation } });
+		const button = screen.getByRole('button');
+		await fireEvent.contextMenu(button);
+		expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+		expect(button.getAttribute('title')).toBe('Hold to talk (or hold F2)');
 	});
 
 	it('a click while listening stops it instead of push-to-talk', async () => {

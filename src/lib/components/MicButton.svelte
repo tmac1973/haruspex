@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import {
 		cancelVoiceCapture,
+		constantListeningAvailable,
 		getPendingPhrases,
 		getVoiceCaptureStatus,
 		isListeningOwner,
@@ -80,11 +81,14 @@
 		}
 	}
 
+	/** Constant listening, which a browser doesn't offer: it records push-to-talk only. */
+	const listenable = $derived(!!dictation && constantListeningAvailable());
+
 	// Right-click menu: constant listening, in place of the webview's own.
 	let menu = $state<{ x: number; y: number } | null>(null);
 
 	function openMenu(e: MouseEvent) {
-		if (!dictation) return;
+		if (!listenable) return;
 		e.preventDefault();
 		menu = { x: e.clientX, y: e.clientY };
 	}
@@ -138,7 +142,7 @@
 						? 'Release to send'
 						: processing
 							? 'Transcribing...'
-							: dictation
+							: listenable
 								? 'Hold to talk (or hold F2) · right-click for constant listening'
 								: 'Hold to talk (or hold F2)'
 	);
