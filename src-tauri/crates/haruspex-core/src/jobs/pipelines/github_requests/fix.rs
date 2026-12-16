@@ -21,11 +21,11 @@ use crate::jobs::pipelines::autonomous_coding::plan_parse::{parse_guided_plan, P
 use crate::jobs::pipelines::{TurnSpec, TurnTools};
 use crate::time_util::now_ms;
 
-use super::checks::{checks_block, run_checks, ChecksResult};
+use super::checks::{checks_block, checks_in_powershell, run_checks, ChecksResult};
 use super::github::PullState;
 use super::prompt::{
-    fence_for, fix_plan_message, plan_goal, unwrap_plan, FIX_PLAN_DIR, FIX_PLAN_FILE,
-    FIX_PLAN_PROMPT, INVESTIGATE_TOOLS,
+    fence_for, fix_plan_message, fix_plan_prompt, plan_goal, unwrap_plan, FIX_PLAN_DIR,
+    FIX_PLAN_FILE, INVESTIGATE_TOOLS,
 };
 use super::{cancelled, label, short_error, Run};
 
@@ -286,7 +286,7 @@ impl Run<'_> {
         let thread = self.gh.issue_thread(&row.repo, row.issue_number).await?;
         let mut spec = TurnSpec::new(
             "plan_fix",
-            FIX_PLAN_PROMPT,
+            fix_plan_prompt(checks_in_powershell(Path::new(&worktree))),
             fix_plan_message(&row.repo, &row.notes, &thread, row.comment_id),
         );
         spec.tools = TurnTools::Only(INVESTIGATE_TOOLS);

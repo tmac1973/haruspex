@@ -65,10 +65,11 @@ If a step fails, Haruspex comments "Couldn't finish" and the reason, with the en
 ## What it can't do
 
 - Fix needs a working network sandbox. Where user namespaces are blocked (often on Ubuntu), a fix is ignored as "Fix needs a network sandbox", and the job editor says so.
-- On Windows, a fix's commands reach only its worktree and your toolchains (Rust, Node, Go, Python, Git and the rest of what's on your PATH) and their caches. They can't reach another program on this computer, such as a local database or dev server. Cargo's credentials are kept from them.
-- On Windows, the sandbox can't reach a few folders without an administrator: toolchains whose installer locks their folder (Node's does), and `C:\` and `C:\Users`, which Node looks at for every path. The job editor then says "Fix's sandbox can't reach … folders it needs"; **Let it read them** asks Windows for an administrator once. `C:\` and `C:\Users` show the sandbox only their own details, not what's in them.
-- On Windows, Node can't yet read a child process's output in the sandbox, so `npm test`, `node --test`, Jest and Vitest stop at once with an error saying so. A Node with libuv 1.53 or later fixes this.
-- On Windows, Rust and other MSVC builds use the Visual Studio C++ build tools you have installed. Without them, an MSVC build fails in a fix as it does outside it.
+- On Windows, a fix's commands reach only its worktree and your toolchains (Rust, Node, Go, Python, Git and the rest of what's on your PATH) and their caches. They can't reach other programs here, such as a local database or dev server. Cargo's credentials are kept from them.
+- On Windows, the sandbox can't reach a few folders without an administrator: toolchains whose installer locks their folder (Node's does), and `C:\` and `C:\Users`, which Node looks at. The job editor then says "Fix's sandbox can't reach … folders it needs"; **Let it read them** asks Windows for an administrator once. `C:\` and `C:\Users` show only their own details, not their contents.
+- On Windows, Node can't yet read a child process's output in the sandbox, so `npm test`, `node --test`, Jest and Vitest stop at once and say so. A Node with libuv 1.53 or later fixes this.
+- On Windows, the checks run in PowerShell, one line at a time, so tests that need `sh` can't run.
+- On Windows, MSVC builds such as Rust's use the Visual Studio C++ build tools you have installed, and fail without them.
 - A fix's tests run without the network, so a project that downloads during its build or tests fails its checks.
 - Commits from a fix are unsigned, because the sandbox can't reach the signing agent.
 - A coding run that takes more than 6 hours is stopped.

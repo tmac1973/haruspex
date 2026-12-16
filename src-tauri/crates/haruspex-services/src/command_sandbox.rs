@@ -4596,6 +4596,53 @@ npm.cmd test 2>&1\n\
         }
     }
 
+    /// A GitHub request fix's checks, through the real command host: each
+    /// line on its own in PowerShell in the sandbox (Git for Windows' `sh`
+    /// can't start there, #1869), and the first failing line stops them.
+    #[tokio::test]
+    async fn a_fix_s_checks_run_in_powershell_a_line_at_a_time() {
+        use haruspex_core::jobs::pipelines::github_requests::checks::{run_checks, ChecksResult};
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let proj = home.path("proj");
+        let host = crate::host_tools::command::OsCommandHost::new(
+            haruspex_core::db::InstanceDb::open_in_memory(),
+            crate::command_run::background::CodeBgManager::new(home.path("logs"), None),
+            Vec::new(),
+            None,
+            std::sync::Arc::new(|_| false),
+        );
+        let cancel = haruspex_core::tools::CancellationToken::new();
+        let passed = run_checks(
+            &host,
+            &proj,
+            "# what a plan writes\ngit --version\nGet-Content data.txt\ncargo --version",
+            cancel.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(passed, ChecksResult::Passed);
+        let failed = run_checks(
+            &host,
+            &proj,
+            "Write-Output before\ncmd /c exit 3\nWrite-Output after",
+            cancel,
+        )
+        .await
+        .unwrap();
+        let ChecksResult::Failed(tail) = failed else {
+            panic!("the failing check passed");
+        };
+        assert!(
+            tail.contains("`cmd /c exit 3` failed with exit code 3."),
+            "{tail}"
+        );
+        assert!(!tail.contains("after"), "{tail}");
+    }
+
     #[tokio::test]
     async fn a_command_keeps_to_its_folder_and_toolchains() {
         if !enabled() {
