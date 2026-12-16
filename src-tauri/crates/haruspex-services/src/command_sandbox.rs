@@ -1260,6 +1260,19 @@ fn report_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)
     })
 }
 
+/// Whether `dir` is a notebook's scratch folder, `<root>/notebook_work/<id>`
+/// (`haruspex_core::chat::notebook::notebook_work_dir`). `dir` is canonical,
+/// so no `..` leads out of it.
+fn is_notebook_scratch(dir: &Path) -> bool {
+    let id = dir.file_name().and_then(|n| n.to_str());
+    let parent = dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str());
+    parent == Some("notebook_work")
+        && id.is_some_and(haruspex_core::chat::notebook::is_valid_notebook_id)
+}
+
 /// Whether Python's sandbox can be built on this computer, checked once per
 /// run of the app with a command that does nothing. `Err` says why not.
 #[cfg(target_os = "linux")]
@@ -1301,7 +1314,10 @@ fn python_sandbox_check(hidden: &[PathBuf], home: Option<&Path>) -> Result<(), S
 /// `hidden`: the running app's own.
 ///
 /// `home` is the user's real home folder. Refuses a working folder inside a
-/// hidden one, since the sandbox cannot hide a folder it works in.
+/// hidden one, since the sandbox cannot hide a folder it works in, unless it
+/// is a notebook's scratch folder ([`is_notebook_scratch`]): the app keeps
+/// those in its data folder, and Python gets that one folder and nothing
+/// else of it.
 pub fn sandboxed_python(
     cmd: tokio::process::Command,
     cwd: &Path,
@@ -1315,6 +1331,9 @@ pub fn sandboxed_python(
     let scratch = canonical(scratch);
     let hidden: Vec<PathBuf> = hidden.iter().map(|p| canonical(p)).collect();
     for kept in [&cwd, &scratch] {
+        if *kept == cwd && is_notebook_scratch(kept) {
+            continue;
+        }
         if let Some(dir) = hidden.iter().find(|dir| kept.starts_with(dir)) {
             return Err(format!(
                 "Python can't run in {}: it is inside {}, which the sandbox keeps Python out of",
@@ -1365,6 +1384,11 @@ pub fn sandboxed_python(
             profile.push_str(&format!(
                 "(deny file-read* file-write* (subpath (param \"HIDE{index}\")))\n"
             ));
+        }
+        // A notebook's scratch folder inside a hidden one: the later rule
+        // wins, so Python gets that folder back and nothing else of it.
+        if hidden.iter().any(|dir| cwd.starts_with(dir)) {
+            profile.push_str("(allow file-read* file-write* (subpath (param \"CWD\")))\n");
         }
         out.arg("-p")
             .arg(profile)
@@ -2520,6 +2544,25 @@ mod tests {
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(name))
                 .map(|(_, v)| OsString::from(*v))
+        }
+    }
+
+    #[test]
+    fn only_a_notebooks_own_folder_is_a_notebook_scratch_folder() {
+        assert!(is_notebook_scratch(Path::new(
+            "/data/app/notebook_work/55d8379b"
+        )));
+        assert!(is_notebook_scratch(Path::new(
+            "/data/app/users/u1/notebook_work/ab12"
+        )));
+        for not in [
+            "/data/app/notebook_work",
+            "/data/app",
+            "/data/app/notebook_work/ab12/sub",
+            "/data/app/notebook_work/not-an-id",
+            "/data/app/models/ab12",
+        ] {
+            assert!(!is_notebook_scratch(Path::new(not)), "{not}");
         }
     }
 
@@ -3791,6 +3834,42 @@ except Exception as e:
                     .await
                     .unwrap();
                 assert_eq!(lines(&result), ["there: False"]);
+            }
+
+            #[tokio::test]
+            async fn a_notebooks_scratch_folder_inside_the_apps_own_runs_alone() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("notebook");
+                let app_data = temp_dir("sbx_py_app_notebook");
+                std::fs::write(app_data.join("haruspex.db"), b"chats").unwrap();
+                let notebook = app_data.join("notebook_work").join("ab12");
+                std::fs::create_dir_all(&notebook).unwrap();
+                std::fs::write(notebook.join("script.py"), "print('script ran')\n").unwrap();
+                let mut cfg = PythonSandboxConfig::in_dir(&home.path(".cache/app/python"));
+                cfg.install_core_packages = false;
+                cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::with_home(
+                    vec![app_data.to_path_buf()],
+                    &home.dir,
+                )));
+                let runner = UvPythonSandboxRunner::new(cfg);
+
+                // It runs a script kept in its folder and writes beside it,
+                // and the rest of the app's data is not there.
+                let code = format!(
+                    "import runpy\n\
+                     runpy.run_path('script.py')\n\
+                     open('out.txt', 'w').write('x')\n\
+                     print('db there:', __import__('os').path.exists('{}'))\n",
+                    app_data.join("haruspex.db").display()
+                );
+                let result = run_python(&runner, "notebook", Some(&notebook), "none", &code)
+                    .await
+                    .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(lines(&result), ["script ran", "db there: False"]);
+                assert!(notebook.join("out.txt").is_file());
             }
         }
 

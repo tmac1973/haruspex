@@ -288,7 +288,6 @@ pub fn layout(reach: &Reach, mounts: &[Mount], look: &dyn Fn(&Path) -> Option<Se
         .map(|index| wanted[index].clone())
         .collect();
     let in_wanted = |path: &Path| wanted.iter().any(|(w, _)| inside(path, w));
-    let holds_wanted = |path: &Path| wanted.iter().any(|(w, _)| inside(w, path));
     let is_dir = |path: &Path| kind(path) == Some(Kind::Dir);
 
     // Broad covers: the home folder, the user's disks and shares, the shared
@@ -310,8 +309,10 @@ pub fn layout(reach: &Reach, mounts: &[Mount], look: &dyn Fn(&Path) -> Option<Se
         .map(|path| (path, false))
         .collect();
     // Private covers: the user's sockets, the credential folders, the app's
-    // own. These are hidden even inside a working folder; one that holds a
-    // folder to put back can't be.
+    // own. These are hidden even inside a working folder. One that holds a
+    // folder to put back (a notebook's scratch folder, in the app's data) is
+    // covered whole like the home folder, and that folder put back in it.
+    let is_wanted = |path: &Path| wanted.iter().any(|(w, _)| w == path);
     let outermost = |mut list: Vec<PathBuf>| {
         list.retain(|path| is_dir(path));
         list.sort();
@@ -330,7 +331,7 @@ pub fn layout(reach: &Reach, mounts: &[Mount], look: &dyn Fn(&Path) -> Option<Se
     .map(PathBuf::from)
     .chain(reach.private_dirs.iter().cloned())
     .chain(reach.private_home_dirs.iter().cloned())
-    .filter(|path| !holds_wanted(path))
+    .filter(|path| !is_wanted(path))
     .partition(|path| in_wanted(path));
     let inner_covers = outermost(inner_covers);
     let writable_cover = |path: &Path| WRITABLE_COVERS.iter().any(|w| path == Path::new(w));
@@ -878,6 +879,40 @@ mod tests {
                 "/home/me/.local/share/uv",
                 "/home/me/.local/share/uv/python"
             ])
+        );
+    }
+
+    #[test]
+    fn a_hidden_folder_that_holds_the_working_folder_is_covered_around_it() {
+        // A notebook's scratch folder, in a server's data folder outside
+        // the home folder: the data folder is covered whole, and only the
+        // notebook's folder comes back.
+        let mut reach = reach();
+        reach.writable[0] = "/data/app/notebook_work/ab12".into();
+        reach.cwd = "/data/app/notebook_work/ab12".into();
+        let disk: &[&str] = &[
+            "/home",
+            "/home/me",
+            "/home/me/.cache/app/python/scratch/s1",
+            "/data/app",
+            "/data/app/notebook_work",
+            "/data/app/notebook_work/ab12",
+        ];
+        let plan = layout(&reach, &parse_mountinfo(TABLE), &dirs(disk));
+        assert!(plan
+            .covers
+            .iter()
+            .any(|(p, w)| p == Path::new("/data/app") && !*w));
+        assert!(plan.inner_covers.is_empty());
+        let notebook = plan
+            .exposes
+            .iter()
+            .find(|e| e.path == Path::new("/data/app/notebook_work/ab12"))
+            .expect("the notebook's folder is put back");
+        assert!(notebook.writable);
+        assert_eq!(
+            notebook.make,
+            paths(&["/data/app/notebook_work", "/data/app/notebook_work/ab12"])
         );
     }
 
