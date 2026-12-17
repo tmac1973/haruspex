@@ -320,6 +320,10 @@ async fn approve_command(
     }
 }
 
+/// Said after the exit code when [`CommandOutcome::stopped_background`].
+/// The window's `run_command` (`src/lib/agent/tools/code.ts`) says the same.
+pub(crate) const STOPPED_BACKGROUND_NOTE: &str = "Something it left running in the background (`&`) kept the output open and was stopped. To keep a server running, set background:true.";
+
 /// A finished command as the model reads it: the exit code first, then the
 /// output, stderr labelled.
 pub(crate) fn format_outcome(
@@ -347,6 +351,11 @@ pub(crate) fn format_outcome(
                 .map_or_else(|| "unknown".to_string(), |c| c.to_string()),
             outcome.duration_ms
         )
+    };
+    let header = if outcome.stopped_background {
+        format!("{header} {STOPPED_BACKGROUND_NOTE}")
+    } else {
+        header
     };
     let mut parts: Vec<String> = Vec::new();
     if !outcome.stdout.trim().is_empty() {
@@ -424,6 +433,7 @@ pub(crate) async fn run_without_host(
             killed: false,
             duration_ms: elapsed(),
             out_of_memory: false,
+            stopped_background: false,
         }),
         Ok(Err(e)) => Err(format!("Failed to run command: {e}")),
         Err(_) => Ok(killed()),
@@ -1101,6 +1111,24 @@ mod tests {
             assert!(killed
                 .content
                 .starts_with("Command killed (timeout or cancellation)"));
+
+            // #1908: the work finished; only what it left in the background
+            // was stopped. Still a success, and the output is there.
+            let held = format_outcome(
+                &CommandOutcome {
+                    stdout: "rendered 48 frames\n".into(),
+                    exit_code: Some(0),
+                    duration_ms: 2_010,
+                    stopped_background: true,
+                    ..CommandOutcome::default()
+                },
+                &redactor,
+            );
+            assert!(!held.is_error);
+            assert_eq!(
+                held.content,
+                format!("Exit code: 0 (2010ms) {STOPPED_BACKGROUND_NOTE}\nrendered 48 frames")
+            );
         }
     }
 }

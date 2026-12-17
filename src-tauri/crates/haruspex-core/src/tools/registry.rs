@@ -159,6 +159,9 @@ pub struct CommandOutcome {
     pub duration_ms: u32,
     /// The kernel ended it for going over its memory limit.
     pub out_of_memory: bool,
+    /// It finished, but something it left running in the background
+    /// (`server &`) kept its output open, so that was stopped.
+    pub stopped_background: bool,
 }
 
 /// How a command is confined (the host's `command_sandbox`).

@@ -230,6 +230,7 @@ mod tests {
                 killed: false,
                 duration_ms: 1,
                 out_of_memory: false,
+                stopped_background: false,
             })
         }
     }

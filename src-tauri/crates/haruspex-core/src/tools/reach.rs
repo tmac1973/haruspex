@@ -297,6 +297,7 @@ mod tests {
             killed: false,
             duration_ms: 0,
             out_of_memory: false,
+            stopped_background: false,
         }
     }
 

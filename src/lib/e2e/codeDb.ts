@@ -315,6 +315,7 @@ export const CODE_DB: Record<string, Handler> = {
 		duration_ms: 12,
 		killed: false,
 		out_of_memory: false,
-		memory_limit_mb: null
+		memory_limit_mb: null,
+		stopped_background: false
 	})
 };
