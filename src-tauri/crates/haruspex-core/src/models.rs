@@ -987,6 +987,38 @@ pub fn recommended_context_for(model_id: &str, vram_bytes: u64, opts: FitOptions
     context_ceiling_for(model_id, vram_bytes, opts).unwrap_or(MIN_CONTEXT)
 }
 
+/// What the setup wizard leaves free for the desktop when it decides MTP,
+/// beside the 1 GB [`VRAM_RESERVE_BYTES`] the context fit keeps. A busy
+/// desktop with the Haruspex window open held 2.8 GB of a 16 GB card, and
+/// once llama-server's share left less than that, prefill fell from about
+/// 1,270 to 70 tok/s: llama.cpp doesn't fail there, so the backoff ladder
+/// never steps in.
+const WIZARD_DESKTOP_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+
+/// Whether the setup wizard should leave MTP on for `model_id` at `context`
+/// in `vram_bytes`. Off only when the draft context is what takes the model
+/// past [`WIZARD_DESKTOP_BYTES`] of headroom, so a 16 GB card keeps the
+/// bigger context and gives up the decode speedup (Ternary Bonsai 27B: 128k,
+/// 13.4 GB with MTP and 12.7 GB without). On when there is room either way,
+/// or no room either way, since then MTP isn't what decides it. Models
+/// without a head say yes: the setting is inert for them.
+pub fn wizard_mtp_for(model_id: &str, vram_bytes: u64, context: u32) -> bool {
+    let registry = full_registry();
+    let Some(model) = registry.iter().find(|m| m.id == model_id) else {
+        return true;
+    };
+    if !model.mtp.is_supported() || model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
+        return true;
+    }
+    let need = |mtp: bool| {
+        let opts = FitOptions::with_mtp(mtp);
+        fixed_vram_bytes(model, opts) - VRAM_RESERVE_BYTES
+            + WIZARD_DESKTOP_BYTES
+            + context as u64 * opts.kv_bytes_per_context_token(model)
+    };
+    need(true) <= vram_bytes || need(false) > vram_bytes
+}
+
 pub struct ModelManager {
     models_dir: PathBuf,
     cancel_flag: Arc<Mutex<bool>>,
@@ -1846,6 +1878,32 @@ pub fn fit_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Measured on a 16 GB RX 9070 XT: at 128k, Bonsai's server took 13.4 GB
+    /// with MTP and 12.7 GB without. MTP is what leaves less than the
+    /// wizard's desktop allowance, so the wizard keeps 128k and turns it off.
+    #[test]
+    fn wizard_turns_mtp_off_only_where_it_costs_the_desktop() {
+        let mb = 1024 * 1024;
+        let bonsai = "Ternary-Bonsai-2.5-27B-Q2_0-mtp";
+        let card16 = 16_303 * mb;
+        let ctx = recommended_context_for(bonsai, card16, FitOptions::with_mtp(true));
+        assert_eq!(ctx, 131_072);
+        assert!(!wizard_mtp_for(bonsai, card16, ctx));
+        // Room either way: a 24 GB card, or 64k on the 16 GB one.
+        assert!(wizard_mtp_for(bonsai, 24_110 * mb, ctx));
+        assert!(wizard_mtp_for(bonsai, card16, 65_536));
+        // No room either way: MTP isn't what decides it.
+        assert!(wizard_mtp_for(bonsai, 12_038 * mb, ctx));
+        // No head, or a model we don't know: the setting is inert.
+        assert!(wizard_mtp_for("Qwen3.5-9B-IQ4_NL", 8_188 * mb, 32_768));
+        assert!(wizard_mtp_for("nope", card16, ctx));
+        // The 24 GB dense alternative keeps MTP on its own tier.
+        let q38 = "Qwen3.8-27B-UD-IQ4_XS";
+        let card24 = 24_110 * mb;
+        let c = recommended_context_for(q38, card24, FitOptions::with_mtp(true));
+        assert!(wizard_mtp_for(q38, card24, c));
+    }
 
     fn temp_dir(prefix: &str) -> PathBuf {
         let dir =

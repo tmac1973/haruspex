@@ -13,6 +13,11 @@ pub async fn list_models(state: tauri::State<'_, ModelManager>) -> Result<Vec<Mo
 }
 
 #[tauri::command]
+pub fn models_wizard_mtp(model_id: String, vram_mb: Option<u64>, context_size: u32) -> bool {
+    haruspex_services::models::models_wizard_mtp(&model_id, vram_mb, context_size)
+}
+
+#[tauri::command]
 pub fn recommended_context_size(
     model_id: String,
     vram_mb: Option<u64>,

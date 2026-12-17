@@ -32,7 +32,7 @@ Settings → Inference → Models lists each model's size with a **Download**, *
 
 To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**.
 
-**Multi-token prediction** appears for models that support it. It speeds up replies with the same output, costs a little VRAM, and applies on the next restart. Turn it off if output looks wrong.
+**Multi-token prediction** appears for models that support it: faster replies, same output, more VRAM, applied on restart. The wizard skips it when VRAM is tight. Turn it off if output looks wrong.
 
 ## Context size: how long a conversation can be
 

@@ -31,6 +31,10 @@ pub struct HardwareInfo {
     pub available_ram_mb: u64,
     pub recommended_quant: String,
     pub recommended_context_size: u32,
+    /// Whether the wizard leaves multi-token prediction on: off where its
+    /// draft context would leave the desktop too little VRAM at the
+    /// recommended context (`models::wizard_mtp_for`).
+    pub recommended_mtp: bool,
     /// A bigger MoE model the wizard can offer beside the recommendation,
     /// running with its experts in system RAM. See [`offload_alternative`].
     pub offload_alternative: Option<OffloadAlternative>,
@@ -160,6 +164,7 @@ use crate::model_fit::memory_bytes;
 struct Recommendation {
     quant: &'static str,
     context_size: u32,
+    mtp: bool,
     memory_mb: Option<u64>,
     integrated_slow: bool,
     alternative: Option<OffloadAlternative>,
@@ -209,6 +214,8 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
         ),
         None => crate::models::MIN_CONTEXT,
     };
+    let mtp = context_mb
+        .is_none_or(|mb| crate::models::wizard_mtp_for(quant, mb * 1024 * 1024, context_size));
     let alternative = if integrated_slow {
         integrated_alternative(gpu.vram_mb, total_ram_mb)
     } else {
@@ -219,6 +226,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
     Recommendation {
         quant,
         context_size,
+        mtp,
         memory_mb,
         integrated_slow,
         alternative,
@@ -255,6 +263,7 @@ fn detect_hardware_with(devices: Option<&[VulkanDevice]>) -> HardwareInfo {
         available_ram_mb,
         recommended_quant: rec.quant.to_string(),
         recommended_context_size: rec.context_size,
+        recommended_mtp: rec.mtp,
         offload_alternative: rec.alternative,
     }
 }
@@ -949,6 +958,23 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
             vram_mb: Some(vram_mb),
             integrated,
         }
+    }
+
+    /// A 16 GB card gets Bonsai at 128k with MTP off: with it on, the server
+    /// leaves the desktop less than the wizard's allowance. A 24 GB card's
+    /// recommendation has no head, so MTP stays on and changes nothing.
+    #[test]
+    fn a_16_gb_card_gets_the_bigger_context_and_mtp_off() {
+        let rec = recommend(&gpu("AMD Radeon RX 9070 XT", 16_303, false), 65_536, 50_000);
+        assert_eq!(rec.quant, "Ternary-Bonsai-2.5-27B-Q2_0-mtp");
+        assert_eq!(rec.context_size, 131_072);
+        assert!(!rec.mtp);
+        let rec = recommend(
+            &gpu("AMD Radeon RX 7900 XTX", 24_110, false),
+            65_536,
+            50_000,
+        );
+        assert!(rec.mtp);
     }
 
     #[test]

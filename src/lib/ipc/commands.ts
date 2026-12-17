@@ -474,6 +474,7 @@ export const IPC = {
 	memory_unload_model: 'memory_unload_model',
 	memory_update: 'memory_update',
 	model_judge_reply: 'model_judge_reply',
+	models_wizard_mtp: 'models_wizard_mtp',
 	notebook_backup_create: 'notebook_backup_create',
 	notebook_backup_inspect: 'notebook_backup_inspect',
 	notebook_backup_restore: 'notebook_backup_restore',
