@@ -57,7 +57,7 @@
 		<input
 			class="filter"
 			type="search"
-			placeholder="Filter by name, licence, npm, Rust or Python"
+			placeholder="Filter by name, licence, npm or Rust"
 			bind:value={query}
 			aria-label="Filter packages"
 		/>

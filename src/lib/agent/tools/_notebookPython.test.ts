@@ -121,9 +121,9 @@ describe('describeRun', () => {
 
 describe('runCardForAgent', () => {
 	it('returns early without running when Python is unavailable', async () => {
-		mocks.pythonUnavailable.mockReturnValue('Pyodide is disabled');
+		mocks.pythonUnavailable.mockReturnValue('Python is disabled');
 		const out = await runCardForAgent(CARD, makeCtx(), SOURCE);
-		expect(out).toBe('Saved, not run: Pyodide is disabled');
+		expect(out).toBe('Saved, not run: Python is disabled');
 		expect(mocks.askApproval).not.toHaveBeenCalled();
 		expect(mocks.runPythonCard).not.toHaveBeenCalled();
 	});

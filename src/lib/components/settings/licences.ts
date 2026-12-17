@@ -3,7 +3,7 @@
  * build time by `scripts/build-licences.mjs` into the app's static files.
  */
 
-export type PackageSource = 'npm' | 'crate' | 'python';
+export type PackageSource = 'npm' | 'crate';
 
 export interface LicencedPackage {
 	source: PackageSource;
@@ -16,7 +16,7 @@ export interface LicencedPackage {
 	text: number[];
 }
 
-/** A program the app runs beside itself (a sidecar, or Pyodide). */
+/** A program the app runs beside itself (a sidecar). */
 export interface Program {
 	name: string;
 	licence: string;
@@ -35,8 +35,7 @@ export const LICENCES_PATH = '/licences/third-party.json';
 
 export const SOURCE_LABELS: Record<PackageSource, string> = {
 	npm: 'npm',
-	crate: 'Rust',
-	python: 'Python'
+	crate: 'Rust'
 };
 
 const ids = (v: unknown): number[] =>

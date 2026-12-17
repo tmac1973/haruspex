@@ -25,13 +25,10 @@ src-tauri/data/
 src-tauri/binaries/*
 !src-tauri/binaries/.gitkeep
 
-# Pyodide runtime (downloaded by scripts/fetch-pyodide.sh, ~14 MB)
+# Left in older checkouts by the Pyodide sandbox, which is gone; dev-setup.sh
+# deletes them. Ignored so a leftover copy never ends up in the build.
 static/pyodide/
-
-# plotly.min.js (extracted from the plotly wheel by scripts/fetch-pyodide.sh)
 static/plotly/
-
-# BokehJS (extracted from the bokeh wheel by scripts/fetch-pyodide.sh)
 static/bokeh/
 
 # three + the modelling kit for check_3d (scripts/build-three-kit.mjs), and

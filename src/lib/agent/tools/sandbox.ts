@@ -36,14 +36,10 @@ registerTool({
 		function: {
 			name: 'run_python',
 			description:
-				'Execute Python code in a persistent sandbox. Variables, imports, and installed packages persist across calls within the current chat. Top-level await is supported. The final expression value is returned alongside captured stdout/stderr. ' +
-				'PACKAGE INSTALLS ARE AUTOMATIC — just import what you need; missing PyPI / Pyodide packages are installed transparently on first import. You do NOT need to call install_package first for normal usage. ' +
-				'OUTPUT: ' +
-				'(1) Text — stdout + final-expression repr. ' +
-				'(2) Inline images — a matplotlib figure shows in chat as a PNG: call `plt.show()`, leave the Figure or Axes as the LAST EXPRESSION, or just leave it open — any figure still open when the run ends is shown. A figure you only `savefig` is shown too. Never put a markdown image link to a saved file in your reply — it will not display. ' +
-				'(3) Inline interactive plots — plotly / bokeh / altair / folium figures render in the chat as an interactive HTML iframe (hover, pan, zoom). To show ONE figure, leave it as the LAST EXPRESSION (e.g. `import plotly.express as px; fig = px.scatter(...); fig`). To show SEVERAL, call `fig.show()` on each — every call renders its own inline plot. You do NOT need a working directory and you do NOT need to manage files: `fig.show()` and `fig.write_html(...)` both render inline. Never hand-write `<iframe>` or HTML markup in your reply to embed a chart — it will not render; produce the figure in run_python instead. ' +
-				'(4) Inline DataFrames — a pandas DataFrame as the last expression renders as an HTML table. ' +
-				'Your CODE must complete within the timeout (default 60s); there is no background-task pattern. Package installs do NOT count against that timeout — a first-time import that has to download is budgeted separately, so you can just import freely. Bundled offline (no install needed, no network): matplotlib, numpy, pandas, scipy, scikit-learn, sympy, pillow, beautifulsoup4, lxml, requests, plotly, plus fpdf2, python-pptx, xlsxwriter, bokeh, altair. Other PyPI packages are auto-installed on first import (one-time download, then cached).',
+				'Execute Python code in a sandboxed Python environment on this computer. Each call is a fresh process: variables and imports do not carry over between calls, but files written to the current folder do, until reset_python. ' +
+				'Preinstalled: numpy, pandas, matplotlib, scipy, pillow, openpyxl, python-docx, requests. Other packages are not installed automatically, and the code has no network access unless the user allowed it. ' +
+				'OUTPUT: stdout and stderr, plus the names of files the run created. A matplotlib figure shows in chat as a picture: call `plt.show()` or leave it open when the run ends. Never put a markdown image link to a saved file in your reply — it will not display. ' +
+				'Print what you want to see; the value of the last expression is not shown. Your code must finish within the timeout (default 60s).',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -99,15 +95,7 @@ registerTool({
 		try {
 			const timeoutMs = Math.round((getSettings().sandboxTimeoutSeconds ?? 60) * 1000);
 			const r = await runPython(chatId, code, {
-				timeoutMs,
-				// Surface package installs on the running tool card so a slow
-				// first import reads as progress rather than a hang. Bundled
-				// wheels (plotly et al.) are a local unzip, not a download —
-				// label them so they don't read as network fetches.
-				onInstall: (pkg, phase) =>
-					ctx.onProgress?.(
-						phase === 'bundled' ? `Setting up bundled package ${pkg}…` : `Installing ${pkg}…`
-					)
+				timeoutMs
 			});
 			return { result: formatSandboxResult(r), artifacts: r.artifactsList };
 		} catch (e) {
@@ -123,7 +111,7 @@ registerTool({
 		function: {
 			name: 'reset_python',
 			description:
-				'Wipe the Python sandbox for the current chat: clears all variables, imports, and installed packages. Use after a poisoned state (hung import, bad monkey-patch, irrecoverable error). Does not affect chat history.',
+				'Wipe the Python sandbox for the current chat: deletes the files earlier runs left in its folder. Does not affect chat history.',
 			parameters: { type: 'object', properties: {} }
 		}
 	},
@@ -160,7 +148,7 @@ registerTool({
 		function: {
 			name: 'install_package',
 			description:
-				'Install a Python package via micropip. NOTE: run_python auto-installs imports, so you usually do NOT need this — just import the package directly. Use this tool only if you need a specific version (`pandas==2.1.0`) or want to install a package without running any code yet. Pure-Python wheels from PyPI and pre-built Pyodide packages work. C-extension packages not pre-built for Pyodide will fail.',
+				'Check that a Python package is installed in the sandbox, so run_python can import it. It does not install anything new: numpy, pandas, matplotlib, scipy, pillow, openpyxl, python-docx and requests are preinstalled.',
 			parameters: {
 				type: 'object',
 				properties: {
