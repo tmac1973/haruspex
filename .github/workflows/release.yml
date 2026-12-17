@@ -141,6 +141,33 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.inputs.tag || needs.release-please.outputs.tag_name }}
 
+      # The windows-2025-vs2026 image (2026-12) has no unzip in Git Bash, and
+      # the ruff step and fetch-node/uv/sdcpp.sh all unzip on Windows. This
+      # `unzip` takes the `[-q] [-o] ARCHIVE -d DIR` they use and hands it to
+      # Windows' own bsdtar, which reads zip (Git Bash's GNU tar doesn't).
+      - name: Put an unzip on PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$dir"
+          cat >"$dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          archive='' dest=.
+          while [ $# -gt 0 ]; do
+              case "$1" in
+                  -q | -o) shift ;;
+                  -d) dest=$2; shift 2 ;;
+                  *) archive=$1; shift ;;
+              esac
+          done
+          mkdir -p "$dest"
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dest")"
+          EOF
+          chmod +x "$dir/unzip"
+          cygpath -w "$dir" >>"$GITHUB_PATH"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
