@@ -31,8 +31,6 @@ pub trait OwnerHost: Send + Sync {
     fn core_api(&self, media: Arc<DataMedia>) -> haruspex_core::http_api::HttpApiState;
     /// The engine's operations and events, for the owner routes.
     fn dispatch(&self) -> Arc<dyn Dispatch>;
-    /// The built web client, when there is one.
-    fn web_root(&self) -> Option<PathBuf>;
     /// Turn the engine on or off to match the server.
     fn set_engine(&self, on: bool);
     /// The server's users, who sign in with a password. None in the
@@ -482,7 +480,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         audio: media,
         clients: api.clients()?,
         pairing: api.pairing.clone(),
-        web_root: host.web_root(),
+        web_root: None,
         trust: api.trust.clone(),
         identity: api.identity(),
         core_api: Some(core_api_state),

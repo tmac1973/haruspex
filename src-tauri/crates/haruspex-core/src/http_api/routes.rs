@@ -42,7 +42,7 @@ pub struct HttpApiState {
     pub host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>,
     pub speech: Arc<dyn crate::http_api::speech::Speech>,
     pub secure_cookies: bool,
-    pub spa_dir: Option<std::path::PathBuf>,
+    pub spa: Option<Arc<dyn crate::http_api::static_spa::SpaAssets>>,
 }
 
 impl HttpApiState {
@@ -67,7 +67,7 @@ impl HttpApiState {
             host_rpc: Arc::new(crate::http_api::host_rpc::NoHostRpc),
             speech: Arc::new(crate::http_api::speech::NoSpeech),
             secure_cookies: false,
-            spa_dir: None,
+            spa: None,
         }
     }
 
@@ -118,8 +118,17 @@ impl HttpApiState {
         self
     }
 
-    pub fn with_spa_dir(mut self, spa_dir: std::path::PathBuf) -> Self {
-        self.spa_dir = Some(spa_dir);
+    /// Serve the web client from a folder on disk.
+    pub fn with_spa_dir(self, spa_dir: std::path::PathBuf) -> Self {
+        self.with_spa_assets(Arc::new(crate::http_api::static_spa::SpaDir(spa_dir)))
+    }
+
+    /// Serve the web client from `assets`.
+    pub fn with_spa_assets(
+        mut self,
+        assets: Arc<dyn crate::http_api::static_spa::SpaAssets>,
+    ) -> Self {
+        self.spa = Some(assets);
         self
     }
 }
@@ -793,8 +802,8 @@ async fn spa_fallback(
     State(state): State<HttpApiState>,
     uri: axum::http::Uri,
 ) -> impl IntoResponse {
-    match &state.spa_dir {
-        Some(dir) => crate::http_api::static_spa::serve_spa_request(dir, uri)
+    match &state.spa {
+        Some(assets) => crate::http_api::static_spa::serve_spa_request(assets.clone(), uri)
             .await
             .into_response(),
         None => (StatusCode::NOT_FOUND, "Not found").into_response(),

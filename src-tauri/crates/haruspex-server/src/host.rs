@@ -382,11 +382,6 @@ impl OwnerHost for ServerHost {
         Arc::new(NoWindow)
     }
 
-    /// The old owner web page is the desktop's; the SPA serves `/`.
-    fn web_root(&self) -> Option<PathBuf> {
-        None
-    }
-
     fn set_engine(&self, _on: bool) {}
 
     fn users(&self) -> Option<Arc<haruspex_services::owner::users::Users>> {

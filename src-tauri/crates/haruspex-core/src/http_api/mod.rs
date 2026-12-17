@@ -33,5 +33,6 @@ pub use routes::{build_router, HttpApiState, PeerTurnRequest};
 pub use rpc_shell::{ShellPtyBridge, TerminalCaller, TerminalKind};
 pub use speech::{NoSpeech, Speech, SpeechFuture};
 pub use sse::event_visible_to;
+pub use static_spa::{SpaAssets, SpaDir};
 pub use upload::{NoUploads, UploadResolver, MAX_UPLOAD_BYTES};
 pub use web_interaction::WebInteractionDelegate;
