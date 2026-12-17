@@ -229,6 +229,9 @@ function normalizeId(id: string): string {
  */
 const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
 	['qwen3827b', { family: 'qwen-dense-27b', qwen: true, effort: QWEN_38_EFFORT }],
+	// Ternary Bonsai 2.5 27B is Qwen 3.8 27B, quantized: its template and
+	// published sampling are the dense 27B's, but no "qwen" is in its name.
+	['bonsai25', { family: 'qwen-dense-27b', qwen: true, effort: QWEN_38_EFFORT }],
 	['qwen3627b', { family: 'qwen-dense-27b', qwen: true, effort: null }],
 	['qwen38', { family: 'qwen3.5', qwen: true, effort: QWEN_38_EFFORT }],
 	['qwen36', { family: 'qwen3.5', qwen: true, effort: null }],

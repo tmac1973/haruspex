@@ -59,6 +59,16 @@ describe('resolveBackendDescriptor — local', () => {
 		expect(resolveBackendDescriptor().samplingFamily).toBe('qwen-dense-27b');
 	});
 
+	it('treats Ternary Bonsai 2.5 27B as the Qwen 3.8 27B it is', () => {
+		setActiveLocalModel('Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf');
+		const d = resolveBackendDescriptor();
+		expect(d.qwenTuning).toBe(true);
+		expect(d.samplingFamily).toBe('qwen-dense-27b');
+		expect(d.capabilityTier).toBe('medium');
+		expect(d.reasoningMode).toEqual({ kind: 'template-kwarg', kwarg: 'enable_thinking' });
+		expect(d.reasoningEffort?.levels).toEqual(['low', 'medium', 'xhigh']);
+	});
+
 	it('uses Gemma 4 sampling without Qwen presence_penalty for local Gemma 4 models', () => {
 		setActiveLocalModel('gemma-4-12b-it-UD-Q6_K_XL.gguf');
 		const d = resolveBackendDescriptor();

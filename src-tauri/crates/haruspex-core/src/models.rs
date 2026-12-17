@@ -198,6 +198,13 @@ const GEMMA4_12B_MTP_SIZE: u64 = 465_109_248;
 const GEMMA4_12B_MTP_SHA256: &str =
     "145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b";
 
+// Bonsai's own projector at Q8_0: 629 MB to the BF16's 931 MB, and VRAM is
+// what this tier is short of.
+const BONSAI_25_MMPROJ_URL: &str = "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf";
+const BONSAI_25_MMPROJ_SIZE: u64 = 629_246_976;
+const BONSAI_25_MMPROJ_SHA256: &str =
+    "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903";
+
 /// sha256 for the mmproj at `url`. Keyed by URL rather than stored per
 /// registry entry because several models share one projector file.
 pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
@@ -208,6 +215,7 @@ pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
         QWEN_27B_MMPROJ_URL => Some(QWEN_27B_MMPROJ_SHA256),
         QWEN_38_27B_MMPROJ_URL => Some(QWEN_38_27B_MMPROJ_SHA256),
         GEMMA4_12B_MMPROJ_URL => Some(GEMMA4_12B_MMPROJ_SHA256),
+        BONSAI_25_MMPROJ_URL => Some(BONSAI_25_MMPROJ_SHA256),
         _ => None,
     }
 }
@@ -230,6 +238,10 @@ fn qwen_27b_mmproj_filename() -> String {
 
 fn qwen_38_27b_mmproj_filename() -> String {
     "Qwen3.8-27B-mmproj-F16.gguf".to_string()
+}
+
+fn bonsai_25_mmproj_filename() -> String {
+    "Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf".to_string()
 }
 
 fn gemma4_12b_mmproj_filename() -> String {
@@ -329,13 +341,39 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
         },
-        // 16 GB VRAM — Gemma 4 12B at Q6. Replaced a dense 27B at IQ3_XXS and
-        // a 26B-A4B MoE, both of which spent the tier's whole VRAM budget on
-        // parameters and left the context window starved: the 27B's KV costs
-        // 34,816 bytes/token, so it topped out at 64k even with the projector
-        // moved to system RAM. The 12B is a quarter of that per token and its
-        // projector is 175 MB rather than 1.19 GB, so this reaches the top of
-        // the context ladder with ~2.2 GB still free for the desktop.
+        // 16 GB VRAM — Ternary Bonsai 2.5 27B: Qwen 3.8 27B in PrismML's
+        // ternary format, in the Q2_0 packing stock llama.cpp runs (the
+        // PTQ1_0 and PQ2_0 packings need PrismML's fork). The `-mtp` file is
+        // the plain one plus Qwen 3.8's `blk.64.nextn.*` head, 240 MB more,
+        // so one download serves MTP on and off. Measured on an RX 9070 XT
+        // (Vulkan, llama.cpp v1.2.0): 56 tok/s with MTP off and 84 with it
+        // on, at the app's default draft settings; ~1.3k tok/s prefill. The
+        // server took 13.4 GB at 128k with MTP on, against the 13.5 GB
+        // `fixed_vram_bytes` + KV predicts.
+        ModelInfo {
+            id: "Ternary-Bonsai-2.5-27B-Q2_0-mtp".to_string(),
+            filename: "Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf".to_string(),
+            url: "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf"
+                .to_string(),
+            sha256: "b0f83de8481c3200c529aef5fb495dbfedf2a4a3f017f7a3ea0a69c67be1d306".to_string(),
+            size_bytes: 7_912_178_944,
+            description: "Ternary Bonsai 2.5 27B — recommended for 16 GB VRAM (~7.9 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(bonsai_25_mmproj_filename()),
+            mmproj_url: Some(BONSAI_25_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(BONSAI_25_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            // Qwen 3.8 27B's geometry, which the measurement above agrees with.
+            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
+            expert_bytes: None,
+        },
+        // 16 GB VRAM — alternative: Gemma 4 12B at Q6, the default before
+        // Bonsai. Its KV costs a quarter of a 27B's per token and its
+        // projector is 175 MB, so it reaches the top of the context ladder
+        // with ~2.2 GB still free for the desktop, and it prefills about 1.5x
+        // faster than Bonsai. Bonsai decodes faster and is the stronger model.
         ModelInfo {
             id: "gemma-4-12b-it-UD-Q6_K_XL".to_string(),
             filename: "gemma-4-12b-it-UD-Q6_K_XL.gguf".to_string(),
@@ -343,7 +381,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
                 .to_string(),
             sha256: "70d04059c74be85c5e709921f05acac412b8b8f24f3ee7dd07e91ddc5f4d4de8".to_string(),
             size_bytes: 10_685_012_800,
-            description: "Gemma 4 12B Q6 — recommended for 16 GB VRAM (~11 GB)".to_string(),
+            description: "Gemma 4 12B Q6 — for 16 GB VRAM, longer context (~11 GB)".to_string(),
             downloaded: false,
             legacy: false,
             mmproj_filename: Some(gemma4_12b_mmproj_filename()),
@@ -1999,12 +2037,14 @@ mod tests {
     #[test]
     fn model_registry_has_expected_entries() {
         let models = model_registry();
-        assert_eq!(models.len(), 8);
+        assert_eq!(models.len(), 9);
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"Qwen3.5-4B-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.5-9B-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.5-9B-UD-Q6_K_XL"));
+        // 16 GB: Bonsai by default, Gemma 4 12B as the opt-in.
+        assert!(ids.contains(&"Ternary-Bonsai-2.5-27B-Q2_0-mtp"));
         assert!(ids.contains(&"gemma-4-12b-it-UD-Q6_K_XL"));
         // 24 GB: sparse default plus the dense opt-in.
         assert!(ids.contains(&"Qwen3.6-35B-A3B-UD-IQ4_NL"));
@@ -2064,6 +2104,7 @@ mod tests {
             "Qwen3.8-27B-UD-IQ4_XS",
             "Qwen3.8-27B-UD-Q4_K_XL",
             "Qwen3.8-27B-IQ4_NL", // legacy, but the head is still in the file
+            "Ternary-Bonsai-2.5-27B-Q2_0-mtp", // the `-mtp` file: 3.8's head at blk.64
         ];
         const SIBLING: &[&str] = &["gemma-4-12b-it-UD-Q6_K_XL"];
         for model in full_registry() {
@@ -2081,6 +2122,7 @@ mod tests {
         }
         assert!(mtp_source_for("Qwen3.8-27B-UD-IQ4_XS.gguf").is_supported());
         assert!(mtp_source_for("gemma-4-12b-it-UD-Q6_K_XL.gguf").is_supported());
+        assert!(mtp_source_for("Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf").is_supported());
         assert!(!mtp_source_for("Qwen3.6-27B-IQ4_NL.gguf").is_supported());
         assert!(!mtp_source_for("Qwen3.5-9B-IQ4_NL.gguf").is_supported());
         // A GGUF the user dropped in themselves: we know nothing about it.

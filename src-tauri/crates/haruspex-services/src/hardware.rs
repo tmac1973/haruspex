@@ -134,12 +134,12 @@ struct GpuInfo {
 /// model sized for 8 GB, which is the bug this table has always had at the
 /// 8 GB and 16 GB boundaries.
 const QUANT_BY_VRAM_MB: &[(u64, &str)] = &[
-    (7168, "Qwen3.5-4B-IQ4_NL"),              // < ~8 GB
-    (11264, "Qwen3.5-9B-IQ4_NL"),             // ~8–12 GB (default tier)
-    (15360, "Qwen3.5-9B-UD-Q6_K_XL"),         // ~12–16 GB
-    (23552, "gemma-4-12b-it-UD-Q6_K_XL"),     // ~16–24 GB
-    (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),     // ~24–32 GB → sparse MoE (dense 27B is opt-in)
-    (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // 32 GB+ → the same MoE at Q5
+    (7168, "Qwen3.5-4B-IQ4_NL"),                // < ~8 GB
+    (11264, "Qwen3.5-9B-IQ4_NL"),               // ~8–12 GB (default tier)
+    (15360, "Qwen3.5-9B-UD-Q6_K_XL"),           // ~12–16 GB
+    (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB (Gemma 4 12B is opt-in)
+    (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // ~24–32 GB → sparse MoE (dense 27B is opt-in)
+    (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),   // 32 GB+ → the same MoE at Q5
 ];
 
 /// Pick the value for the first tier whose threshold `vram_mb` falls below.
@@ -866,7 +866,7 @@ mod tests {
             "Qwen3.5-4B-IQ4_NL",
             "Qwen3.5-9B-IQ4_NL",
             "Qwen3.5-9B-UD-Q6_K_XL",
-            "gemma-4-12b-it-UD-Q6_K_XL",
+            "Ternary-Bonsai-2.5-27B-Q2_0-mtp",
             "Qwen3.6-35B-A3B-UD-IQ4_NL",
             "Qwen3.6-35B-A3B-UD-Q5_K_XL",
         ];
@@ -884,14 +884,14 @@ mod tests {
     #[test]
     fn quant_tiers_tolerate_under_nominal_vram_reports() {
         let cases = [
-            (6144, "Qwen3.5-4B-IQ4_NL"),           // 6 GB
-            (8188, "Qwen3.5-9B-IQ4_NL"),           // "8 GB", reported short
-            (10240, "Qwen3.5-9B-IQ4_NL"),          // 10 GB
-            (12038, "Qwen3.5-9B-UD-Q6_K_XL"),      // "12 GB", reported short
-            (16303, "gemma-4-12b-it-UD-Q6_K_XL"),  // "16 GB", reported short
-            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),  // "24 GB", reported short
-            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // "32 GB", reported short
-            (49152, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // 48 GB
+            (6144, "Qwen3.5-4B-IQ4_NL"),                // 6 GB
+            (8188, "Qwen3.5-9B-IQ4_NL"),                // "8 GB", reported short
+            (10240, "Qwen3.5-9B-IQ4_NL"),               // 10 GB
+            (12038, "Qwen3.5-9B-UD-Q6_K_XL"),           // "12 GB", reported short
+            (16303, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // "16 GB", reported short
+            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // "24 GB", reported short
+            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // "32 GB", reported short
+            (49152, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // 48 GB
         ];
         for (vram_mb, expected) in cases {
             assert_eq!(
@@ -1091,7 +1091,7 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
         // usage at first-run setup does not permanently down-size the tier.
         let rec = recommend(&mac(24_576), 24_576, 11_000);
         assert_eq!(rec.memory_mb, Some(16_384));
-        assert_eq!(rec.quant, "gemma-4-12b-it-UD-Q6_K_XL");
+        assert_eq!(rec.quant, "Ternary-Bonsai-2.5-27B-Q2_0-mtp");
         assert!(rec.context_size > crate::models::MIN_CONTEXT);
         // Unified memory has no "system RAM" to spill experts to.
         assert!(recommend(&mac(32_768), 32_768, 30_000)
