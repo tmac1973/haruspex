@@ -41,6 +41,10 @@ pub enum MtpSource {
         url: String,
         size_bytes: u64,
         sha256: String,
+        /// The draft context's KV-cache growth per token of context, in
+        /// bytes. Measured from llama-server's own buffer report, since a
+        /// drafter's geometry is its own.
+        kv_bytes_per_token: u64,
     },
 }
 
@@ -52,14 +56,38 @@ impl MtpSource {
 
     /// VRAM the drafter's own weights occupy on top of the target model.
     /// Zero for a bundled head, which `ModelInfo::size_bytes` already covers
-    /// — the distinction the flat `MTP_OVERHEAD_BYTES` estimate misses.
+    /// — the distinction a flat MTP estimate misses.
     pub fn draft_weight_bytes(&self) -> u64 {
         match self {
             MtpSource::Sibling { size_bytes, .. } => *size_bytes,
             _ => 0,
         }
     }
+
+    /// VRAM the draft context's KV cache takes per token of context. It is
+    /// f16 whatever `--cache-type-k/-v` say (the draft has its own
+    /// `--spec-draft-type-k/-v`, which we leave at the default), and it
+    /// holds the whole context, so at 256k it outweighs everything else MTP
+    /// costs.
+    pub fn draft_kv_bytes_per_token(&self) -> u64 {
+        match self {
+            MtpSource::None => 0,
+            MtpSource::Bundled => BUNDLED_HEAD_KV_PER_TOKEN,
+            MtpSource::Sibling {
+                kv_bytes_per_token, ..
+            } => *kv_bytes_per_token,
+        }
+    }
 }
+
+/// A bundled head's draft KV per token. Every bundled head in the lineup is
+/// Qwen 3.8 27B's `blk.64.nextn`: one full-attention layer of 4 KV heads ×
+/// 256 in f16, so 2 × 4 × 256 × 2 = 4096 bytes. llama-server reported
+/// 512 MiB for it at 128k on Ternary Bonsai 2.5 27B.
+const BUNDLED_HEAD_KV_PER_TOKEN: u64 = 4096;
+/// Gemma 4 12B's drafter: one full-attention layer in f16, measured at
+/// 136 MiB for 128k. (Its 3 sliding-window layers are a fixed 19 MiB.)
+const GEMMA4_12B_MTP_KV_PER_TOKEN: u64 = 1088;
 
 /// Keeps the wire shape at `mtp: boolean` while Rust carries the richer
 /// [`MtpSource`], so the frontend contract is unchanged.
@@ -133,6 +161,15 @@ pub struct ModelInfo {
     #[serde(skip)]
     #[ts(skip)]
     pub expert_bytes: Option<u64>,
+    /// Bytes of weights llama.cpp keeps in system RAM whatever the layer
+    /// split: the input embeddings (`token_embd`), when the file has its own
+    /// `output.weight`. Where the two are tied (Qwen 3.5 4B, Gemma 4 12B) the
+    /// output layer is that same tensor and goes to the GPU, so it's zero.
+    /// Measured from each file's tensor table: 340 MiB to 1.9 GB, which the
+    /// fit used to count as VRAM. Rust-internal, like `kv_bytes_per_token`.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub cpu_weight_bytes: u64,
 }
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -303,6 +340,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 0,
         },
         // 8 GB VRAM — the default recommendation
         ModelInfo {
@@ -322,6 +360,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 572_129_280,
         },
         // 12 GB VRAM — the mid 9B, for cards that can't hold Q8
         ModelInfo {
@@ -340,6 +379,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 1_080_688_640,
         },
         // 16 GB VRAM — Ternary Bonsai 2.5 27B: Qwen 3.8 27B in PrismML's
         // ternary format, in the Q2_0 packing stock llama.cpp runs (the
@@ -368,6 +408,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             // Qwen 3.8 27B's geometry, which the measurement above agrees with.
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
+            cpu_weight_bytes: 357_580_800,
         },
         // 16 GB VRAM — alternative: Gemma 4 12B at Q6, the default before
         // Bonsai. Its KV costs a quarter of a 27B's per token and its
@@ -389,18 +430,19 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mmproj_size_bytes: Some(GEMMA4_12B_MMPROJ_SIZE),
             // Verified per file: the main GGUF carries no `blk.N.nextn.*`
             // tensors, so the head comes from Unsloth's separate drafter —
-            // the lineup's only sibling. Costs `MTP_OVERHEAD_BYTES` for the
-            // draft context plus its own 465 MB of weights when the user has
-            // MTP on, which this tier absorbs: 262144 either way, with the
-            // ~2.2 GB spare above dropping to ~1.2 GB.
+            // the lineup's only sibling. With MTP on it costs its own 465 MB
+            // of weights, `MTP_FIXED_BYTES`, and a draft KV cache of 1088
+            // bytes per token (272 MiB at 256k).
             mtp: MtpSource::Sibling {
                 filename: gemma4_12b_mtp_filename(),
                 url: GEMMA4_12B_MTP_URL.to_string(),
                 size_bytes: GEMMA4_12B_MTP_SIZE,
                 sha256: GEMMA4_12B_MTP_SHA256.to_string(),
+                kv_bytes_per_token: GEMMA4_12B_MTP_KV_PER_TOKEN,
             },
             kv_bytes_per_token: KV_PER_TOKEN_GEMMA4_12B,
             expert_bytes: None,
+            cpu_weight_bytes: 0,
         },
         // 24 GB VRAM — sparse MoE, the recommended large model
         ModelInfo {
@@ -420,6 +462,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: Some(15_474_884_608),
+            cpu_weight_bytes: 540_344_320,
         },
         // 24 GB VRAM — dense alternative for those who want it. Was
         // `Qwen3.8-27B-IQ4_NL` until Unsloth dropped that quant from the
@@ -441,6 +484,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::Bundled,
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
+            cpu_weight_bytes: 546_304_000,
         },
         // 32 GB VRAM — the same sparse MoE the 24 GB tier defaults to, but at
         // Q5 instead of IQ4. A 32 GB card was previously handed the 24 GB pick
@@ -463,6 +507,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: Some(23_903_338_496),
+            cpu_weight_bytes: 540_344_320,
         },
         // 32 GB VRAM — dense alternative. Q4_K_XL needs this tier to breathe:
         // on a 24 GB card it reaches the same 128k rung as UD-IQ4_XS with only
@@ -485,6 +530,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::Bundled,
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
+            cpu_weight_bytes: 715_161_600,
         },
     ]
 }
@@ -512,6 +558,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 0,
         },
         ModelInfo {
             id: "Qwen3.5-4B-Q6_K".to_string(),
@@ -529,6 +576,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 0,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q4_K_M".to_string(),
@@ -547,6 +595,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 572_129_280,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q5_K_M".to_string(),
@@ -565,6 +614,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 699_269_120,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q6_K".to_string(),
@@ -582,6 +632,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 834_355_200,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q8_0".to_string(),
@@ -599,6 +650,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 1_080_688_640,
         },
         // Superseded at the 16 GB tier by the dense Qwen 3.8 27B, which
         // fits three times the parameters in less VRAM. Kept so an existing
@@ -619,6 +671,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
+            cpu_weight_bytes: 2_034_237_440,
         },
         // Unsloth removed this quant from the repo's `main`, so it is pinned
         // to an older revision that still has it, not the one the other
@@ -640,6 +693,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::Bundled,
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
+            cpu_weight_bytes: 715_161_600,
         },
         // Superseded by Qwen 3.8 27B, which is the same architecture at a
         // near-identical footprint. Kept so a 16 GB download isn't lost.
@@ -659,6 +713,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             mtp: MtpSource::None,
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
+            cpu_weight_bytes: 715_161_600,
         },
     ]
 }
@@ -728,21 +783,38 @@ const VRAM_RESERVE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Non-KV runtime cost: compute/graph buffers plus the linear-attention
 /// recurrent state (a few hundred MB across the linear layers).
 const COMPUTE_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
-/// Extra VRAM llama-server reserves for the MTP draft context when
-/// `--spec-type draft-mtp` is on. It builds a second context against the
-/// target model (`server-context.cpp`, "creating MTP draft context against
-/// the target model") and reserves for it before fitting the target.
+/// The part of the MTP draft context that doesn't grow with context: a
+/// bundled head's hidden-state buffer (`h_nextn`, 40 MiB on Qwen 3.8 27B) or
+/// a drafter's sliding-window cache (19 MiB on Gemma 4 12B's). The draft
+/// shares the target's compute buffer. Its KV cache, which does grow, is
+/// [`MtpSource::draft_kv_bytes_per_token`], and a sibling drafter's weights
+/// are [`MtpSource::draft_weight_bytes`].
 ///
-/// Covers the draft *context* only. A sibling drafter's weights are counted
-/// separately via [`MtpSource::draft_weight_bytes`] — folding them into this
-/// constant would over-charge every bundled-head model by half a gigabyte.
-///
-/// UNCALIBRATED — a conservative placeholder, in the same spirit as the KV
-/// estimates above. Measure the reported buffer sizes with and without the
-/// flag on a 24 GB card and correct this, recording the measurement here.
-/// Erring high costs some context; erring low means recommending a size that
-/// no longer fits, which shows up as a silent walk down the backoff ladder.
-const MTP_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
+/// Measured with llama.cpp v1.2.0 on Vulkan (RX 9070 XT). Until then this
+/// was a flat 512 MiB for all of it, which was about right at 128k by luck,
+/// half too much at 64k and half too little at 256k.
+const MTP_FIXED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The vision projector's compute buffer, on top of its weights: what
+/// llama-server's own "worst-case memory usage of mmproj" adds to the file.
+/// 223-248 MiB for every Qwen projector in the lineup (4B, 9B, 35B-A3B,
+/// 3.8 27B, Bonsai); this rounds the largest up.
+const MMPROJ_COMPUTE_BYTES: u64 = 256 * 1024 * 1024;
+/// Gemma 4 12B's projector is smaller, and so is its buffer: 168 MiB.
+const GEMMA4_MMPROJ_COMPUTE_BYTES: u64 = 168 * 1024 * 1024;
+
+/// The vision projector's VRAM: its weights and its compute buffer.
+fn mmproj_vram_bytes(model: &ModelInfo) -> u64 {
+    let Some(weights) = model.mmproj_size_bytes else {
+        return 0;
+    };
+    let compute = if model.mmproj_url.as_deref() == Some(GEMMA4_12B_MMPROJ_URL) {
+        GEMMA4_MMPROJ_COMPUTE_BYTES
+    } else {
+        MMPROJ_COMPUTE_BYTES
+    };
+    weights + compute
+}
 
 /// Optional runtime toggles that change how much VRAM is left over for the
 /// KV cache. Grouped into a struct rather than passed as positional bools:
@@ -809,8 +881,15 @@ pub struct FitOptions {
 
 impl FitOptions {
     /// KV-cache bytes per token of context across every stream.
+    /// With MTP on, the draft context's own KV cache grows with it too.
     fn kv_bytes_per_context_token(self, model: &ModelInfo) -> u64 {
-        self.kv_quant.scale_from_q8(model.kv_bytes_per_token) * self.parallel.max(1) as u64
+        let draft = if self.mtp_enabled {
+            model.mtp.draft_kv_bytes_per_token()
+        } else {
+            0
+        };
+        (self.kv_quant.scale_from_q8(model.kv_bytes_per_token) + draft)
+            * self.parallel.max(1) as u64
     }
 }
 
@@ -870,7 +949,7 @@ pub fn ram_offload_budget(total_ram: u64) -> u64 {
 /// projector (unless it's pinned to the CPU), the fixed runtime reserve, and
 /// — when MTP is active — the draft context *plus a sibling drafter's own
 /// weights*. That last term is why this takes an [`MtpSource`] rather than a
-/// bool: `MTP_OVERHEAD_BYTES` covers only the second context llama-server
+/// bool: `MTP_FIXED_BYTES` covers only the second context llama-server
 /// builds, so for a separate drafter GGUF it under-counts by the whole file.
 /// Extra fixed state per additional parallel stream (hybrid linear-attention
 /// recurrent state + per-slot scratch buffers).
@@ -884,15 +963,15 @@ fn fixed_vram_bytes(model: &ModelInfo, opts: FitOptions) -> u64 {
     let mmproj_vram = if opts.mmproj_on_cpu {
         0
     } else {
-        model.mmproj_size_bytes.unwrap_or(0)
+        mmproj_vram_bytes(model)
     };
     let mtp_vram = if mtp_active {
-        MTP_OVERHEAD_BYTES + model.mtp.draft_weight_bytes()
+        MTP_FIXED_BYTES + model.mtp.draft_weight_bytes()
     } else {
         0
     };
     let extra_slot_vram = opts.parallel.saturating_sub(1) as u64 * PER_EXTRA_SLOT_OVERHEAD_BYTES;
-    model.size_bytes
+    model.size_bytes.saturating_sub(model.cpu_weight_bytes)
         + mmproj_vram
         + VRAM_RESERVE_BYTES
         + COMPUTE_OVERHEAD_BYTES
@@ -1171,6 +1250,7 @@ pub fn imported_model_info(path: &Path) -> ModelInfo {
         mtp,
         kv_bytes_per_token,
         expert_bytes: None,
+        cpu_weight_bytes: 0,
     }
 }
 
@@ -1587,6 +1667,7 @@ impl ModelManager {
             url,
             size_bytes,
             sha256,
+            ..
         } = &model.mtp
         {
             let (draft_path, fetched) = self
@@ -2212,7 +2293,7 @@ mod tests {
         assert_eq!(
             fixed_vram_bytes(model, FitOptions::with_mtp(true))
                 - fixed_vram_bytes(model, FitOptions::default()),
-            MTP_OVERHEAD_BYTES + GEMMA4_12B_MTP_SIZE
+            MTP_FIXED_BYTES + GEMMA4_12B_MTP_SIZE
         );
     }
 
@@ -2390,10 +2471,11 @@ mod tests {
             mtp,
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: None,
+            cpu_weight_bytes: 0,
         }
     }
 
-    /// The bug this enum exists to fix: `MTP_OVERHEAD_BYTES` covers the draft
+    /// The bug this enum exists to fix: `MTP_FIXED_BYTES` covers the draft
     /// *context*, so a drafter that ships as its own GGUF used to cost
     /// nothing in the fit — under-counting by the size of the whole file.
     #[test]
@@ -2408,6 +2490,7 @@ mod tests {
                 url: String::new(),
                 size_bytes: draft_bytes,
                 sha256: String::new(),
+                kv_bytes_per_token: 1088,
             }),
             on,
         );
@@ -2421,7 +2504,87 @@ mod tests {
         // And a bundled head still costs only the draft context, so counting
         // the sibling didn't over-charge everything else.
         let off = fixed_vram_bytes(&synthetic_model(MtpSource::Bundled), FitOptions::default());
-        assert_eq!(bundled - off, MTP_OVERHEAD_BYTES);
+        assert_eq!(bundled - off, MTP_FIXED_BYTES);
+    }
+
+    /// The draft context holds the whole context in its own f16 KV cache, so
+    /// MTP's cost grows with context instead of being a flat half gigabyte.
+    #[test]
+    fn mtp_draft_cache_grows_with_context() {
+        let model = synthetic_model(MtpSource::Bundled);
+        let on = FitOptions::with_mtp(true);
+        let off = FitOptions::default();
+        assert_eq!(
+            on.kv_bytes_per_context_token(&model) - off.kv_bytes_per_context_token(&model),
+            BUNDLED_HEAD_KV_PER_TOKEN
+        );
+        // 512 MiB at 128k, as llama-server reported for Bonsai's head.
+        assert_eq!(131_072 * BUNDLED_HEAD_KV_PER_TOKEN, 512 * 1024 * 1024);
+        // A model with no head pays nothing, whatever the preference says.
+        let none = synthetic_model(MtpSource::None);
+        assert_eq!(
+            on.kv_bytes_per_context_token(&none),
+            off.kv_bytes_per_context_token(&none)
+        );
+    }
+
+    /// The projector costs its compute buffer as well as its weights, and
+    /// neither when it's pinned to the CPU.
+    #[test]
+    fn projector_counts_its_compute_buffer() {
+        let model = synthetic_model(MtpSource::None);
+        let gpu = FitOptions::default();
+        let cpu = FitOptions {
+            mmproj_on_cpu: true,
+            ..gpu
+        };
+        assert_eq!(
+            fixed_vram_bytes(&model, gpu) - fixed_vram_bytes(&model, cpu),
+            model.mmproj_size_bytes.unwrap() + MMPROJ_COMPUTE_BYTES
+        );
+    }
+
+    /// The input embeddings stay in system RAM only when the output layer is
+    /// a tensor of its own. Where the two are tied the GPU gets the tensor
+    /// anyway, so a nonzero value there would over-promise context.
+    #[test]
+    fn only_untied_embeddings_stay_in_ram() {
+        for m in full_registry() {
+            assert!(m.cpu_weight_bytes < m.size_bytes / 4, "{}", m.id);
+            let tied = m.id.starts_with("Qwen3.5-4B") || m.id.starts_with("gemma-4");
+            assert_eq!(m.cpu_weight_bytes == 0, tied, "{}", m.id);
+        }
+    }
+
+    /// What llama.cpp v1.2.0 took on a 16 GB RX 9070 XT (Vulkan, q8_0 KV,
+    /// projector on the GPU), from its own buffer report or the driver's
+    /// count. The fit may err high, which costs some context, but not low,
+    /// which recommends a size that doesn't fit. Before the projector's
+    /// compute, the draft cache and the RAM-resident embeddings were counted
+    /// this was off by +1.1 GB on the 9B and -300 MiB on Gemma at 256k.
+    #[test]
+    fn fit_matches_measured_vram() {
+        let mib = 1024 * 1024;
+        let cases: &[(&str, u32, bool, u64)] = &[
+            ("Qwen3.5-9B-IQ4_NL", 32_768, false, 6_435),
+            ("Qwen3.5-9B-UD-Q6_K_XL", 32_768, false, 9_193),
+            ("Qwen3.5-9B-UD-Q6_K_XL", 65_536, false, 9_749),
+            ("Ternary-Bonsai-2.5-27B-Q2_0-mtp", 131_072, false, 12_611),
+            ("Ternary-Bonsai-2.5-27B-Q2_0-mtp", 131_072, true, 13_398),
+            ("gemma-4-12b-it-UD-Q6_K_XL", 131_072, false, 12_115),
+            ("gemma-4-12b-it-UD-Q6_K_XL", 262_144, false, 13_315),
+        ];
+        let registry = full_registry();
+        for &(id, context, mtp, measured_mib) in cases {
+            let model = registry.iter().find(|m| m.id == id).unwrap();
+            let opts = FitOptions::with_mtp(mtp);
+            let predicted = (fixed_vram_bytes(model, opts) - VRAM_RESERVE_BYTES
+                + context as u64 * opts.kv_bytes_per_context_token(model))
+                / mib;
+            let label = format!("{id} at {context}, MTP {mtp}: {predicted} vs {measured_mib}");
+            assert!(predicted + 150 >= measured_mib, "under-counts: {label}");
+            assert!(predicted <= measured_mib + 400, "over-counts: {label}");
+        }
     }
 
     /// With MTP off nothing is loaded, so where the head lives is irrelevant.
@@ -2433,6 +2596,7 @@ mod tests {
             url: String::new(),
             size_bytes: 461_766_816,
             sha256: String::new(),
+            kv_bytes_per_token: 1088,
         };
         assert_eq!(
             fixed_vram_bytes(&synthetic_model(sibling), off),
