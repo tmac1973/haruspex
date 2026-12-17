@@ -223,14 +223,23 @@ async function runHostCommand(
 	}
 }
 
+/**
+ * Said after the exit code when a command's work finished but what it left in
+ * the background held its output open. Core's `run_command` says the same
+ * (`STOPPED_BACKGROUND_NOTE`).
+ */
+export const STOPPED_BACKGROUND_NOTE =
+	'Something it left running in the background (`&`) kept the output open and was stopped. To keep a server running, set background:true.';
+
 /** Format a command result, leading with the exit code (highest signal). */
 async function formatRunResult(res: RunCommandResult): Promise<string> {
 	const oom = outOfMemoryNote(res);
-	const header = oom
+	const exitLine = oom
 		? `Exit code: ${res.exit_code ?? 'none'} (${res.duration_ms}ms). ${oom}`
 		: res.killed
 			? `Command killed (timeout or cancellation) after ${res.duration_ms}ms.`
 			: `Exit code: ${res.exit_code ?? 'unknown'} (${res.duration_ms}ms)`;
+	const header = res.stopped_background ? `${exitLine} ${STOPPED_BACKGROUND_NOTE}` : exitLine;
 
 	// Combine streams, labeling stderr so the model can tell them apart.
 	const parts: string[] = [];

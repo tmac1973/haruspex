@@ -5,6 +5,7 @@ pub mod compaction;
 pub mod context_budget;
 pub mod deferred;
 pub mod ephemeral;
+pub mod feedback_trace;
 pub mod final_answer;
 pub mod forced_final;
 pub mod heuristics;

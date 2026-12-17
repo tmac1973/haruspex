@@ -167,6 +167,7 @@ impl OsCommandHost {
             killed: result.killed,
             duration_ms: result.duration_ms,
             out_of_memory: result.out_of_memory,
+            stopped_background: result.stopped_background,
         })
     }
 

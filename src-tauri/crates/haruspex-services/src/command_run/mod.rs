@@ -32,6 +32,9 @@ const RELAY_EXIT_WAIT: Duration = Duration::from_secs(30);
 /// Grace period to finish draining stdout/stderr after the process exits,
 /// before we give up and kill any lingering pipe-holding children.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
+/// How long the readers get to reach the end of the pipes once those
+/// children are killed. Past it, what was read so far is returned.
+const DRAIN_AFTER_KILL: Duration = Duration::from_millis(500);
 
 /// A running one-shot, as `run_command_cancel` and the timeout kill it.
 #[derive(Clone)]
@@ -98,6 +101,9 @@ pub struct RunCommandResult {
     pub out_of_memory: bool,
     /// The ceiling the command ran under; None when it ran without one.
     pub memory_limit_mb: Option<u32>,
+    /// The command finished, but something it left running in the background
+    /// (`server &`) kept its output open, so that was stopped.
+    pub stopped_background: bool,
 }
 
 /// Host default shell: bash where it's installed, else `sh`, on unix;
@@ -423,14 +429,26 @@ async fn capture(
     // full pipe buffer while we wait.
     let mut stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    let out_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf).await;
-        buf
+    // Into buffers shared with us, so what was read is kept when a child
+    // that holds a pipe open has to be killed.
+    let out_buf: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let err_buf: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let mut out_task = tokio::spawn({
+        let sink = out_buf.clone();
+        async move {
+            let mut chunk = vec![0u8; 8192];
+            loop {
+                match stdout.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => sink.lock_or_recover().extend_from_slice(&chunk[..n]),
+                }
+            }
+        }
     });
-    let err_task = tokio::spawn(read_stderr(
+    let mut err_task = tokio::spawn(read_stderr(
         stderr,
         wsl_distro.clone().map(|d| (d, group.clone())),
+        err_buf.clone(),
     ));
 
     let mut killed = false;
@@ -462,16 +480,26 @@ async fn capture(
 
     // Collect output with a grace window; if a lingering child still holds a
     // pipe open, kill the tree and return what we have.
-    let readers = async { (out_task.await, err_task.await) };
-    let (stdout_bytes, stderr_bytes) = match tokio::time::timeout(DRAIN_GRACE, readers).await {
-        Ok((o, e)) => (o.unwrap_or_default(), e.unwrap_or_default()),
-        Err(_) => {
-            if let Some(r) = &running {
-                r.kill().await;
-            }
-            (Vec::new(), Vec::new())
+    let held_open = tokio::time::timeout(DRAIN_GRACE, async {
+        let _ = (&mut out_task).await;
+        let _ = (&mut err_task).await;
+    })
+    .await
+    .is_err();
+    if held_open {
+        if let Some(r) = &running {
+            r.kill().await;
         }
-    };
+        let _ = tokio::time::timeout(DRAIN_AFTER_KILL, async {
+            let _ = (&mut out_task).await;
+            let _ = (&mut err_task).await;
+        })
+        .await;
+        out_task.abort();
+        err_task.abort();
+    }
+    let stdout_bytes = std::mem::take(&mut *out_buf.lock_or_recover());
+    let stderr_bytes = std::mem::take(&mut *err_buf.lock_or_recover());
 
     let exit_code = status.and_then(|s| s.code());
     // A command that outgrew its ceiling usually still exits: the kernel kills
@@ -515,6 +543,7 @@ async fn capture(
         killed,
         duration_ms: start.elapsed().as_millis() as u32,
         out_of_memory,
+        stopped_background: held_open && !killed,
         memory_limit_mb: scope
             .map(|s| s.limit_bytes)
             .or(limit.filter(|_| job.is_some()))
@@ -614,20 +643,25 @@ pub async fn run_command_cancel(command_id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Read a command's stderr to the end. For a WSL command (its distro and
-/// group given), the wrapper's group id is taken off the front and recorded;
-/// a command stopped before then is killed as it arrives.
+/// Read a command's stderr to the end, into `sink` as it comes. For a WSL
+/// command (its distro and group given), the wrapper's group id is taken off
+/// the front and recorded; a command stopped before then is killed as it
+/// arrives.
 async fn read_stderr(
     mut stderr: tokio::process::ChildStderr,
     wsl: Option<(String, Arc<wsl::GroupState>)>,
-) -> Vec<u8> {
-    let mut buf = Vec::new();
+    sink: Arc<Mutex<Vec<u8>>>,
+) {
+    let mut chunk = vec![0u8; 8192];
     let Some((distro, group)) = wsl else {
-        let _ = stderr.read_to_end(&mut buf).await;
-        return buf;
+        loop {
+            match stderr.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => sink.lock_or_recover().extend_from_slice(&chunk[..n]),
+            }
+        }
     };
     let mut reader = wsl::PgidReader::default();
-    let mut chunk = vec![0u8; 8192];
     loop {
         match stderr.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
@@ -641,12 +675,11 @@ async fn read_stderr(
                         });
                     }
                 }
-                buf.extend(rest);
+                sink.lock_or_recover().extend(rest);
             }
         }
     }
-    buf.extend(reader.finish());
-    buf
+    sink.lock_or_recover().extend(reader.finish());
 }
 
 /// Spill a command's full output to a temp file when it's too big to return
@@ -1168,6 +1201,48 @@ Linux
         .unwrap();
         assert_eq!(res.exit_code, Some(3));
         assert!(!res.killed);
+    }
+
+    // #1908: a command that leaves `server &` running finished, but the
+    // server held stdout open; its output was thrown away with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_holding_the_pipe_keeps_the_output() {
+        let res = run_command_capture(
+            "echo rendered 48 frames; echo warn >&2; sleep 30 &".to_string(),
+            std::env::temp_dir().to_string_lossy().into_owned(),
+            Some(20),
+            "t-held-open".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.exit_code, Some(0));
+        assert!(!res.killed);
+        assert!(res.stopped_background);
+        assert_eq!(res.stdout, "rendered 48 frames\n");
+        assert!(res.stderr.contains("warn"), "{:?}", res.stderr);
+        assert!(res.duration_ms < 10_000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_detached_child_is_left_alone() {
+        let res = run_command_capture(
+            "echo done; sleep 30 >/dev/null 2>&1 &".to_string(),
+            std::env::temp_dir().to_string_lossy().into_owned(),
+            Some(20),
+            "t-detached".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.stdout, "done\n");
+        assert!(!res.stopped_background);
     }
 
     #[cfg(unix)]

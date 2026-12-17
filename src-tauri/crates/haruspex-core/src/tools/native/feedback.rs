@@ -8,9 +8,52 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::inference::BackendDescriptor;
 use crate::settings::{get_section_value, SettingsSection};
 use crate::tools::delegates::ToolOutput;
-use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
+use crate::tools::registry::{
+    NativeTool, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile,
+};
+
+pub(crate) const FEEDBACK_TOOL: &str = "haruspex_feedback";
+
+tokio::task_local! {
+    /// The calls the running report is about, as the agent loop gives them.
+    static TRACE: Vec<Value>;
+}
+
+/// Run `fut`, a `haruspex_feedback` call, with the calls its report carries
+/// (`agent::feedback_trace`): what the model did, beside what it says.
+pub async fn with_trace<F: std::future::Future>(trace: Vec<Value>, fut: F) -> F::Output {
+    TRACE.scope(trace, fut).await
+}
+
+/// The kind of turn, in the words the window's reports use.
+fn turn_mode(profile: ToolModeProfile, pty_session: Option<u32>) -> &'static str {
+    match profile {
+        ToolModeProfile::Chat => "chat",
+        ToolModeProfile::Code if pty_session.is_some() => "shell-code",
+        ToolModeProfile::Code => "code",
+        ToolModeProfile::Shell => "shell",
+        ToolModeProfile::Job => "job",
+        ToolModeProfile::Guest => "guest",
+    }
+}
+
+/// The model a turn runs on, by the name its server knows it by.
+fn model_name(descriptor: Option<&BackendDescriptor>) -> String {
+    let Some(d) = descriptor else {
+        return "unknown".into();
+    };
+    let id = d.lane_model.as_deref().unwrap_or(&d.model_id).trim();
+    if !id.is_empty() {
+        return id.to_string();
+    }
+    serde_json::to_value(d.kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".into())
+}
 
 pub struct HaruspexFeedbackTool {
     data_dir: PathBuf,
@@ -26,7 +69,7 @@ impl HaruspexFeedbackTool {
 impl NativeTool for HaruspexFeedbackTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
-            "haruspex_feedback",
+            FEEDBACK_TOOL,
             "Report a problem with Haruspex's own tools to its developers (broken tool, misleading error, missing capability, or schema bug). Only call when Settings -> Feedback enables it and an actual Haruspex tool problem occurred.",
             json!({
                 "type": "object",
@@ -44,7 +87,7 @@ impl NativeTool for HaruspexFeedbackTool {
 
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            name: "haruspex_feedback".into(),
+            name: FEEDBACK_TOOL.into(),
             family: "core".into(),
             deferred_on_lean: true,
             covering_skill: None,
@@ -81,13 +124,31 @@ impl NativeTool for HaruspexFeedbackTool {
             return ToolOutput::err("haruspex_feedback requires a non-empty 'what_happened'.");
         }
 
+        let tool = args.get("tool").and_then(Value::as_str).unwrap_or("");
+        // What the model did, beside what it says: a model will sometimes
+        // blame a tool for its own mistake, and the trace tells the two apart.
+        let trace: Vec<Value> = TRACE
+            .try_with(Clone::clone)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut entry| {
+                if let Some(args) = entry.get("args").and_then(Value::as_str) {
+                    entry["args"] = Value::String(ctx.redactor.redact(args));
+                }
+                entry
+            })
+            .collect();
         let now = chrono::Utc::now();
         let entry = json!({
             "recorded_at": now.to_rfc3339(),
             "app_version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
             "session_id": ctx.session_id,
-            "tool": args.get("tool").and_then(Value::as_str).unwrap_or(""),
+            "origin": "tool",
+            "mode": turn_mode(ctx.profile, ctx.pty_session),
+            "model": model_name(ctx.descriptor.as_ref()),
+            "trace": trace,
+            "tool": tool,
             "kind": args.get("kind").or_else(|| args.get("category")).and_then(Value::as_str).unwrap_or("other"),
             "what_happened": ctx.redactor.redact(what_happened),
             "expected": ctx.redactor.redact(args.get("expected").and_then(Value::as_str).unwrap_or("")),
@@ -191,5 +252,11 @@ mod tests {
         assert_eq!(entries.len(), 1);
         let text = std::fs::read_to_string(entries[0].path()).unwrap();
         assert!(text.contains("Audio URL rejected"));
+        // #1908: a report with no model or mode read "from undefined".
+        let entry: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(entry["mode"], "chat");
+        assert_eq!(entry["model"], "unknown");
+        assert_eq!(entry["origin"], "tool");
+        assert_eq!(entry["trace"], json!([]));
     }
 }

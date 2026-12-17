@@ -62,7 +62,7 @@ Model, effort and extras apply from the next message.
 
 ## Background processes
 
-Servers, watchers and long builds run in the background. **Running: N** in the header lists them: **Output** shows what each printed, **Stop** ends it. Closing the tab or quitting stops them.
+Servers, watchers and long builds run in the background. **Running: N** in the header lists them: **Output** shows what each printed, **Stop** ends it. Closing the tab or quitting stops them. A server started with `&` inside an ordinary command is stopped when that command ends.
 
 ## Command approval and limits
 

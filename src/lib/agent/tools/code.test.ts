@@ -8,6 +8,7 @@ import { invokeRouter, type InvokeRoute } from '#lib/testing/invoke.ts';
 // the 5 s test timeout, which a busy machine overruns (#409).
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { NOTEBOOK_TOOLS } from './notebook';
+import { STOPPED_BACKGROUND_NOTE } from './code';
 
 const mocks = vi.hoisted(() => ({
 	askCommandApproval: vi.fn(),
@@ -41,7 +42,8 @@ const okResult: RunCommandResult = {
 	killed: false,
 	duration_ms: 5,
 	out_of_memory: false,
-	memory_limit_mb: 32768
+	memory_limit_mb: 32768,
+	stopped_background: false
 };
 
 /** Answer `invoke` by command; any other command resolves to undefined. */
@@ -189,6 +191,17 @@ describe('run_command output handling', () => {
 		});
 		const out = await executeTool('run_command', { command: './my-gui' }, codeCtx);
 		expect(out.result).toContain('succeeded with no output');
+	});
+
+	it('says what was stopped when a background child held the output open', async () => {
+		// #1908: `render && serve &` finished its work, but the server kept
+		// stdout open. The model has to see the work succeeded, with its output.
+		routeInvoke({
+			run_command_capture: () =>
+				runResultDefaults({ stdout: 'rendered 48 frames\n', stopped_background: true })
+		});
+		const out = await executeTool('run_command', { command: './render && ./serve &' }, codeCtx);
+		expect(out.result).toBe(`Exit code: 0 (5ms) ${STOPPED_BACKGROUND_NOTE}\nrendered 48 frames`);
 	});
 
 	it('leads with the exit code and reports a killed command', async () => {

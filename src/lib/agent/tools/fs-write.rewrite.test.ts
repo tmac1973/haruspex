@@ -36,7 +36,8 @@ beforeEach(() => {
 				killed: false,
 				duration_ms: 5,
 				out_of_memory: false,
-				memory_limit_mb: 0
+				memory_limit_mb: 0,
+				stopped_background: false
 			}
 		})
 	);

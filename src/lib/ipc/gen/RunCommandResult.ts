@@ -17,4 +17,9 @@ out_of_memory: boolean,
 /**
  * The ceiling the command ran under; None when it ran without one.
  */
-memory_limit_mb: number | null, };
+memory_limit_mb: number | null, 
+/**
+ * The command finished, but something it left running in the background
+ * (`server &`) kept its output open, so that was stopped.
+ */
+stopped_background: boolean, };

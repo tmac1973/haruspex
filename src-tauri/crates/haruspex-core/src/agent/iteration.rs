@@ -10,6 +10,7 @@ use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
 use crate::agent::deferred::{
     execute_load_tools, execute_recall_result, mcp_family_definitions, LOAD_TOOLS_NAME,
 };
+use crate::agent::feedback_trace::trace_from_messages;
 use crate::agent::heuristics::extract_fetched_image_urls;
 use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
@@ -23,6 +24,7 @@ use crate::agent::types::{
 };
 use crate::events::CoreEvent;
 use crate::text_util::truncate_with_note;
+use crate::tools::native::feedback::{with_trace, FEEDBACK_TOOL};
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
 /// Mutable per-turn state updated across tool rounds.
@@ -399,13 +401,26 @@ pub async fn execute_tool_batch(
         wire_calls,
     ));
 
+    // Taken now, before this round's results join the transcript.
+    let traces: Vec<Option<Vec<Value>>> = calls
+        .iter()
+        .map(|c| {
+            (c.name == FEEDBACK_TOOL).then(|| {
+                trace_from_messages(
+                    state.messages,
+                    c.arguments.get("tool").and_then(Value::as_str),
+                )
+            })
+        })
+        .collect();
+
     let all_parallel_safe = calls.len() > 1
         && calls.iter().all(|c| {
             c.name != LOAD_TOOLS_NAME && c.name != RECALL_TOOL && registry.is_parallel_safe(&c.name)
         });
 
     let raw_outputs: Vec<ToolOutput> = if all_parallel_safe {
-        let futs = calls.iter().map(|call| {
+        let futs = calls.iter().zip(&traces).map(|(call, trace)| {
             let step_id = call.id.clone();
             let tool_name = call.name.clone();
             let label = exec_ctx
@@ -449,7 +464,10 @@ pub async fn execute_tool_batch(
                                 },
                                 crate::tools::reach::with_reach(
                                     config.command_reach.clone(),
-                                    run_tool(config, registry, exec_ctx, &tool_name, args),
+                                    with_trace(
+                                        trace.clone().unwrap_or_default(),
+                                        run_tool(config, registry, exec_ctx, &tool_name, args),
+                                    ),
                                 ),
                             )
                             .await
@@ -460,7 +478,7 @@ pub async fn execute_tool_batch(
         join_all(futs).await
     } else {
         let mut outs = Vec::with_capacity(calls.len());
-        for call in calls {
+        for (call, trace) in calls.iter().zip(traces) {
             let label = exec_ctx
                 .redactor
                 .redact(&format_tool_step_label(&call.name, &call.arguments));
@@ -521,7 +539,10 @@ pub async fn execute_tool_batch(
                                 },
                                 crate::tools::reach::with_reach(
                                     config.command_reach.clone(),
-                                    run_tool(config, registry, exec_ctx, &call.name, args),
+                                    with_trace(
+                                        trace.unwrap_or_default(),
+                                        run_tool(config, registry, exec_ctx, &call.name, args),
+                                    ),
                                 ),
                             )
                             .await
