@@ -253,6 +253,18 @@ fn qwen38_effort() -> EffortCaps {
     }
 }
 
+/// Qwen4's levels, less `off`: that is thinking off, which goes as
+/// `enable_thinking: false`, and the template rejects the two together.
+fn qwen4_effort() -> EffortCaps {
+    EffortCaps {
+        transport: "template-kwarg".into(),
+        kwarg: Some("reasoning_effort".into()),
+        levels: vec!["low".into(), "high".into(), "xhigh".into()],
+        model_default: Some("high".into()),
+        mandatory: false,
+    }
+}
+
 fn normalize_id(id: &str) -> String {
     id.to_ascii_lowercase()
         .chars()
@@ -266,23 +278,26 @@ fn model_traits_from_id(id: &str) -> Option<ModelTraits> {
         return None;
     }
     let norm = normalize_id(trimmed);
-    let table: &[(&str, SamplingFamily, bool, bool)] = &[
-        ("qwen3827b", SamplingFamily::QwenDense27b, true, true),
+    type Effort = Option<fn() -> EffortCaps>;
+    const Q38: Effort = Some(qwen38_effort);
+    let table: &[(&str, SamplingFamily, bool, Effort)] = &[
+        ("qwen4", SamplingFamily::Qwen4, true, Some(qwen4_effort)),
+        ("qwen3827b", SamplingFamily::QwenDense27b, true, Q38),
         // Ternary Bonsai 2.5 27B: Qwen 3.8 27B quantized, with no "qwen" in
         // its name. Same template and published sampling.
-        ("bonsai25", SamplingFamily::QwenDense27b, true, true),
-        ("qwen3627b", SamplingFamily::QwenDense27b, true, false),
-        ("qwen38", SamplingFamily::Qwen35, true, true),
-        ("qwen36", SamplingFamily::Qwen35, true, false),
-        ("qwen35", SamplingFamily::Qwen35, true, false),
-        ("gemma4", SamplingFamily::Gemma4, false, false),
+        ("bonsai25", SamplingFamily::QwenDense27b, true, Q38),
+        ("qwen3627b", SamplingFamily::QwenDense27b, true, None),
+        ("qwen38", SamplingFamily::Qwen35, true, Q38),
+        ("qwen36", SamplingFamily::Qwen35, true, None),
+        ("qwen35", SamplingFamily::Qwen35, true, None),
+        ("gemma4", SamplingFamily::Gemma4, false, None),
     ];
-    for &(pat, family, qwen, has_38_effort) in table {
+    for &(pat, family, qwen, effort) in table {
         if norm.contains(pat) {
             return Some(ModelTraits {
                 family,
                 qwen,
-                effort: has_38_effort.then(qwen38_effort),
+                effort: effort.map(|f| f()),
             });
         }
     }
@@ -979,6 +994,22 @@ mod tests {
         assert_eq!(d.capability_tier, ModelCapabilityTier::Medium);
         let effort = d.reasoning_effort.expect("qwen 3.8 effort");
         assert_eq!(effort.levels, vec!["low", "medium", "xhigh"]);
+    }
+
+    #[test]
+    fn local_qwen4_has_its_own_family_and_levels() {
+        let input = ResolveDescriptorInput {
+            mode: "local".into(),
+            active_local_model_filename: "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf".into(),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&input, None);
+        assert!(d.qwen_tuning);
+        assert_eq!(d.sampling_family, Some(SamplingFamily::Qwen4));
+        let effort = d.reasoning_effort.expect("qwen4 effort");
+        // No `off`: that is thinking off, sent as `enable_thinking: false`.
+        assert_eq!(effort.levels, vec!["low", "high", "xhigh"]);
+        assert_eq!(effort.model_default.as_deref(), Some("high"));
     }
 
     #[test]

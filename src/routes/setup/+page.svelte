@@ -326,7 +326,14 @@
 							</option>
 						{/each}
 					</select>
-					{#if offloadModel && hardware.offload_alternative?.spill}
+					{#if hardware.recommended_spill && selectedModel === hardware.recommended_quant}
+						<p
+							class="offload-alt"
+							title="Turns on Settings → Inference → Let models use system RAM."
+						>
+							Runs partly in system RAM.
+						</p>
+					{:else if offloadModel && hardware.offload_alternative?.spill}
 						<p
 							class="offload-alt"
 							title={`${offloadModel.description}. Turns on Settings → Inference → Let models use system RAM.`}

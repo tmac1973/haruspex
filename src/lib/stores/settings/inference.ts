@@ -239,6 +239,15 @@ const SAMPLING_PROFILES: Record<QwenSamplingFamily, ModelSamplingProfiles> = {
 		},
 		nonThinking: QWEN_NONTHINKING
 	},
+	// Qwen4 35B-A3B — its card gives one thinking profile, with no separate
+	// numbers for code.
+	qwen4: {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 }
+		},
+		nonThinking: QWEN_NONTHINKING
+	},
 	// Gemma 4 IT — published defaults (no presence_penalty, top_k=64).
 	gemma4: {
 		thinking: {

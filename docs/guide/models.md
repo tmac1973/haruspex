@@ -16,11 +16,11 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 | Under 8 GB or integrated | Qwen 3.5 4B | Chat and research work, slowly. Coding struggles. |
 | 8 GB | Qwen 3.5 9B | Good research and documents. Coding struggles. |
 | 12 GB | Qwen 3.5 9B (Q6) | Same, with better answers. |
-| 16 GB | Ternary Bonsai 2.5 27B, or Gemma 4 12B | Coding features become usable. |
+| 16 GB | Qwen4 35B-A3B, or Ternary Bonsai 2.5 27B | Coding features become usable. |
 | 24 GB | Qwen 3.6 35B-A3B or Qwen 3.8 27B | Everything, including coding. |
 | 32 GB and up | The same two, at higher quality | The best local quality. |
 
-From 24 GB up, Qwen 3.6 35B-A3B is the default and answers faster; some prefer the dense Qwen 3.8 27B. Even an 8 GB M1 Mac should work.
+At 16 GB, Qwen4 (a 26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, some prefer Qwen 3.8 27B.
 
 Games run worse while Haruspex uses the GPU.
 
@@ -46,7 +46,7 @@ Haruspex summarises the older parts of long chats and Code sessions so they fit.
 
 ## Run a model bigger than your VRAM
 
-Turn on Settings → Inference → **Let models use system RAM**, or pick the wizard's larger model. Haruspex spills overflow from VRAM to system RAM; Qwen 3.6 35B-A3B loses the least speed, while dense models slow heavily. No effect on integrated graphics.
+Turn on Settings → Inference → **Let models use system RAM**, or pick the wizard's larger model. Haruspex spills overflow to system RAM; MoE models (Qwen4, Qwen 3.6 35B-A3B) lose the least speed. No effect on integrated graphics.
 
 ## Response length
 
@@ -82,7 +82,7 @@ The built-in model server answers only Haruspex; to share a model with other app
 
 Add an API key from openrouter.ai/keys, press **Load models**, and pick one. Keep **Only show models that support tool calling** on; the assistant needs tools.
 
-A reasoning model's conversation stays with the provider that wrote its reasoning. If that provider is rate-limited, Haruspex waits up to two minutes with a notice; then try later or switch models.
+A reasoning model's conversation stays with the provider that wrote its reasoning. If it is rate-limited, Haruspex waits up to two minutes; then try later or switch models.
 
 ## Different models for different jobs
 
