@@ -365,6 +365,10 @@ const KV_PER_TOKEN_QWEN4_35B_A3B: u64 = 13_600;
 /// It's absorbed by COMPUTE_OVERHEAD_BYTES rather than modelled per-token,
 /// which would over-charge long contexts by an order of magnitude.
 const KV_PER_TOKEN_GEMMA4_12B: u64 = 8_704;
+/// Spark-X2.6 4B: 9 of its 36 layers are full attention (the rest slide over
+/// 512 tokens), 4 KV heads × 256: 9 × 2 × 4 × 256 × 1.0625. llama-server
+/// reported 2,514 MiB at 128k with the sliding layers' fixed share.
+const KV_PER_TOKEN_SPARK_4B: u64 = 19_584;
 /// Architecture unknown — a model the user imported themselves. Makes
 /// `context_ceiling_for` report "can't predict" so the Settings cap fails open.
 const KV_PER_TOKEN_UNKNOWN: u64 = 0;
@@ -395,6 +399,30 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: None,
+        },
+        // < 8 GB VRAM — alternative: Spark-X2.6 4B (Apache-2.0), the official
+        // Q4_K_M. Text only: it has no vision projector. On an RX 9070 XT it
+        // decoded at ~120 tok/s and took 2.7 GB of VRAM plus its KV.
+        ModelInfo {
+            id: "Spark-X2.6-4B-Q4_K_M".to_string(),
+            filename: "Spark-X2.6-4B-Q4_K_M.gguf".to_string(),
+            url: "https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF/resolve/0e4e6b12549606d1612300293597d7ed7bb285c4/Spark-X2.6-4B-Q4_K_M.gguf"
+                .to_string(),
+            sha256: "91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9".to_string(),
+            size_bytes: 3_543_441_312,
+            description: "Spark-X2.6 4B — small and fast, no image input (~3.5 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: None,
+            mmproj_url: None,
+            mmproj_size_bytes: None,
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SPARK_4B,
+            expert_bytes: None,
+            // `token_embd`, beside a separate `output.weight`.
+            cpu_weight_bytes: 671_088_640,
             ple: None,
             mtp_draft_max: None,
         },
@@ -2426,10 +2454,11 @@ mod tests {
     #[test]
     fn model_registry_has_expected_entries() {
         let models = model_registry();
-        assert_eq!(models.len(), 12);
+        assert_eq!(models.len(), 13);
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"Qwen3.5-4B-IQ4_NL"));
+        assert!(ids.contains(&"Spark-X2.6-4B-Q4_K_M"));
         assert!(ids.contains(&"Qwen3.5-9B-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.5-9B-UD-Q6_K_XL"));
         // 16 GB: Qwen4 partly in RAM, or Bonsai on the GPU alone; Gemma 4

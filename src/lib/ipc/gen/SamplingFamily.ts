@@ -3,4 +3,4 @@
 /**
  * Tuned built-in sampling profile families.
  */
-export type SamplingFamily = "qwen3.5" | "qwen-dense-27b" | "qwen4" | "gemma4";
+export type SamplingFamily = "qwen3.5" | "qwen-dense-27b" | "qwen4" | "spark" | "gemma4";

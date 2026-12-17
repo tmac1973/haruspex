@@ -1100,7 +1100,7 @@ export interface SamplingParams {
 	presence_penalty?: number;
 }
 
-export type QwenSamplingFamily = 'qwen3.5' | 'qwen-dense-27b' | 'qwen4' | 'gemma4';
+export type QwenSamplingFamily = 'qwen3.5' | 'qwen-dense-27b' | 'qwen4' | 'gemma4' | 'spark';
 
 export type JobKeepAwake = 'all' | 'except-home' | 'never';
 

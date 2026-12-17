@@ -17,6 +17,8 @@ pub enum SamplingFamily {
     QwenDense27b,
     #[serde(rename = "qwen4")]
     Qwen4,
+    #[serde(rename = "spark")]
+    Spark,
     #[serde(rename = "gemma4")]
     Gemma4,
 }
@@ -127,6 +129,14 @@ pub fn builtin_sampling_params(
     };
     match family {
         SamplingFamily::Gemma4 => gemma4_profile(),
+        // Spark-X2.6's card: one profile, top-k off, thinking or not.
+        SamplingFamily::Spark => SamplingParams {
+            temperature: Some(1.0),
+            top_p: Some(0.95),
+            top_k: Some(0),
+            min_p: Some(0.0),
+            presence_penalty: Some(0.0),
+        },
         SamplingFamily::Qwen35 => {
             if !opts.thinking_enabled {
                 return qwen_non_thinking();
