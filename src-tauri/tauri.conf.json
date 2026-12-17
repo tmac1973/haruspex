@@ -59,8 +59,7 @@
       "binaries/espeak-ng-data/lang/*/*",
       "resources/shell-integration/*",
       "resources/mcp-catalog.json",
-      "binaries/node-modules/",
-      "web-client/"
+      "binaries/node-modules/"
     ],
     "icon": [
       "icons/32x32.png",

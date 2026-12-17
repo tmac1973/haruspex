@@ -12,7 +12,8 @@ pub use haruspex_services::owner::pairing;
 pub use haruspex_services::owner::{clients, identity, media, server, speech, tls, trust};
 use media::DataMedia;
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -20,25 +21,61 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast;
 
 use crate::engine::{EngineHub, EVENT_ENABLED};
+use haruspex_core::http_api::{SpaAssets, SpaDir};
 use server::{BoxFuture, Dispatch};
 
-/// Where the unified SvelteKit SPA build lives: bundled `build/` resource, or
-/// in a debug build `../build` from `npm run build` (falling back to `web_root`).
-pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
-    let has_index = |p: &PathBuf| p.join("index.html").is_file();
-    let bundled = app.path().resource_dir().ok().map(|d| d.join("build"));
-    if let Some(p) = bundled.filter(has_index) {
-        return Some(p);
+/// The web client the owner API serves: the SvelteKit build Tauri embeds in
+/// the binary (`frontendDist`), or in a dev build, which embeds nothing, the
+/// `../build` that `npm run build` writes.
+pub fn unified_spa(app: &AppHandle) -> Option<Arc<dyn SpaAssets>> {
+    let files: HashSet<String> = app
+        .asset_resolver()
+        .iter()
+        .map(|(key, _)| key.into_owned())
+        .collect();
+    if files.contains("/index.html") {
+        return Some(Arc::new(EmbeddedSpa {
+            app: app.clone(),
+            files,
+        }));
     }
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .map(|p| p.join("build"));
-    if cfg!(debug_assertions) {
-        if let Some(p) = dev.filter(has_index) {
-            return Some(p);
-        }
+        .map(|p| p.join("build"))
+        .filter(|p| p.join("index.html").is_file());
+    match dev {
+        Some(dir) if cfg!(debug_assertions) => Some(Arc::new(SpaDir(dir))),
+        _ => None,
     }
-    web_root(app)
+}
+
+/// The web client embedded in the binary. Only the files it names are
+/// served: Tauri's own resolver answers any other path with `index.html`.
+struct EmbeddedSpa {
+    app: AppHandle,
+    /// Asset keys, as Tauri writes them: `/index.html`, `/_app/...`.
+    files: HashSet<String>,
+}
+
+impl SpaAssets for EmbeddedSpa {
+    fn read(&self, rel: &Path) -> Option<Vec<u8>> {
+        let key = embedded_key(rel)?;
+        if !self.files.contains(&key) {
+            return None;
+        }
+        self.app.asset_resolver().get(key).map(|asset| asset.bytes)
+    }
+}
+
+/// `rel` as an embedded asset's key: a leading `/` and forward slashes on
+/// every platform.
+fn embedded_key(rel: &Path) -> Option<String> {
+    let mut key = String::new();
+    for part in rel.components() {
+        key.push('/');
+        key.push_str(part.as_os_str().to_str()?);
+    }
+    Some(key)
 }
 
 /// The app's files for the owner API: the caches, notebook files, saved
@@ -54,19 +91,6 @@ pub fn data_media(app: &AppHandle) -> Result<DataMedia, String> {
             .clone(),
         cache,
     ))
-}
-
-/// Where the built web client is: the bundled `web-client/` resource, or in
-/// a debug build the folder `npm run build:web` writes, so `tauri dev` serves
-/// the latest build without bundling.
-pub fn web_root(app: &AppHandle) -> Option<PathBuf> {
-    let has_index = |p: &PathBuf| p.join("index.html").is_file();
-    let bundled = app.path().resource_dir().ok().map(|d| d.join("web-client"));
-    if let Some(p) = bundled.filter(has_index) {
-        return Some(p);
-    }
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web-client");
-    (cfg!(debug_assertions) && has_index(&dev)).then_some(dev)
 }
 
 /// The engine, for the server: operations through the hub's routing, events
@@ -145,8 +169,8 @@ impl OwnerHost for AppOwnerHost {
             data_dir: crate::app_paths::data_dir(app).ok(),
         }))
         .with_secure_cookies(true);
-        if let Some(spa_dir) = unified_spa_dir(app) {
-            state = state.with_spa_dir(spa_dir);
+        if let Some(spa) = unified_spa(app) {
+            state = state.with_spa_assets(spa);
         }
         state
     }
@@ -155,15 +179,30 @@ impl OwnerHost for AppOwnerHost {
         Arc::new(AppDispatch(self.0.clone()))
     }
 
-    fn web_root(&self) -> Option<PathBuf> {
-        web_root(&self.0)
-    }
-
     /// Switch the engine to match the server, and tell every window if it changed.
     fn set_engine(&self, on: bool) {
         let hub = self.0.state::<EngineHub>();
         if hub.set_enabled(on) {
             let _ = self.0.emit(EVENT_ENABLED, hub.enabled());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::embedded_key;
+    use std::path::Path;
+
+    #[test]
+    fn an_embedded_key_has_a_leading_slash_and_forward_slashes() {
+        assert_eq!(
+            embedded_key(Path::new("index.html")).as_deref(),
+            Some("/index.html")
+        );
+        let nested: std::path::PathBuf = ["_app", "immutable", "entry", "app.js"].iter().collect();
+        assert_eq!(
+            embedded_key(&nested).as_deref(),
+            Some("/_app/immutable/entry/app.js")
+        );
     }
 }
