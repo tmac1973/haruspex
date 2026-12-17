@@ -92,7 +92,7 @@ lv vendor-hash-xxhash vendor/hash/xxhash/LICENSE
 lv vendor-hash-sha1 vendor/hash/sha1/sha1.c 'public domain'
 lv vendor-miniaudio vendor/miniaudio/miniaudio.h 'choice of the following licenses'
 lv vendor-sheredom-subprocess vendor/sheredom/subprocess.h 'free and unencumbered'
-lv vendor-stb-image vendor/stb/stb_image.h 'available under 2 licenses'
+lv vendor-wuffs vendor/wuffs/LICENSE
 
 get sidecars/whisper.cpp/LICENSE ggml-org/whisper.cpp "$WHISPER" LICENSE
 # What whisper-server builds in: the server's httplib.h and json.hpp, and

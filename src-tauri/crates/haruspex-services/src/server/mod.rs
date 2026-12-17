@@ -299,11 +299,10 @@ pub const NO_PAGE_ORIGIN: &str = "haruspex-no-page://none";
 /// llama-server's CORS flags (llama.cpp#25655), which by default let every
 /// origin read every response.
 ///
-/// `--cors-origins` takes a single literal origin despite its help text: any
-/// value but `*` or `localhost` is copied into `Access-Control-Allow-Origin`
-/// as is, so a comma-separated list matches nothing. Its `localhost` mode
-/// won't do either: it rejects `tauri://` origins outright, and it would admit
-/// any other web server on the machine. `Authorization` is listed by name
+/// We pass one exact origin. Since llama.cpp v1.0.0 a request from any other
+/// origin is refused with a 403, not just left unreadable, and a request with
+/// no `Origin` (core's own, from Rust) still passes. Its `localhost` mode
+/// won't do: it only admits same-origin pages, so it refuses `tauri://`. `Authorization` is listed by name
 /// because a `*` in `Access-Control-Allow-Headers` never covers it, and
 /// nothing here uses cookies, so credentials are off.
 fn cors_args(origin: Option<&str>) -> Vec<String> {
