@@ -42,6 +42,20 @@ const STUCK_CONTINUE_NUDGE: &str =
 /// (the window offers the same, `routeCoreCheckpoint`).
 const DEFAULT_STEP_INCREMENT: u32 = 10;
 
+/// How often a turn asks again after a reply with nothing in it.
+const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
+
+const EMPTY_REPLY_NUDGE: &str =
+    "Your last reply was empty. Carry on with the task: call the next tool, or write your answer.";
+
+/// What a turn ends with when the model gave it nothing to show.
+const EMPTY_ANSWER_ERROR: &str =
+    "The model sent back an empty reply, so the turn stopped. Send \"continue\" to carry on.";
+
+fn is_blank(text: Option<&str>) -> bool {
+    text.is_none_or(|t| t.trim().is_empty())
+}
+
 /// Shared runtime services required by [`run_agent_loop`] and [`super::ephemeral::run_ephemeral_turn`].
 pub struct AgentRuntime<'a> {
     pub client: &'a InferenceClient,
@@ -548,6 +562,27 @@ pub async fn run_agent_loop(
                     break;
                 }
 
+                // Nothing at all: no words, no reasoning, no call. A model that
+                // fumbles a step (a large batch of pictures, say) does this; it
+                // is not an answer, so ask once more before giving up.
+                if is_blank(response.reasoning.as_deref())
+                    && nudges.empty_reply_retries < MAX_EMPTY_REPLY_RETRIES
+                {
+                    nudges.empty_reply_retries += 1;
+                    log::warn!(
+                        "[agent] empty reply in round {iterations} (finish_reason {}, {} completion tokens); asking again",
+                        response.finish_reason,
+                        response.usage.as_ref().map_or(0, |u| u.completion_tokens)
+                    );
+                    messages.push(ChatMessage::user(EMPTY_REPLY_NUDGE));
+                    runtime.bus.publish(CoreEvent::Nudge {
+                        session_id: config.session_id.clone(),
+                        turn_id: config.turn_id.clone(),
+                        reason: "empty_reply".into(),
+                    });
+                    continue;
+                }
+
                 // Reasoning only, with nothing to show: fall through to synthesis,
                 // which writes the answer. That is how a turn ends, not a stop: the
                 // window would show "stopped early" under a finished answer.
@@ -629,6 +664,23 @@ pub async fn run_agent_loop(
         }
         if usage.is_some() {
             last_usage = usage;
+        }
+        if !has_non_thinking_content(Some(&synthesized)) {
+            // An empty answer is not an ending the window can show: it would
+            // read as a turn that finished with nothing to say.
+            log::warn!(
+                "[agent] final synthesis came back empty after {iterations} rounds ({} completion tokens)",
+                last_usage.as_ref().map_or(0, |u| u.completion_tokens)
+            );
+            let err = InferenceError::InvalidResponse {
+                message: EMPTY_ANSWER_ERROR.into(),
+            };
+            runtime.bus.publish(CoreEvent::TurnError {
+                session_id: config.session_id.clone(),
+                turn_id: config.turn_id.clone(),
+                message: err.to_string(),
+            });
+            return Err(err);
         }
         final_answer = answer_text(&runtime.redactor.redact(&synthesized));
         messages.push(ChatMessage::assistant(final_answer.clone()));

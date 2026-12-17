@@ -31,6 +31,8 @@ pub struct NudgeState {
     pub length_continue_retries: u32,
     pub malformed_tool_call_retries: u32,
     pub mid_answer_length_continues: u32,
+    /// Replies that came back with no text, no reasoning and no tool call.
+    pub empty_reply_retries: u32,
     pub web_search_used: bool,
     pub image_search_used: bool,
     pub something_made: bool,

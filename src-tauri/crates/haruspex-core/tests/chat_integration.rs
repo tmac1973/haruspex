@@ -554,7 +554,14 @@ fn system_text(request: &Value) -> String {
 async fn a_notebook_turn_knows_its_notebook_works_in_its_scratch_folder_and_keeps_to_its_limit() {
     let ui = |_: &str| json!({ "notebooks": { "chatMaxIterations": 3, "chatMaxIterationsEnabled": true } });
     let (sent, id, scratch, _dir) = notebook_turn(
-        |i, _| sse_tool(&format!("c{i}"), "notebook_list", json!({})),
+        |i, req| {
+            if offered_tools(req).is_empty() {
+                // The wrap-up call offers no tools, so it gets words.
+                sse_text("Deux enceintes.")
+            } else {
+                sse_tool(&format!("c{i}"), "notebook_list", json!({}))
+            }
+        },
         ui,
     )
     .await;
