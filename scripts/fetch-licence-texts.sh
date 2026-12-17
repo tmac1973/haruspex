@@ -26,7 +26,6 @@ UV="$(pin UV_VERSION)"
 RUFF="$(pin RUFF_VERSION)"
 SDCPP="$(sed -n 's/^SDCPP_VERSION="\(.*\)"/\1/p' "$SCRIPT_DIR/fetch-sdcpp.sh")"
 PDFIUM="$(sed -n 's/^PDFIUM_VERSION="\${PDFIUM_VERSION:-\(.*\)}"/\1/p' "$SCRIPT_DIR/fetch-pdfium.sh")"
-PYODIDE="$(sed -n 's/^PYODIDE_VERSION="\(.*\)"/\1/p' "$SCRIPT_DIR/fetch-pyodide.sh")"
 
 # raw <owner/repo> <ref> <path> <file>: a file from GitHub into <file>. Some
 # orgs (webmproject) refuse the OAuth app behind gh's token, so a refusal is
@@ -194,11 +193,7 @@ mkdir -p "$OUT/sidecars/pdfium"
 cp "$TMP/LICENSE" "$OUT/sidecars/pdfium/LICENSE"
 echo "   sidecars/pdfium/LICENSE (bblanchon/pdfium-binaries@$PDFIUM)"
 
-# Pyodide runs CPython; static/pyodide ships its runtime and standard library.
-get sidecars/pyodide/CPython-LICENSE python/cpython 3.14 LICENSE
-
 # npm packages that publish no licence file: the text from their repository.
-get npm/pyodide/LICENSE pyodide/pyodide "$PYODIDE" LICENSE
 get npm/sirv/license lukeed/sirv main license
 get npm/@polka/url/license lukeed/polka main license
 get npm/isarray/LICENSE juliangruber/isarray master LICENSE
