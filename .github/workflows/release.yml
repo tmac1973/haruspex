@@ -531,8 +531,10 @@ jobs:
           files=(
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/haruspex.exe
           )
+          # Not target/release/haruspex.exe: Tauri signs it before each
+          # installer is built, then puts the unsigned copy back. The signed
+          # one is inside the installers.
           while IFS= read -r -d '' f; do
             files+=("$f")
           done < <(find src-tauri/binaries -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0)
