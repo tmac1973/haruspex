@@ -338,8 +338,16 @@ pub async fn run_agent_loop(
             round: iterations,
         });
 
-        for steered in config.steering.drain_all() {
-            push_user_words(&config, &mut messages, ChatMessage::user(steered));
+        let steered = config.steering.drain_all();
+        if !steered.is_empty() {
+            runtime.bus.publish(CoreEvent::SteeringTaken {
+                session_id: config.session_id.clone(),
+                turn_id: config.turn_id.clone(),
+                count: steered.len() as u32,
+            });
+        }
+        for words in steered {
+            push_user_words(&config, &mut messages, ChatMessage::user(words));
         }
 
         let offered_tools = build_offered_tools(

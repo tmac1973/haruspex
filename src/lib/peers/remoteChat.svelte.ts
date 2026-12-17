@@ -201,7 +201,6 @@ export class RemoteChatSource implements ChatSource {
 		this.notes = [...this.notes, text];
 	};
 
-	dropSteering = (): void => {};
 	resolveCheckpoint = (): void => {};
 	hasDraft = (): boolean => false;
 	takeDraft = (): string | null => null;

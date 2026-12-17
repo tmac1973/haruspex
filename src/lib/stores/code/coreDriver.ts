@@ -374,6 +374,15 @@ export async function attachCoreCodeTurn(
 	}
 }
 
+/** Core's turn took the next `count` messages it was sent, after the steps so far. */
+export function steeringTaken(host: CodeSessionHost, count: number): void {
+	const taken = host.steeringSent.slice(0, count);
+	if (taken.length === 0) return;
+	host.steeringSent = host.steeringSent.slice(taken.length);
+	const at = host.searchSteps.length;
+	host.steeringDelivered = [...host.steeringDelivered, ...taken.map((steer) => ({ steer, at }))];
+}
+
 /** Follow the turn `startTurn` starts (or names) until it ends. */
 async function followCoreTurn(
 	host: CodeSessionHost,
@@ -412,6 +421,7 @@ async function followCoreTurn(
 					steps.stepEnded(step);
 				}
 			},
+			onSteeringTaken: (count) => steeringTaken(host, count),
 			onUsage: usage
 		});
 	} catch (e) {

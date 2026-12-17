@@ -123,12 +123,6 @@ export function getActiveRun(): ChatRun {
 	return activeRun();
 }
 
-export function dropSteering(index: number): void {
-	const run = activeRun();
-	if (run === IDLE) return;
-	run.steering = run.steering.filter((_, k) => k !== index);
-}
-
 export function isActiveConversationRemembered(): boolean {
 	const conv = getActiveConversation();
 	return conv ? conv.memoryEnabled !== false : true;

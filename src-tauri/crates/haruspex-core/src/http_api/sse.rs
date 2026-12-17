@@ -29,6 +29,7 @@ pub fn event_visible_to(event: &CoreEvent, user: Option<&str>, role: &Role) -> b
             | CoreEvent::ToolRoundStart { session_id, .. }
             | CoreEvent::ToolStep { session_id, .. }
             | CoreEvent::Nudge { session_id, .. }
+            | CoreEvent::SteeringTaken { session_id, .. }
             | CoreEvent::PromptRequest { session_id, .. }
             | CoreEvent::PromptResolved { session_id, .. }
             | CoreEvent::TurnComplete { session_id, .. }

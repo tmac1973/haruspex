@@ -124,6 +124,8 @@ export interface CodeSessionHost {
 	coreTurnLive: boolean;
 	/** A turn core started with no page asking, which this page follows (`noticeTurnWatch.ts`). */
 	externalTurn?: string | null;
+	/** Steering core holds for its next step: it can no longer be taken back. */
+	steeringSent: SteeringMessage[];
 	steeringDelivered: DeliveredSteering[];
 	returnedSteering: string[];
 	returnedImages: string[];

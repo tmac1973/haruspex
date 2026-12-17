@@ -43,6 +43,7 @@ function fakeSession(over: Partial<Record<string, unknown>> = {}): CodeSession {
 		busy: false,
 		ticket: null,
 		steering: [],
+		steeringSent: [],
 		steeringDelivered: [],
 		searchSteps: [],
 		streamingContent: '',
@@ -88,6 +89,20 @@ describe('CodeTranscript steering', () => {
 		expect(queued.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,x');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove queued message' }));
 		expect(session.steering).toEqual([]);
+	});
+
+	it('shows steering core holds as queued, with nothing to take it back', () => {
+		render(CodeTranscript, {
+			session: fakeSession({
+				status: 'running',
+				busy: true,
+				steeringSent: [{ text: 'try the sprite sheet' }]
+			})
+		});
+		expect(screen.getByText('try the sprite sheet').closest('.steer')!.textContent).toContain(
+			'Queued'
+		);
+		expect(screen.queryByRole('button', { name: 'Remove queued message' })).toBeNull();
 	});
 
 	it('keeps delivered steering where it went in, above later steps', () => {

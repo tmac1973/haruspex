@@ -63,6 +63,7 @@ export interface CodeSessionView {
 	readonly streamingContent: S['streamingContent'];
 	readonly roundText: S['roundText'];
 	readonly steering: S['steering'];
+	readonly steeringSent: S['steeringSent'];
 	readonly steeringDelivered: S['steeringDelivered'];
 	readonly returnedSteering: S['returnedSteering'];
 	readonly returnedImages: S['returnedImages'];

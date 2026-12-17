@@ -51,6 +51,13 @@ pub enum CoreEvent {
         #[ts(optional = nullable)]
         task: Option<StepTask>,
     },
+    /// The turn took `count` steering messages into its next model call, in
+    /// the order they were sent.
+    SteeringTaken {
+        session_id: String,
+        turn_id: String,
+        count: u32,
+    },
     /// Loop recovery / self-check nudge notice.
     Nudge {
         session_id: String,

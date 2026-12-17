@@ -54,11 +54,11 @@ vi.mock('#lib/stores/chat.svelte.ts', async () => {
 		setConversationMemoryEnabled: vi.fn(),
 		getActiveRun: vi.fn(() => ({
 			steering: [],
+			steeringDelivered: [],
 			returnedText: [],
 			returnedImages: [],
 			takeReturned: () => ({ text: [], images: [] })
 		})),
-		dropSteering: vi.fn(),
 		hasConversationDraft: vi.fn(() => false),
 		takeConversationDraft: vi.fn(() => null),
 		// ConversationSidebar
@@ -136,7 +136,6 @@ vi.mock('#lib/stores/chat.svelte.ts', async () => {
 		setMemoryEnabled: (...a: unknown[]) =>
 			(m.setConversationMemoryEnabled as (...a: unknown[]) => unknown)(...a),
 		addLocalNote: (t: string) => m.addLocalNote(t),
-		dropSteering: (k: number) => m.dropSteering(k),
 		hasDraft: (id: string) => (m.hasConversationDraft as (id: string) => boolean)(id),
 		takeDraft: (id: string) => (m.takeConversationDraft as (id: string) => string | null)(id)
 	};
@@ -407,6 +406,7 @@ describe('ChatView with another source', () => {
 			queuedForStartup: false,
 			activeRun: {
 				steering: [],
+				steeringDelivered: [],
 				returnedText: [],
 				returnedImages: [],
 				takeReturned: () => ({ text: [], images: [] })
@@ -422,7 +422,6 @@ describe('ChatView with another source', () => {
 			retryLastTurn: vi.fn(async () => {}),
 			setMemoryEnabled: vi.fn(async () => {}),
 			addLocalNote: vi.fn(),
-			dropSteering: vi.fn(),
 			hasDraft: () => false,
 			takeDraft: () => null
 		} as unknown as import('#lib/chat/source.ts').ChatSource;

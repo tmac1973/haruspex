@@ -20,7 +20,6 @@ import { initDb, dbAdoptWorkingDir, type DbConversationSummary } from '#lib/stor
 import { ALL_CHAT_CAPABILITIES, type ChatSource } from '#lib/chat/source.ts';
 import {
 	cancelGeneration,
-	dropSteering,
 	getActiveConversation,
 	getActiveRun,
 	getContextNotice,
@@ -195,6 +194,11 @@ function trySteerRunningChat(id: string | null, content: string, images: string[
 	}
 	if (!running.busy) return false;
 	const steering = { text: content.trim(), images };
+	running.steer(steering);
+	const refused = () => {
+		running.unsteer(steering);
+		running.handBack([steering]);
+	};
 	void rpc
 		.chat_steer_turn({
 			conversationId: id,
@@ -203,11 +207,11 @@ function trySteerRunningChat(id: string | null, content: string, images: string[
 		})
 		.then((taken) => {
 			// The turn ended first: hand the message back to the composer.
-			if (!taken) running.handBack([steering]);
+			if (!taken) refused();
 		})
 		.catch((e: unknown) => {
 			console.warn('chat: steering was not delivered:', errMessage(e));
-			running.handBack([steering]);
+			refused();
 		});
 	return true;
 }
@@ -302,7 +306,6 @@ export const localChatSource: ChatSource = {
 	rewind: (keep) => rewindConversation(getActiveConversationId(), keep),
 	setMemoryEnabled: setConversationMemoryEnabled,
 	addLocalNote,
-	dropSteering,
 	hasDraft: hasConversationDraft,
 	takeDraft: takeConversationDraft
 };

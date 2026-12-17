@@ -127,6 +127,7 @@ export async function executeCoreChatTurn(
 				conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
 			},
 			onContextNotice: (detail) => (run.contextNotice = detail),
+			onSteeringTaken: (count) => run.steeringTaken(count),
 			onComplete: (reason) => (stop = agentStopReason(reason))
 		});
 	} finally {
