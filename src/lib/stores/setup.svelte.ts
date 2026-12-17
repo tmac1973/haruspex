@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
 import { downloadModelWithProgress } from '#lib/models/download.ts';
 import type { ModelInfo } from '#lib/ipc/gen/ModelInfo.ts';
@@ -40,6 +41,9 @@ export interface HardwareInfo {
 	available_ram_mb: number;
 	recommended_quant: string;
 	recommended_context_size: number;
+	/** Multi-token prediction stays on, unless its draft context would leave
+	 *  the desktop too little VRAM at that context (`models::wizard_mtp_for`). */
+	recommended_mtp: boolean;
 	/** A bigger MoE model to offer beside the recommendation. `spill`: with
 	 *  its experts in system RAM (`hardware::offload_alternative`); otherwise
 	 *  whole, on integrated graphics, where it runs about as fast as the
@@ -208,7 +212,12 @@ async function applyRecommendedContext(modelId: string): Promise<void> {
 			modelId,
 			vramMb: hardware?.model_memory_mb ?? null
 		});
-		updateSettings({ contextSize: ctx });
+		const mtpEnabled = await rpc.models_wizard_mtp({
+			modelId,
+			vramMb: hardware?.model_memory_mb ?? null,
+			contextSize: ctx
+		});
+		updateSettings({ contextSize: ctx, mtpEnabled });
 	} catch (e) {
 		console.warn('Context recommendation failed:', e);
 	}
@@ -218,7 +227,10 @@ export async function detectHardware(): Promise<void> {
 	try {
 		hardware = await invoke<HardwareInfo>('hardware_detect');
 		selectedModel = hardware.recommended_quant;
-		updateSettings({ contextSize: hardware.recommended_context_size });
+		updateSettings({
+			contextSize: hardware.recommended_context_size,
+			mtpEnabled: hardware.recommended_mtp
+		});
 		models = await invoke<ModelInfo[]>('list_models');
 	} catch (e) {
 		console.error('Hardware detection failed:', e);

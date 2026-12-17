@@ -896,6 +896,7 @@ pub fn run() {
             server::clear_llama_crash_log,
             models::list_models,
             models::recommended_context_size,
+            models::models_wizard_mtp,
             models::context_fit_ceiling,
             models::download_model,
             models::cancel_download,

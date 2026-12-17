@@ -971,6 +971,15 @@
       "imports": []
     },
     {
+      "name": "models_wizard_mtp",
+      "args": "ModelsWizardMtpArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ModelsWizardMtpArgs"
+      ]
+    },
+    {
       "name": "image_normalize",
       "args": "ImageNormalizeArgs",
       "channel": null,

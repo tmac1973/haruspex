@@ -268,6 +268,9 @@ fn model_traits_from_id(id: &str) -> Option<ModelTraits> {
     let norm = normalize_id(trimmed);
     let table: &[(&str, SamplingFamily, bool, bool)] = &[
         ("qwen3827b", SamplingFamily::QwenDense27b, true, true),
+        // Ternary Bonsai 2.5 27B: Qwen 3.8 27B quantized, with no "qwen" in
+        // its name. Same template and published sampling.
+        ("bonsai25", SamplingFamily::QwenDense27b, true, true),
         ("qwen3627b", SamplingFamily::QwenDense27b, true, false),
         ("qwen38", SamplingFamily::Qwen35, true, true),
         ("qwen36", SamplingFamily::Qwen35, true, false),
@@ -961,6 +964,21 @@ mod tests {
         let effort = d.reasoning_effort.expect("qwen 3.8 effort");
         assert_eq!(effort.levels, vec!["low", "medium", "xhigh"]);
         assert_eq!(effort.model_default.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn local_bonsai_25_is_a_qwen38_27b() {
+        let input = ResolveDescriptorInput {
+            mode: "local".into(),
+            active_local_model_filename: "Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf".into(),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&input, None);
+        assert!(d.qwen_tuning);
+        assert_eq!(d.sampling_family, Some(SamplingFamily::QwenDense27b));
+        assert_eq!(d.capability_tier, ModelCapabilityTier::Medium);
+        let effort = d.reasoning_effort.expect("qwen 3.8 effort");
+        assert_eq!(effort.levels, vec!["low", "medium", "xhigh"]);
     }
 
     #[test]

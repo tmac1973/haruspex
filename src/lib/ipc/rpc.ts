@@ -124,6 +124,7 @@ import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { Light } from '#lib/ipc/gen/Light.ts';
 import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
+import type { ModelsWizardMtpArgs } from '#lib/ipc/gen/ModelsWizardMtpArgs.ts';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
@@ -529,6 +530,9 @@ export const rpc = {
 	},
 	model_judge_reply(args: ModelJudgeReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.model_judge_reply, { ...args });
+	},
+	models_wizard_mtp(args: ModelsWizardMtpArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.models_wizard_mtp, { ...args });
 	},
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
 		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });

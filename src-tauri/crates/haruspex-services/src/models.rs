@@ -6,8 +6,9 @@ pub use crate::whisper::WHISPER_VIDEO_MODEL;
 use haruspex_core::events::EventBus;
 pub use haruspex_core::models::{
     context_ceiling_for, context_ceiling_for_model, context_if_fits, expert_offload_context,
-    fit_options, imported_model_info, ram_offload_budget, recommended_context_for, ActiveDownload,
-    DownloadProgress, FitOptions, ModelInfo, ProgressSink, VerifiedFile, MIN_CONTEXT,
+    fit_options, imported_model_info, ram_offload_budget, recommended_context_for, wizard_mtp_for,
+    ActiveDownload, DownloadProgress, FitOptions, ModelInfo, ProgressSink, VerifiedFile,
+    MIN_CONTEXT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,6 +136,13 @@ impl ModelManager {
             )
             .await
     }
+}
+
+/// Whether the setup wizard leaves MTP on for `model_id` at `context_size`
+/// on a GPU with `vram_mb`; on when the memory is unknown. See
+/// [`wizard_mtp_for`].
+pub fn models_wizard_mtp(model_id: &str, vram_mb: Option<u64>, context_size: u32) -> bool {
+    vram_mb.is_none_or(|mb| wizard_mtp_for(model_id, mb * 1024 * 1024, context_size))
 }
 
 pub fn recommended_context_size(

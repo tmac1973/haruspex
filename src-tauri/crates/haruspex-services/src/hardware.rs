@@ -31,6 +31,10 @@ pub struct HardwareInfo {
     pub available_ram_mb: u64,
     pub recommended_quant: String,
     pub recommended_context_size: u32,
+    /// Whether the wizard leaves multi-token prediction on: off where its
+    /// draft context would leave the desktop too little VRAM at the
+    /// recommended context (`models::wizard_mtp_for`).
+    pub recommended_mtp: bool,
     /// A bigger MoE model the wizard can offer beside the recommendation,
     /// running with its experts in system RAM. See [`offload_alternative`].
     pub offload_alternative: Option<OffloadAlternative>,
@@ -134,12 +138,12 @@ struct GpuInfo {
 /// model sized for 8 GB, which is the bug this table has always had at the
 /// 8 GB and 16 GB boundaries.
 const QUANT_BY_VRAM_MB: &[(u64, &str)] = &[
-    (7168, "Qwen3.5-4B-IQ4_NL"),              // < ~8 GB
-    (11264, "Qwen3.5-9B-IQ4_NL"),             // ~8–12 GB (default tier)
-    (15360, "Qwen3.5-9B-UD-Q6_K_XL"),         // ~12–16 GB
-    (23552, "gemma-4-12b-it-UD-Q6_K_XL"),     // ~16–24 GB
-    (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),     // ~24–32 GB → sparse MoE (dense 27B is opt-in)
-    (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // 32 GB+ → the same MoE at Q5
+    (7168, "Qwen3.5-4B-IQ4_NL"),                // < ~8 GB
+    (11264, "Qwen3.5-9B-IQ4_NL"),               // ~8–12 GB (default tier)
+    (15360, "Qwen3.5-9B-UD-Q6_K_XL"),           // ~12–16 GB
+    (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB (Gemma 4 12B is opt-in)
+    (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // ~24–32 GB → sparse MoE (dense 27B is opt-in)
+    (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),   // 32 GB+ → the same MoE at Q5
 ];
 
 /// Pick the value for the first tier whose threshold `vram_mb` falls below.
@@ -160,6 +164,7 @@ use crate::model_fit::memory_bytes;
 struct Recommendation {
     quant: &'static str,
     context_size: u32,
+    mtp: bool,
     memory_mb: Option<u64>,
     integrated_slow: bool,
     alternative: Option<OffloadAlternative>,
@@ -209,6 +214,8 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
         ),
         None => crate::models::MIN_CONTEXT,
     };
+    let mtp = context_mb
+        .is_none_or(|mb| crate::models::wizard_mtp_for(quant, mb * 1024 * 1024, context_size));
     let alternative = if integrated_slow {
         integrated_alternative(gpu.vram_mb, total_ram_mb)
     } else {
@@ -219,6 +226,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
     Recommendation {
         quant,
         context_size,
+        mtp,
         memory_mb,
         integrated_slow,
         alternative,
@@ -255,6 +263,7 @@ fn detect_hardware_with(devices: Option<&[VulkanDevice]>) -> HardwareInfo {
         available_ram_mb,
         recommended_quant: rec.quant.to_string(),
         recommended_context_size: rec.context_size,
+        recommended_mtp: rec.mtp,
         offload_alternative: rec.alternative,
     }
 }
@@ -866,7 +875,7 @@ mod tests {
             "Qwen3.5-4B-IQ4_NL",
             "Qwen3.5-9B-IQ4_NL",
             "Qwen3.5-9B-UD-Q6_K_XL",
-            "gemma-4-12b-it-UD-Q6_K_XL",
+            "Ternary-Bonsai-2.5-27B-Q2_0-mtp",
             "Qwen3.6-35B-A3B-UD-IQ4_NL",
             "Qwen3.6-35B-A3B-UD-Q5_K_XL",
         ];
@@ -884,14 +893,14 @@ mod tests {
     #[test]
     fn quant_tiers_tolerate_under_nominal_vram_reports() {
         let cases = [
-            (6144, "Qwen3.5-4B-IQ4_NL"),           // 6 GB
-            (8188, "Qwen3.5-9B-IQ4_NL"),           // "8 GB", reported short
-            (10240, "Qwen3.5-9B-IQ4_NL"),          // 10 GB
-            (12038, "Qwen3.5-9B-UD-Q6_K_XL"),      // "12 GB", reported short
-            (16303, "gemma-4-12b-it-UD-Q6_K_XL"),  // "16 GB", reported short
-            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),  // "24 GB", reported short
-            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // "32 GB", reported short
-            (49152, "Qwen3.6-35B-A3B-UD-Q5_K_XL"), // 48 GB
+            (6144, "Qwen3.5-4B-IQ4_NL"),                // 6 GB
+            (8188, "Qwen3.5-9B-IQ4_NL"),                // "8 GB", reported short
+            (10240, "Qwen3.5-9B-IQ4_NL"),               // 10 GB
+            (12038, "Qwen3.5-9B-UD-Q6_K_XL"),           // "12 GB", reported short
+            (16303, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // "16 GB", reported short
+            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // "24 GB", reported short
+            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // "32 GB", reported short
+            (49152, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // 48 GB
         ];
         for (vram_mb, expected) in cases {
             assert_eq!(
@@ -949,6 +958,23 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
             vram_mb: Some(vram_mb),
             integrated,
         }
+    }
+
+    /// A 16 GB card gets Bonsai at 128k with MTP off: with it on, the server
+    /// leaves the desktop less than the wizard's allowance. A 24 GB card's
+    /// recommendation has no head, so MTP stays on and changes nothing.
+    #[test]
+    fn a_16_gb_card_gets_the_bigger_context_and_mtp_off() {
+        let rec = recommend(&gpu("AMD Radeon RX 9070 XT", 16_303, false), 65_536, 50_000);
+        assert_eq!(rec.quant, "Ternary-Bonsai-2.5-27B-Q2_0-mtp");
+        assert_eq!(rec.context_size, 131_072);
+        assert!(!rec.mtp);
+        let rec = recommend(
+            &gpu("AMD Radeon RX 7900 XTX", 24_110, false),
+            65_536,
+            50_000,
+        );
+        assert!(rec.mtp);
     }
 
     #[test]
@@ -1091,7 +1117,7 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
         // usage at first-run setup does not permanently down-size the tier.
         let rec = recommend(&mac(24_576), 24_576, 11_000);
         assert_eq!(rec.memory_mb, Some(16_384));
-        assert_eq!(rec.quant, "gemma-4-12b-it-UD-Q6_K_XL");
+        assert_eq!(rec.quant, "Ternary-Bonsai-2.5-27B-Q2_0-mtp");
         assert!(rec.context_size > crate::models::MIN_CONTEXT);
         // Unified memory has no "system RAM" to spill experts to.
         assert!(recommend(&mac(32_768), 32_768, 30_000)

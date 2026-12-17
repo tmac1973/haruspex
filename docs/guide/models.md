@@ -16,7 +16,7 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 | Under 8 GB or integrated | Qwen 3.5 4B | Chat and research work, slowly. Coding struggles. |
 | 8 GB | Qwen 3.5 9B | Good research and documents. Coding struggles. |
 | 12 GB | Qwen 3.5 9B (Q6) | Same, with better answers. |
-| 16 GB | Gemma 4 12B (Q6) | Coding features become usable. |
+| 16 GB | Ternary Bonsai 2.5 27B, or Gemma 4 12B | Coding features become usable. |
 | 24 GB | Qwen 3.6 35B-A3B or Qwen 3.8 27B | Everything, including coding. |
 | 32 GB and up | The same two, at higher quality | The best local quality. |
 
@@ -32,7 +32,7 @@ Settings → Inference → Models lists each model's size with a **Download**, *
 
 To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**.
 
-**Multi-token prediction** appears for models that support it. It speeds up replies with the same output, costs a little VRAM, and applies on the next restart. Turn it off if output looks wrong.
+**Multi-token prediction** appears for models that support it: faster replies, same output, more VRAM, applied on restart. The wizard skips it when VRAM is tight. Turn it off if output looks wrong.
 
 ## Context size: how long a conversation can be
 
@@ -68,7 +68,7 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. If it lists no models, type the model ID. For Amazon Bedrock see the `saved-servers` page. Each server keeps its key and what it learned per model; see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that and Amazon Bedrock see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
 
 A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
