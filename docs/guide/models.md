@@ -17,10 +17,10 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 | 8 GB | Qwen 3.5 9B | Good research and documents. Coding struggles. |
 | 12 GB | Qwen 3.5 9B (Q6) | Same, with better answers. |
 | 16 GB | Qwen4 35B-A3B, or Ternary Bonsai 2.5 27B | Coding features become usable. |
-| 24 GB | Qwen 3.6 35B-A3B or Qwen 3.8 27B | Everything, including coding. |
-| 32 GB and up | The same two, at higher quality | The best local quality. |
+| 24 GB | Qwen4 35B-A3B | Everything, including coding. |
+| 32 GB and up | The same, higher quality | The best local quality. |
 
-At 16 GB, Qwen4 (a 26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, some prefer Qwen 3.8 27B.
+At 16 GB, Qwen4 (a 26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, Qwen 3.6 35B-A3B (smaller download) and Qwen 3.8 27B are options.
 
 Games run worse while Haruspex uses the GPU.
 
