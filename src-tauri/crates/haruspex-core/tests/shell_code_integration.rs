@@ -1840,3 +1840,35 @@ async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
         .await;
     assert!(matches!(end, haruspex_core::code::NoticeEnd::Gone(_)));
 }
+
+/// A notice turn has no window to name the session's model, so core reads
+/// the one the session saved instead of the one in Settings.
+#[tokio::test]
+async fn a_notice_turn_runs_on_the_sessions_own_model() {
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Heard.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
+    let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    let backend = json!({ "baseUrl": base_url, "modelId": "session-model" }).to_string();
+    let row = user
+        .create_code_session(&repo_dir.path().to_string_lossy(), Some(&backend), None)
+        .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    // No test descriptor: the turn resolves its model as a real one does.
+    let svc = CodeTurnService::new(core);
+
+    let end = svc
+        .run_notice_turn(
+            None,
+            &row.id,
+            ("A task ended.".into(), vec![]),
+            Default::default(),
+        )
+        .await;
+    assert_eq!(end, haruspex_core::code::NoticeEnd::Saved);
+    assert_eq!(recorded.lock().unwrap()[0]["model"], "session-model");
+}

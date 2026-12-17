@@ -315,6 +315,13 @@ pub fn load_agents_md(repo_root: &Path) -> Option<String> {
     Some(format!("{}\n\n[AGENTS.md truncated at 16 KB]", &raw[..end]))
 }
 
+/// A session's saved model (`code_sessions.backend`), as the window reads it;
+/// None for the Settings model, or for one that no longer parses.
+fn session_backend(raw: Option<&str>) -> Option<crate::inference::BackendOverride> {
+    let backend: crate::inference::BackendOverride = serde_json::from_str(raw?).ok()?;
+    (!backend.base_url.trim().is_empty()).then_some(backend)
+}
+
 /// Settings → Code → Subtasks is Off.
 pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
     get_section_value(db, crate::settings::section_for_app_key("codeSubtasks"))
@@ -574,10 +581,18 @@ impl CodeTurnService {
             denied_tools.insert(crate::code::delegate_3d::DELEGATE_3D.to_string());
         }
 
+        let row = scope.db.load_code_session(&req.session_id).ok();
+        // The session's own model, when the host gave none: a turn core
+        // starts itself (a task's notice, a browser's) runs on it too.
+        let mut host = host;
+        if host.backend.is_none() {
+            host.backend = row
+                .as_ref()
+                .and_then(|r| session_backend(r.backend.as_deref()));
+        }
         let descriptor = self.descriptor_for(&host);
         // A WSL session's folder is a Linux path in its distro (the stored
         // row says which); its tools reach it through the distro's share.
-        let row = scope.db.load_code_session(&req.session_id).ok();
         let wsl_distro = row.as_ref().and_then(|row| row.wsl_distro.clone());
         let repo_path = match crate::wsl_path::session_folder(&req.repo_root, wsl_distro.as_deref())
         {
@@ -854,6 +869,22 @@ mod tests {
             .unwrap();
             assert_eq!(subtasks_off(&db), off, "{value}");
         }
+    }
+
+    #[test]
+    fn a_sessions_saved_model_is_read_as_the_window_saves_it() {
+        let saved = r#"{"baseUrl":"http://compute:3000","modelId":"deepseek-v41","discovered":{"reasoning":null,"sampling":null,"parallel":4}}"#;
+        let got = session_backend(Some(saved)).unwrap();
+        assert_eq!(got.base_url, "http://compute:3000");
+        assert_eq!(got.model_id.as_deref(), Some("deepseek-v41"));
+
+        assert_eq!(session_backend(None), None, "the Settings model");
+        assert_eq!(session_backend(Some("not json")), None);
+        assert_eq!(
+            session_backend(Some(r#"{"baseUrl":" "}"#)),
+            None,
+            "no server"
+        );
     }
 
     #[test]
