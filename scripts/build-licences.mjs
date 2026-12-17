@@ -10,9 +10,6 @@
 // - crate: every crate compiled into the Tauri binary, from `cargo metadata`
 //   (left out, with a warning, where cargo is not installed), and those koko is
 //   built from, which build-sidecars.sh lists in src-tauri/binaries/ (KOKO_CRATES).
-// - python: the wheels fetch-pyodide.sh vendors into static/pyodide/, read from
-//   each wheel's .dist-info. plotly.min.js and BokehJS come out of the plotly and
-//   bokeh wheels.
 // - programs: the sidecars, listed by hand in PROGRAMS, with texts from
 //   licences/ (fetched by fetch-licence-texts.sh) or from the files the bundle
 //   already carries.
@@ -25,7 +22,6 @@
 // Skipped when the output is newer than every input.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crateLicences, holderOf, LICENCE_FILE, standardText } from './crate-licences.mjs';
@@ -34,7 +30,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = join(root, 'package-lock.json');
 const cargoLock = join(root, 'src-tauri/Cargo.lock');
 const vendored = join(root, 'licences');
-const pyodideDir = join(root, 'static/pyodide');
 const outDir = join(root, 'static/licences');
 const out = join(outDir, 'third-party.json');
 
@@ -126,12 +121,6 @@ const PROGRAMS = [
 		licence: 'BSD-3-Clause and others',
 		url: 'https://pdfium.googlesource.com/pdfium',
 		files: ['licences/sidecars/pdfium']
-	},
-	{
-		name: 'Pyodide, with CPython',
-		licence: 'MPL-2.0; CPython PSF-2.0',
-		url: 'https://github.com/pyodide/pyodide',
-		files: ['licences/npm/pyodide/LICENSE', 'licences/sidecars/pyodide/CPython-LICENSE']
 	}
 ];
 
@@ -145,15 +134,6 @@ function filesUnder(path) {
 }
 
 const mtime = (p) => (existsSync(p) ? statSync(p).mtimeMs : 0);
-const wheels = () =>
-	[pyodideDir, join(pyodideDir, 'wheels')].flatMap((d) =>
-		existsSync(d)
-			? readdirSync(d)
-					.filter((f) => f.endsWith('.whl'))
-					.sort()
-					.map((f) => join(d, f))
-			: []
-	);
 const self = fileURLToPath(import.meta.url);
 const inputs = [
 	lockPath,
@@ -162,7 +142,6 @@ const inputs = [
 	join(dirname(self), 'crate-licences.mjs'),
 	KOKO_CRATES,
 	...filesUnder(vendored),
-	...wheels(),
 	...filesUnder(join(root, MEDIA)),
 	join(root, NODE, 'node-LICENSE')
 ];
@@ -262,48 +241,6 @@ for (const c of crates) {
 	add('crate', c.name, c.version, c.licence, c.url, c.text);
 }
 
-// --- python ---
-const require = createRequire(import.meta.url);
-const JSZip = require('jszip');
-const seenWheels = new Set();
-for (const path of wheels()) {
-	const zip = await JSZip.loadAsync(readFileSync(path));
-	const names = Object.keys(zip.files);
-	const info = names.find((n) => /^[^/]+\.dist-info\/METADATA$/.test(n));
-	if (!info) continue;
-	const distInfo = info.slice(0, -'METADATA'.length);
-	const md = await zip.file(info).async('string');
-	const header = md.split(/\r?\n\r?\n/)[0];
-	const field = (k) => new RegExp(`^${k}: (.*)$`, 'mi').exec(header)?.[1]?.trim();
-	const name = field('Name') ?? path;
-	const version = field('Version') ?? '';
-	if (seenWheels.has(`${name}@${version}`)) continue;
-	seenWheels.add(`${name}@${version}`);
-	// A one-line License field, not the first line of a pasted licence text.
-	const short = field('License');
-	const plain =
-		short && short.length <= 40 && /^[\w .,+()/-]+$/.test(short) && !/copyright/i.test(short);
-	const classifier = [...header.matchAll(/^Classifier: License :: (?:OSI Approved :: )?(.*)$/gm)]
-		.map((m) => m[1])
-		.join(', ');
-	const licence =
-		field('License-Expression') ?? (plain ? short : null) ?? (classifier || 'see text');
-	const files = names
-		.filter((n) => n.startsWith(distInfo) && !n.endsWith('/'))
-		.filter((n) => {
-			const rest = n.slice(distInfo.length);
-			return rest.startsWith('licenses/') || LICENCE_FILE.test(rest) || rest === 'AUTHORS';
-		})
-		.sort();
-	const parts = [];
-	for (const f of files) parts.push(await zip.file(f).async('string'));
-	const url =
-		field('Home-page') ??
-		/^Project-URL: [^,]*,\s*(.*)$/m.exec(header)?.[1] ??
-		`https://pypi.org/project/${name}/`;
-	add('python', name, version, licence, url, parts);
-}
-
 // --- programs ---
 const sidecars = PROGRAMS.map(({ files, ...p }) => {
 	const paths = files.flatMap((f) => filesUnder(join(root, f)));
@@ -316,6 +253,6 @@ mkdirSync(outDir, { recursive: true });
 writeFileSync(out, JSON.stringify({ texts, packages, sidecars }));
 const count = (s) => packages.filter((p) => p.source === s).length;
 console.warn(
-	`licences: wrote ${count('npm')} npm packages, ${count('crate')} crates, ` +
-		`${count('python')} Python packages and ${sidecars.length} programs to ${out}`
+	`licences: wrote ${count('npm')} npm packages, ${count('crate')} crates ` +
+		`and ${sidecars.length} programs to ${out}`
 );
