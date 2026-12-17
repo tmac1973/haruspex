@@ -53,10 +53,14 @@ describe('textOf', () => {
 
 describe('filterLicences', () => {
 	it('matches the name, the licence or the source, case-blind', () => {
-		const all = [pkg('three', 'MIT'), pkg('pyodide', 'MPL-2.0'), pkg('numpy', 'BSD', 'python')];
+		const all = [
+			pkg('three', 'MIT'),
+			pkg('webextension-polyfill', 'MPL-2.0'),
+			pkg('serde', 'MIT OR Apache-2.0', 'crate')
+		];
 		expect(filterLicences(all, ' ')).toEqual(all);
-		expect(filterLicences(all, 'mpl').map((p) => p.name)).toEqual(['pyodide']);
+		expect(filterLicences(all, 'mpl').map((p) => p.name)).toEqual(['webextension-polyfill']);
 		expect(filterLicences(all, 'THR').map((p) => p.name)).toEqual(['three']);
-		expect(filterLicences(all, 'python').map((p) => p.name)).toEqual(['numpy']);
+		expect(filterLicences(all, 'rust').map((p) => p.name)).toEqual(['serde']);
 	});
 });

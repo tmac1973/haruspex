@@ -35,7 +35,7 @@ The **[user guide](https://haruspex.spronglehump.com/guide/)** explains every fe
 
 - **Web research** — Ask a question, and it searches the web, reads the results and answers. Turn on **deep research** for a slower, more thorough answer that uses more sources.
 - **Files (you opt in)** — Pick a working directory in the chat tab and the model can read and write files there, and only there. It handles text, PDF, Word, Excel, PowerPoint, OpenDocument and images. Great for creating reports from your research. ([details](https://haruspex.spronglehump.com/guide/chat/))
-- **Python sandbox** — The model can write and run Python inside the app, in a sandboxed Pyodide environment. It can install packages on demand and make HTTP requests. Use it to make charts, do maths, or build documents. It is on by default and asks once per chat before running code; Settings → Agent → Python Sandbox can make it ask every time, or turn it off. Works best with a larger model.
+- **Python sandbox** — The model can write and run Python on your computer, in a sandbox that uv sets up. It comes with numpy, pandas, matplotlib and other common packages, and can reach the network only if you allow it. Use it to make charts, do maths, or build documents. It is on by default and asks once per chat before running code; Settings → Chat → Python Sandbox can make it ask every time, or turn it off. Works best with a larger model.
 - **Pictures in answers** — With **Include images in answers** on (Settings → Agent → Pictures in answers), answers about visual things — a place, an animal, an object, a person — come with one to three relevant pictures. They come from Openverse, Wikimedia Commons and Wikipedia, and each one shows who made it and under what licence. Haruspex downloads them itself, so the site never sees your computer, and it keeps them on this device. Small models often look for a picture and then forget to put it in the answer, so when that happens the pictures it found appear under the answer instead of beside the paragraph — you still get them.
 - **Vision** — Show it an image or a scanned PDF and it can describe or read it.
 - **Voice** — Speak your question with push-to-talk, and have answers read aloud.
@@ -288,7 +288,7 @@ git clone https://github.com/tmac1973/haruspex.git
 cd haruspex
 
 # Required on the first run. This builds the sidecars and downloads the other
-# resources the app needs — ruff, PDFium and the Pyodide runtime. `make dev`
+# resources the app needs — ruff, PDFium, Node and uv. `make dev`
 # only checks the sidecars, so it does NOT replace this step.
 ./scripts/dev-setup.sh
 
@@ -344,7 +344,7 @@ Use `make reset-data` to wipe this directory and start fresh (Linux/macOS).
 | Models (small)             | [Qwen 3.5 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) and [Qwen 3.5 9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF)                                                                                                                   |
 | Models (16 GB and up)      | [Gemma 4 12B](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF), [Qwen 3.6 35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) and [Qwen 3.8 27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF)                                    |
 | Image generation           | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (yours) or [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (bundled, Vulkan/Metal); Ming-Image 0.2 Design and Qwen-Image 2.1                                          |
-| Python sandbox             | [Pyodide](https://pyodide.org/) running in the app's webview                                                                                                                                                                                      |
+| Python sandbox             | Python in a [uv](https://github.com/astral-sh/uv)-managed environment, in the operating system's sandbox                                                                                                                                          |
 | PDF text extraction        | [PDFium](https://github.com/bblanchon/pdfium-binaries) with custom layout reconstruction                                                                                                                                                          |
 | PDF rendering (for vision) | [PDF.js](https://mozilla.github.io/pdf.js/) running in the Tauri webview                                                                                                                                                                          |
 | PDF creation               | [pdfmake](https://github.com/bpampuch/pdfmake) in the webview, with Roboto embedded                                                                                                                                                               |

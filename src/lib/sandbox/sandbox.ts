@@ -4,14 +4,12 @@
 // across Desktop, headless tray, and Remote Browser turns.
 
 import { rpc } from '#lib/ipc/rpc.ts';
-import type { Artifact, InstallPhase, ToolResult } from '#lib/sandbox/protocol.ts';
+import type { Artifact, ToolResult } from '#lib/sandbox/protocol.ts';
 import { noteRunError } from '#lib/sandbox/availability.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export interface RunOptions {
 	timeoutMs?: number;
-	onStatus?: (status: string, phase?: InstallPhase) => void;
-	onInstall?: (pkg: string, phase: InstallPhase) => void;
 	onOutput?: (chunk: string) => void;
 	signal?: AbortSignal;
 	replay?: boolean;

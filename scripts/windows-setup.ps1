@@ -7,7 +7,7 @@
     Uses winget to install the system prerequisites: Git (+ Git Bash),
     Node.js LTS, Rust (MSVC toolchain), Visual Studio 2022 Build Tools
     with the C++ workload, CMake, LLVM (libclang, for koko's bindgen
-    build), Python (for the Pyodide wheel resolver), the Vulkan SDK, and
+    build), Python (the Python sandbox's fallback), the Vulkan SDK, and
     the WebView2 runtime. It also installs the Shell-tab (Phase 17)
     test prerequisites
     - PowerShell 7 and WSL2 - which can be skipped with -SkipPwsh /
@@ -281,12 +281,12 @@ if (-not $SkipLLVM) {
     Write-Warn "Skipping LLVM (per -SkipLLVM)."
 }
 
-# 5c. Python. dev-setup.sh's Pyodide wheel resolver (fetch-pyodide.sh) needs a
-#     working Python to query PyPI metadata. This also installs the `py`
-#     launcher, which the resolver prefers because it isn't shadowed by the
-#     Microsoft Store `python` alias stub.
+# 5c. Python. The Python sandbox runs on the bundled uv, and falls back to a
+#     system Python when uv is missing (dev-setup.sh --skip-runtimes). This
+#     also installs the `py` launcher, which isn't shadowed by the Microsoft
+#     Store `python` alias stub.
 if (-not $SkipPython) {
-    Write-Header "Python (for the Pyodide wheel resolver)"
+    Write-Header "Python (the Python sandbox's fallback)"
     Install-WingetPackage -Id 'Python.Python.3.12' -DisplayName 'Python 3.12'
 } else {
     Write-Warn "Skipping Python (per -SkipPython)."

@@ -2,8 +2,7 @@
 # Haruspex Development Environment Setup
 # Downloads and builds all sidecar binaries and models needed for dev.
 #
-# Usage: ./scripts/dev-setup.sh [--skip-models] [--skip-build] [--skip-pyodide]
-#                               [--skip-runtimes]
+# Usage: ./scripts/dev-setup.sh [--skip-models] [--skip-build] [--skip-runtimes]
 
 set -e
 
@@ -17,14 +16,12 @@ TTS_CACHE="$HOME/.cache/k"
 
 SKIP_MODELS=false
 SKIP_BUILD=false
-SKIP_PYODIDE=false
 SKIP_RUNTIMES=false
 
 for arg in "$@"; do
     case $arg in
         --skip-models) SKIP_MODELS=true ;;
         --skip-build) SKIP_BUILD=true ;;
-        --skip-pyodide) SKIP_PYODIDE=true ;;
         --skip-runtimes) SKIP_RUNTIMES=true ;;
     esac
 done
@@ -49,6 +46,11 @@ if [ -n "$MISSING" ]; then
 fi
 echo "   All tools found."
 echo
+
+# ---- Old Pyodide files ----
+# The Pyodide sandbox is gone, but older checkouts still hold its runtime and
+# the plotly and BokehJS files it unpacked into static/ (~75 MB).
+rm -rf "$PROJECT_ROOT/static/pyodide" "$PROJECT_ROOT/static/plotly" "$PROJECT_ROOT/static/bokeh"
 
 # ---- npm install ----
 echo ">> Installing npm dependencies..."
@@ -92,8 +94,9 @@ echo
 
 # ---- Download Node/npm and uv (MCP server runtimes) ----
 # Installing and launching npm- and PyPI-published MCP servers without asking
-# the user to install anything. Roughly 190 MB per platform, so it gets a skip
-# flag like Pyodide does; skipping it only disables MCP servers.
+# the user to install anything; uv also runs the Python sandbox. Roughly 190 MB
+# per platform, so it gets a skip flag. Skipping it disables MCP servers, and
+# the Python sandbox falls back to the system python3.
 if [ "$SKIP_RUNTIMES" = false ]; then
     "$SCRIPT_DIR/fetch-node.sh" --target "$TARGET_TRIPLE"
     echo

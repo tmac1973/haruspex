@@ -13,7 +13,7 @@
  *           tuple) — run fine and silently misbehave
  *   - B006  mutable default argument — runs fine, latent bug
  *
- * Syntax errors (E9/F7) are NOT included: Pyodide rejects them at
+ * Syntax errors (E9/F7) are NOT included: Python rejects them at
  * compile time before any side effects, so blocking only duplicates a
  * clear traceback the model already gets. Style/nit rules (F541
  * f-string-without-placeholders, F901, B008, F401, etc.) are excluded
