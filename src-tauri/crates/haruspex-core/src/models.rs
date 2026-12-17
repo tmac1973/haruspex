@@ -541,7 +541,57 @@ pub fn model_registry() -> Vec<ModelInfo> {
             ple: None,
             mtp_draft_max: Some(4),
         },
-        // 24 GB VRAM — sparse MoE, the recommended large model
+        // 24 GB VRAM — Qwen4 35B-A3B, all on the GPU. ISTA-DASLab score their
+        // IQ3_XXS level with the BF16 model (100.2%) and with their IQ3_S,
+        // 1.1 GB smaller. On an R9700 at 256k it took 19.6 GB with the
+        // projector loaded, decoded at 88 tok/s and prefilled at 2.7k tok/s;
+        // a 24 GB card keeps over 4 GB for the desktop.
+        ModelInfo {
+            id: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS".to_string(),
+            filename: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf".to_string(),
+            url: "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/38e9fe264223145a2c0b52e77d569da0a1161e9f/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+                .to_string(),
+            sha256: "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033".to_string(),
+            size_bytes: 15_537_914_144,
+            description: "Qwen4 35B-A3B — recommended for 24 GB VRAM (~28 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
+            mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_QWEN4_35B_A3B,
+            expert_bytes: Some(12_561_940_480),
+            cpu_weight_bytes: 1_017_118_720,
+            ple: Some(qwen4_35b_a3b_ngram()),
+            mtp_draft_max: Some(2),
+        },
+        // 32 GB VRAM — the same at Q4_K_S, ISTA's largest build (100.6%). On an
+        // R9700 at 256k it took 24.7 GB, decoded at 96 tok/s and prefilled at
+        // 3.2k tok/s: K quants run faster than IQ ones on Vulkan.
+        ModelInfo {
+            id: "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S".to_string(),
+            filename: "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-00001-of-00002.gguf".to_string(),
+            url: "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/38e9fe264223145a2c0b52e77d569da0a1161e9f/Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-00001-of-00002.gguf"
+                .to_string(),
+            sha256: "1176f80cdc04a581ce8490405217ee98112fd96fec488d02d8bd6d4f4390f374".to_string(),
+            size_bytes: 20_924_383_520,
+            description: "Qwen4 35B-A3B — recommended for 32 GB VRAM (~33 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
+            mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_QWEN4_35B_A3B,
+            expert_bytes: Some(17_397_972_992),
+            cpu_weight_bytes: 1_017_118_720,
+            ple: Some(qwen4_35b_a3b_ngram()),
+            mtp_draft_max: Some(2),
+        },
+        // 24 GB VRAM — Qwen 3.6 35B-A3B, the fallback for a machine short of
+        // the disk Qwen4's n-gram table takes. Also the MoE the wizard offers
+        // 8–16 GB cards with its experts in RAM.
         ModelInfo {
             id: "Qwen3.6-35B-A3B-UD-IQ4_NL".to_string(),
             filename: "Qwen3.6-35B-A3B-UD-IQ4_NL.gguf".to_string(),
@@ -587,10 +637,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             ple: None,
             mtp_draft_max: None,
         },
-        // 32 GB VRAM — the same sparse MoE the 24 GB tier defaults to, but at
-        // Q5 instead of IQ4. A 32 GB card was previously handed the 24 GB pick
-        // and left ~11 GB idle; spending it on quant fidelity of the larger
-        // model beats re-quantising the smaller dense one.
+        // 32 GB VRAM — Qwen 3.6 35B-A3B at Q5, the fallback on that tier.
         ModelInfo {
             id: "Qwen3.6-35B-A3B-UD-Q5_K_XL".to_string(),
             filename: "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf".to_string(),
@@ -2234,8 +2281,8 @@ mod tests {
             (8188u64, "Qwen3.5-9B-IQ4_NL"),
             (12038, "Qwen3.5-9B-UD-Q6_K_XL"),
             (16303, "gemma-4-12b-it-UD-Q6_K_XL"),
-            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),
-            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),
+            (24110, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"),
+            (32510, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"),
         ];
         for (vram_mb, id) in tiers {
             let ctx = recommended_context_for(
@@ -2379,7 +2426,7 @@ mod tests {
     #[test]
     fn model_registry_has_expected_entries() {
         let models = model_registry();
-        assert_eq!(models.len(), 10);
+        assert_eq!(models.len(), 12);
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"Qwen3.5-4B-IQ4_NL"));
@@ -2390,7 +2437,9 @@ mod tests {
         assert!(ids.contains(&"Qwen4-35B-A3B-GSQ-RCO-IQ2_S"));
         assert!(ids.contains(&"Ternary-Bonsai-2.5-27B-Q2_0-mtp"));
         assert!(ids.contains(&"gemma-4-12b-it-UD-Q6_K_XL"));
-        // 24 GB: sparse default plus the dense opt-in.
+        // 24 GB: Qwen4, with Qwen 3.6 as the fallback and the dense opt-in.
+        assert!(ids.contains(&"Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"));
+        assert!(ids.contains(&"Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"));
         assert!(ids.contains(&"Qwen3.6-35B-A3B-UD-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.8-27B-UD-IQ4_XS"));
         // 32 GB: same again, one quant up each.
@@ -2450,6 +2499,8 @@ mod tests {
             "Qwen3.8-27B-IQ4_NL", // legacy, but the head is still in the file
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp", // the `-mtp` file: 3.8's head at blk.64
             "Qwen4-35B-A3B-GSQ-RCO-IQ2_S", // blk.40
+            "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
+            "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S",
         ];
         const SIBLING: &[&str] = &["gemma-4-12b-it-UD-Q6_K_XL"];
         for model in full_registry() {

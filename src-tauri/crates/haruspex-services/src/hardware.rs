@@ -177,8 +177,8 @@ const QUANT_BY_VRAM_MB: &[(u64, &str)] = &[
     (11264, "Qwen3.5-9B-IQ4_NL"),               // ~8–12 GB (default tier)
     (15360, "Qwen3.5-9B-UD-Q6_K_XL"),           // ~12–16 GB
     (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB; Qwen4 with 32 GB RAM (see spill_recommendation)
-    (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // ~24–32 GB → sparse MoE (dense 27B is opt-in)
-    (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),   // 32 GB+ → the same MoE at Q5
+    (31744, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"), // ~24–32 GB (Qwen 3.6 35B and the dense 27B are opt-in)
+    (u64::MAX, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"), // 32 GB+ → the same model at Q4
 ];
 
 /// Pick the value for the first tier whose threshold `vram_mb` falls below.
@@ -932,8 +932,8 @@ mod tests {
             "Qwen3.5-9B-UD-Q6_K_XL",
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp",
             SPILL_RECOMMENDED,
-            "Qwen3.6-35B-A3B-UD-IQ4_NL",
-            "Qwen3.6-35B-A3B-UD-Q5_K_XL",
+            "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
+            "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S",
         ];
         assert!(
             valid_quants.contains(&info.recommended_quant.as_str()),
@@ -954,9 +954,9 @@ mod tests {
             (10240, "Qwen3.5-9B-IQ4_NL"),               // 10 GB
             (12038, "Qwen3.5-9B-UD-Q6_K_XL"),           // "12 GB", reported short
             (16303, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // "16 GB", reported short
-            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // "24 GB", reported short
-            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // "32 GB", reported short
-            (49152, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),      // 48 GB
+            (24110, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"),   // "24 GB", reported short
+            (32510, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"),    // "32 GB", reported short
+            (49152, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"),    // 48 GB
         ];
         for (vram_mb, expected) in cases {
             assert_eq!(
@@ -1055,6 +1055,21 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
         assert_ne!(rec.quant, SPILL_RECOMMENDED);
         let rec = recommend(&gpu("AMD Radeon RX 9060 XT", 7_900, false), 65_536, 50_000);
         assert!(!rec.spill);
+    }
+
+    /// 24 and 32 GB cards get Qwen4 on the GPU alone, at 256k with MTP on:
+    /// on an R9700 IQ3_XXS took 19.6 GB there and Q4_K_S 24.7 GB.
+    #[test]
+    fn a_24_or_32_gb_card_gets_qwen4_at_256k() {
+        for (vram, quant) in [
+            (24_110, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"),
+            (32_624, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"),
+        ] {
+            let rec = recommend(&gpu("AMD Radeon AI PRO R9700", vram, false), 65_536, 50_000);
+            assert_eq!(rec.quant, quant);
+            assert_eq!(rec.context_size, 262_144, "{quant}");
+            assert!(rec.mtp && !rec.spill, "{quant}");
+        }
     }
 
     #[test]
@@ -1157,7 +1172,7 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
             100_000,
         );
         assert!(!rec.integrated_slow);
-        assert_eq!(rec.quant, "Qwen3.6-35B-A3B-UD-Q5_K_XL");
+        assert_eq!(rec.quant, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S");
         // Its memory is RAM already: nothing to spill to.
         assert!(rec.alternative.is_none());
     }
