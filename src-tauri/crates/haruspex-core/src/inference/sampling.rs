@@ -15,6 +15,8 @@ pub enum SamplingFamily {
     Qwen35,
     #[serde(rename = "qwen-dense-27b")]
     QwenDense27b,
+    #[serde(rename = "qwen4")]
+    Qwen4,
     #[serde(rename = "gemma4")]
     Gemma4,
 }
@@ -145,6 +147,19 @@ pub fn builtin_sampling_params(
                     min_p: Some(0.0),
                     presence_penalty: Some(1.5),
                 }
+            }
+        }
+        // Qwen4's card gives one thinking profile, with no numbers for code.
+        SamplingFamily::Qwen4 => {
+            if !opts.thinking_enabled {
+                return qwen_non_thinking();
+            }
+            SamplingParams {
+                temperature: Some(1.0),
+                top_p: Some(0.95),
+                top_k: Some(20),
+                min_p: Some(0.0),
+                presence_penalty: Some(0.0),
             }
         }
         SamplingFamily::QwenDense27b => {

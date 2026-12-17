@@ -80,10 +80,12 @@ impl MtpSource {
     }
 }
 
-/// A bundled head's draft KV per token. Every bundled head in the lineup is
-/// Qwen 3.8 27B's `blk.64.nextn`: one full-attention layer of 4 KV heads ×
-/// 256 in f16, so 2 × 4 × 256 × 2 = 4096 bytes. llama-server reported
-/// 512 MiB for it at 128k on Ternary Bonsai 2.5 27B.
+/// A bundled head's draft KV per token: Qwen 3.8 27B's `blk.64.nextn`, one
+/// full-attention layer of 4 KV heads × 256 in f16, so 2 × 4 × 256 × 2 =
+/// 4096 bytes. llama-server reported 512 MiB for it at 128k on Ternary
+/// Bonsai 2.5 27B. Qwen4 35B-A3B's head takes less (320 MiB at 128k, 2,560
+/// bytes), so its fit over-counts by 0.4 GB at 256k; it runs with fit
+/// placing its experts, which measures for itself.
 const BUNDLED_HEAD_KV_PER_TOKEN: u64 = 4096;
 /// Gemma 4 12B's drafter: one full-attention layer in f16, measured at
 /// 136 MiB for 128k. (Its 3 sliding-window layers are a fixed 19 MiB.)
@@ -170,6 +172,27 @@ pub struct ModelInfo {
     #[serde(skip)]
     #[ts(skip)]
     pub cpu_weight_bytes: u64,
+    /// A second GGUF llama-server loads beside the weights with `--ple`:
+    /// Qwen4's n-gram embedding table. It is downloaded with the model, read
+    /// from disk a row per token (memory-mapped, never in VRAM), and shared
+    /// by every build of the model. Rust-internal.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub ple: Option<CompanionFile>,
+    /// `--spec-draft-n-max` when MTP is on: how many tokens to draft ahead.
+    /// `None` leaves llama.cpp's default, 3. Rust-internal.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub mtp_draft_max: Option<u32>,
+}
+
+/// A file a model needs beside its weights, fetched and checked with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompanionFile {
+    pub filename: String,
+    pub url: String,
+    pub size_bytes: u64,
+    pub sha256: String,
 }
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -242,6 +265,28 @@ const BONSAI_25_MMPROJ_SIZE: u64 = 629_246_976;
 const BONSAI_25_MMPROJ_SHA256: &str =
     "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903";
 
+// Qwen4 35B-A3B's projector, from the same ISTA-DASLab revision as the
+// weights. BF16 is the only precision they publish.
+const QWEN4_35B_A3B_MMPROJ_URL: &str = "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/38e9fe264223145a2c0b52e77d569da0a1161e9f/mmproj-Qwen4-35B-A3B-BF16.gguf";
+const QWEN4_35B_A3B_MMPROJ_SIZE: u64 = 902_822_048;
+const QWEN4_35B_A3B_MMPROJ_SHA256: &str =
+    "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a";
+
+/// Qwen4 35B-A3B's n-gram embedding table, the second file of every build.
+/// Unsloth's is IQ4_NL (11.5 GB) where ISTA-DASLab publish Q8_0 (21.8 GB)
+/// and BF16 (41 GB). It is a lookup table read a row per token, so its
+/// precision costs neither VRAM nor speed; with greedy decoding the two
+/// tables gave equally correct answers. The same file sits in every one of
+/// Unsloth's quant folders.
+fn qwen4_35b_a3b_ngram() -> CompanionFile {
+    CompanionFile {
+        filename: "Qwen4-35B-A3B-ngram-IQ4_NL.gguf".to_string(),
+        url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf".to_string(),
+        size_bytes: 11_520_258_240,
+        sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4".to_string(),
+    }
+}
+
 /// sha256 for the mmproj at `url`. Keyed by URL rather than stored per
 /// registry entry because several models share one projector file.
 pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
@@ -253,6 +298,7 @@ pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
         QWEN_38_27B_MMPROJ_URL => Some(QWEN_38_27B_MMPROJ_SHA256),
         GEMMA4_12B_MMPROJ_URL => Some(GEMMA4_12B_MMPROJ_SHA256),
         BONSAI_25_MMPROJ_URL => Some(BONSAI_25_MMPROJ_SHA256),
+        QWEN4_35B_A3B_MMPROJ_URL => Some(QWEN4_35B_A3B_MMPROJ_SHA256),
         _ => None,
     }
 }
@@ -275,6 +321,10 @@ fn qwen_27b_mmproj_filename() -> String {
 
 fn qwen_38_27b_mmproj_filename() -> String {
     "Qwen3.8-27B-mmproj-F16.gguf".to_string()
+}
+
+fn qwen4_35b_a3b_mmproj_filename() -> String {
+    "Qwen4-35B-A3B-mmproj-BF16.gguf".to_string()
 }
 
 fn bonsai_25_mmproj_filename() -> String {
@@ -301,6 +351,10 @@ const KV_PER_TOKEN_SMALL: u64 = 17_408;
 const KV_PER_TOKEN_DENSE_27B: u64 = 34_816;
 /// 35B-A3B sparse MoE: 10 full-attention layers × 2 KV heads.
 const KV_PER_TOKEN_35B_A3B: u64 = 10_880;
+/// Qwen4 35B-A3B: the same 10 attention layers of 2 KV heads × 256 as the
+/// 3.6 MoE (10,880), plus its sparse-attention indexer's keys, 256 per layer
+/// (2,720). llama-server reported 1,360 + 340 MiB at 128k, which is this.
+const KV_PER_TOKEN_QWEN4_35B_A3B: u64 = 13_600;
 /// Gemma 4 12B: 48 layers, of which only 8 are full attention (the other 40
 /// are sliding-window 1024). Those 8 use a single KV head at head_dim 512:
 /// 8 × 2 × 1 × 512 = 8192 elements × 34/32 = 8704 — half the 9B's per-token
@@ -341,6 +395,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 8 GB VRAM — the default recommendation
         ModelInfo {
@@ -361,6 +417,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 572_129_280,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 12 GB VRAM — the mid 9B, for cards that can't hold Q8
         ModelInfo {
@@ -380,6 +438,41 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 1_080_688_640,
+            ple: None,
+            mtp_draft_max: None,
+        },
+        // 16 GB VRAM with 32 GB of RAM — Qwen4 35B-A3B in ISTA-DASLab's
+        // GSQ-RCO IQ2_S (ISTA put it at 95% of the full model on their
+        // benchmarks). It needs llama.cpp's fit to move experts to RAM on a
+        // 16 GB card: on an RX 9070 XT at 256k, 20 of its 40 layers' experts
+        // went to RAM and it decoded at 69 tok/s (56 with the window full),
+        // and at 128k with 10 layers in RAM at 88 tok/s with 1,136 tok/s
+        // prefill. model-eval had it level with Bonsai on accuracy and about
+        // 30% faster. Bonsai is the pick where RAM is short.
+        ModelInfo {
+            id: "Qwen4-35B-A3B-GSQ-RCO-IQ2_S".to_string(),
+            filename: "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf".to_string(),
+            url: "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/38e9fe264223145a2c0b52e77d569da0a1161e9f/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+                .to_string(),
+            sha256: "d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11".to_string(),
+            size_bytes: 13_386_391_840,
+            description: "Qwen4 35B-A3B — recommended for 16 GB VRAM with 32 GB RAM (~26 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
+            mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
+            // `blk.40`, 0.49 GB, loaded only with MTP on.
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_QWEN4_35B_A3B,
+            expert_bytes: Some(10_531_897_344),
+            // BF16 `token_embd`, beside a separate `output.weight`.
+            cpu_weight_bytes: 1_017_118_720,
+            ple: Some(qwen4_35b_a3b_ngram()),
+            // Drafts of 1 and 2 beat 3 here: 65 tok/s against 58 with an
+            // empty context, as llama-toolchest found at 128k filled.
+            mtp_draft_max: Some(2),
         },
         // 16 GB VRAM — Ternary Bonsai 2.5 27B: Qwen 3.8 27B in PrismML's
         // ternary format, in the Q2_0 packing stock llama.cpp runs (the
@@ -397,7 +490,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
                 .to_string(),
             sha256: "b0f83de8481c3200c529aef5fb495dbfedf2a4a3f017f7a3ea0a69c67be1d306".to_string(),
             size_bytes: 7_912_178_944,
-            description: "Ternary Bonsai 2.5 27B — recommended for 16 GB VRAM (~7.9 GB)"
+            description: "Ternary Bonsai 2.5 27B — for 16 GB VRAM, all on the GPU (~7.9 GB)"
                 .to_string(),
             downloaded: false,
             legacy: false,
@@ -409,6 +502,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
             cpu_weight_bytes: 357_580_800,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 16 GB VRAM — alternative: Gemma 4 12B at Q6, the default before
         // Bonsai. Its KV costs a quarter of a 27B's per token and its
@@ -443,6 +538,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_GEMMA4_12B,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: Some(4),
         },
         // 24 GB VRAM — sparse MoE, the recommended large model
         ModelInfo {
@@ -463,6 +560,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: Some(15_474_884_608),
             cpu_weight_bytes: 540_344_320,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 24 GB VRAM — dense alternative for those who want it. Was
         // `Qwen3.8-27B-IQ4_NL` until Unsloth dropped that quant from the
@@ -485,6 +584,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
             cpu_weight_bytes: 546_304_000,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 32 GB VRAM — the same sparse MoE the 24 GB tier defaults to, but at
         // Q5 instead of IQ4. A 32 GB card was previously handed the 24 GB pick
@@ -508,6 +609,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: Some(23_903_338_496),
             cpu_weight_bytes: 540_344_320,
+            ple: None,
+            mtp_draft_max: None,
         },
         // 32 GB VRAM — dense alternative. Q4_K_XL needs this tier to breathe:
         // on a 24 GB card it reaches the same 128k rung as UD-IQ4_XS with only
@@ -531,6 +634,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
             cpu_weight_bytes: 715_161_600,
+            ple: None,
+            mtp_draft_max: None,
         },
     ]
 }
@@ -559,6 +664,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: None,
         },
         ModelInfo {
             id: "Qwen3.5-4B-Q6_K".to_string(),
@@ -577,6 +684,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: None,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q4_K_M".to_string(),
@@ -596,6 +705,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 572_129_280,
+            ple: None,
+            mtp_draft_max: None,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q5_K_M".to_string(),
@@ -615,6 +726,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 699_269_120,
+            ple: None,
+            mtp_draft_max: None,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q6_K".to_string(),
@@ -633,6 +746,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 834_355_200,
+            ple: None,
+            mtp_draft_max: None,
         },
         ModelInfo {
             id: "Qwen3.5-9B-Q8_0".to_string(),
@@ -651,6 +766,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 1_080_688_640,
+            ple: None,
+            mtp_draft_max: None,
         },
         // Superseded at the 16 GB tier by the dense Qwen 3.8 27B, which
         // fits three times the parameters in less VRAM. Kept so an existing
@@ -672,6 +789,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
             cpu_weight_bytes: 2_034_237_440,
+            ple: None,
+            mtp_draft_max: None,
         },
         // Unsloth removed this quant from the repo's `main`, so it is pinned
         // to an older revision that still has it, not the one the other
@@ -694,6 +813,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
             cpu_weight_bytes: 715_161_600,
+            ple: None,
+            mtp_draft_max: None,
         },
         // Superseded by Qwen 3.8 27B, which is the same architecture at a
         // near-identical footprint. Kept so a 16 GB download isn't lost.
@@ -714,6 +835,8 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
             expert_bytes: None,
             cpu_weight_bytes: 715_161_600,
+            ple: None,
+            mtp_draft_max: None,
         },
     ]
 }
@@ -745,6 +868,31 @@ fn is_sibling_drafter(filename: &str) -> bool {
     full_registry()
         .iter()
         .any(|m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == filename))
+}
+
+/// The `--ple` table the GGUF named `filename` loads beside its weights.
+pub fn ple_for(filename: &str) -> Option<CompanionFile> {
+    full_registry()
+        .into_iter()
+        .find(|m| m.filename == filename)
+        .and_then(|m| m.ple)
+}
+
+/// Whether `filename` is a file some registry model loads beside its
+/// weights, rather than a model: a sibling drafter or an n-gram table.
+fn is_companion_file(filename: &str) -> bool {
+    is_sibling_drafter(filename)
+        || full_registry()
+            .iter()
+            .any(|m| m.ple.as_ref().is_some_and(|p| p.filename == filename))
+}
+
+/// `--spec-draft-n-max` for the GGUF named `filename`, when it has its own.
+pub fn mtp_draft_max_for(filename: &str) -> Option<u32> {
+    full_registry()
+        .into_iter()
+        .find(|m| m.filename == filename)
+        .and_then(|m| m.mtp_draft_max)
 }
 
 // --- Context-size recommendation ----------------------------------------
@@ -1251,6 +1399,8 @@ pub fn imported_model_info(path: &Path) -> ModelInfo {
         kv_bytes_per_token,
         expert_bytes: None,
         cpu_weight_bytes: 0,
+        ple: None,
+        mtp_draft_max: None,
     }
 }
 
@@ -1296,7 +1446,13 @@ impl ModelManager {
         let mut registry = full_registry();
         for model in &mut registry {
             let path = self.models_dir.join(&model.filename);
-            model.downloaded = path.exists();
+            // Without its table the model can't start, so it isn't ready:
+            // the download button then fetches what's missing.
+            let table_ok = model
+                .ple
+                .as_ref()
+                .is_none_or(|t| self.models_dir.join(&t.filename).exists());
+            model.downloaded = path.exists() && table_ok;
         }
         // Surface user-imported standalone GGUFs with real header metadata so
         // they appear in Settings → Models alongside catalog models.
@@ -1307,7 +1463,7 @@ impl ModelManager {
                 let is_standalone = name.ends_with(".gguf")
                     && !name.ends_with(".partial")
                     && !name.contains("mmproj")
-                    && !is_sibling_drafter(&name);
+                    && !is_companion_file(&name);
                 if is_standalone && !registry.iter().any(|m| m.filename == name) {
                     imported.push(imported_model_info(&entry.path()));
                 }
@@ -1348,7 +1504,7 @@ impl ModelManager {
                 if name.ends_with(".gguf")
                     && !name.ends_with(".partial")
                     && !name.contains("mmproj")
-                    && !is_sibling_drafter(&name)
+                    && !is_companion_file(&name)
                 {
                     return Some(entry.path());
                 }
@@ -1386,6 +1542,14 @@ impl ModelManager {
         };
         let draft_path = self.models_dir.join(filename);
         draft_path.exists().then_some(draft_path)
+    }
+
+    /// Path to the `--ple` table `model_path` loads, when the model has one
+    /// and it is on disk.
+    pub fn find_ple_for_model(&self, model_path: &Path) -> Option<PathBuf> {
+        let model_filename = model_path.file_name()?.to_string_lossy().to_string();
+        let table = self.models_dir.join(ple_for(&model_filename)?.filename);
+        table.exists().then_some(table)
     }
 
     /// Core resumable download: streams `url` into `partial_path` (resuming from
@@ -1662,6 +1826,32 @@ impl ModelManager {
             }
         }
 
+        if let Some(table) = &model.ple {
+            let (table_path, fetched) = self
+                .download_file(
+                    client,
+                    sink,
+                    &table.url,
+                    &table.filename,
+                    table.size_bytes,
+                    "Downloading n-gram table",
+                )
+                .await?;
+            if fetched {
+                info!("Verifying n-gram table SHA256...");
+                verify_sha256(
+                    &table_path,
+                    &table.sha256,
+                    Some(&self.bus),
+                    sink,
+                    &dl_key,
+                    Some(&table.filename),
+                    "Verifying n-gram table",
+                )
+                .await?;
+            }
+        }
+
         if let MtpSource::Sibling {
             filename,
             url,
@@ -1840,6 +2030,19 @@ impl ModelManager {
                     if draft_path.exists() {
                         let _ = fs::remove_file(&draft_path).await;
                         info!("Deleted unreferenced sibling MTP drafter: {}", draft);
+                    }
+                }
+            }
+
+            if let Some(table) = &deleted.ple {
+                let still_used = remaining
+                    .iter()
+                    .any(|m| m.ple.as_ref().is_some_and(|p| p.filename == table.filename));
+                if !still_used {
+                    let table_path = self.models_dir.join(&table.filename);
+                    if table_path.exists() {
+                        let _ = fs::remove_file(&table_path).await;
+                        info!("Deleted unreferenced n-gram table: {}", table.filename);
                     }
                 }
             }
@@ -2176,13 +2379,15 @@ mod tests {
     #[test]
     fn model_registry_has_expected_entries() {
         let models = model_registry();
-        assert_eq!(models.len(), 9);
+        assert_eq!(models.len(), 10);
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"Qwen3.5-4B-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.5-9B-IQ4_NL"));
         assert!(ids.contains(&"Qwen3.5-9B-UD-Q6_K_XL"));
-        // 16 GB: Bonsai by default, Gemma 4 12B as the opt-in.
+        // 16 GB: Qwen4 partly in RAM, or Bonsai on the GPU alone; Gemma 4
+        // 12B as the opt-in.
+        assert!(ids.contains(&"Qwen4-35B-A3B-GSQ-RCO-IQ2_S"));
         assert!(ids.contains(&"Ternary-Bonsai-2.5-27B-Q2_0-mtp"));
         assert!(ids.contains(&"gemma-4-12b-it-UD-Q6_K_XL"));
         // 24 GB: sparse default plus the dense opt-in.
@@ -2244,6 +2449,7 @@ mod tests {
             "Qwen3.8-27B-UD-Q4_K_XL",
             "Qwen3.8-27B-IQ4_NL", // legacy, but the head is still in the file
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp", // the `-mtp` file: 3.8's head at blk.64
+            "Qwen4-35B-A3B-GSQ-RCO-IQ2_S", // blk.40
         ];
         const SIBLING: &[&str] = &["gemma-4-12b-it-UD-Q6_K_XL"];
         for model in full_registry() {
@@ -2295,6 +2501,47 @@ mod tests {
                 - fixed_vram_bytes(model, FitOptions::default()),
             MTP_FIXED_BYTES + GEMMA4_12B_MTP_SIZE
         );
+    }
+
+    /// Qwen4's n-gram table is not a model either, and a Qwen4 without it
+    /// isn't downloaded: llama-server can't start it.
+    #[tokio::test]
+    async fn the_ngram_table_is_part_of_the_model_not_one() {
+        let dir = temp_dir("ngram_table");
+        let mgr = ModelManager {
+            models_dir: dir.clone(),
+            cancel_flag: Arc::new(Mutex::new(false)),
+            bus: EventBus::default(),
+            active: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let qwen4 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen4-35B-A3B-GSQ-RCO-IQ2_S")
+            .unwrap();
+        let table = qwen4.ple.clone().expect("Qwen4 has an n-gram table");
+        assert!(is_companion_file(&table.filename));
+        assert_eq!(ple_for(&qwen4.filename), Some(table.clone()));
+        assert_eq!(mtp_draft_max_for(&qwen4.filename), Some(2));
+
+        let downloaded = |models: Vec<ModelInfo>| {
+            models
+                .into_iter()
+                .find(|m| m.id == qwen4.id)
+                .unwrap()
+                .downloaded
+        };
+        fs::write(dir.join(&qwen4.filename), b"m").await.unwrap();
+        assert!(!downloaded(mgr.list_models().await));
+        assert_eq!(mgr.find_ple_for_model(&dir.join(&qwen4.filename)), None);
+        fs::write(dir.join(&table.filename), b"t").await.unwrap();
+        assert!(downloaded(mgr.list_models().await));
+        assert_eq!(
+            mgr.find_ple_for_model(&dir.join(&qwen4.filename)),
+            Some(dir.join(&table.filename))
+        );
+
+        mgr.delete_model(&qwen4.filename).await.unwrap();
+        assert!(!dir.join(&table.filename).exists());
     }
 
     /// A drafter sitting in the models dir is not a model. `read_dir` order is
@@ -2472,6 +2719,8 @@ mod tests {
             kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
             expert_bytes: None,
             cpu_weight_bytes: 0,
+            ple: None,
+            mtp_draft_max: None,
         }
     }
 

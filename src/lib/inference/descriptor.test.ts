@@ -69,6 +69,30 @@ describe('resolveBackendDescriptor — local', () => {
 		expect(d.reasoningEffort?.levels).toEqual(['low', 'medium', 'xhigh']);
 	});
 
+	it("gives Qwen4 its own sampling and effort levels, never 'off' beside enable_thinking", () => {
+		setActiveLocalModel('Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf');
+		const d = resolveBackendDescriptor();
+		expect(d.qwenTuning).toBe(true);
+		expect(d.samplingFamily).toBe('qwen4');
+		expect(d.reasoningEffort?.levels).toEqual(['low', 'high', 'xhigh']);
+		expect(d.reasoningEffort?.modelDefault).toBe('high');
+		expect(getSamplingParams(d, { thinkingEnabled: true, codeContext: true })).toEqual({
+			temperature: 1.0,
+			top_p: 0.95,
+			top_k: 20,
+			min_p: 0.0,
+			presence_penalty: 0.0
+		});
+		// The template raises on `enable_thinking: false` with any effort.
+		expect(getChatTemplateKwargs(d, false, 'xhigh')).toEqual({ enable_thinking: false });
+		expect(getChatTemplateKwargs(d, true, 'xhigh')).toEqual({
+			enable_thinking: true,
+			reasoning_effort: 'xhigh'
+		});
+		// Qwen 3.8's `medium` is not a Qwen4 level, so the model default stands.
+		expect(getChatTemplateKwargs(d, true, 'medium')).toEqual({ enable_thinking: true });
+	});
+
 	it('uses Gemma 4 sampling without Qwen presence_penalty for local Gemma 4 models', () => {
 		setActiveLocalModel('gemma-4-12b-it-UD-Q6_K_XL.gguf');
 		const d = resolveBackendDescriptor();

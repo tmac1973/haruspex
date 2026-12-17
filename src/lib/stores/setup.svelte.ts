@@ -44,6 +44,10 @@ export interface HardwareInfo {
 	/** Multi-token prediction stays on, unless its draft context would leave
 	 *  the desktop too little VRAM at that context (`models::wizard_mtp_for`). */
 	recommended_mtp: boolean;
+	/** The recommended model runs with part of itself in system RAM, so
+	 *  picking it turns "Let models use system RAM" on
+	 *  (`hardware::spill_recommendation`). */
+	recommended_spill: boolean;
 	/** A bigger MoE model to offer beside the recommendation. `spill`: with
 	 *  its experts in system RAM (`hardware::offload_alternative`); otherwise
 	 *  whole, on integrated graphics, where it runs about as fast as the
@@ -198,6 +202,16 @@ export async function setSelectedModel(id: string): Promise<void> {
 		offloadChosen = false;
 		if (hardware?.offload_alternative?.spill) updateSettings({ allowSpillToSystemRam: false });
 	}
+	// Sized for RAM spill, which `recommended_context_size` (GPU only) can't redo.
+	if (hardware?.recommended_spill) {
+		const {
+			recommended_quant: rec,
+			recommended_context_size: ctx,
+			recommended_mtp: mtp
+		} = hardware;
+		updateSettings({ allowSpillToSystemRam: id === rec });
+		if (id === rec) return updateSettings({ contextSize: ctx, mtpEnabled: mtp });
+	}
 	// Re-derive the recommended context for the newly chosen model — picking a
 	// larger model than the hardware recommendation needs a smaller context to
 	// stay within VRAM, so we can't keep the recommended model's value.
@@ -229,7 +243,8 @@ export async function detectHardware(): Promise<void> {
 		selectedModel = hardware.recommended_quant;
 		updateSettings({
 			contextSize: hardware.recommended_context_size,
-			mtpEnabled: hardware.recommended_mtp
+			mtpEnabled: hardware.recommended_mtp,
+			...(hardware.recommended_spill ? { allowSpillToSystemRam: true } : {})
 		});
 		models = await invoke<ModelInfo[]>('list_models');
 	} catch (e) {

@@ -180,7 +180,8 @@ const TABLE: Record<string, Handler> = {
 		available_ram_mb: 24576,
 		recommended_quant: 'Q4_K_M',
 		recommended_context_size: 32768,
-		recommended_mtp: true
+		recommended_mtp: true,
+		recommended_spill: false
 	}),
 	recommended_context_size: () => 32768,
 	models_wizard_mtp: () => true,

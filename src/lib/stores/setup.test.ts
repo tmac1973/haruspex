@@ -154,6 +154,49 @@ describe('offload alternative', () => {
 	});
 });
 
+describe('a recommendation that runs partly in RAM', () => {
+	beforeEach(async () => {
+		updateSettings({ allowSpillToSystemRam: false });
+		ipc({
+			hardware_detect: () => ({
+				gpu_available: true,
+				gpu_name: 'GPU',
+				gpu_api: 'vulkan',
+				gpu_vram_mb: 16303,
+				gpu_integrated: false,
+				gpu_integrated_slow: false,
+				total_ram_mb: 64000,
+				available_ram_mb: 40000,
+				recommended_quant: 'Qwen4-35B-A3B-GSQ-RCO-IQ2_S',
+				recommended_context_size: 262144,
+				recommended_mtp: true,
+				recommended_spill: true,
+				offload_alternative: null
+			}),
+			list_models: () => [],
+			recommended_context_size: () => 131072,
+			models_wizard_mtp: () => false
+		});
+		await detectHardware();
+	});
+
+	it('turns on system RAM with it', () => {
+		expect(getSettings().allowSpillToSystemRam).toBe(true);
+		expect(getSettings().contextSize).toBe(262144);
+	});
+
+	it('turns it off for another model, and back on with the recommendation', async () => {
+		await setSelectedModel('Ternary-Bonsai-2.5-27B-Q2_0-mtp');
+		expect(getSettings().allowSpillToSystemRam).toBe(false);
+		expect(getSettings().contextSize).toBe(131072);
+		expect(getSettings().mtpEnabled).toBe(false);
+		await setSelectedModel('Qwen4-35B-A3B-GSQ-RCO-IQ2_S');
+		expect(getSettings().allowSpillToSystemRam).toBe(true);
+		expect(getSettings().contextSize).toBe(262144);
+		expect(getSettings().mtpEnabled).toBe(true);
+	});
+});
+
 describe('startDownload', () => {
 	it('moves on to the test step when the download finishes', async () => {
 		mocks.download.mockResolvedValue(undefined);

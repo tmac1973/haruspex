@@ -115,6 +115,12 @@ pub struct ServerConfig {
     /// separate file rather than inside the weights. `None` for a bundled
     /// head, which needs no `--model-draft`.
     pub mtp_draft_path: Option<String>,
+    /// `--spec-draft-n-max` with MTP on, when the model has its own
+    /// (`ModelInfo::mtp_draft_max`); `None` leaves llama.cpp's default.
+    pub mtp_draft_max: Option<u32>,
+    /// The `--ple` table the model loads beside its weights (Qwen4's n-gram
+    /// embedding), when it has one.
+    pub ple_path: Option<String>,
     /// Load the vision projector onto the CPU backend (`--no-mmproj-offload`)
     /// instead of the GPU. Frees the projector's VRAM (0.9-1.2 GB for the
     /// models we ship) for the KV cache, at the cost of a slower encode on
@@ -144,6 +150,8 @@ impl Default for ServerConfig {
             parallel: 1,
             mtp: false,
             mtp_draft_path: None,
+            mtp_draft_max: None,
+            ple_path: None,
             mmproj_on_cpu: false,
             cors_origin: None,
             kv_cache_quant: haruspex_core::models::KvCacheQuant::Q8_0
@@ -181,6 +189,11 @@ impl ServerConfig {
             "--host".to_string(),
             sidecar_util::LOOPBACK.to_string(),
         ];
+
+        if let Some(table) = self.ple_path.as_ref() {
+            args.push("--ple".to_string());
+            args.push(table.clone());
+        }
 
         if self.parallel > 1 {
             // Each stream gets the whole context the user chose: the pool is
@@ -224,12 +237,12 @@ impl ServerConfig {
                 // nothing".
                 args.push("--spec-draft-ngl".to_string());
                 args.push("all".to_string());
-                // 4 is what Unsloth's drafter card recommends; llama.cpp
-                // defaults to 3. Scoped to the sibling path because that's
-                // where the recommendation comes from — the bundled-head 27B
-                // has no measurement behind changing it.
+            }
+            // Per model, from its registry entry: 4 for Gemma's drafter (its
+            // card's advice), 2 for Qwen4, llama.cpp's 3 for the rest.
+            if let Some(n) = self.mtp_draft_max {
                 args.push("--spec-draft-n-max".to_string());
-                args.push("4".to_string());
+                args.push(n.to_string());
             }
             // The type name is `draft-mtp` — a bare `mtp` is rejected as an
             // unknown speculative type.
@@ -1333,6 +1346,18 @@ fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
     // Both have to agree: the user hasn't turned it off AND this GGUF
     // actually has a head to draft from.
     let mtp_on = options.mtp && mtp_usable;
+    // The table sits beside the weights. Without it llama.cpp looks for the
+    // model's second split file, fails, and the start says why.
+    let ple_path = haruspex_core::models::ple_for(&filename).and_then(|table| {
+        let path = Path::new(model_path).with_file_name(&table.filename);
+        if !path.exists() {
+            warn!(
+                "n-gram table {} is not beside {filename}; re-run the download to fetch it",
+                table.filename
+            );
+        }
+        path.exists().then(|| path.to_string_lossy().to_string())
+    });
     // With offload on, assume the whole file may land in RAM: fit decides how
     // much actually does, and over-counting only shrinks the prompt cache.
     let offloaded_bytes = if options.ram_offload {
@@ -1356,6 +1381,8 @@ fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
         .to_string(),
         mtp: mtp_on,
         mtp_draft_path: if mtp_on { draft_path } else { None },
+        mtp_draft_max: haruspex_core::models::mtp_draft_max_for(&filename),
+        ple_path,
         mmproj_on_cpu: options.mmproj_on_cpu,
         cors_origin: cors_origin.clone(),
         extra_args: options.extra_args.clone(),
@@ -1774,6 +1801,7 @@ mod tests {
         let cfg = ServerConfig {
             mtp: true,
             mtp_draft_path: Some("/models/mtp-draft.gguf".to_string()),
+            mtp_draft_max: Some(4),
             ..Default::default()
         };
         let args = cfg.build_args("/models/target.gguf");
@@ -1809,11 +1837,31 @@ mod tests {
         let args = cfg.build_args("/models/target.gguf");
         assert!(!args.iter().any(|a| a == "--model-draft"));
         assert!(args.iter().any(|a| a == "draft-mtp"));
-        // The draft-tuning flags ride with the sibling drafter, not with MTP
-        // in general: there is no separate drafter here to offload, and no
-        // measurement behind moving this model off llama.cpp's defaults.
+        // `--spec-draft-ngl` rides with the sibling drafter: there is no
+        // separate drafter here to offload. The draft length is the model's
+        // own, and this one has none, so llama.cpp's default stands.
         assert!(!args.iter().any(|a| a == "--spec-draft-ngl"));
         assert!(!args.iter().any(|a| a == "--spec-draft-n-max"));
+    }
+
+    /// Qwen4 drafts 2 ahead and loads its n-gram table with `--ple`.
+    #[test]
+    fn a_model_s_draft_length_and_table_reach_the_command_line() {
+        let cfg = ServerConfig {
+            mtp: true,
+            mtp_draft_max: Some(2),
+            ple_path: Some("/models/ngram.gguf".to_string()),
+            ..Default::default()
+        };
+        let args = cfg.build_args("/models/target.gguf");
+        let at = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(at("--spec-draft-n-max"), "2");
+        assert_eq!(at("--ple"), "/models/ngram.gguf");
+        assert!(!args.iter().any(|a| a == "--model-draft"));
+        // With MTP off the draft length goes too; the table never does.
+        let off = ServerConfig { mtp: false, ..cfg }.build_args("/models/target.gguf");
+        assert!(!off.iter().any(|a| a == "--spec-draft-n-max"));
+        assert!(off.iter().any(|a| a == "--ple"));
     }
 
     /// The MTP fallback clears `mtp`; the draft path must go quiet with it

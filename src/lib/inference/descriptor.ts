@@ -111,6 +111,20 @@ export const KNOWN_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'];
  * have no `reasoning_effort` variable at all — only `enable_thinking` — so
  * they are deliberately absent rather than listed with an empty vocabulary.
  */
+/**
+ * Qwen4's template takes `xhigh`, `high`, `low` and `off`, defaulting to
+ * `high`. `off` is left out: it means thinking off, which the thinking toggle
+ * sends as `enable_thinking: false`, and the template raises an error when
+ * the two are sent together.
+ */
+const QWEN4_EFFORT: EffortCaps = {
+	transport: 'template-kwarg',
+	kwarg: 'reasoning_effort',
+	levels: ['low', 'high', 'xhigh'],
+	modelDefault: 'high',
+	mandatory: false
+};
+
 const QWEN_38_EFFORT: EffortCaps = {
 	transport: 'template-kwarg',
 	kwarg: 'reasoning_effort',
@@ -228,6 +242,7 @@ function normalizeId(id: string): string {
  * Gemma 4 uses its own published profile (top_k=64, no presence_penalty).
  */
 const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
+	['qwen4', { family: 'qwen4', qwen: true, effort: QWEN4_EFFORT }],
 	['qwen3827b', { family: 'qwen-dense-27b', qwen: true, effort: QWEN_38_EFFORT }],
 	// Ternary Bonsai 2.5 27B is Qwen 3.8 27B, quantized: its template and
 	// published sampling are the dense 27B's, but no "qwen" is in its name.

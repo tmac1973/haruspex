@@ -35,6 +35,10 @@ pub struct HardwareInfo {
     /// draft context would leave the desktop too little VRAM at the
     /// recommended context (`models::wizard_mtp_for`).
     pub recommended_mtp: bool,
+    /// The recommended model runs with part of itself in system RAM, so the
+    /// wizard turns "Let models use system RAM" on with it. See
+    /// [`spill_recommendation`].
+    pub recommended_spill: bool,
     /// A bigger MoE model the wizard can offer beside the recommendation,
     /// running with its experts in system RAM. See [`offload_alternative`].
     pub offload_alternative: Option<OffloadAlternative>,
@@ -48,6 +52,37 @@ pub struct OffloadAlternative {
     /// on integrated graphics, where the whole model already sits in shared
     /// memory and is offered for being about as fast as the small one.
     pub spill: bool,
+}
+
+/// The model a 16 GB card gets when the machine has the RAM to hold part of
+/// it: Qwen4 35B-A3B, with llama.cpp's fit moving experts to RAM.
+const SPILL_RECOMMENDED: &str = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S";
+/// What the tier table gives a 16 GB card, all on the GPU: where
+/// [`SPILL_RECOMMENDED`] takes over when there is RAM for it.
+const SPILL_REPLACES: &str = "Ternary-Bonsai-2.5-27B-Q2_0-mtp";
+
+/// Qwen4 35B-A3B and its context, in place of the 16 GB tier's all-GPU
+/// model, when the card is discrete and the machine has 32 GB of RAM or
+/// more. On an RX 9070 XT it decoded at 69 tok/s at 256k with half its
+/// experts in RAM, faster than Bonsai on the GPU alone, and scored level
+/// with it.
+fn spill_recommendation(
+    vram_mb: Option<u64>,
+    integrated: bool,
+    total_ram_mb: u64,
+    tier_pick: &str,
+) -> Option<u32> {
+    let vram_mb = vram_mb.filter(|_| !integrated)?;
+    if tier_pick != SPILL_REPLACES || total_ram_mb < OFFLOAD_MIN_RAM_MB {
+        return None;
+    }
+    let mb = 1024 * 1024;
+    crate::models::expert_offload_context(
+        SPILL_RECOMMENDED,
+        vram_mb * mb,
+        crate::models::ram_offload_budget(total_ram_mb * mb),
+        crate::models::FitOptions::with_mtp(true),
+    )
 }
 
 /// The MoE the wizard offers with its experts in system RAM.
@@ -141,7 +176,7 @@ const QUANT_BY_VRAM_MB: &[(u64, &str)] = &[
     (7168, "Qwen3.5-4B-IQ4_NL"),                // < ~8 GB
     (11264, "Qwen3.5-9B-IQ4_NL"),               // ~8–12 GB (default tier)
     (15360, "Qwen3.5-9B-UD-Q6_K_XL"),           // ~12–16 GB
-    (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB (Gemma 4 12B is opt-in)
+    (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB; Qwen4 with 32 GB RAM (see spill_recommendation)
     (31744, "Qwen3.6-35B-A3B-UD-IQ4_NL"),       // ~24–32 GB → sparse MoE (dense 27B is opt-in)
     (u64::MAX, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),   // 32 GB+ → the same MoE at Q5
 ];
@@ -165,6 +200,8 @@ struct Recommendation {
     quant: &'static str,
     context_size: u32,
     mtp: bool,
+    /// Part of the model goes to system RAM (see [`spill_recommendation`]).
+    spill: bool,
     memory_mb: Option<u64>,
     integrated_slow: bool,
     alternative: Option<OffloadAlternative>,
@@ -193,6 +230,22 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
     } else {
         tier_lookup(QUANT_BY_VRAM_MB, memory_mb.unwrap_or(available_ram_mb))
     };
+    // Unified memory has no "system RAM" apart from the GPU's to spill to.
+    if let Some(context_size) =
+        spill_recommendation(memory_mb, gpu.integrated || unified, total_ram_mb, quant)
+    {
+        // The draft context is small beside what fit moves to RAM, so MTP
+        // stays on, and there is no MoE to offer beside an MoE.
+        return Recommendation {
+            quant: SPILL_RECOMMENDED,
+            context_size,
+            mtp: true,
+            spill: true,
+            memory_mb,
+            integrated_slow,
+            alternative: None,
+        };
+    }
     // Context: computed per-model from the quant's weights, projector and
     // per-token KV growth against the memory found (see
     // `models::recommended_context_for`). Slow integrated graphics are sized
@@ -227,6 +280,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
         quant,
         context_size,
         mtp,
+        spill: false,
         memory_mb,
         integrated_slow,
         alternative,
@@ -264,6 +318,7 @@ fn detect_hardware_with(devices: Option<&[VulkanDevice]>) -> HardwareInfo {
         recommended_quant: rec.quant.to_string(),
         recommended_context_size: rec.context_size,
         recommended_mtp: rec.mtp,
+        recommended_spill: rec.spill,
         offload_alternative: rec.alternative,
     }
 }
@@ -876,6 +931,7 @@ mod tests {
             "Qwen3.5-9B-IQ4_NL",
             "Qwen3.5-9B-UD-Q6_K_XL",
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp",
+            SPILL_RECOMMENDED,
             "Qwen3.6-35B-A3B-UD-IQ4_NL",
             "Qwen3.6-35B-A3B-UD-Q5_K_XL",
         ];
@@ -960,21 +1016,45 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
         }
     }
 
-    /// A 16 GB card gets Bonsai at 128k with MTP off: with it on, the server
-    /// leaves the desktop less than the wizard's allowance. A 24 GB card's
-    /// recommendation has no head, so MTP stays on and changes nothing.
+    /// A 16 GB card with too little RAM for Qwen4 gets Bonsai at 128k with
+    /// MTP off: with it on, the server leaves the desktop less than the
+    /// wizard's allowance. A 24 GB card's recommendation has no head, so MTP
+    /// stays on and changes nothing.
     #[test]
     fn a_16_gb_card_gets_the_bigger_context_and_mtp_off() {
-        let rec = recommend(&gpu("AMD Radeon RX 9070 XT", 16_303, false), 65_536, 50_000);
+        let rec = recommend(&gpu("AMD Radeon RX 9070 XT", 16_303, false), 16_000, 10_000);
         assert_eq!(rec.quant, "Ternary-Bonsai-2.5-27B-Q2_0-mtp");
         assert_eq!(rec.context_size, 131_072);
         assert!(!rec.mtp);
+        assert!(!rec.spill);
         let rec = recommend(
             &gpu("AMD Radeon RX 7900 XTX", 24_110, false),
             65_536,
             50_000,
         );
         assert!(rec.mtp);
+    }
+
+    /// With 32 GB of RAM a 16 GB card gets Qwen4 at 256k, part of it in RAM,
+    /// MTP on, and no second MoE beside it. Not on an iGPU, where the RAM is
+    /// the GPU's memory already, nor on a 24 GB card, whose tier has its own.
+    #[test]
+    fn a_16_gb_card_with_32_gb_of_ram_gets_qwen4_in_ram() {
+        let rec = recommend(&gpu("AMD Radeon RX 9070 XT", 16_303, false), 31_900, 20_000);
+        assert_eq!(rec.quant, SPILL_RECOMMENDED);
+        assert_eq!(rec.context_size, 262_144);
+        assert!(rec.spill && rec.mtp);
+        assert_eq!(rec.alternative, None);
+
+        let rec = recommend(
+            &gpu("AMD Radeon RX 7900 XTX", 24_110, false),
+            65_536,
+            50_000,
+        );
+        assert!(!rec.spill);
+        assert_ne!(rec.quant, SPILL_RECOMMENDED);
+        let rec = recommend(&gpu("AMD Radeon RX 9060 XT", 7_900, false), 65_536, 50_000);
+        assert!(!rec.spill);
     }
 
     #[test]
