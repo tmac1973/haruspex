@@ -9,9 +9,55 @@ Linux x86_64 tarball of it.
 
 The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
 holds the program, its sidecars and libraries, the web client (`build/`),
-a systemd unit and an AppArmor profile. It needs a glibc as new as
-Ubuntu 25.10's, which the release is built on. A few libraries come from
-the system, which a minimal install may not have:
+a systemd unit, an AppArmor profile and `install.sh`. It runs on Ubuntu
+24.04, Debian 13, Fedora 41 or anything newer with glibc 2.39 or later.
+
+```bash
+sha256sum -c haruspex-server-*.tar.gz.sha256
+tar -xzf haruspex-server-*.tar.gz
+cd haruspex-server-*-x86_64-unknown-linux-gnu
+sudo ./install.sh --pair laptop
+# open the printed link, then Ctrl-C; the service starts after
+```
+
+`install.sh` installs the libraries the sidecars take from the system (with
+apt on Debian and Ubuntu, dnf on Fedora and RHEL), copies the tarball to
+`/opt/haruspex-server`, makes the `haruspex` user, `/var/lib/haruspex-server`
+and `/srv/haruspex`, installs the systemd unit and, on Ubuntu, loads the
+AppArmor profile. Then it enables and starts the service. On another
+distribution it skips the libraries and names them; `--no-deps` skips them
+anywhere.
+
+`--pair NAME` pairs a browser as the administrator before the service
+starts. For a server several people sign in to, use `--add-user NAME`
+instead, which asks for a password; the first user is the administrator.
+Either works again later from the installed copy, which stops the service
+for the time it takes:
+
+```bash
+sudo /opt/haruspex-server/install.sh --add-user bob
+```
+
+The server listens on this computer only until a paired browser turns on
+Settings → Remote control's choice for other devices. `--bind-all` sets
+`bind-all = true` in `/etc/haruspex-server/config.toml` instead, so the
+pairing link works from another computer. `--workspaces DIR` moves users'
+folders the same way, and `--prefix DIR` the program. `--no-start` leaves
+the service stopped.
+
+To upgrade, run the new tarball's `install.sh`. It stops the service,
+replaces `/opt/haruspex-server` and starts it again; the data folder and
+config file stay as they are.
+
+To remove it, `sudo /opt/haruspex-server/install.sh --uninstall`. That
+keeps the data folder, the config file and `/srv/haruspex`. `--purge` also
+removes the first two and the `haruspex` user.
+
+### Install by hand
+
+A few libraries come from the system, which a minimal install may not have.
+On Fedora they are `libgomp opus alsa-lib pulseaudio-libs fontconfig
+freetype vulkan-loader mesa-vulkan-drivers git-core`.
 
 ```bash
 sudo apt install libgomp1 libopus0 libasound2t64 libpulse0 libfontconfig1 \
@@ -19,7 +65,6 @@ sudo apt install libgomp1 libopus0 libasound2t64 libpulse0 libfontconfig1 \
 ```
 
 ```bash
-sha256sum -c haruspex-server-*.tar.gz.sha256
 sudo mkdir -p /opt/haruspex-server
 sudo tar -xzf haruspex-server-*.tar.gz -C /opt/haruspex-server --strip-components=1
 sudo useradd --system --home-dir /var/lib/haruspex-server --shell /usr/sbin/nologin haruspex
@@ -27,6 +72,9 @@ sudo useradd --system --home-dir /var/lib/haruspex-server --shell /usr/sbin/nolo
 sudo install -d -o haruspex -g haruspex /srv/haruspex
 sudo cp /opt/haruspex-server/haruspex-server.service /etc/systemd/system/
 ```
+
+On Fedora, run `sudo restorecon -R /opt/haruspex-server` too, or SELinux
+stops systemd running a program unpacked from a home folder.
 
 On Ubuntu 24.04 and later, AppArmor stops unprivileged user namespaces,
 which the sandbox for `run_python` and `run_command` needs. Load the profile:
@@ -49,15 +97,17 @@ sudo systemctl enable --now haruspex-server
 For a server several people sign in to, add users instead of pairing
 (see "Set up folders and logins").
 
+### After installing
+
 Keep Code projects and chats' working folders in `/srv/haruspex`, made
-above. Nothing under `/var` (the service's home included) can be a working
+by the install. Nothing under `/var` (the service's home included) can be a working
 folder from a browser, and the data folder is hidden from the sandbox. On
 a server with users each gets `/srv/haruspex/<name>` of their own (see
 "Users"); with none, make project folders there that `haruspex` can write.
 
 The data folder is `/var/lib/haruspex-server`. The server listens on this
 computer only until a paired browser turns on Settings → Remote control's
-choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
+choice for other devices, or the config file sets `bind-all = true`.
 Logs go to `journalctl -u haruspex-server`.
 
 The server won't open a database a newer release has changed, so going

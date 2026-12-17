@@ -13,7 +13,8 @@ FROM ${BASE} AS unpack
 COPY haruspex-server-*.tar.gz /tmp/
 RUN mkdir -p /opt/haruspex-server \
     && tar -xzf /tmp/haruspex-server-*.tar.gz -C /opt/haruspex-server --strip-components=1 \
-    && rm /opt/haruspex-server/haruspex-server.service /opt/haruspex-server/apparmor-haruspex-server
+    && rm /opt/haruspex-server/haruspex-server.service /opt/haruspex-server/apparmor-haruspex-server \
+        /opt/haruspex-server/install.sh
 
 FROM ${BASE}
 ARG VERSION=dev
