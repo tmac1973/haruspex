@@ -9,6 +9,7 @@
 #     build/                     the web client
 #     haruspex-server.service    a systemd unit
 #     apparmor-haruspex-server   an AppArmor profile for Ubuntu
+#     install.sh                 installs or upgrades it to /opt (Debian, Ubuntu, Fedora)
 #     README.md                  docs/server.md
 #
 # The program finds the rest beside itself: its folder is the default
@@ -86,6 +87,7 @@ cp -a "$root/build" "$stage/build"
 
 packaging="$tauri/crates/haruspex-server/packaging"
 cp "$packaging/haruspex-server.service" "$packaging/apparmor-haruspex-server" "$stage/"
+install -m 755 "$packaging/install.sh" "$stage/install.sh"
 cp "$root/docs/server.md" "$stage/README.md"
 
 tarball="$out/$name.tar.gz"
