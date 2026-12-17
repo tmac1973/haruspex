@@ -300,7 +300,8 @@ else
     # (e.g. libggml-base.so.0.9.8 lingering next to 0.14.0). These families are
     # produced by llama.cpp; whisper's libwhisper*, koko's deps, and libpdfium
     # are owned elsewhere and left untouched. whisper.cpp shares this ggml set
-    # at runtime (llama's copy is authoritative — the soname stays .so.0).
+    # at runtime (llama's copy is authoritative — the soname is ggml's major,
+    # .so.1 since llama.cpp v1.0.0; see the whisper block).
     mkdir -p "$BINARIES_DIR/libs"
     rm -f "$BINARIES_DIR"/libs/libggml*.so* \
           "$BINARIES_DIR"/libs/libllama*.so* \
@@ -378,8 +379,14 @@ else
     # "already exists" check below does NOT dedup them — they'd be copied in
     # alongside llama's set. When llama's Vulkan backend is absent, whisper's
     # stale libggml-vulkan then becomes the active soname and ggml refuses to
-    # load it against llama's core → CPU-only. whisper-server links libggml.so.0
+    # load it against llama's core → CPU-only. whisper-server links libggml.so.1
     # and runs against llama's authoritative copy, so we never bundle whisper's.
+    #
+    # That only works while both pins carry the SAME ggml major, since the
+    # major is the soname. llama.cpp v1.0.0 moved ggml to 1.x (.so.1), so
+    # whisper.cpp must stay on v1.9.6 or later; an older whisper wants
+    # libggml.so.0, which the llama block above has just deleted. Bump the two
+    # pins together whenever ggml's major changes.
     mkdir -p "$BINARIES_DIR/libs"
 
     # Drop previously-bundled whisper-owned libs first, exactly as the llama
