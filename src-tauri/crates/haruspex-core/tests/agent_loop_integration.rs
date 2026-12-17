@@ -416,6 +416,77 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
     assert!(saw_phantom_nudge);
 }
 
+/// A reply with nothing in it is asked again once, and the turn carries on.
+#[tokio::test]
+async fn an_empty_reply_is_asked_again() {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
+        0 => (StatusCode::OK, sse_stream(&[], "stop", Some(usage(20, 0)))),
+        _ => (StatusCode::OK, sse_text(&["Here is the answer."])),
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s-empty",
+                "t-empty",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("hello")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.final_answer, "Here is the answer.");
+    let mut nudged = false;
+    while let Some(ev) = rx.try_recv() {
+        if matches!(ev.event, CoreEvent::Nudge { ref reason, .. } if reason == "empty_reply") {
+            nudged = true;
+        }
+    }
+    assert!(nudged);
+}
+
+/// A model that keeps sending nothing ends the turn with an error, not with
+/// an empty answer that reads as a finished turn.
+#[tokio::test]
+async fn a_turn_that_stays_empty_ends_with_an_error() {
+    let (base_url, _) = spawn_scripted_llm_with_status(|_, _| {
+        (StatusCode::OK, sse_stream(&[], "stop", Some(usage(20, 0))))
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s-blank",
+                "t-blank",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("hello")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(res.is_err(), "an empty answer fails the turn");
+
+    let mut errors = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::TurnError { message, .. } => errors.push(message),
+            CoreEvent::TurnComplete { .. } => panic!("an empty turn does not complete"),
+            _ => {}
+        }
+    }
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("empty reply"), "{}", errors[0]);
+}
+
 /// A turn whose final answer fails still ends: a view that waits for the
 /// turn's end (the Shell tab's prompt) would otherwise wait forever.
 #[tokio::test]
