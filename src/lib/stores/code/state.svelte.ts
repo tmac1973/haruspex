@@ -114,6 +114,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	});
 	coreTurnLive = false;
 	steering = $state<SteeringMessage[]>([]);
+	steeringSent = $state.raw<SteeringMessage[]>([]);
 	steeringDelivered = $state<DeliveredSteering[]>([]);
 	returnedSteering = $state<string[]>([]);
 	returnedImages = $state<string[]>([]);

@@ -47,6 +47,7 @@ function bareView(over: Partial<CodeSessionView> = {}): CodeSessionView {
 		streamingContent: '',
 		roundText: '',
 		steering: [],
+		steeringSent: [],
 		steeringDelivered: [],
 		returnedSteering: [],
 		returnedImages: [],

@@ -142,6 +142,7 @@ export class RemoteCodeSession implements CodeSessionView {
 	get steering(): S['steering'] {
 		return (this.state?.steering ?? []).map((text) => ({ text }));
 	}
+	readonly steeringSent: S['steeringSent'] = [];
 	readonly steeringDelivered: S['steeringDelivered'] = [];
 	readonly returnedSteering: string[] = [];
 	readonly returnedImages: string[] = [];

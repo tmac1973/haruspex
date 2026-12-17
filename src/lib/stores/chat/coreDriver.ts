@@ -322,6 +322,8 @@ export async function runLiveCoreChatTurn(args: {
 	onUsage?: (usage: CoreUsageUpdate) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice: (detail: string) => void;
+	/** The turn took the next `count` steering messages. */
+	onSteeringTaken?: (count: number) => void;
 	/** How the turn ended: core's stop reason, or null (`agentStopReason`). */
 	onComplete?: (stopReason: string | null) => void;
 }): Promise<string> {
@@ -352,6 +354,7 @@ export async function runLiveCoreChatTurn(args: {
 		onUsage: args.onUsage,
 		onToolStep: args.onToolStep,
 		onContextNotice: args.onContextNotice,
+		onSteeringTaken: args.onSteeringTaken,
 		onComplete: args.onComplete
 	}).catch((e: unknown) => {
 		if (e instanceof CoreTurnLostError) return null;

@@ -147,6 +147,8 @@
 		void pending.length;
 		void session.searchSteps.length;
 		void session.steering.length;
+		void session.steeringSent.length;
+		void session.steeringDelivered.length;
 		void allNotes.length;
 		if (!threadEl || tracker?.following === false) return;
 		queueMicrotask(() => {
@@ -400,6 +402,12 @@
 			>
 				×
 			</button>
+		</div>
+	{/each}
+	{#each session.steeringSent as steer, k (k)}
+		<div class="steer pending" title="Given to the agent at its next step.">
+			<span class="tag">Queued</span>
+			{@render steerBody(steer)}
 		</div>
 	{/each}
 	{#if session.pauseCheckpoint}

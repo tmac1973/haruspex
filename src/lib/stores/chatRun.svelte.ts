@@ -13,10 +13,12 @@ import { CheckpointGate } from '#lib/agent/checkpointGate.ts';
 
 export class ChatRun {
 	/**
-	 * Messages sent while the turn runs, given to the model at its next step.
-	 * See `AgentLoopOptions.takeSteering`.
+	 * Messages sent into the running turn that its next step has not taken
+	 * yet. Core holds them, so they can't be taken back.
 	 */
-	steering = $state<SteeringMessage[]>([]);
+	steering = $state.raw<SteeringMessage[]>([]);
+	/** Messages the running turn has taken; the saved thread shows them once it ends. */
+	steeringDelivered = $state<SteeringMessage[]>([]);
 	/**
 	 * Steering the turn ended without delivering (stopped, or typed after
 	 * its last step), for the input box to take back.
@@ -72,6 +74,7 @@ export class ChatRun {
 	begin(turnId: number): AbortSignal {
 		this.generating = true;
 		this.streamingContent = '';
+		this.steeringDelivered = [];
 		this.clearError();
 		this.currentTurnId = turnId;
 		this.abortController = new AbortController();
@@ -95,6 +98,7 @@ export class ChatRun {
 		this.generating = false;
 		this.waitingForSlot = false;
 		this.streamingContent = '';
+		this.steeringDelivered = [];
 		this.abortController = null;
 	}
 
@@ -111,12 +115,24 @@ export class ChatRun {
 		return this.checkpointGate.resolve(decision);
 	}
 
-	/** Queue a message for the running turn's next step. */
+	/** A message sent into the running turn, for its next step. */
 	steer(message: SteeringMessage): void {
 		this.steering = [...this.steering, message];
 	}
 
-	/** Take the queue, for the loop to deliver. */
+	/** The turn refused `message` (it had ended): it is no longer waiting. */
+	unsteer(message: SteeringMessage): void {
+		this.steering = this.steering.filter((m) => m !== message);
+	}
+
+	/** The turn took the next `count` messages, oldest first. */
+	steeringTaken(count: number): void {
+		const taken = this.steering.slice(0, count);
+		this.steering = this.steering.slice(taken.length);
+		this.steeringDelivered = [...this.steeringDelivered, ...taken];
+	}
+
+	/** Take the messages the turn never took, as it ends. */
 	takeSteering(): SteeringMessage[] {
 		const steers = this.steering;
 		this.steering = [];

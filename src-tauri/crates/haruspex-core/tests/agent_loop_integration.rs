@@ -487,6 +487,42 @@ async fn a_turn_that_stays_empty_ends_with_an_error() {
     assert!(errors[0].contains("empty reply"), "{}", errors[0]);
 }
 
+/// Steering waiting when a round starts goes into it, and the window is told
+/// how many messages went in.
+#[tokio::test]
+async fn steering_taken_into_a_round_is_announced() {
+    let (base_url, _) = spawn_scripted_llm_with_status(|_, _| {
+        (StatusCode::OK, sse_text(&["Switched to the sprite sheet."]))
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let cfg = AgentTurnConfig::new(
+        "s-steer",
+        "t-steer",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    cfg.steering.push("use the sprite sheet");
+    cfg.steering.push("and keep it small");
+    core.run_agent_turn(
+        cfg,
+        vec![ChatMessage::user("make sprites")],
+        Arc::new(HeadlessInteractionDelegate),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    let mut taken = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::SteeringTaken { count, turn_id, .. } = ev.event {
+            taken.push((turn_id, count));
+        }
+    }
+    assert_eq!(taken, vec![("t-steer".to_string(), 2)]);
+}
+
 /// A turn whose final answer fails still ends: a view that waits for the
 /// turn's end (the Shell tab's prompt) would otherwise wait forever.
 #[tokio::test]

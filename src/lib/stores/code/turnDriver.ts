@@ -45,6 +45,7 @@ export function handBack(host: CodeSessionHost, steers: SteeringMessage[]): void
 export function clearLive(host: CodeSessionHost): void {
 	host.live.clear();
 	host.searchSteps = [];
+	host.steeringSent = [];
 	host.steeringDelivered = [];
 }
 
@@ -93,17 +94,26 @@ function steerOrQueue(host: CodeSessionHost, message: SteeringMessage): void {
 	else host.steering = [...host.steering, message];
 }
 
-/** Send `message` into core's running turn; one core refuses goes back to the input. */
-function steerCore(host: CodeSessionHost, { text, images = [] }: SteeringMessage): void {
+/**
+ * Send `message` into core's running turn. It shows as waiting until core
+ * says the turn took it (`steeringTaken`); one core refuses goes back to the input.
+ */
+function steerCore(host: CodeSessionHost, message: SteeringMessage): void {
+	const { text, images = [] } = message;
+	host.steeringSent = [...host.steeringSent, message];
+	const refused = () => {
+		host.steeringSent = host.steeringSent.filter((m) => m !== message);
+		giveBack(host, text, images);
+	};
 	void rpc
 		.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
 		.then((taken) => {
 			// The turn ended first: hand the message back to the composer.
-			if (!taken) giveBack(host, text, images);
+			if (!taken) refused();
 		})
 		.catch((e: unknown) => {
 			logDebug('code', 'steering was not delivered', { id: host.id, error: errMessage(e) });
-			giveBack(host, text, images);
+			refused();
 		});
 }
 
@@ -393,6 +403,8 @@ function commitTurnResult(
 		host.lastError = result.error ?? 'The turn failed.';
 		logDebug('code', 'turn failed', { id: host.id, error: host.lastError });
 	}
+	// Core hands back what it was sent and never took.
 	handBack(host, [...result.undeliveredSteering, ...host.steering]);
 	host.steering = [];
+	host.steeringSent = [];
 }

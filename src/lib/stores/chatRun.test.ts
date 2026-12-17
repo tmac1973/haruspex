@@ -53,6 +53,25 @@ describe('ChatRun', () => {
 		expect(run.steering).toEqual([]);
 	});
 
+	it('moves steering the turn took from waiting to delivered, oldest first', () => {
+		const run = new ChatRun();
+		const signal = run.begin(1);
+		const one = { text: 'one' };
+		const two = { text: 'two' };
+		const three = { text: 'three' };
+		run.steer(one);
+		run.steer(two);
+		run.steer(three);
+		run.unsteer(two);
+		run.steeringTaken(1);
+
+		expect(run.steeringDelivered).toEqual([one]);
+		expect(run.steering).toEqual([three]);
+		run.end(signal);
+		expect(run.steeringDelivered).toEqual([]);
+		expect(run.takeSteering()).toEqual([three]);
+	});
+
 	it('hands undelivered steering back for the input box, once', () => {
 		const run = new ChatRun();
 		run.handBack([{ text: 'one' }, { text: '', images: ['data:a'] }]);

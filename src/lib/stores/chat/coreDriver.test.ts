@@ -259,6 +259,41 @@ describe('runLiveCoreChatTurn', () => {
 	});
 });
 
+describe('steering a core turn', () => {
+	it('says how many steering messages the turn took', async () => {
+		const taken: number[] = [];
+		const turn = awaitCoreTurn({
+			sessionId: 'st-1',
+			signal: new AbortController().signal,
+			startTurn: async () => 't1',
+			cancelTurn: async () => true,
+			onDelta: () => {},
+			onSteeringTaken: (count) => taken.push(count)
+		});
+		await Promise.resolve();
+		__emitCoreEventForTest({
+			type: 'steeringTaken',
+			session_id: 'st-1',
+			turn_id: 't1',
+			count: 2
+		} as never);
+		__emitCoreEventForTest({
+			type: 'steeringTaken',
+			session_id: 'other',
+			turn_id: 't9',
+			count: 5
+		} as never);
+		__emitCoreEventForTest({
+			type: 'turnComplete',
+			session_id: 'st-1',
+			turn_id: 't1',
+			stop_reason: null
+		} as never);
+		await turn;
+		expect(taken).toEqual([2]);
+	});
+});
+
 describe('how a core turn ended', () => {
 	it('hands the stop reason over when the turn completes', async () => {
 		let reason: string | null | undefined;

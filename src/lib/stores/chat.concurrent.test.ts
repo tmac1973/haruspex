@@ -107,6 +107,7 @@ describe('concurrent chat conversations', () => {
 	async function heldTurns() {
 		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 		const finish = new Map<string, () => void>();
+		const takeSteering = new Map<string, (count: number) => void>();
 		vi.mocked(runLiveCoreChatTurn).mockImplementation(
 			(options: CoreChatTurnArgs) =>
 				new Promise<string>((resolve, reject) => {
@@ -117,9 +118,10 @@ describe('concurrent chat conversations', () => {
 						reject(new DOMException('aborted', 'AbortError'))
 					);
 					finish.set(id, () => resolve(text));
+					takeSteering.set(id, (count) => options.onSteeringTaken?.(count));
 				})
 		);
-		return { finish, runLiveCoreChatTurn };
+		return { finish, takeSteering, runLiveCoreChatTurn };
 	}
 
 	it('runs a turn in a second conversation while the first is still running', async () => {
@@ -153,7 +155,7 @@ describe('concurrent chat conversations', () => {
 	});
 
 	it('steers a busy conversation with a second send, through core', async () => {
-		const { finish, runLiveCoreChatTurn } = await heldTurns();
+		const { finish, takeSteering, runLiveCoreChatTurn } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -164,10 +166,28 @@ describe('concurrent chat conversations', () => {
 		expect(steer.calls).toEqual([{ conversationId: a, message: 'also this', images: null }]);
 		// No second turn: the running one takes it.
 		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
+		expect(chat.getRun(a).steering).toEqual([{ text: 'also this', images: [] }]);
 
+		takeSteering.get(a)!(1);
+		expect(chat.getRun(a).steering).toEqual([]);
+		expect(chat.getRun(a).steeringDelivered).toEqual([{ text: 'also this', images: [] }]);
 		finish.get(a)!();
 		await sent;
 		expect(chat.getRun(a).takeReturned()).toEqual({ text: [], images: [] });
+	});
+
+	it('hands back steering the turn ended without taking', async () => {
+		const { finish } = await heldTurns();
+		const chat = await setup();
+
+		const a = chat.createConversation();
+		const sent = chat.sendMessage('first');
+		await settle();
+		await chat.sendMessage('too late');
+		await settle();
+		finish.get(a)!();
+		await sent;
+		expect(chat.getRun(a).takeReturned()).toEqual({ text: ['too late'], images: [] });
 	});
 
 	it('hands steering back to the input box when the turn ended before core took it', async () => {

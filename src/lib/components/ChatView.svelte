@@ -168,8 +168,11 @@
 	const lastTurnFailed = $derived(source.lastTurnFailed);
 	const queuedForStartup = $derived(source.queuedForStartup);
 	const run = $derived(source.activeRun);
-	/** Messages sent while the turn runs, waiting for its next step. */
-	const steering = $derived<SteeringMessage[]>(run.steering);
+	/** Messages sent while the turn runs: the ones its steps have taken, then the waiting ones. */
+	const steering = $derived<{ steer: SteeringMessage; delivered: boolean }[]>([
+		...run.steeringDelivered.map((steer) => ({ steer, delivered: true })),
+		...run.steering.map((steer) => ({ steer, delivered: false }))
+	]);
 
 	// A chat started from Home (Ask about this) opens with its text in the
 	// box, unsent and focused.
@@ -744,9 +747,15 @@
 			{/if}
 			{#if steering.length}
 				<div class="steering">
-					{#each steering as steer, k (k)}
-						<div class="steer" title="Given to the model at its next step.">
-							<span class="tag">Queued</span>
+					{#each steering as { steer, delivered }, k (k)}
+						<div
+							class="steer"
+							class:delivered
+							title={delivered
+								? 'The model has read this.'
+								: 'Given to the model at its next step.'}
+						>
+							<span class="tag">{delivered ? 'Delivered' : 'Queued'}</span>
 							<span class="steer-text">
 								{#if steer.text}{steer.text}{/if}
 								{#if steer.images?.length}
@@ -755,14 +764,6 @@
 									</span>
 								{/if}
 							</span>
-							<button
-								class="drop"
-								onclick={() => source.dropSteering(k)}
-								title="Don't send this"
-								aria-label="Remove queued message"
-							>
-								×
-							</button>
 						</div>
 					{/each}
 				</div>
@@ -1365,19 +1366,9 @@
 		padding-top: 2px;
 	}
 
-	.steer .drop {
-		appearance: none;
-		background: none;
-		border: 0;
-		color: var(--text-secondary);
-		cursor: pointer;
-		font-size: 0.95rem;
-		line-height: 1;
-		padding: 0 2px;
-	}
-
-	.steer .drop:hover {
-		color: var(--text-primary);
+	.steer.delivered {
+		border: 1px solid var(--accent-soft);
+		opacity: 1;
 	}
 
 	.stop-btn {

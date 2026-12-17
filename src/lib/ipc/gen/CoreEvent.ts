@@ -17,7 +17,7 @@ args?: unknown,
 /**
  * A background task the call started, which the step follows.
  */
-task?: StepTask | null, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "subtaskUpdate", session_id: string, turn_id: string, step_id: string, 
+task?: StepTask | null, } | { "type": "steeringTaken", session_id: string, turn_id: string, count: number, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "subtaskUpdate", session_id: string, turn_id: string, step_id: string, 
 /**
  * Boxed: the card is the largest of the events' payloads.
  */

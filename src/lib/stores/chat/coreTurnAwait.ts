@@ -54,6 +54,8 @@ export interface AwaitCoreTurnOptions {
 	onStep?: (label: string | null) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
+	/** The turn took the next `count` steering messages, oldest first. */
+	onSteeringTaken?: (count: number) => void;
 	/**
 	 * The turn ended: why core stopped it (`agentStopReason` reads it), or
 	 * null when the model finished on its own.
@@ -126,29 +128,29 @@ function applyTextEvent(
 	return true;
 }
 
-function applyStreamEvent(
-	event: CoreEvent,
-	opts: AwaitCoreTurnOptions,
-	acc: CoreTurnStream
-): 'done' | string | null {
-	if (applyTextEvent(event, opts, acc)) return null;
+/** An event that only tells a hook something, given to it. False for any other event. */
+function applyNoticeEvent(event: CoreEvent, opts: AwaitCoreTurnOptions): boolean {
 	if (event.type === 'usageUpdate') {
 		opts.onUsage?.({
 			promptTokens: event.prompt_tokens,
 			completionTokens: event.completion_tokens,
 			totalTokens: event.total_tokens
 		});
-		return null;
-	}
-	if (event.type === 'toolStep') {
+	} else if (event.type === 'toolStep') {
 		opts.onStep?.(event.label ?? event.tool_name);
 		opts.onToolStep?.(toCoreToolStepUpdate(event));
-		return null;
-	}
-	if (event.type === 'contextManaged') {
-		opts.onContextNotice?.(event.detail);
-		return null;
-	}
+	} else if (event.type === 'steeringTaken') opts.onSteeringTaken?.(event.count);
+	else if (event.type === 'contextManaged') opts.onContextNotice?.(event.detail);
+	else return false;
+	return true;
+}
+
+function applyStreamEvent(
+	event: CoreEvent,
+	opts: AwaitCoreTurnOptions,
+	acc: CoreTurnStream
+): 'done' | string | null {
+	if (applyTextEvent(event, opts, acc) || applyNoticeEvent(event, opts)) return null;
 	if (event.type === 'turnComplete') {
 		opts.onComplete?.(event.stop_reason ?? null);
 		return 'done';

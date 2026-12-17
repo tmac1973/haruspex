@@ -73,7 +73,6 @@ export interface ChatSource {
 	rewind: (keep: number) => Promise<boolean>;
 	setMemoryEnabled: typeof Store.setConversationMemoryEnabled;
 	addLocalNote: typeof Store.addLocalNote;
-	dropSteering: typeof Store.dropSteering;
 	hasDraft: typeof Store.hasConversationDraft;
 	takeDraft: typeof Store.takeConversationDraft;
 

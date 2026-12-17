@@ -42,7 +42,7 @@ An outside edit reloads the file, keeping your place. With unsaved edits it show
 
 ## Steer or stop the agent
 
-While the agent works, `Enter` queues your message and its images (**Queued**); the agent reads them after its running tools (**Delivered**) and says what it will do. **×** drops a queued message. **Stop** (`Esc`) ends the turn, which the agent won't redo unasked; a cut-short command shows **stopped**; unread messages return to the input box. `/` opens the commands and skills list, as in Chat.
+While the agent works, `Enter` queues your message and its images (**Queued**); the agent reads them after its tools (**Delivered**) and says its plan. **×** drops one before the turn starts. **Stop** (`Esc`) ends the turn, which the agent won't redo unasked; a cut-short command shows **stopped**; unread messages return to the input box. `/` opens the commands and skills list, as in Chat.
 
 A dot on a session's tab shows it working (filled) or waiting for the model (hollow), which one turn uses at a time; a turn lets go of it while a tool runs over a few seconds or waits for you. **Stop** on a waiting session gives your message back.
 

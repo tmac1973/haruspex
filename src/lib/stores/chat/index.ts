@@ -6,7 +6,6 @@ export {
 	getRun,
 	isAnyChatBusy,
 	getActiveRun,
-	dropSteering,
 	isActiveConversationRemembered,
 	isActiveConversationRemote,
 	getConversations,
