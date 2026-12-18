@@ -245,9 +245,11 @@
 			<option value="ace-server">ace-server</option>
 		</select>
 	</div>
-	<p class="help">Off until you pick one.</p>
-	{#if hint && kind === 'none'}
-		<p class="help">llama-toolchest on {hint.host} has music models.</p>
+	{#if kind === 'none'}
+		<p class="help">Off until you pick one.</p>
+		{#if hint}
+			<p class="help">llama-toolchest on {hint.host} has music models.</p>
+		{/if}
 	{/if}
 </section>
 

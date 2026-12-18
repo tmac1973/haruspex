@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const state = vi.hoisted(() => ({
 	backend: 'llama-toolchest',
-	generate: vi.fn()
+	generate: vi.fn(),
+	takesSongs: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -21,12 +22,18 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 );
 vi.mock('#lib/music/index.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/music/index.ts')>()),
-	resolveMusicBackend: () => ({ kind: 'llama-toolchest', probe: vi.fn(), generate: state.generate })
+	resolveMusicBackend: () => ({
+		kind: 'llama-toolchest',
+		probe: vi.fn(),
+		generate: state.generate,
+		takesSongs: state.takesSongs
+	})
 }));
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { parseMusicArgs } from './music-gen';
 import { MusicBackendError } from '#lib/music/types.ts';
+import { NO_SONGS } from '#lib/music/tasks.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { allInvokeArgs } from '#lib/testing/invoke.ts';
@@ -57,6 +64,7 @@ const paramsOf = (o: Parameters<typeof getToolSchemas>[0]) =>
 beforeEach(() => {
 	state.backend = 'llama-toolchest';
 	vi.mocked(invoke).mockReset();
+	state.takesSongs.mockReset().mockResolvedValue(true);
 	state.generate.mockReset().mockResolvedValue({
 		hash: HASH,
 		url: URL,
@@ -215,6 +223,18 @@ describe('generate_music', () => {
 		);
 		const out = await executeTool('generate_music', { caption: 'x' }, chat);
 		expect(out.result).toContain('Could not make it: ace-gpu2 is stopped');
+	});
+
+	it("refuses a style_reference the model can't take, before reading the song", async () => {
+		state.takesSongs.mockResolvedValue(false);
+		const out = await executeTool(
+			'generate_music',
+			{ caption: 'lo-fi', style_reference: 'first.mp3' },
+			chat
+		);
+		expect(out.result).toContain(`${NO_SONGS} Leave out style_reference.`);
+		expect(state.generate).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('is refused at run time with no backend', async () => {
