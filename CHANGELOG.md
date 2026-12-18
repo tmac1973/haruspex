@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.1](https://github.com/tmac1973/haruspex/compare/v0.3.0...v0.3.1) (2026-12-18)
+
+
+### Features
+
+* **models:** recommend Qwen4 35B-A3B for 16 GB cards with 32 GB of RAM ([#1926](https://github.com/tmac1973/haruspex/issues/1926)) ([3a527e9](https://github.com/tmac1973/haruspex/commit/3a527e9ac57892c6623cf293924dab02dc896b28))
+* **models:** recommend qwen4 35B-A3B for 24 and 32 GB cards ([#1927](https://github.com/tmac1973/haruspex/issues/1927)) ([3bd32c5](https://github.com/tmac1973/haruspex/commit/3bd32c5034492ac2e0b77260573749ce58743ac7))
+* **models:** recommend spark-X2.6 4B for small cards and integrated graphics ([#1928](https://github.com/tmac1973/haruspex/issues/1928)) ([f22ad5b](https://github.com/tmac1973/haruspex/commit/f22ad5bb0f419883df6dab9daed8d057541445b5))
+* **models:** recommend Ternary Bonsai 2.5 27B for 16 GB cards ([#1924](https://github.com/tmac1973/haruspex/issues/1924)) ([a10e4f5](https://github.com/tmac1973/haruspex/commit/a10e4f53e26c26ae70370dc95012fdcb7cd53b88))
+* **music:** support ace music on llama-toolchest, with its credit on every song ([#1931](https://github.com/tmac1973/haruspex/issues/1931)) ([379f76b](https://github.com/tmac1973/haruspex/commit/379f76ba1d9bad8bbbb87c4d5897a94e5745c6bb))
+* **server:** ship an install script in the server tarball ([#1917](https://github.com/tmac1973/haruspex/issues/1917)) ([9536c33](https://github.com/tmac1973/haruspex/commit/9536c33005e9605370dc601ce5004b71437309a5))
+
+
+### Bug Fixes
+
+* **models:** count what llama.cpp actually puts in VRAM ([#1925](https://github.com/tmac1973/haruspex/issues/1925)) ([adf46f7](https://github.com/tmac1973/haruspex/commit/adf46f7666daa32f620e963c7970f4a4ecd39cb2))
+* **owner:** serve the web client from the assets built into the app ([#1918](https://github.com/tmac1973/haruspex/issues/1918)) ([b456cc3](https://github.com/tmac1973/haruspex/commit/b456cc398888e520cd7e2fe61227e82b81952418))
+* **remote:** leave zoom to the browser so the chat box stays on screen ([#1929](https://github.com/tmac1973/haruspex/issues/1929)) ([58db819](https://github.com/tmac1973/haruspex/commit/58db819128d5e12b5fef68d5f76c6f95a2c811ab))
+
+
+### Performance Improvements
+
+* **server:** read prompts faster when MoE experts spill to system RAM ([#1930](https://github.com/tmac1973/haruspex/issues/1930)) ([585fdf5](https://github.com/tmac1973/haruspex/commit/585fdf545d48132ca9cee3200d63c5159822144f))
+
 ## [0.3.0](https://github.com/tmac1973/haruspex/compare/v0.2.28...v0.3.0) (2026-12-17)
 
 
