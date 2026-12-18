@@ -64,16 +64,18 @@ function closestScaleIndex(scale: number): number {
  * but (outside WebView2) no built-in keybindings, so the layout's
  * Ctrl/⌘ +/-/0 handlers call this. setZoom is real full-content zoom —
  * WebKitGTK zoom-level on Linux, WKWebView pageZoom on macOS ≥ 11,
- * WebView2 ZoomFactor on Windows. In browser dev mode (no Tauri) it
- * rejects; fall back to CSS zoom, which is close enough for dev.
+ * WebView2 ZoomFactor on Windows. If it rejects, fall back to CSS zoom.
+ * A browser keeps its own zoom: this only clears any CSS zoom there.
  */
 export function applyUiScale(scale?: number): void {
 	const raw = scale ?? getSettings().uiScale;
 	const value = typeof raw === 'number' && raw >= 0.5 && raw <= 2 ? raw : 1;
 	const cssZoom = () => document.documentElement.style.setProperty('zoom', String(value));
-	// A browser (Remote control) has no webview to zoom; the page zooms itself.
+	// A browser (Remote control) zooms the page itself with its own keys. CSS
+	// zoom on the root would scale every 100vh/100dvh height too, so the
+	// layout would grow past the window and hide the chat box.
 	if (!isTauriRuntime()) {
-		cssZoom();
+		document.documentElement.style.removeProperty('zoom');
 		return;
 	}
 	void getCurrentWebview().setZoom(value).catch(cssZoom);

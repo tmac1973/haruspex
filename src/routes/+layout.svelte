@@ -821,6 +821,8 @@
 	const isMac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac');
 
 	function handleZoomKey(event: KeyboardEvent): boolean {
+		// A browser (Remote control) has these keys already: let it zoom.
+		if (!desktop) return false;
 		const modifier = isMac ? event.metaKey : event.ctrlKey;
 		if (!modifier || event.altKey) return false;
 		// '=' is the unshifted '+' key; '_' the shifted '-'. NumpadAdd /
