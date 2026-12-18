@@ -38,6 +38,11 @@ pub trait OwnerHost: Send + Sync {
     fn users(&self) -> Option<Arc<super::users::Users>> {
         None
     }
+    /// Background tasks, so a browser can play a finished render. None
+    /// where nothing renders.
+    fn tasks(&self) -> Option<crate::tasks::BackgroundTasks> {
+        None
+    }
 }
 
 /// Managed state: the running server, if any, and the devices.
@@ -490,6 +495,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         trusted_proxies: api.trusted_proxies.lock_or_recover().clone(),
         metrics: api.metrics.lock_or_recover().clone(),
         preview: api.preview.lock_or_recover().clone(),
+        tasks: host.tasks(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -715,6 +721,7 @@ mod tests {
             trusted_proxies: Default::default(),
             metrics: None,
             preview: None,
+            tasks: None,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();

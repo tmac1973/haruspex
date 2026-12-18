@@ -186,6 +186,12 @@ impl OwnerHost for AppOwnerHost {
             let _ = self.0.emit(EVENT_ENABLED, hub.enabled());
         }
     }
+
+    fn tasks(&self) -> Option<crate::tasks::BackgroundTasks> {
+        self.0
+            .try_state::<crate::tasks::BackgroundTasks>()
+            .map(|t| t.inner().clone())
+    }
 }
 
 #[cfg(test)]

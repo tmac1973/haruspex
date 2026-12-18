@@ -2,9 +2,10 @@
 	/**
 	 * What a finished render made, under its task card: the render playing in
 	 * place (streamed from its folder by `media_http.rs`) with its check, Open
-	 * and Show in folder. A browser gets the file and its check only: the
-	 * loopback server is the window's, and Remote control serves no files
-	 * from a working folder.
+	 * and Show in folder. A browser plays it from the owner API's
+	 * `/api/v1/task/<id>/file`, which serves only a finished render's own
+	 * file, and has no Open or Show in folder: they act on the computer
+	 * Haruspex runs on.
 	 */
 	import VideoFrame from '#lib/components/VideoFrame.svelte';
 	import { cannotPlay, openMediaRoot } from '#lib/media/mediaRoot.ts';
@@ -14,7 +15,7 @@
 	import type { IpcCommand } from '#lib/ipc/commands.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { describeCheck } from '#lib/tasks/noticeText.ts';
-	import { renderResult, type BackgroundTask } from '#lib/tasks/types.ts';
+	import { renderFileUrl, renderResult, type BackgroundTask } from '#lib/tasks/types.ts';
 
 	let { task }: { task: BackgroundTask } = $props();
 
@@ -27,7 +28,11 @@
 		const abs = render?.absPath;
 		playUrl = '';
 		playError = '';
-		if (!abs || !isTauriRuntime()) return;
+		if (!abs) return;
+		if (!isTauriRuntime()) {
+			playUrl = renderFileUrl(task.id);
+			return;
+		}
 		const [dir, name] = splitFilePath(abs);
 		let release: (() => void) | null = null;
 		let gone = false;
