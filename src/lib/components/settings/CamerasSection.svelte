@@ -25,7 +25,7 @@
 	} from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
 	import { newId } from '#lib/utils/id.ts';
-	import { defaultAlertConfig } from '#lib/camera/alertConfig.ts';
+	import { defaultAlertConfig, mergeWatchRules } from '#lib/camera/alertConfig.ts';
 
 	/** The list as saved, read again after every change. */
 	let cameras = $state<CameraConfig[]>(snapshot(getSettings().cameras));
@@ -95,9 +95,22 @@
 		setCameraEventRetentionDays(days);
 	}
 
-	function commit(next: CameraConfig) {
-		const exists = cameras.some((c) => c.id === next.id);
-		save(exists ? cameras.map((c) => (c.id === next.id ? next : c)) : [...cameras, next]);
+	/**
+	 * Store a form's camera. Rules saved while the form was open (Dismiss and
+	 * add rule) are kept, and so is every other camera as saved now.
+	 */
+	function commit(next: CameraConfig, opened: CameraConfig) {
+		const list = snapshot(getSettings().cameras);
+		const saved = list.find((c) => c.id === next.id);
+		if (saved) {
+			const watchRules = mergeWatchRules(
+				opened.alerts.watchRules,
+				next.alerts.watchRules,
+				saved.alerts.watchRules
+			);
+			next = { ...next, alerts: { ...next.alerts, watchRules } };
+		}
+		save(saved ? list.map((c) => (c.id === next.id ? next : c)) : [...list, next]);
 		pending = null;
 		openId = null;
 	}

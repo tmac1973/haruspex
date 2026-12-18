@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	mergeWatchRules,
 	cleanAlertAddresses,
 	MAX_WATCH_RULE_CHARS,
 	MAX_WATCH_RULES,
@@ -74,5 +75,20 @@ describe('alert addresses', () => {
 			accountId: '',
 			to: []
 		});
+	});
+});
+
+describe('mergeWatchRules', () => {
+	it('keeps a rule saved while the form was open', () => {
+		expect(mergeWatchRules(['a'], ['a', 'b'], ['a', 'c'])).toEqual(['a', 'b', 'c']);
+	});
+
+	it("keeps the form's removals and edits, and adds no duplicate", () => {
+		expect(mergeWatchRules(['a', 'b'], ['b2'], ['a', 'b', 'b2'])).toEqual(['b2']);
+	});
+
+	it('stops at the most rules a camera keeps', () => {
+		const form = Array.from({ length: MAX_WATCH_RULES }, (_, i) => `r${i}`);
+		expect(mergeWatchRules([], form, ['new'])).toHaveLength(MAX_WATCH_RULES);
 	});
 });

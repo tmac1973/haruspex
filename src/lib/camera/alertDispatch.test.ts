@@ -192,6 +192,37 @@ describe('pause and resume', () => {
 		expect(sent).toHaveLength(2);
 	});
 
+	it('drops a paused email whose retry comes after a judgement', async () => {
+		mocks.invoke.mockRejectedValueOnce(new Error('smtp down'));
+		const run = handleCannotJudge();
+		await vi.advanceTimersByTimeAsync(10);
+		await handleJudged(event(1, { alertLevel: 'normal' }), camera);
+		await vi.advanceTimersByTimeAsync(60_000);
+		await run;
+		expect(sent).toHaveLength(0);
+		expect(localStorage.getItem('haruspex.cameraAlerts.paused')).toBeNull();
+
+		// A later failure to judge still says so.
+		await handleCannotJudge();
+		expect(sent.map((s) => s.alert.kind)).toEqual(['paused']);
+	});
+
+	it('follows a paused email with resumed when a judgement came while it was sending', async () => {
+		let release!: () => void;
+		mocks.invoke.mockImplementationOnce(async (_cmd: string, args: Sent) => {
+			await new Promise<void>((r) => (release = r));
+			sent.push(args);
+			return 'msg-paused@example.com';
+		});
+		const run = handleCannotJudge();
+		await vi.advanceTimersByTimeAsync(10);
+		await handleJudged(event(1, { alertLevel: 'normal' }), camera);
+		release();
+		await run;
+		expect(sent.map((s) => s.alert.kind)).toEqual(['paused', 'resumed']);
+		expect(localStorage.getItem('haruspex.cameraAlerts.paused')).toBeNull();
+	});
+
 	it('keeps the pause across a restart', async () => {
 		await handleCannotJudge();
 		_resetAlertDispatchForTests();

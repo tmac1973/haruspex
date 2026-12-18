@@ -60,8 +60,15 @@ export async function sendAlert(alert: CameraAlert): Promise<string> {
 	return rpc.camera_alert_send({ account: route.account, to: route.to, alert });
 }
 
-/** Send, and once more a minute later if that fails; null when it never went. */
-async function sendWithRetry(alert: CameraAlert): Promise<string | null> {
+/**
+ * Send, and once more a minute later if that fails; null when it never went.
+ * `stillWanted` is asked before the retry: when the alert is out of date by
+ * then, it isn't sent.
+ */
+async function sendWithRetry(
+	alert: CameraAlert,
+	stillWanted: () => boolean = () => true
+): Promise<string | null> {
 	const route = alertRoute();
 	if ('blocked' in route) {
 		logDebug('camera', 'alert email not sent', { kind: alert.kind, why: route.blocked });
@@ -80,6 +87,10 @@ async function sendWithRetry(alert: CameraAlert): Promise<string | null> {
 				error: errMessage(e)
 			});
 			await sleep(RETRY_MS);
+			if (!stillWanted()) {
+				logDebug('camera', 'alert email dropped: out of date', { kind: alert.kind });
+				return null;
+			}
 		}
 	}
 }
@@ -164,21 +175,34 @@ function setPausedSent(on: boolean): void {
 
 /** In flight, so a burst of "can't judge" sends one email. */
 let pausing = false;
+/** Counts judgements, so a paused email can tell that one came while it was sending. */
+let judgedCount = 0;
 
-/** No model can judge the cameras: say so once. */
+/**
+ * No model can judge the cameras: say so once. When a judgement comes before
+ * the retry, the paused email is dropped; when one comes while it is being
+ * sent, the resumed email follows it.
+ */
 export async function handleCannotJudge(): Promise<void> {
 	if (pausing || pausedSent()) return;
 	pausing = true;
+	const judgedAtStart = judgedCount;
+	const current = () => judgedCount === judgedAtStart;
 	try {
-		const id = await sendWithRetry({
-			kind: 'paused',
-			lines: [
-				"Camera alerts are paused: no model that may see the cameras is available, or it isn't answering.",
-				'Entries are kept and judged once one is back.'
-			],
-			eventIds: []
-		});
-		if (id) setPausedSent(true);
+		const id = await sendWithRetry(
+			{
+				kind: 'paused',
+				lines: [
+					"Camera alerts are paused: no model that may see the cameras is available, or it isn't answering.",
+					'Entries are kept and judged once one is back.'
+				],
+				eventIds: []
+			},
+			current
+		);
+		if (!id) return;
+		setPausedSent(true);
+		if (!current()) await handleResumed();
 	} finally {
 		pausing = false;
 	}
@@ -197,6 +221,7 @@ async function handleResumed(): Promise<void> {
 
 /** Called with each judged event. */
 export async function handleJudged(event: CameraEvent, camera: CameraConfig): Promise<void> {
+	judgedCount++;
 	await handleResumed();
 	if (event.alertLevel === 'urgent') await handleUrgent(event, camera);
 }
@@ -216,5 +241,6 @@ export function _resetAlertDispatchForTests(): void {
 	for (const w of windows.values()) clearTimeout(w.timer);
 	windows.clear();
 	pausing = false;
+	judgedCount = 0;
 	setPausedSent(false);
 }

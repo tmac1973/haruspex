@@ -77,6 +77,18 @@ export function normalizeAlertConfig(value: unknown): AlertConfig {
 	return out;
 }
 
+/**
+ * The watch rules a form saves when the saved camera may have changed while
+ * it was open (Dismiss and add rule writes to the saved camera): the form's
+ * rules, then any rule saved since it opened that the form doesn't have.
+ * A rule the form removed stays removed.
+ */
+export function mergeWatchRules(opened: string[], form: string[], saved: string[]): string[] {
+	const had = new Set([...opened, ...form].map((r) => r.trim()));
+	const added = saved.filter((r) => !had.has(r.trim()));
+	return [...form, ...added].slice(0, MAX_WATCH_RULES);
+}
+
 /** A plain `local@domain.tld` check: enough to catch a typo, not a validator. */
 export function isEmailAddress(value: string): boolean {
 	return /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(value);
