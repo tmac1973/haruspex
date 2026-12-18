@@ -22,10 +22,8 @@ vi.mock('#lib/stores/llamaServer.svelte.ts', () => ({
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		getActiveLocalModelFilename: vi.fn(() => 'a.gguf'),
-		getLegacyModelNoticeDismissed: vi.fn(() => true),
 		getSettings: vi.fn(() => ({ contextSize: 8192, mtpEnabled: true })),
 		setActiveLocalModel: vi.fn(),
-		setLegacyModelNoticeDismissed: vi.fn(),
 		updateSettings: vi.fn()
 	})
 );
@@ -39,7 +37,6 @@ const models: ModelInfo[] = [
 		size_bytes: 5368709120,
 		description: 'Model A',
 		downloaded: true,
-		legacy: false,
 		mtp: false
 	},
 	{
@@ -50,7 +47,6 @@ const models: ModelInfo[] = [
 		size_bytes: 3221225472,
 		description: 'Model B',
 		downloaded: true,
-		legacy: false,
 		mtp: false
 	}
 ];

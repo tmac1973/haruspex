@@ -60,11 +60,6 @@
 			: undefined
 	);
 
-	// Only the recommended lineup. `list_models` returns retired models too
-	// (so Settings can offer to re-download one already on disk), but a fresh
-	// install has none of them and must never be offered one — the retired
-	// list includes an entry whose upstream file is gone.
-	const selectableModels = $derived(models.filter((m) => !m.legacy));
 	const selectedDownloaded = $derived(
 		models.find((m) => m.id === selectedModel)?.downloaded ?? false
 	);
@@ -319,7 +314,7 @@
 						value={selectedModel}
 						onchange={(e) => setSelectedModel((e.target as HTMLSelectElement).value)}
 					>
-						{#each selectableModels as model (model.id)}
+						{#each models as model (model.id)}
 							<option value={model.id}>
 								{model.id === hardware.recommended_quant ? '(recommended) ' : ''}
 								{model.description}{model.downloaded ? ' (downloaded)' : ''}

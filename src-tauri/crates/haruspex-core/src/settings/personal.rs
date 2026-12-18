@@ -35,7 +35,6 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "accentColor",
     "uiScale",
     "dismissedStartupNotice",
-    "legacyModelNoticeDismissed",
     "leanNoticeShown",
     "homeTab",
     "homeSeeded",

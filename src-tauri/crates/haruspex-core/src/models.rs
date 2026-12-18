@@ -111,11 +111,6 @@ pub struct ModelInfo {
     pub size_bytes: u64,
     pub description: String,
     pub downloaded: bool,
-    /// True for models that are no longer part of the recommended lineup but
-    /// remain supported: still listed (when on disk), switchable, and
-    /// re-downloadable. New installs never see these unless they kept one
-    /// from a previous version.
-    pub legacy: bool,
     /// Optional multimodal projector filename (e.g. "mmproj-F16.gguf").
     /// When present, it is downloaded alongside the main weights and passed
     /// to llama-server via --mmproj to enable vision support.
@@ -226,14 +221,9 @@ const QWEN_35B_A3B_MMPROJ_URL: &str =
 const QWEN_35B_A3B_MMPROJ_SIZE: u64 = 899_283_680;
 const QWEN_35B_A3B_MMPROJ_SHA256: &str =
     "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f";
-const QWEN_27B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/mmproj-F16.gguf";
-const QWEN_27B_MMPROJ_SIZE: u64 = 927_607_360;
-const QWEN_27B_MMPROJ_SHA256: &str =
-    "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45";
-// The Qwen 3.8 27B projector is a DIFFERENT file from the 3.6 one despite
-// landing within 128 bytes of the same size — reusing the constants above
-// would fail the sha check on download.
+// The Qwen 3.8 27B projector is a different file from the retired 3.6 one,
+// though they land within 128 bytes of the same size: the 3.6 one would
+// fail the sha check on download.
 const QWEN_38_27B_MMPROJ_URL: &str =
     "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/mmproj-F16.gguf";
 const QWEN_38_27B_MMPROJ_SIZE: u64 = 927_607_488;
@@ -294,7 +284,6 @@ pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
         QWEN_4B_MMPROJ_URL => Some(QWEN_4B_MMPROJ_SHA256),
         QWEN_9B_MMPROJ_URL => Some(QWEN_9B_MMPROJ_SHA256),
         QWEN_35B_A3B_MMPROJ_URL => Some(QWEN_35B_A3B_MMPROJ_SHA256),
-        QWEN_27B_MMPROJ_URL => Some(QWEN_27B_MMPROJ_SHA256),
         QWEN_38_27B_MMPROJ_URL => Some(QWEN_38_27B_MMPROJ_SHA256),
         GEMMA4_12B_MMPROJ_URL => Some(GEMMA4_12B_MMPROJ_SHA256),
         BONSAI_25_MMPROJ_URL => Some(BONSAI_25_MMPROJ_SHA256),
@@ -313,10 +302,6 @@ fn qwen_9b_mmproj_filename() -> String {
 
 fn qwen_35b_a3b_mmproj_filename() -> String {
     "Qwen3.6-35B-A3B-mmproj-F16.gguf".to_string()
-}
-
-fn qwen_27b_mmproj_filename() -> String {
-    "Qwen3.6-27B-mmproj-F16.gguf".to_string()
 }
 
 fn qwen_38_27b_mmproj_filename() -> String {
@@ -392,7 +377,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Qwen 3.5 4B — small, reads images (~2.6 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_4b_mmproj_filename()),
             mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
@@ -417,7 +401,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Spark-X2.6 4B — for integrated graphics or under 8 GB VRAM, no image input (~3.5 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: None,
             mmproj_url: None,
             mmproj_size_bytes: None,
@@ -440,7 +423,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 5_371_028_704,
             description: "Qwen 3.5 9B — recommended for 8 GB VRAM (~5.4 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_9b_mmproj_filename()),
             mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
@@ -461,7 +443,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 8_756_929_760,
             description: "Qwen 3.5 9B Q6 — recommended for 12 GB VRAM (~8.8 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_9b_mmproj_filename()),
             mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
@@ -490,7 +471,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Qwen4 35B-A3B — recommended for 16 GB VRAM with 32 GB RAM (~26 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
             mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
@@ -524,7 +504,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Ternary Bonsai 2.5 27B — for 16 GB VRAM, all on the GPU (~7.9 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(bonsai_25_mmproj_filename()),
             mmproj_url: Some(BONSAI_25_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(BONSAI_25_MMPROJ_SIZE),
@@ -550,7 +529,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 10_685_012_800,
             description: "Gemma 4 12B Q6 — for 16 GB VRAM, longer context (~11 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(gemma4_12b_mmproj_filename()),
             mmproj_url: Some(GEMMA4_12B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(GEMMA4_12B_MMPROJ_SIZE),
@@ -586,7 +564,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 15_537_914_144,
             description: "Qwen4 35B-A3B — recommended for 24 GB VRAM (~28 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
             mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
@@ -609,7 +586,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 20_924_383_520,
             description: "Qwen4 35B-A3B — recommended for 32 GB VRAM (~33 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen4_35b_a3b_mmproj_filename()),
             mmproj_url: Some(QWEN4_35B_A3B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN4_35B_A3B_MMPROJ_SIZE),
@@ -633,7 +609,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Qwen 3.6 35B-A3B — fast sparse MoE, recommended for 24 GB VRAM (~18 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_35b_a3b_mmproj_filename()),
             mmproj_url: Some(QWEN_35B_A3B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_35B_A3B_MMPROJ_SIZE),
@@ -657,7 +632,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             size_bytes: 14_352_911_264,
             description: "Qwen 3.8 27B — dense model for 24 GB VRAM, advanced (~14 GB)".to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
             mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
@@ -679,7 +653,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Qwen 3.6 35B-A3B Q5 — sparse MoE, recommended for 32 GB VRAM (~27 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_35b_a3b_mmproj_filename()),
             mmproj_url: Some(QWEN_35B_A3B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_35B_A3B_MMPROJ_SIZE),
@@ -704,7 +677,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             description: "Qwen 3.8 27B Q4 — dense model for 32 GB VRAM, advanced (~18 GB)"
                 .to_string(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
             mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
             mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
@@ -716,215 +688,6 @@ pub fn model_registry() -> Vec<ModelInfo> {
             mtp_draft_max: None,
         },
     ]
-}
-
-/// Models retired from the recommended lineup. Kept (with valid URLs/hashes)
-/// so users who downloaded one before upgrading keep it working, can switch
-/// back to it, and — if they delete it — can still re-download it. New
-/// installs never download these; they only surface when already on disk.
-fn legacy_registry() -> Vec<ModelInfo> {
-    vec![
-        ModelInfo {
-            id: "Qwen3.5-4B-Q4_K_M".to_string(),
-            filename: "Qwen3.5-4B-Q4_K_M.gguf".to_string(),
-            url:
-                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
-                    .to_string(),
-            sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4".to_string(),
-            size_bytes: 2_740_937_888,
-            description: "Qwen 3.5 4B Q4 — legacy (~2.7 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_4b_mmproj_filename()),
-            mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 0,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        ModelInfo {
-            id: "Qwen3.5-4B-Q6_K".to_string(),
-            filename: "Qwen3.5-4B-Q6_K.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q6_K.gguf"
-                .to_string(),
-            sha256: "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66".to_string(),
-            size_bytes: 3_525_956_768,
-            description: "Qwen 3.5 4B Q6 — legacy (~3.5 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_4b_mmproj_filename()),
-            mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 0,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        ModelInfo {
-            id: "Qwen3.5-9B-Q4_K_M".to_string(),
-            filename: "Qwen3.5-9B-Q4_K_M.gguf".to_string(),
-            url:
-                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf"
-                    .to_string(),
-            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8".to_string(),
-            size_bytes: 5_680_522_464,
-            description: "Qwen 3.5 9B Q4 — legacy (~5.7 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_9b_mmproj_filename()),
-            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 572_129_280,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        ModelInfo {
-            id: "Qwen3.5-9B-Q5_K_M".to_string(),
-            filename: "Qwen3.5-9B-Q5_K_M.gguf".to_string(),
-            url:
-                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q5_K_M.gguf"
-                    .to_string(),
-            sha256: "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c".to_string(),
-            size_bytes: 6_577_841_376,
-            description: "Qwen 3.5 9B Q5 — legacy (~6.6 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_9b_mmproj_filename()),
-            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 699_269_120,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        ModelInfo {
-            id: "Qwen3.5-9B-Q6_K".to_string(),
-            filename: "Qwen3.5-9B-Q6_K.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q6_K.gguf"
-                .to_string(),
-            sha256: "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59".to_string(),
-            size_bytes: 7_458_301_152,
-            description: "Qwen 3.5 9B Q6 — legacy (~7.5 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_9b_mmproj_filename()),
-            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 834_355_200,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        ModelInfo {
-            id: "Qwen3.5-9B-Q8_0".to_string(),
-            filename: "Qwen3.5-9B-Q8_0.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q8_0.gguf"
-                .to_string(),
-            sha256: "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4".to_string(),
-            size_bytes: 9_527_502_048,
-            description: "Qwen 3.5 9B Q8 — legacy (~9.5 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_9b_mmproj_filename()),
-            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 1_080_688_640,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        // Superseded at the 16 GB tier by the dense Qwen 3.8 27B, which
-        // fits three times the parameters in less VRAM. Kept so an existing
-        // download stays usable and switchable.
-        ModelInfo {
-            id: "Qwen3.5-9B-UD-Q8_K_XL".to_string(),
-            filename: "Qwen3.5-9B-UD-Q8_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-UD-Q8_K_XL.gguf"
-                .to_string(),
-            sha256: "2c4e08e0e72c68d8c1835a26f5be4075894df9ea5be9cc20a246517afd6a0cb6".to_string(),
-            size_bytes: 12_974_040_288,
-            description: "Qwen 3.5 9B Q8 — legacy (~13 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_9b_mmproj_filename()),
-            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
-            expert_bytes: None,
-            cpu_weight_bytes: 2_034_237_440,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        // Unsloth removed this quant from the repo's `main`, so it is pinned
-        // to an older revision that still has it, not the one the other
-        // Qwen 3.8 27B files use. It shipped in the lineup from #199.
-        // Superseded by `Qwen3.8-27B-UD-IQ4_XS`.
-        ModelInfo {
-            id: "Qwen3.8-27B-IQ4_NL".to_string(),
-            filename: "Qwen3.8-27B-IQ4_NL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/313447f257f7ebde0b968e4778feef774546ed81/Qwen3.8-27B-IQ4_NL.gguf"
-                .to_string(),
-            sha256: "466c6714b0eca21c032690c801391a3c1e8f464ef01bbf420b70840027590c38".to_string(),
-            size_bytes: 16_337_628_128,
-            description: "Qwen 3.8 27B IQ4_NL — legacy (~16 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
-            mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
-            mtp: MtpSource::Bundled,
-            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
-            expert_bytes: None,
-            cpu_weight_bytes: 715_161_600,
-            ple: None,
-            mtp_draft_max: None,
-        },
-        // Superseded by Qwen 3.8 27B, which is the same architecture at a
-        // near-identical footprint. Kept so a 16 GB download isn't lost.
-        ModelInfo {
-            id: "Qwen3.6-27B-IQ4_NL".to_string(),
-            filename: "Qwen3.6-27B-IQ4_NL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/Qwen3.6-27B-IQ4_NL.gguf"
-                .to_string(),
-            sha256: "239658ade790aa63812407ad91f6365d845e689009f70d302a59d65e9eec584e".to_string(),
-            size_bytes: 16_071_772_384,
-            description: "Qwen 3.6 27B — legacy (~16 GB)".to_string(),
-            downloaded: false,
-            legacy: true,
-            mmproj_filename: Some(qwen_27b_mmproj_filename()),
-            mmproj_url: Some(QWEN_27B_MMPROJ_URL.to_string()),
-            mmproj_size_bytes: Some(QWEN_27B_MMPROJ_SIZE),
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
-            expert_bytes: None,
-            cpu_weight_bytes: 715_161_600,
-            ple: None,
-            mtp_draft_max: None,
-        },
-    ]
-}
-
-/// The recommended lineup plus retired models, for lookups (download,
-/// mmproj resolution) that must still resolve a legacy model by id/filename.
-pub fn full_registry() -> Vec<ModelInfo> {
-    let mut all = model_registry();
-    all.extend(legacy_registry());
-    all
 }
 
 /// Where the GGUF named `filename` gets its MTP head. Unknown filenames —
@@ -932,7 +695,7 @@ pub fn full_registry() -> Vec<ModelInfo> {
 /// passing `--spec-type draft-mtp` to a model with no head fails the
 /// server's start, and we know nothing about a stranger's file.
 pub fn mtp_source_for(filename: &str) -> MtpSource {
-    full_registry()
+    model_registry()
         .iter()
         .find(|m| m.filename == filename)
         .map(|m| m.mtp.clone())
@@ -943,14 +706,14 @@ pub fn mtp_source_for(filename: &str) -> MtpSource {
 /// entry. Matched against the registry rather than by a substring on the
 /// name, so a user's own model that happens to contain "mtp" isn't hidden.
 fn is_sibling_drafter(filename: &str) -> bool {
-    full_registry()
+    model_registry()
         .iter()
         .any(|m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == filename))
 }
 
 /// The `--ple` table the GGUF named `filename` loads beside its weights.
 pub fn ple_for(filename: &str) -> Option<CompanionFile> {
-    full_registry()
+    model_registry()
         .into_iter()
         .find(|m| m.filename == filename)
         .and_then(|m| m.ple)
@@ -960,14 +723,14 @@ pub fn ple_for(filename: &str) -> Option<CompanionFile> {
 /// weights, rather than a model: a sibling drafter or an n-gram table.
 fn is_companion_file(filename: &str) -> bool {
     is_sibling_drafter(filename)
-        || full_registry()
+        || model_registry()
             .iter()
             .any(|m| m.ple.as_ref().is_some_and(|p| p.filename == filename))
 }
 
 /// `--spec-draft-n-max` for the GGUF named `filename`, when it has its own.
 pub fn mtp_draft_max_for(filename: &str) -> Option<u32> {
-    full_registry()
+    model_registry()
         .into_iter()
         .find(|m| m.filename == filename)
         .and_then(|m| m.mtp_draft_max)
@@ -1236,7 +999,7 @@ pub fn context_ceiling_for_model(
 }
 
 pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
-    let registry = full_registry();
+    let registry = model_registry();
     let model = registry.iter().find(|m| m.id == model_id)?;
     context_ceiling_for_model(model, vram_bytes, opts)
 }
@@ -1246,7 +1009,7 @@ pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) ->
 /// it to system RAM. `None` when the file isn't in the registry or its KV
 /// geometry is unknown.
 pub fn vram_need_bytes(filename: &str, ctx: u32, opts: FitOptions) -> Option<u64> {
-    let model = full_registry()
+    let model = model_registry()
         .into_iter()
         .find(|m| m.filename == filename)?;
     if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
@@ -1259,7 +1022,7 @@ pub fn vram_need_bytes(filename: &str, ctx: u32, opts: FitOptions) -> Option<u64
 /// `vram_bytes` with even [`MIN_CONTEXT`] (or can't be sized), rather than
 /// flooring to it: for offering a model only where it will load.
 pub fn context_if_fits(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
-    let registry = full_registry();
+    let registry = model_registry();
     let model = registry.iter().find(|m| m.id == model_id)?;
     if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
         return None;
@@ -1284,7 +1047,7 @@ pub fn expert_offload_context(
     ram_budget_bytes: u64,
     opts: FitOptions,
 ) -> Option<u32> {
-    let registry = full_registry();
+    let registry = model_registry();
     let model = registry.iter().find(|m| m.id == model_id)?;
     let experts = model.expert_bytes?;
     if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN || experts > ram_budget_bytes {
@@ -1342,7 +1105,7 @@ const WIZARD_DESKTOP_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// or no room either way, since then MTP isn't what decides it. Models
 /// without a head say yes: the setting is inert for them.
 pub fn wizard_mtp_for(model_id: &str, vram_bytes: u64, context: u32) -> bool {
-    let registry = full_registry();
+    let registry = model_registry();
     let Some(model) = registry.iter().find(|m| m.id == model_id) else {
         return true;
     };
@@ -1503,7 +1266,6 @@ pub fn imported_model_info(path: &Path) -> ModelInfo {
         size_bytes,
         description,
         downloaded: true,
-        legacy: false,
         mmproj_filename: None,
         mmproj_url: None,
         mmproj_size_bytes: None,
@@ -1514,6 +1276,29 @@ pub fn imported_model_info(path: &Path) -> ModelInfo {
         ple: None,
         mtp_draft_max: None,
     }
+}
+
+/// The projector among `names` (files in the models folder) that belongs to
+/// `model_filename`, a GGUF with no lineup entry: one named
+/// `<prefix>-mmproj….gguf` where the model's own name starts `<prefix>-`.
+/// The longest prefix wins, so `Qwen3.5-9B-Q4_K_M.gguf` takes
+/// `Qwen3.5-9B-mmproj-F16.gguf` over a `Qwen3.5-mmproj-F16.gguf`.
+fn projector_named_for(
+    model_filename: &str,
+    names: impl Iterator<Item = String>,
+) -> Option<String> {
+    names
+        .filter(|name| name.ends_with(".gguf"))
+        .filter_map(|name| {
+            let prefix = name.split_once("-mmproj")?.0;
+            let fits = !prefix.is_empty()
+                && model_filename
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('-'));
+            fits.then(|| (prefix.len(), name.clone()))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, name)| name)
 }
 
 impl ModelManager {
@@ -1550,12 +1335,10 @@ impl ModelManager {
             .map_err(|e| format!("Failed to create models directory: {}", e))
     }
 
-    /// The current lineup plus any legacy models and user-imported GGUFs on
-    /// disk. Legacy models that aren't downloaded are also included (so the UI
-    /// can offer to re-download them behind a "show legacy" affordance); the
-    /// `legacy` and `downloaded` flags let the frontend decide what to show.
+    /// The current lineup, downloaded or not, plus every other GGUF on disk:
+    /// the user's own, and any model that has left the lineup.
     pub async fn list_models(&self) -> Vec<ModelInfo> {
-        let mut registry = full_registry();
+        let mut registry = model_registry();
         for model in &mut registry {
             let path = self.models_dir.join(&model.filename);
             // Without its table the model can't start, so it isn't ready:
@@ -1626,19 +1409,23 @@ impl ModelManager {
     }
 
     /// Given a path to a downloaded model weights file, return the path to
-    /// its multimodal projector file if one exists on disk. Returns None if
-    /// the model has no mmproj or the mmproj file is not present.
+    /// its multimodal projector file if one exists on disk. A lineup model
+    /// uses the projector its entry names, or none. Any other GGUF (the
+    /// user's own, or one that has left the lineup) uses a projector on disk
+    /// named after it: `Qwen3.5-9B-Q4_K_M.gguf` finds
+    /// `Qwen3.5-9B-mmproj-F16.gguf`.
     pub fn find_mmproj_for_model(&self, model_path: &Path) -> Option<PathBuf> {
         let model_filename = model_path.file_name()?.to_string_lossy().to_string();
-        let registry = full_registry();
-        let entry = registry.iter().find(|m| m.filename == model_filename)?;
-        let mmproj_filename = entry.mmproj_filename.as_ref()?;
-        let mmproj_path = self.models_dir.join(mmproj_filename);
-        if mmproj_path.exists() {
-            Some(mmproj_path)
-        } else {
-            None
+        let registry = model_registry();
+        if let Some(entry) = registry.iter().find(|m| m.filename == model_filename) {
+            let mmproj_path = self.models_dir.join(entry.mmproj_filename.as_ref()?);
+            return mmproj_path.exists().then_some(mmproj_path);
         }
+        let names = std::fs::read_dir(&self.models_dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string());
+        projector_named_for(&model_filename, names).map(|name| self.models_dir.join(name))
     }
 
     /// Path to the sibling MTP drafter for `model_path`, when the model uses
@@ -1873,7 +1660,7 @@ impl ModelManager {
         sink: Option<ProgressSink<'_>>,
         model_id: &str,
     ) -> Result<PathBuf, String> {
-        let registry = full_registry();
+        let registry = model_registry();
         let model = registry
             .iter()
             .find(|m| m.id == model_id)
@@ -2110,7 +1897,7 @@ impl ModelManager {
 
         // Remove companion files (vision projector + sibling MTP drafter) when
         // no other still-downloaded registry model shares them.
-        let registry = full_registry();
+        let registry = model_registry();
         if let Some(deleted) = registry.iter().find(|m| m.filename == filename) {
             let remaining: Vec<&ModelInfo> = registry
                 .iter()
@@ -2404,7 +2191,7 @@ mod tests {
         let mut checked = std::collections::HashSet::new();
         let mut failures = Vec::new();
 
-        for model in full_registry() {
+        for model in model_registry() {
             let mut targets = vec![(model.url.clone(), model.size_bytes, model.sha256.clone())];
             if let (Some(url), Some(size)) = (model.mmproj_url, model.mmproj_size_bytes) {
                 let sha = mmproj_sha256_for_url(&url).unwrap_or_default().to_string();
@@ -2511,26 +2298,6 @@ mod tests {
         // 32 GB: same again, one quant up each.
         assert!(ids.contains(&"Qwen3.6-35B-A3B-UD-Q5_K_XL"));
         assert!(ids.contains(&"Qwen3.8-27B-UD-Q4_K_XL"));
-
-        // None of the current lineup is flagged legacy.
-        assert!(models.iter().all(|m| !m.legacy));
-    }
-
-    /// The Qwen 3.6 27B was retired when 3.8 landed, but a user who already
-    /// downloaded 16 GB of it keeps it: still listed, still switchable, still
-    /// re-downloadable.
-    #[test]
-    fn retired_dense_27b_is_still_resolvable() {
-        let all = full_registry();
-        let retired = all
-            .iter()
-            .find(|m| m.id == "Qwen3.6-27B-IQ4_NL")
-            .expect("Qwen 3.6 27B must remain in the full registry");
-        assert!(retired.legacy);
-        assert!(!retired.url.is_empty() && !retired.sha256.is_empty());
-        assert!(!model_registry()
-            .iter()
-            .any(|m| m.id == "Qwen3.6-27B-IQ4_NL"));
     }
 
     /// The guard that earns the declared `kv_bytes_per_token` field: an entry
@@ -2538,7 +2305,7 @@ mod tests {
     /// `None`, which silently disabled context-fit prediction for that model.
     #[test]
     fn every_registry_entry_declares_kv_cost() {
-        for model in full_registry() {
+        for model in model_registry() {
             assert_ne!(
                 model.kv_bytes_per_token, KV_PER_TOKEN_UNKNOWN,
                 "{} declares no per-token KV cost",
@@ -2562,14 +2329,13 @@ mod tests {
         const BUNDLED: &[&str] = &[
             "Qwen3.8-27B-UD-IQ4_XS",
             "Qwen3.8-27B-UD-Q4_K_XL",
-            "Qwen3.8-27B-IQ4_NL", // legacy, but the head is still in the file
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp", // the `-mtp` file: 3.8's head at blk.64
-            "Qwen4-35B-A3B-GSQ-RCO-IQ2_S", // blk.40
+            "Qwen4-35B-A3B-GSQ-RCO-IQ2_S",     // blk.40
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
             "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S",
         ];
         const SIBLING: &[&str] = &["gemma-4-12b-it-UD-Q6_K_XL"];
-        for model in full_registry() {
+        for model in model_registry() {
             let id = model.id.as_str();
             if BUNDLED.contains(&id) {
                 assert_eq!(model.mtp, MtpSource::Bundled, "{id} should be bundled");
@@ -2611,12 +2377,67 @@ mod tests {
             panic!("the 12B should carry a sibling drafter");
         };
         assert_eq!(size_bytes, GEMMA4_12B_MTP_SIZE);
-        let registry = full_registry();
+        let registry = model_registry();
         let model = registry.iter().find(|m| m.id == id).unwrap();
         assert_eq!(
             fixed_vram_bytes(model, FitOptions::with_mtp(true))
                 - fixed_vram_bytes(model, FitOptions::default()),
             MTP_FIXED_BYTES + GEMMA4_12B_MTP_SIZE
+        );
+    }
+
+    #[test]
+    fn a_model_off_the_lineup_finds_the_projector_named_after_it() {
+        let names = || {
+            [
+                "Qwen3.5-9B-mmproj-F16.gguf",
+                "Qwen3.5-mmproj-F16.gguf",
+                "Qwen3.6-27B-mmproj-F16.gguf",
+                "mmproj-F16.gguf",
+                "Qwen3.5-9B-mmproj-F16.gguf.partial",
+            ]
+            .into_iter()
+            .map(String::from)
+        };
+        assert_eq!(
+            projector_named_for("Qwen3.5-9B-Q4_K_M.gguf", names()).as_deref(),
+            Some("Qwen3.5-9B-mmproj-F16.gguf")
+        );
+        assert_eq!(
+            projector_named_for("Qwen3.6-27B-IQ4_NL.gguf", names()).as_deref(),
+            Some("Qwen3.6-27B-mmproj-F16.gguf")
+        );
+        // Sharing only the start of a word is no match.
+        assert_eq!(projector_named_for("Qwen3.6-270M.gguf", names()), None);
+        assert_eq!(projector_named_for("Llama-3-8B.gguf", names()), None);
+    }
+
+    /// A model that left the lineup keeps its vision through the projector
+    /// named after it; a lineup model with none stays text-only.
+    #[test]
+    fn find_mmproj_for_a_retired_model_and_a_text_only_one() {
+        let dir = temp_dir("projector_by_name");
+        let mgr = ModelManager {
+            models_dir: dir.clone(),
+            cancel_flag: Arc::new(Mutex::new(false)),
+            bus: EventBus::default(),
+            active: Arc::new(std::sync::Mutex::new(None)),
+        };
+        for name in [
+            "Qwen3.5-9B-Q4_K_M.gguf",
+            "Qwen3.5-9B-mmproj-F16.gguf",
+            "Spark-X2.6-4B-Q4_K_M.gguf",
+            "Spark-X2.6-4B-mmproj-F16.gguf",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            mgr.find_mmproj_for_model(&dir.join("Qwen3.5-9B-Q4_K_M.gguf")),
+            Some(dir.join("Qwen3.5-9B-mmproj-F16.gguf"))
+        );
+        assert_eq!(
+            mgr.find_mmproj_for_model(&dir.join("Spark-X2.6-4B-Q4_K_M.gguf")),
+            None
         );
     }
 
@@ -2631,7 +2452,7 @@ mod tests {
             bus: EventBus::default(),
             active: Arc::new(std::sync::Mutex::new(None)),
         };
-        let qwen4 = full_registry()
+        let qwen4 = model_registry()
             .into_iter()
             .find(|m| m.id == "Qwen4-35B-A3B-GSQ-RCO-IQ2_S")
             .unwrap();
@@ -2679,9 +2500,9 @@ mod tests {
     fn mtp_costs_context_only_for_the_model_that_uses_it() {
         let vram = 24 * 1024 * 1024 * 1024;
         let with =
-            context_ceiling_for("Qwen3.8-27B-IQ4_NL", vram, FitOptions::with_mtp(true)).unwrap();
+            context_ceiling_for("Qwen3.8-27B-UD-IQ4_XS", vram, FitOptions::with_mtp(true)).unwrap();
         let without =
-            context_ceiling_for("Qwen3.8-27B-IQ4_NL", vram, FitOptions::default()).unwrap();
+            context_ceiling_for("Qwen3.8-27B-UD-IQ4_XS", vram, FitOptions::default()).unwrap();
         assert!(
             with <= without,
             "MTP must not increase the predicted ceiling ({with} > {without})"
@@ -2698,34 +2519,16 @@ mod tests {
         }
     }
 
-    /// Both dense 27Bs share an architecture, so both must predict a real
-    /// context — the 3.8 id matched none of the old substring arms.
+    /// Both dense 27B quants must predict a real context: the 3.8 id
+    /// matched none of the old substring arms.
     #[test]
     fn dense_27b_context_ceiling_is_predictable() {
         let vram = 24 * 1024 * 1024 * 1024;
-        for id in ["Qwen3.8-27B-IQ4_NL", "Qwen3.6-27B-IQ4_NL"] {
+        for id in ["Qwen3.8-27B-UD-IQ4_XS", "Qwen3.8-27B-UD-Q4_K_XL"] {
             let ceiling = context_ceiling_for(id, vram, FitOptions::default());
             assert!(ceiling.is_some(), "{} should predict a context ceiling", id);
             assert!(ceiling.unwrap() > MIN_CONTEXT, "{} floored at MIN", id);
         }
-    }
-
-    #[test]
-    fn legacy_registry_is_marked_and_disjoint() {
-        let current = model_registry();
-        let legacy = legacy_registry();
-        assert!(legacy.iter().all(|m| m.legacy));
-        // No id appears in both lists.
-        for l in &legacy {
-            assert!(
-                !current.iter().any(|c| c.id == l.id),
-                "legacy id {} also in current registry",
-                l.id
-            );
-        }
-        // full_registry is the union with no duplicate ids.
-        let all = full_registry();
-        assert_eq!(all.len(), current.len() + legacy.len());
     }
 
     #[test]
@@ -2761,7 +2564,7 @@ mod tests {
     #[test]
     fn context_ceiling_distinguishes_cant_predict_from_doesnt_fit() {
         let gb = 1024 * 1024 * 1024u64;
-        let id = "Qwen3.5-9B-UD-Q8_K_XL";
+        let id = "Qwen3.5-9B-UD-Q6_K_XL";
 
         // Unknown model → None ("can't predict" → UI leaves every size on).
         assert_eq!(
@@ -2799,7 +2602,7 @@ mod tests {
             mmproj_on_cpu: true,
             ..Default::default()
         };
-        for model in full_registry() {
+        for model in model_registry() {
             for vram in [8 * gb, 12 * gb, 16 * gb, 24 * gb] {
                 let (Some(gpu), Some(cpu)) = (
                     context_ceiling_for(&model.id, vram, FitOptions::default()),
@@ -2828,7 +2631,6 @@ mod tests {
             size_bytes: 13_597_177_568,
             description: String::new(),
             downloaded: false,
-            legacy: false,
             mmproj_filename: None,
             mmproj_url: None,
             mmproj_size_bytes: Some(1_193_058_784),
@@ -2915,7 +2717,7 @@ mod tests {
     /// anyway, so a nonzero value there would over-promise context.
     #[test]
     fn only_untied_embeddings_stay_in_ram() {
-        for m in full_registry() {
+        for m in model_registry() {
             assert!(m.cpu_weight_bytes < m.size_bytes / 4, "{}", m.id);
             let tied = m.id.starts_with("Qwen3.5-4B") || m.id.starts_with("gemma-4");
             assert_eq!(m.cpu_weight_bytes == 0, tied, "{}", m.id);
@@ -2940,7 +2742,7 @@ mod tests {
             ("gemma-4-12b-it-UD-Q6_K_XL", 131_072, false, 12_115),
             ("gemma-4-12b-it-UD-Q6_K_XL", 262_144, false, 13_315),
         ];
-        let registry = full_registry();
+        let registry = model_registry();
         for &(id, context, mtp, measured_mib) in cases {
             let model = registry.iter().find(|m| m.id == id).unwrap();
             let opts = FitOptions::with_mtp(mtp);
@@ -2978,7 +2780,7 @@ mod tests {
             MtpSource::None
         );
         assert_eq!(
-            mtp_source_for("Qwen3.8-27B-IQ4_NL.gguf"),
+            mtp_source_for("Qwen3.8-27B-UD-IQ4_XS.gguf"),
             MtpSource::Bundled
         );
     }
@@ -3007,7 +2809,7 @@ mod tests {
     /// offered as an offload alternative, so catch the omission here.
     #[test]
     fn moe_entries_declare_their_expert_bytes() {
-        for model in full_registry() {
+        for model in model_registry() {
             let moe = model.id.contains("-A3B");
             assert_eq!(model.expert_bytes.is_some(), moe, "{}", model.id);
             if let Some(experts) = model.expert_bytes {
@@ -3096,7 +2898,7 @@ mod tests {
             ram_budget_bytes: 24 * gb,
             ..Default::default()
         };
-        for model in full_registry() {
+        for model in model_registry() {
             for vram in [8 * gb, 12 * gb, 16 * gb, 24 * gb] {
                 let (Some(vram_only), Some(with_ram)) = (
                     context_ceiling_for(&model.id, vram, FitOptions::default()),
@@ -3129,7 +2931,7 @@ mod tests {
 
     #[test]
     fn model_registry_urls_are_valid() {
-        for model in full_registry() {
+        for model in model_registry() {
             assert!(
                 model.url.starts_with("https://huggingface.co/"),
                 "Invalid URL for {}: {}",
@@ -3151,7 +2953,7 @@ mod tests {
     #[test]
     fn catalog_urls_pin_a_revision() {
         let mut urls = Vec::new();
-        for model in full_registry() {
+        for model in model_registry() {
             urls.push(model.url.clone());
             urls.extend(model.mmproj_url.clone());
             if let MtpSource::Sibling { url, .. } = &model.mtp {
@@ -3176,7 +2978,7 @@ mod tests {
     /// unverified.
     #[test]
     fn every_mmproj_url_has_a_sha256() {
-        for model in full_registry() {
+        for model in model_registry() {
             if let Some(url) = &model.mmproj_url {
                 assert!(
                     mmproj_sha256_for_url(url).is_some(),
@@ -3288,7 +3090,7 @@ mod tests {
         };
 
         // Gemma 4 12B has an exclusive mmproj and a sibling MTP drafter.
-        let gemma = full_registry()
+        let gemma = model_registry()
             .into_iter()
             .find(|m| m.id == "gemma-4-12b-it-UD-Q6_K_XL")
             .unwrap();
@@ -3308,11 +3110,11 @@ mod tests {
 
         // Two Qwen 3.5 9B quants share one mmproj: deleting the first keeps it,
         // deleting the second removes it.
-        let q1 = full_registry()
+        let q1 = model_registry()
             .into_iter()
             .find(|m| m.id == "Qwen3.5-9B-IQ4_NL")
             .unwrap();
-        let q2 = full_registry()
+        let q2 = model_registry()
             .into_iter()
             .find(|m| m.id == "Qwen3.5-9B-UD-Q6_K_XL")
             .unwrap();
@@ -3334,7 +3136,7 @@ mod tests {
 
     #[test]
     fn kv_cache_quant_scales_context_ceiling() {
-        let model = full_registry()
+        let model = model_registry()
             .into_iter()
             .find(|m| m.id == "Qwen3.8-27B-UD-IQ4_XS")
             .unwrap();
