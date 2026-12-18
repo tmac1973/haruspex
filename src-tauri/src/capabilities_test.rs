@@ -38,16 +38,11 @@ fn may_call(r: &Resolved, cmd: &str, window: &str) -> bool {
     !r.denied_commands.contains_key(cmd) && reaches(r.allowed_commands.get(cmd), window)
 }
 
-/// Every command in `generate_handler!`, as build.rs reads it.
+/// Every command in `command_groups!`, as build.rs reads it.
 fn app_commands() -> Vec<String> {
-    let src = include_str!("lib.rs");
-    let start = src.find("generate_handler![").unwrap() + "generate_handler![".len();
-    let body = &src[start..];
-    body[..body.find(']').unwrap()]
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|p| p.rsplit("::").next().unwrap().to_string())
+    crate::command_groups::groups_in_source(include_str!("lib.rs"))
+        .into_iter()
+        .flat_map(|(_, commands)| commands)
         .collect()
 }
 

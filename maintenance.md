@@ -259,8 +259,15 @@ strikes**, then extract.
 
 ## 6. Tauri command registration
 
-`lib.rs` registers every Tauri command via `tauri::generate_handler!`. The
-macro expects `__cmd__<name>` shims at the **exact path** you list. This
+`lib.rs` registers every Tauri command in `command_groups! { … }`: groups
+by domain, each `name_group [ path, … ]`. Each group gets its own
+`tauri::generate_handler!` in its own `#[inline(never)]` function, and one
+dispatcher picks the group by command name (`src-tauri/src/command_groups.rs`),
+so no one function grows with every command (#1515). Add a command to the group of its domain;
+keep the block to plain entries, since `build.rs`, `capabilities_test.rs` and
+`scripts/check-ipc.mjs` read it as text.
+
+`generate_handler!` expects `__cmd__<name>` shims at the **exact path** you list. This
 caught us in phase 02:
 
 - ✗ `pub use path::fs_list_dir; … generate_handler![fs_list_dir]` — fails
