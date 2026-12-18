@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { appendStreamDelta, createThinkStreamState, hasStreamingAnswer } from './thinkStream';
 import type { StreamChunk } from '#lib/api.ts';
+import { stripThinkBlocks } from '#lib/markdown.ts';
 
 describe('appendStreamDelta', () => {
 	it('opens a think block for reasoning and closes it when content starts', () => {
@@ -11,6 +12,20 @@ describe('appendStreamDelta', () => {
 		expect(buf).toBe('<think>hmm more');
 		buf = appendStreamDelta(buf, { content: 'answer' });
 		expect(buf).toBe('<think>hmm more</think>\n\nanswer');
+	});
+
+	it('opens a new think block for reasoning that comes after content', () => {
+		let buf = '';
+		for (const delta of [
+			{ reasoning_content: 'plan' },
+			{ content: 'Checking.' },
+			{ reasoning_content: 'output was empty' },
+			{ content: 'Done.' }
+		]) {
+			buf = appendStreamDelta(buf, delta);
+		}
+		expect(buf).toBe('<think>plan</think>\n\nChecking.<think>output was empty</think>\n\nDone.');
+		expect(stripThinkBlocks(buf)).toBe('\n\nChecking.\n\nDone.');
 	});
 
 	// The memoized (stateful) path must be byte-identical to the

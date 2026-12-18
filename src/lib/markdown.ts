@@ -430,6 +430,8 @@ export function splitThinkChannels(text: string | null | undefined): {
 		answer += text.slice(i, open);
 		const bodyStart = open + THINK_OPEN.length;
 		const close = text.indexOf(THINK_CLOSE, bodyStart);
+		// Blocks from separate model calls read as separate paragraphs.
+		if (reasoning) reasoning += '\n\n';
 		if (close === -1) {
 			// Unclosed: everything after the tag is reasoning so far.
 			reasoning += text.slice(bodyStart);
