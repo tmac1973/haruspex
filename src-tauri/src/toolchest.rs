@@ -19,16 +19,20 @@ pub async fn toolchest_bytes(call: ComfyCall) -> Result<Response, ComfyError> {
 }
 
 /// A multipart POST with songs or pictures. Music jobs take the body in a
-/// `request` part; `/v1/images/edits` (with `fields`) takes each field as a
-/// text part of its own, beside `image[]` and `mask`.
+/// `request` part, and a FLAC or OGG song is made a WAV first; `/v1/images/edits`
+/// (with `fields`) takes each field as a text part of its own, beside
+/// `image[]` and `mask`.
 #[tauri::command]
 pub async fn toolchest_upload(
     app: tauri::AppHandle,
+    db: tauri::State<'_, crate::db::InstanceDb>,
     call: ComfyCall,
     files: Vec<crate::comfy::UploadFile>,
     fields: Option<bool>,
 ) -> Result<serde_json::Value, ComfyError> {
     let parts = crate::comfy::resolve_app_uploads(&app, files)?;
+    let tools = haruspex_services::host_tools::media::job_media::video_overrides(&db);
+    let parts = toolchest_readable(&call.path, parts, &tools).await?;
     let shape = if fields == Some(true) {
         crate::comfy::FormShape::Fields
     } else {

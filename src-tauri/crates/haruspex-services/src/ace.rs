@@ -33,31 +33,40 @@ pub fn ace_decodes(bytes: &[u8]) -> bool {
     wav || id3 || frame
 }
 
-/// The songs of an upload as ace-server reads them: WAV and MP3 go as they
-/// are, and anything else (FLAC, OGG) is made a 16-bit WAV with `ffmpeg`
-/// first, so it isn't dropped. Without an ffmpeg, such a song is refused
-/// before anything is sent.
-pub async fn ace_readable(
+/// True for a part an ACE-Step server must have converted before it can
+/// read it: a song (`audio` or `ref_audio`) that isn't WAV or MP3.
+/// llama-toolchest's ACE answers such a song with "Failed to decode audio";
+/// ace-server drops it without saying so.
+pub fn needs_wav(part: &crate::comfy::FilePart) -> bool {
+    matches!(part.field.as_str(), "audio" | "ref_audio") && !ace_decodes(&part.bytes)
+}
+
+/// The songs of an upload as an ACE-Step server (`who`) reads them: WAV and
+/// MP3 go as they are, and any other song (FLAC, OGG) is made a 16-bit WAV
+/// with `ffmpeg` first. Other parts are left alone. Without an ffmpeg, such
+/// a song is refused before anything is sent.
+pub async fn songs_readable(
     parts: Vec<crate::comfy::FilePart>,
     overrides: &crate::video::binaries::BinaryOverrides,
+    who: &str,
 ) -> Result<Vec<crate::comfy::FilePart>, ComfyError> {
-    if parts.iter().all(|p| ace_decodes(&p.bytes)) {
+    if !parts.iter().any(needs_wav) {
         return Ok(parts);
     }
     let invalid = |message: String| ComfyError::Invalid { message };
     let ffmpeg =
         crate::video::binaries::resolve_tool(crate::video::binaries::Tool::Ffmpeg, overrides)
             .await
-            .map_err(|e| invalid(format!("ace-server reads only WAV and MP3, and {e}")))?;
+            .map_err(|e| invalid(format!("{who} reads only WAV and MP3, and {e}")))?;
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
-        if ace_decodes(&part.bytes) {
+        if !needs_wav(&part) {
             out.push(part);
             continue;
         }
         let bytes = to_wav(&ffmpeg, &part.bytes).await.map_err(|e| {
             invalid(format!(
-                "{} couldn't be made a WAV for ace-server: {e}",
+                "{} couldn't be made a WAV for {who}: {e}",
                 part.filename
             ))
         })?;
@@ -72,6 +81,14 @@ pub async fn ace_readable(
         });
     }
     Ok(out)
+}
+
+/// [`songs_readable`] for ace-server.
+pub async fn ace_readable(
+    parts: Vec<crate::comfy::FilePart>,
+    overrides: &crate::video::binaries::BinaryOverrides,
+) -> Result<Vec<crate::comfy::FilePart>, ComfyError> {
+    songs_readable(parts, overrides, ACE_SERVER.name).await
 }
 
 /// `bytes`' first sound as a 16-bit WAV, through temporary files: a WAV
@@ -131,6 +148,22 @@ mod tests {
         assert!(!ace_decodes(b"OggS\0\x02"));
         assert!(!ace_decodes(b"RIFF\0\0\0\0AVI "));
         assert!(!ace_decodes(b""));
+    }
+
+    #[test]
+    fn only_a_song_that_is_not_wav_or_mp3_is_converted() {
+        assert!(needs_wav(&part("a.flac", b"fLaC\0\0\0\x22")));
+        assert!(needs_wav(&FilePart {
+            field: "audio".into(),
+            ..part("a.ogg", b"OggS\0\x02")
+        }));
+        assert!(!needs_wav(&part("a.wav", b"RIFF\0\0\0\0WAVEfmt ")));
+        assert!(!needs_wav(&part("a.mp3", b"ID3\x04\0\0")));
+        // A picture beside a song is no song.
+        assert!(!needs_wav(&FilePart {
+            field: "start_image".into(),
+            ..part("a.png", b"\x89PNG")
+        }));
     }
 
     #[tokio::test]

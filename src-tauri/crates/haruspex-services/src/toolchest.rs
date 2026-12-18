@@ -30,9 +30,67 @@ pub async fn toolchest_raw(call: ComfyCall) -> Result<Vec<u8>, ComfyError> {
     crate::comfy::raw_from(call, TOOLCHEST).await
 }
 
+/// The parts of an upload to `path` as toolchest takes them: a music job's
+/// songs go through ACE-Step's decoder, which reads only WAV and MP3, so a
+/// FLAC or OGG one is made a WAV first ([`crate::ace::songs_readable`]). An
+/// upload to any other route (pictures, a video's speech) goes as it is.
+pub async fn toolchest_readable(
+    path: &str,
+    parts: Vec<crate::comfy::FilePart>,
+    overrides: &crate::video::binaries::BinaryOverrides,
+) -> Result<Vec<crate::comfy::FilePart>, ComfyError> {
+    if is_music_route(path) {
+        crate::ace::songs_readable(parts, overrides, TOOLCHEST.name).await
+    } else {
+        Ok(parts)
+    }
+}
+
+/// True for a route under toolchest's music jobs.
+fn is_music_route(path: &str) -> bool {
+    path.starts_with("/v1/music/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_music_uploads_have_their_songs_converted() {
+        assert!(is_music_route("/v1/music/jobs"));
+        assert!(!is_music_route("/v1/video/jobs"));
+        assert!(!is_music_route("/v1/images/edits"));
+    }
+
+    #[tokio::test]
+    async fn a_video_jobs_speech_goes_as_it_is() {
+        let flac = crate::comfy::FilePart {
+            field: "audio".into(),
+            filename: "speech.flac".into(),
+            bytes: b"fLaC\0\0\0\x22".to_vec(),
+        };
+        // An ffmpeg that isn't there: it must not be looked for.
+        let none = crate::video::binaries::BinaryOverrides {
+            ffmpeg: "/nonexistent/ffmpeg".into(),
+            ..Default::default()
+        };
+        let out = toolchest_readable("/v1/video/jobs", vec![flac], &none)
+            .await
+            .unwrap();
+        assert_eq!(out[0].filename, "speech.flac");
+        // On a music job the same song must be converted, and with no
+        // ffmpeg it is refused before anything is sent.
+        let flac = crate::comfy::FilePart {
+            field: "audio".into(),
+            filename: "song.flac".into(),
+            bytes: b"fLaC\0\0\0\x22".to_vec(),
+        };
+        let err = toolchest_readable("/v1/music/jobs", vec![flac], &none)
+            .await
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("llama-toolchest"), "{err}");
+    }
     use axum::http::HeaderMap;
     use axum::routing::{delete, get};
 

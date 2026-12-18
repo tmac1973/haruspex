@@ -95,6 +95,8 @@ describe('musicProgressOf', () => {
 			phase: 'queued',
 			ahead: 2
 		});
+		// A stopped instance starting: a minute or more, and not yet making the song.
+		expect(musicProgressOf({ ...base, phase: 'starting' })).toEqual({ phase: 'starting' });
 		expect(musicProgressOf({ ...base, phase: 'composing' })).toEqual({ phase: 'composing' });
 		expect(musicProgressOf({ ...base, phase: 'synthesizing' })).toEqual({ phase: 'synthesizing' });
 		expect(musicProgressOf(base)).toEqual({ phase: 'running' });

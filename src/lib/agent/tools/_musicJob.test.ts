@@ -50,6 +50,7 @@ import {
 	hashedSong,
 	measuredSong,
 	musicAnswerText,
+	shortNote,
 	runMusicJob,
 	songUrl,
 	type MusicTaskSpec
@@ -206,6 +207,25 @@ describe('measuredSong', () => {
 	it('says nothing about a song within a couple of seconds of the length asked', async () => {
 		const out = await measuredSong(made, 45, async () => 43.5);
 		expect(out).toEqual({ made: { ...made, durationSec: 43.5 }, notes: [] });
+	});
+
+	it('suggests another seed when the song ended far short of the length asked', async () => {
+		// ACE Music's real case: 240 s asked, 29 s written.
+		const out = await measuredSong(made, 240, async () => 29.4);
+		expect(out.notes).toEqual([
+			'It came out 29 s long, far shorter than the 240 s asked for: the model ended the song ' +
+				'early. Tell the user, and offer to make it again with another seed.'
+		]);
+		expect(shortNote(150, 240)).toBe(
+			'It came out 150 s long, shorter than the 240 s asked for: tell the user.'
+		);
+		expect(shortNote(239, 240)).toBeNull();
+	});
+
+	it("goes by the server's length when the song cannot be read", async () => {
+		const out = await measuredSong({ ...made, durationSec: 29 }, 240, async () => null);
+		expect(out.made.durationSec).toBe(29);
+		expect(out.notes[0]).toMatch(/another seed/);
 	});
 
 	it('keeps what the server said when the song cannot be read', async () => {

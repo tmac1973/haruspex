@@ -59,10 +59,32 @@ export interface MusicJobEnv {
 export const SHORT_BY_SECONDS = 2;
 
 /**
+ * A song under this share of the length asked ended early: ACE Music now and
+ * then writes a short score, and another seed usually gives the whole length.
+ * Rust's `MUCH_SHORT_SHARE`.
+ */
+export const MUCH_SHORT_SHARE = 0.6;
+
+/**
+ * The note for a song shorter than asked, or null when it is near enough.
+ * Far shorter, it suggests another seed. Rust's `short_note`.
+ */
+export function shortNote(seconds: number, askedSec: number): string | null {
+	if (askedSec - seconds <= SHORT_BY_SECONDS) return null;
+	const got = Math.round(seconds);
+	const asked = Math.round(askedSec);
+	return seconds < askedSec * MUCH_SHORT_SHARE
+		? `It came out ${got} s long, far shorter than the ${asked} s asked for: the model ended ` +
+				'the song early. Tell the user, and offer to make it again with another seed.'
+		: `It came out ${got} s long, shorter than the ${asked} s asked for: tell the user.`;
+}
+
+/**
  * A finished song as it is: the length measured from the file Haruspex keeps,
- * in place of the one the server reported (llama-toolchest reports the length
- * it planned), and a note for the model when it is short of what was asked.
- * Unchanged when the webview can't decode it.
+ * in place of the one the server reported, and a note for the model when it
+ * is short of what was asked. When the webview can't decode it, the server's
+ * length stands: llama-toolchest reports the real one (with what was asked as
+ * `planned_duration`).
  */
 export async function measuredSong(
 	made: MusicResult,
@@ -72,15 +94,12 @@ export async function measuredSong(
 	const seconds = await invoke<ArrayBuffer>('audio_read_bytes', { hash: made.hash })
 		.then(measure)
 		.catch(() => null);
-	if (seconds === null || !(seconds > 0)) return { made, notes: [] };
-	const short = askedSec - seconds > SHORT_BY_SECONDS;
+	const measured = seconds !== null && seconds > 0;
+	const length = measured ? seconds : made.durationSec;
+	const note = shortNote(length, askedSec);
 	return {
-		made: { ...made, durationSec: seconds },
-		notes: short
-			? [
-					`It came out ${Math.round(seconds)} s long, shorter than the ${Math.round(askedSec)} s asked for: tell the user.`
-				]
-			: []
+		made: measured ? { ...made, durationSec: seconds } : made,
+		notes: note ? [note] : []
 	};
 }
 

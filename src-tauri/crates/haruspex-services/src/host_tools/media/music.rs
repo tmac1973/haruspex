@@ -40,6 +40,11 @@ const MAX_SEED: u64 = u32::MAX as u64;
 pub const INSTRUMENTAL: &str = "[Instrumental]";
 /// A song this much shorter than asked for is said to be short.
 const SHORT_BY_SECONDS: f64 = 2.0;
+
+/// A song under this share of the length asked for ended early: ACE Music
+/// now and then writes a short score, and another seed usually gives the
+/// whole length (`MUCH_SHORT_SHARE`).
+const MUCH_SHORT_SHARE: f64 = 0.6;
 /// How long one call to the server may take.
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// How often a job is asked how it is doing.
@@ -271,6 +276,12 @@ pub struct Job {
     pub id: String,
     /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
     pub status: String,
+    /// What a job in flight is doing: `queued`, `starting` (a stopped
+    /// instance starting, a minute or more), `composing`, `synthesizing`,
+    /// `saving`; empty from a build before phases.
+    pub phase: String,
+    /// While queued, the jobs ahead of this one.
+    pub ahead: u64,
     /// Path of the finished file, relative to the server.
     pub audio_url: Option<String>,
     pub bpm: Option<f64>,
@@ -305,6 +316,8 @@ pub fn read_job(v: &Value) -> Option<Job> {
     Some(Job {
         id,
         status,
+        phase: text(v.get("phase")).unwrap_or_default(),
+        ahead: v.get("queue_position").and_then(Value::as_u64).unwrap_or(0),
         audio_url: text(v.get("audio_url")).filter(|path| path.starts_with('/')),
         bpm: number(field("bpm")),
         duration: number(field("duration")),
@@ -313,6 +326,26 @@ pub fn read_job(v: &Value) -> Option<Job> {
         error: text(v.get("error")),
         credit: None,
     })
+}
+
+/// What a job in flight is doing, for its step's progress line
+/// (`describeMusicProgress`).
+fn phase_line(job: &Job) -> String {
+    if job.status == "queued" || job.phase == "queued" {
+        return if job.ahead > 0 {
+            format!("Queued ({} ahead)", job.ahead)
+        } else {
+            "Queued".into()
+        };
+    }
+    match job.phase.as_str() {
+        "starting" => "Starting the model",
+        "composing" => "Composing",
+        "synthesizing" => "Synthesizing",
+        "saving" => "Saving",
+        _ => "Generating",
+    }
+    .into()
 }
 
 /// The server a song is made on.
@@ -583,6 +616,7 @@ async fn follow_job(
         |job, v| {
             if let Some(next) = read_job(&v) {
                 *job = next;
+                crate::host_tools::progress::set_phase(&phase_line(job));
             }
             Ok(())
         },
@@ -817,12 +851,23 @@ pub fn answer(song: &Song, title: &str, saved: Option<&str>, notes: &[String]) -
     lines.join(" ")
 }
 
-/// A note when the song came out shorter than asked.
+/// A note when the song came out shorter than asked (`shortNote`), with
+/// another seed to try when it is far shorter.
 fn short_note(seconds: f64, asked: i64) -> Option<String> {
-    (asked as f64 - seconds > SHORT_BY_SECONDS).then(|| {
+    let asked_f = asked as f64;
+    if asked_f - seconds <= SHORT_BY_SECONDS {
+        return None;
+    }
+    let far = seconds < asked_f * MUCH_SHORT_SHARE;
+    let seconds = seconds.round();
+    Some(if far {
         format!(
-            "It came out {} s long, shorter than the {asked} s asked for: tell the user.",
-            seconds.round()
+            "It came out {seconds} s long, far shorter than the {asked} s asked for: the model \
+             ended the song early. Tell the user, and offer to make it again with another seed."
+        )
+    } else {
+        format!(
+            "It came out {seconds} s long, shorter than the {asked} s asked for: tell the user."
         )
     })
 }
@@ -1036,7 +1081,9 @@ async fn make(
     let dir = media.host.audio_dir()?;
     let stored = keep_song(&media.user, &dir, &server, &job, parsed, owner).await?;
 
-    // The server reports the length it planned. A WAV says how long it is.
+    // The server reports the song's real length (`planned_duration` is what
+    // was asked; a build before it reported the plan). A WAV says how long
+    // it is.
     let mut notes = parsed.notes.clone();
     let mut seconds = job.duration.unwrap_or(parsed.duration_sec as f64);
     if parsed.format == Format::Wav {
@@ -1046,9 +1093,9 @@ async fn make(
             .filter(|seconds| *seconds > 0.0);
         if let Some(measured) = measured {
             seconds = measured;
-            notes.extend(short_note(measured, parsed.duration_sec));
         }
     }
+    notes.extend(short_note(seconds, parsed.duration_sec));
     Ok(MadeSong {
         song: Song {
             seconds,
@@ -1431,6 +1478,36 @@ mod tests {
             Some("It came out 20 s long, shorter than the 30 s asked for: tell the user.")
         );
         assert_eq!(short_note(28.5, 30), None);
+        // ACE Music's 29-second song for 240 s asked: another seed is the fix.
+        let far = short_note(29.0, 240).unwrap();
+        assert!(
+            far.starts_with("It came out 29 s long, far shorter than the 240 s"),
+            "{far}"
+        );
+        assert!(far.contains("another seed"), "{far}");
+        assert!(!short_note(150.0, 240).unwrap().contains("seed"));
+    }
+
+    #[test]
+    fn a_jobs_phase_is_its_progress_line() {
+        let job = |v: Value| read_job(&v).unwrap();
+        let queued =
+            json!({ "id": "j", "status": "queued", "phase": "queued", "queue_position": 2 });
+        assert_eq!(phase_line(&job(queued)), "Queued (2 ahead)");
+        assert_eq!(
+            phase_line(&job(json!({ "id": "j", "status": "queued" }))),
+            "Queued"
+        );
+        // A stopped instance starting is not yet making the song.
+        let starting = json!({ "id": "j", "status": "running", "phase": "starting" });
+        assert_eq!(phase_line(&job(starting)), "Starting the model");
+        let synth = json!({ "id": "j", "status": "running", "phase": "synthesizing" });
+        assert_eq!(phase_line(&job(synth)), "Synthesizing");
+        // A build from before phases says only running.
+        assert_eq!(
+            phase_line(&job(json!({ "id": "j", "status": "running" }))),
+            "Generating"
+        );
     }
 
     #[test]

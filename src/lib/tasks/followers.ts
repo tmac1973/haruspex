@@ -41,7 +41,12 @@ function musicEnv(env: FollowerEnv): MusicJobEnv {
 		signal: env.signal,
 		onProgress: (p: MusicProgress) =>
 			env.progress({
-				phase: p.phase === 'running' ? 'generating' : p.phase,
+				phase:
+					p.phase === 'running'
+						? 'generating'
+						: p.phase === 'starting'
+							? 'starting the model'
+							: p.phase,
 				queuePosition: p.phase === 'queued' && p.ahead ? p.ahead + 1 : null
 			}),
 		onHandle: (handle) => void env.setHandle(handle).catch(() => {})

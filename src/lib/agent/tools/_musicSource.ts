@@ -3,7 +3,8 @@
  * by its `haruspex-audio://` URL, or a file in the working folder. Cached
  * songs go to the server by hash (Rust reads them); a file's bytes are read
  * here. Either way its length is measured, for the extend arithmetic and the
- * summary.
+ * summary. ACE-Step reads only MP3 and WAV, so Rust makes a FLAC or OGG song
+ * a WAV as it sends it (`ace::songs_readable`).
  */
 import { invoke } from '@tauri-apps/api/core';
 import { errMessage } from '#lib/utils/error.ts';
