@@ -1,6 +1,6 @@
 ---
 title: Music generation
-description: Turning on music generation with llama-toolchest (ACE-Step or ACE Music) or ace-server, making songs in Chat and the Code tab or in the background, changing a song, the test clip, and where songs are kept.
+description: Turning on music generation with llama-toolchest (ACE-Step or ACE Music) or ace-server, making songs in Chat, the Code tab or the background, changing a song, and where songs are kept.
 ---
 
 # Music generation
