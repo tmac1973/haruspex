@@ -550,6 +550,13 @@
       ]
     },
     {
+      "name": "app_update_package_manager",
+      "args": null,
+      "channel": null,
+      "ret": "string | null",
+      "imports": []
+    },
+    {
       "name": "jobs_scheduler_sync",
       "args": null,
       "channel": null,

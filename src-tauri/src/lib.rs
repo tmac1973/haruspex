@@ -1513,6 +1513,7 @@ pub fn run() {
             integrations::dav::commands::dav_search_events,
             app_update::app_update_check,
             app_update::app_update_install,
+            app_update::app_update_package_manager,
             background::background_get,
             background::background_set_tray,
             background::background_set_start_at_login,

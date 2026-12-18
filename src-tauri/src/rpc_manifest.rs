@@ -1036,6 +1036,7 @@ typed_commands! {
     jobs_list_active() -> Vec<ActiveJobRun>;
     app_update_check() -> Option<AppUpdateOffer>;
     app_update_install(, onProgress: Channel<AppUpdateProgress>) -> ();
+    app_update_package_manager() -> Option<String>;
     jobs_scheduler_sync() -> ();
     chat_send_turn(ChatSendTurnArgs) -> ChatTurnAck;
     chat_steer_turn(ChatSteerTurnArgs) -> bool;

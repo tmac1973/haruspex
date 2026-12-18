@@ -21,13 +21,16 @@ Every update is signed. Haruspex checks the download against the key built into 
 
 On Windows the installer runs on its own, with a progress window and no questions. On macOS, if Haruspex is in a folder your account can't write to, macOS asks for an administrator password.
 
-## Update a deb, rpm or AUR install
+## Update a deb or rpm install
 
 On these installs the notice reads **New version available** and opens the release page on GitHub. Haruspex doesn't replace its own files there, because the package manager owns them. Update the way you installed it:
 
 - deb: download the new `.deb` from the release page and open it, or run `sudo apt install ./Haruspex_<version>_amd64.deb`.
 - rpm: download the new `.rpm` and run `sudo dnf install ./Haruspex-<version>-1.x86_64.rpm`.
-- AUR: update with your AUR helper, for example `yay -Syu haruspex-bin`.
+
+## Update an AUR install
+
+The AUR's `haruspex-bin` updates with the rest of the system, so the notice links nowhere. It reads **Version … is out**, and hovering over it names the package manager. Update with your AUR helper, for example `yay -Syu haruspex-bin`. The AUR package can trail the release by a little while.
 
 ## If an update fails
 

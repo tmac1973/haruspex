@@ -11,8 +11,14 @@
 //! package manager (the plugin would ask for a password and run `dpkg` or
 //! `rpm`, and the AUR repackages the deb), and a dev build has no bundle at
 //! all, so those keep the link to the release page.
+//!
+//! A package whose package manager also fetches its updates (the AUR's
+//! `haruspex-bin`, through pacman) says so with a marker file, and the window
+//! drops the link: see `app_update_package_manager`. A deb or rpm downloaded
+//! from the release page has no repository behind it, so it keeps the link.
 
 use serde::Serialize;
+use std::path::Path;
 use tauri::ipc::Channel;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
@@ -75,6 +81,36 @@ pub async fn app_update_check(app: AppHandle) -> Result<Option<AppUpdateOffer>, 
     });
     *app.state::<PendingUpdate>().0.lock().await = update;
     Ok(offer)
+}
+
+/// Where a package that updates through its package manager puts the marker,
+/// relative to the directory the executable is in (`/usr/bin`). It holds the
+/// package manager's name, such as `pacman`. Found beside the executable, not
+/// at a fixed path, so an AppImage run on a machine that also has the package
+/// still offers its own update.
+const PACKAGE_MANAGER_MARKER: &str = "../share/haruspex/package-manager";
+
+/// The package manager named by the marker beside `exe`, if there is one.
+fn package_manager_for(exe: &Path) -> Option<String> {
+    let marker = exe.parent()?.join(PACKAGE_MANAGER_MARKER);
+    let text = std::fs::read_to_string(marker).ok()?;
+    let name = text.lines().next()?.trim();
+    let plain = !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    plain.then(|| name.to_string())
+}
+
+/// The package manager that updates this install, when its package says one
+/// does. The window then shows no link to the release page.
+#[tauri::command]
+pub fn app_update_package_manager() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    package_manager_for(&std::env::current_exe().ok()?)
 }
 
 /// Downloads the update the last check found, installs it and restarts.
@@ -147,6 +183,39 @@ mod tests {
         assert!(!self_updating(Some(BundleType::Deb)));
         assert!(!self_updating(Some(BundleType::Rpm)));
         assert!(!self_updating(None));
+    }
+
+    fn install_with_marker(marker: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        if let Some(text) = marker {
+            let share = root.path().join("usr/share/haruspex");
+            std::fs::create_dir_all(&share).unwrap();
+            std::fs::write(share.join("package-manager"), text).unwrap();
+        }
+        let exe = bin.join("haruspex");
+        (root, exe)
+    }
+
+    #[test]
+    fn the_marker_names_the_package_manager() {
+        let (_root, exe) = install_with_marker(Some("pacman\n"));
+        assert_eq!(package_manager_for(&exe).as_deref(), Some("pacman"));
+    }
+
+    #[test]
+    fn no_marker_means_the_window_keeps_its_link() {
+        let (_root, exe) = install_with_marker(None);
+        assert_eq!(package_manager_for(&exe), None);
+    }
+
+    #[test]
+    fn an_empty_or_odd_marker_is_ignored() {
+        for text in ["", "\n", "pac man", "<b>pacman</b>"] {
+            let (_root, exe) = install_with_marker(Some(text));
+            assert_eq!(package_manager_for(&exe), None, "{text:?}");
+        }
     }
 
     #[test]

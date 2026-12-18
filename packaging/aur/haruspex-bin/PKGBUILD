@@ -53,4 +53,7 @@ sha256sums=('9d2168365d3673ad86a7fb4ee9b02cfb24c0da876b11e8e4a8dde9ca17721c80')
 
 package() {
 	bsdtar -xf data.tar.gz -C "$pkgdir"
+	# Tells the app that pacman updates it, so it drops its link to GitHub.
+	install -d "$pkgdir/usr/share/haruspex"
+	echo pacman > "$pkgdir/usr/share/haruspex/package-manager"
 }
