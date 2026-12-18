@@ -4,6 +4,8 @@
 	 * is out; the app's updater then says whether this install can apply it
 	 * (the Windows installers, the macOS app and an AppImage can; a deb or
 	 * rpm cannot). Applying it downloads, installs and restarts.
+	 * A package whose package manager fetches updates (the AUR's) says so,
+	 * and the notice names that package manager instead of linking anywhere.
 	 * Otherwise the notice links to the release page.
 	 */
 	import { onMount } from 'svelte';
@@ -20,6 +22,7 @@
 
 	let info = $state<UpdateInfo | null>(null);
 	let installable = $state(false);
+	let packageManager = $state<string | null>(null);
 	let confirming = $state(false);
 	let progress = $state<AppUpdateProgress | null>(null);
 	let failure = $state<string | null>(null);
@@ -28,7 +31,13 @@
 		void (async () => {
 			const found = await checkForUpdate(currentVersion);
 			if (!found) return;
+			try {
+				packageManager = await rpc.app_update_package_manager();
+			} catch (e) {
+				console.warn('Package manager check:', e);
+			}
 			info = found;
+			if (packageManager) return;
 			try {
 				const offer = await rpc.app_update_check();
 				installable = offer !== null;
@@ -64,7 +73,11 @@
 </script>
 
 {#if info}
-	{#if installable}
+	{#if packageManager}
+		<span class="update-link" title="Update with {packageManager}">
+			Version {info.version} is out
+		</span>
+	{:else if installable}
 		<button
 			type="button"
 			class="update-link"
@@ -109,6 +122,10 @@
 		border: 1px solid var(--accent);
 		border-radius: 10px;
 		cursor: pointer;
+	}
+
+	span.update-link {
+		cursor: default;
 	}
 
 	.update-link:hover:not(:disabled) {

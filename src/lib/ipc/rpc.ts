@@ -183,6 +183,9 @@ export const rpc = {
 		channel.onmessage = onEvent;
 		return invoke<void>(IPC.app_update_install, { onProgress: channel });
 	},
+	app_update_package_manager(): Promise<string | null> {
+		return callRpc<string | null>(IPC.app_update_package_manager);
+	},
 	audio_credit(args: AudioHashArgs): Promise<AudioCredit | null> {
 		return callRpc<AudioCredit | null>(IPC.audio_credit, { ...args });
 	},
