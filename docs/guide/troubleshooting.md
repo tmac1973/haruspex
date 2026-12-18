@@ -9,7 +9,7 @@ If none of this helps, report a bug (see the last section).
 
 ## The model did only half of what I asked
 
-Small local models (Qwen 3.5 4B and 9B) often do only the first part of a two-part request. Ask "research X and make a PDF report" and you may get a good answer in the chat but no file, or a claim of a file that does not exist.
+Small local models (the 4B models and Qwen 3.5 9B) often do only the first part of a two-part request. Ask "research X and make a PDF report" and you may get a good answer in the chat but no file, or a claim of a file that does not exist.
 
 **What to do:** ask again, as a separate message: "write that to a PDF". It almost always works: the content is already there. For big tasks, ask one step at a time. Larger models rarely have this problem.
 

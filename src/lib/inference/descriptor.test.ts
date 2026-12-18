@@ -93,6 +93,28 @@ describe('resolveBackendDescriptor — local', () => {
 		expect(getChatTemplateKwargs(d, true, 'medium')).toEqual({ enable_thinking: true });
 	});
 
+	it('treats Spark-X2.6 4B as text-only, with its own sampling and effort levels', () => {
+		setActiveLocalModel('Spark-X2.6-4B-Q4_K_M.gguf');
+		const d = resolveBackendDescriptor();
+		expect(d.qwenTuning).toBe(false);
+		expect(d.vision).toBe(false);
+		expect(d.samplingFamily).toBe('spark');
+		expect(d.reasoningMode).toEqual({ kind: 'template-kwarg', kwarg: 'enable_thinking' });
+		expect(d.reasoningEffort?.levels).toEqual(['low', 'high']);
+		expect(getSamplingParams(d, { thinkingEnabled: false })).toEqual({
+			temperature: 1.0,
+			top_p: 0.95,
+			top_k: 0,
+			min_p: 0.0,
+			presence_penalty: 0.0
+		});
+		expect(getChatTemplateKwargs(d, false, 'low')).toEqual({ enable_thinking: false });
+		expect(getChatTemplateKwargs(d, true, 'low')).toEqual({
+			enable_thinking: true,
+			reasoning_effort: 'low'
+		});
+	});
+
 	it('uses Gemma 4 sampling without Qwen presence_penalty for local Gemma 4 models', () => {
 		setActiveLocalModel('gemma-4-12b-it-UD-Q6_K_XL.gguf');
 		const d = resolveBackendDescriptor();

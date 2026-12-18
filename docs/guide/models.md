@@ -13,7 +13,7 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 
 | Your GPU | Recommended model | What to expect |
 |---|---|---|
-| Under 8 GB or integrated | Qwen 3.5 4B | Chat and research work, slowly. Coding struggles. |
+| Under 8 GB or integrated | Spark-X2.6 4B, or Qwen 3.5 4B for images | Chat and research work, slowly. Coding struggles. |
 | 8 GB | Qwen 3.5 9B | Good research and documents. Coding struggles. |
 | 12 GB | Qwen 3.5 9B (Q6) | Same, with better answers. |
 | 16 GB | Qwen4 35B-A3B, or Ternary Bonsai 2.5 27B | Coding features become usable. |
@@ -26,7 +26,7 @@ Games run worse while Haruspex uses the GPU.
 
 ## Download, switch or delete a model
 
-Settings → Inference → Models lists each model's size with a **Download**, **Use** or **Delete** button; the active one is marked **active**. Only one download runs at a time.
+Settings → Inference → Models lists each model's size with a **Download**, **Use** or **Delete** button; the active one is marked **active**. One download runs at a time.
 
 **Legacy models** are older choices.
 
@@ -42,7 +42,7 @@ Settings → Inference → Context Size sets how much of the conversation the mo
 - **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow down.
 - **KV cache quantization** (`q8_0` default): `q4_0` halves context memory for dense models; `f16` leaves it uncompressed.
 
-Haruspex summarises the older parts of long chats and Code sessions so they fit. If a new chat says the context is too small for its instructions and tools, raise it.
+Haruspex summarises older parts of long chats and Code sessions so they fit. If a new chat says the context is too small for its instructions and tools, raise it.
 
 ## Run a model bigger than your VRAM
 
@@ -68,7 +68,7 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that and Amazon Bedrock see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in the rest. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that and Amazon Bedrock see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles parallel requests.
 
 A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
@@ -86,7 +86,7 @@ A reasoning model's conversation stays with the provider that wrote its reasonin
 
 ## Different models for different jobs
 
-Each job can use its own model or server, so a heavy job can go to a big remote model while Chat stays local. See the `jobs` page.
+Each job can use its own model or server, so a heavy job can use a big remote model while Chat stays local. See the `jobs` page.
 
 ## Features that need a bigger model
 

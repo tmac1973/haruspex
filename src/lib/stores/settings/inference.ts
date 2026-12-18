@@ -248,6 +248,17 @@ const SAMPLING_PROFILES: Record<QwenSamplingFamily, ModelSamplingProfiles> = {
 		},
 		nonThinking: QWEN_NONTHINKING
 	},
+	// Spark-X2.6 — its card's one profile, top-k off, thinking or not.
+	spark: {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0, presence_penalty: 0.0 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0, presence_penalty: 0.0 }
+		},
+		nonThinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0, presence_penalty: 0.0 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0, presence_penalty: 0.0 }
+		}
+	},
 	// Gemma 4 IT — published defaults (no presence_penalty, top_k=64).
 	gemma4: {
 		thinking: {

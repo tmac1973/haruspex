@@ -241,6 +241,8 @@ struct ModelTraits {
     family: SamplingFamily,
     qwen: bool,
     effort: Option<EffortCaps>,
+    /// Ships no vision projector, so the local server takes no images.
+    text_only: bool,
 }
 
 fn qwen38_effort() -> EffortCaps {
@@ -260,6 +262,18 @@ fn qwen4_effort() -> EffortCaps {
         transport: "template-kwarg".into(),
         kwarg: Some("reasoning_effort".into()),
         levels: vec!["low".into(), "high".into(), "xhigh".into()],
+        model_default: Some("high".into()),
+        mandatory: false,
+    }
+}
+
+/// Spark-X2.6's template takes `high` (its default) and `low`; no thinking
+/// is `enable_thinking: false`.
+fn spark_effort() -> EffortCaps {
+    EffortCaps {
+        transport: "template-kwarg".into(),
+        kwarg: Some("reasoning_effort".into()),
+        levels: vec!["low".into(), "high".into()],
         model_default: Some("high".into()),
         mandatory: false,
     }
@@ -291,6 +305,7 @@ fn model_traits_from_id(id: &str) -> Option<ModelTraits> {
         ("qwen36", SamplingFamily::Qwen35, true, None),
         ("qwen35", SamplingFamily::Qwen35, true, None),
         ("gemma4", SamplingFamily::Gemma4, false, None),
+        ("sparkx26", SamplingFamily::Spark, false, Some(spark_effort)),
     ];
     for &(pat, family, qwen, effort) in table {
         if norm.contains(pat) {
@@ -298,6 +313,7 @@ fn model_traits_from_id(id: &str) -> Option<ModelTraits> {
                 family,
                 qwen,
                 effort: effort.map(|f| f()),
+                text_only: family == SamplingFamily::Spark,
             });
         }
     }
@@ -501,7 +517,7 @@ fn resolve_local_descriptor(input: &ResolveDescriptorInput) -> BackendDescriptor
         model_id: "default".into(),
         calibration_key: Some(format!("local:{active_file}")),
         context_size: input.context_size.max(1),
-        vision: true,
+        vision: !traits.as_ref().is_some_and(|t| t.text_only),
         qwen_tuning,
         sampling_family: family,
         discovered_sampling: None,
@@ -994,6 +1010,31 @@ mod tests {
         assert_eq!(d.capability_tier, ModelCapabilityTier::Medium);
         let effort = d.reasoning_effort.expect("qwen 3.8 effort");
         assert_eq!(effort.levels, vec!["low", "medium", "xhigh"]);
+    }
+
+    /// Spark-X2.6 4B: its own sampling, effort `low`/`high`, and no images,
+    /// since it ships no vision projector.
+    #[test]
+    fn local_spark_is_text_only_with_its_own_levels() {
+        let input = ResolveDescriptorInput {
+            mode: "local".into(),
+            active_local_model_filename: "Spark-X2.6-4B-Q4_K_M.gguf".into(),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&input, None);
+        assert!(!d.qwen_tuning);
+        assert!(!d.vision);
+        assert_eq!(d.sampling_family, Some(SamplingFamily::Spark));
+        let effort = d.reasoning_effort.expect("spark effort");
+        assert_eq!(effort.levels, vec!["low", "high"]);
+        assert_eq!(effort.model_default.as_deref(), Some("high"));
+        // Everything else still takes images.
+        let qwen = ResolveDescriptorInput {
+            mode: "local".into(),
+            active_local_model_filename: "Qwen3.5-4B-IQ4_NL.gguf".into(),
+            ..Default::default()
+        };
+        assert!(resolve_backend_descriptor(&qwen, None).vision);
     }
 
     #[test]

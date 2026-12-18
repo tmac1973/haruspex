@@ -125,6 +125,16 @@ const QWEN4_EFFORT: EffortCaps = {
 	mandatory: false
 };
 
+/** Spark-X2.6 takes `high` (its default) and `low`; no thinking is
+ *  `enable_thinking: false`. */
+const SPARK_EFFORT: EffortCaps = {
+	transport: 'template-kwarg',
+	kwarg: 'reasoning_effort',
+	levels: ['low', 'high'],
+	modelDefault: 'high',
+	mandatory: false
+};
+
 const QWEN_38_EFFORT: EffortCaps = {
 	transport: 'template-kwarg',
 	kwarg: 'reasoning_effort',
@@ -218,6 +228,8 @@ interface ModelTraits {
 	qwen: boolean;
 	/** Null when the model's template exposes no effort levels. */
 	effort: EffortCaps | null;
+	/** Ships no vision projector, so the local server takes no images. */
+	textOnly?: boolean;
 }
 
 /**
@@ -251,7 +263,8 @@ const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
 	['qwen38', { family: 'qwen3.5', qwen: true, effort: QWEN_38_EFFORT }],
 	['qwen36', { family: 'qwen3.5', qwen: true, effort: null }],
 	['qwen35', { family: 'qwen3.5', qwen: true, effort: null }],
-	['gemma4', { family: 'gemma4', qwen: false, effort: null }]
+	['gemma4', { family: 'gemma4', qwen: false, effort: null }],
+	['sparkx26', { family: 'spark', qwen: false, effort: SPARK_EFFORT, textOnly: true }]
 ];
 
 /**
@@ -390,7 +403,7 @@ function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
 		modelId: 'default',
 		calibrationKey: `local:${activeFile || ''}`,
 		contextSize: globalContextSize(settings),
-		vision: globalVision(settings),
+		vision: !traits?.textOnly && globalVision(settings),
 		qwenTuning,
 		samplingFamily: family,
 		discoveredSampling: null,
