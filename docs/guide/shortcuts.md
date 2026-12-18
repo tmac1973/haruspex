@@ -21,6 +21,8 @@ Press **F1**, or click the **?** in the header, to see the shortcut list in the 
 | Ctrl / ⌘ + 0 | Reset the zoom |
 | Ctrl + Shift + I / ⌘ + ⌥ + I | Open the web inspector (developer tools, dev builds) |
 
+In a browser (Remote control), the zoom keys are the browser's own.
+
 ## Chat
 
 | Keys | What it does |

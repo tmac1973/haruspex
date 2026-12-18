@@ -16,10 +16,12 @@ afterEach(() => {
 });
 
 describe('zoom in a browser', () => {
-	it('zooms the page itself, with no webview to ask', () => {
+	it('leaves zoom to the browser, with no webview to ask', () => {
 		__setTransportRuntimeForTest('browser');
+		document.documentElement.style.setProperty('zoom', '1.25');
 		expect(() => applyUiScale(1.25)).not.toThrow();
-		expect(document.documentElement.style.getPropertyValue('zoom')).toBe('1.25');
+		// CSS zoom on the root scales 100dvh too, and pushes the chat box off screen.
+		expect(document.documentElement.style.getPropertyValue('zoom')).toBe('');
 		expect(webview.getCurrentWebview).not.toHaveBeenCalled();
 	});
 });
