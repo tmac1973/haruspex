@@ -38,6 +38,25 @@ pub fn recommended_context_size(
     )
 }
 
+#[tauri::command]
+pub fn models_ram_offload_context(
+    model_id: String,
+    vram_mb: Option<u64>,
+    mtp: Option<bool>,
+    mmproj_on_cpu: Option<bool>,
+    parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
+) -> Option<u32> {
+    haruspex_services::models::models_ram_offload_context(
+        &model_id,
+        vram_mb,
+        mtp,
+        mmproj_on_cpu,
+        parallel,
+        kv_cache_quant,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn context_fit_ceiling(

@@ -1299,6 +1299,26 @@ pub fn expert_offload_context(
         .copied()
 }
 
+/// The context MoE `model_id` reaches in `vram_bytes` with its experts in
+/// `ram_budget_bytes` of system RAM ([`expert_offload_context`]), when that is
+/// more than it reaches in VRAM alone: a model that needs Let models use
+/// system RAM on this machine. `None` for a dense model, one VRAM alone runs
+/// as well, or one whose experts don't fit in the RAM either.
+pub fn ram_offload_context(
+    model_id: &str,
+    vram_bytes: u64,
+    ram_budget_bytes: u64,
+    opts: FitOptions,
+) -> Option<u32> {
+    let vram_only = FitOptions {
+        ram_budget_bytes: 0,
+        ..opts
+    };
+    let alone = context_if_fits(model_id, vram_bytes, vram_only).unwrap_or(0);
+    let with_ram = expert_offload_context(model_id, vram_bytes, ram_budget_bytes, opts)?;
+    (with_ram > alone).then_some(with_ram)
+}
+
 /// Largest standard context size for `model_id` that should fit in
 /// `vram_bytes`. Returns [`MIN_CONTEXT`] when the model is unknown or VRAM is
 /// too tight to model meaningfully.
@@ -3014,6 +3034,29 @@ mod tests {
         assert!(ctx >= 65536, "got {ctx}");
         // A 4 GB card can't hold even the non-expert part with the projector.
         assert_eq!(expert_offload_context(moe, 4 * gb, 24 * gb, opts), None);
+    }
+
+    /// Qwen4 35B-A3B IQ2_S is the 16 GB card's pick with 32 GB of RAM: in
+    /// VRAM alone it gets a smaller context, so the warning shows. Bigger
+    /// cards, dense models and machines short of RAM get none.
+    #[test]
+    fn ram_offload_context_marks_a_moe_that_needs_system_ram() {
+        let gb = 1024 * 1024 * 1024u64;
+        let qwen4 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S";
+        let opts = FitOptions::with_mtp(true);
+        let ram32 = ram_offload_budget(32 * gb);
+        let ctx = ram_offload_context(qwen4, 16 * gb, ram32, opts).unwrap();
+        let alone = context_if_fits(qwen4, 16 * gb, opts).unwrap_or(0);
+        assert!(ctx > alone, "{ctx} vs {alone}");
+        assert_eq!(ram_offload_context(qwen4, 32 * gb, ram32, opts), None);
+        assert_eq!(
+            ram_offload_context(qwen4, 16 * gb, ram_offload_budget(16 * gb), opts),
+            None
+        );
+        assert_eq!(
+            ram_offload_context("Ternary-Bonsai-2.5-27B-Q2_0-mtp", 16 * gb, ram32, opts),
+            None
+        );
     }
 
     /// Every stream holds the full context, so two streams need twice the

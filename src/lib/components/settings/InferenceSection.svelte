@@ -2,6 +2,7 @@
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { serverLog } from '#lib/reportLogs.ts';
 	import { callRpc } from '#lib/ipc/transport.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { goto } from '$app/navigation';
 	import {
 		startServer,
@@ -58,6 +59,10 @@
 	// can't reason about.
 	let gpuVramMb = $state<number | null>(null);
 	let ctxCeiling = $state<number | null>(null);
+	// The context the active model gets once its experts may use system RAM,
+	// when VRAM alone gives it less (Qwen4 35B-A3B on a 16 GB card); null
+	// when it doesn't need system RAM.
+	let ramContext = $state<number | null>(null);
 
 	/** Recompute the VRAM context ceiling for the currently-active local model.
 	 *  Best-effort: any failure leaves the ceiling null (picker unrestricted). */
@@ -66,8 +71,20 @@
 		const modelId = filename ? filename.replace(/\.gguf$/i, '') : '';
 		if (!modelId || gpuVramMb === null) {
 			ctxCeiling = null;
+			ramContext = null;
 			return;
 		}
+		void rpc
+			.models_ram_offload_context({
+				modelId,
+				vramMb: gpuVramMb,
+				mtp: getSettings().mtpEnabled,
+				mmprojOnCpu: projectorInRam,
+				parallel: parallelSlots,
+				kvCacheQuant
+			})
+			.then((ctx) => (ramContext = ctx))
+			.catch(() => (ramContext = null));
 		try {
 			ctxCeiling = await callRpc<number | null>('context_fit_ceiling', {
 				modelId,
@@ -484,6 +501,17 @@
 				</span>
 			</span>
 		</label>
+		{#if !allowSpill && ramContext !== null}
+			<p
+				class="ram-warning"
+				role="status"
+				title="This mixture-of-experts model doesn't fit this GPU with a full context. With system RAM on, llama.cpp moves its experts to RAM and it gets {formatContextSize(
+					ramContext
+				)} at little cost in speed; without it, the server starts with a smaller context."
+			>
+				This model needs “Let models use system RAM” on this GPU.
+			</p>
+		{/if}
 		<label class="inference-toggle">
 			<input
 				type="checkbox"
@@ -751,6 +779,12 @@
 		font-size: 0.7rem;
 		color: var(--text-secondary);
 		margin-top: 2px;
+	}
+
+	.ram-warning {
+		margin: 4px 0 8px 26px;
+		font-size: 0.8rem;
+		color: var(--warning);
 	}
 
 	.ctx-btn strong {

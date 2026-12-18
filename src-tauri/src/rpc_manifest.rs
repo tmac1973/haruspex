@@ -497,6 +497,21 @@ pub struct ModelsWizardMtpArgs {
     pub context_size: u32,
 }
 
+/// Arguments for `models_ram_offload_context`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ModelsRamOffloadContextArgs {
+    pub model_id: String,
+    #[ts(type = "number | null")]
+    pub vram_mb: Option<u64>,
+    pub mtp: bool,
+    pub mmproj_on_cpu: bool,
+    pub parallel: u32,
+    pub kv_cache_quant: String,
+}
+
 /// Arguments for `folder_open`.
 #[derive(ts_rs::TS)]
 #[ts(export)]
@@ -1075,6 +1090,7 @@ typed_commands! {
     image_engine_status() -> ImageEngineStatus;
     image_engine_stop() -> ();
     models_wizard_mtp(ModelsWizardMtpArgs) -> bool;
+    models_ram_offload_context(ModelsRamOffloadContextArgs) -> Option<u32>;
     image_normalize(ImageNormalizeArgs) -> NormalizeResult;
     image_default_profile() -> NormalizeProfile;
     image_check(ImageCheckArgs) -> CheckReport;

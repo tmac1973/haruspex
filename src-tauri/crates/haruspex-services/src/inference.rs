@@ -23,9 +23,9 @@
 //!      can surface a "load this model" affordance when the user picks an
 //!      unloaded entry.
 //!   2. **stock llama-server** — `GET /props` is a llama.cpp-specific
-//!      endpoint exposing `n_ctx` and chat_template. We use it for the
-//!      default context size and then fall through to `/v1/models` for
-//!      the model list.
+//!      endpoint exposing `n_ctx` and `modalities`. We use it for the
+//!      default context size and whether the model reads images (only with
+//!      a projector), then fall through to `/v1/models` for the model list.
 //!   3. **generic OpenAI-compat** — `GET /v1/models` covers LM Studio,
 //!      Lemonade, vLLM, TGI, llamafile, and Ollama's OpenAI-compat
 //!      endpoint. Returns a flat model list with no capability metadata;
@@ -411,12 +411,17 @@ async fn try_llama_server(
         .map(|v| v as u32);
 
     // For the model list fall through to OpenAI-compat /v1/models which
-    // llama-server also serves. Vision detection: llama-server doesn't
-    // expose a clean "multimodal" flag, so we leave it as None and let
-    // the Settings UI surface a manual override checkbox.
+    // llama-server also serves.
     let models_url = format!("{}/v1/models", base);
     let models_json = fetch_json(client, &models_url, api_key).await?;
     let listed = parse_openai_model_list(&models_json);
+    // `/props` describes the one model a plain llama-server runs; a router
+    // listing several says nothing about each, so it is left to the user.
+    let vision = if listed.len() == 1 {
+        props_vision(&props)
+    } else {
+        None
+    };
 
     // `n_ctx` is what the running server was started with, so it wins over
     // anything the model list says.
@@ -426,7 +431,7 @@ async fn try_llama_server(
             display_name: m.id.clone(),
             context_size: n_ctx.or(m.context_size),
             id: m.id,
-            vision_supported: None,
+            vision_supported: vision,
             loaded: None,
             parallel: None,
             reasoning: None,
@@ -449,6 +454,13 @@ async fn try_llama_server(
         default_context_size: n_ctx,
         notes,
     })
+}
+
+/// Whether a llama-server reads images: `/props`' `modalities.vision`, which
+/// is true only when it was started with a projector (`--mmproj`). `None`
+/// from a build too old to report it.
+fn props_vision(props: &serde_json::Value) -> Option<bool> {
+    props.get("modalities")?.get("vision")?.as_bool()
 }
 
 async fn try_openai_compat(
@@ -1393,6 +1405,45 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    /// Replies recorded from the pinned llama-server running Qwen 3.5 4B,
+    /// with and without its projector.
+    #[tokio::test]
+    async fn a_llama_server_reads_images_only_with_a_projector() {
+        use axum::routing::get;
+        use axum::Router;
+        for (props, models, vision) in [
+            (
+                include_str!("fixtures/llama_server_props_text.json"),
+                include_str!("fixtures/llama_server_models_text.json"),
+                false,
+            ),
+            (
+                include_str!("fixtures/llama_server_props_mmproj.json"),
+                include_str!("fixtures/llama_server_models_mmproj.json"),
+                true,
+            ),
+        ] {
+            let json = |body: &'static str| {
+                get(move || async move { ([("content-type", "application/json")], body) })
+            };
+            let app = Router::new()
+                .route("/props", json(props))
+                .route("/v1/models", json(models));
+            let result = probe_inference_server(serve(app).await, None)
+                .await
+                .unwrap();
+            assert_eq!(result.kind, BackendKind::LlamaServer);
+            assert_eq!(result.models.len(), 1);
+            assert_eq!(result.models[0].vision_supported, Some(vision));
+        }
+    }
+
+    #[test]
+    fn props_without_modalities_leave_vision_unknown() {
+        let props = serde_json::json!({ "default_generation_settings": { "n_ctx": 4096 } });
+        assert_eq!(props_vision(&props), None);
     }
 
     const OPENAI_ERROR: &str = r#"{"error":{"message":"missing parameters"}}"#;

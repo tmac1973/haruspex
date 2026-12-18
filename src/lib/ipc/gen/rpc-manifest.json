@@ -990,6 +990,15 @@
       ]
     },
     {
+      "name": "models_ram_offload_context",
+      "args": "ModelsRamOffloadContextArgs",
+      "channel": null,
+      "ret": "number | null",
+      "imports": [
+        "ModelsRamOffloadContextArgs"
+      ]
+    },
+    {
       "name": "image_normalize",
       "args": "ImageNormalizeArgs",
       "channel": null,

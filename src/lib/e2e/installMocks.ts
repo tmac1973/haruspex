@@ -185,6 +185,7 @@ const TABLE: Record<string, Handler> = {
 	}),
 	recommended_context_size: () => 32768,
 	models_wizard_mtp: () => true,
+	models_ram_offload_context: () => null,
 	memory_model_present: () => false,
 	memory_count: () => 0,
 	list_audio_output_devices: empty,
