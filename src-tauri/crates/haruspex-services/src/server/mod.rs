@@ -133,6 +133,10 @@ pub struct ServerConfig {
     pub cors_origin: Option<String>,
     /// KV-cache quantization (`"q4_0"`, `"q8_0"`, `"f16"`).
     pub kv_cache_quant: String,
+    /// The model is expected not to fit in VRAM, so fit moves MoE experts to
+    /// system RAM: prefill then streams them across PCIe once per ubatch.
+    /// See [`SPILL_UBATCH`].
+    pub spill_prefill: bool,
     pub extra_args: Vec<String>,
 }
 
@@ -157,6 +161,7 @@ impl Default for ServerConfig {
             kv_cache_quant: haruspex_core::models::KvCacheQuant::Q8_0
                 .as_str()
                 .to_string(),
+            spill_prefill: false,
             extra_args: Vec::new(),
         }
     }
@@ -248,6 +253,24 @@ impl ServerConfig {
             // unknown speculative type.
             args.push("--spec-type".to_string());
             args.push("draft-mtp".to_string());
+        }
+
+        if self.spill_prefill {
+            // Experts in RAM cross PCIe once per ubatch during prefill, so a
+            // bigger one reads a prompt in fewer passes. Without mmap the
+            // CPU-side experts load into plain memory, as llama.cpp's own
+            // warning advises for tensor overrides.
+            args.push("--ubatch-size".to_string());
+            args.push(SPILL_UBATCH.to_string());
+            args.push("--load-mode".to_string());
+            args.push("none".to_string());
+            if self.mtp {
+                // The draft context takes the main ubatch by default, which
+                // doubles the compute buffer and makes fit push more experts
+                // out; it only ever drafts a few tokens at a time.
+                args.push("--spec-draft-n-ubatch".to_string());
+                args.push(SPILL_DRAFT_UBATCH.to_string());
+            }
         }
 
         args.extend(cors_args(self.cors_origin.as_deref()));
@@ -1300,7 +1323,14 @@ pub async fn start_with_options(
         state.announce(host).await;
         return Ok(());
     }
-    let config = server_config_for(host, &request);
+    // Only asked for when the user lets models use system RAM: without it
+    // nothing can spill.
+    let vram_bytes = if request.options.ram_offload {
+        crate::hardware::discrete_vram_bytes(&host.sidecars()).await
+    } else {
+        None
+    };
+    let config = server_config_for(host, &request, vram_bytes);
     state.start(host, &request.model_path, Some(config)).await?;
     state.set_requested(request).await;
     Ok(())
@@ -1309,7 +1339,7 @@ pub async fn start_with_options(
 /// The server configuration a request comes to on this computer, with this
 /// model: what the user asked for, less what the model or the files on disk
 /// can't do.
-fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
+fn server_config_for(host: &Host, request: &StartRequest, vram_bytes: Option<u64>) -> ServerConfig {
     let StartRequest {
         model_path,
         options,
@@ -1365,6 +1395,22 @@ fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
     } else {
         0
     };
+    let parallel = options.parallel.clamp(1, MAX_PARALLEL);
+    let kv_quant =
+        haruspex_core::models::KvCacheQuant::from_str_lossy(Some(&options.kv_cache_quant));
+    let spill_prefill = options.ram_offload
+        && expected_to_spill(
+            &filename,
+            options.ctx_size,
+            haruspex_core::models::FitOptions {
+                mtp_enabled: mtp_on,
+                mmproj_on_cpu: options.mmproj_on_cpu,
+                ram_budget_bytes: 0,
+                parallel,
+                kv_quant,
+            },
+            vram_bytes,
+        );
     ServerConfig {
         ctx_size: options.ctx_size,
         n_gpu_layers: if options.ram_offload {
@@ -1373,12 +1419,9 @@ fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
             Some(ALL_GPU_LAYERS)
         },
         cache_ram_mib: cache_ram_mib(crate::model_fit::total_ram_bytes(), offloaded_bytes),
-        parallel: options.parallel.clamp(1, MAX_PARALLEL),
-        kv_cache_quant: haruspex_core::models::KvCacheQuant::from_str_lossy(Some(
-            &options.kv_cache_quant,
-        ))
-        .as_str()
-        .to_string(),
+        parallel,
+        kv_cache_quant: kv_quant.as_str().to_string(),
+        spill_prefill,
         mtp: mtp_on,
         mtp_draft_path: if mtp_on { draft_path } else { None },
         mtp_draft_max: haruspex_core::models::mtp_draft_max_for(&filename),
@@ -1388,6 +1431,22 @@ fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
         extra_args: options.extra_args.clone(),
         ..Default::default()
     }
+}
+
+/// Whether the registry model in `filename` needs more than the GPU's
+/// `vram_bytes` at `ctx` tokens, so fit will move some of it to system RAM.
+/// No when either is unknown: an imported model, integrated graphics or
+/// unified memory, where the larger ubatch would only cost memory.
+fn expected_to_spill(
+    filename: &str,
+    ctx: u32,
+    opts: haruspex_core::models::FitOptions,
+    vram_bytes: Option<u64>,
+) -> bool {
+    let Some(vram) = vram_bytes else {
+        return false;
+    };
+    haruspex_core::models::vram_need_bytes(filename, ctx, opts).is_some_and(|need| need > vram)
 }
 
 /// Save one Inference setting, when no page is open to do it.
@@ -1443,6 +1502,17 @@ pub use crate::model_fit::{CACHE_RAM_MAX_MIB, MAX_PARALLEL};
 
 /// `--n-gpu-layers` value that keeps every layer in VRAM.
 const ALL_GPU_LAYERS: i32 = 99;
+
+/// `--ubatch-size` when experts spill to RAM, against llama.cpp's 512. On an
+/// RX 9070 XT with Qwen4 35B-A3B IQ2_S at 256k (with `--load-mode none` and
+/// [`SPILL_DRAFT_UBATCH`]), a 20k-token prompt read at 1,460 tok/s instead of
+/// 600, decoding at the same 70 tok/s. 4096 read faster still but cost decode
+/// speed, as the larger compute buffer pushed more experts out. A model that
+/// fits gains nothing from it and loses about 900 MB of VRAM.
+const SPILL_UBATCH: u32 = 2048;
+
+/// `--spec-draft-n-ubatch` beside [`SPILL_UBATCH`].
+const SPILL_DRAFT_UBATCH: u32 = 512;
 
 /// RAM left to the OS, the webview and everything else before any goes to
 /// the prompt cache.
@@ -2020,6 +2090,61 @@ mod tests {
         };
         let args = config.build_args("/path/to/model.gguf");
         assert_eq!(flag_value(&args, "--n-gpu-layers"), Some("0"));
+    }
+
+    /// A spilling model reads prompts in bigger ubatches without mmap; the
+    /// draft context keeps a small one. None of it otherwise.
+    #[test]
+    fn build_args_tune_prefill_only_when_experts_spill() {
+        let plain = ServerConfig {
+            mtp: true,
+            ..Default::default()
+        };
+        let args = plain.build_args("/models/qwen4.gguf");
+        assert_eq!(flag_value(&args, "--ubatch-size"), None);
+        assert_eq!(flag_value(&args, "--load-mode"), None);
+        assert_eq!(flag_value(&args, "--spec-draft-n-ubatch"), None);
+
+        let spill = ServerConfig {
+            spill_prefill: true,
+            ..plain.clone()
+        };
+        let args = spill.build_args("/models/qwen4.gguf");
+        assert_eq!(flag_value(&args, "--ubatch-size"), Some("2048"));
+        assert_eq!(flag_value(&args, "--load-mode"), Some("none"));
+        assert_eq!(flag_value(&args, "--spec-draft-n-ubatch"), Some("512"));
+
+        let no_mtp = ServerConfig {
+            mtp: false,
+            ..spill
+        };
+        let args = no_mtp.build_args("/models/qwen4.gguf");
+        assert_eq!(flag_value(&args, "--ubatch-size"), Some("2048"));
+        assert_eq!(flag_value(&args, "--spec-draft-n-ubatch"), None);
+    }
+
+    #[test]
+    fn spill_is_expected_only_past_known_vram() {
+        let gib = 1024 * 1024 * 1024;
+        let opts = haruspex_core::models::FitOptions::with_mtp(true);
+        let qwen4 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf";
+        // The 16 GB tier: Qwen4 at 256k doesn't fit, fit moves experts out.
+        assert!(expected_to_spill(qwen4, 262_144, opts, Some(16 * gib)));
+        assert!(!expected_to_spill(qwen4, 262_144, opts, Some(48 * gib)));
+        // Spark fits whole; unknown VRAM or an imported model: no tuning.
+        assert!(!expected_to_spill(
+            "Spark-X2.6-4B-Q4_K_M.gguf",
+            131_072,
+            opts,
+            Some(16 * gib)
+        ));
+        assert!(!expected_to_spill(qwen4, 262_144, opts, None));
+        assert!(!expected_to_spill(
+            "my-own-model.gguf",
+            262_144,
+            opts,
+            Some(gib)
+        ));
     }
 
     /// RAM offload works by leaving the layer count to llama.cpp's fit, which
