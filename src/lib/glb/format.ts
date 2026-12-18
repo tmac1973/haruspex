@@ -1,6 +1,8 @@
 /**
  * A GLB report as the lines a model reads: problems first, then size, parts,
  * warnings, materials and clips. Long lists are cut so the whole stays short.
+ * A clean pass has a brief form (`formatBrief`): the size and counts in two
+ * lines, then only what still needs a look.
  */
 import type { Bounds, GlbReport } from '#lib/glb/report.ts';
 
@@ -39,17 +41,47 @@ function materialLine(r: GlbReport): string {
 	return `Materials: ${list(items, 12)}.`;
 }
 
-function build(r: GlbReport, opts: FormatOptions, limit: number): string[] {
-	const lines = r.problems.map((p) => `- ${p}`);
-	const size = `Size: ${dims(r.bounds.size)} (x × y × z). Feet at y = ${m(r.feetY)}; centre offset x ${m(r.centreOffset[0])}, z ${m(r.centreOffset[1])}.`;
-	lines.push(
-		opts.normalisedFrom ? `${size} Normalised from ${dims(opts.normalisedFrom.size)}.` : size
-	);
-	const heavy = r.heaviest.map((h) => `${h.name} ${h.triangles}`).join(', ');
-	lines.push(
-		`${r.meshes} meshes, ${r.triangles} triangles, ${r.drawCalls} draw calls.${heavy ? ` Heaviest: ${heavy}.` : ''}`
-	);
+/** A gap in millimetres, or centimetres past 10 cm. */
+function gapText(gap: number): string {
+	if (gap >= 0.1) return `${(gap * 100).toFixed(0)} cm`;
+	return `${(gap * 1000).toFixed(gap < 0.01 ? 1 : 0)} mm`;
+}
+
+/**
+ * Whether each mesh is watertight: closed, with no edge used by one face
+ * (boundary) or by three or more (non-manifold). Null with no meshes.
+ */
+export function watertightLine(r: GlbReport, limit = LIST_LIMIT): string | null {
+	const n = r.parts.length;
+	if (!n) return null;
+	const open = r.parts.filter((p) => p.boundaryEdges || p.nonManifoldEdges);
+	if (!open.length) {
+		return `Watertight: ${n === 1 ? 'the mesh' : `all ${n} meshes`} (no boundary or non-manifold edges).`;
+	}
+	const items = open.map((p) => {
+		const bits = [
+			p.boundaryEdges ? `${p.boundaryEdges} boundary` : '',
+			p.nonManifoldEdges ? `${p.nonManifoldEdges} non-manifold` : ''
+		].filter(Boolean);
+		return `${p.name} (${bits.join(', ')} edges)`;
+	});
+	return `Watertight: ${n - open.length} of ${n} meshes. Open or non-manifold: ${list(items, limit)}.`;
+}
+
+/** The size line, and what normalising changed. */
+function sizeLine(r: GlbReport, opts: FormatOptions, lead = 'Size: '): string {
+	const size = `${lead}${dims(r.bounds.size)} (x × y × z). Feet at y = ${m(r.feetY)}; centre offset x ${m(r.centreOffset[0])}, z ${m(r.centreOffset[1])}.`;
+	return opts.normalisedFrom ? `${size} Normalised from ${dims(opts.normalisedFrom.size)}.` : size;
+}
+
+/** Floating, near-gap, buried and outlier parts, and the warnings: all worth a look. */
+function lookLines(r: GlbReport, limit: number): string[] {
+	const lines: string[] = [];
 	if (r.floating.length) lines.push(`Floating (touch nothing): ${list(r.floating, limit)}.`);
+	if (r.nearGaps.length) {
+		const g = r.nearGaps.map((x) => `${x.part} misses ${x.other} by ${gapText(x.gap)}`);
+		lines.push(`Near gaps (touch nothing, but look attached): ${list(g, limit)}.`);
+	}
 	if (r.buried.length) {
 		const b = r.buried.map((x) => `${x.part} inside ${x.inside}`);
 		lines.push(`Buried (may be hidden): ${list(b, limit)}.`);
@@ -57,6 +89,19 @@ function build(r: GlbReport, opts: FormatOptions, limit: number): string[] {
 	if (r.outliers.length) lines.push(`Size outliers: ${list(r.outliers, limit)}.`);
 	lines.push(...r.warnings.slice(0, limit).map((w) => `- ${w}`));
 	if (r.warnings.length > limit) lines.push(`- and ${r.warnings.length - limit} more warnings.`);
+	return lines;
+}
+
+function build(r: GlbReport, opts: FormatOptions, limit: number): string[] {
+	const lines = r.problems.map((p) => `- ${p}`);
+	lines.push(sizeLine(r, opts));
+	const heavy = r.heaviest.map((h) => `${h.name} ${h.triangles}`).join(', ');
+	lines.push(
+		`${r.meshes} meshes, ${r.triangles} triangles, ${r.drawCalls} draw calls.${heavy ? ` Heaviest: ${heavy}.` : ''}`
+	);
+	const tight = watertightLine(r, limit);
+	if (tight) lines.push(tight);
+	lines.push(...lookLines(r, limit));
 	if (r.materials.length) lines.push(materialLine(r));
 	if (opts.clipLines?.length) lines.push(...opts.clipLines, ...(opts.clipDetail ?? []));
 	else {
@@ -107,4 +152,32 @@ export function formatReport(r: GlbReport, opts: FormatOptions = {}): string {
 		text = [base, ...trimClips(opts.clipLines, opts.clip, fits), ...detail].join('\n');
 	}
 	return text.slice(0, MAX_REPORT_CHARS);
+}
+
+export interface BriefOptions {
+	normalisedFrom?: Bounds;
+	/** What the clip checks noted (keys too sparse or dense), one line each. */
+	clipNotes?: string[];
+	/** One clip's detail, when the call asked to see it move. */
+	clipDetail?: string[];
+}
+
+/**
+ * A clean pass, briefly: the size and counts, the watertight line, anything
+ * worth a look (floating parts, warnings), and the clips' names. For a report
+ * with no problems, from a call whose clips all pass.
+ */
+export function formatBrief(r: GlbReport, opts: BriefOptions = {}): string {
+	const tight = watertightLine(r, 8);
+	const lines = [
+		sizeLine(r, opts, 'Passed. Size: '),
+		`${r.meshes} meshes, ${r.triangles} triangles, ${r.drawCalls} draw calls.${tight ? ` ${tight}` : ''}`,
+		...lookLines(r, 8)
+	];
+	if (r.animations.length) {
+		const clips = r.animations.map((a) => `${a.name} ${a.duration.toFixed(2)} s`);
+		lines.push(`Clips (no problems found): ${list(clips)}.`, ...(opts.clipNotes ?? []));
+	}
+	lines.push(...(opts.clipDetail ?? []));
+	return lines.join('\n').slice(0, MAX_REPORT_CHARS);
 }

@@ -60,5 +60,7 @@ export async function checkGlb(
 	const text = invalid.length
 		? `${shown.text}\nglTF validation (other engines reject or mis-draw these):\n${invalid.join('\n')}`
 		: shown.text;
-	return { bytes, report, normalisedFrom, ...shown, text, invalid };
+	// A file the validator faults is no clean pass: no brief.
+	const brief = invalid.length ? undefined : shown.brief;
+	return { bytes, report, normalisedFrom, ...shown, text, brief, invalid };
 }

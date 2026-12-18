@@ -138,3 +138,73 @@ describe('runCheck3d native Three.js mode (glb: false)', () => {
 		});
 	});
 });
+
+describe('runCheck3d with history', () => {
+	const part = (x: number) => ({ name: 'Body', min: [x, 0, 0], max: [x + 1, 1, 1], triangles: 12 });
+	const report = (x: number, hash: string) => ({
+		hash,
+		triangles: 12,
+		height: 1,
+		bounds: { size: [1, 1, 1] },
+		parts: [part(x)],
+		animations: []
+	});
+	const checked = (x: number, hash: string, extra = {}) => ({
+		...clean,
+		report: report(x, hash),
+		text: 'FULL',
+		brief: 'BRIEF',
+		...extra
+	});
+	const marker = '\n[check_3d state] ';
+
+	async function check(args: Record<string, unknown>) {
+		const reply = await runCheck3d(args, fakeHost(files));
+		if ('error' in reply) throw new Error(reply.error);
+		return reply;
+	}
+
+	it('gives the brief report on a clean pass, and the snapshot back when asked', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const reply = await check({ path: 'a.js', __haruspex_last_check: null });
+		const [text, state] = reply.text.split(marker);
+		expect(text).toBe('Wrote a.glb.\nBRIEF');
+		expect(JSON.parse(state)).toMatchObject({ v: 1, hash: 'a', triangles: 12 });
+	});
+
+	it('keeps the full report when something fails', async () => {
+		glb.checkGlb.mockResolvedValue(
+			checked(0, 'a', { clipProblems: ['Clip "Walk": off the floor by 4 cm at 0.5 s.'] })
+		);
+		const reply = await check({ path: 'a.js' });
+		expect(reply.text).toBe('Wrote a.glb.\nFULL');
+	});
+
+	it('says what changed since the last check, after the first line', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const first = await check({ path: 'a.js', __haruspex_last_check: null });
+		const last = JSON.parse(first.text.split(marker)[1]);
+		glb.checkGlb.mockResolvedValue(checked(0.5, 'b'));
+		const moved = await check({ path: 'a.js', __haruspex_last_check: last });
+		expect(moved.text.split('\n').slice(0, 3)).toEqual([
+			'Wrote a.glb.',
+			'Since the last check: moved Body (50 cm).',
+			'BRIEF'
+		]);
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const same = await check({ path: 'a.js', __haruspex_last_check: last });
+		expect(same.text.split('\n')[1]).toBe('Nothing changed since the last check.');
+	});
+
+	it('sends no snapshot without the history argument, or when the build fails', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		expect((await check({ path: 'a.js' })).text).not.toContain(marker);
+		runner.runBuildModule.mockResolvedValue({
+			glb: null,
+			errors: [{ kind: 'error', message: 'x is not defined', line: 3, file: 'build' }],
+			missingTracks: []
+		});
+		const failed = await check({ path: 'a.js', __haruspex_last_check: null });
+		expect(failed.text).not.toContain(marker);
+	});
+});

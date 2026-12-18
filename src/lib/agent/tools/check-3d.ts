@@ -15,6 +15,7 @@ import { toolError, toolResult, type ToolContext } from '#lib/agent/tools/types.
 import {
 	CHECK_3D_DESCRIPTION,
 	CHECK_3D_PARAMETERS,
+	HISTORY_ARG,
 	runCheck3d,
 	type Check3dHost
 } from '#lib/helpers/three/call.ts';
@@ -67,7 +68,10 @@ export async function check3dVerdict(
 		...check3dHost({ ...ctx, signal: undefined, onProgress: undefined }),
 		attachSheet: () => false
 	};
-	const reply = await runCheck3d(args, host);
+	// A verdict is data, not a turn's check: no history, no snapshot line.
+	const call = { ...args };
+	delete call[HISTORY_ARG];
+	const reply = await runCheck3d(call, host);
 	if ('error' in reply) return toolError(reply.error);
 	return JSON.stringify({
 		ok: reply.ok,

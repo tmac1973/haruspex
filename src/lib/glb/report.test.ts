@@ -172,3 +172,22 @@ describe('inspectGlb', () => {
 		expect(r.heaviest[0].name).toBe('Ball');
 	});
 });
+
+describe('meshShape edges', () => {
+	it('counts boundary and non-manifold edges', () => {
+		// Three triangles on one edge: a fin, not a surface.
+		const geo = new THREE.BufferGeometry();
+		geo.setAttribute(
+			'position',
+			new THREE.Float32BufferAttribute(
+				[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+				3
+			)
+		);
+		expect(meshShape(geo, 1e-5)).toMatchObject({ boundary: 6, nonManifold: 1 });
+		expect(meshShape(new THREE.BoxGeometry(1, 1, 1), 1e-5)).toMatchObject({
+			boundary: 0,
+			nonManifold: 0
+		});
+	});
+});
