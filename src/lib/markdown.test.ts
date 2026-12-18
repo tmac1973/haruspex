@@ -663,9 +663,9 @@ describe('splitThinkChannels', () => {
 		});
 	});
 
-	it('concatenates several blocks and the prose between them', () => {
+	it('joins several blocks as paragraphs, and the prose between them', () => {
 		expect(splitThinkChannels('<think>a</think>one<think>b</think>two')).toEqual({
-			reasoning: 'ab',
+			reasoning: 'a\n\nb',
 			answer: 'onetwo'
 		});
 	});

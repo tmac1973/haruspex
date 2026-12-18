@@ -18,9 +18,8 @@ describe('CoreTurnStream', () => {
 		s.newRound();
 		s.reasoning('plan two');
 		s.text('Second.');
-		// The turn's display opened its think block once, so the second
-		// round's reasoning lands in it as plain text.
-		expect(s.display).not.toContain('<think>plan two');
+		// The turn's display keeps the second round's reasoning out of its text.
+		expect(s.display).toBe('<think>plan one</think>\n\nFirst.<think>plan two</think>\n\nSecond.');
 		expect(s.round.display).toBe('<think>plan two</think>\n\nSecond.');
 		expect(s.round.reasoning).toBe('plan two');
 		expect(s.round.text).toBe('Second.');
