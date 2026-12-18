@@ -25,6 +25,8 @@ export interface MusicBackend {
 	probe(): Promise<ProbeResult>;
 	/** The tasks the chosen model runs; `text2music` alone on a server that says nothing. */
 	tasks(): Promise<MusicTask[]>;
+	/** Whether the chosen model takes a song sent with a request; true when absent. */
+	takesSongs?(): Promise<boolean>;
 	generate(req: MusicRequest, opts?: MusicGenerateOptions): Promise<MusicResult>;
 	/**
 	 * Follow a job `generate` reported through `onHandle` to its end, from a

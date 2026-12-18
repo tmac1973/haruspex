@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import type { ModelOption, ProbeResult } from '#lib/image/backend.ts';
 import type { StoredAudio } from '#lib/ipc/gen/StoredAudio.ts';
+import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { inferenceToolchest, type FoundToolchest } from '#lib/toolchest/detect.ts';
 import {
@@ -122,7 +123,13 @@ export function storeJobFile(
 	cfg: ToolchestConfig,
 	path: string,
 	mimeHint: string,
-	keep: { title?: string; conversationId?: string; codeSessionId?: string }
+	keep: {
+		title?: string;
+		conversationId?: string;
+		codeSessionId?: string;
+		/** The model's credit, kept with the song for its players. */
+		credit?: AudioCredit | null;
+	}
 ): Promise<StoredAudio> {
 	return invoke<StoredAudio>('audio_store_url', {
 		url: `${cfg.baseUrl.replace(/\/+$/, '')}${path}`,
@@ -130,7 +137,8 @@ export function storeJobFile(
 		mimeHint,
 		title: keep.title || null,
 		conversationId: keep.conversationId ?? null,
-		codeSessionId: keep.codeSessionId ?? null
+		codeSessionId: keep.codeSessionId ?? null,
+		credit: keep.credit ?? null
 	});
 }
 

@@ -23,7 +23,7 @@ use super::{
     trimmed, SaveTarget, TurnMedia,
 };
 use crate::comfy::{ComfyCall, ComfyError};
-use haruspex_core::db::{InstanceDb, UserDb};
+use haruspex_core::db::{AudioCredit, InstanceDb, UserDb};
 use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
@@ -278,6 +278,8 @@ pub struct Job {
     pub keyscale: Option<String>,
     pub seed: Option<f64>,
     pub error: Option<String>,
+    /// The model's credit (`Ready::credit`), set once the song is made.
+    pub credit: Option<AudioCredit>,
 }
 
 impl Job {
@@ -309,6 +311,7 @@ pub fn read_job(v: &Value) -> Option<Job> {
         keyscale: text(field("keyscale")),
         seed: number(field("seed")),
         error: text(v.get("error")),
+        credit: None,
     })
 }
 
@@ -423,9 +426,43 @@ pub fn call_error(e: ComfyError, path: &str) -> CallError {
     }
 }
 
-/// The music instance Settings chose, checked against the server: its id.
-async fn ready_instance(server: &Server, chosen: &str) -> Result<String, String> {
-    ready_instance_tasks(server, chosen).await.map(|(id, _)| id)
+/// The music instance Settings chose, as the server lists it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ready {
+    pub id: String,
+    /// The tasks it takes, in our order (`known_tasks`).
+    pub tasks: Vec<String>,
+    /// Whether a song may go with a request (`takesSongs`).
+    pub takes_songs: bool,
+    /// The credit its licence asks to show where its songs play.
+    pub credit: Option<AudioCredit>,
+}
+
+/// Why a song can't go with a request to this model (`NO_SONGS`).
+pub const NO_SONGS: &str = "The music model in Settings → Music generation only makes new \
+songs from a description; it can't take a song to work from.";
+
+/// The music instance Settings chose, checked against the server.
+async fn ready_instance(server: &Server, chosen: &str) -> Result<Ready, String> {
+    ready(server, chosen).await
+}
+
+/// Whether a model takes a song sent with a request (`takesSongs`). ACE
+/// Music, the one that lists `retake`, refuses every upload: it covers
+/// only songs it made, by their job or score.
+fn takes_songs(listed: &[String]) -> bool {
+    !listed.iter().any(|t| t == "retake")
+}
+
+/// A model's `meta.attribution`, kept only with an `https` link.
+fn credit_of(meta: Option<&Value>) -> Option<AudioCredit> {
+    let a = meta?.get("attribution")?;
+    let text = a.get("text")?.as_str()?.trim();
+    let url = a.get("url")?.as_str()?.trim();
+    (!text.is_empty() && url.starts_with("https://")).then(|| AudioCredit {
+        text: text.to_string(),
+        url: url.to_string(),
+    })
 }
 
 /// The tasks ACE-Step takes, in this order (`MUSIC_TASKS`).
@@ -453,11 +490,15 @@ fn known_tasks(listed: &[String]) -> Vec<String> {
     }
 }
 
-/// [`ready_instance`], with the tasks the instance takes.
+/// [`ready_instance`]'s id, with the tasks the instance takes.
 pub async fn ready_instance_tasks(
     server: &Server,
     chosen: &str,
 ) -> Result<(String, Vec<String>), String> {
+    ready(server, chosen).await.map(|r| (r.id, r.tasks))
+}
+
+async fn ready(server: &Server, chosen: &str) -> Result<Ready, String> {
     if server.base_url.is_empty() {
         return Err(format!("No llama-toolchest server is set — {SECTION}."));
     }
@@ -491,7 +532,13 @@ pub async fn ready_instance_tasks(
                 .flatten()
                 .filter_map(|t| t.as_str().map(str::to_string))
                 .collect();
-            (state, known_tasks(&tasks))
+            let ready = Ready {
+                id: chosen.to_string(),
+                tasks: known_tasks(&tasks),
+                takes_songs: takes_songs(&tasks),
+                credit: credit_of(m.get("meta")),
+            };
+            (state, ready)
         });
     match state {
         None => Err(format!(
@@ -501,7 +548,7 @@ pub async fn ready_instance_tasks(
         Some((state, _)) if ["failed", "error", "disabled"].contains(&state.as_str()) => Err(
             format!("{chosen} is {state} — check it in llama-toolchest."),
         ),
-        Some((_, tasks)) => Ok((chosen.to_string(), tasks)),
+        Some((_, ready)) => Ok(ready),
     }
 }
 
@@ -557,7 +604,11 @@ pub async fn make_song(
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<(Job, String), String> {
-    let model = ready_instance(server, chosen_model).await?;
+    let ready = ready_instance(server, chosen_model).await?;
+    if args.reference.is_some() && !ready.takes_songs {
+        return Err(format!("{NO_SONGS} Leave out style_reference."));
+    }
+    let model = ready.id;
     let body = job_body(args, seed, &model);
     let created = match &args.reference {
         Some(reference) => {
@@ -576,7 +627,13 @@ pub async fn make_song(
             job.error.as_deref().unwrap_or("the job failed")
         )),
         _ if job.audio_url.is_none() => Err("llama-toolchest gave no audio.".into()),
-        _ => Ok((job, model)),
+        _ => Ok((
+            Job {
+                credit: ready.credit,
+                ..job
+            },
+            model,
+        )),
     }
 }
 
@@ -621,8 +678,11 @@ pub async fn make_job_song(
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<(String, Option<f64>), String> {
-    let model = ready_instance(server, chosen_model).await?;
-    let body = song_body(req, &model);
+    let ready = ready_instance(server, chosen_model).await?;
+    if req.repaint.is_some() && !ready.takes_songs {
+        return Err(NO_SONGS.into());
+    }
+    let body = song_body(req, &ready.id);
     let created = match &req.repaint {
         Some(repaint) => {
             let bytes = crate::audio_cache::store::read_bytes(db, audio_dir, &repaint.source_hash)
@@ -670,6 +730,7 @@ pub async fn make_job_song(
         None,
     )
     .await?;
+    keep_credit(db, &stored.hash, ready.credit.as_ref());
     remove_job(server, &job.id);
     Ok((stored.hash, job.duration))
 }
@@ -793,8 +854,18 @@ async fn keep_song(
         code_session_id.as_deref(),
     )
     .await?;
+    keep_credit(db, &stored.hash, job.credit.as_ref());
     remove_job(server, &job.id);
     Ok(stored)
+}
+
+/// Keep a song's credit with it. A song kept without one still plays.
+fn keep_credit(db: &crate::db::UserDb, hash: &str, credit: Option<&AudioCredit>) {
+    if let Some(credit) = credit {
+        if let Err(e) = db.set_audio_credit(hash, credit) {
+            log::warn!("{e}");
+        }
+    }
 }
 
 /// Settings → Music generation's "Make a test clip", for a browser on Remote
@@ -1109,6 +1180,25 @@ mod tests {
             call[k] = v.clone();
         }
         parse_args(&call, 30).unwrap()
+    }
+
+    #[test]
+    fn ace_music_takes_no_songs_and_asks_for_its_credit() {
+        let listed = |tasks: &[&str]| tasks.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert!(!takes_songs(&listed(&["text2music", "cover", "retake"])));
+        assert!(takes_songs(&listed(&["text2music", "cover", "repaint"])));
+        assert!(takes_songs(&[]));
+        let meta = json!({ "attribution": { "text": "ACE Music", "url": "https://acemusic.ai" } });
+        assert_eq!(
+            credit_of(Some(&meta)),
+            Some(AudioCredit {
+                text: "ACE Music".into(),
+                url: "https://acemusic.ai".into()
+            })
+        );
+        let bad = json!({ "attribution": { "text": "ACE Music", "url": "http://acemusic.ai" } });
+        assert_eq!(credit_of(Some(&bad)), None);
+        assert_eq!(credit_of(Some(&json!({}))), None);
     }
 
     #[test]

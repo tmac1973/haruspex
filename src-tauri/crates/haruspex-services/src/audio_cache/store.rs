@@ -464,6 +464,7 @@ pub async fn audio_cache_size(db: &UserDb) -> Result<i64, String> {
 mod tests {
     use super::*;
     use crate::audio_cache::sweep_orphans;
+    use crate::db::AudioCredit;
     use crate::test_util::temp_dir;
     use axum::http::header::CONTENT_TYPE;
     use axum::routing::get;
@@ -719,6 +720,28 @@ mod tests {
         );
         assert!(store_bytes(&db, &dir, &[1u8; 8], "text/html", None, None).is_err());
         assert!(store_bytes(&db, &dir, &[], "audio/wav", None, None).is_err());
+    }
+
+    #[test]
+    fn a_song_keeps_its_credit_and_others_have_none() {
+        let (db, dir) = setup("audio-credit");
+        let stored = store_bytes(&db, &dir, &[5u8; 64], "audio/wav", Some("chat-1"), None).unwrap();
+        assert_eq!(db.audio_credit(&stored.hash).unwrap(), None);
+        let credit = AudioCredit {
+            text: "ACE Music".into(),
+            url: "https://acemusic.ai".into(),
+        };
+        db.set_audio_credit(&stored.hash, &credit).unwrap();
+        assert_eq!(db.audio_credit(&stored.hash).unwrap(), Some(credit));
+        // Only an https link is kept.
+        let other = store_bytes(&db, &dir, &[6u8; 64], "audio/wav", None, None).unwrap();
+        let plain = AudioCredit {
+            text: "x".into(),
+            url: "javascript:alert(1)".into(),
+        };
+        db.set_audio_credit(&other.hash, &plain).unwrap();
+        assert_eq!(db.audio_credit(&other.hash).unwrap(), None);
+        assert_eq!(db.audio_credit("no-such-song").unwrap(), None);
     }
 
     #[test]

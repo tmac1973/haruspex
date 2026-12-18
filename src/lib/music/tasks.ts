@@ -51,6 +51,19 @@ export function uploadsOf(req: MusicRequest): UploadFile[] {
 	return out;
 }
 
+/**
+ * Whether a model takes a song sent with a request. ACE Music, the one that
+ * lists `retake`, refuses every upload: it covers only songs it made itself.
+ * Rust's `takes_songs` is the same rule.
+ */
+export function takesSongs(listed: string[]): boolean {
+	return !listed.includes('retake');
+}
+
+/** Why a song can't go with a request to such a model. Rust's `NO_SONGS`. */
+export const NO_SONGS =
+	"The music model in Settings → Music generation only makes new songs from a description; it can't take a song to work from.";
+
 /** The tasks a server listed, in our order; `text2music` alone when it listed none. */
 export function knownTasks(listed: string[]): MusicTask[] {
 	const tasks = MUSIC_TASKS.filter((t) => listed.includes(t));

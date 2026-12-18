@@ -114,4 +114,23 @@ describe('AudioPlayer', () => {
 		await Promise.resolve();
 		expect(invoke).not.toHaveBeenCalledWith('audio_save_as', expect.anything());
 	});
+
+	it('shows the credit its model asks for, as a link', async () => {
+		const hash = 'd'.repeat(64);
+		vi.mocked(invoke).mockImplementation(async (cmd) =>
+			cmd === 'audio_credit'
+				? { text: 'ACE Music', url: 'https://acemusic.ai' }
+				: new Uint8Array([0xff, 0xfb]).buffer
+		);
+		render(AudioPlayer, { src: `haruspex-audio://localhost/${hash}`, title: 'Rain' });
+		const link = await screen.findByRole('link', { name: 'ACE Music' });
+		expect(link.getAttribute('href')).toBe('https://acemusic.ai');
+		expect(invoke).toHaveBeenCalledWith('audio_credit', { hash });
+	});
+
+	it('shows no credit for a song whose model asked for none', async () => {
+		await loaded();
+		await Promise.resolve();
+		expect(screen.queryByRole('link')).toBeNull();
+	});
 });

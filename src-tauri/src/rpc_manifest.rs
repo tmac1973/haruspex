@@ -180,6 +180,14 @@ pub struct DbConversationIdArgs {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
+pub struct AudioHashArgs {
+    pub hash: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
 pub struct DbConversationTitleArgs {
     pub id: String,
     pub title: String,
@@ -979,6 +987,7 @@ typed_commands! {
     settings_update_section(SettingsUpdateSectionArgs) -> ();
     settings_reset_defaults() -> ();
     generation_spend_get() -> GenerationSpend;
+    audio_credit(AudioHashArgs) -> Option<haruspex_core::db::AudioCredit>;
     command_sandbox_grant_toolchains() -> SandboxProbe;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;

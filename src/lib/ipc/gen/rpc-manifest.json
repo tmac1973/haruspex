@@ -172,6 +172,16 @@
       ]
     },
     {
+      "name": "audio_credit",
+      "args": "AudioHashArgs",
+      "channel": null,
+      "ret": "AudioCredit | null",
+      "imports": [
+        "AudioCredit",
+        "AudioHashArgs"
+      ]
+    },
+    {
       "name": "command_sandbox_grant_toolchains",
       "args": null,
       "channel": null,

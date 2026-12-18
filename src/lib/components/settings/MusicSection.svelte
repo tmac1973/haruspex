@@ -42,6 +42,8 @@
 	let probeResult = $state<ProbeResult | null>(null);
 	let serverModels = $state<ModelOption[]>([]);
 	let instances = $state<ToolchestInstance[]>([]);
+	/** The chosen instance's credit, which its songs show. */
+	const chosenCredit = $derived(instances.find((i) => i.id === modelId)?.attribution ?? null);
 	const modelOptions = $derived(withSavedModel(modelId, serverModels));
 
 	/** "llama-toolchest on host has music models", while music is off. */
@@ -272,7 +274,7 @@
 				Model:
 				<Tooltip
 					label="About the model"
-					text="The server's ACE-Step instances, listed by Probe. A stopped one starts when it is first used."
+					text="The server's music instances (ACE-Step and ACE Music), listed by Probe. A stopped one starts when it is first used."
 				/>
 			</label>
 			<select
@@ -297,6 +299,14 @@
 				<span class="detail" class:bad={!probeResult.ok}>{probeResult.detail}</span>
 			{/if}
 		</div>
+		{#if chosenCredit}
+			<p class="help">
+				Its songs show
+				<a href={chosenCredit.url} target="_blank" rel="noopener noreferrer">
+					{chosenCredit.text}
+				</a>, as its licence asks.
+			</p>
+		{/if}
 	</section>
 
 	{#if probeResult?.models}

@@ -117,4 +117,24 @@ describe('parseGenerationModels', () => {
 		expect(old.capabilities).toEqual([]);
 		expect(old.video?.defaultFps).toBe(16);
 	});
+
+	it('keeps an attribution only with text and an https link', () => {
+		const json = (attribution: unknown) => ({
+			data: [
+				{
+					id: 'acemusic',
+					owned_by: 'llama-toolchest',
+					meta: { kind: 'music', state: 'running', attribution }
+				}
+			]
+		});
+		const read = (a: unknown) => parseGenerationModels(json(a), 'music')[0].attribution;
+		expect(read({ text: 'ACE Music', url: 'https://acemusic.ai' })).toEqual({
+			text: 'ACE Music',
+			url: 'https://acemusic.ai'
+		});
+		expect(read({ text: 'ACE Music', url: 'javascript:alert(1)' })).toBeNull();
+		expect(read({ url: 'https://acemusic.ai' })).toBeNull();
+		expect(read(undefined)).toBeNull();
+	});
 });

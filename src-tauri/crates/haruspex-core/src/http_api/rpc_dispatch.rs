@@ -89,6 +89,11 @@ struct DbIdArgs {
 }
 
 #[derive(Deserialize)]
+struct AudioHashArgs {
+    hash: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DbCreateConvArgs {
     id: String,
@@ -507,6 +512,32 @@ async fn dispatch(
                 .chat
                 .steer_turn(&parsed.conversation_id, parsed.content);
             (StatusCode::OK, Json(json!(steered))).into_response()
+        }
+        // The credit a song's model asks to show where it plays: a Guest
+        // may read it for the songs of its own chat, as `/media/audio`.
+        "audio_credit" => {
+            let parsed: AudioHashArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            if let Role::Guest {
+                conversation_id, ..
+            } = &role
+            {
+                if !state
+                    .media
+                    .guest_can_access(conversation_id, "audio", &parsed.hash)
+                {
+                    return forbidden();
+                }
+            } else if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            match user_db!(state, role).audio_credit(&parsed.hash) {
+                Ok(credit) => (StatusCode::OK, Json(json!(credit))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
         }
         "db_get_conversation" => {
             let parsed: DbIdArgs = match serde_json::from_value(args) {
@@ -1401,6 +1432,12 @@ mod tests {
             (
                 "db_get_conversation",
                 json!({ "id": "owner-conv" }),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            // A song the guest's chat doesn't show.
+            (
+                "audio_credit",
+                json!({ "hash": "not-the-guests" }),
                 [Some(FORBIDDEN), none, none, none, none],
             ),
         ];

@@ -20,7 +20,7 @@ import {
 	type MusicResult,
 	type MusicTask
 } from '#lib/music/types.ts';
-import { knownTasks, uploadsOf } from '#lib/music/tasks.ts';
+import { NO_SONGS, knownTasks, takesSongs, uploadsOf } from '#lib/music/tasks.ts';
 import {
 	ToolchestError,
 	toolchestJson,
@@ -30,6 +30,7 @@ import {
 import { followJob, removeJob } from '#lib/toolchest/jobs.ts';
 import { settleJob, storeJobFile, toolchestKind } from '#lib/toolchest/kind.ts';
 import { audioSrc } from '#lib/audio/url.ts';
+import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import {
 	ROUTES,
 	buildJobBody,
@@ -58,20 +59,27 @@ async function run(
 	const instance = await server.readyInstance(cfg, opts.signal);
 	const body = buildJobBody(req, instance.id);
 	const files = uploadsOf(req);
+	if (files.length && !takesSongs(instance.tasks)) {
+		throw new MusicBackendError('rejected', NO_SONGS);
+	}
 	const created = readMusicJob(
 		files.length
 			? await toolchestUpload(cfg, { path: ROUTES.jobs, body }, files, opts.signal)
 			: await toolchestJson(cfg, { method: 'POST', path: ROUTES.jobs, body }, opts.signal)
 	);
 	if (!created) throw new MusicBackendError('rejected', 'llama-toolchest made no job.');
+	const credit = instance.attribution ?? null;
 	opts.onHandle?.({
 		backend: 'llama-toolchest',
 		baseUrl: cfg.baseUrl,
 		id: created.id,
 		model: instance.id,
-		extra: { keyId: server.keyId() }
+		extra: {
+			keyId: server.keyId(),
+			...(credit ? { creditText: credit.text, creditUrl: credit.url } : {})
+		}
 	});
-	return finish(cfg, created, instance.id, req, opts);
+	return finish(cfg, created, instance.id, req, opts, credit);
 }
 
 /** Follow a job to its end and keep the song. */
@@ -80,7 +88,8 @@ async function finish(
 	created: MusicJob,
 	model: string,
 	req: MusicRequest,
-	opts: MusicGenerateOptions
+	opts: MusicGenerateOptions,
+	credit: AudioCredit | null
 ): Promise<MusicResult> {
 	const job = settleJob(
 		await followJob(cfg, created, ROUTES.job, readMusicJob, {
@@ -93,7 +102,8 @@ async function finish(
 	const stored = await storeJobFile(cfg, job.audioUrl, mimeFor(req.format), {
 		title: req.title,
 		conversationId: opts.conversationId,
-		codeSessionId: opts.codeSessionId
+		codeSessionId: opts.codeSessionId,
+		credit
 	});
 	removeJob(cfg, ROUTES.job(job.id));
 	return {
@@ -108,6 +118,13 @@ async function finish(
 	};
 }
 
+/** The credit a job handle carries, as `run` saved it. */
+function creditOf(handle: MusicJobHandle): AudioCredit | null {
+	const text = handle.extra?.creditText;
+	const url = handle.extra?.creditUrl;
+	return text && url ? { text, url } : null;
+}
+
 export const toolchestMusicBackend: MusicBackend = {
 	kind: 'llama-toolchest',
 
@@ -119,6 +136,15 @@ export const toolchestMusicBackend: MusicBackend = {
 		const cfg = await server.config();
 		try {
 			return knownTasks((await server.readyInstance(cfg)).tasks);
+		} catch (e) {
+			throw asMusicError(e);
+		}
+	},
+
+	async takesSongs(): Promise<boolean> {
+		const cfg = await server.config();
+		try {
+			return takesSongs((await server.readyInstance(cfg)).tasks);
 		} catch (e) {
 			throw asMusicError(e);
 		}
@@ -141,7 +167,8 @@ export const toolchestMusicBackend: MusicBackend = {
 		// The server it went to, whatever Settings → Music generation says now.
 		const cfg = await server.configFor(handle.baseUrl, handle.extra?.keyId);
 		try {
-			return await finish(cfg, readMusicJob({ id: handle.id })!, handle.model, req, opts);
+			const job = readMusicJob({ id: handle.id })!;
+			return await finish(cfg, job, handle.model, req, opts, creditOf(handle));
 		} catch (e) {
 			throw asMusicError(e);
 		}

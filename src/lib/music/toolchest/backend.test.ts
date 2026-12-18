@@ -124,7 +124,8 @@ describe('llama-toolchest music backend', () => {
 			mimeHint: 'audio/mpeg',
 			title: 'Rain',
 			conversationId: 'chat-1',
-			codeSessionId: null
+			codeSessionId: null,
+			credit: null
 		});
 		// Kept in the audio cache, so the server can let go of it.
 		const last = httpCalls(vi.mocked(invoke), 'toolchest_json').at(-1)!;
@@ -232,6 +233,65 @@ describe('llama-toolchest music backend', () => {
 		}
 		use({ 'GET /v1/models': models });
 		expect(await toolchestMusicBackend.tasks()).toEqual(['text2music', 'cover', 'repaint']);
+	});
+});
+
+/** The recorded `/v1/models` with its music instance made an ACE Music one, as toolchest lists it. */
+function aceMusicModels() {
+	const models = musicState(compute2, 'running');
+	for (const m of models.data) {
+		if (m.meta?.kind === 'music') {
+			Object.assign(m.meta, {
+				model_set: 'acemusic-v1-flash',
+				tasks: ['text2music', 'cover', 'retake'],
+				attribution: { text: 'ACE Music', url: 'https://acemusic.ai' }
+			});
+		}
+	}
+	return models;
+}
+
+describe('llama-toolchest music on ACE Music', () => {
+	beforeEach(() => {
+		settings.musicToolchestBaseUrl = 'http://box:3000/';
+		settings.musicToolchestApiKeyId = 'k1';
+		settings.musicToolchestModelId = 'ace-gpu2';
+		use(jobRoutes({ 'GET /v1/models': aceMusicModels() }));
+	});
+
+	it('keeps the credit its licence asks for with the song, and in the handle', async () => {
+		const handles: MusicJobHandle[] = [];
+		await toolchestMusicBackend.generate(request, { onHandle: (h) => handles.push(h) });
+		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({
+			credit: { text: 'ACE Music', url: 'https://acemusic.ai' }
+		});
+		expect(handles[0].extra).toEqual({
+			keyId: 'k1',
+			creditText: 'ACE Music',
+			creditUrl: 'https://acemusic.ai'
+		});
+	});
+
+	it('refuses a song sent with the request before it queues anything', async () => {
+		expect(await toolchestMusicBackend.takesSongs!()).toBe(false);
+		const source = { name: 'song.mp3', hash: 'a'.repeat(64) };
+		await expect(
+			toolchestMusicBackend.generate({ ...request, task: 'cover', source })
+		).rejects.toMatchObject({
+			kind: 'rejected',
+			message: expect.stringMatching(/only makes new songs/)
+		});
+		await expect(
+			toolchestMusicBackend.generate({ ...request, reference: source })
+		).rejects.toMatchObject({ kind: 'rejected' });
+		expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'toolchest_upload')).toBe(false);
+	});
+
+	it('takes songs on ACE-Step, and stores no credit for it', async () => {
+		use(jobRoutes());
+		expect(await toolchestMusicBackend.takesSongs!()).toBe(true);
+		await toolchestMusicBackend.generate(request);
+		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({ credit: null });
 	});
 });
 
