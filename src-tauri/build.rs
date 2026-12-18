@@ -62,7 +62,9 @@ fn embed_windows_manifest() -> bool {
     true
 }
 
-/// Every command `src/lib.rs` hands `generate_handler!`, by its own name.
+/// Every command `src/lib.rs` registers, by its own name: the paths in each
+/// `group [ … ]` of its `command_groups! { … }` block, which gives each group
+/// its own `generate_handler!` (see `src/command_groups.rs`).
 ///
 /// Naming them gives each an `allow-*` permission, and from then on a window
 /// may call only what its capability grants (see `capabilities/`). Read from
@@ -72,23 +74,30 @@ fn app_commands() -> &'static [&'static str] {
     println!("cargo:rerun-if-changed=src/lib.rs");
     let src = std::fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
     let start = src
-        .find("generate_handler![")
-        .expect("src/lib.rs has no generate_handler!");
-    let body = &src[start + "generate_handler![".len()..];
-    let body = &body[..body.find(']').expect("generate_handler! is not closed")];
-    let names: Vec<&'static str> = body
-        .split(',')
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .map(|path| {
-            let name = path.rsplit("::").next().unwrap_or(path);
-            assert!(
-                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "generate_handler! entry {path:?} is not a plain command path"
-            );
-            &*Box::leak(name.to_string().into_boxed_str())
-        })
-        .collect();
+        .find("\ncommand_groups! {")
+        .expect("src/lib.rs has no command_groups!");
+    let body = &src[start + "\ncommand_groups! {".len()..];
+    let mut body = &body[..body.find("\n}").expect("command_groups! is not closed")];
+    let mut names: Vec<&'static str> = Vec::new();
+    while let Some(open) = body.find('[') {
+        let close = body.find(']').expect("a command group is not closed");
+        names.extend(
+            body[open + 1..close]
+                .split(',')
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(|path| {
+                    let name = path.rsplit("::").next().unwrap_or(path);
+                    assert!(
+                        name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                        "command_groups! entry {path:?} is not a plain command path"
+                    );
+                    &*Box::leak(name.to_string().into_boxed_str())
+                }),
+        );
+        body = &body[close + 1..];
+    }
+    assert!(!names.is_empty(), "command_groups! lists no commands");
     Box::leak(names.into_boxed_slice())
 }
 
@@ -107,7 +116,7 @@ fn allowed_commands_from(path: &str, commands: &[&str]) -> Vec<String> {
     for name in &allowed {
         assert!(
             commands.contains(&name.as_str()),
-            "{path} names {name}, which is not in generate_handler!"
+            "{path} names {name}, which is not in command_groups!"
         );
     }
     allowed

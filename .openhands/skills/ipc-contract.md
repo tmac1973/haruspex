@@ -6,7 +6,7 @@ paths:
 
 The TypeScript <-> Rust boundary is generated and CI-enforced.
 
-After changing any `#[tauri::command]` registered in `generate_handler![...]`
+After changing any `#[tauri::command]` registered in `command_groups! { … }`
 (`src-tauri/src/lib.rs`) or any `#[ts(export)]` struct, run
 `scripts/export-ipc-types.sh` and commit the regenerated files. Never hand-edit
 `src/lib/ipc/gen/` or `src/lib/ipc/commands.ts` - they are overwritten. New

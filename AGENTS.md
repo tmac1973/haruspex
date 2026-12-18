@@ -24,11 +24,11 @@ architecture/complexity audits with findings referenced below.
 ## IPC contract (do not hand-edit generated files)
 
 The TS↔Rust boundary is generated and CI-enforced. After changing any
-`#[tauri::command]` in `generate_handler![...]` (`src-tauri/src/lib.rs`) or
+`#[tauri::command]` in `command_groups! { … }` (`src-tauri/src/lib.rs`) or
 any `#[ts(export)]` struct:
 
 1. Run `scripts/export-ipc-types.sh`. This regenerates both
-   `src/lib/ipc/commands.ts` (command-name constants, from `generate_handler!`)
+   `src/lib/ipc/commands.ts` (command-name constants, from `command_groups!`)
    and `src/lib/ipc/gen/*.ts` (ts-rs struct types, into the committed dir).
 2. Commit the regenerated files. CI fails on drift (audit findings X2/X3).
 
