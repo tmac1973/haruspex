@@ -49,7 +49,7 @@ This needs Real-ESRGAN (BSD 3-Clause), on the bundled engine, ComfyUI, Lemonade 
 
 ## Draw, edit or upscale in the background
 
-Ask for a picture "in the background" (or several) and the assistant starts it and finishes its answer. Each one gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the assistant places it in that conversation, and the card folds into the step; click the step to see it again.
+Ask for a picture "in the background" (or several) and the assistant starts it and finishes its answer. Each one gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the assistant places it in that conversation and the card folds into its step.
 
 If Haruspex closes first, anything on ComfyUI or llama-toolchest is picked up again when it reopens, as long as the server still has it. Anything on the bundled engine or Lemonade, and an edit on a llama-toolchest from before October 31, 2026, is reported as failed instead. The bundled engine and Lemonade draw one picture at a time.
 
