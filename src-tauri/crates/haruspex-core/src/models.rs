@@ -379,7 +379,8 @@ const KV_PER_TOKEN_UNKNOWN: u64 = 0;
 /// the second is an opt-in alternative with a different trade.
 pub fn model_registry() -> Vec<ModelInfo> {
     vec![
-        // < 8 GB VRAM — lightweight 4B for integrated graphics / low VRAM
+        // < 8 GB VRAM — alternative: Qwen 3.5 4B, the small model that reads
+        // images. The default before Spark.
         ModelInfo {
             id: "Qwen3.5-4B-IQ4_NL".to_string(),
             filename: "Qwen3.5-4B-IQ4_NL.gguf".to_string(),
@@ -388,7 +389,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
                     .to_string(),
             sha256: "ff5c3e9740a5aa53f04fdf3b0b8cc75da556bf8948cdb19d61c512d3a43465d9".to_string(),
             size_bytes: 2_579_944_608,
-            description: "Qwen 3.5 4B — for integrated graphics or under 8 GB VRAM (~2.6 GB)"
+            description: "Qwen 3.5 4B — small, reads images (~2.6 GB)"
                 .to_string(),
             downloaded: false,
             legacy: false,
@@ -402,8 +403,9 @@ pub fn model_registry() -> Vec<ModelInfo> {
             ple: None,
             mtp_draft_max: None,
         },
-        // < 8 GB VRAM — alternative: Spark-X2.6 4B (Apache-2.0), the official
-        // Q4_K_M. Text only: it has no vision projector. On an RX 9070 XT it
+        // < 8 GB VRAM and integrated graphics — Spark-X2.6 4B (Apache-2.0), the
+        // official Q4_K_M. Text only: it has no vision projector. model-eval:
+        // 47/54 to Qwen 3.5 4B's 35/54, in 32 minutes to 18. On an RX 9070 XT it
         // decoded at ~120 tok/s and took 2.7 GB of VRAM plus its KV.
         ModelInfo {
             id: "Spark-X2.6-4B-Q4_K_M".to_string(),
@@ -412,7 +414,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
                 .to_string(),
             sha256: "91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9".to_string(),
             size_bytes: 3_543_441_312,
-            description: "Spark-X2.6 4B — small and fast, no image input (~3.5 GB)".to_string(),
+            description: "Spark-X2.6 4B — for integrated graphics or under 8 GB VRAM, no image input (~3.5 GB)"
+                .to_string(),
             downloaded: false,
             legacy: false,
             mmproj_filename: None,

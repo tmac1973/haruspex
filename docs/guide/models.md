@@ -13,7 +13,7 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 
 | Your GPU | Recommended model | What to expect |
 |---|---|---|
-| Under 8 GB or integrated | Qwen 3.5 4B, or Spark-X2.6 4B (text only) | Chat and research work, slowly. Coding struggles. |
+| Under 8 GB or integrated | Spark-X2.6 4B, or Qwen 3.5 4B for images | Chat and research work, slowly. Coding struggles. |
 | 8 GB | Qwen 3.5 9B | Good research and documents. Coding struggles. |
 | 12 GB | Qwen 3.5 9B (Q6) | Same, with better answers. |
 | 16 GB | Qwen4 35B-A3B, or Ternary Bonsai 2.5 27B | Coding features become usable. |

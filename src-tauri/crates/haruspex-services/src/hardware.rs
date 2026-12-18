@@ -85,6 +85,12 @@ fn spill_recommendation(
     )
 }
 
+/// The small model: integrated graphics, unknown GPUs and cards under 8 GB.
+/// Spark-X2.6 4B passed 47 of model-eval's 54 prompts to Qwen 3.5 4B's 35,
+/// taking longer because it thinks more. It reads no images; Qwen 3.5 4B,
+/// which does, stays in the list.
+const SMALL_MODEL: &str = "Spark-X2.6-4B-Q4_K_M";
+
 /// The MoE the wizard offers with its experts in system RAM.
 const OFFLOAD_CANDIDATE: &str = "Qwen3.6-35B-A3B-UD-IQ4_NL";
 /// Smallest card worth offering it on: an "8 GB" card, reported short.
@@ -173,7 +179,7 @@ struct GpuInfo {
 /// model sized for 8 GB, which is the bug this table has always had at the
 /// 8 GB and 16 GB boundaries.
 const QUANT_BY_VRAM_MB: &[(u64, &str)] = &[
-    (7168, "Qwen3.5-4B-IQ4_NL"),                // < ~8 GB
+    (7168, SMALL_MODEL),                        // < ~8 GB
     (11264, "Qwen3.5-9B-IQ4_NL"),               // ~8–12 GB (default tier)
     (15360, "Qwen3.5-9B-UD-Q6_K_XL"),           // ~12–16 GB
     (23552, "Ternary-Bonsai-2.5-27B-Q2_0-mtp"), // ~16–24 GB; Qwen4 with 32 GB RAM (see spill_recommendation)
@@ -226,7 +232,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
     // recommended model tier just because a browser was open at setup time.
     let memory_mb = gpu.vram_mb;
     let quant = if integrated_slow || (gpu.name.is_none() && gpu.vram_mb.is_none()) {
-        "Qwen3.5-4B-IQ4_NL"
+        SMALL_MODEL
     } else {
         tier_lookup(QUANT_BY_VRAM_MB, memory_mb.unwrap_or(available_ram_mb))
     };
@@ -927,7 +933,7 @@ mod tests {
     fn recommended_quant_based_on_ram() {
         let info = detect_hardware();
         let valid_quants = [
-            "Qwen3.5-4B-IQ4_NL",
+            SMALL_MODEL,
             "Qwen3.5-9B-IQ4_NL",
             "Qwen3.5-9B-UD-Q6_K_XL",
             "Ternary-Bonsai-2.5-27B-Q2_0-mtp",
@@ -949,7 +955,7 @@ mod tests {
     #[test]
     fn quant_tiers_tolerate_under_nominal_vram_reports() {
         let cases = [
-            (6144, "Qwen3.5-4B-IQ4_NL"),                // 6 GB
+            (6144, SMALL_MODEL),                        // 6 GB
             (8188, "Qwen3.5-9B-IQ4_NL"),                // "8 GB", reported short
             (10240, "Qwen3.5-9B-IQ4_NL"),               // 10 GB
             (12038, "Qwen3.5-9B-UD-Q6_K_XL"),           // "12 GB", reported short
@@ -1136,7 +1142,7 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
     fn slow_integrated_graphics_get_the_small_model_and_the_moe_beside_it() {
         // 24 GB that Vulkan lets the iGPU use, 32 GB of RAM.
         let rec = recommend(&gpu("AMD Radeon(TM) Graphics", 24445, true), 32_000, 20_000);
-        assert_eq!(rec.quant, "Qwen3.5-4B-IQ4_NL");
+        assert_eq!(rec.quant, SMALL_MODEL);
         assert!(rec.integrated_slow);
         // Sized to its memory like a card, not floored: the 4B's KV cache is
         // small, so 20 GB free holds far more than the minimum.
@@ -1156,7 +1162,7 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
         // ~8 GB the iGPU may use (a laptop with 16 GB of RAM): enough for the
         // 4B with well over the minimum context.
         let laptop = recommend(&gpu("AMD Radeon(TM) Graphics", 8192, true), 15_000, 9_000);
-        assert_eq!(laptop.quant, "Qwen3.5-4B-IQ4_NL");
+        assert_eq!(laptop.quant, SMALL_MODEL);
         assert!(laptop.context_size > crate::models::MIN_CONTEXT);
         // A big heap but little RAM free: sized to what is free.
         let busy = recommend(&gpu("AMD Radeon(TM) Graphics", 24445, true), 32_000, 6_000);
