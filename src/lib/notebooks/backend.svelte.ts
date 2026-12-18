@@ -24,7 +24,7 @@ import { errMessage } from '#lib/utils/error.ts';
 
 /** What only the computer a notebook is on can do. */
 export interface BackendAbilities {
-	/** Reorder cards, change columns, rename, pin and tag. */
+	/** Reorder cards, change columns and tag. (Rename, pin and trash work on both.) */
 	arrange: boolean;
 	/** Keep files, run Python, save a Python result: the card's meta. */
 	meta: boolean;
@@ -45,6 +45,10 @@ export interface NotebookBackend {
 	rows(cardId: string, offset: number, limit: number): Promise<NotebookRow[]>;
 	search(query: string, semantic: boolean): Promise<NotebookSearchHit[]>;
 	create(title: string): Promise<NotebookSummary>;
+	rename(notebookId: string, title: string): Promise<NotebookSummary>;
+	setPinned(notebookId: string, pinned: boolean): Promise<NotebookSummary>;
+	/** Move it to Trash on its own computer, where it is restored. */
+	trash(notebookId: string): Promise<void>;
 	addCard(
 		notebookId: string,
 		card: NewCard,
@@ -74,6 +78,9 @@ export const localBackend: NotebookBackend = {
 	rows: (cardId, offset, limit) => api.getRows(cardId, offset, limit),
 	search: (q, semantic) => api.search(q, semantic),
 	create: (title) => api.createNotebook(title),
+	rename: (id, title) => api.updateNotebook(id, { title }),
+	setPinned: (id, pinned) => api.updateNotebook(id, { pinned }),
+	trash: (id) => api.deleteNotebook(id),
 	addCard: (notebookId, card, source, after) => api.addCard(notebookId, card, source, after),
 	updateCard: (card, patch, source) => api.updateCard(card.id, card.version, patch, source),
 	applyRows: (card, ops, source) => api.applyRows(card.id, card.version, ops, source),
@@ -118,6 +125,13 @@ export function peerBackend(
 			op<NotebookRow[]>({ type: 'notebooks.rows', cardId, offset, limit }),
 		search: (query) => op<NotebookSearchHit[]>({ type: 'notebooks.search', query }),
 		create: (title) => op<NotebookSummary>({ type: 'notebooks.create', title }),
+		rename: (notebookId, title) =>
+			op<NotebookSummary>({ type: 'notebooks.rename', notebookId, title }),
+		setPinned: (notebookId, pinned) =>
+			op<NotebookSummary>({ type: 'notebooks.pin', notebookId, pinned }),
+		async trash(notebookId) {
+			await op({ type: 'notebooks.trash', notebookId });
+		},
 		async addCard(notebookId, card, _source, after) {
 			if (card.kind !== 'text' && card.kind !== 'table' && card.kind !== 'checklist') {
 				throw onlyThere(peerName);

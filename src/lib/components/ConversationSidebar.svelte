@@ -29,6 +29,8 @@
 	} from '#lib/stores/chat.svelte.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import PeerChatSection from '#lib/components/PeerChatSection.svelte';
+	import SelectFooter from '#lib/components/SelectFooter.svelte';
+	import { RowSelection, rowKey } from '#lib/stores/rowSelection.svelte.ts';
 	import { listedChats, peerViews, type PeerView } from '#lib/peers/store.svelte.ts';
 	import { closeRemoteChat, deleteRemoteChat } from '#lib/peers/remoteChat.svelte.ts';
 	import { getActiveChatSource } from '#lib/stores/activeChatSource.svelte.ts';
@@ -37,7 +39,6 @@
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
-	import { errMessage } from '#lib/utils/error.ts';
 	import { rowMenu } from '#lib/actions/rowMenu.ts';
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
 	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
@@ -129,78 +130,23 @@
 
 	// --- selecting ----------------------------------------------------------
 
-	let selecting = $state(false);
-	/** Selected rows by key: `local:<id>`, or `<instance id>:<id>` for another computer's. */
-	let selected = $state<Record<string, true>>({});
-	let lastToggled = $state<string | null>(null);
-
 	/** Every row on screen that can be selected, in order. */
-	const selectable = $derived([
-		...shownLocal.map((c) => `local:${c.id}`),
+	const selection = new RowSelection(() => [
+		...shownLocal.map((c) => rowKey('local', c.id)),
 		...shownPeers.flatMap(({ peer, chats }) =>
-			chats.filter((c) => !c.offline).map((c) => `${peer.id}:${c.id}`)
+			chats.filter((c) => !c.offline).map((c) => rowKey(peer.id, c.id))
 		)
 	]);
-	const selectedKeys = $derived(selectable.filter((k) => selected[k]));
-
-	/** Toggle `key`; with shift, set every row from the last one toggled to it alike. */
-	function toggle(key: string, range: boolean) {
-		const on = !selected[key];
-		const from = lastToggled ? selectable.indexOf(lastToggled) : -1;
-		const to = selectable.indexOf(key);
-		const keys =
-			range && from >= 0 && to >= 0
-				? selectable.slice(Math.min(from, to), Math.max(from, to) + 1)
-				: [key];
-		const next = { ...selected };
-		for (const k of keys) {
-			if (on) next[k] = true;
-			else delete next[k];
-		}
-		selected = next;
-		lastToggled = key;
-	}
-
-	function stopSelecting() {
-		selecting = false;
-		selected = {};
-		lastToggled = null;
-	}
-
-	function selectAllShown() {
-		selected = Object.fromEntries(selectable.map((k) => [k, true as const]));
-	}
-
-	/** How many selected rows each computer has, this one first. */
-	const selectedByComputer = $derived.by(() => {
-		const counts: { name: string; n: number }[] = [];
-		const local = selectedKeys.filter((k) => k.startsWith('local:')).length;
-		if (local) counts.push({ name: 'this computer', n: local });
-		for (const { peer } of shownPeers) {
-			const n = selectedKeys.filter((k) => k.startsWith(`${peer.id}:`)).length;
-			if (n) counts.push({ name: peer.config.name, n });
-		}
-		return counts;
-	});
+	const selecting = $derived(selection.selecting);
 
 	async function deleteSelected() {
-		const keys = selectedKeys;
-		stopSelecting();
-		const failures: string[] = [];
-		for (const key of keys) {
-			const at = key.indexOf(':');
-			const where = key.slice(0, at);
-			const id = key.slice(at + 1);
-			try {
-				if (where === 'local') await deleteConversation(id);
-				else {
-					const view = peers.find((p) => p.id === where);
-					if (view) await deleteRemoteChat(view, id);
-				}
-			} catch (e) {
-				failures.push(errMessage(e));
+		const failures = await selection.removeSelected(async (where, id) => {
+			if (where === 'local') await deleteConversation(id);
+			else {
+				const view = peers.find((p) => p.id === where);
+				if (view) await deleteRemoteChat(view, id);
 			}
-		}
+		});
 		if (failures.length) {
 			showToast(`Couldn't delete ${failures.length} of them: ${failures[0]}`, { kind: 'error' });
 		}
@@ -219,9 +165,11 @@
 			};
 		}
 		if (pendingDelete.kind === 'selected') {
-			const parts = selectedByComputer.map((c) => `${c.n} on ${c.name}`).join(', ');
+			const parts = selection.countsByComputer(
+				shownPeers.map(({ peer }) => ({ id: peer.id, name: peer.config.name }))
+			);
 			return {
-				title: `Delete ${selectedKeys.length} conversations?`,
+				title: `Delete ${selection.keys.length} conversations?`,
 				message: `${parts}: permanently deleted.`,
 				confirmLabel: 'Delete'
 			};
@@ -244,7 +192,7 @@
 	/** Show one of this computer's chats, leaving another's; or select it. */
 	function openLocal(id: string, event: { shiftKey: boolean }) {
 		if (selecting) {
-			toggle(`local:${id}`, event.shiftKey);
+			selection.toggle(rowKey('local', id), event.shiftKey);
 			return;
 		}
 		closeRemoteChat();
@@ -314,7 +262,7 @@
 				class:active={selecting}
 				aria-pressed={selecting}
 				title="Pick several chats to delete at once (shift-click for a range)"
-				onclick={() => (selecting ? stopSelecting() : (selecting = true))}
+				onclick={() => (selecting ? selection.stop() : selection.start())}
 			>
 				Select
 			</button>
@@ -370,10 +318,10 @@
 							class="select-box"
 							type="checkbox"
 							aria-label="Select {conv.title}"
-							checked={!!selected[`local:${conv.id}`]}
+							checked={selection.has(rowKey('local', conv.id))}
 							onclick={(e) => {
 								e.stopPropagation();
-								toggle(`local:${conv.id}`, e.shiftKey);
+								selection.toggle(rowKey('local', conv.id), e.shiftKey);
 							}}
 						/>
 					{/if}
@@ -414,23 +362,18 @@
 					{peer}
 					{chats}
 					{selecting}
-					isSelected={(id) => !!selected[`${peer.id}:${id}`]}
-					ontoggle={(id, range) => toggle(`${peer.id}:${id}`, range)}
+					isSelected={(id) => selection.has(rowKey(peer.id, id))}
+					ontoggle={(id, range) => selection.toggle(rowKey(peer.id, id), range)}
 				/>
 			{/each}
 		</div>
 		{#if selecting}
-			<div class="sidebar-footer select-footer">
-				<button class="link-btn" onclick={selectAllShown}>Select all shown</button>
-				<button
-					class="delete-selected-btn"
-					disabled={selectedKeys.length === 0}
-					onclick={() => (pendingDelete = { kind: 'selected' })}
-				>
-					Delete {selectedKeys.length}
-				</button>
-				<button class="link-btn" onclick={stopSelecting}>Cancel</button>
-			</div>
+			<SelectFooter
+				count={selection.keys.length}
+				onselectall={() => selection.selectAllShown()}
+				ondelete={() => (pendingDelete = { kind: 'selected' })}
+				oncancel={() => selection.stop()}
+			/>
 		{:else if conversations.length > 0}
 			<div class="sidebar-footer">
 				<button
@@ -595,11 +538,6 @@
 		padding: 8px;
 		border-top: 1px solid var(--border);
 	}
-	.select-footer {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
 	.select-btn {
 		padding: 4px 8px;
 		border: 1px solid var(--border);
@@ -630,31 +568,6 @@
 	.select-box {
 		margin: 0 6px 0 0;
 		flex-shrink: 0;
-	}
-	.link-btn {
-		background: none;
-		border: none;
-		padding: 4px 2px;
-		font-size: 0.78rem;
-		color: var(--text-secondary);
-		cursor: pointer;
-	}
-	.link-btn:hover {
-		color: var(--text-primary);
-	}
-	.delete-selected-btn {
-		margin-left: auto;
-		padding: 5px 10px;
-		border: 1px solid var(--error-text);
-		border-radius: 6px;
-		background: none;
-		color: var(--error-text);
-		font-size: 0.8rem;
-		cursor: pointer;
-	}
-	.delete-selected-btn:disabled {
-		opacity: 0.4;
-		cursor: default;
 	}
 	.resize-handle {
 		position: absolute;

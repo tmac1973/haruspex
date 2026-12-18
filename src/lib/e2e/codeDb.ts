@@ -168,6 +168,8 @@ export const CODE_DB: Record<string, Handler> = {
 		rows.delete(String(a?.id));
 		return null;
 	},
+	// Deleting a session discards its subtasks' worktrees: it has none here.
+	code_subtask_worktrees_discard_session: () => null,
 	code_session_fork: (a) => {
 		const src = row(a?.id);
 		const at = Number(a?.at ?? 0);

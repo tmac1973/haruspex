@@ -28,3 +28,33 @@ test('a research job is created and saved with its steps', async ({ app }) => {
 		{ prompt: 'Summarise it in one line.', deep_research: false }
 	]);
 });
+
+test('a job is renamed from its row menu, and the open editor takes the name', async ({ app }) => {
+	await app
+		.getByRole('tab', { name: 'Jobs' })
+		.or(app.getByRole('button', { name: 'Jobs' }))
+		.first()
+		.click();
+	await app.getByRole('button', { name: '+ New' }).click();
+	await app.getByPlaceholder('Morning headlines').fill('Weather digest');
+	await app.getByRole('button', { name: /^Steps/ }).click();
+	await app.getByPlaceholder('What should this step do?').fill('Find the weather in Lisbon.');
+	await app.getByRole('button', { name: 'Save' }).click();
+	await expect(app.getByTitle(/^Run now/)).toBeEnabled();
+
+	await app.locator('.job-list .row', { hasText: 'Weather digest' }).click({ button: 'right' });
+	await app.getByRole('menuitem', { name: 'Rename' }).click();
+	const box = app.getByRole('textbox', { name: 'Job name' });
+	await box.fill('Lisbon weather');
+	await box.press('Enter');
+
+	await expect(app.locator('.job-list .row', { hasText: 'Lisbon weather' })).toBeVisible();
+	const saved = await app.evaluate(
+		() => window.__e2e!.calls.findLast((c) => c.cmd === 'db_update_job')?.args
+	);
+	expect(saved).toMatchObject({ input: { name: 'Lisbon weather' } });
+	// The editor shows the new name, and has nothing unsaved.
+	await app.getByRole('button', { name: /^Basics/ }).click();
+	await expect(app.getByPlaceholder('Morning headlines')).toHaveValue('Lisbon weather');
+	await expect(app.getByRole('button', { name: 'Duplicate' })).toBeEnabled();
+});

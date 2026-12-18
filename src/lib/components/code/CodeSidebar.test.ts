@@ -313,3 +313,74 @@ describe("another computer's sessions", () => {
 		expect(remote.deleteRemoteSession).toHaveBeenCalledWith(peers.list[0], 'demogorgon-1');
 	});
 });
+
+describe('selecting sessions', () => {
+	beforeEach(() => {
+		render(RowMenuHost);
+	});
+
+	it('selects a range with shift-click and deletes them here and on another computer', async () => {
+		peers.list = [peerView('demogorgon')];
+		render(CodeSidebar, { onNew: vi.fn() });
+		await waitFor(() => screen.getByText('Fix lint'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+
+		// Clicking a row selects it rather than opening it.
+		await fireEvent.click(screen.getByRole('button', { name: 'New post' }));
+		expect(store.openSession).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByLabelText('Select Code tab'), { shiftKey: true });
+		// The rows between: the cli session and the folder's first.
+		expect((screen.getByLabelText('Select cli · new session') as HTMLInputElement).checked).toBe(
+			true
+		);
+		expect((screen.getByLabelText('Select Fix lint') as HTMLInputElement).checked).toBe(false);
+		await fireEvent.click(screen.getByLabelText('Select Work on demogorgon'));
+
+		// No row menu while selecting.
+		await fireEvent.contextMenu(screen.getByRole('button', { name: 'Fix lint' }));
+		expect(screen.queryByRole('menuitem')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete 4' }));
+		screen.getByText(/3 on this computer, 1 on demogorgon/);
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		await waitFor(() => expect(remote.deleteRemoteSession).toHaveBeenCalled());
+		expect(store.deleteSession.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
+			'b1',
+			'c1',
+			'a2'
+		]);
+		// Worktrees stay.
+		expect(store.deleteSession).toHaveBeenCalledWith('b1', { removeWorktree: null });
+		expect(remote.deleteRemoteSession).toHaveBeenCalledWith(peers.list[0], 'demogorgon-1');
+		// Select mode ends.
+		expect(screen.queryByLabelText('Select New post')).toBeNull();
+	});
+
+	it("selects all shown, but not a closed folder's or an offline computer's", async () => {
+		peers.list = [peerView('nas', { online: false })];
+		render(CodeSidebar, { onNew: vi.fn() });
+		await waitFor(() => screen.getByText('Fix lint'));
+		await fireEvent.click(screen.getByTitle('/p/haruspex'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+		expect((screen.getByLabelText('Select Kept on nas') as HTMLInputElement).disabled).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
+		screen.getByRole('button', { name: 'Delete 3' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(screen.queryByRole('button', { name: /^Delete \d/ })).toBeNull();
+	});
+
+	it('says how many it could not delete because a window has them', async () => {
+		store.deleteSession.mockResolvedValueOnce(false);
+		render(CodeSidebar, { onNew: vi.fn() });
+		await waitFor(() => screen.getByText('Fix lint'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+		await fireEvent.click(screen.getByLabelText('Select New post'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete 1' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		await waitFor(() =>
+			expect(toasts.showToast).toHaveBeenCalledWith(
+				'One is open in a window of its own. Close it there first.'
+			)
+		);
+	});
+});

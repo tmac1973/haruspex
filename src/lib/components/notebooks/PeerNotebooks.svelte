@@ -2,16 +2,24 @@
 	/**
 	 * Notebooks on paired computers (Settings → Other computers), a group
 	 * per computer under this one's. Read live from that computer while it's
-	 * on; nothing is copied here.
+	 * on; nothing is copied here. Right-click one (or double-click it) to
+	 * rename it there; the menu also pins it or moves it to that computer's
+	 * Trash, as for this computer's notebooks.
 	 */
 	import { peerViews, type PeerView } from '#lib/peers/store.svelte.ts';
 	import { peerBackend } from '#lib/notebooks/backend.svelte.ts';
 	import type { NotebookSummary } from '#lib/notebooks/api.ts';
 	import {
+		closeNotebook,
 		getOpenBackend,
 		getOpenNotebookId,
 		openNotebookOn
 	} from '#lib/stores/notebooks.svelte.ts';
+	import { rowMenu } from '#lib/actions/rowMenu.ts';
+	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
+	import { showToast } from '#lib/stores/toasts.svelte.ts';
+	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 
 	const peers = $derived(peerViews().filter((p) => !p.client.notebooksOff || !p.online));
 
@@ -39,14 +47,61 @@
 		return () => offs.forEach((off) => off());
 	});
 
+	const backendOf = (peer: PeerView) => peerBackend(peer.id, peer.config.name, peer.client);
+
 	function open(peer: PeerView, id: string) {
-		void openNotebookOn(
-			peerBackend(peer.id, peer.config.name, peer.client),
-			id,
-			undefined,
-			undefined,
-			peer.client
-		);
+		void openNotebookOn(backendOf(peer), id, undefined, undefined, peer.client);
+	}
+
+	const isOpen = (peer: PeerView, id: string) =>
+		getOpenBackend().peerId === peer.id && getOpenNotebookId() === id;
+
+	/** Do `what` on that computer, then read its list again. */
+	function act(peer: PeerView, what: string, run: () => Promise<unknown>, done?: string): void {
+		void run()
+			.then(() => {
+				if (done) showToast(done);
+			})
+			.catch((e: unknown) => showToast(`Couldn't ${what}: ${errMessage(e)}`, { kind: 'error' }))
+			.finally(() => void load(peer));
+	}
+
+	let renaming = $state<{ peerId: string; id: string } | null>(null);
+	let renameText = $state('');
+
+	function startRename(peer: PeerView, nb: NotebookSummary): void {
+		renaming = { peerId: peer.id, id: nb.id };
+		renameText = nb.title;
+	}
+
+	function finishRename(peer: PeerView, nb: NotebookSummary): void {
+		// Enter, then the blur as the box goes: once.
+		if (!renaming) return;
+		const title = renameText.trim();
+		renaming = null;
+		if (title && title !== nb.title) {
+			act(peer, 'rename it', () => backendOf(peer).rename(nb.id, title));
+		}
+	}
+
+	function menuItems(peer: PeerView, nb: NotebookSummary): RowMenuItem[] {
+		const name = peer.config.name;
+		return [
+			{ label: 'Rename', run: () => startRename(peer, nb) },
+			{
+				label: nb.pinned ? 'Unpin' : 'Pin to top',
+				run: () => act(peer, 'pin it', () => backendOf(peer).setPinned(nb.id, !nb.pinned))
+			},
+			{
+				label: 'Move to Trash',
+				danger: true,
+				title: `Kept in Trash on ${name} for 30 days; restore it there`,
+				run: () => {
+					if (isOpen(peer, nb.id)) closeNotebook();
+					act(peer, 'delete it', () => backendOf(peer).trash(nb.id), `Moved to Trash on ${name}.`);
+				}
+			}
+		];
 	}
 </script>
 
@@ -64,14 +119,31 @@
 			<ul>
 				{#each lists[peer.id] ?? [] as nb (nb.id)}
 					<li>
-						<button
-							class="item"
-							class:active={getOpenBackend().peerId === peer.id && getOpenNotebookId() === nb.id}
-							onclick={() => open(peer, nb.id)}
-						>
-							<span class="name">{nb.pinned ? '📌 ' : ''}{nb.title}</span>
-							<span class="meta">{nb.card_count} cards</span>
-						</button>
+						{#if renaming?.peerId === peer.id && renaming.id === nb.id}
+							<input
+								class="rename"
+								use:focusOnMount
+								bind:value={renameText}
+								aria-label="Notebook title"
+								onblur={() => finishRename(peer, nb)}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') finishRename(peer, nb);
+									if (e.key === 'Escape') renaming = null;
+								}}
+							/>
+						{:else}
+							<button
+								class="item"
+								class:active={isOpen(peer, nb.id)}
+								title="{nb.title} on {peer.config.name} — right-click to rename, pin or delete"
+								onclick={() => open(peer, nb.id)}
+								ondblclick={() => startRename(peer, nb)}
+								use:rowMenu={() => menuItems(peer, nb)}
+							>
+								<span class="name">{nb.pinned ? '📌 ' : ''}{nb.title}</span>
+								<span class="meta">{nb.card_count} cards</span>
+							</button>
+						{/if}
 					</li>
 				{:else}
 					<li class="empty">{lists[peer.id] === undefined ? 'Loading…' : 'No notebooks.'}</li>
@@ -126,6 +198,19 @@
 		color: var(--text-primary);
 		cursor: pointer;
 		padding: 6px 8px;
+	}
+
+	.rename {
+		width: 100%;
+		box-sizing: border-box;
+		margin: 2px 0;
+		padding: 5px 8px;
+		font-size: 0.9rem;
+		border: 1px solid var(--accent);
+		border-radius: 6px;
+		background: var(--bg-input);
+		color: var(--text-primary);
+		outline: none;
 	}
 
 	.item:hover {

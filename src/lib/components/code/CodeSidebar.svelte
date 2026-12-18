@@ -6,6 +6,8 @@
 	 * it); right-click (or double-click to rename) renames or deletes it. A fork shows a branch glyph, and
 	 * a session open in a window of its own a small window mark, kept current
 	 * from Rust's claim announcements (`code://claims`) rather than polled.
+	 * Select turns on a checkbox per row, shift-click for a range, to delete
+	 * many at once, here and on other computers (`RowSelection`, as Chat's).
 	 */
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
@@ -22,8 +24,13 @@
 		sidebarEntries
 	} from '#lib/code/sessionList.ts';
 	import BranchGlyph from '#lib/components/code/BranchGlyph.svelte';
-	import PeerSessionSection from '#lib/components/code/PeerSessionSection.svelte';
+	import PeerSessionSection, {
+		peerSessionsShown
+	} from '#lib/components/code/PeerSessionSection.svelte';
+	import SelectFooter from '#lib/components/SelectFooter.svelte';
 	import { peerViews, showsCodeSection } from '#lib/peers/store.svelte.ts';
+	import { deleteRemoteSession } from '#lib/peers/remoteCodeSession.svelte.ts';
+	import { RowSelection, rowKey } from '#lib/stores/rowSelection.svelte.ts';
 	import { titleMatches } from '#lib/chat/search.ts';
 	import { onClaimsChanged, openSessionIds } from '#lib/code/claims.ts';
 	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
@@ -159,6 +166,7 @@
 	let removeWorktree = $state(true);
 
 	function menuItems(session: CodeSessionSummary): RowMenuItem[] {
+		if (selecting) return [];
 		return [
 			{ label: 'Rename', run: () => void startRename(session) },
 			{
@@ -220,6 +228,65 @@
 		}
 	}
 
+	// --- selecting ----------------------------------------------------------
+
+	const shownPeers = $derived(
+		peerViews()
+			.filter(showsCodeSection)
+			.map((peer) => ({ peer, sessions: peerSessionsShown(peer, filter) }))
+	);
+
+	/** Every row on screen that can be selected, in order: none inside a closed folder. */
+	const selection = new RowSelection(() => [
+		...entries.flatMap((e) =>
+			e.kind === 'session'
+				? [rowKey('local', e.session.id)]
+				: collapsedRoots[e.key]
+					? []
+					: e.sessions.map((s) => rowKey('local', s.id))
+		),
+		...shownPeers.flatMap(({ peer, sessions }) =>
+			sessions.filter((s) => !s.offline).map((s) => rowKey(peer.id, s.id))
+		)
+	]);
+	const selecting = $derived(selection.selecting);
+	let confirmingSelected = $state(false);
+
+	/** Delete the selected sessions. Their folders and worktrees stay. */
+	async function deleteSelected() {
+		confirmingSelected = false;
+		let inWindows = 0;
+		const failures = await selection.removeSelected(async (where, id) => {
+			if (where === 'local') {
+				const session = list.find((s) => s.id === id);
+				const done = await deleteSession(id, {
+					removeWorktree: null,
+					wslDistro: session?.wsl_distro
+				});
+				if (!done) inWindows++;
+			} else {
+				const view = shownPeers.find((p) => p.peer.id === where)?.peer;
+				if (view) await deleteRemoteSession(view, id);
+			}
+		});
+		await refresh();
+		if (failures.length) {
+			showToast(`Couldn't delete ${failures.length} of them: ${failures[0]}`, { kind: 'error' });
+		}
+		if (inWindows) {
+			showToast(
+				inWindows === 1
+					? 'One is open in a window of its own. Close it there first.'
+					: `${inWindows} are open in windows of their own. Close them there first.`
+			);
+		}
+	}
+
+	function openRow(s: CodeSessionSummary, event: MouseEvent) {
+		if (selecting) selection.toggle(rowKey('local', s.id), event.shiftKey);
+		else void openOne(s.id);
+	}
+
 	// "5m ago" goes stale while the list sits open; tick it each minute.
 	let now = $state(Date.now());
 	$effect(() => {
@@ -229,7 +296,16 @@
 </script>
 
 {#snippet row(s: CodeSessionSummary, grouped: boolean)}
-	<li>
+	<li class:selecting>
+		{#if selecting}
+			<input
+				class="select-box"
+				type="checkbox"
+				aria-label="Select {sessionLabel(s)}"
+				checked={selection.has(rowKey('local', s.id))}
+				onclick={(e) => selection.toggle(rowKey('local', s.id), e.shiftKey)}
+			/>
+		{/if}
 		{#if renamingId === s.id}
 			<input
 				class="rename"
@@ -256,8 +332,10 @@
 					: ''}{elsewhereIds.has(s.id)
 					? ' Open in its own window; click to bring it forward.'
 					: ''} Right-click to rename or delete; double-click to rename."
-				onclick={() => openOne(s.id)}
-				ondblclick={() => void startRename(s)}
+				onclick={(e) => openRow(s, e)}
+				ondblclick={() => {
+					if (!selecting) void startRename(s);
+				}}
 				use:rowMenu={() => menuItems(s)}
 			>
 				<span class="name">
@@ -301,6 +379,15 @@
 					Open ▾
 				</button>
 			{/if}
+			<button
+				class="collapse"
+				class:active={selecting}
+				aria-pressed={selecting}
+				title="Pick several sessions to delete at once (shift-click for a range)"
+				onclick={() => (selecting ? selection.stop() : selection.start())}
+			>
+				Select
+			</button>
 			<button
 				class="collapse"
 				onclick={toggleOpen}
@@ -356,10 +443,27 @@
 					{/if}
 				{/each}
 			</ul>
-			{#each peerViews().filter(showsCodeSection) as peer (peer.id)}
-				<PeerSessionSection {peer} {activeId} {openIds} {now} {filter} />
+			{#each shownPeers as { peer, sessions } (peer.id)}
+				<PeerSessionSection
+					{peer}
+					{sessions}
+					{activeId}
+					{openIds}
+					{now}
+					{selecting}
+					isSelected={(id) => selection.has(rowKey(peer.id, id))}
+					ontoggle={(id, range) => selection.toggle(rowKey(peer.id, id), range)}
+				/>
 			{/each}
 		</div>
+		{#if selecting}
+			<SelectFooter
+				count={selection.keys.length}
+				onselectall={() => selection.selectAllShown()}
+				ondelete={() => (confirmingSelected = true)}
+				oncancel={() => selection.stop()}
+			/>
+		{/if}
 		<button
 			class="resize-handle"
 			onmousedown={startResize}
@@ -392,6 +496,18 @@
 		</button>
 	</div>
 {/if}
+
+<ConfirmDialog
+	open={confirmingSelected}
+	title="Delete {selection.keys.length} sessions?"
+	message="{selection.countsByComputer(
+		shownPeers.map(({ peer }) => ({ id: peer.id, name: peer.config.name }))
+	)}: deleted with their conversations. Files in their folders, and any worktrees, stay."
+	confirmLabel="Delete"
+	destructive
+	onconfirm={() => void deleteSelected()}
+	oncancel={() => (confirmingSelected = false)}
+/>
 
 <ConfirmDialog
 	open={deleting !== null}
@@ -471,6 +587,26 @@
 
 	.collapse:hover {
 		color: var(--text-primary);
+	}
+
+	.collapse.active {
+		border-color: var(--accent);
+		color: var(--text-primary);
+	}
+
+	li.selecting {
+		display: flex;
+		align-items: center;
+	}
+
+	.select-box {
+		margin: 0 2px 0 6px;
+		flex-shrink: 0;
+	}
+
+	li.selecting > .session {
+		flex: 1;
+		min-width: 0;
 	}
 
 	.filter-row {

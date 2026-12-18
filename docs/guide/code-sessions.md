@@ -9,7 +9,9 @@ How to find, fork, rewind and move sessions in the Code tab. For what a session 
 
 ## Find and reopen sessions
 
-The list on the left holds every saved session, newest first, with folder and last activity; **Search sessions** keeps those whose title or folder has every word; drag its edge to widen it. Sessions sharing a folder sit under a folder row; click it to fold. Click a session to open it as a tab. Right-click a session to **Rename** or **Delete** it (double-click renames); deleting keeps your files (but see worktrees below). Closing its tab (**×**) keeps it listed. The **‹** button hides the list. Extra tabs scroll sideways (mouse wheel too); **←** **→** move between them.
+The list on the left holds every saved session, newest first, with folder and last activity; **Search sessions** keeps those whose title or folder has every word; drag its edge to widen it. Sessions sharing a folder sit under a folder row; click it to fold. Click a session to open it as a tab. Right-click a session to **Rename** or **Delete** it (double-click renames); deleting keeps your files (but see worktrees below). Closing its tab (**×**) keeps it listed. The **‹** button hides the list. Extra tabs scroll sideways; **←** **→** move between them.
+
+**Select** puts a checkbox on each row, other computers' too: click rows (shift-click for a range) or **Select all shown**, then **Delete N**. Files and worktrees stay.
 
 Long sessions show their last 20 turns; **Show earlier** loads more.
 
@@ -53,16 +55,14 @@ A **Read-only** badge in the header marks a fork that shares its folder. Its age
 
 Several sessions can work in one folder. Only one edits at a time: while one session's turn writes files or runs commands that may change them, another's edits are refused and its agent is told to wait or use a worktree. Commands that only read (`ls`, `git status`, `grep`) don't count.
 
-When a session's turn changes files, the other sessions there are told at the start of their next turn which files changed and by whom, so they re-read them; the note shows in their conversation. Changes made by commands are not tracked. In a git repository, the agent is also told when the checked-out branch changed since its last turn, wherever it was switched. Both notes survive a restart.
+When a session's turn changes files, the other sessions there are told at the start of their next turn which files changed and by whom, so they re-read them; the note shows in their conversation. Changes made by commands are not tracked. In a git repository, the agent is also told when the checked-out branch changed since its last turn, wherever it was switched.
 
 ## When a session's folder is gone
 
-If a session's folder was deleted, moved or is on an unmounted drive, it shows **Folder not found** with the path. You can still read it, but nothing runs. Haruspex checks when you open or switch to the session, and as each turn ends.
+If a session's folder was deleted, moved or is on an unmounted drive, it shows **Folder not found** with the path: you can read it, but nothing runs.
 
 - **Choose folder…** points the session at another folder, after asking. The conversation stays, but paths in it still name the old folder.
 - **Delete session** deletes it.
-
-Haruspex never recreates the missing folder.
 
 ## Delete a worktree session
 

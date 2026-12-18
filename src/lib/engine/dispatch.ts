@@ -296,6 +296,9 @@ export async function dispatch(op: EngineOp, label: string): Promise<unknown> {
 		case 'notebooks.rows':
 		case 'notebooks.search':
 		case 'notebooks.create':
+		case 'notebooks.rename':
+		case 'notebooks.pin':
+		case 'notebooks.trash':
 		case 'notebooks.card.add':
 		case 'notebooks.card.update':
 		case 'notebooks.rows.apply':

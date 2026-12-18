@@ -49,7 +49,8 @@ const store = vi.hoisted(() => ({
 	jobs: [] as unknown[],
 	deleteJob: vi.fn<(id: number) => Promise<boolean>>(async () => true),
 	duplicateJob: vi.fn<(id: number) => Promise<number | null>>(async () => 11),
-	setJobArchived: vi.fn<(id: number, archived: boolean) => Promise<boolean>>(async () => true)
+	setJobArchived: vi.fn<(id: number, archived: boolean) => Promise<boolean>>(async () => true),
+	renameJob: vi.fn<(id: number, name: string) => Promise<boolean>>(async () => true)
 }));
 
 vi.mock('#lib/stores/jobs.svelte.ts', async (importOriginal) => ({
@@ -57,7 +58,8 @@ vi.mock('#lib/stores/jobs.svelte.ts', async (importOriginal) => ({
 	getJobs: () => store.jobs,
 	deleteJob: store.deleteJob,
 	duplicateJob: store.duplicateJob,
-	setJobArchived: store.setJobArchived
+	setJobArchived: store.setJobArchived,
+	renameJob: store.renameJob
 }));
 
 const runner = vi.hoisted(() => ({
@@ -299,6 +301,46 @@ describe('JobList row menu', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete job' }));
 		expect(store.deleteJob).toHaveBeenCalledWith(7);
 		await vi.waitFor(() => expect(ondeleted).toHaveBeenCalledWith(7));
+	});
+
+	it('renames a job in place and tells the tab', async () => {
+		const onrenamed = vi.fn();
+		const onselect = vi.fn();
+		render(JobList, { selectedId: null, onselect, onrun: vi.fn(), onrenamed });
+		await pickFromRowMenu(row(), 'Rename');
+		const input = screen.getByRole('textbox', { name: 'Job name' }) as HTMLInputElement;
+		expect(input.value).toBe('Hangman plan');
+		await fireEvent.input(input, { target: { value: '  Snowman plan ' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(store.renameJob).toHaveBeenCalledWith(7, 'Snowman plan');
+		await vi.waitFor(() => expect(onrenamed).toHaveBeenCalledWith(7, 'Snowman plan'));
+		// Typing in the box never opened the job.
+		expect(onselect).not.toHaveBeenCalled();
+	});
+
+	it('leaves the name when a rename is cancelled or unchanged', async () => {
+		render(JobList, { selectedId: null, onselect: vi.fn(), onrun: vi.fn() });
+		await pickFromRowMenu(row(), 'Rename');
+		let input = screen.getByRole('textbox', { name: 'Job name' });
+		await fireEvent.input(input, { target: { value: 'Other' } });
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		expect(screen.queryByRole('textbox', { name: 'Job name' })).toBeNull();
+		await pickFromRowMenu(row(), 'Rename');
+		input = screen.getByRole('textbox', { name: 'Job name' });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(store.renameJob).not.toHaveBeenCalled();
+	});
+
+	it('says so when a rename fails', async () => {
+		store.renameJob.mockResolvedValueOnce(false);
+		const onrenamed = vi.fn();
+		render(JobList, { selectedId: null, onselect: vi.fn(), onrun: vi.fn(), onrenamed });
+		await pickFromRowMenu(row(), 'Rename');
+		const input = screen.getByRole('textbox', { name: 'Job name' });
+		await fireEvent.input(input, { target: { value: 'New' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await vi.waitFor(() => expect(store.renameJob).toHaveBeenCalled());
+		expect(onrenamed).not.toHaveBeenCalled();
 	});
 
 	it('archives a job', async () => {

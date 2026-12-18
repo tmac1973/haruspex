@@ -1,22 +1,6 @@
-<script lang="ts">
-	/**
-	 * The Code sessions of one of the owner's other computers, under the
-	 * local ones in the session list: live while it's connected, greyed as
-	 * last seen while it's offline. Opening one shows it in the Code pane,
-	 * where it runs there (plan/archive/instance-sync/). Right-click renames or
-	 * deletes one there, as for this computer's sessions.
-	 */
-	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
-	import { rowMenu } from '#lib/actions/rowMenu.ts';
-	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
-	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
+<script lang="ts" module>
+	import { titleMatches } from '#lib/chat/search.ts';
 	import { folderName, lastActive } from '#lib/code/sessionList.ts';
-	import {
-		deleteRemoteSession,
-		openRemoteSession,
-		remoteViewId,
-		renameRemoteSession
-	} from '#lib/peers/remoteCodeSession.svelte.ts';
 	import {
 		listedSessions,
 		sessionWaiting,
@@ -24,36 +8,67 @@
 		type ListedSession,
 		type PeerView
 	} from '#lib/peers/store.svelte.ts';
+
+	export function peerSessionLabel(s: ListedSession): string {
+		return s.title || folderName(s.root);
+	}
+
+	/** `peer`'s sessions, newest first, that have every word of `filter` in title or folder. */
+	export function peerSessionsShown(peer: PeerView, filter: string): ListedSession[] {
+		return sortListedSessions(listedSessions(peer)).filter(
+			(s) => !filter.trim() || titleMatches(`${peerSessionLabel(s)} ${s.root}`, filter)
+		);
+	}
+</script>
+
+<script lang="ts">
+	/**
+	 * The Code sessions of one of the owner's other computers, under the
+	 * local ones in the session list: live while it's connected, greyed as
+	 * last seen while it's offline. Opening one shows it in the Code pane,
+	 * where it runs there (plan/archive/instance-sync/). Right-click renames or
+	 * deletes one there, as for this computer's sessions. In the list's select
+	 * mode a row has a checkbox, and a click selects it.
+	 */
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { rowMenu } from '#lib/actions/rowMenu.ts';
+	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
+	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
+	import {
+		deleteRemoteSession,
+		openRemoteSession,
+		remoteViewId,
+		renameRemoteSession
+	} from '#lib/peers/remoteCodeSession.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
-	import { titleMatches } from '#lib/chat/search.ts';
 	import { peerColor } from '#lib/peers/color.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
 	let {
 		peer,
+		sessions,
 		activeId,
 		openIds,
 		now,
-		filter = ''
+		selecting = false,
+		isSelected = () => false,
+		ontoggle = () => {}
 	}: {
 		peer: PeerView;
+		/** Its sessions the list shows: all, or those the search keeps (`peerSessionsShown`). */
+		sessions: ListedSession[];
 		activeId: string | null;
 		openIds: Set<string>;
 		now: number;
-		/** The sidebar's search: titles and folders with every word. */
-		filter?: string;
+		/** Select mode: a checkbox per row, and a click selects. */
+		selecting?: boolean;
+		isSelected?: (id: string) => boolean;
+		ontoggle?: (id: string, range: boolean) => void;
 	} = $props();
 
-	const sessions = $derived(
-		sortListedSessions(listedSessions(peer)).filter(
-			(s) => !filter.trim() || titleMatches(`${label(s)} ${s.root}`, filter)
-		)
-	);
 	const offline = $derived(!peer.online);
 
-	function label(s: ListedSession): string {
-		return s.title || folderName(s.root);
-	}
+	const label = peerSessionLabel;
 
 	let renamingId = $state<string | null>(null);
 	let renameText = $state('');
@@ -82,7 +97,7 @@
 
 	/** Rename and delete reach the other computer, so an offline session has none. */
 	function menuItems(s: ListedSession): RowMenuItem[] {
-		if (s.offline) return [];
+		if (s.offline || selecting) return [];
 		return [
 			{ label: 'Rename', run: () => startRename(s) },
 			{
@@ -94,7 +109,11 @@
 		];
 	}
 
-	async function open(s: ListedSession): Promise<void> {
+	async function open(s: ListedSession, event: { shiftKey: boolean }): Promise<void> {
+		if (selecting) {
+			if (!s.offline) ontoggle(s.id, event.shiftKey);
+			return;
+		}
 		if (s.offline) {
 			showToast(`${peer.config.name} is offline.`);
 			return;
@@ -119,7 +138,17 @@
 	<ul>
 		{#each sessions as s (s.id)}
 			{@const id = remoteViewId(peer.id, s.id)}
-			<li>
+			<li class:selecting>
+				{#if selecting}
+					<input
+						class="select-box"
+						type="checkbox"
+						aria-label="Select {label(s)}"
+						disabled={s.offline}
+						checked={isSelected(s.id)}
+						onclick={(e) => ontoggle(s.id, e.shiftKey)}
+					/>
+				{/if}
 				{#if renamingId === s.id}
 					<input
 						class="rename"
@@ -143,9 +172,9 @@
 						title="{label(s)} — {s.root} on {peer.config.name}.{s.offline
 							? ''
 							: ' Right-click to rename or delete.'}"
-						onclick={() => void open(s)}
+						onclick={(e) => void open(s, e)}
 						ondblclick={() => {
-							if (!s.offline) startRename(s);
+							if (!s.offline && !selecting) startRename(s);
 						}}
 						use:rowMenu={() => menuItems(s)}
 					>
@@ -212,6 +241,21 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
+	}
+
+	li.selecting {
+		display: flex;
+		align-items: center;
+	}
+
+	.select-box {
+		margin: 0 2px 0 6px;
+		flex-shrink: 0;
+	}
+
+	li.selecting > .session {
+		flex: 1;
+		min-width: 0;
 	}
 
 	.rename {

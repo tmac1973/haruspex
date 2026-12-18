@@ -40,6 +40,9 @@ describe('a paired computer’s notebooks', () => {
 		await be.deleteCard('c1');
 		await be.history('c1');
 		await be.rollback('c1', 7, USER);
+		await be.rename('n1', 'Trip');
+		await be.setPinned('n1', true);
+		await be.trash('n1');
 		expect(ops.map((o) => o.type)).toEqual([
 			'notebooks.list',
 			'notebooks.get',
@@ -50,7 +53,15 @@ describe('a paired computer’s notebooks', () => {
 			'notebooks.rows.apply',
 			'notebooks.card.delete',
 			'notebooks.card.history',
-			'notebooks.card.rollback'
+			'notebooks.card.rollback',
+			'notebooks.rename',
+			'notebooks.pin',
+			'notebooks.trash'
+		]);
+		expect(ops.slice(-3)).toEqual([
+			{ type: 'notebooks.rename', notebookId: 'n1', title: 'Trip' },
+			{ type: 'notebooks.pin', notebookId: 'n1', pinned: true },
+			{ type: 'notebooks.trash', notebookId: 'n1' }
 		]);
 		expect(ops[5]).toMatchObject({ cardId: 'c1', expectedVersion: 4, body: 'x' });
 	});

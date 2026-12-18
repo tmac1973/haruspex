@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
 	// assertions read back the job input the editor saved.
 	updateJob: vi.fn<(id: number, input: { name: string }) => Promise<boolean>>(async () => true),
 	replaceJobSteps: vi.fn<(jobId: number, steps: unknown[]) => Promise<boolean>>(async () => true),
-	createJob: vi.fn(async () => 9)
+	createJob: vi.fn(async () => 9),
+	renameJob: vi.fn<(id: number, name: string) => Promise<boolean>>(async () => true)
 }));
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
@@ -72,11 +73,13 @@ vi.mock('#lib/stores/jobs.svelte.ts', async (importOriginal) => {
 		updateJob: mocks.updateJob,
 		replaceJobSteps: mocks.replaceJobSteps,
 		createJob: mocks.createJob,
+		renameJob: mocks.renameJob,
 		deleteJob: vi.fn(async () => true)
 	};
 });
 
 import JobsTab from './JobsTab.svelte';
+import { pickFromRowMenu, renderRowMenuHost } from '#lib/testing/rowMenu.ts';
 import {
 	_resetForTests as resetSelection,
 	getPendingSelection,
@@ -206,6 +209,27 @@ describe('JobsTab — switching jobs with unsaved edits', () => {
 
 		await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
 		expect(mocks.updateJob).not.toHaveBeenCalled();
+	});
+});
+
+describe('JobsTab — renaming from the list', () => {
+	it('gives the open editor the new name without counting it as an edit', async () => {
+		renderRowMenuHost();
+		render(JobsTab);
+		await fireEvent.click(screen.getByText('Hangman plan'));
+		await showName('Hangman plan');
+		await tick();
+		const row = document.querySelector('.job-list .row')!;
+		await pickFromRowMenu(row, 'Rename');
+		const box = screen.getByRole('textbox', { name: 'Job name' });
+		await fireEvent.input(box, { target: { value: 'Snowman plan' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+
+		expect(mocks.renameJob).toHaveBeenCalledWith(7, 'Snowman plan');
+		await screen.findByDisplayValue('Snowman plan');
+		// Saved, so nothing waits for a save.
+		const duplicate = screen.getByRole('button', { name: 'Duplicate' }) as HTMLButtonElement;
+		expect(duplicate.disabled).toBe(false);
 	});
 });
 

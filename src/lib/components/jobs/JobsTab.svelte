@@ -48,6 +48,7 @@
 		hasUnsavedChanges: () => boolean;
 		isUntouchedDraft: () => boolean;
 		saveNow: () => Promise<boolean>;
+		takeName: (name: string) => void;
 	}
 	let editor = $state<EditorApi | null>(null);
 
@@ -223,6 +224,9 @@
 		onrun={requestRun}
 		ondeleted={(id) => {
 			if (selectedId === id) clearSelection();
+		}}
+		onrenamed={(id, name) => {
+			if (selectedId === id) editor?.takeName(name);
 		}}
 	/>
 	<div class="center-pane">
