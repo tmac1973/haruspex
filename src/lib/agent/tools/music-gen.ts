@@ -43,6 +43,7 @@ import {
 	startMusicTask
 } from '#lib/agent/tools/_musicJob.ts';
 import { trimmed } from '#lib/utils/coerce.ts';
+import { NO_SONGS } from '#lib/music/tasks.ts';
 import { titleFromText } from '#lib/utils/format.ts';
 
 export const MIN_SECONDS = 5;
@@ -270,6 +271,14 @@ registerTool({
 		const parsed = parseMusicArgs(args, getSettings().musicDefaultDurationSec);
 		if (typeof parsed === 'string') return toolResult(toolError(parsed));
 		if (trimmed(args.style_reference)) {
+			// Before reading the song, so the refusal says what to change, as
+			// services' `make_song` does. A server that can't be reached is
+			// left for the run to report.
+			const backend = resolveMusicBackend();
+			const takes = await backend.takesSongs?.().catch(() => true);
+			if (takes === false) {
+				return toolResult(toolError(`${NO_SONGS} Leave out style_reference.`));
+			}
 			const ref = await resolveSong(trimmed(args.style_reference), 'style_reference', ctx);
 			if (typeof ref === 'string') return toolResult(toolError(ref));
 			parsed.req.reference = ref.input;

@@ -88,6 +88,7 @@ describe('Settings → Music generation', () => {
 		render(MusicSection);
 		expect((screen.getByLabelText('Backend:') as HTMLSelectElement).value).toBe('none');
 		expect(screen.queryByRole('heading', { name: 'Connection' })).toBeNull();
+		screen.getByText('Off until you pick one.');
 		await screen.findByText('llama-toolchest on box:3000 has music models.');
 		await screen.findByText('Songs kept: 3 MB');
 	});
@@ -96,6 +97,7 @@ describe('Settings → Music generation', () => {
 		render(MusicSection);
 		await chooseToolchest();
 		expect(settings.musicBackendKind).toBe('llama-toolchest');
+		expect(screen.queryByText('Off until you pick one.')).toBeNull();
 		expect(settings.musicToolchestBaseUrl).toBe('http://box:3000');
 		expect(settings.musicToolchestApiKeyId).toBe('k1');
 		const select = (await screen.findByLabelText(/^Model:/, {
