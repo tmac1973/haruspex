@@ -389,4 +389,8 @@ impl OwnerHost for ServerHost {
             self.s().db.clone(),
         )))
     }
+
+    fn tasks(&self) -> Option<BackgroundTasks> {
+        Some(self.s().tasks.clone())
+    }
 }

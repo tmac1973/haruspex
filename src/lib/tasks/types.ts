@@ -17,3 +17,8 @@ export function hasEnded(state: TaskState): boolean {
 export function renderResult(t: BackgroundTask): RenderResult | null {
 	return t.kind === 'video_render' && t.state === 'done' ? (t.result as RenderResult) : null;
 }
+
+/** Where a browser plays a finished render: the owner API streams the task's own file. */
+export function renderFileUrl(taskId: string): string {
+	return `/api/v1/task/${encodeURIComponent(taskId)}/file`;
+}

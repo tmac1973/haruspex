@@ -231,7 +231,7 @@ Prompt:
 
 Example output:
 
-A card shows progress and time left, then plays `renders/ep012-….mp4` with **Open** and **Show in folder**. The assistant reports its length, size and loudness against -14 LUFS, and saves a 1280×720 `ep012.thumbnail.jpg`.
+A card shows progress and time left, then plays `renders/ep012-….mp4` with **Open** and **Show in folder**; from a browser, it plays there too. The assistant reports its length, size and loudness against -14 LUFS, and saves a 1280×720 `ep012.thumbnail.jpg`.
 
 <!-- media: render card playing the finished MP4, and the thumbnail in the chat -->
 

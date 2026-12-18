@@ -156,6 +156,9 @@ pub struct Services {
     /// Code's web preview on this origin, `/preview/<token>/…`
     /// (`crate::preview`); none in the desktop app, whose window shows it.
     pub preview: Option<crate::preview::PreviewServer>,
+    /// Background tasks, for a finished render's file
+    /// (`/api/v1/task/<id>/file`); none where nothing renders.
+    pub tasks: Option<crate::tasks::BackgroundTasks>,
 }
 
 #[derive(Clone)]
@@ -172,6 +175,7 @@ struct AppState {
     own_name: Option<Arc<str>>,
     identity: Arc<InstanceIdentity>,
     users: Option<Arc<super::users::Users>>,
+    tasks: Option<crate::tasks::BackgroundTasks>,
     /// Turns true on shutdown, which ends every event stream.
     stopping: watch::Receiver<bool>,
 }
@@ -225,6 +229,7 @@ pub async fn start(
             own_name: super::trust::system_hostname().map(Arc::from),
             identity: services.identity,
             users: services.users,
+            tasks: services.tasks,
         };
         if let Some(core_state) = core_api {
             /// A device's role: its scopes, and its id for the log. With
@@ -430,6 +435,7 @@ pub async fn start(
                 .route("/api/v1/image/{hash}", get(image))
                 .route("/api/v1/upload", post(upload))
                 .route("/api/v1/audio/{hash}", get(audio))
+                .route("/api/v1/task/{id}/file", get(task_file))
                 .with_state(state);
             let router = haruspex_core::http_api::build_router(core_state);
             // The owner API's own routes are for owners only, and from this
@@ -496,6 +502,7 @@ pub async fn start(
             .route("/api/v1/image/{hash}", get(image))
             .route("/api/v1/upload", post(upload))
             .route("/api/v1/audio/{hash}", get(audio))
+            .route("/api/v1/task/{id}/file", get(task_file))
             .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
             .layer(axum::middleware::map_response(no_referrer))
             .with_state(state)
@@ -1176,6 +1183,100 @@ async fn audio(
     response
 }
 
+/// Bytes read from disk per chunk of a streamed file.
+const STREAM_CHUNK: usize = 256 * 1024;
+
+/// A finished render, whole or the part `Range` asks for, so a browser's
+/// player can play and seek it. Renders run to hundreds of MB, so the file
+/// is streamed rather than read in. Which file comes from the task's own
+/// record (`video::tasks::render_file`), never the request, and only the
+/// asking user's tasks count. A cookie is enough, as for audio: a `<video>`
+/// element can't add headers.
+async fn task_file(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<PeerAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    use crate::audio_cache::range;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let client = match authorise_with(&state, peer.ip(), &headers, false).await {
+        Ok(c) => c,
+        Err((status, why)) => return refuse(status, why),
+    };
+    if let Some(r) = missing(&client, Scope::Read) {
+        return r;
+    }
+    let nothing = || refuse(StatusCode::NOT_FOUND, "no such file");
+    let Some(tasks) = state.tasks.as_ref() else {
+        return nothing();
+    };
+    let tasks = tasks.for_user(client.user_id.as_deref());
+    let Ok(Some((mime, path))) =
+        tokio::task::spawn_blocking(move || crate::video::tasks::render_file(&tasks, &id)).await
+    else {
+        return nothing();
+    };
+    let Ok(mut file) = tokio::fs::File::open(&path).await else {
+        return nothing();
+    };
+    let Ok(total) = file.metadata().await.map(|m| m.len()) else {
+        return nothing();
+    };
+    let wanted = headers.get(RANGE).and_then(|v| v.to_str().ok());
+    let (status, start, len) = match range::parse(wanted, total) {
+        Err(()) => {
+            let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(v) = format!("bytes */{total}").parse() {
+                r.headers_mut().insert(CONTENT_RANGE, v);
+            }
+            return r;
+        }
+        Ok(None) => (StatusCode::OK, 0, total),
+        Ok(Some((a, b))) => (StatusCode::PARTIAL_CONTENT, a, b - a + 1),
+    };
+    if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return nothing();
+    }
+    let chunks = futures_util::stream::unfold(
+        (file.take(len), vec![0u8; STREAM_CHUNK]),
+        |(mut reader, mut buf)| async move {
+            match reader.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => Some((
+                    Ok::<_, std::io::Error>(Bytes::copy_from_slice(&buf[..n])),
+                    (reader, buf),
+                )),
+                Err(e) => Some((Err(e), (reader, buf))),
+            }
+        },
+    );
+    let mut response = (status, axum::body::Body::from_stream(chunks)).into_response();
+    let h = response.headers_mut();
+    if status == StatusCode::PARTIAL_CONTENT {
+        if let Ok(v) = format!("bytes {start}-{}/{total}", start + len - 1).parse() {
+            h.insert(CONTENT_RANGE, v);
+        }
+    }
+    if let Ok(v) = len.to_string().parse() {
+        h.insert(axum::http::header::CONTENT_LENGTH, v);
+    }
+    if let Ok(v) = mime.parse() {
+        h.insert(CONTENT_TYPE, v);
+    }
+    h.insert(ACCEPT_RANGES, "bytes".parse().expect("static header"));
+    // A render may be made again under the same name: don't keep it.
+    h.insert(
+        CACHE_CONTROL,
+        "private, no-cache".parse().expect("static header"),
+    );
+    h.insert(
+        "x-content-type-options",
+        "nosniff".parse().expect("static header"),
+    );
+    response
+}
+
 /// `ready` first, so a client knows it is connected, then every engine event.
 /// A reader that falls behind is told `resync-all` and asks for snapshots of
 /// the sessions it follows (`session.resync`). The stream ends when the
@@ -1408,6 +1509,14 @@ mod tests {
         users: Option<Arc<crate::owner::users::Users>>,
         trusted_proxies: Arc<crate::owner::forwarded::TrustedProxies>,
     ) -> Harness {
+        serve_full(users, trusted_proxies, None).await
+    }
+
+    async fn serve_full(
+        users: Option<Arc<crate::owner::users::Users>>,
+        trusted_proxies: Arc<crate::owner::forwarded::TrustedProxies>,
+        tasks: Option<crate::tasks::BackgroundTasks>,
+    ) -> Harness {
         let (events, _) = broadcast::channel(4);
         let stub = Arc::new(Stub {
             events,
@@ -1442,6 +1551,7 @@ mod tests {
             trusted_proxies,
             metrics: None,
             preview: None,
+            tasks,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1568,6 +1678,122 @@ mod tests {
         let r = h
             .http
             .get(&other)
+            .header(COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404);
+        h.running.stop();
+    }
+
+    #[tokio::test]
+    async fn a_finished_render_streams_whole_or_by_range_to_a_device() {
+        use crate::tasks::{BackgroundTasks, TaskFollower, TaskKind, TaskPatch, TaskState};
+        let wd = crate::test_util::temp_dir("owner_render");
+        let file = wd.join("a.mp4");
+        // Bigger than one chunk, so the stream runs more than once.
+        let body: Vec<u8> = (0..STREAM_CHUNK * 2 + 10)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        std::fs::write(&file, &body).unwrap();
+        let tasks = BackgroundTasks::new(None, Arc::new(|_, _| {}), Arc::new(|_| {}));
+        let id = tasks
+            .create(
+                TaskKind::VideoRender,
+                "chat:test",
+                "Rendering a",
+                TaskFollower::Rust,
+                json!({ "workingDir": wd.to_string_lossy() }),
+            )
+            .id;
+        tasks
+            .update(
+                &id,
+                TaskPatch {
+                    state: Some(TaskState::Done),
+                    result: Some(json!({
+                        "path": "a.mp4",
+                        "absPath": file.to_string_lossy(),
+                        "check": null
+                    })),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let h = serve_full(None, Default::default(), Some(tasks)).await;
+        let url = format!("{}/api/v1/task/{id}/file", h.base);
+        assert_eq!(h.http.get(&url).send().await.unwrap().status(), 401);
+        let cookie = format!("{OWNER_COOKIE}={}", h.token(&[Scope::Read]));
+
+        let r = h
+            .http
+            .get(&url)
+            .header(COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()[CONTENT_TYPE], "video/mp4");
+        assert_eq!(r.headers()[ACCEPT_RANGES], "bytes");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), body.as_slice());
+
+        let r = h
+            .http
+            .get(&url)
+            .header(COOKIE, &cookie)
+            .header(RANGE, "bytes=100-199")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 206);
+        let total = body.len();
+        assert_eq!(
+            r.headers()[CONTENT_RANGE],
+            format!("bytes 100-199/{total}").as_str()
+        );
+        assert_eq!(r.bytes().await.unwrap().as_ref(), &body[100..200]);
+
+        let r = h
+            .http
+            .get(&url)
+            .header(COOKIE, &cookie)
+            .header(RANGE, "bytes=-10")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.bytes().await.unwrap().as_ref(), &body[total - 10..]);
+
+        let r = h
+            .http
+            .get(&url)
+            .header(COOKIE, &cookie)
+            .header(RANGE, format!("bytes={total}-"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 416);
+
+        let other = format!("{}/api/v1/task/nope/file", h.base);
+        let r = h
+            .http
+            .get(&other)
+            .header(COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404);
+        h.running.stop();
+    }
+
+    #[tokio::test]
+    async fn no_task_registry_means_no_render_file() {
+        let h = serve().await;
+        let cookie = format!("{OWNER_COOKIE}={}", h.token(&[Scope::Read]));
+        let url = format!("{}/api/v1/task/x/file", h.base);
+        let r = h
+            .http
+            .get(&url)
             .header(COOKIE, &cookie)
             .send()
             .await
@@ -2370,6 +2596,7 @@ mod tests {
             trusted_proxies: Default::default(),
             metrics: None,
             preview: None,
+            tasks: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());
@@ -2410,6 +2637,7 @@ mod tests {
             trusted_proxies: Default::default(),
             metrics: Some(Arc::new(metrics)),
             preview: None,
+            tasks: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         let base = format!("https://127.0.0.1:{}", running.port);

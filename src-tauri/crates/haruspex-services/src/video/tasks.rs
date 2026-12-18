@@ -357,11 +357,133 @@ pub async fn start_render(
     Ok(task)
 }
 
+/// The file a finished render made, and its type, for a browser's player
+/// (`owner::server`'s `/api/v1/task/<id>/file`). `tasks` is the asking
+/// user's handle, so another user's task is nothing. The file must still be
+/// inside the working folder the render ran in: the path comes from the
+/// task's record, never from the request, and a link or a moved folder
+/// that now points elsewhere is refused.
+pub fn render_file(tasks: &BackgroundTasks, id: &str) -> Option<(&'static str, PathBuf)> {
+    let task = tasks.get(id)?;
+    if task.kind != TaskKind::VideoRender || task.state != TaskState::Done {
+        return None;
+    }
+    let result: RenderResult = serde_json::from_value(task.result?).ok()?;
+    let folder = task.spec.get("workingDir")?.as_str()?;
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let file = std::fs::canonicalize(&result.abs_path).ok()?;
+    if !file.starts_with(&folder) || !file.is_file() {
+        return None;
+    }
+    let mime = match file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mkv") => "video/x-matroska",
+        _ => "application/octet-stream",
+    };
+    Some((mime, file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::temp_dir;
     use crate::video::format::Format;
+
+    /// A render task in `tasks` that ran in `wd` and made `file`.
+    fn finished(tasks: &BackgroundTasks, wd: &Path, file: &Path) -> String {
+        let id = tasks
+            .create(
+                TaskKind::VideoRender,
+                "chat:test",
+                "Rendering a",
+                TaskFollower::Rust,
+                serde_json::json!({ "workingDir": wd.to_string_lossy() }),
+            )
+            .id;
+        tasks
+            .update(
+                &id,
+                Ending::done(&RenderResult {
+                    path: "a.mp4".into(),
+                    abs_path: file.to_string_lossy().into_owned(),
+                    check: None,
+                })
+                .patch(),
+            )
+            .unwrap();
+        id
+    }
+
+    fn registry() -> BackgroundTasks {
+        BackgroundTasks::new(None, Arc::new(|_, _| {}), Arc::new(|_| {}))
+    }
+
+    #[test]
+    fn a_finished_render_is_served_from_its_folder() {
+        let wd = temp_dir("render_file");
+        std::fs::create_dir_all(wd.join("ep1/renders")).unwrap();
+        let file = wd.join("ep1/renders/a.mp4");
+        std::fs::write(&file, b"video").unwrap();
+        let tasks = registry();
+        let id = finished(&tasks, &wd, &file);
+        assert_eq!(render_file(&tasks, &id), Some(("video/mp4", file)));
+        // Another user's handle sees nothing.
+        assert_eq!(render_file(&tasks.for_user(Some("bob")), &id), None);
+        assert_eq!(render_file(&tasks, "no-such-task"), None);
+    }
+
+    #[test]
+    fn a_render_outside_its_folder_or_unfinished_is_refused() {
+        let wd = temp_dir("render_file_wd");
+        let elsewhere = temp_dir("render_file_elsewhere");
+        let outside = elsewhere.join("secret.mp4");
+        std::fs::write(&outside, b"not yours").unwrap();
+        let tasks = registry();
+        let id = finished(&tasks, &wd, &outside);
+        assert_eq!(render_file(&tasks, &id), None);
+        // `..` out of the folder is the same file, so the same answer.
+        let dotted = wd
+            .join("..")
+            .join(elsewhere.file_name().unwrap())
+            .join("secret.mp4");
+        let id = finished(&tasks, &wd, &dotted);
+        assert_eq!(render_file(&tasks, &id), None);
+        // A file that's gone since is nothing.
+        let id = finished(&tasks, &wd, &wd.join("gone.mp4"));
+        assert_eq!(render_file(&tasks, &id), None);
+        // Still running: nothing yet.
+        let running = tasks
+            .create(
+                TaskKind::VideoRender,
+                "chat:test",
+                "Rendering b",
+                TaskFollower::Rust,
+                serde_json::json!({ "workingDir": wd.to_string_lossy() }),
+            )
+            .id;
+        assert_eq!(render_file(&tasks, &running), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_folder_is_refused() {
+        let wd = temp_dir("render_file_link");
+        let elsewhere = temp_dir("render_file_target");
+        let target = elsewhere.join("secret.mp4");
+        std::fs::write(&target, b"not yours").unwrap();
+        let link = wd.join("a.mp4");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let tasks = registry();
+        let id = finished(&tasks, &wd, &link);
+        assert_eq!(render_file(&tasks, &id), None);
+    }
 
     #[test]
     fn progress_lines_parse() {
