@@ -137,6 +137,33 @@ describe('TaskCard', () => {
 		screen.getByText('Wrote rain.mp3.');
 	});
 
+	it('steps aside under a folded step once a song, picture or clip is done', () => {
+		upsertTask(
+			task({
+				kind: 'music',
+				state: 'done',
+				result: { hash: 'd'.repeat(64), title: 'Rain', saved: 'Wrote rain.mp3.' }
+			})
+		);
+		const { container } = render(TaskCard, { taskId: 't1', label: 'Rain', folded: true });
+		expect(container.querySelector('.task-card')).toBeNull();
+	});
+
+	it('keeps a running task and a finished render on screen under a folded step', () => {
+		upsertTask(task({ kind: 'music', percent: 10 }));
+		const { unmount } = render(TaskCard, { taskId: 't1', label: 'Rain', folded: true });
+		screen.getByRole('button', { name: 'Cancel' });
+		unmount();
+		upsertTask(
+			task({
+				state: 'done',
+				result: { path: 'ep1/renders/a.mp4', absPath: '/v/ep1/renders/a.mp4', check: null }
+			})
+		);
+		render(TaskCard, { taskId: 't1', label: 'Rendering ep1', folded: true });
+		screen.getByText('ep1/renders/a.mp4');
+	});
+
 	it('shows why it failed, with its output behind a disclosure', () => {
 		upsertTask(task({ state: 'failed', error: 'melt stopped', logTail: 'boom' }));
 		const { container } = card();
