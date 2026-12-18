@@ -1241,6 +1241,20 @@ pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) ->
     context_ceiling_for_model(model, vram_bytes, opts)
 }
 
+/// VRAM the registry model in `filename` needs for `ctx` tokens with every
+/// weight on the GPU: what decides whether llama.cpp's fit will move some of
+/// it to system RAM. `None` when the file isn't in the registry or its KV
+/// geometry is unknown.
+pub fn vram_need_bytes(filename: &str, ctx: u32, opts: FitOptions) -> Option<u64> {
+    let model = full_registry()
+        .into_iter()
+        .find(|m| m.filename == filename)?;
+    if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
+        return None;
+    }
+    Some(fixed_vram_bytes(&model, opts) + ctx as u64 * opts.kv_bytes_per_context_token(&model))
+}
+
 /// [`context_ceiling_for`], but `None` when `model_id` doesn't fit in
 /// `vram_bytes` with even [`MIN_CONTEXT`] (or can't be sized), rather than
 /// flooring to it: for offering a model only where it will load.

@@ -907,6 +907,22 @@ fn detect_gpu() -> GpuInfo {
     }
 }
 
+/// The discrete GPU's VRAM in bytes, or `None` for integrated graphics,
+/// unified memory (macOS) or a GPU we can't size. Worked out once per run of
+/// the app, since a server start asks for it and the GPU query is slow on
+/// Windows.
+pub async fn discrete_vram_bytes(host: &SidecarHost) -> Option<u64> {
+    static VRAM: tokio::sync::OnceCell<Option<u64>> = tokio::sync::OnceCell::const_new();
+    *VRAM
+        .get_or_init(|| async {
+            let info = detect(host).await;
+            info.gpu_vram_mb
+                .filter(|_| !info.gpu_integrated)
+                .map(|mb| mb * 1024 * 1024)
+        })
+        .await
+}
+
 /// This computer's memory and GPUs, with the Vulkan devices the bundled
 /// llama-server sees.
 pub async fn detect(host: &SidecarHost) -> HardwareInfo {
