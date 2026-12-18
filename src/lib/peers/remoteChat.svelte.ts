@@ -19,6 +19,7 @@ import { renderMarkdown } from '#lib/markdown.ts';
 import { dataUrlBytes } from '#lib/utils/base64.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { peerOp, type PeerOperation } from '#lib/peers/peerOp.ts';
+import { PeerPictures } from '#lib/peers/pictures.svelte.ts';
 
 /**
  * The incognito toggle is its memory switch (`chat.memory`); speech and
@@ -61,12 +62,15 @@ export class RemoteChatSource implements ChatSource {
 	private opError = $state<string | null>(null);
 	/** Notes a `/name` answered with, shown after its messages. */
 	private notes = $state<string[]>([]);
+	/** Its pictures (`haruspex-img:` there), as blob URLs here once read. */
+	private readonly pictures: PeerPictures;
 
 	constructor(
 		readonly view: PeerView,
 		readonly chatId: string
 	) {
 		this.peer = { id: view.id, name: view.config.name };
+		this.pictures = new PeerPictures(view.id);
 	}
 
 	private get state(): ChatState | null {
@@ -81,7 +85,7 @@ export class RemoteChatSource implements ChatSource {
 		return {
 			id: s.id,
 			title: s.title,
-			messages: [...s.messages, ...notes],
+			messages: [...s.messages.map(this.pictures.message), ...notes],
 			createdAt: listed?.updatedAt ?? 0,
 			updatedAt: listed?.updatedAt ?? 0,
 			contextUsage: s.contextUsage,
@@ -107,7 +111,7 @@ export class RemoteChatSource implements ChatSource {
 		return this.state?.compacting ?? false;
 	}
 	get streamingContent(): string {
-		return this.state?.streamingContent ?? '';
+		return this.pictures.text(this.state?.streamingContent ?? '');
 	}
 	get errorMessage(): string | null {
 		if (!this.view.online) return `${this.peer.name} is offline.`;

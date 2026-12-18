@@ -89,6 +89,12 @@ describe('image URI scheme allowance', () => {
 		expect(html).toContain(`haruspex-img://localhost/${hash}`);
 	});
 
+	it("keeps a blob: picture (another computer's), but not a blob: link", () => {
+		const html = sanitizeHtml('<img src="blob:http://x/1" alt="x"><a href="blob:http://x/2">y</a>');
+		expect(html).toContain('src="blob:http://x/1"');
+		expect(html).not.toContain('blob:http://x/2');
+	});
+
 	it('still allows the Windows form, which is plain http', () => {
 		const html = sanitizeHtml('<img src="http://haruspex-img.localhost/abc" alt="x">');
 		expect(html).toContain('haruspex-img.localhost');

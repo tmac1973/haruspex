@@ -62,6 +62,13 @@ describe('figureHtml', () => {
 		expect(clean).toContain('<polyline');
 	});
 
+	it("shows another computer's picture from its copy, with no Save as…", () => {
+		const clean = sanitizeHtml(figureHtml(row({ source_url: 'blob:http://x/1' }), 'x')!);
+		expect(clean).toContain('src="blob:http://x/1"');
+		expect(clean).toContain('data-action="view-image"');
+		expect(clean).not.toContain('data-action="save-image"');
+	});
+
 	it('renders nothing when the row carries a corrupt hash', () => {
 		expect(figureHtml(row({ hash: 'not-a-hash' }), 'x')).toBeNull();
 	});

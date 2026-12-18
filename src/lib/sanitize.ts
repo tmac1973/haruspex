@@ -33,6 +33,27 @@ const FORBID_TAGS = ['form', 'input', 'select', 'textarea', 'option', 'dialog'];
 const ALLOWED_URI_REGEXP =
 	/^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|haruspex-img|haruspex-audio):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i;
 
+/**
+ * A picture read from another computer is a blob URL (`peers/pictures`),
+ * and the URI allowlist has no `blob:`. It is kept on an `<img src>` only:
+ * a link or frame to a blob could open its bytes as a page. Added for this
+ * profile's runs alone, since the hook would otherwise apply to every
+ * DOMPurify caller (mail bodies, say).
+ */
+function keepBlobImages(
+	node: Element,
+	data: { attrName: string; attrValue: string; forceKeepAttr?: boolean }
+): void {
+	if (node.nodeName === 'IMG' && data.attrName === 'src' && /^blob:/i.test(data.attrValue)) {
+		data.forceKeepAttr = true;
+	}
+}
+
 export function sanitizeHtml(html: string): string {
-	return DOMPurify.sanitize(html, { FORBID_TAGS, ALLOWED_URI_REGEXP });
+	DOMPurify.addHook('uponSanitizeAttribute', keepBlobImages);
+	try {
+		return DOMPurify.sanitize(html, { FORBID_TAGS, ALLOWED_URI_REGEXP });
+	} finally {
+		DOMPurify.removeHook('uponSanitizeAttribute', keepBlobImages);
+	}
 }
