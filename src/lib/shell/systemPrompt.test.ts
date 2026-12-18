@@ -37,6 +37,17 @@ describe('shell system prompts under fish', () => {
 		}
 	});
 
+	it('ask for fish-labelled command blocks', () => {
+		const prompt = String(
+			buildShellSystemPrompt({
+				sessionContext: ctx('/usr/bin/fish', 'fish'),
+				currentCwd: '/proj',
+				recentHistory: []
+			}).content
+		);
+		expect(prompt).toContain('fenced fish code blocks');
+	});
+
 	it('say nothing about fish for bash', () => {
 		for (const code of [true, false]) {
 			expect(promptFor(ctx('/bin/bash', 'bash'), code)).not.toContain('fish');

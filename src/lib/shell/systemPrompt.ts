@@ -97,7 +97,8 @@ export function buildShellSystemPrompt(opts: BuildShellPromptOpts): ChatMessage 
 	// package managers. bash/zsh/WSL keep the Unix defaults.
 	const shellId = `${opts.sessionContext.shellPath ?? ''} ${opts.sessionContext.shellName ?? ''}`;
 	const isPowerShell = /pwsh|powershell/i.test(shellId);
-	const fence = isPowerShell ? 'powershell' : 'bash';
+	// A fish session's blocks hold fish syntax (FISH_NOTE), so label them so.
+	const fence = isPowerShell ? 'powershell' : isFish(opts.sessionContext) ? 'fish' : 'bash';
 	const pkgHint = isPowerShell
 		? 'use winget (or scoop/choco if present) and native PowerShell cmdlets (Get-*/Set-*/Remove-*) rather than Unix tools'
 		: 'use apt on Debian/Ubuntu, dnf on Fedora/RHEL, pacman on Arch, brew on macOS, etc.';

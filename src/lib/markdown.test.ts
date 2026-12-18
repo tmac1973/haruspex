@@ -424,6 +424,22 @@ describe('splitShellCommands', () => {
 		expect(html.match(/class="run-btn"/g)?.length).toBe(2);
 	});
 
+	it('gives fish and zsh blocks Run/Paste cards, whatever the label case', () => {
+		for (const lang of ['fish', 'zsh', 'Bash']) {
+			const html = renderMarkdown(`\`\`\`${lang}\nsudo mount /dev/sda1 /mnt\n\`\`\``);
+			expect(html).toContain('class="run-btn"');
+			expect(html).toContain('class="paste-btn"');
+		}
+	});
+
+	it('splits a flat fish block but keeps its blocks and and/or chains whole', () => {
+		const flat = renderMarkdown('```fish\nfindmnt /home\nsudo du -sh /home\n```');
+		expect(flat.match(/class="run-btn"/g)?.length).toBe(2);
+		expect(splitShellCommands('for f in *.txt\n  echo $f\nend')).toBeNull();
+		expect(splitShellCommands('make\nand make install')).toBeNull();
+		expect(splitShellCommands('begin\n  ls\nend')).toBeNull();
+	});
+
 	it('gives a PowerShell block a Run/Paste card (single card, no bash splitting)', () => {
 		const html = renderMarkdown('```powershell\nGet-Process | Sort-Object CPU\n```');
 		expect(html).toContain('class="run-btn"');
