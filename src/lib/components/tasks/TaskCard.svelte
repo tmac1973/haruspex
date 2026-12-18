@@ -3,6 +3,9 @@
 	 * A background task on a card in the conversation or session that started
 	 * it: how far it has got, with Cancel, and then what it made or why it
 	 * failed. Read from the registry's mirror (`#lib/tasks/store.svelte.ts`).
+	 *
+	 * A finished picture, song or clip is placed in the answer too, so under a
+	 * folded tool step (`folded`) the card steps aside until the step is opened.
 	 */
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import VideoTaskResult from '#lib/components/video/VideoTaskResult.svelte';
@@ -14,9 +17,19 @@
 	import { formatSeconds } from '#lib/video/report.ts';
 	import { progressLine } from '#lib/tasks/progress.ts';
 
-	let { taskId, label }: { taskId: string; label: string } = $props();
+	let {
+		taskId,
+		label,
+		folded = false
+	}: { taskId: string; label: string; folded?: boolean } = $props();
+
+	/** Kinds whose finished result the answer shows as well. */
+	const SHOWN_IN_ANSWER = new Set(['image', 'music', 'video']);
 
 	const task = $derived(getTask(taskId));
+	const hidden = $derived(
+		folded && task?.state === 'done' && !!task.result && SHOWN_IN_ANSWER.has(task.kind)
+	);
 	const active = $derived(task?.state === 'pending' || task?.state === 'running');
 	let missing = $state(false);
 	let error = $state('');
@@ -37,61 +50,63 @@
 	}
 </script>
 
-<div class="task-card">
-	<div class="head">
-		<span class="label">{task?.label ?? label}</span>
-		{#if task?.state === 'running'}
-			<span class="detail">
-				{progressLine(task)}{task.etaSecs != null ? ` · ${formatSeconds(task.etaSecs)} left` : ''}
-			</span>
+{#if !hidden}
+	<div class="task-card">
+		<div class="head">
+			<span class="label">{task?.label ?? label}</span>
+			{#if task?.state === 'running'}
+				<span class="detail">
+					{progressLine(task)}{task.etaSecs != null ? ` · ${formatSeconds(task.etaSecs)} left` : ''}
+				</span>
+			{/if}
+		</div>
+		{#if active && task}
+			{#if task.state === 'pending'}
+				<p class="detail">Waiting to start</p>
+			{:else if task.percent != null}
+				<progress max="100" value={task.percent}></progress>
+			{:else}
+				<progress></progress>
+			{/if}
+			<div class="actions">
+				<button class="btn" type="button" onclick={() => void cancel()}>Cancel</button>
+			</div>
+		{:else if task?.state === 'done'}
+			{#if task.kind === 'video_render'}
+				<VideoTaskResult {task} />
+			{:else if task.kind === 'image' && task.result}
+				<ImageTaskResult {task} />
+			{:else if task.kind === 'music' && task.result}
+				<MusicTaskResult {task} />
+			{:else if task.kind === 'video' && task.result}
+				<VideoGenResult {task} />
+			{:else}
+				<p class="detail">Done.</p>
+			{/if}
+		{:else if task?.state === 'failed'}
+			<p class="detail bad">{task.error ?? 'It failed.'}</p>
+			{#if task.logTail}
+				<details>
+					<summary class="detail">Output</summary>
+					<pre>{task.logTail}</pre>
+				</details>
+			{/if}
+			<div class="actions">
+				<ReportIssueButton
+					where="Background task"
+					error={task.error ?? ''}
+					log={() => (task?.logTail ?? '').split('\n').filter(Boolean)}
+					logTitle="The task's output"
+				/>
+			</div>
+		{:else if task?.state === 'cancelled'}
+			<p class="detail">Cancelled.</p>
+		{:else if missing}
+			<p class="detail">Task no longer available.</p>
 		{/if}
+		{#if error}<p class="detail bad">{error}</p>{/if}
 	</div>
-	{#if active && task}
-		{#if task.state === 'pending'}
-			<p class="detail">Waiting to start</p>
-		{:else if task.percent != null}
-			<progress max="100" value={task.percent}></progress>
-		{:else}
-			<progress></progress>
-		{/if}
-		<div class="actions">
-			<button class="btn" type="button" onclick={() => void cancel()}>Cancel</button>
-		</div>
-	{:else if task?.state === 'done'}
-		{#if task.kind === 'video_render'}
-			<VideoTaskResult {task} />
-		{:else if task.kind === 'image' && task.result}
-			<ImageTaskResult {task} />
-		{:else if task.kind === 'music' && task.result}
-			<MusicTaskResult {task} />
-		{:else if task.kind === 'video' && task.result}
-			<VideoGenResult {task} />
-		{:else}
-			<p class="detail">Done.</p>
-		{/if}
-	{:else if task?.state === 'failed'}
-		<p class="detail bad">{task.error ?? 'It failed.'}</p>
-		{#if task.logTail}
-			<details>
-				<summary class="detail">Output</summary>
-				<pre>{task.logTail}</pre>
-			</details>
-		{/if}
-		<div class="actions">
-			<ReportIssueButton
-				where="Background task"
-				error={task.error ?? ''}
-				log={() => (task?.logTail ?? '').split('\n').filter(Boolean)}
-				logTitle="The task's output"
-			/>
-		</div>
-	{:else if task?.state === 'cancelled'}
-		<p class="detail">Cancelled.</p>
-	{:else if missing}
-		<p class="detail">Task no longer available.</p>
-	{/if}
-	{#if error}<p class="detail bad">{error}</p>{/if}
-</div>
+{/if}
 
 <style>
 	.task-card {

@@ -45,7 +45,7 @@ With a working folder set in Chat, the assistant can also save the song there: a
 
 ## Make songs in the background
 
-Ask for a song "in the background" (or several) and the assistant starts it and carries on. Each gets a card with progress and **Cancel**, then a player, and is in the **Tasks** list (see the `chat-conversations` page). If Haruspex closes first, it is picked up when it reopens, if the server still has it.
+Ask for a song "in the background" (or several) and the assistant starts it and carries on. Each gets a card with progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). Then it plays in the answer. If Haruspex closes first, it is picked up when it reopens, if the server still has it.
 
 ## Change a song you already have
 

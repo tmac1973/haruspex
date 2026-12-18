@@ -42,7 +42,7 @@ Ask in Chat or the Code tab: "a five-second clip of a fox running through snow".
 
 To keep a character, product or style the same across clips, give up to three reference pictures; the clip need not start on them. On OpenRouter, Wan 3.0, Seedance 2 and Runway models take them; with a start picture too, some models ignore them.
 
-A clip takes minutes, so it runs in the background. It gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the assistant places it in the conversation, where it plays; **Save as…** under the player saves a copy. The card and the result name the backend that made it. With a working folder set, ask "save it as fox.webm" to save it there, then or later.
+A clip takes minutes, so it runs in the background. It gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the card folds into its step and the clip plays in the conversation; **Save as…** under the player saves a copy. The card and the result name the backend that made it. With a working folder set, ask "save it as fox.webm" to save it there, then or later.
 
 If Haruspex closes first, the clip is picked up when it reopens, if the server still has the job. With the window closed, clips still run in the background (see the `tray` page).
 

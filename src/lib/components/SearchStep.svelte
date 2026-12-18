@@ -345,7 +345,11 @@
 									<ImageSaveButton dataUrl={artifact.dataUrl} alt={artifact.alt ?? 'plot'} />
 								</span>
 							{:else if artifact.kind === 'task' || artifact.kind === 'videoTask'}
-								<TaskCard taskId={artifact.taskId} label={artifact.label} />
+								<TaskCard
+									taskId={artifact.taskId}
+									label={artifact.label}
+									folded={!detailsExpanded[step.id]}
+								/>
 							{:else if artifact.kind === 'audio'}
 								<!-- The answer has the player; the card's is for when it doesn't. -->
 								{#if detailsExpanded[step.id]}
@@ -532,6 +536,10 @@
 	.step-thumb {
 		margin: 4px 0 8px 26px; /* align under the step-label */
 		cursor: default;
+	}
+
+	.step-artifacts:empty {
+		display: none;
 	}
 
 	.step-thumb img {
