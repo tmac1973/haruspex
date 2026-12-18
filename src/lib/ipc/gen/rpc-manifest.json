@@ -981,6 +981,15 @@
       "imports": []
     },
     {
+      "name": "editor_check_files",
+      "args": "EditorCheckFilesArgs",
+      "channel": null,
+      "ret": "Array<string | null>",
+      "imports": [
+        "EditorCheckFilesArgs"
+      ]
+    },
+    {
       "name": "models_wizard_mtp",
       "args": "ModelsWizardMtpArgs",
       "channel": null,

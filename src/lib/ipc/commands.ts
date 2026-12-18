@@ -254,6 +254,7 @@ export const IPC = {
 	download_model: 'download_model',
 	download_status: 'download_status',
 	download_whisper_model: 'download_whisper_model',
+	editor_check_files: 'editor_check_files',
 	editor_find_open: 'editor_find_open',
 	editor_list_files: 'editor_list_files',
 	editor_read_file: 'editor_read_file',

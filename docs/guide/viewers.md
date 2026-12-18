@@ -1,6 +1,6 @@
 ---
 title: Viewers for models, images, sounds and video
-description: Looking at .glb models, images, sounds and videos — opening a file or folder, the folder tree and its arrow keys, orbiting a model, playing a sound or a video, and what the viewers don't do.
+description: Looking at .glb models, images, sounds and videos — opening or dropping a file, the folder tree and its arrow keys, orbiting a model, playing a sound or a video, and what the viewers don't do.
 ---
 
 # Viewers for models, images, sounds and video
@@ -11,6 +11,7 @@ A `.glb` model, an image (`.png`, `.jpg`, `.webp`, `.gif`, `.bmp`, `.svg`) a sou
 
 - From the Code tab: click **Open** at the top of the sessions list, then **File…** to pick any file, or **Folder…** to pick a folder. Any folder works, not only a session's.
 - From a Code session: click a file name or a file link in the transcript, or ask the agent to open it. A link with a line, like `stats.js:3`, opens at that line. Only files inside the session's folder open this way.
+- From your file manager: drop files on an editor window. Each opens in a tab; one from another folder opens in that folder's window, as with **File…**. A folder, a PDF or another file that isn't text gets a message instead.
 
 **Folder…** opens on the folder's first model, else its first image, else its first sound, else its first video, else its first text file. A file picked with **File…** opens in its own folder's window, so the list beside it holds that folder and the folders inside it. To compare files spread over several folders, use **Folder…** on the folder above them.
 
@@ -65,5 +66,5 @@ When the window's folder holds more than one file of a kind, a tree of them sits
 
 - Open `.gltf`, `.fbx`, `.obj` or other model formats. Only `.glb`.
 - Edit, trim, convert or export a file.
-- Open a file from your file manager, or by dropping it on the window.
+- Open a file from your file manager by double-clicking it, or from the command line.
 - List more than 2,000 models, images, sounds and videos, or 2,000 text files, in one folder.

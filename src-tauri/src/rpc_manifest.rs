@@ -82,6 +82,15 @@ pub struct InferenceAcquireArgs {
     pub replaces: Option<String>,
 }
 
+/// Arguments for `editor_check_files`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EditorCheckFilesArgs {
+    pub paths: Vec<String>,
+}
+
 /// Arguments for `inference_cancel`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1074,6 +1083,7 @@ typed_commands! {
     secret_get(SecretKeyArgs) -> Option<String>;
     image_engine_status() -> ImageEngineStatus;
     image_engine_stop() -> ();
+    editor_check_files(EditorCheckFilesArgs) -> Vec<Option<String>>;
     models_wizard_mtp(ModelsWizardMtpArgs) -> bool;
     image_normalize(ImageNormalizeArgs) -> NormalizeResult;
     image_default_profile() -> NormalizeProfile;

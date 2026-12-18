@@ -104,7 +104,7 @@ Read more: documents, chat
 
 ## Look through a folder of models, images or video
 
-Open a folder from the Code tab and step through its files with the arrow keys. The viewers show `.glb` models, images, sounds and videos; they never change the files.
+Open a folder from the Code tab and step through its files with the arrow keys. The viewers show `.glb` models, images, sounds and videos; they never change the files. Files dragged from your file manager onto the window open in tabs.
 
 Tab: Code
 Required settings: None
