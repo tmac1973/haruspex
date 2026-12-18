@@ -23,7 +23,7 @@ If your chat model comes from a toolchest, its address and key are filled in; ot
 
 ### ACE Music
 
-llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs only; changing a song or borrowing another's sound needs ACE-Step. A stopped one takes over a minute to start; progress says "Starting the model" meanwhile. Now and then it ends a song far short of the length asked; the assistant says so and offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
+llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs only; changing a song or borrowing another's sound needs ACE-Step. A stopped one takes over a minute to start ("Starting the model"). If it ends a song early, the assistant offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
 
 ### Set up ace-server
 
@@ -49,7 +49,7 @@ Ask for a song "in the background" (or several) and the assistant starts it and 
 
 ## Change a song you already have
 
-Ask the assistant to work on a song it made in the chat, an audio file in the working folder, or one you drop on the message box in Chat or the Code tab (MP3, WAV, FLAC, OGG, WMA, M4A, AAC or Opus, up to 10 minutes). Dropping needs no working folder. ACE-Step reads only MP3 and WAV, so any other song is sent as a WAV. That and converting the last four on drop need ffmpeg (see Settings → Video editing). The original is kept; the new version plays as a new song.
+Ask the assistant to work on a song it made in the chat, an audio file in the working folder, or one you drop on the message box in Chat or the Code tab (MP3, WAV, FLAC, OGG, WMA, M4A, AAC or Opus, up to 10 minutes). Dropping needs no working folder. All but MP3 and WAV are converted, which needs ffmpeg (see Settings → Video editing). The original is kept; the new version plays as a new song.
 
 - **Restyle**: "the same song as smoky jazz". Give the lyrics again to keep the vocals. It can follow the original closely or loosely.
 - **Redo a stretch**: "redo 0:30 to 0:45 with a guitar solo".
