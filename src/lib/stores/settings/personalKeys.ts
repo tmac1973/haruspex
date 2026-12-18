@@ -11,7 +11,6 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'accentColor',
 	'uiScale',
 	'dismissedStartupNotice',
-	'legacyModelNoticeDismissed',
 	'leanNoticeShown',
 	'homeTab',
 	'homeSeeded',

@@ -620,13 +620,6 @@ export interface AppSettings {
 	 */
 	activeLocalModelFilename: string;
 	/**
-	 * Set once the user has seen (and dismissed) the notice that the
-	 * recommended model lineup changed and their current model is now a
-	 * legacy one. Keeps the Settings → Models banner from reappearing on
-	 * every visit after they've acknowledged it.
-	 */
-	legacyModelNoticeDismissed: boolean;
-	/**
 	 * Chat and research only, for small models and slow machines: Chat offers
 	 * a small fixed tool set (`_leanProfile.ts`) and its prompt names nothing
 	 * else. Settings → General → Lean mode.

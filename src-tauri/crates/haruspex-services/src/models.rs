@@ -210,7 +210,7 @@ pub fn models_ram_offload_context(
 /// part's name (`…-00001-of-00002`), not its id. Anything else as it is.
 fn registry_id(name: &str) -> String {
     let file = format!("{name}.gguf");
-    haruspex_core::models::full_registry()
+    haruspex_core::models::model_registry()
         .into_iter()
         .find(|m| m.id == name || m.filename == file)
         .map_or_else(|| name.to_string(), |m| m.id)

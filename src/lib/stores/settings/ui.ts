@@ -107,16 +107,6 @@ export function followSettingsStorage(e: StorageEvent): void {
 	applyAccent();
 }
 
-export function getLegacyModelNoticeDismissed(): boolean {
-	return getSettings().legacyModelNoticeDismissed;
-}
-
-export function setLegacyModelNoticeDismissed(dismissed: boolean): void {
-	if (getSettings().legacyModelNoticeDismissed !== dismissed) {
-		commit({ ...getSettings(), legacyModelNoticeDismissed: dismissed });
-	}
-}
-
 /** Settings → General → Keep the computer awake; an unknown value reads as the default. */
 export function getJobKeepAwake(): JobKeepAwake {
 	const v = getLiveSettings().jobKeepAwake;
