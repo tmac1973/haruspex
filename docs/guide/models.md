@@ -26,9 +26,7 @@ Games run worse while Haruspex uses the GPU.
 
 ## Download, switch or delete a model
 
-Settings → Inference → Models lists each model's size with a **Download**, **Use** or **Delete** button; the active one is marked **active**. One download runs at a time.
-
-**Legacy models** are older choices.
+Settings → Inference → Models lists each model's size with **Download**, **Use** or **Delete**; the active one is marked **active**. One download runs at a time.
 
 To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**.
 
@@ -36,17 +34,17 @@ To use a GGUF file you already have, run Settings → Inference → **Run Setup 
 
 ## Context size: how long a conversation can be
 
-Settings → Inference → Context Size sets how much of the conversation the model can see at once: 32K (the default), 64K, 128K or 256K. Bigger needs more VRAM, and changing it restarts the model once any reply finishes. Sizes your GPU cannot hold are greyed out.
+Settings → Inference → Context Size sets how much of the conversation the model can see at once: 32K (the default), 64K, 128K or 256K. Bigger needs more VRAM; changing it restarts the model after any reply. Sizes your GPU can't hold are greyed out.
 
 - **Let models use system RAM** (off by default) unlocks larger sizes. See below.
 - **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow down.
 - **KV cache quantization** (`q8_0` default): `q4_0` halves context memory for dense models; `f16` leaves it uncompressed.
 
-Haruspex summarises older parts of long chats and Code sessions so they fit. If a new chat says the context is too small for its instructions and tools, raise it.
+Haruspex summarises older parts of long chats and Code sessions to fit. If a new chat says the context is too small for its instructions and tools, raise it.
 
 ## Run a model bigger than your VRAM
 
-Turn on Settings → Inference → **Let models use system RAM**, or pick the wizard's larger model. Haruspex spills overflow to system RAM; MoE models (Qwen4, Qwen 3.6 35B-A3B) lose the least speed. No effect on integrated graphics.
+Turn on Settings → Inference → **Let models use system RAM**, or pick the wizard's larger model. MoE models (Qwen4, Qwen 3.6 35B-A3B) lose the least speed. No effect on integrated graphics. A warning shows when your model needs it on your GPU; off, it gets less context.
 
 ## Response length
 

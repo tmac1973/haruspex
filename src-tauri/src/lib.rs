@@ -897,6 +897,7 @@ pub fn run() {
             models::list_models,
             models::recommended_context_size,
             models::models_wizard_mtp,
+            models::models_ram_offload_context,
             models::context_fit_ceiling,
             models::download_model,
             models::cancel_download,

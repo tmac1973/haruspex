@@ -13,7 +13,7 @@ A server is saved the first time **Probe connection** reaches it. For each serve
 
 - its URL, and a name if you give it one (unnamed servers show their host, such as `box:3000`);
 - the API key it uses, chosen by name from Settings → API keys;
-- each model you have used on it, with its context size and whether it takes images when known.
+- each model you have used on it, with its context size and whether it takes images when known. A llama.cpp server takes images only when it was started with a projector (`--mmproj`).
 
 The server and model in use are marked **Active**. A model that takes images is marked **Vision**.
 

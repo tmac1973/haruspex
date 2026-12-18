@@ -127,6 +127,7 @@ import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { Light } from '#lib/ipc/gen/Light.ts';
 import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
+import type { ModelsRamOffloadContextArgs } from '#lib/ipc/gen/ModelsRamOffloadContextArgs.ts';
 import type { ModelsWizardMtpArgs } from '#lib/ipc/gen/ModelsWizardMtpArgs.ts';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
@@ -542,6 +543,9 @@ export const rpc = {
 	},
 	model_judge_reply(args: ModelJudgeReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.model_judge_reply, { ...args });
+	},
+	models_ram_offload_context(args: ModelsRamOffloadContextArgs): Promise<number | null> {
+		return callRpc<number | null>(IPC.models_ram_offload_context, { ...args });
 	},
 	models_wizard_mtp(args: ModelsWizardMtpArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.models_wizard_mtp, { ...args });

@@ -6,9 +6,9 @@ pub use crate::whisper::WHISPER_VIDEO_MODEL;
 use haruspex_core::events::EventBus;
 pub use haruspex_core::models::{
     context_ceiling_for, context_ceiling_for_model, context_if_fits, expert_offload_context,
-    fit_options, imported_model_info, ram_offload_budget, recommended_context_for, wizard_mtp_for,
-    ActiveDownload, DownloadProgress, FitOptions, ModelInfo, ProgressSink, VerifiedFile,
-    MIN_CONTEXT,
+    fit_options, imported_model_info, ram_offload_budget, ram_offload_context,
+    recommended_context_for, wizard_mtp_for, ActiveDownload, DownloadProgress, FitOptions,
+    ModelInfo, ProgressSink, VerifiedFile, MIN_CONTEXT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -174,7 +174,7 @@ pub fn context_fit_ceiling(
 ) -> Option<u32> {
     let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel, kv_cache_quant);
     let vram_bytes = vram_mb? * 1024 * 1024;
-    if let Some(ceiling) = context_ceiling_for(&model_id, vram_bytes, opts) {
+    if let Some(ceiling) = context_ceiling_for(&registry_id(&model_id), vram_bytes, opts) {
         return Some(ceiling);
     }
     let imported_path = state.models_dir().join(format!("{model_id}.gguf"));
@@ -183,6 +183,37 @@ pub fn context_fit_ceiling(
         return context_ceiling_for_model(&info, vram_bytes, opts);
     }
     None
+}
+
+/// The context registry model `model_id` gets on a GPU with `vram_mb` once
+/// its experts may use this machine's system RAM, when VRAM alone gives it
+/// less; `None` when it doesn't need system RAM. See [`ram_offload_context`].
+pub fn models_ram_offload_context(
+    model_id: &str,
+    vram_mb: Option<u64>,
+    mtp: Option<bool>,
+    mmproj_on_cpu: Option<bool>,
+    parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
+) -> Option<u32> {
+    let opts = fit_options(mtp, mmproj_on_cpu, Some(true), parallel, kv_cache_quant);
+    ram_offload_context(
+        &registry_id(model_id),
+        vram_mb? * 1024 * 1024,
+        opts.ram_budget_bytes,
+        opts,
+    )
+}
+
+/// The registry id of `name`, which the window gives as the active model's
+/// file name less `.gguf`: for a model split in parts that is the first
+/// part's name (`…-00001-of-00002`), not its id. Anything else as it is.
+fn registry_id(name: &str) -> String {
+    let file = format!("{name}.gguf");
+    haruspex_core::models::full_registry()
+        .into_iter()
+        .find(|m| m.id == name || m.filename == file)
+        .map_or_else(|| name.to_string(), |m| m.id)
 }
 
 pub fn download_status(state: &ModelManager) -> Option<String> {
@@ -316,6 +347,14 @@ mod tests {
 
     /// Every whisper download names the commit its hash was read from
     /// (#1654), and saves under the name the app looks for.
+    /// The window names a split model by its first part's file name.
+    #[test]
+    fn a_split_model_is_found_by_its_first_part() {
+        let part = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002";
+        assert_eq!(registry_id(part), "Qwen4-35B-A3B-GSQ-RCO-IQ2_S");
+        assert_eq!(registry_id("my-import"), "my-import");
+    }
+
     #[test]
     fn whisper_urls_pin_a_revision() {
         for d in WHISPER_DOWNLOADS {

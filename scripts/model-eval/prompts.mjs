@@ -113,6 +113,9 @@ export const PROMPTS = {
  * itself at the commit the answers were taken from (`SEARCH_COMMIT`). A run
  * passes when a path on the answer's `FILES:` line is one of the accepted
  * files. Not part of `--prompts all`; run them with `--prompts search`.
+ *
+ * The accepted paths are as they were at `SEARCH_COMMIT`, not as they are now:
+ * a sweep that moves files must leave them alone (`prompts.test.mjs` holds it).
  */
 export const SEARCH_COMMIT = '92e53127';
 
@@ -136,14 +139,14 @@ export function filesLine(answer, root) {
 		.map((p) => p.replace(/^\.\//, ''));
 }
 
-const SEARCH_TASKS = {
+export const SEARCH_TASKS = {
 	proxy: [
 		"When the app starts a child process with the user's proxy set, where does it make sure localhost traffic still goes direct?",
 		['src-tauri/src/proxy/child_env.rs']
 	],
 	memory: [
 		'Where are recalled memories ranked, including the penalty for older memories?',
-		['src-tauri/crates/haruspex-core/src/db/memories.rs']
+		['src-tauri/src/db/memories.rs', 'src-tauri/src/memory/mod.rs']
 	],
 	mcp: [
 		'Where is a very large result from an MCP server tool trimmed before the model sees it?',
