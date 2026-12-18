@@ -18,11 +18,17 @@ function blobs(peerId: string): Map<string, Promise<string | null>> {
 	return map;
 }
 
+/** One of that computer's pictures: its row there, and a blob URL here. */
+export interface PeerPicture {
+	row: ImageRow;
+	src: string;
+}
+
 /**
- * A blob URL for `url` as that computer has it cached, or null when it has
- * no such image (or can't be reached; asking again later may work).
+ * `url` as that computer has it cached, or null when it has no such image
+ * (or can't be reached; asking again later may work).
  */
-export async function peerImageUrl(peerId: string, url: string): Promise<string | null> {
+export async function peerImage(peerId: string, url: string): Promise<PeerPicture | null> {
 	let row: ImageRow | undefined;
 	try {
 		const found = await invoke<{ images: Record<string, ImageRow> }>('peer_images_lookup', {
@@ -34,7 +40,13 @@ export async function peerImageUrl(peerId: string, url: string): Promise<string 
 		return null;
 	}
 	if (!row) return null;
-	return peerImageByHash(peerId, row.hash, row.mime);
+	const src = await peerImageByHash(peerId, row.hash, row.mime);
+	return src ? { row, src } : null;
+}
+
+/** A blob URL for `url` as that computer has it cached, or null. */
+export async function peerImageUrl(peerId: string, url: string): Promise<string | null> {
+	return (await peerImage(peerId, url))?.src ?? null;
 }
 
 /**

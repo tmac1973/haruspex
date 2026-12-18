@@ -14,7 +14,8 @@ import { readOnlyIO } from '#lib/editor/io.ts';
 import { editWorkdirFiles } from '#lib/stores/fileEditor.svelte.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { RewindFile, RewindReport } from '#lib/code/checkpoints.ts';
-import { peerImageByHash, peerImageUrl } from '#lib/peers/images.ts';
+import { peerImageByHash } from '#lib/peers/images.ts';
+import { PeerPictures } from '#lib/peers/pictures.svelte.ts';
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { onPeerGone, type PeerView } from '#lib/peers/store.svelte.ts';
 import {
@@ -72,10 +73,7 @@ export class RemoteCodeSession implements CodeSessionView {
 	effort = $state<string | null>(null);
 	backend = $state<S['backend']>(null);
 	/** Its pictures (`haruspex-img:` there), as blob URLs here once read. */
-	private images = $state<Record<string, string>>({});
-	// Asked once each; never rendered.
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	private asked = new Set<string>();
+	private readonly pictures: PeerPictures;
 	/** Its steps' pictures, by hash, as blob URLs here once read. */
 	private stepImages = $state<Record<string, string>>({});
 	// Asked once each; never rendered.
@@ -88,6 +86,7 @@ export class RemoteCodeSession implements CodeSessionView {
 	) {
 		this.id = remoteViewId(view.id, sessionId);
 		this.peer = { id: view.id, name: view.config.name };
+		this.pictures = new PeerPictures(view.id);
 	}
 
 	private get state(): SessionState | null {
@@ -116,7 +115,7 @@ export class RemoteCodeSession implements CodeSessionView {
 	readonly pauseCheckpoint: S['pauseCheckpoint'] = null;
 	resolveCheckpoint: S['resolveCheckpoint'] = () => {};
 	get messages(): ChatMessage[] {
-		return (this.state?.messages ?? []).map((m) => this.withImages(m));
+		return (this.state?.messages ?? []).map(this.pictures.message);
 	}
 	get messageSteps(): S['messageSteps'] {
 		const all = this.state?.messageSteps ?? {};
@@ -134,7 +133,7 @@ export class RemoteCodeSession implements CodeSessionView {
 		return this.withStepImages(this.state?.searchSteps ?? []);
 	}
 	get streamingContent(): string {
-		return this.state?.streamingContent ?? '';
+		return this.pictures.text(this.state?.streamingContent ?? '');
 	}
 	get roundText(): string {
 		return this.state?.roundText ?? '';
@@ -184,21 +183,6 @@ export class RemoteCodeSession implements CodeSessionView {
 		return this.view.online ? null : `${this.peer.name} is offline.`;
 	}
 
-	/** A message with its pictures pointed at copies read from that computer. */
-	private withImages(m: ChatMessage): ChatMessage {
-		if (typeof m.content === 'string') return m;
-		let changed = false;
-		const content = m.content.map((p) => {
-			if (p.type !== 'image_url' || !p.image_url.url.startsWith('haruspex-img:')) return p;
-			const url = p.image_url.url;
-			const local = this.images[url];
-			if (!local) this.fetchImage(url);
-			else changed = true;
-			return local ? { ...p, image_url: { ...p.image_url, url: local } } : p;
-		});
-		return changed ? { ...m, content } : m;
-	}
-
 	/**
 	 * Steps with their pictures (by hash, in that computer's cache) pointed
 	 * at copies read from it; a step waits without one until its copy is in.
@@ -222,16 +206,6 @@ export class RemoteCodeSession implements CodeSessionView {
 		void peerImageByHash(this.view.id, hash).then((blob) => {
 			if (blob) this.stepImages[hash] = blob;
 			else this.askedSteps.delete(hash);
-		});
-	}
-
-	private fetchImage(url: string): void {
-		if (this.asked.has(url)) return;
-		this.asked.add(url);
-		void peerImageUrl(this.view.id, url).then((blob) => {
-			if (blob) this.images[url] = blob;
-			// Not there yet: ask again with the next render.
-			else this.asked.delete(url);
 		});
 	}
 

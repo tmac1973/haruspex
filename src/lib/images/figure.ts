@@ -29,7 +29,11 @@ const SAVE_ICON =
  * three render as nothing.
  */
 export function figureHtml(row: ImageRow, alt: string): string | null {
-	const src = imageSrc(row.hash);
+	// Another computer's picture, read into a blob here (`peers/pictures`):
+	// this computer's cache hasn't got it, so it's shown from the copy and
+	// can't be saved from the cache.
+	const copy = row.source_url.startsWith('blob:') ? row.source_url : null;
+	const src = copy ?? imageSrc(row.hash);
 	// A hash that fails validation means the row is corrupt. Show nothing
 	// rather than emitting a URL the protocol handler will refuse.
 	if (!src) return null;
@@ -61,10 +65,12 @@ export function figureHtml(row: ImageRow, alt: string): string | null {
 		`<img src="${esc(src)}" alt="${esc(alt)}" width="${row.width}" height="${row.height}" ` +
 		`loading="lazy">` +
 		`</button>` +
-		`<button type="button" class="image-save" data-action="save-image" ` +
-		`data-hash="${esc(row.hash)}" title="Save as…" aria-label="Save image as…">` +
-		SAVE_ICON +
-		`</button>` +
+		(copy
+			? ''
+			: `<button type="button" class="image-save" data-action="save-image" ` +
+				`data-hash="${esc(row.hash)}" title="Save as…" aria-label="Save image as…">` +
+				SAVE_ICON +
+				`</button>`) +
 		`</span>` +
 		captionHtml +
 		`</figure>`
