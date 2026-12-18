@@ -198,11 +198,34 @@ pub async fn resolve_song(
     let (name, bytes, file) = read_song(raw, what, ctx, &super::user_of(ctx)?, audio_dir)?;
     let measured = super::job_media::measured_file(db, &file, &bytes).await;
     let seconds = checked_seconds(measured, what)?;
+    let tools = super::job_media::video_overrides(db);
+    let (name, bytes) = sendable(name, bytes, &tools).await?;
     Ok(Song {
         name,
         bytes,
         seconds,
     })
+}
+
+/// The song as every music server can decode it: ACE-Step reads only WAV
+/// and MP3 (llama-toolchest answers a FLAC with "Failed to decode audio"),
+/// so a FLAC or OGG, such as every dropped WMA, M4A, AAC or Opus file, is
+/// made a 16-bit WAV here, before it is sent anywhere.
+async fn sendable(
+    name: String,
+    bytes: Vec<u8>,
+    tools: &crate::video::binaries::BinaryOverrides,
+) -> Result<(String, Vec<u8>), String> {
+    let part = crate::comfy::FilePart {
+        field: "audio".into(),
+        filename: name,
+        bytes,
+    };
+    let mut parts = crate::ace::songs_readable(vec![part], tools, "the music server")
+        .await
+        .map_err(|e| e.to_string())?;
+    let part = parts.remove(0);
+    Ok((part.filename, part.bytes))
 }
 
 #[cfg(test)]
@@ -240,6 +263,48 @@ mod tests {
     /// A silent mono WAV `secs` long, at 100 samples a second.
     fn wav(secs: usize) -> Vec<u8> {
         crate::wav::wav_from_pcm16(&vec![0; secs * 200], 100)
+    }
+
+    #[tokio::test]
+    async fn a_wav_or_mp3_is_sent_as_it_is() {
+        // An ffmpeg that isn't there: it must not be looked for.
+        let none = crate::video::binaries::BinaryOverrides {
+            ffmpeg: "/nonexistent/ffmpeg".into(),
+            ..Default::default()
+        };
+        let (name, bytes) = sendable("a.wav".into(), wav(1), &none).await.unwrap();
+        assert_eq!((name.as_str(), bytes), ("a.wav", wav(1)));
+        let mp3 = b"ID3\x04\0\0".to_vec();
+        let (name, bytes) = sendable("b.mp3".into(), mp3.clone(), &none).await.unwrap();
+        assert_eq!((name.as_str(), bytes), ("b.mp3", mp3));
+    }
+
+    /// Needs an ffmpeg on PATH; skipped where there is none.
+    #[tokio::test]
+    async fn a_flac_is_sent_as_a_wav() {
+        use crate::video::binaries::{self, BinaryOverrides};
+        let Some(ffmpeg) = binaries::resolve(&BinaryOverrides::default()).await.ffmpeg else {
+            return;
+        };
+        let made = tokio::process::Command::new(&ffmpeg.path)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args([
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "flac",
+                "-f",
+                "flac",
+                "pipe:1",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(made.status.success() && made.stdout.starts_with(b"fLaC"));
+        let (name, bytes) = sendable("song.flac".into(), made.stdout, &BinaryOverrides::default())
+            .await
+            .unwrap();
+        assert_eq!(name, "song.wav");
+        assert!(crate::ace::ace_decodes(&bytes));
     }
 
     #[test]

@@ -80,8 +80,11 @@ export interface MusicRequest {
 }
 
 export interface MusicProgress {
-	/** `running` only for a server that says no more than that. */
-	phase: 'queued' | 'running' | 'composing' | 'synthesizing' | 'saving';
+	/**
+	 * `running` only for a server that says no more than that; `starting`
+	 * while llama-toolchest starts a stopped instance (a minute or more).
+	 */
+	phase: 'queued' | 'starting' | 'running' | 'composing' | 'synthesizing' | 'saving';
 	/** While queued, the jobs ahead of this one. */
 	ahead?: number;
 }

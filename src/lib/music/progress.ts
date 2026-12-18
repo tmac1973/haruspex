@@ -12,6 +12,7 @@ export function describeMusicProgress(p: MusicProgress | null, seconds: number):
 			? `Queued (${p.ahead} ahead)`
 			: {
 					queued: 'Queued',
+					starting: 'Starting the model',
 					running: 'Generating',
 					composing: 'Composing',
 					synthesizing: 'Synthesizing',

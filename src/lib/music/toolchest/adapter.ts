@@ -46,7 +46,7 @@ export function buildJobBody(req: MusicRequest, model: string): Record<string, u
 
 /** A music job, as toolchest has it. */
 export interface MusicJob extends JobLike {
-	/** `queued`, `composing`, `synthesizing`, `saving`; empty once it ends. */
+	/** `queued`, `starting`, `composing`, `synthesizing`, `saving`; empty once it ends. */
 	phase: string;
 	ahead: number;
 	model: string;
@@ -94,6 +94,7 @@ export function readMusicJob(v: unknown): MusicJob | null {
 
 const PHASES: Record<string, MusicProgress['phase']> = {
 	queued: 'queued',
+	starting: 'starting',
 	composing: 'composing',
 	synthesizing: 'synthesizing',
 	saving: 'saving'
