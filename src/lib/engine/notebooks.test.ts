@@ -9,6 +9,8 @@ const m = vi.hoisted(() => ({
 		getRows: vi.fn(),
 		search: vi.fn(async () => []),
 		createNotebook: vi.fn(async (title: string) => ({ id: 'nb9', title })),
+		updateNotebook: vi.fn(async (id: string, patch: object) => ({ id, ...patch })),
+		deleteNotebook: vi.fn(async () => {}),
 		// notebookId, card, source, after: the source and place are checked by the tests.
 		addCard: vi.fn(async (...args: [string, object, unknown, string | null]) => ({
 			id: 'c1',
@@ -74,6 +76,21 @@ describe('dispatchNotebooks', () => {
 	it('announces a new notebook', async () => {
 		expect(await op({ type: 'notebooks.create', title: 'Trip' })).toMatchObject({ id: 'nb9' });
 		expect(m.changed).toHaveBeenCalledWith('nb9');
+	});
+
+	it('renames, pins and trashes a notebook, and announces each', async () => {
+		expect(await op({ type: 'notebooks.rename', notebookId: 'nb1', title: 'Trip' })).toEqual({
+			id: 'nb1',
+			title: 'Trip'
+		});
+		expect(m.api.updateNotebook).toHaveBeenLastCalledWith('nb1', { title: 'Trip' });
+		await op({ type: 'notebooks.pin', notebookId: 'nb1', pinned: false });
+		expect(m.api.updateNotebook).toHaveBeenLastCalledWith('nb1', { pinned: false });
+		expect(await op({ type: 'notebooks.trash', notebookId: 'nb1' })).toEqual({
+			trashed: 'nb1'
+		});
+		expect(m.api.deleteNotebook).toHaveBeenCalledWith('nb1');
+		expect(m.changed.mock.calls).toEqual([['nb1'], ['nb1'], ['nb1']]);
 	});
 
 	it('adds a table with two text columns and one empty row', async () => {

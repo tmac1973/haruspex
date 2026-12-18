@@ -464,7 +464,8 @@ export type HomeEvent = { type: 'home-card'; seq: number; cardId: string };
 
 /**
  * The notebooks (the Notebooks tab), for a client: read, search and edit
- * text, table and checklist cards, and use a notebook's own chat. Answered
+ * text, table and checklist cards, rename, pin or trash a notebook, and use
+ * a notebook's own chat. Answered
  * by the main window. Card and row payloads are the desktop's own
  * (`NotebookDetail`, `NotebookCard`); a stale `expectedVersion` fails with
  * "conflict". No field is called `id`: that routes an op to a session.
@@ -475,6 +476,10 @@ export type NotebookOp =
 	| { type: 'notebooks.rows'; cardId: string; offset: number; limit: number }
 	| { type: 'notebooks.search'; query: string }
 	| { type: 'notebooks.create'; title: string }
+	| { type: 'notebooks.rename'; notebookId: string; title: string }
+	| { type: 'notebooks.pin'; notebookId: string; pinned: boolean }
+	/** Moves it to Trash there; it is restored there. */
+	| { type: 'notebooks.trash'; notebookId: string }
 	| {
 			type: 'notebooks.card.add';
 			notebookId: string;

@@ -356,6 +356,39 @@ export function setJobArchived(jobId: number, archived: boolean): Promise<boolea
 	});
 }
 
+/**
+ * Give a stored job a new name, leaving everything else as stored. An update
+ * writes every column but the job's lineage and archive mark, so the job is
+ * read first and written back whole.
+ */
+export async function renameJob(id: number, name: string): Promise<boolean> {
+	const job = await getJob(id);
+	if (!job) return false;
+	return updateJob(id, { ...inputOf(job), name });
+}
+
+/** What an update or a create writes, as `job` stores it. */
+function inputOf(job: JobWithSteps): JobInput {
+	return {
+		name: job.name,
+		description: job.description,
+		working_dir: job.working_dir,
+		auto_approve_tools: job.auto_approve_tools,
+		job_type: job.job_type,
+		schedule_kind: job.schedule_kind,
+		schedule_config: job.schedule_config,
+		next_due_at: job.next_due_at,
+		type_config: job.type_config,
+		model_remote_base_url: job.model_remote_base_url,
+		model_remote_api_key: job.model_remote_api_key,
+		model_remote_api_key_id: job.model_remote_api_key_id,
+		model_remote_model_id: job.model_remote_model_id,
+		model_remote_context_size: job.model_remote_context_size,
+		model_remote_vision_supported: job.model_remote_vision_supported,
+		model_advanced: job.model_advanced
+	};
+}
+
 export function getJob(id: number): Promise<JobWithSteps | null> {
 	return dbQuery<JobWithSteps | null>({
 		cmd: 'db_get_job',
@@ -375,22 +408,11 @@ export async function duplicateJob(id: number): Promise<number | null> {
 	const job = await getJob(id);
 	if (!job) return null;
 	const input: JobInput = {
+		...inputOf(job),
 		name: `${job.name} (copy)`,
-		description: job.description,
-		working_dir: job.working_dir,
-		auto_approve_tools: job.auto_approve_tools,
-		job_type: job.job_type,
 		schedule_kind: 'manual',
 		schedule_config: null,
-		next_due_at: null,
-		type_config: job.type_config,
-		model_remote_base_url: job.model_remote_base_url,
-		model_remote_api_key: job.model_remote_api_key,
-		model_remote_api_key_id: job.model_remote_api_key_id,
-		model_remote_model_id: job.model_remote_model_id,
-		model_remote_context_size: job.model_remote_context_size,
-		model_remote_vision_supported: job.model_remote_vision_supported,
-		model_advanced: job.model_advanced
+		next_due_at: null
 	};
 	const newId = await createJob(input);
 	if (newId === null || job.steps.length === 0) return newId;

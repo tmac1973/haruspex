@@ -258,6 +258,43 @@ describe('jobs store CRUD', () => {
 		expect(getJobs()[0].name).toBe('Renamed');
 	});
 
+	it('renameJob writes the stored job back with only its name changed', async () => {
+		const input: JobInput = {
+			...baseInput,
+			schedule_kind: 'daily',
+			schedule_config: '{"time":"08:00"}',
+			next_due_at: 123,
+			type_config: '{"a":1}',
+			model_remote_model_id: 'm'
+		};
+		const stored: JobWithSteps = {
+			...input,
+			id: 7,
+			created_at: 1,
+			updated_at: 2,
+			steps: [{ id: 1, ordering: 0, prompt: 'p', deep_research: false }]
+		};
+		vi.mocked(invoke)
+			.mockResolvedValueOnce(stored) // db_get_job
+			.mockResolvedValueOnce(undefined) // db_update_job
+			.mockResolvedValueOnce([summary(7, 'New name')]); // db_list_jobs
+
+		const { renameJob } = await import('#lib/stores/jobs.svelte.ts');
+		expect(await renameJob(7, 'New name')).toBe(true);
+
+		expect(invoke).toHaveBeenNthCalledWith(2, 'db_update_job', {
+			id: 7,
+			input: { ...input, name: 'New name' }
+		});
+	});
+
+	it('renameJob is false when the job is gone', async () => {
+		vi.mocked(invoke).mockResolvedValueOnce(null);
+		const { renameJob } = await import('#lib/stores/jobs.svelte.ts');
+		expect(await renameJob(7, 'x')).toBe(false);
+		expect(invoke).toHaveBeenCalledTimes(1);
+	});
+
 	it('deleteJob calls db_delete_job and refreshes the list', async () => {
 		vi.mocked(invoke)
 			.mockResolvedValueOnce(undefined) // db_delete_job

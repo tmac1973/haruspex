@@ -104,3 +104,25 @@ test('many sessions stay inside the window, and each can be reached', async ({ a
 	await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
 	await expect(tabs.last()).toBeInViewport();
 });
+
+test('Select deletes several sessions at once', async ({ app }) => {
+	await app.getByRole('tab', { name: 'Code' }).click();
+	for (let i = 0; i < 3; i++) {
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		await app.getByRole('button', { name: 'Start session' }).click();
+	}
+	const list = app.getByRole('complementary', { name: 'Code sessions' });
+	await list.getByRole('button', { name: 'Select' }).click();
+	const boxes = list.getByRole('checkbox');
+	await expect(boxes).toHaveCount(3);
+	await boxes.first().click();
+	await boxes.last().click({ modifiers: ['Shift'] });
+	await list.getByRole('button', { name: 'Delete 3' }).click();
+	await app.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+
+	await expect(list.getByRole('checkbox')).toHaveCount(0);
+	const deleted = await app.evaluate(
+		() => window.__e2e!.calls.filter((c) => c.cmd === 'code_session_delete').length
+	);
+	expect(deleted).toBe(3);
+});

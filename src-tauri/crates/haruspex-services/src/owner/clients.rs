@@ -111,6 +111,9 @@ pub fn required_scope(op_type: &str) -> Option<Scope> {
         | "inference.stop"
         | "imageEngine.stop"
         | "notebooks.create"
+        | "notebooks.rename"
+        | "notebooks.pin"
+        | "notebooks.trash"
         | "notebooks.card.add"
         | "notebooks.card.update"
         | "notebooks.rows.apply"
@@ -540,6 +543,9 @@ mod tests {
         assert_eq!(required_scope("home.cards"), Some(Scope::Read));
         assert_eq!(required_scope("notebooks.get"), Some(Scope::Read));
         assert_eq!(required_scope("notebooks.rows.apply"), Some(Scope::Drive));
+        assert_eq!(required_scope("notebooks.rename"), Some(Scope::Drive));
+        assert_eq!(required_scope("notebooks.pin"), Some(Scope::Drive));
+        assert_eq!(required_scope("notebooks.trash"), Some(Scope::Drive));
         assert_eq!(required_scope("models.probe"), Some(Scope::Drive));
         assert_eq!(required_scope("tasks.get"), Some(Scope::Read));
         assert_eq!(required_scope("inference.server"), Some(Scope::Read));

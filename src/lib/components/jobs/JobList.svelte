@@ -22,6 +22,7 @@
 		deleteJob,
 		duplicateJob,
 		getJobs,
+		renameJob,
 		setJobArchived,
 		storedScheduleLabel,
 		type JobSummary
@@ -30,6 +31,7 @@
 	import { rowMenu } from '#lib/actions/rowMenu.ts';
 	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
+	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
 	import {
 		getActiveRuns,
 		getOneRunAtATime,
@@ -68,9 +70,17 @@
 		onrun: (jobId: number) => void;
 		/** A job deleted from its row menu. */
 		ondeleted?: (jobId: number) => void;
+		/** A job renamed from its row menu, so an open editor can take the name. */
+		onrenamed?: (jobId: number, name: string) => void;
 	}
 
-	const { selectedId, onselect, onrun, ondeleted = () => {} }: Props = $props();
+	const {
+		selectedId,
+		onselect,
+		onrun,
+		ondeleted = () => {},
+		onrenamed = () => {}
+	}: Props = $props();
 
 	const runningRuns = $derived(getActiveRuns().filter((r) => r.status === 'running'));
 	const running = $derived(runningRuns.length > 0);
@@ -112,6 +122,7 @@
 		const blocker = runBlocker(job);
 		const isRunning = runningJobIds.has(job.id);
 		return [
+			{ label: 'Rename', run: () => startRename(job) },
 			{
 				label: 'Run now',
 				disabled: blocker !== null,
@@ -147,6 +158,24 @@
 				run: () => (deleting = job)
 			}
 		];
+	}
+
+	let renamingId = $state<number | null>(null);
+	let renameText = $state('');
+
+	function startRename(job: JobSummary): void {
+		renamingId = job.id;
+		renameText = job.name;
+	}
+
+	async function finishRename(): Promise<void> {
+		const id = renamingId;
+		const name = renameText.trim();
+		renamingId = null;
+		const job = jobs.find((j) => j.id === id);
+		if (id === null || !job || !name || name === job.name) return;
+		if (await renameJob(id, name)) onrenamed(id, name);
+		else showToast("Couldn't rename the job.", { kind: 'error' });
 	}
 
 	async function duplicate(id: number): Promise<void> {
@@ -323,8 +352,8 @@
 					role="button"
 					tabindex="0"
 					title={job.parent_run_id !== null
-						? `Started by run ${job.parent_run_id}. Right-click to run, duplicate, archive or delete.`
-						: 'Right-click to run, duplicate, archive or delete'}
+						? `Started by run ${job.parent_run_id}. Right-click to rename, run, duplicate, archive or delete.`
+						: 'Right-click to rename, run, duplicate, archive or delete'}
 					use:activatable={() => onselect(job.id)}
 					use:rowMenu={() => menuItems(job)}
 				>
@@ -345,7 +374,27 @@
 						<span class="toggle-space"></span>
 					{/if}
 					<div class="row-main">
-						<span class="name">
+						{#if renamingId === job.id}
+							<input
+								class="rename"
+								type="text"
+								aria-label="Job name"
+								data-no-activate
+								use:focusOnMount
+								bind:value={renameText}
+								onblur={() => void finishRename()}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										void finishRename();
+									} else if (e.key === 'Escape') {
+										e.stopPropagation();
+										renamingId = null;
+									}
+								}}
+							/>
+						{/if}
+						<span class="name" hidden={renamingId === job.id}>
 							{#if runningJobIds.has(job.id)}
 								<span class="running-dot" role="img" aria-label="Running" title="Running"></span>
 							{:else if !open && [...runningJobIds].some((id) => containsJob(node, id))}
@@ -687,6 +736,18 @@
 
 	.row.child .name {
 		font-size: 0.85rem;
+	}
+
+	.rename {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 2px 6px;
+		font-size: 0.9rem;
+		border: 1px solid var(--accent);
+		border-radius: 4px;
+		background: var(--bg-input);
+		color: var(--text-primary);
+		outline: none;
 	}
 
 	.badge {

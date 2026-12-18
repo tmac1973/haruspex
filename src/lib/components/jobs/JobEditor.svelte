@@ -155,6 +155,15 @@
 		return draftOpenedAs !== null && !loading && formSignature() === draftOpenedAs;
 	}
 
+	/**
+	 * The job was renamed from its row in the list. Take the name, and count
+	 * it as saved: other unsaved edits stay unsaved.
+	 */
+	export function takeName(saved: string): void {
+		name = saved;
+		if (baseline) baseline = JSON.stringify({ ...JSON.parse(baseline), name: saved });
+	}
+
 	/** Save on the parent's behalf. False when validation rejected the form. */
 	export async function saveNow(): Promise<boolean> {
 		return save();

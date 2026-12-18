@@ -43,6 +43,25 @@ export async function chatView(notebookId: string): Promise<NotebookChatView> {
 	};
 }
 
+type ArrangeOp = Extract<
+	NotebookOp,
+	{ type: 'notebooks.rename' | 'notebooks.pin' | 'notebooks.trash' }
+>;
+
+/** Rename, pin or trash a notebook, as its row menu in the Notebooks tab does. */
+async function arrangeNotebook(op: ArrangeOp): Promise<unknown> {
+	let answer: unknown = { trashed: op.notebookId };
+	if (op.type === 'notebooks.trash') await api.deleteNotebook(op.notebookId);
+	else {
+		answer = await api.updateNotebook(
+			op.notebookId,
+			op.type === 'notebooks.rename' ? { title: op.title } : { pinned: op.pinned }
+		);
+	}
+	emitNotebookChanged(op.notebookId);
+	return answer;
+}
+
 export async function dispatchNotebooks(op: NotebookOp): Promise<unknown> {
 	const refusal = notebooksRefusal();
 	if (refusal) throw new Error(refusal);
@@ -60,6 +79,10 @@ export async function dispatchNotebooks(op: NotebookOp): Promise<unknown> {
 			emitNotebookChanged(nb.id);
 			return nb;
 		}
+		case 'notebooks.rename':
+		case 'notebooks.pin':
+		case 'notebooks.trash':
+			return arrangeNotebook(op);
 		case 'notebooks.card.add': {
 			const blank =
 				op.kind === 'table'
