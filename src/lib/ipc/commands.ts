@@ -26,6 +26,7 @@ export const IPC = {
 	audio_cache_clear: 'audio_cache_clear',
 	audio_cache_import: 'audio_cache_import',
 	audio_cache_size: 'audio_cache_size',
+	audio_credit: 'audio_credit',
 	audio_crossfade_join: 'audio_crossfade_join',
 	audio_join: 'audio_join',
 	audio_read_bytes: 'audio_read_bytes',

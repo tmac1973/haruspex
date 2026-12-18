@@ -257,7 +257,8 @@ describe('making a clip', () => {
 			mimeHint: 'video/webm',
 			title: 'Fox',
 			conversationId: 'chat-1',
-			codeSessionId: null
+			codeSessionId: null,
+			credit: null
 		});
 		expect(invokeArgs<Sent>(vi.mocked(invoke), 'toolchest_json', -1).call).toMatchObject({
 			method: 'DELETE',

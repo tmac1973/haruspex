@@ -8,6 +8,7 @@
  */
 
 import { getApiKeyValue } from '#lib/stores/settings.ts';
+import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { apiKeyRef } from '#lib/utils/apiKeyRef.ts';
@@ -50,6 +51,11 @@ export interface ToolchestInstance {
 	licence: string;
 	/** Null when the recipe isn't one whose licence Haruspex knows. */
 	commercialUse: boolean | null;
+	/**
+	 * The credit the model's licence asks to show where its output plays
+	 * (ACE Music's link to acemusic.ai); absent when it asks for none.
+	 */
+	attribution?: AudioCredit | null;
 }
 
 /** What a video instance makes by default, and the most it can. */
@@ -135,6 +141,14 @@ const strings = (v: unknown): string[] =>
 const num = (v: unknown): number | null =>
 	typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 
+/** A model's `meta.attribution`, kept only with an `https` link. */
+export function attributionOf(v: unknown): AudioCredit | null {
+	const o = obj(v);
+	const text = str(o.text).trim();
+	const url = str(o.url).trim();
+	return text && url.startsWith('https://') ? { text, url } : null;
+}
+
 function videoLimits(v: unknown): VideoLimits | null {
 	const o = obj(v);
 	if (!Object.keys(o).length) return null;
@@ -213,7 +227,8 @@ export function parseGenerationModels(json: unknown, kind: ListedKind): Toolches
 				video: kind === 'video' ? videoLimits(meta.video) : null,
 				vupscale: kind === 'vupscale' ? vupscaleLimits(meta.vupscale, num(meta.scale)) : null,
 				licence: known?.licence ?? 'unknown',
-				commercialUse: known ? known.commercial : null
+				commercialUse: known ? known.commercial : null,
+				attribution: attributionOf(meta.attribution)
 			};
 		})
 		.filter((i) => i.id !== '');

@@ -935,7 +935,9 @@ impl InstanceDb {
                 title TEXT,
                 source TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                last_used_at INTEGER NOT NULL
+                last_used_at INTEGER NOT NULL,
+                credit_text TEXT,
+                credit_url TEXT
             );
 
             CREATE TABLE IF NOT EXISTS conversation_audio (
@@ -1345,6 +1347,10 @@ impl InstanceDb {
         // 'research' via the column default.
         for stmt in [
             "ALTER TABLE messages ADD COLUMN steps TEXT",
+            // The credit a song's model licence asks to show where it
+            // plays (ACE Music's link to acemusic.ai); db/audio.rs.
+            "ALTER TABLE audio ADD COLUMN credit_text TEXT",
+            "ALTER TABLE audio ADD COLUMN credit_url TEXT",
             "ALTER TABLE jobs ADD COLUMN job_type TEXT NOT NULL DEFAULT 'research'",
             "ALTER TABLE jobs ADD COLUMN audit_num_runs INTEGER",
             "ALTER TABLE jobs ADD COLUMN audit_output_file TEXT",
@@ -1710,7 +1716,7 @@ pub mod users;
 pub mod vector;
 
 pub use api_key_refs::{api_key_references_of, ApiKeyReference};
-pub use audio::AudioRow;
+pub use audio::{AudioCredit, AudioRow};
 pub use audit::{AuditActor, AuditEntry, AuditOutcome, AuditQuery, NewAuditEntry};
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};

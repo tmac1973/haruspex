@@ -11,6 +11,8 @@ import type { AgentsMdDraftArgs } from '#lib/ipc/gen/AgentsMdDraftArgs.ts';
 import type { AgentsMdSaveArgs } from '#lib/ipc/gen/AgentsMdSaveArgs.ts';
 import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
 import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
+import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
+import type { AudioHashArgs } from '#lib/ipc/gen/AudioHashArgs.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
@@ -180,6 +182,9 @@ export const rpc = {
 		const channel = new Channel<AppUpdateProgress>();
 		channel.onmessage = onEvent;
 		return invoke<void>(IPC.app_update_install, { onProgress: channel });
+	},
+	audio_credit(args: AudioHashArgs): Promise<AudioCredit | null> {
+		return callRpc<AudioCredit | null>(IPC.audio_credit, { ...args });
 	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
 		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });

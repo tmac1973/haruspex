@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use super::sweep_orphans;
 use super::{cache_dir, clear_unlinked};
-use crate::db::{AudioRow, UserDb};
+use crate::db::{AudioCredit, AudioRow, UserDb};
 use std::path::Path;
 
 /// Download `url` into the cache and link it to the chat or Code session
@@ -14,7 +14,8 @@ use std::path::Path;
 /// `api_key`, when not empty, goes as a Bearer token: the server that made
 /// the audio is usually the one serving it. The type comes from the
 /// response's `Content-Type`, else `mime_hint`, and must be an audio type
-/// the cache stores.
+/// the cache stores. `credit`, when the model asks for one, is kept with the
+/// song for its players (`audio_credit`).
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn audio_store_url(
@@ -26,9 +27,10 @@ pub async fn audio_store_url(
     title: Option<String>,
     conversation_id: Option<String>,
     code_session_id: Option<String>,
+    credit: Option<AudioCredit>,
 ) -> Result<StoredAudio, String> {
     let dir = cache_dir(&app)?;
-    store_url_in(
+    let stored = store_url_in(
         &db,
         &dir,
         &url,
@@ -38,7 +40,22 @@ pub async fn audio_store_url(
         conversation_id.as_deref(),
         code_session_id.as_deref(),
     )
-    .await
+    .await?;
+    if let Some(credit) = credit {
+        if let Err(e) = db.set_audio_credit(&stored.hash, &credit) {
+            log::warn!("{e}");
+        }
+    }
+    Ok(stored)
+}
+
+/// The credit a song is shown with, if its model asked for one.
+#[tauri::command]
+pub async fn audio_credit(
+    db: State<'_, UserDb>,
+    hash: String,
+) -> Result<Option<AudioCredit>, String> {
+    db.audio_credit(&hash)
 }
 
 /// Keep a song the webview already holds: a file from the working folder that

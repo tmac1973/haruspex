@@ -41,6 +41,15 @@ pub struct AudioRow {
     pub last_used_at: i64,
 }
 
+/// The credit a song's model licence asks to show where the song plays:
+/// `text` linked to `url` (ACE Music's "ACE Music" to acemusic.ai).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct AudioCredit {
+    pub text: String,
+    pub url: String,
+}
+
 fn read_audio(row: &rusqlite::Row<'_>) -> rusqlite::Result<AudioRow> {
     Ok(AudioRow {
         hash: row.get(0)?,
@@ -104,6 +113,42 @@ impl UserDb {
                 row.map_err(|e| format!("Failed to read audio: {}", e))?,
             )),
             None => Ok(None),
+        }
+    }
+
+    /// Keep the credit to show with a song. Only an `https` link is kept.
+    pub fn set_audio_credit(&self, hash: &str, credit: &AudioCredit) -> Result<(), String> {
+        let text = credit.text.trim();
+        let url = credit.url.trim();
+        if text.is_empty() || !url.starts_with("https://") {
+            return Ok(());
+        }
+        self.conn()
+            .execute(
+                "UPDATE audio SET credit_text = ?2, credit_url = ?3 WHERE hash = ?1",
+                params![hash, text, url],
+            )
+            .map_err(|e| format!("Failed to keep the song's credit: {}", e))?;
+        Ok(())
+    }
+
+    /// The credit a song is shown with, if its model asked for one.
+    pub fn audio_credit(&self, hash: &str) -> Result<Option<AudioCredit>, String> {
+        let conn = self.conn();
+        let found = conn.query_row(
+            "SELECT credit_text, credit_url FROM audio WHERE hash = ?1",
+            params![hash],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        );
+        match found {
+            Ok((Some(text), Some(url))) => Ok(Some(AudioCredit { text, url })),
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("Failed to read the song's credit: {}", e)),
         }
     }
 

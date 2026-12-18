@@ -28,6 +28,7 @@ import {
 	type MusicSource
 } from '#lib/agent/tools/_musicSource.ts';
 import { resolveMusicBackend, MUSIC_TRACKS, type MusicTask } from '#lib/music/index.ts';
+import { NO_SONGS } from '#lib/music/tasks.ts';
 import { BACKGROUND_PARAM } from '#lib/agent/tools/_musicJob.ts';
 import { MAX_TRIM_SECONDS, trimSong } from '#lib/agent/tools/_musicTrim.ts';
 import { finiteOrUndefined, trimmed } from '#lib/utils/coerce.ts';
@@ -156,7 +157,9 @@ export function parseEditArgs(
 async function unsupported(task: MusicTask): Promise<string | null> {
 	let tasks: MusicTask[];
 	try {
-		tasks = await resolveMusicBackend().tasks();
+		const backend = resolveMusicBackend();
+		if (backend.takesSongs && !(await backend.takesSongs())) return NO_SONGS;
+		tasks = await backend.tasks();
 	} catch (e) {
 		return `Could not reach the music server: ${errMessage(e)}`;
 	}

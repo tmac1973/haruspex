@@ -21,6 +21,7 @@
 	import { persistItem } from '#lib/persist.ts';
 	import { audioHashFromUrl } from '#lib/audio/url.ts';
 	import { audioExtension, playableSong, songFileName } from '#lib/audio/playable.ts';
+	import { songCredit, type AudioCredit } from '#lib/audio/credit.ts';
 
 	interface Props {
 		src: string;
@@ -49,6 +50,17 @@
 				mime = song.mime;
 			})
 			.catch(() => (missing = true));
+	});
+
+	/** The credit the song's model asks to show with it (ACE Music's link). */
+	let credit = $state<AudioCredit | null>(null);
+	$effect(() => {
+		const h = hash;
+		credit = null;
+		if (!h) return;
+		void songCredit(h).then((c) => {
+			if (hash === h) credit = c;
+		});
 	});
 
 	/** What Save as last did, when there is something to say. */
@@ -223,6 +235,11 @@
 			</button>
 		{/if}
 	</div>
+	{#if credit}
+		<p class="credit">
+			Made with <a href={credit.url} target="_blank" rel="noopener noreferrer">{credit.text}</a>
+		</p>
+	{/if}
 	{#if saveNote}<p class="save-note">{saveNote}</p>{/if}
 	<audio
 		bind:this={audio}
@@ -323,6 +340,12 @@
 	.save:disabled {
 		opacity: 0.4;
 		cursor: default;
+	}
+
+	.credit {
+		margin: 4px 0 0;
+		font-size: 0.75rem;
+		color: var(--text-muted);
 	}
 
 	.save-note {
