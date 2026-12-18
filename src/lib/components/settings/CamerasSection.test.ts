@@ -577,6 +577,34 @@ describe('camera alerts', () => {
 		expect(screen.queryByLabelText(/^Dismiss the alert from/)).toBeNull();
 	});
 
+	it('keeps a rule added from Activity while the form is open', async () => {
+		state.entry = { alertLevel: 'urgent', alertReason: 'Someone is searching the drawers.' };
+		setCameras([
+			kitchen({
+				watcher: { ...defaultWatcherConfig, enabled: true },
+				alerts: { ...defaultAlertConfig, enabled: true, watchRules: ['Old rule'] }
+			})
+		]);
+		render(CamerasSection);
+		await fireEvent.click(screen.getByLabelText('Edit Kitchen'));
+		await fireEvent.input(input(/^Usual people$/), { target: { value: '2' } });
+
+		await fireEvent.click(screen.getByLabelText('Kitchen activity'));
+		await fireEvent.click(await screen.findByLabelText(/^Dismiss the alert from/));
+		await fireEvent.input(input(/^Why this is fine$/), {
+			target: { value: 'Me tidying the drawers is normal' }
+		});
+		await fireEvent.click(screen.getByText('Dismiss and add rule'));
+		await waitFor(() => expect(getSettings().cameras[0].alerts.watchRules).toHaveLength(2));
+
+		await fireEvent.click(screen.getByText('Save'));
+		await waitFor(() => expect(getSettings().cameras[0].alerts.usualPeople).toBe(2));
+		expect(getSettings().cameras[0].alerts.watchRules).toEqual([
+			'Old rule',
+			'Me tidying the drawers is normal'
+		]);
+	});
+
 	it('shows nothing extra for a Normal entry', async () => {
 		state.entry = { alertLevel: 'normal', alertReason: 'Nothing unusual.' };
 		setCameras([kitchen()]);

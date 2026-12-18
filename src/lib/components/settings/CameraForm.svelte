@@ -37,8 +37,11 @@
 		camera: CameraConfig;
 		/** Every other camera's name, for the duplicate check. */
 		otherNames: string[];
-		/** The camera as it should be stored, its password already in the secret store. */
-		onSave: (camera: CameraConfig) => void;
+		/**
+		 * The camera as it should be stored, its password already in the secret
+		 * store, and the camera as the form opened with it.
+		 */
+		onSave: (camera: CameraConfig, opened: CameraConfig) => void;
 		onCancel: () => void;
 	}
 
@@ -493,7 +496,7 @@
 			// A camera that was on the network and is now USB drops its password.
 			if (kind === 'usb' && savedRef) void forgetCameraPassword(start);
 			await forgetTestPassword();
-			onSave(next);
+			onSave(next, start);
 		} catch (e) {
 			saveError = `Couldn't save the password: ${redactCameraError(errMessage(e), password)}`;
 		} finally {
