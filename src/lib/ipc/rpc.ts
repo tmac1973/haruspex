@@ -91,6 +91,7 @@ import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversatio
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
+import type { EditorCheckFilesArgs } from '#lib/ipc/gen/EditorCheckFilesArgs.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
@@ -413,6 +414,9 @@ export const rpc = {
 	},
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
+	},
+	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
+		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });
 	},
 	email_forget_session(args: AccountIdArgs): Promise<void> {
 		return callRpc<void>(IPC.email_forget_session, { ...args });

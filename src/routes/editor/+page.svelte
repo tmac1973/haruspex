@@ -30,6 +30,10 @@
 	} from '#lib/editor/windows.ts';
 	import type { EditorFileChanged } from '#lib/ipc/gen/EditorFileChanged.ts';
 	import { followSettingsStorage } from '#lib/stores/settings.ts';
+	import { fileDropTarget } from '#lib/utils/fileDrop.ts';
+	import { openDropped } from '#lib/editor/drop.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import { showToast } from '#lib/stores/toasts.svelte.ts';
 
 	const win = getCurrentWindow();
 	const isMac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac');
@@ -87,6 +91,19 @@
 		await ws.replace(from.relPath, next);
 	}
 
+	/** A file dragged over the window (the composer's highlight). */
+	let dropOver = $state(false);
+
+	/** Files dropped on the window: a tab each, or a word on why not. */
+	function onDrop(paths: string[]): void {
+		void openDropped(ws.root, paths, {
+			check: (p) => rpc.editor_check_files({ paths: p }),
+			openHere: (files) => ws.open(files),
+			openElsewhere: (dir, files) => openInEditorWindows(dir, files),
+			toast: (message) => showToast(message, { kind: 'error' })
+		}).catch((e: unknown) => console.warn('Opening dropped files failed:', e));
+	}
+
 	function onKeydown(e: KeyboardEvent): void {
 		const mod = isMac ? e.metaKey : e.ctrlKey;
 		if (!mod || e.altKey || e.shiftKey || e.defaultPrevented) return;
@@ -134,7 +151,11 @@
 
 <svelte:window onkeydown={onKeydown} onstorage={followSettingsStorage} />
 
-<div class="editor-window">
+<div
+	class="editor-window"
+	class:drop-over={dropOver}
+	use:fileDropTarget={{ onFiles: onDrop, onDragChange: (over) => (dropOver = over) }}
+>
 	<div class="strip" role="tablist" aria-label="Open files">
 		{#each ws.tabs as doc (doc.relPath)}
 			<div
@@ -284,6 +305,11 @@
 		height: 100vh;
 		overflow: hidden;
 		background: var(--bg-primary);
+	}
+	.editor-window.drop-over {
+		background: color-mix(in srgb, var(--accent) 12%, var(--bg-primary));
+		outline: 2px dashed var(--accent);
+		outline-offset: -4px;
 	}
 	.strip {
 		display: flex;

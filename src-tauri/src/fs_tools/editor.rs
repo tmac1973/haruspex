@@ -635,10 +635,62 @@ pub async fn editor_list_files(workdir: String) -> Result<FileListing, String> {
         .map_err(|e| format!("Listing files failed: {e}"))
 }
 
+/// Why an editor window can't open a dropped file, `None` when it can: a
+/// viewer's kind, or text small enough to load.
+fn refusal(path: &Path) -> Option<String> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Some("not found".into());
+    };
+    if meta.is_dir() {
+        return Some("a folder".into());
+    }
+    if is_viewable(path) {
+        return None;
+    }
+    if meta.len() > MAX_READ_LOAD_BYTES {
+        return Some("too large".into());
+    }
+    (!looks_like_text(path)).then(|| "not text".into())
+}
+
+/// For files dropped on an editor window: per path, why it can't open
+/// (`None` when it can). Reads no more than the first bytes of each.
+#[tauri::command]
+pub async fn editor_check_files(paths: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    tokio::task::spawn_blocking(move || paths.iter().map(|p| refusal(Path::new(p))).collect())
+        .await
+        .map_err(|e| format!("Checking files failed: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::temp_dir;
+
+    #[test]
+    fn refusal_names_what_a_window_cannot_open() {
+        let dir = temp_dir("check_files");
+        let root: &Path = &dir;
+        for (rel, body) in [
+            ("model.glb", &b"glTF\0"[..]),
+            ("notes.md", b"# hi"),
+            ("report.pdf", b"%PDF-1.7\0\x01"),
+        ] {
+            std::fs::write(root.join(rel), body).unwrap();
+        }
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert_eq!(refusal(&root.join("model.glb")), None);
+        assert_eq!(refusal(&root.join("notes.md")), None);
+        assert_eq!(
+            refusal(&root.join("report.pdf")).as_deref(),
+            Some("not text")
+        );
+        assert_eq!(refusal(&root.join("sub")).as_deref(), Some("a folder"));
+        assert_eq!(
+            refusal(&root.join("gone.txt")).as_deref(),
+            Some("not found")
+        );
+    }
 
     #[test]
     fn list_files_finds_nested_media_and_text_and_skips_hidden_and_binary() {
