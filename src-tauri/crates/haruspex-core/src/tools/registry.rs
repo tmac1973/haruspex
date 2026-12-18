@@ -363,6 +363,8 @@ pub struct ToolRegistry {
     memory_embedder: crate::memory_embedder::MemoryEmbedderSlot,
     /// The host's Python linter, shared with the file-writing tools.
     python_linter: crate::python_lint::PythonLinterSlot,
+    /// The last `check_3d` of each file, for the next one's diff.
+    check3d_history: super::check3d_history::Check3dHistory,
 }
 
 impl ToolRegistry {
@@ -652,7 +654,14 @@ impl ToolRegistry {
 
     /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
     /// scrubbing any leaked secrets from the output via `ctx.redactor`.
-    pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+    pub async fn execute(&self, name: &str, mut args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        use super::check3d_history as history;
+        let history_key = (name == history::TOOL)
+            .then(|| history::key_of(&ctx.session_id, ctx.workdir.as_deref(), &args))
+            .flatten();
+        if let Some(key) = &history_key {
+            self.check3d_history.before(key, &mut args);
+        }
         // A tool the Desktop WebView hosts for this turn runs there, even when
         // Rust has one of the same name: on Desktop the WebView's is the one
         // the user's settings, approvals and windows belong to, and Rust's is
@@ -691,6 +700,9 @@ impl ToolRegistry {
             ToolOutput::err(format!("Error: Unknown tool '{name}'"))
         };
 
+        if let Some(key) = &history_key {
+            self.check3d_history.after(key, &mut output);
+        }
         // Always scrub secrets before any tool result enters history, DB, or EventBus.
         output.content = ctx.redactor.redact(&output.content);
         output
@@ -1189,5 +1201,50 @@ mod tests {
         assert!(speech(ToolModeProfile::Chat));
         assert!(!registry.is_callable_in_profile("generate_speech", ToolModeProfile::Job));
         assert!(registry.is_callable_in_profile("generate_speech", ToolModeProfile::Code));
+    }
+
+    /// A host whose `check_3d` echoes the last check it was handed, then
+    /// sends a snapshot back as the window's and the browser's do.
+    struct EchoCheck;
+
+    #[async_trait]
+    impl HostToolBridge for EchoCheck {
+        fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+            Vec::new()
+        }
+
+        async fn execute(
+            &self,
+            name: &str,
+            args: Value,
+            _: &ToolExecContext,
+        ) -> Option<ToolOutput> {
+            use crate::tools::check3d_history::{HISTORY_ARG, STATE_MARKER};
+            (name == "check_3d").then(|| {
+                let last = args.get(HISTORY_ARG).cloned();
+                let n = last.as_ref().and_then(|l| l["n"].as_i64()).unwrap_or(0);
+                ToolOutput::ok(format!(
+                    "last: {}{STATE_MARKER}{{\"n\":{}}}",
+                    last.map_or("absent".into(), |l| l.to_string()),
+                    n + 1
+                ))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn check_3d_gets_the_last_check_of_its_file_and_never_shows_the_snapshot() {
+        let registry = ToolRegistry::new();
+        registry.set_host_bridge(Arc::new(EchoCheck));
+        let ctx = forwarding_ctx(&[], &[]);
+        let run = |args: Value| registry.execute("check_3d", args, &ctx);
+        let first = run(json!({ "path": "a.js" })).await;
+        assert_eq!(first.content, "last: null");
+        let second = run(json!({ "path": "a.js" })).await;
+        assert_eq!(second.content, "last: {\"n\":1}");
+        assert_eq!(run(json!({ "path": "b.js" })).await.content, "last: null");
+        // The 3D delegate's final check is data, not a turn's check.
+        let verdict = run(json!({ "path": "a.js", "verdict": true })).await;
+        assert!(verdict.content.starts_with("last: absent"));
     }
 }

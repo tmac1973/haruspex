@@ -358,11 +358,12 @@ pub fn delegate_3d_system_prompt(native: bool) -> String {
         );
         lines
     };
-    let how_check = if native {
-        "- Run `check_3d` with `glb: false` after every change, and look at the sheet: the shape, proportions and colours must match the task. Check each clip with clip: <name>."
+    let first_check = if native {
+        "- Run `check_3d` with `glb: false` as soon as the module builds: write a rough first version, check it, then add detail."
     } else {
-        "- Run `check_3d` after every change, and look at the sheet: the shape, proportions and colours must match the task. Check each clip with clip: <name>."
+        "- Run `check_3d` as soon as the module builds: write a rough first version, check it, then add detail."
     };
+    let how_check = "- Run `check_3d` after every change, and look at the sheet: the shape, proportions and colours must match the task. Check each clip with clip: <name>.";
     let mut lines: Vec<String> = vec![
         intro.into(),
         String::new(),
@@ -378,7 +379,10 @@ pub fn delegate_3d_system_prompt(native: bool) -> String {
     lines.push(String::new());
     lines.push(format!("Rig, for an asset that moves: {RIG_RULE}"));
     lines.push(String::new());
-    lines.push("The animation module:".into());
+    lines.push(
+        "The animation module, only when the task asks for clips or motion (a still asset has none: write no animation module):"
+            .into(),
+    );
     lines.extend(ANIM_MODULE_RULES.iter().map(|s| s.to_string()));
     lines.extend(CLIP_MOTION_RULES.iter().map(|s| s.to_string()));
     lines.push(
@@ -386,7 +390,9 @@ pub fn delegate_3d_system_prompt(native: bool) -> String {
     );
     lines.push(String::new());
     lines.push("How to work:".into());
+    lines.push(first_check.into());
     lines.push(how_check.into());
+    lines.push("- From the second check on, the report says what changed since the last one. \"Nothing changed since the last check\" means your edit did not change the asset: read the file before checking again.".into());
     lines
         .push("- You are done when `check_3d` reports no errors and the asset looks right.".into());
     lines.push("- Nobody will answer questions: decide, and say what you assumed.".into());
@@ -418,7 +424,10 @@ pub fn delegate_3d_first_message(
             },
             files.module
         ),
-        format!("- Animation module: {}", files.anim),
+        format!(
+            "- Animation module, only if the task asks for clips: {}",
+            files.anim
+        ),
     ];
     match &files.glb {
         Some(glb) => lines.push(format!("- GLB: {glb}")),
@@ -1590,7 +1599,9 @@ mod tests {
             RIG_RULE,
             "`export default function animate(THREE, object, kit)`",
             "Keep clips in the animation module",
+            "Run `check_3d` as soon as the module builds",
             "Run `check_3d` after every change, and look at the sheet",
+            "Nothing changed since the last check",
             "You are done when `check_3d` reports no errors",
             "Nobody will answer questions: decide, and say what you assumed.",
             "At most 4,000 characters",
@@ -1612,6 +1623,9 @@ mod tests {
         }
         assert!(!prompt.contains("run_command"));
         assert!(!prompt.contains("delegate("));
+        assert!(prompt.contains(
+            "The animation module, only when the task asks for clips or motion (a still asset has none: write no animation module):"
+        ));
     }
 
     #[test]
@@ -1619,6 +1633,7 @@ mod tests {
         let prompt = delegate_3d_system_prompt(true);
         assert!(prompt.contains("native Three.js"));
         assert!(prompt.contains("glb: false"));
+        assert!(prompt.contains("Run `check_3d` with `glb: false` as soon as the module builds"));
         assert!(prompt.contains("You may write only two files"));
         assert!(prompt.contains("import * as THREE from 'three'"));
         assert!(!prompt.contains("You may write only three files"));
@@ -1639,7 +1654,7 @@ mod tests {
                 "",
                 "Files:",
                 "- Build module: assets/goblin.js",
-                "- Animation module: assets/goblin.anim.js",
+                "- Animation module, only if the task asks for clips: assets/goblin.anim.js",
                 "- GLB: assets/goblin.glb",
             ]
             .join("\n")

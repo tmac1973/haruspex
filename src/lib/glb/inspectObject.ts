@@ -4,10 +4,10 @@
  * Three.js mode inside the sandboxed kit (`helpers/three/kitEntry.ts`).
  */
 import type { AnimationClip } from 'three';
-import { formatReport } from '#lib/glb/format.ts';
+import { formatBrief, formatReport } from '#lib/glb/format.ts';
 import { disposeTree, type LoadedGlb, type Three } from '#lib/glb/load.ts';
 import { inspectMotion, type MotionOptions } from '#lib/glb/motion.ts';
-import { clipProblems, formatClip, formatClipLines } from '#lib/glb/motionFormat.ts';
+import { clipNotes, clipProblems, formatClip, formatClipLines } from '#lib/glb/motionFormat.ts';
 import { renderMotionSheet } from '#lib/glb/motionSheet.ts';
 import { inspectGlb, type Bounds, type GlbReport } from '#lib/glb/report.ts';
 import { closeUpBounds, renderSheet } from '#lib/glb/sheet.ts';
@@ -27,6 +27,12 @@ export interface ObjectCheckOptions extends MotionOptions {
 export interface ObjectCheck {
 	report: GlbReport;
 	text: string;
+	/**
+	 * The report in brief, for a clean pass (`formatBrief`): set when no clip
+	 * has a problem. A host may show it in place of `text` when nothing else
+	 * failed.
+	 */
+	brief?: string;
 	/** The render sheet, or null when WebGL couldn't draw it. */
 	png: string | null;
 	/** The clip the sheet shows moving, when one was asked for. */
@@ -82,7 +88,7 @@ export function describeObject(
 	report: GlbReport,
 	opts: ObjectCheckOptions,
 	normalisedFrom?: Bounds
-): Pick<ObjectCheck, 'text' | 'png' | 'clip' | 'closeUp' | 'clipProblems'> | GlbProblems {
+): Pick<ObjectCheck, 'text' | 'brief' | 'png' | 'clip' | 'closeUp' | 'clipProblems'> | GlbProblems {
 	const asked = whatToShow(THREE, gltf, report, opts);
 	if ('problems' in asked) {
 		disposeTree(gltf.scene);
@@ -96,15 +102,27 @@ export function describeObject(
 			? renderMotionSheet(THREE, gltf.scene, anim, motion.fastest)
 			: renderSheet(THREE, gltf.scene, close?.bounds ?? report.bounds, !!close);
 	disposeTree(gltf.scene);
+	const clipDetail = motion ? formatClip(motion, png !== null) : undefined;
 	const formatted = formatReport(report, {
 		normalisedFrom,
 		clipLines: formatClipLines(clips),
-		clipDetail: motion ? formatClip(motion, png !== null) : undefined,
+		clipDetail,
 		clip: anim?.name
 	});
-	const text = close?.note ? `${formatted}\n${close.note}` : formatted;
+	const withNote = (t: string) => (close?.note ? `${t}\n${close.note}` : t);
 	const problems = clips.flatMap((c) => clipProblems(c).map((p) => `Clip "${c.name}": ${p}.`));
-	return { text, png, clip: anim?.name, closeUp: close?.label, clipProblems: problems };
+	const notes = clips.flatMap((c) => clipNotes(c).map((n) => `- ${c.name}: ${n}.`));
+	const brief = problems.length
+		? undefined
+		: withNote(formatBrief(report, { normalisedFrom, clipNotes: notes, clipDetail }));
+	return {
+		text: withNote(formatted),
+		brief,
+		png,
+		clip: anim?.name,
+		closeUp: close?.label,
+		clipProblems: problems
+	};
 }
 
 /** Inspect and render a live Three.js object + clips, then dispose of it. */

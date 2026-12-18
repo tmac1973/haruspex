@@ -5,6 +5,7 @@
  * model sees the sheet (`Check3dHost`). No model, no network, no Tauri.
  */
 import { checkGlb, type GlbCheck, type GlbProblems } from '#lib/glb/check.ts';
+import { diffLine, parseSnapshot, snapshotOf } from '#lib/glb/checkDiff.ts';
 import type { ClipFlags } from '#lib/glb/motion.ts';
 import type { GlbReport } from '#lib/glb/report.ts';
 import {
@@ -32,6 +33,46 @@ import {
 import { resolveShellPath } from '#lib/utils/shellPath.ts';
 
 export { CHECK_3D_DESCRIPTION, CHECK_3D_PARAMETERS };
+
+/**
+ * The argument a host that keeps history passes the last check of the same
+ * file under (`HISTORY_ARG` in haruspex-core's `tools/check3d_history.rs`):
+ * its snapshot, or null when there was none. Present, it asks for the new
+ * snapshot back, on the reply's last line after `STATE_MARKER`, which the host
+ * takes off before anyone reads the text.
+ */
+export const HISTORY_ARG = '__haruspex_last_check';
+/** What the snapshot line starts with (`STATE_MARKER` in core). */
+export const STATE_MARKER = '\n[check_3d state] ';
+
+/** What a call knows about the last check of its file. */
+interface History {
+	/** Whether the host keeps history, and so wants the snapshot back. */
+	keeps: boolean;
+	last: ReturnType<typeof parseSnapshot>;
+}
+
+/**
+ * The report a passing call gives: the brief one when nothing failed, the
+ * diff since the last check after its first line, and for a host that keeps
+ * history the new snapshot.
+ */
+function withHistory(
+	lines: string[],
+	report: GlbReport,
+	full: string,
+	brief: string | undefined,
+	ok: boolean,
+	history: History
+): string {
+	const body = ok && brief ? brief : full;
+	const [first, ...rest] = lines;
+	if (!history.keeps) return [first, ...rest.map((l) => (l === full ? body : l))].join('\n');
+	const now = snapshotOf(report);
+	const diff = history.last ? [diffLine(history.last, now)] : [];
+	const text = [first, ...diff, ...rest.map((l) => (l === full ? body : l))].join('\n');
+	return `${text}${STATE_MARKER}${JSON.stringify(now)}`;
+}
 
 /** What a host gives a call: its files, its frame and its model's eyes. */
 export interface Check3dHost {
@@ -131,7 +172,11 @@ async function animModuleBeside(build: string, io: LoadIo): Promise<string | nul
 }
 
 /** Run one `check_3d` call in native Three.js mode (`glb: false`). */
-async function runNative3d(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Check3dReply> {
+async function runNative3d(
+	a: ParsedCheck3dArgs,
+	host: Check3dHost,
+	history: History
+): Promise<Check3dReply> {
 	const io: LoadIo = { read: host.read, cwd: host.cwd, runFrame: host.runFrame };
 	host.onProgress?.('Checking');
 	const run = await loadModuleRun({ build: a.path, anim: a.anim }, io, host.signal, {
@@ -172,9 +217,10 @@ async function runNative3d(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Che
 		...missingLine(run.missing).map((l) => `- ${l}`),
 		...(checked.clipProblems ?? []).map((l) => `- ${l}`)
 	];
+	const ok = problems.length === 0;
 	return {
-		text: lines.join('\n'),
-		ok: problems.length === 0,
+		text: withHistory(lines, checked.report, checked.text, checked.brief, ok, history),
+		ok,
 		problems,
 		png: checked.png ?? undefined
 	};
@@ -187,7 +233,8 @@ function glbReply(
 	checked: GlbCheck,
 	line: string,
 	sheetPath: string,
-	host: Check3dHost
+	host: Check3dHost,
+	history: History
 ): Check3dReply {
 	const sees = checked.png !== null && host.attachSheet(sheetPath, checked.png);
 	const lines = [
@@ -204,9 +251,10 @@ function glbReply(
 		...(checked.invalid ?? []),
 		...(checked.clipProblems ?? []).map((l) => `- ${l}`)
 	];
+	const ok = problems.length === 0;
 	return {
-		text: lines.join('\n'),
-		ok: problems.length === 0,
+		text: withHistory(lines, checked.report, checked.text, checked.brief, ok, history),
+		ok,
 		problems,
 		png: checked.png ?? undefined
 	};
@@ -217,9 +265,11 @@ export async function runCheck3d(
 	args: Record<string, unknown>,
 	host: Check3dHost
 ): Promise<Check3dReply> {
-	const a = parseCheck3dArgs(args);
+	const { [HISTORY_ARG]: last, ...rest } = args;
+	const history: History = { keeps: HISTORY_ARG in args, last: parseSnapshot(last) };
+	const a = parseCheck3dArgs(rest);
 	if (typeof a === 'string') return { error: a };
-	if (a.native) return runNative3d(a, host);
+	if (a.native) return runNative3d(a, host, history);
 	const got = await source(a, host);
 	if ('error' in got || 'text' in got) return got;
 
@@ -233,7 +283,7 @@ export async function runCheck3d(
 	const target = MODULE.test(a.path) || checked.normalisedFrom ? a.out : undefined;
 	const wrote = await writeGlb(a.path, target, checked.bytes, host);
 	if ('error' in wrote) return wrote;
-	return glbReply(a, got, checked, wrote.line, target ?? a.path, host);
+	return glbReply(a, got, checked, wrote.line, target ?? a.path, host, history);
 }
 
 /**

@@ -33,15 +33,15 @@ Ask as usual: "make a goblin with a walk cycle for assets/goblin.glb" (for a `.g
 | `label`  | the card's name; otherwise "3D: " and the file name                                   |
 | `wait`   | wait for the report in the same turn, when the next step needs the finished asset     |
 
-The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. With a `.glb` path, it writes only three files: the build module and animation module beside the `.glb` (`goblin.js`, `goblin.anim.js`) and the `.glb` itself. With a `.js`/`.mjs` path, it runs in native Three.js mode (`check_3d` with `glb: false`) and writes only two files (`hero.js` and `hero.anim.js`), with no `.glb`. Any other write is refused. It has no shell, web or subtasks.
+The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. With a `.glb` path, it writes the build module beside it (`goblin.js`), the `.glb`, and an animation module (`goblin.anim.js`) only when the task asks for clips. With a `.js`/`.mjs` path, it runs in native Three.js mode (`check_3d` with `glb: false`) and writes `hero.js`, and `hero.anim.js` for clips, with no `.glb`. Any other write is refused. It has no shell, web or subtasks.
 
-It runs in the background: the agent's turn goes on, or ends, and you can keep talking to it. The report arrives as a new turn, shown as **Subtask finished**, which the agent answers. With `wait`, the turn waits for the report instead. While it runs, its files belong to it: the agent, other sessions on the folder, and a second `delegate_3d` call can't write them.
+It runs in the background: the agent's turn goes on, or ends, and you can keep talking. The report arrives as a new turn, shown as **Subtask finished**, which the agent answers. With `wait`, the turn waits for the report instead. While it runs, its files belong to it: the agent, other sessions on the folder, and a second `delegate_3d` call can't write them.
 
 To change an asset, the agent calls again with the same path once the first call has finished. The delegate is told the modules exist, and edits them.
 
 ## When it's done
 
-The delegate works until `check_3d` reports no errors. When it stops, Haruspex runs the same check on the files on disk. If that fails, or the module was never written, the delegate is sent back once to fix it. At the round or cost limit it stops and gives its report without another check of its own. The agent is told which limit stopped it, and doesn't start another delegate on that asset unless you ask.
+The delegate runs `check_3d` as soon as its module builds, then after each change, until it reports no errors. When it stops, Haruspex runs the same check on the files on disk. If that fails, or the module was never written, the delegate is sent back once to fix it. At the round or cost limit it stops and gives its report without another check of its own. The agent is told which limit stopped it, and doesn't start another delegate on that asset unless you ask.
 
 The agent then gets the delegate's report (files, size, parts, clips, problems left, what it assumed), **Final check: clean** or **Final check: errors remain** with the errors, the files written and the cost. The final render sheet comes with it when the session's model reads images.
 
