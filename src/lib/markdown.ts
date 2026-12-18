@@ -27,6 +27,11 @@ hljs.registerLanguage('ts', typescript);
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('bash', bash);
 hljs.registerLanguage('sh', bash);
+hljs.registerLanguage('shell', bash);
+hljs.registerLanguage('zsh', bash);
+// No fish grammar ships with highlight.js; bash's colours its commands,
+// strings and variables well enough.
+hljs.registerLanguage('fish', bash);
 hljs.registerLanguage('json', json);
 hljs.registerLanguage('css', css);
 hljs.registerLanguage('html', xml);
@@ -39,14 +44,17 @@ hljs.registerLanguage('powershell', powershell);
 hljs.registerLanguage('ps1', powershell);
 hljs.registerLanguage('pwsh', powershell);
 
-// Code-block languages that get a Run/Paste card in the Shell tab. PowerShell
+// Code-block languages that get a Run/Paste card in the Shell tab: whatever
+// shell the session runs, since the model labels a block after it (`fish` in
+// a fish session) as often as it follows the prompt's `bash`. PowerShell
 // (Windows) joins the bash family here so its suggestions are runnable too.
-const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'powershell', 'ps1', 'pwsh']);
+const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'fish', 'powershell', 'ps1', 'pwsh']);
 
 // Languages whose multi-line blocks we split into one card per command. The
 // splitter's heuristics (heredocs, continuations, control flow) are bash-aware,
-// so PowerShell blocks are left intact as a single card.
-const SPLITTABLE_SHELL_LANGS = new Set(['bash', 'sh', 'shell']);
+// with fish's block words added to SHELL_CONTROL_RE, so PowerShell blocks are
+// left intact as a single card.
+const SPLITTABLE_SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'fish']);
 
 function renderShellHeaderExtras(text: string): string {
 	const risk = classifyShellRisk(text);
@@ -207,7 +215,8 @@ const marked = new Marked({
 			const ref = activeLinker?.(text) ?? null;
 			return ref ? pathButton(ref, `<code>${escapeHtml(text)}</code>`) : false;
 		},
-		code({ text, lang }: { text: string; lang?: string }) {
+		code({ text, lang: rawLang }: { text: string; lang?: string }) {
+			const lang = rawLang?.toLowerCase();
 			// A shell block that's just a list of independent one-line commands
 			// gets split into one code-block per command, so each command gets
 			// its own Run/Paste button and its own risk classification. This
@@ -229,8 +238,10 @@ const marked = new Marked({
 
 // Shell keywords / line shapes that mean the block is more than a flat list
 // of independent commands — splitting it per line would break the construct.
+// The second group is fish's: its blocks close with `end`, and a line that
+// starts with `and` / `or` runs on the previous line's status.
 const SHELL_CONTROL_RE =
-	/^(for|while|until|if|then|else|elif|fi|do|done|case|esac|function|select|in)\b/;
+	/^(for|while|until|if|then|else|elif|fi|do|done|case|esac|function|select|in|begin|switch|end|and|or)\b/;
 
 /**
  * Does this line end while still inside an open single/double quote? That

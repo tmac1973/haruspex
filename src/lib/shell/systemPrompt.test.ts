@@ -37,6 +37,12 @@ describe('shell system prompts under fish', () => {
 		}
 	});
 
+	it('ask for fish-labelled command blocks in both modes', () => {
+		for (const code of [true, false]) {
+			expect(promptFor(ctx('/usr/bin/fish', 'fish'), code)).toContain('fenced fish code blocks');
+		}
+	});
+
 	it('say nothing about fish for bash', () => {
 		for (const code of [true, false]) {
 			expect(promptFor(ctx('/bin/bash', 'bash'), code)).not.toContain('fish');
