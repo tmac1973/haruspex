@@ -398,6 +398,22 @@ impl McpSupervisor {
             .await
     }
 
+    /// What a connect already under way for `id` came to: `Ok` once it is up,
+    /// its error if it failed or was stopped.
+    async fn outcome_of(id: &str, status: &Mutex<SidecarStatus>) -> Result<(), String> {
+        // The other connect has its own deadline; this one only outlasts it.
+        let deadline = tokio::time::Instant::now() + timing::NEGOTIATION_DEADLINE * 2;
+        loop {
+            match status.lock().await.clone() {
+                SidecarStatus::Ready => return Ok(()),
+                SidecarStatus::Error(e) => return Err(e),
+                SidecarStatus::Starting if tokio::time::Instant::now() < deadline => {}
+                _ => return Err(format!("server {id} did not connect")),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     /// Connect to a server reached over HTTP rather than spawned.
     ///
     /// Everything after negotiation is identical, so this shares the handle
@@ -414,31 +430,40 @@ impl McpSupervisor {
         proxy: Option<&crate::proxy::ProxyConfig>,
         proxy_use: crate::proxy::ProxyUse,
     ) -> Result<(), String> {
-        {
-            let servers = self.servers.lock().await;
+        // Checked and claimed under one lock. At launch the app's auto-start
+        // and the window both connect every saved server, so a second connect
+        // can arrive while the first is negotiating: it waits for that one and
+        // takes its result, and one that finds the server up has nothing to do.
+        let status = {
+            let mut servers = self.servers.lock().await;
             if let Some(existing) = servers.get(id) {
-                let status = existing.status.lock().await;
-                if !matches!(*status, SidecarStatus::Stopped | SidecarStatus::Error(_)) {
-                    return Err(format!("server {id} is already connected"));
+                let current = existing.status.lock().await.clone();
+                match current {
+                    SidecarStatus::Ready => return Ok(()),
+                    SidecarStatus::Starting => {
+                        let pending = existing.status.clone();
+                        drop(servers);
+                        return Self::outcome_of(id, &pending).await;
+                    }
+                    _ => {}
                 }
             }
-        }
-
-        let status = Arc::new(Mutex::new(SidecarStatus::Starting));
-        let log = new_log_buffer();
-        self.servers.lock().await.insert(
-            id.to_string(),
-            ServerHandle {
-                status: status.clone(),
-                log,
-                pid: None,
-                session: None,
-                connection: None,
-                companion: CompanionStatus::Unknown,
-                consecutive_timeouts: 0,
-                folder: None,
-            },
-        );
+            let status = Arc::new(Mutex::new(SidecarStatus::Starting));
+            servers.insert(
+                id.to_string(),
+                ServerHandle {
+                    status: status.clone(),
+                    log: new_log_buffer(),
+                    pid: None,
+                    session: None,
+                    connection: None,
+                    companion: CompanionStatus::Unknown,
+                    consecutive_timeouts: 0,
+                    folder: None,
+                },
+            );
+            status
+        };
 
         match tokio::time::timeout(
             timing::NEGOTIATION_DEADLINE,
@@ -1808,6 +1833,26 @@ mod tests {
         let app = axum::Router::new().route("/mcp", axum::routing::post(mcp));
         tokio::spawn(async move { axum::serve(listener, app).await });
         format!("http://{addr}/mcp")
+    }
+
+    #[tokio::test]
+    async fn two_connects_at_once_both_end_connected() {
+        let url = serve_sign_in_at_call().await;
+        let sup = McpSupervisor::new(None);
+        let http = super::super::http::HttpConfig::bearer(&url, None);
+        let never = crate::proxy::ProxyUse::Never;
+        let (a, b) = tokio::join!(
+            sup.connect_remote("g", &http, None, None, never),
+            sup.connect_remote("g", &http, None, None, never)
+        );
+        assert_eq!((a, b), (Ok(()), Ok(())));
+        assert_eq!(sup.status("g").await, SidecarStatus::Ready);
+        // And one that finds it up leaves it as it is.
+        sup.connect_remote("g", &http, None, None, never)
+            .await
+            .unwrap();
+        assert_eq!(sup.list_tools("g").await.unwrap().len(), 1);
+        let _ = sup.stop("g").await;
     }
 
     #[tokio::test]
