@@ -61,17 +61,17 @@ share. All are built from unmodified upstream sources, pinned in
 `scripts/media-versions.sh` and `scripts/build-media.sh`, which is the complete
 build recipe:
 
-| Component | Upstream | License |
-| --- | --- | --- |
-| FFmpeg (libav*, ffmpeg, ffprobe) | <https://github.com/FFmpeg/FFmpeg> | [GPL v3 or later](https://www.gnu.org/licenses/gpl-3.0.html): built with `--enable-gpl --enable-version3`, no `--enable-nonfree` |
-| x264 | <https://code.videolan.org/videolan/x264> | GPL v2 or later |
-| LAME | <https://sourceforge.net/projects/lame/> | LGPL v2 or later |
-| dav1d | <https://code.videolan.org/videolan/dav1d> | BSD 2-Clause |
-| Opus | <https://opus-codec.org/> | BSD 3-Clause |
-| libvpx | <https://chromium.googlesource.com/webm/libvpx> | BSD 3-Clause, with Google's VP8/VP9 patent grant |
-| MLT (libmlt, melt and its modules) | <https://github.com/mltframework/mlt> | LGPL v2.1 or later; the qt6, plusgpl and normalize modules are GPL |
-| Qt 6 (qtbase, qtsvg) | <https://download.qt.io/archive/qt/> | LGPL v3 |
-| libxml2 | <https://gitlab.gnome.org/GNOME/libxml2> | MIT |
+| Component                          | Upstream                                        | License                                                                                                                          |
+| ---------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| FFmpeg (libav*, ffmpeg, ffprobe)   | <https://github.com/FFmpeg/FFmpeg>              | [GPL v3 or later](https://www.gnu.org/licenses/gpl-3.0.html): built with `--enable-gpl --enable-version3`, no `--enable-nonfree` |
+| x264                               | <https://code.videolan.org/videolan/x264>       | GPL v2 or later                                                                                                                  |
+| LAME                               | <https://sourceforge.net/projects/lame/>        | LGPL v2 or later                                                                                                                 |
+| dav1d                              | <https://code.videolan.org/videolan/dav1d>      | BSD 2-Clause                                                                                                                     |
+| Opus                               | <https://opus-codec.org/>                       | BSD 3-Clause                                                                                                                     |
+| libvpx                             | <https://chromium.googlesource.com/webm/libvpx> | BSD 3-Clause, with Google's VP8/VP9 patent grant                                                                                 |
+| MLT (libmlt, melt and its modules) | <https://github.com/mltframework/mlt>           | LGPL v2.1 or later; the qt6, plusgpl and normalize modules are GPL                                                               |
+| Qt 6 (qtbase, qtsvg)               | <https://download.qt.io/archive/qt/>            | LGPL v3                                                                                                                          |
+| libxml2                            | <https://gitlab.gnome.org/GNOME/libxml2>        | MIT                                                                                                                              |
 
 On Linux, libva, libdrm and libvpl (MIT) are linked in for hardware encoding.
 Every component's licence text ships in `binaries/media/LICENSES/`, and each
@@ -85,7 +85,7 @@ Every component's licence text ships in `binaries/media/LICENSES/`, and each
 | pdfmake        | <https://github.com/bpampuch/pdfmake>            | [MIT](https://github.com/bpampuch/pdfmake/blob/master/LICENSE)                 |
 | Roboto (font)  | <https://github.com/googlefonts/roboto-2>        | [Apache-2.0](https://github.com/googlefonts/roboto-2/blob/main/LICENSE)        |
 
-The 3D helper's checks (`src/lib/glb/validate.ts`) run the Khronos glTF
+The 3D helper's checks (the `3d_model_checker_core` package's `glb/validate`) run the Khronos glTF
 Validator, from the `gltf-validator` npm package, unmodified, in the app's
 webview. It is compiled from Dart, so it also carries code from the Dart SDK
 and Dart packages under BSD-style licenses; the package's `NOTICES` file lists

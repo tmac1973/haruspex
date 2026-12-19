@@ -7,7 +7,7 @@
 //! turns share one session id) under [`HISTORY_ARG`]; the tool says what
 //! changed and puts the new snapshot on its reply's last line, after
 //! [`STATE_MARKER`], which is taken off here before anything else reads the
-//! reply. The snapshot itself is the tool's (`src/lib/glb/checkDiff.ts`):
+//! reply. The snapshot itself is the tool's (`3d_model_checker_core`'s `glb/checkDiff.ts`):
 //! this only stores it.
 //!
 //! A failed check sends no snapshot, so the next one compares with the last
@@ -26,7 +26,7 @@ use crate::tools::delegates::ToolOutput;
 pub const TOOL: &str = "check_3d";
 
 /// The argument the last snapshot goes under (`HISTORY_ARG` in
-/// `src/lib/helpers/three/call.ts`): null when there is none yet.
+/// `3d_model_checker_core`'s `three/call.ts`): null when there is none yet.
 pub const HISTORY_ARG: &str = "__haruspex_last_check";
 
 /// What the snapshot line starts with (`STATE_MARKER` in `call.ts`).

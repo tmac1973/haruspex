@@ -8,7 +8,7 @@
  *   node scripts/drive/motion-sheet.mjs --build module.js out.glb
  *     runs a build module with the bundled kit and writes its GLB.
  *
- * The first bundles `motion-sheet-entry.ts` (the app's own src/lib/glb code)
+ * The first bundles `motion-sheet-entry.ts` (the 3D core package's glb code)
  * with esbuild; the second needs the kit, built by `npm run build:three-kit`.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

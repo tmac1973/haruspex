@@ -5,8 +5,8 @@
  */
 
 import type { AnimationClip, AnimationMixer, Mesh, Object3D } from 'three';
-import { disposeTree } from '#lib/glb/load.ts';
-import { rigOf, trackNodes, type Rig } from '#lib/glb/rig.ts';
+import { disposeTree } from '3d_model_checker_core/glb/load';
+import { rigOf, trackNodes, type Rig } from '3d_model_checker_core/glb/rig';
 
 export interface GlbStats {
 	meshes: number;

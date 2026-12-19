@@ -1,47 +1,22 @@
 #!/usr/bin/env node
-// Build static/helpers/three-kit.js: three, GLTFExporter and the modelling
-// kit as one classic (IIFE) script, for build modules run by check_3d in the
-// sandboxed artifact page (src/lib/helpers/three/kitEntry.ts). Skipped when
-// the output is newer than three and the kit's sources.
-import { existsSync, readdirSync, statSync } from 'node:fs';
+// Copy static/helpers/three-kit.js: three, GLTFExporter and the modelling kit
+// as one classic (IIFE) script, for build modules run by check_3d in the
+// sandboxed artifact page. The 3D core package builds it
+// (`3d_model_checker_core/three-kit.js`); this puts it where the app serves
+// it. Skipped when the copy is newer than the package.
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const entry = join(root, 'src/lib/helpers/three/kitEntry.ts');
+const src = createRequire(import.meta.url).resolve('3d_model_checker_core/three-kit.js');
 const outDir = join(root, 'static/helpers');
 const out = join(outDir, 'three-kit.js');
-const glbSources = readdirSync(join(root, 'src/lib/glb'))
-	.filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
-	.map((f) => join(root, 'src/lib/glb', f));
-const inputs = [
-	entry,
-	join(root, 'src/lib/helpers/three/merge.ts'),
-	join(root, 'src/lib/helpers/three/noise.ts'),
-	...glbSources,
-	join(root, 'node_modules/three/package.json'),
-	fileURLToPath(import.meta.url)
-];
 
 const mtime = (p) => (existsSync(p) ? statSync(p).mtimeMs : 0);
-if (existsSync(out) && inputs.every((p) => mtime(p) < mtime(out))) process.exit(0);
+if (mtime(src) < mtime(out)) process.exit(0);
 
-await build({
-	configFile: false,
-	logLevel: 'warn',
-	resolve: { alias: { '#lib': join(root, 'src/lib') } },
-	build: {
-		lib: {
-			entry,
-			formats: ['iife'],
-			name: 'HaruspexThreeKitBundle',
-			fileName: () => 'three-kit.js'
-		},
-		outDir,
-		emptyOutDir: false,
-		minify: true,
-		copyPublicDir: false
-	}
-});
+mkdirSync(outDir, { recursive: true });
+copyFileSync(src, out);
 console.warn(`three-kit: wrote ${out}`);

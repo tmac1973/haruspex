@@ -318,7 +318,7 @@ async fn drive(
 }
 
 /// What the sheet is listed under for the model: the file the call checked
-/// (`check3dFile` in `src/lib/helpers/three/output.ts`, near enough).
+/// (`check3dFile` in `3d_model_checker_core`'s `three/output.ts`, near enough).
 fn sheet_label(args: &Value) -> String {
     let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim);
     text("out")

@@ -21,8 +21,8 @@
  * The 3D models job's judge (`judgeModel`) runs here too, through
  * `window.__hxJudgeModel`: it only reads, and its server refuses writes.
  */
-import { runCheck3d, type Check3dHost, type Check3dReply } from '#lib/helpers/three/call.ts';
-import type { LoadIo } from '#lib/helpers/three/load.ts';
+import { runCheck3d, type Check3dHost, type Check3dReply } from '3d_model_checker_core/three/call';
+import type { LoadIo } from '3d_model_checker_core/three/load';
 import { modelFiles, type ModelFiles } from '#lib/models3d/spec/paths.ts';
 import type { ModelEntry } from '#lib/models3d/spec/types.ts';
 import { judgeModel, type ModelStage, type ModelVerdict } from '#lib/models3d/verdict.ts';

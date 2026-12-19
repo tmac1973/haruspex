@@ -10,7 +10,7 @@
  */
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { UnlistenFn } from '@tauri-apps/api/event';
-import type { LoadIo } from '#lib/helpers/three/load.ts';
+import type { LoadIo } from '3d_model_checker_core/three/load';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { readViewerBytes } from '#lib/editor/viewerFile.ts';
 import { judgeSerialized, type JudgeRunInput } from '#lib/sandbox/check3dRunner.ts';

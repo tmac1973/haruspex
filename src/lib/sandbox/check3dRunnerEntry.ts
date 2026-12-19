@@ -10,7 +10,7 @@ import {
 	type JudgeRunInput,
 	type SerializedVerdict
 } from '#lib/sandbox/check3dRunner.ts';
-import type { Check3dReply } from '#lib/helpers/three/call.ts';
+import type { Check3dReply } from '3d_model_checker_core/three/call';
 
 declare global {
 	interface Window {
