@@ -119,7 +119,7 @@ Read more: integrations
 The assistant looks up contacts in your address books, read-only.
 
 Tab: Chat
-Required settings: Settings → Integrations → Calendar & Contacts → add a server account, or Settings → MCP servers → Add from the catalog → Google Workspace with Google Contacts
+Required settings: Settings → Integrations → Calendar & Contacts → add a server account
 
 Prompt:
 

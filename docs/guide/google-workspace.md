@@ -48,5 +48,5 @@ To change your choice, remove the products and add them again.
 - With **Read only**, a tool that changes things fails even when you turn it on.
 - The servers run at Google: what the assistant gives their tools goes to Google, parts of your conversation included.
 - Files other people share with you show up too, and the assistant reads them like your own. A stranger can share a file with anyone, so treat what it says with care.
-- Contacts only reads. It finds your own contacts, not your organisation's directory.
+- Contacts only reads. It finds your own contacts, not your organisation's directory, and gives back each one's name and email address only: Google's server returns no phone numbers or postal addresses. For those, add your contacts as a CardDAV account (see the `integrations` page).
 - Home's meetings card doesn't read Google Calendar through this card. Give it Google Calendar's secret iCal address under Settings → Integrations → Calendar & Contacts (see the `integrations` page). Sign in with Google is no longer offered there.
