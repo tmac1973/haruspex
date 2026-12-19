@@ -26,6 +26,7 @@ import { mcpDefaultTools } from '#lib/agent/tools/_mcpNames.ts';
 import { adoptStoredApprovals, forgetServerApprovals } from '#lib/stores/mcpApproval.svelte.ts';
 import { getSettings, mcpServersSaved, startableMcpServers } from '#lib/stores/settings.ts';
 import { forgetMcpSecrets } from '#lib/stores/mcpSecrets.ts';
+import { signInKey } from '#lib/stores/mcpSuites.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { signInFromBrowser } from '#lib/stores/mcpBrowserSignIn.ts';
@@ -115,9 +116,14 @@ export async function signInMcpServer(
 	return { ...config, storedSecrets };
 }
 
-/** Stop a sign-in that is waiting for the browser. */
-export function cancelMcpSignIn(serverId: string): void {
-	void callRpc('mcp_remote_sign_in_cancel', { id: serverId }).catch((e: unknown) =>
+/**
+ * Stop a sign-in that is waiting for the browser. The app files it under the
+ * server's sign-in group when it shares one; a browser names the server, and
+ * its host looks the group up.
+ */
+export function cancelMcpSignIn(config: McpServerConfig): void {
+	const id = isTauriRuntime() ? signInKey(config) : config.id;
+	void callRpc('mcp_remote_sign_in_cancel', { id }).catch((e: unknown) =>
 		console.warn('mcp: could not cancel a sign-in:', errMessage(e))
 	);
 }
@@ -475,7 +481,8 @@ export async function stopMcpServer(serverId: string): Promise<void> {
  */
 export async function removeMcpServer(
 	serverId: string,
-	saved: McpServerConfig | null = null
+	saved: McpServerConfig | null = null,
+	sharesSignIn = false
 ): Promise<void> {
 	await stopMcpServer(serverId);
 	forgetServerApprovals(serverId);
@@ -494,13 +501,15 @@ export async function removeMcpServer(
 	}
 	// Ask the service to end the sign-in too, so Haruspex is not left listed
 	// in its settings with a grant nothing holds. Best effort.
-	if (config && isSignedIn(config)) {
+	// A sign-in other servers of its group still use stays, at the service
+	// and here.
+	if (config && isSignedIn(config) && !sharesSignIn) {
 		const ended = isTauriRuntime()
 			? invoke('mcp_remote_sign_out', { config, proxy: getSettings().proxy })
 			: callRpc('mcp_remote_sign_out', { id: config.id });
 		await ended.catch((e: unknown) => console.warn('mcp: could not end a sign-in:', errMessage(e)));
 	}
-	if (config) void forgetMcpSecrets(config);
+	if (config) void forgetMcpSecrets(config, sharesSignIn);
 	delete configs[serverId];
 	delete states[serverId];
 	delete manifests[serverId];

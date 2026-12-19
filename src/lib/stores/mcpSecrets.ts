@@ -10,6 +10,7 @@
 import { getSettings, setMcpServers } from '#lib/stores/settings.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { deleteSecret, keepSecret, secretStoreAvailable, setSecret } from '#lib/stores/secrets.ts';
+import { SIGN_IN_KEYS, signInKey } from '#lib/stores/mcpSuites.ts';
 
 export function mcpSecretKey(serverId: string, key: string): string {
 	return `mcp:${serverId}:${key}`;
@@ -120,9 +121,17 @@ export function hasMcpSecret(config: McpServerConfig, key: string): boolean {
 	return (config.secrets[key] ?? '').trim() !== '' || !!config.storedSecrets?.includes(key);
 }
 
-/** Delete every secret a server kept. Called when the server is removed. */
-export async function forgetMcpSecrets(config: McpServerConfig): Promise<void> {
-	for (const key of config.storedSecrets ?? []) await deleteSecret(mcpSecretKey(config.id, key));
+/**
+ * Delete every secret a server kept. Called when the server is removed. A
+ * sign-in is kept under its group's key when it shares one, and stays while
+ * `keepSignIn` says another server of the group still uses it.
+ */
+export async function forgetMcpSecrets(config: McpServerConfig, keepSignIn = false): Promise<void> {
+	for (const key of config.storedSecrets ?? []) {
+		const signIn = SIGN_IN_KEYS.includes(key);
+		if (signIn && keepSignIn) continue;
+		await deleteSecret(mcpSecretKey(signIn ? signInKey(config) : config.id, key));
+	}
 }
 
 /** Move secrets still inline in the settings into the store. Runs at every

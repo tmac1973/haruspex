@@ -33,10 +33,18 @@
 	import {
 		catalogEntryId,
 		loadInstalledManifests,
+		isSignedIn,
 		probeCompanion,
 		showRunningMcpServers,
-		startMcpServer
+		startMcpServer,
+		stopMcpServer
 	} from '#lib/stores/mcpServers.svelte.ts';
+	import {
+		groupPeers,
+		shareSignIn,
+		suiteServers,
+		type SuiteAccess
+	} from '#lib/stores/mcpSuites.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { refreshUpdateStatuses } from '#lib/stores/mcpUpdate.svelte.ts';
 	import { newId } from '#lib/utils/id.ts';
@@ -220,6 +228,38 @@
 		showRemote = false;
 	}
 
+	/**
+	 * A suite's card: a server for each member picked, sharing one sign-in.
+	 * Started at once, so each row shows Sign in straight away.
+	 */
+	function addSuite(members: CatalogEntry[], access: SuiteAccess): void {
+		const added = suiteServers(members, access, newId);
+		if (added.length === 0) return;
+		persist([...servers, ...added]);
+		showCatalog = false;
+		for (const server of added) void startMcpServer(server, entryFor(server));
+	}
+
+	/**
+	 * Keep a row's change, and give the other servers of its sign-in group
+	 * the same sign-in: one that just signed in connects, one that was
+	 * signed out stops and shows Sign in.
+	 */
+	function changeServer(next: McpServerConfig): void {
+		const before = new Map(servers.map((s) => [s.id, isSignedIn(s)]));
+		const replaced = servers.map((s) => (s.id === next.id ? next : s));
+		const { servers: all, moved } = shareSignIn(replaced, next);
+		persist(all);
+		for (const peer of moved) {
+			if (isSignedIn(peer) === before.get(peer.id)) continue;
+			const entry = entryFor(peer);
+			void (async () => {
+				if (!isSignedIn(peer)) await stopMcpServer(peer.id);
+				await startMcpServer(peer, entry);
+			})();
+		}
+	}
+
 	function entryFor(config: McpServerConfig): CatalogEntry | null {
 		const entryId = catalogEntryId(config);
 		return entryId ? (catalog.find((e) => e.id === entryId) ?? null) : null;
@@ -328,6 +368,7 @@
 			{progress}
 			{installingId}
 			oninstall={install}
+			onaddsuite={addSuite}
 			oncancel={cancelInstall}
 		/>
 	</Modal>
@@ -381,7 +422,8 @@
 			{config}
 			entry={entryFor(config)}
 			own={ownOnly}
-			onchange={(next) => persist(servers.map((s) => (s.id === next.id ? next : s)))}
+			sharesSignIn={groupPeers(servers, config).length > 0}
+			onchange={changeServer}
 			onremove={() => persist(servers.filter((s) => s.id !== config.id))}
 		/>
 	{/if}

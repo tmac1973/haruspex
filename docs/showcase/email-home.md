@@ -170,6 +170,24 @@ The assistant searches your workspace with Notion's tools, reads the notes it fi
 
 Read more: mcp-servers
 
+## Find a file in your Google Drive
+
+Add Google Workspace from the catalog, tick the products you use, and sign in once with a Google client you make for yourself. The assistant can then search your Drive and read your Docs, Sheets and Slides, and look at your Calendar and Tasks. Read only is the default; tools that change things stay off until you turn them on.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → Google Workspace → Add, then Sign in
+
+Prompt:
+
+> Find the budget spreadsheet I worked on last week and tell me which line went over.
+
+Example output:
+
+The assistant searches your Drive with Google's tools, reads the spreadsheet it finds, and names the lines that ran over and by how much.
+<!-- media: Chat answering from a Google Sheet, beside the signed-in Google Drive and Google Sheets server cards -->
+
+Read more: google-workspace
+
 ## See what's on your plate in Linear
 
 Add Linear from the catalog's sign-in servers and approve Haruspex on Linear's page. The assistant can then read your issues, projects, cycles and documents. Tools that change anything stay off until you turn them on.

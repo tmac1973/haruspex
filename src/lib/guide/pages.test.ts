@@ -71,6 +71,7 @@ const PAGES = [
 	'textures',
 	'integrations',
 	'mcp-servers',
+	'google-workspace',
 	'email',
 	'cameras',
 	'camera-chat',

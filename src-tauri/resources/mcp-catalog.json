@@ -164,6 +164,205 @@
         "maintainer": "isaacphi/mcp-gdrive",
         "license": "MIT",
         "firstParty": false
+      },
+      "replacedBy": "google"
+    },
+    {
+      "id": "google",
+      "name": "Google Workspace",
+      "description": "Drive, Docs, Sheets, Slides, Calendar and Tasks through Google's own MCP servers, with one sign-in.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "layers",
+      "acquisition": {
+        "kind": "suite",
+        "members": [
+          "google-drive",
+          "google-docs",
+          "google-sheets",
+          "google-slides",
+          "google-calendar",
+          "google-tasks"
+        ]
+      },
+      "setup": [
+        {
+          "kind": "instruction",
+          "title": "Make a Google client for yourself",
+          "text": "Google lets no app sign in to these servers on its own, so you make a client that only works for your account. Open the link, choose Desktop app, keep \"Use this client for an AI-powered agent\" ticked, and download the client's JSON file.",
+          "link": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+        }
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "description": "Search and read the files in your Google Drive.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "layers",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://drivemcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/drive.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/drive"
+        ]
+      },
+      "defaultTools": [
+        "search_files",
+        "read_file_content",
+        "get_file_metadata",
+        "list_recent_files"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-docs",
+      "name": "Google Docs",
+      "description": "Read your Google Docs.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "document",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://docsmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/documents.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/documents"
+        ]
+      },
+      "defaultTools": [
+        "read_doc"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-sheets",
+      "name": "Google Sheets",
+      "description": "Read the values and layout of your Google Sheets.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "table",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://sheetsmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/spreadsheets.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/spreadsheets"
+        ]
+      },
+      "defaultTools": [
+        "get_values",
+        "get_spreadsheet"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-slides",
+      "name": "Google Slides",
+      "description": "Read your Google Slides presentations.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "layers",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://slidesmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/presentations.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/presentations"
+        ]
+      },
+      "defaultTools": [
+        "read_presentation",
+        "read_slide_page"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-calendar",
+      "name": "Google Calendar",
+      "description": "Read your Google Calendar events and find free times.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "checklist",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://calendarmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/calendar.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/calendar"
+        ]
+      },
+      "defaultTools": [
+        "list_calendars",
+        "list_events",
+        "search_events",
+        "get_event",
+        "suggest_time"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-tasks",
+      "name": "Google Tasks",
+      "description": "Read your Google Tasks lists.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "checklist",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/tasks.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/tasks"
+        ]
+      },
+      "defaultTools": [
+        "list_task_lists",
+        "list_tasks",
+        "get_task"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
       }
     },
     {

@@ -81,6 +81,16 @@ describe('MCP secrets', () => {
 		expect(state.stored.size).toBe(0);
 	});
 
+	it("are deleted from a sign-in group's key, unless the group still uses them", async () => {
+		const grouped = server({ signInGroup: 'g1', storedSecrets: ['oauth', 'oauthClient'] });
+		state.stored.set('mcp:g1:oauth', 'tokens');
+		state.stored.set('mcp:g1:oauthClient', 'client');
+		await forgetMcpSecrets(grouped, true);
+		expect(state.stored.size).toBe(2);
+		await forgetMcpSecrets(grouped);
+		expect(state.stored.size).toBe(0);
+	});
+
 	it('move out of the settings at startup, once', async () => {
 		setMcpServers([server({ secrets: { token: 'ghp_old', empty: '' } })]);
 		await migrateMcpSecrets();

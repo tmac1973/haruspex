@@ -43,4 +43,9 @@ blockedVersions: Array<BlockedVersion>,
  * song from Suno's free plan is for non-commercial use only. Shown,
  * not acted on, since the limit depends on the user's plan.
  */
-terms?: Terms, };
+terms?: Terms, 
+/**
+ * The entry that takes this one's place. Not offered for adding, but a
+ * server already added from it keeps working.
+ */
+replacedBy?: string, };

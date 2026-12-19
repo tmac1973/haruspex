@@ -225,6 +225,7 @@ mod tests {
             provenance: None,
             blocked_versions: Vec::new(),
             terms: None,
+            replaced_by: None,
         }
     }
 

@@ -1236,16 +1236,23 @@ async fn call(
         }
         // Server ids are unique across the server, so a sign-in waiting for
         // one is that server's owner's.
+        // A server sharing a sign-in group waits under the group's key.
         "mcp_remote_sign_in_wait" => {
             let a: McpLogs = parse(args)?;
             not_their_sign_in(&caller, db, own_file, &a.id)?;
-            crate::mcp::oauth::wait_from_browser(&a.id).await?;
+            let file = own_caller(&caller).map(|_| own_file()).transpose()?;
+            let own = own_caller(&caller).zip(file.as_ref());
+            let key = mcp_rpc::sign_in_key(db, own, &a.id)?;
+            crate::mcp::oauth::wait_from_browser(&key).await?;
             Ok(Value::Null)
         }
         "mcp_remote_sign_in_cancel" => {
             let a: McpLogs = parse(args)?;
             not_their_sign_in(&caller, db, own_file, &a.id)?;
-            crate::mcp::oauth::cancel(&a.id);
+            let file = own_caller(&caller).map(|_| own_file()).transpose()?;
+            let own = own_caller(&caller).zip(file.as_ref());
+            let key = mcp_rpc::sign_in_key(db, own, &a.id)?;
+            crate::mcp::oauth::cancel(&key);
             Ok(Value::Null)
         }
         "mcp_remote_sign_out" => {

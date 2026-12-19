@@ -9,7 +9,7 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each shows its setup first.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno, GitHub (sign in) and Google Workspace, hosted, nothing installed; see the `google-workspace` page) or **Needs an app** (Blender, Godot). Each shows its setup first.
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one.
 
@@ -29,7 +29,7 @@ From a browser on Remote control, or `haruspex-server`, Settings → MCP servers
 
 ## Sign in to a hosted server
 
-A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it; **Sign in** returns if it lapses.
+A server that wants you to sign in, such as Notion or Linear, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it; **Sign in** returns if it lapses.
 
 From another device's browser, the page opens in a new tab. If the service sends that tab to a `127.0.0.1` page that won't load (GitHub (sign in), your own app), paste its address into the card and click **Finish**.
 

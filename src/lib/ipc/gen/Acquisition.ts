@@ -59,4 +59,13 @@ scopes?: Array<string>,
  * Google's Workspace servers do (#1605): without this the row shows
  * it ready and the model's first call fails.
  */
-signInFirst?: boolean, };
+signInFirst?: boolean, 
+/**
+ * What its sign-in asks for when the user picks Read and edit in a
+ * suite's card. Absent, the entry offers reading only.
+ */
+editScopes?: Array<string>, } | { "kind": "suite", 
+/**
+ * The remote entries it adds, in the order the card lists them.
+ */
+members: Array<string>, };
