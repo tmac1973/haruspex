@@ -39,7 +39,7 @@ The message opens in **Review email** with no recipient yet. Its text is Markdow
 
 ## Write to your contacts
 
-With a contacts account connected (Google, or a CardDAV server: see the `integrations` page), **To** and **Cc** in **Review email** suggest contacts as you type a name or an address. Use ↑ and ↓ to choose and Enter or Tab to add one, or click it; Esc closes the list. A contact is added with their name, as `Sam Lee <sam@example.com>`.
+With a contacts account connected (a CardDAV server: see the `integrations` page), **To** and **Cc** in **Review email** suggest contacts as you type a name or an address. Use ↑ and ↓ to choose and Enter or Tab to add one, or click it; Esc closes the list. A contact is added with their name, as `Sam Lee <sam@example.com>`.
 
 You can also ask the assistant to "email Sam the notes" by name. It looks the name up in your contacts. If the name fits more than one address, the assistant asks which one; if it fits none, it asks for the address.
 

@@ -123,9 +123,8 @@ npm-debug.log*
 /e2e/app/output/
 /e2e/drive-output/
 
-# Haruspex's Google OAuth desktop client (see docs/google-sign-in.md). Not
-# confidential by Google's rules, but kept out of git so secret scanning
-# does not flag it; release CI writes it from a repository secret.
+# Haruspex's retired Google OAuth desktop client (#1605): nothing reads it
+# now, but a checkout may still hold one, and it must stay out of git.
 /src-tauri/google-oauth.json
 /src-tauri/github-oauth.json
 

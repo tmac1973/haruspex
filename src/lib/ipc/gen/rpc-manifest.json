@@ -47,23 +47,6 @@
       ]
     },
     {
-      "name": "google_sign_in_available",
-      "args": null,
-      "channel": null,
-      "ret": "boolean",
-      "imports": []
-    },
-    {
-      "name": "google_sign_in",
-      "args": "GoogleSignInArgs",
-      "channel": null,
-      "ret": "GoogleSignIn",
-      "imports": [
-        "GoogleSignIn",
-        "GoogleSignInArgs"
-      ]
-    },
-    {
       "name": "google_sign_out",
       "args": "DavAccountArgs",
       "channel": null,

@@ -345,8 +345,6 @@ export const IPC = {
 	get_whisper_logs: 'get_whisper_logs',
 	get_whisper_model_path: 'get_whisper_model_path',
 	get_whisper_status: 'get_whisper_status',
-	google_sign_in: 'google_sign_in',
-	google_sign_in_available: 'google_sign_in_available',
 	google_sign_out: 'google_sign_out',
 	hardware_detect: 'hardware_detect',
 	has_any_model: 'has_any_model',

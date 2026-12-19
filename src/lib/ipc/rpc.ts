@@ -100,8 +100,6 @@ import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
-import type { GoogleSignIn } from '#lib/ipc/gen/GoogleSignIn.ts';
-import type { GoogleSignInArgs } from '#lib/ipc/gen/GoogleSignInArgs.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderCreateArgs } from '#lib/ipc/gen/HostFolderCreateArgs.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
@@ -455,12 +453,6 @@ export const rpc = {
 	},
 	generation_spend_reset(): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_reset);
-	},
-	google_sign_in(args: GoogleSignInArgs): Promise<GoogleSignIn> {
-		return callRpc<GoogleSignIn>(IPC.google_sign_in, { ...args });
-	},
-	google_sign_in_available(): Promise<boolean> {
-		return callRpc<boolean>(IPC.google_sign_in_available);
 	},
 	google_sign_out(args: DavAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.google_sign_out, { ...args });

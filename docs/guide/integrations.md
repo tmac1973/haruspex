@@ -15,17 +15,18 @@ Go to Settings → Integrations → Email and click **Add email account**. With 
 
 Settings → Integrations → Calendar & Contacts. Access is read-only: the assistant can list and search events and look up contacts, but never changes anything.
 
-- **Sign in with Google** opens Google in your browser. **Remove** also revokes access at Google.
 - **Add a server account** is for CalDAV/CardDAV servers such as Nextcloud, Fastmail, iCloud, Radicale, Baikal and Synology. Enter your address or server URL, username and app password, then **Check** lists your calendars and address books. If your server is not found, fill in **Calendar URL** or **Contacts URL** by hand.
 - **Add a calendar link** takes an iCal address (`https://…` or `webcal://…`). One link is one calendar, with no contacts. Anyone with the link can read the calendar, so Haruspex stores it like a password.
 
 To find the link:
 
-- **Google Calendar:** Settings → your calendar → Integrate calendar → **Secret address in iCal format**.
+- **Google Calendar:** Settings → your calendar → Integrate calendar → **Secret address in iCal format**. Home's meetings card reads Google Calendar this way.
 - **Outlook:** Settings → Calendar → Shared calendars → Publish a calendar, then copy the ICS link.
 - **iCloud:** share the calendar as a Public Calendar and copy its link.
 
-From a browser on haruspex-server, **Sign in with Google** opens Google in a new tab. After you allow access, that tab ends on a `127.0.0.1` page that doesn't load: copy its address from the address bar, paste it into the box under the button, and click **Finish**. A server set up with a Google client of its own brings you back by itself, with nothing to paste.
+For the assistant to read Google Calendar and Google Contacts, add Google Workspace in Settings → MCP servers instead (see the `google-workspace` page).
+
+**Sign in with Google** is gone from here. A Google account you signed in to before says it moved, and serves nothing: click **Remove**, which also revokes its access at Google, then add Google Workspace.
 
 ## Add an MCP server
 

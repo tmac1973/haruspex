@@ -61,10 +61,7 @@ usage: haruspex-server [options]
                     label or id; it needs Allow sending in Settings →
                     Integrations → Email); default: the first that has it
   --google-client FILE
-                    sign in to Google calendars with this OAuth client (the
-                    JSON Google Cloud Console downloads) in place of the
-                    built-in one; a Web client whose redirect is
-                    https://ADDRESS/oauth/callback needs no pasted address
+                    retired with Sign in with Google: accepted, and ignored
   --pair NAME       add a device and print a link that pairs a browser with it
                     (a server with no users only)
   --admin           with --pair: the device administers the server (every
@@ -147,7 +144,8 @@ pub struct Options {
     pub notify_email_to: Option<String>,
     /// `--notify-email-account`: the admin account they're sent from.
     pub notify_email_account: Option<String>,
-    /// `--google-client`: an OAuth client of the server's own for Google.
+    /// `--google-client`: once an OAuth client of the server's own for Google.
+    /// Retired with Sign in with Google; still read so an old config starts.
     pub google_client: Option<PathBuf>,
     /// Where users' own folders are made (`workspaces`).
     pub workspaces: Option<PathBuf>,

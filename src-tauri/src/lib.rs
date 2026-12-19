@@ -1628,8 +1628,6 @@ command_groups! {
         integrations::mcp::commands::mcp_install_addon,
         integrations::mcp::commands::mcp_run_setup_command,
         integrations::dav::commands::dav_discover_collections,
-        integrations::dav::google::google_sign_in_available,
-        integrations::dav::google::google_sign_in,
         integrations::dav::google::google_sign_out,
         integrations::dav::commands::dav_search_contacts,
         integrations::dav::commands::dav_get_contact,

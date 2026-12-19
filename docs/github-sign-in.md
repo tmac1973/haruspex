@@ -28,8 +28,7 @@ matched by the authorization server's `issuer` (`built_in_client`).
 
 ## The client
 
-`build.rs` compiles it in from `src-tauri/github-oauth.json`, the same shape as
-Google's (`docs/google-sign-in.md`):
+`build.rs` compiles it in from `src-tauri/github-oauth.json`:
 
 ```json
 {
