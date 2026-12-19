@@ -604,6 +604,8 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("image_test_stop", HostRpcAccess::Drive),
     ("music_test_generation", HostRpcAccess::Drive),
     ("music_test_stop", HostRpcAccess::Drive),
+    ("sound_test_generation", HostRpcAccess::Drive),
+    ("sound_test_stop", HostRpcAccess::Drive),
     ("comfy_json", HostRpcAccess::Drive),
     ("comfy_model_catalogue", HostRpcAccess::Read),
     ("comfy_can_install_directly", HostRpcAccess::Drive),
@@ -1004,6 +1006,21 @@ async fn call(
         )),
         "music_test_generation" => {
             to_json(crate::host_tools::media::music::test_clip(&media()?, (db, &user()?)).await?)
+        }
+        "sound_test_generation" => {
+            let a: CallId = parse(args)?;
+            let (host, db, user) = (media()?, db.clone(), user()?);
+            // In a task of its own: a page that closes mid-test would
+            // otherwise leave the job on the server, never deleted.
+            let task = tokio::spawn(async move {
+                crate::host_tools::media::sound::test_sound(&host, (&db, &user), &a.id).await
+            });
+            to_json(task.await.map_err(|e| format!("The test stopped: {e}"))??)
+        }
+        "sound_test_stop" => {
+            let a: CallId = parse(args)?;
+            let key = crate::host_tools::media::test_runs::sound_key(&a.id);
+            to_json(crate::host_tools::media::test_runs::stop(&key))
         }
         "openrouter_key_status" => {
             let a: KeyOnly = parse(args)?;

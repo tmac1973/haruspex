@@ -108,3 +108,23 @@ pub async fn audio_cache_import(
     let owner = (conversation_id.as_deref(), code_session_id.as_deref());
     import_audio_in(&db, &dir, &working_dir, &path, owner, &overrides).await
 }
+
+/// Settings → Sound effects' Make a test sound: one take on the saved model
+/// `id`, kept in the audio cache. Its hash.
+#[tauri::command]
+pub async fn sound_test_generation(
+    app: AppHandle,
+    db: State<'_, crate::db::InstanceDb>,
+    user: State<'_, UserDb>,
+    id: String,
+) -> Result<String, String> {
+    let host = crate::host_tools::media::media_host(&app);
+    crate::host_tools::media::sound::test_sound(&host, (&db, &user), &id).await
+}
+
+/// Stop the test sound on `id`. False when none is being made.
+#[tauri::command]
+pub fn sound_test_stop(id: String) -> bool {
+    use crate::host_tools::media::test_runs;
+    test_runs::stop(&test_runs::sound_key(&id))
+}

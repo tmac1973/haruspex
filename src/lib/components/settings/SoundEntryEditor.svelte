@@ -1,10 +1,14 @@
 <script lang="ts">
 	/**
 	 * One sound model in Settings → Sound effects: its name, server, key and
-	 * model (one of the server's sound instances), and a Probe that asks the
-	 * server.
+	 * model (one of the server's sound instances), a Probe that asks the
+	 * server, and a test sound.
 	 */
+	import { audioSrc } from '#lib/audio/url.ts';
+	import AudioPlayer from '#lib/components/AudioPlayer.svelte';
 	import Tooltip from '#lib/components/Tooltip.svelte';
+	import { callRpc } from '#lib/ipc/transport.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import EntryProbeActions from '#lib/components/settings/EntryProbeActions.svelte';
 	import ServerAddress from '#lib/components/settings/ServerAddress.svelte';
@@ -66,6 +70,41 @@
 	});
 
 	const modelOptions = $derived(withSavedModel(ed.model, serverModels));
+
+	// --- Test sound -------------------------------------------------------------
+
+	let generating = $state(false);
+	let stopped = false;
+	let testError = $state('');
+	let testHash = $state('');
+	let elapsed = $state(0);
+
+	/** One take on this model as saved. Rust makes it in the window and in a browser alike. */
+	async function testSound() {
+		if (generating) {
+			stopped = true;
+			void callRpc('sound_test_stop', { id: entry.id }).catch((e: unknown) => {
+				testError = errMessage(e);
+			});
+			return;
+		}
+		generating = true;
+		stopped = false;
+		testError = '';
+		testHash = '';
+		elapsed = 0;
+		const started = Date.now();
+		const tick = setInterval(() => (elapsed = Math.round((Date.now() - started) / 1000)), 1000);
+		try {
+			testHash = await callRpc<string>('sound_test_generation', { id: entry.id });
+		} catch (e) {
+			// Stopped: nothing went wrong.
+			if (!stopped) testError = errMessage(e);
+		} finally {
+			clearInterval(tick);
+			generating = false;
+		}
+	}
 </script>
 
 <div class="fields">
@@ -129,6 +168,21 @@
 	<ToolchestModels kind="sound" {instances} baseUrl={ed.url.trim()} />
 {/if}
 
+<div class="actions">
+	<button
+		onclick={testSound}
+		disabled={!generating && (!ed.url.trim() || !ed.model)}
+		title="Makes one 3-second take. A stopped model starts first, which can take a minute."
+	>
+		{generating ? 'Stop' : 'Make a test sound'}
+	</button>
+	{#if generating}<span class="detail">Making it… {elapsed} s</span>{/if}
+	{#if testError}<span class="detail bad">{testError}</span>{/if}
+</div>
+{#if testHash}
+	<AudioPlayer src={audioSrc(testHash) ?? ''} title="Test sound" />
+{/if}
+
 <style>
 	.fields {
 		display: grid;
@@ -141,5 +195,22 @@
 	.fields input {
 		width: 100%;
 		min-width: 0;
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+		margin-top: 6px;
+	}
+
+	.detail {
+		font-size: 0.85em;
+		color: var(--text-muted, #888);
+	}
+
+	.detail.bad {
+		color: var(--error, #c33);
 	}
 </style>

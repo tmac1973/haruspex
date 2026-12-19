@@ -1182,6 +1182,8 @@ command_groups! {
         media_http::media_root_release,
         media_http::media_url,
         media_commands::fs_save_cached_image,
+        media_commands::sound_test_generation,
+        media_commands::sound_test_stop,
         media_commands::fs_save_cached_audio,
     ]
     camera_video_group [
