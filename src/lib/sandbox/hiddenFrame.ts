@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { artifactUrl } from '#lib/sandbox/artifactUrl.ts';
 import { runFrameAt } from '#lib/sandbox/frameAt.ts';
-import type { FrameOptions } from '#lib/helpers/three/frame.ts';
+import type { FrameOptions } from '3d_model_checker_core/three/frame';
 
 /**
  * Run model-written HTML in a sandboxed, off-screen iframe on the

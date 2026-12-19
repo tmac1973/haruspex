@@ -1,8 +1,8 @@
 //! The models spec: what a 3D run makes. Guided planning writes it, the
 //! models job reads it, and the report and the judge hold each model against
 //! it. Ports `src/lib/models3d/spec/types.ts`, `paths.ts` and `parse.ts`, the
-//! rigs, and the clip name rules of `src/lib/glb/clipNames.ts` and
-//! `clipFlags` (`src/lib/glb/motion.ts`).
+//! rigs, and the clip name rules of `3d_model_checker_core`'s `glb/clipNames.ts` and
+//! `clipFlags` (`glb/motion.ts`).
 //!
 //! Like the 2D asset spec it lives in the user's project, so a re-run starts
 //! from the same list and the same style line. Ids follow the asset spec's

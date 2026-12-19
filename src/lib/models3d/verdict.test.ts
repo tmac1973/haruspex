@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
 const runner = vi.hoisted(() => ({ runBuildModule: vi.fn() }));
-vi.mock('#lib/helpers/three/runModule.ts', () => runner);
+vi.mock('3d_model_checker_core/three/runModule', () => runner);
 
-import { clip, pivotRig, turn } from '#lib/glb/motionFixtures.ts';
+import { clip, pivotRig, turn } from '3d_model_checker_core/glb/motionFixtures';
 import { judgeModel } from './verdict';
 import { modelFiles } from '#lib/models3d/spec/paths.ts';
 import type { ModelEntry } from '#lib/models3d/spec/types.ts';

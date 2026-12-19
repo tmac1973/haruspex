@@ -195,7 +195,7 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
 /// The GLB a `check_3d` call writes, if any: `out`, or a build module's own
 /// name with `.glb`. A `.glb` checked without `out`, and a module inspected
 /// with `glb: false`, write nothing (`check3dFile` in
-/// `src/lib/helpers/three/output.ts`).
+/// `3d_model_checker_core`'s `three/output.ts`).
 fn check_3d_writes(args: &Value) -> Option<String> {
     if args.get("glb").and_then(Value::as_bool) == Some(false) {
         return None;

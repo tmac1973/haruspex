@@ -18,13 +18,13 @@ const sources = (dir) =>
 		.filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
 		.map((f) => join(root, dir, f));
 const inputs = [
-	...sources('src/lib/glb'),
 	...sources('src/lib/helpers/three'),
 	...sources('src/lib/models3d'),
 	...sources('src/lib/models3d/spec'),
 	...sources('src/lib/assets/spec'),
 	...sources('src/lib/sandbox'),
 	...sources('src/lib/utils'),
+	join(root, 'node_modules/3d_model_checker_core/package.json'),
 	join(root, 'node_modules/three/package.json'),
 	join(root, 'node_modules/gltf-validator/package.json'),
 	fileURLToPath(import.meta.url)

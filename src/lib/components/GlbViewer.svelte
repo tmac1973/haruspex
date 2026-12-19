@@ -13,7 +13,7 @@
 	import { onMount } from 'svelte';
 	import { mountGlbView, type GlbView } from '#lib/editor/glbViewer.ts';
 	import { readViewerBytes, viewerError } from '#lib/editor/viewerFile.ts';
-	import type { Rig } from '#lib/glb/rig.ts';
+	import type { Rig } from '3d_model_checker_core/glb/rig';
 
 	let { workdir, relPath }: { workdir: string; relPath: string } = $props();
 

@@ -3,7 +3,7 @@
  * writes a Three.js build module and this builds it in the sandbox, exports
  * the GLB and returns a report and a six-view render sheet; or it checks a
  * .glb/.gltf made another way (Blender) and returns the same. No model.
- * The call itself is `#lib/helpers/three/call.ts`; this gives it the app's
+ * The call itself is `3d_model_checker_core`'s `runCheck3d`; this gives it the app's
  * files, its sandboxed frame and the agent's pending images.
  */
 import { assetIo, writeAsset } from '#lib/agent/tools/_assetIo.ts';
@@ -18,9 +18,9 @@ import {
 	HISTORY_ARG,
 	runCheck3d,
 	type Check3dHost
-} from '#lib/helpers/three/call.ts';
-import { MOTION_NOTE, SHEET_NOTE } from '#lib/helpers/three/load.ts';
-import { check3dFile } from '#lib/helpers/three/output.ts';
+} from '3d_model_checker_core/three/call';
+import { MOTION_NOTE, SHEET_NOTE } from '3d_model_checker_core/three/load';
+import { check3dFile } from '3d_model_checker_core/three/output';
 import { runHiddenFrame } from '#lib/sandbox/hiddenFrame.ts';
 
 export { MOTION_NOTE, SHEET_NOTE };

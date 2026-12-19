@@ -16,6 +16,9 @@ export default defineConfig({
 		// shadows jsdom's (Node >= 24), and mocks `@tauri-apps/api/core` for
 		// every file (a file's own vi.mock or vi.unmock wins) — see the file.
 		setupFiles: ['./vitest.setup.ts'],
+		// The 3D core is a package: transform it, so a test's vi.mock of one
+		// of its modules reaches the core's own imports of it.
+		server: { deps: { inline: ['3d_model_checker_core'] } },
 		// Replay a failing order with --sequence.seed=<the seed Vitest prints>.
 		sequence: { shuffle: true }
 	}

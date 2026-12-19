@@ -1,4 +1,4 @@
-import type { FrameControl, FrameOptions } from '#lib/helpers/three/frame.ts';
+import type { FrameControl, FrameOptions } from '3d_model_checker_core/three/frame';
 
 /**
  * Serve `html` somewhere and give back the URL a sandboxed iframe loads it

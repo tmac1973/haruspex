@@ -5,11 +5,11 @@
  * job gates on `done`; the agent gets `text` and the sheets, which are what
  * `check_3d` would have shown it. Writes nothing; the pipeline writes.
  */
-import { checkGlb } from '#lib/glb/check.ts';
-import { HEIGHT_TOLERANCE } from '#lib/glb/report.ts';
-import { disposeTree, loadGlb } from '#lib/glb/load.ts';
-import { inspectMotion, type ClipFlags, type ClipMotion } from '#lib/glb/motion.ts';
-import { clipNotes, clipProblems } from '#lib/glb/motionFormat.ts';
+import { checkGlb } from '3d_model_checker_core/glb/check';
+import { HEIGHT_TOLERANCE } from '3d_model_checker_core/glb/report';
+import { disposeTree, loadGlb } from '3d_model_checker_core/glb/load';
+import { inspectMotion, type ClipFlags, type ClipMotion } from '3d_model_checker_core/glb/motion';
+import { clipNotes, clipProblems } from '3d_model_checker_core/glb/motionFormat';
 import {
 	errorLines,
 	failed,
@@ -20,7 +20,7 @@ import {
 	SHEET_NOTE,
 	type LoadIo,
 	type ModulePaths
-} from '#lib/helpers/three/load.ts';
+} from '3d_model_checker_core/three/load';
 import type { ModelFiles } from '#lib/models3d/spec/paths.ts';
 import type { ModelEntry } from '#lib/models3d/spec/types.ts';
 

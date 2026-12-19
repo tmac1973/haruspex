@@ -26,7 +26,7 @@
 	import MemoryRecallStep from '#lib/components/MemoryRecallStep.svelte';
 	import { MEMORY_RECALL_STEP } from '#lib/agent/memory/stepName.ts';
 	import { splitGrepLine } from '#lib/code/paths.ts';
-	import { check3dFile } from '#lib/helpers/three/output.ts';
+	import { check3dFile } from '3d_model_checker_core/three/output';
 	import { stepImageSrc } from '#lib/code/stepImages.ts';
 
 	hljs.registerLanguage('python', python);

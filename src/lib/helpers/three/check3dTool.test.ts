@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECK_3D_DESCRIPTION, CHECK_3D_PARAMETERS } from '#lib/helpers/three/callArgs.ts';
+import { CHECK_3D_DESCRIPTION, CHECK_3D_PARAMETERS } from '3d_model_checker_core/three/callArgs';
 import tool from './check3dTool.json';
 
 describe('check3dTool.json', () => {

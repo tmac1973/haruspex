@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Write src/lib/helpers/three/check3dTool.json, check_3d's name, description
-// and parameters from callArgs.ts, for the Rust side to include_str!.
+// and parameters from the 3D core's callArgs, for the Rust side to include_str!.
 // check3dTool.test.ts fails when the file drifts; run `npm run
-// export:check3d-tool` then. Needs a Node that strips TypeScript types.
+// export:check3d-tool` then, after a core upgrade too.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'src/lib/helpers/three/check3dTool.json');
 const { CHECK_3D_DESCRIPTION, CHECK_3D_PARAMETERS } = await import(
-	join(root, 'src/lib/helpers/three/callArgs.ts')
+	join(root, 'node_modules/3d_model_checker_core/dist/three/callArgs.js')
 );
 const tool = {
 	name: 'check_3d',

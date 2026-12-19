@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FrameOptions } from '#lib/helpers/three/frame.ts';
+import type { FrameOptions } from '3d_model_checker_core/three/frame';
 import { runFrameAt } from '#lib/sandbox/frameAt.ts';
 
 function options(overrides: Partial<FrameOptions> = {}): FrameOptions {
