@@ -915,12 +915,13 @@ export class ShellSession {
 	private turnRequest(
 		payload: ShellSubmission,
 		sessionId: string,
-		history: TurnHistoryMessage[]
+		history: TurnHistoryMessage[],
+		notice: string | null
 	): ShellSendTurnRequest {
 		const images = payload.images ?? [];
 		return {
 			sessionId,
-			content: payload.body,
+			content: notice ? `[Note from Haruspex] ${notice}\n\n${payload.body}` : payload.body,
 			cwd: payload.currentCwd ?? '',
 			osName:
 				payload.sessionContext.os ||
@@ -975,6 +976,10 @@ export class ShellSession {
 		// The summary and what follows it, less the message this turn sends.
 		const thread = $state.snapshot(this.messages) as ChatMessage[];
 		const history = toTurnHistory(shellModelThread(thread, this.compaction).slice(0, -1));
+		// Core builds the prompt from `history` and `content`, not `turnMessages`:
+		// a stopped or failed turn left its request unanswered, and without this
+		// the model answers it again.
+		const notice = unansweredNotice(thread);
 		const unregisterCheckpoint = this.watchCheckpoints(sessionId, signal);
 		const hosted = startShellHostedTurn({
 			sessionId,
@@ -994,7 +999,7 @@ export class ShellSession {
 				sessionId,
 				signal,
 				startTurn: async () => {
-					const req = this.turnRequest(payload, sessionId, history);
+					const req = this.turnRequest(payload, sessionId, history, notice);
 					const ack = await rpc.shell_send_turn({ req, desktop: hosted.desktop });
 					return ack.turnId;
 				},

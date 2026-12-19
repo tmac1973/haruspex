@@ -947,6 +947,27 @@ describe('what a core Shell turn is sent and reports', () => {
 		expect(req.projectInstructions).toContain('Run make check.');
 	});
 
+	it('tells core a stopped turn was not answered, so the model leaves it', async () => {
+		const s = createShellSession();
+		coreTurn.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+		await s.submitShell({
+			body: 'list the big files',
+			sessionContext: {} as never,
+			currentCwd: '/code/repo',
+			recentHistory: []
+		});
+		expect(s.lastError).toBe('Cancelled.');
+
+		await submit(s);
+		const req = await sentToCore();
+		expect(req.content).toBe(`[Note from Haruspex] ${UNANSWERED_NOTICE}\n\nrun the tests`);
+		expect(req.history).toEqual([{ role: 'user', content: 'list the big files' }]);
+
+		// Once answered, the next turn carries no note.
+		await submit(s);
+		expect((await sentToCore()).content).toBe('run the tests');
+	});
+
 	it('sends no instructions outside a trusted repo', async () => {
 		const s = createShellSession();
 		await submit(s);
