@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.3.2](https://github.com/tmac1973/haruspex/compare/v0.3.1...v0.3.2) (2026-12-19)
+
+
+### Features
+
+* **3d:** check_3d says what changed since the last check, and reports a clean pass briefly ([#1945](https://github.com/tmac1973/haruspex/issues/1945)) ([68c711e](https://github.com/tmac1973/haruspex/commit/68c711edeed6cd66185221f3473f0ac7042a62ab)), refs [#1617](https://github.com/tmac1973/haruspex/issues/1617)
+* **editor:** open files dropped on an editor window ([#1943](https://github.com/tmac1973/haruspex/issues/1943)) ([9d42181](https://github.com/tmac1973/haruspex/commit/9d42181c1e6146f2eed5adc4311c8e102762345d))
+* **home:** show HTML email formatted, and add an Inbox to the Important emails card ([#1965](https://github.com/tmac1973/haruspex/issues/1965)) ([cb5afbe](https://github.com/tmac1973/haruspex/commit/cb5afbe82b73792315ef5ab3d730bb33bf252487))
+* **lists:** rename jobs, select Code sessions, and a row menu for other computers' notebooks ([#1947](https://github.com/tmac1973/haruspex/issues/1947)) ([1016f71](https://github.com/tmac1973/haruspex/commit/1016f7154408372eec7387aa8e2908ec1585a37f)), refs [#1290](https://github.com/tmac1973/haruspex/issues/1290)
+* **mcp:** add Gmail to the Google Workspace card, unticked to begin with ([#1964](https://github.com/tmac1973/haruspex/issues/1964)) ([a84e3a5](https://github.com/tmac1973/haruspex/commit/a84e3a54719a6c1a59cb9b9050a92204d7f5ed36))
+* **mcp:** add Google Workspace to the catalog, with one sign-in for every product ([#1963](https://github.com/tmac1973/haruspex/issues/1963)) ([1c31bb7](https://github.com/tmac1973/haruspex/commit/1c31bb73d575a5b97bc198ba1f739c862bab0b87))
+* **mcp:** sign in to Google's Workspace MCP servers properly ([#1962](https://github.com/tmac1973/haruspex/issues/1962)) ([bd975b4](https://github.com/tmac1973/haruspex/commit/bd975b422d06687c3818c0a0c42d7b760a71dbed))
+* **music:** a list of music models, each call routed to the first that can ([#1953](https://github.com/tmac1973/haruspex/issues/1953)) ([71fc1bd](https://github.com/tmac1973/haruspex/commit/71fc1bd7b2e618d4b8f46dfd2657ae8c9ed4be15))
+* **music:** covers that follow an ABC score, from a file or a song ACE Music made ([#1955](https://github.com/tmac1973/haruspex/issues/1955)) ([1b9910f](https://github.com/tmac1973/haruspex/commit/1b9910fb32bcb846ae863cc1a806378fa87f7803))
+* **music:** read what toolchest says a music model takes, and make songs up to 10 minutes ([#1954](https://github.com/tmac1973/haruspex/issues/1954)) ([743f431](https://github.com/tmac1973/haruspex/commit/743f431bf8b0348e5f9a7de00e626ab4ac4c50d0))
+* **music:** retake an ACE Music song, keeping its start and writing the rest again ([#1957](https://github.com/tmac1973/haruspex/issues/1957)) ([6d0da3b](https://github.com/tmac1973/haruspex/commit/6d0da3b8926e43fbaf57636b89db49083ca37a72))
+* **server:** play a finished render in a browser ([#1937](https://github.com/tmac1973/haruspex/issues/1937)) ([7287325](https://github.com/tmac1973/haruspex/commit/7287325eefb37a55d59f4e112e1dbe1b1b1b2820)), refs [#1753](https://github.com/tmac1973/haruspex/issues/1753)
+
+
+### Bug Fixes
+
+* **camera:** keep a dismissed alert's rule through an open form's save, and drop a stale paused email ([#1940](https://github.com/tmac1973/haruspex/issues/1940)) ([12b59ae](https://github.com/tmac1973/haruspex/commit/12b59ae88e0b37f6dfee19937ff46bc66e5da6da))
+* **chat:** fold a finished picture, song or clip's task card into its step ([#1934](https://github.com/tmac1973/haruspex/issues/1934)) ([e3cfb41](https://github.com/tmac1973/haruspex/commit/e3cfb41240564b32eca80b1ee329964f175e48bf))
+* **chat:** reasoning after a tool round stays out of the answer ([#1936](https://github.com/tmac1973/haruspex/issues/1936)) ([ed0a307](https://github.com/tmac1973/haruspex/commit/ed0a307e8560ea9626d67eb507638d0c2729e825))
+* **inference:** warn when a model needs system RAM, read llama-server's projector, and fix model-eval's search-memory check ([#1946](https://github.com/tmac1973/haruspex/issues/1946)) ([b9bf79b](https://github.com/tmac1973/haruspex/commit/b9bf79b25e67746deedbf74c9fec908a2884953a)), refs [#397](https://github.com/tmac1973/haruspex/issues/397)
+* **music:** match the style_reference refusal and hide the backend hint once one is picked ([#1935](https://github.com/tmac1973/haruspex/issues/1935)) ([2648035](https://github.com/tmac1973/haruspex/commit/26480354911d31740205d9a9cf022e94e5ac0ff9))
+* **music:** send toolchest a WAV of a FLAC or OGG song, show starting, flag short songs ([#1942](https://github.com/tmac1973/haruspex/issues/1942)) ([0d39484](https://github.com/tmac1973/haruspex/commit/0d39484cffdf241fb02adf899023f91020352b43))
+* **peers:** show markdown pictures in another computer's answers ([#1941](https://github.com/tmac1973/haruspex/issues/1941)) ([ed8048e](https://github.com/tmac1973/haruspex/commit/ed8048e8c18db3c4b9aecb5809304e48ea0fab5b))
+* **shell:** give fish and zsh command blocks run and paste buttons ([#1938](https://github.com/tmac1973/haruspex/issues/1938)) ([0ee8885](https://github.com/tmac1973/haruspex/commit/0ee8885f2fb75719302a5dd6503826869bafe5f2))
+* **shell:** tell core when the previous turn went unanswered ([#1961](https://github.com/tmac1973/haruspex/issues/1961)) ([6d74e61](https://github.com/tmac1973/haruspex/commit/6d74e61e66a5e31d0cdc959ca2a964f9f3fe9ef2))
+* **updates:** an AUR install names pacman instead of linking to GitHub ([#1944](https://github.com/tmac1973/haruspex/issues/1944)) ([8358d4f](https://github.com/tmac1973/haruspex/commit/8358d4fa92d99f8fd78d17637ea85d92333f2b5d))
+
+
+### Code Refactoring
+
+* **3d:** check_3d runs on the 3d_model_checker_core package ([#1951](https://github.com/tmac1973/haruspex/issues/1951)) ([1c63f40](https://github.com/tmac1973/haruspex/commit/1c63f4039c66fddf210995f18a93e5736410c8f8))
+* **models:** drop the legacy registry; a retired model finds its projector by name ([#1950](https://github.com/tmac1973/haruspex/issues/1950)) ([a42d25c](https://github.com/tmac1973/haruspex/commit/a42d25c096d017f09f2b61d91418eb0021e78493)), refs [#397](https://github.com/tmac1973/haruspex/issues/397)
+* **music:** seed the music list once at startup, and stop reading the old fields ([#1960](https://github.com/tmac1973/haruspex/issues/1960)) ([4b33949](https://github.com/tmac1973/haruspex/commit/4b33949356b45a1e7866df9940523661bd30c0b0))
+
 ## [0.3.1](https://github.com/tmac1973/haruspex/compare/v0.3.0...v0.3.1) (2026-12-18)
 
 
