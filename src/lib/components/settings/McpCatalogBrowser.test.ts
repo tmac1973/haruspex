@@ -154,11 +154,16 @@ describe('the catalog browser', () => {
 				id: 'google',
 				name: 'Google Workspace',
 				description: 'Google, with one sign-in.',
-				acquisition: { kind: 'suite', members: ['drive', 'calendar'] },
+				acquisition: {
+					kind: 'suite',
+					members: ['drive', 'calendar', 'gmail'],
+					unticked: ['gmail']
+				},
 				defaultTools: []
 			}),
 			google('drive', 'Google Drive'),
 			google('calendar', 'Google Calendar'),
+			google('gmail', 'Gmail'),
 			entry({ id: 'old-google', name: 'Old Google', replacedBy: 'google' })
 		];
 
@@ -195,11 +200,12 @@ describe('the catalog browser', () => {
 		it('adds the members picked, at the access picked', async () => {
 			const onaddsuite = showSuite();
 			await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-			// All picked to begin with; reading is the default.
+			// All but Gmail picked to begin with; reading is the default.
+			expect((screen.getByLabelText('Gmail') as HTMLInputElement).checked).toBe(false);
 			await fireEvent.click(screen.getByLabelText('Google Drive'));
 			await fireEvent.click(screen.getByLabelText('Read and edit'));
 			await fireEvent.click(screen.getByRole('button', { name: 'Add 1' }));
-			expect(onaddsuite).toHaveBeenCalledWith([SUITE[2]], 'edit');
+			expect(onaddsuite).toHaveBeenCalledWith(SUITE[0], [SUITE[2]], 'edit');
 			expect(screen.queryByLabelText('Google Calendar')).toBeNull();
 		});
 

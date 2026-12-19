@@ -39,12 +39,7 @@
 		startMcpServer,
 		stopMcpServer
 	} from '#lib/stores/mcpServers.svelte.ts';
-	import {
-		groupPeers,
-		shareSignIn,
-		suiteServers,
-		type SuiteAccess
-	} from '#lib/stores/mcpSuites.ts';
+	import { addToSuite, groupPeers, shareSignIn, type SuiteAccess } from '#lib/stores/mcpSuites.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { refreshUpdateStatuses } from '#lib/stores/mcpUpdate.svelte.ts';
 	import { newId } from '#lib/utils/id.ts';
@@ -232,10 +227,10 @@
 	 * A suite's card: a server for each member picked, sharing one sign-in.
 	 * Started at once, so each row shows Sign in straight away.
 	 */
-	function addSuite(members: CatalogEntry[], access: SuiteAccess): void {
-		const added = suiteServers(members, access, newId);
+	function addSuite(suite: CatalogEntry, members: CatalogEntry[], access: SuiteAccess): void {
+		const { servers: all, added } = addToSuite(servers, suite, members, access, newId);
 		if (added.length === 0) return;
-		persist([...servers, ...added]);
+		persist(all);
 		showCatalog = false;
 		for (const server of added) void startMcpServer(server, entryFor(server));
 	}

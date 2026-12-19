@@ -181,7 +181,11 @@
           "google-sheets",
           "google-slides",
           "google-calendar",
-          "google-tasks"
+          "google-tasks",
+          "google-gmail"
+        ],
+        "unticked": [
+          "google-gmail"
         ]
       },
       "setup": [
@@ -358,6 +362,38 @@
         "list_task_lists",
         "list_tasks",
         "get_task"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-gmail",
+      "name": "Gmail",
+      "description": "Search and read your Gmail.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "mail",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://gmailmcp.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.readonly"
+        ],
+        "signInFirst": true,
+        "editScopes": [
+          "https://www.googleapis.com/auth/gmail.modify",
+          "https://www.googleapis.com/auth/gmail.settings.basic"
+        ]
+      },
+      "defaultTools": [
+        "search_threads",
+        "get_thread",
+        "get_message",
+        "list_labels",
+        "list_drafts",
+        "get_draft"
       ],
       "provenance": {
         "maintainer": "Google",

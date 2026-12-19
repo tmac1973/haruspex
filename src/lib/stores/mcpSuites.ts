@@ -22,12 +22,24 @@ export type SuiteAccess = 'read' | 'edit';
  * and the user's own app (`OWN_APP_KEY`). Spelled out here, not imported,
  * since `mcpServers.svelte.ts` imports this module; a test holds them equal.
  */
-export const SIGN_IN_KEYS: readonly string[] = ['oauth', 'oauthClient'];
+const OWN_APP = 'oauthClient';
+export const SIGN_IN_KEYS: readonly string[] = ['oauth', OWN_APP];
 
 /** The member entries of `suite`, in the card's order, that the catalog has. */
 export function suiteMembers(suite: CatalogEntry, catalog: CatalogEntry[]): CatalogEntry[] {
 	if (suite.acquisition.kind !== 'suite') return [];
 	return suite.acquisition.members.flatMap((id) => catalog.find((e) => e.id === id) ?? []);
+}
+
+/**
+ * The members a suite's card ticks to begin with: all but the ones it leaves
+ * for the user to ask for (Gmail, which reads all your mail).
+ */
+export function firstPicked(suite: CatalogEntry, catalog: CatalogEntry[]): string[] {
+	const unticked = suite.acquisition.kind === 'suite' ? (suite.acquisition.unticked ?? []) : [];
+	return suiteMembers(suite, catalog)
+		.map((m) => m.id)
+		.filter((id) => !unticked.includes(id));
 }
 
 /** Ids of every entry some suite adds, which the catalog lists only inside it. */
@@ -91,6 +103,42 @@ export function suiteServers(
 				]
 			: []
 	);
+}
+
+/**
+ * `all` with `members` added. Servers this suite already added keep their
+ * sign-in group, and the new ones join it rather than start one of their own:
+ * Google ends a whole grant at once, so a second group on the same client
+ * would be signed out, unseen, by the first one's Sign out. A new member
+ * shows Sign in, which asks for what the group has plus what it needs; the
+ * token that brings serves the whole group, so every member's `oauthScopes`
+ * grows to match. Its own app is the group's already.
+ */
+export function addToSuite(
+	all: McpServerConfig[],
+	suite: CatalogEntry,
+	members: CatalogEntry[],
+	access: SuiteAccess,
+	newId: (prefix: string) => string
+): { servers: McpServerConfig[]; added: McpServerConfig[] } {
+	const ids = suite.acquisition.kind === 'suite' ? suite.acquisition.members : [];
+	const peer = all.find(
+		(c) => c.signInGroup && c.source.kind === 'remote' && ids.includes(c.source.entryId ?? '')
+	);
+	const fresh = suiteServers(members, access, newId);
+	if (!peer?.signInGroup) return { servers: [...all, ...fresh], added: fresh };
+	const group = peer.signInGroup;
+	const scopes = [...(peer.oauthScopes ?? [])];
+	for (const s of scopesFor(members, access)) if (!scopes.includes(s)) scopes.push(s);
+	const ownApp = (peer.storedSecrets ?? []).filter((k) => k === OWN_APP);
+	const added = fresh.map((c) => ({
+		...c,
+		signInGroup: group,
+		oauthScopes: scopes,
+		...(ownApp.length > 0 ? { storedSecrets: ownApp } : {})
+	}));
+	const servers = all.map((c) => (c.signInGroup === group ? { ...c, oauthScopes: scopes } : c));
+	return { servers: [...servers, ...added], added };
 }
 
 /** The id Rust keeps `config`'s sign-in under: its group's, or its own. */
