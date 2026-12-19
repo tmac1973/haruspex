@@ -33,6 +33,7 @@ import { MUSIC_TRACKS, type MusicTask } from '#lib/music/index.ts';
 import { refusalFor } from '#lib/music/route.ts';
 import { BACKGROUND_PARAM } from '#lib/agent/tools/_musicJob.ts';
 import { MAX_TRIM_SECONDS, trimSong } from '#lib/agent/tools/_musicTrim.ts';
+import { parseRetakeArgs } from '#lib/agent/tools/_musicRetake.ts';
 import { finiteOrUndefined, trimmed } from '#lib/utils/coerce.ts';
 import { MAX_EXTEND_SECONDS, extendFields } from '#lib/music/extend.ts';
 
@@ -47,8 +48,11 @@ export const ACTIONS = {
 
 export type EditAction = keyof typeof ACTIONS;
 
-/** Every action the tool takes: the server's, and `trim`, which runs here. */
-const ALL_ACTIONS = [...Object.keys(ACTIONS), 'trim'];
+/**
+ * Every action the tool takes: the server's, `retake`, which starts from the
+ * song's job on its server (`_musicRetake.ts`), and `trim`, which runs here.
+ */
+const ALL_ACTIONS = [...Object.keys(ACTIONS), 'retake', 'trim'];
 
 const DEFAULT_EXTEND_SECONDS = 30;
 
@@ -183,7 +187,9 @@ registerTool({
 							'restyle: the same song in a new style. redo: regenerate start_seconds–end_seconds. ' +
 							'extend: add seconds at the end (or the start). add_instrument: one instrument. ' +
 							'extract_instrument: isolate one part, vocals included. complete: fill in ' +
-							'instruments around it. trim: keep only start_seconds–end_seconds, to use part of a ' +
+							'instruments around it. retake: keep the first start_seconds of a song an ACE Music ' +
+							'model made in the last day and write the rest again. ' +
+							'trim: keep only start_seconds–end_seconds, to use part of a ' +
 							`song (up to ${MAX_TRIM_SECONDS} s) as a source or style_reference.`
 					},
 					caption: {
@@ -204,7 +210,10 @@ registerTool({
 							'restyle only, 0–1: how closely to follow the original. 1 keeps its structure; ' +
 							'about 0.2 is a loose restyle.'
 					},
-					start_seconds: { type: 'number', description: 'redo / trim: where to start. Default 0.' },
+					start_seconds: {
+						type: 'number',
+						description: 'redo / trim: where to start. Default 0. retake: how much to keep.'
+					},
 					end_seconds: {
 						type: 'number',
 						description: 'redo / trim: where to stop. Default the end.'
@@ -253,6 +262,13 @@ registerTool({
 			const source = await resolveSong(trimmed(args.source), 'source', ctx);
 			if (typeof source === 'string') return toolResult(toolError(source));
 			return trimSong(args, source, ctx);
+		}
+		if (action === 'retake') {
+			const source = await resolveSong(trimmed(args.source), 'source', ctx);
+			if (typeof source === 'string') return toolResult(toolError(source));
+			const parsed = await parseRetakeArgs(args, source);
+			if (typeof parsed === 'string') return toolResult(toolError(parsed));
+			return runMusic(parsed, ctx);
 		}
 		if (!(action in ACTIONS)) {
 			return toolResult(toolError(`action must be one of ${ALL_ACTIONS.join(', ')}.`));

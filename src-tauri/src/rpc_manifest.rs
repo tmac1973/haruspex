@@ -1013,6 +1013,7 @@ typed_commands! {
     generation_spend_get() -> GenerationSpend;
     audio_credit(AudioHashArgs) -> Option<haruspex_core::db::AudioCredit>;
     audio_score(AudioHashArgs) -> Option<String>;
+    audio_job(AudioHashArgs) -> Option<haruspex_core::db::AudioJob>;
     command_sandbox_grant_toolchains() -> SandboxProbe;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;

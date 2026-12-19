@@ -99,6 +99,8 @@ export function storeJobFile(
 		credit?: AudioCredit | null;
 		/** Where the job's ABC score is, relative to the server; kept with the song. */
 		scorePath?: string | null;
+		/** The job left on the server for a retake; kept with the song. */
+		job?: { model: string; id: string } | null;
 	}
 ): Promise<StoredAudio> {
 	const base = cfg.baseUrl.replace(/\/+$/, '');
@@ -110,7 +112,8 @@ export function storeJobFile(
 		conversationId: keep.conversationId ?? null,
 		codeSessionId: keep.codeSessionId ?? null,
 		credit: keep.credit ?? null,
-		...(keep.scorePath ? { scoreUrl: `${base}${keep.scorePath}` } : {})
+		...(keep.scorePath ? { scoreUrl: `${base}${keep.scorePath}` } : {}),
+		...(keep.job ? { job: { server: base, ...keep.job } } : {})
 	});
 }
 

@@ -27,7 +27,7 @@ Read more: music, media-skills
 Restyle, redo a stretch, extend, trim, or add or pull out an instrument. Works on a song it made, or an audio file you drop on the message box.
 
 Tab: Chat or Code
-Required settings: Settings → Music generation → Music models with an ACE-Step model (ACE Music makes new songs and score covers); a base model such as ACE-Step 1.5 XL base for instrument changes
+Required settings: Settings → Music generation → Music models with an ACE-Step model (ACE Music makes new songs, score covers and retakes); a base model such as ACE-Step 1.5 XL base for instrument changes
 
 Prompt:
 
@@ -59,6 +59,25 @@ The new song plays in the answer. It has the original's tune and length, sung ov
 <!-- media: two song players, the original and its jazz cover -->
 
 Read more: music-scores, music
+
+## Keep the start, retake the rest
+
+Keep the opening of a song ACE Music made today and have it write everything after again, with the same lyrics, tempo and key.
+
+Tab: Chat or Code
+Required settings: Settings → Music generation → Music models with ACE Music on llama-toolchest
+
+Prompt:
+
+> I love the first 40 seconds of that one. Keep them and try the rest again.
+
+Example output:
+
+A new take plays in the answer. Its first 40 seconds match the original, and the chorus and ending are new.
+
+<!-- media: two song players, the original and the retake -->
+
+Read more: music-scores
 
 ## Make music for a game
 

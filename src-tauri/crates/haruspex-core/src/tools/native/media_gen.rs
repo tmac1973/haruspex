@@ -170,7 +170,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                 "type": "object",
                 "properties": {
                     "source": { "type": "string", "description": "Audio source: 'attached', a haruspex-audio:// URL, or a file path." },
-                    "action": { "type": "string", "description": "Edit operation (e.g. cover, repaint, extract_instrument, add_instrument)." },
+                    "action": { "type": "string", "description": "Edit operation (e.g. restyle, redo, extend, add_instrument, extract_instrument, retake)." },
                     "caption": { "type": "string" },
                     "lyrics": { "type": "string" },
                     "title": { "type": "string" },

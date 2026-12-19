@@ -276,7 +276,35 @@ describe('llama-toolchest music on ACE Music', () => {
 		expect(handles[0].extra).toEqual({
 			keyId: 'k1',
 			creditText: 'ACE Music',
-			creditUrl: 'https://acemusic.ai'
+			creditUrl: 'https://acemusic.ai',
+			retakes: '1'
+		});
+	});
+
+	it('leaves the job on the server for a retake, and keeps its id with the song', async () => {
+		await backend().generate(request);
+		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({
+			job: { server: 'http://box:3000', model: 'ace-gpu2', id: '3f9a1c0d7e2b4a61' }
+		});
+		const calls = httpCalls(vi.mocked(invoke), 'toolchest_json');
+		expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+	});
+
+	it('sends a retake as the source job and how much to keep, and nothing it refuses', async () => {
+		await backend().generate({
+			...request,
+			task: 'retake',
+			sourceJob: 'e66f00',
+			retakeFrom: 30
+		});
+		const post = httpCalls(vi.mocked(invoke), 'toolchest_json').find((c) => c.method === 'POST');
+		expect(post?.body).toEqual({
+			model: 'ace-gpu2',
+			task_type: 'retake',
+			source_job: 'e66f00',
+			retake_from: 30,
+			seed: request.seed,
+			output_format: 'mp3'
 		});
 	});
 

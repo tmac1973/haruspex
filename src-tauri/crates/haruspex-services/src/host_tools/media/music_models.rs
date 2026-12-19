@@ -142,6 +142,7 @@ fn task_phrase(task: &str) -> &'static str {
         "lego" => "add an instrument",
         "extract" => "pull out an instrument",
         "complete" => "complete instruments",
+        "retake" => "retake a song",
         _ => "make a new song",
     }
 }

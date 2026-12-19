@@ -140,15 +140,15 @@ describe('buildEditSynthBody', () => {
 });
 
 describe('tasksFor', () => {
-	it('gives a base model every task', () => {
-		expect(tasksFor('acestep-v15-Base-Q8_0.gguf')).toEqual(MUSIC_TASKS);
+	it("gives a base model every ACE-Step task, and none ACE Music's retake", () => {
+		expect(tasksFor('acestep-v15-Base-Q8_0.gguf')).toEqual(
+			MUSIC_TASKS.filter((t) => t !== 'retake')
+		);
 	});
 
 	it('keeps the instrument tasks off turbo and SFT models', () => {
 		const tasks = tasksFor('acestep-v15-xl-sft-Q8_0.gguf');
-		expect(tasks).toEqual(
-			MUSIC_TASKS.filter((t) => t !== 'lego' && t !== 'extract' && t !== 'complete')
-		);
+		expect(tasks).toEqual(['text2music', 'cover', 'repaint']);
 		expect(tasksFor('acestep-v15-turbo.gguf')).toEqual(tasks);
 	});
 });
