@@ -55,6 +55,12 @@ export interface NormalizedEmailMessage {
 	references: string[];
 }
 
+/** `email_open`: the full message with its HTML part, for Home's reader only. */
+export interface ReaderEmailMessage extends NormalizedEmailMessage {
+	/** Absent for a text-only message or one too large to download whole. */
+	html?: string;
+}
+
 interface EmailSummarizerInput {
 	subject: string;
 	fromName: string;

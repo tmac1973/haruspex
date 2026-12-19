@@ -30,6 +30,7 @@ import {
 } from '#lib/home/github.ts';
 import { DEFAULT_MEETING_HOURS, fetchMeetings, type MeetingsConfig } from '#lib/home/meetings.ts';
 import { fetchWeather, type WeatherConfig } from '#lib/home/weather.ts';
+import { openInboxForJob } from '#lib/home/emailInbox.svelte.ts';
 import { getJobs, type JobType, type Schedule } from '#lib/stores/jobs.svelte.ts';
 import {
 	hasEnabledCalendarAccount,
@@ -115,6 +116,8 @@ export interface CardType {
 	fetch?: (config: Record<string, unknown>) => Promise<unknown>;
 	/** How often a fetched card reads its source. */
 	intervalMinutes?: (config: Record<string, unknown>) => number;
+	/** Items of the card's own in its menu, above Edit job. */
+	menu?: (card: HomeCard) => { label: string; run: () => void }[];
 }
 
 const CARD_TYPES: CardType[] = [
@@ -154,7 +157,20 @@ const CARD_TYPES: CardType[] = [
 		jobType: 'email_digest',
 		notifies: true,
 		itemLabel: (item) => String((item.source as { subject?: string } | undefined)?.subject ?? ''),
-		defaultSchedule: { kind: 'interval', minutes: 30 }
+		defaultSchedule: { kind: 'interval', minutes: 30 },
+		menu: (card) => {
+			const jobId = card.job_id;
+			if (jobId === null) return [];
+			return [
+				{
+					label: 'Inbox',
+					run: () =>
+						void openInboxForJob(jobId).catch((e: unknown) =>
+							console.warn('Inbox: reading the job failed', e)
+						)
+				}
+			];
+		}
 	},
 	{
 		id: 'email_requests',

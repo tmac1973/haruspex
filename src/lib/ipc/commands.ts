@@ -267,6 +267,7 @@ export const IPC = {
 	email_forget_session: 'email_forget_session',
 	email_list_providers: 'email_list_providers',
 	email_list_recent: 'email_list_recent',
+	email_open: 'email_open',
 	email_part_drop: 'email_part_drop',
 	email_part_stage: 'email_part_stage',
 	email_prepare_summary: 'email_prepare_summary',

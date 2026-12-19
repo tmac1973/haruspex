@@ -11,6 +11,7 @@
 //!   SEARCH, FETCH, BODY.PEEK, the kept session, saving to Sent
 //! - `structure` — BODYSTRUCTURE → the text part a preview reads
 //! - `text` — HTML to text and quote stripping
+//! - `reader` — a message with its HTML part, for Home's email reader
 //! - `smtp_client` — lettre sending, and the reply a draft starts from
 //! - `requests` — Research by email: request scan, the Sent-copy check,
 //!   reply lookup and the job's folders
@@ -29,6 +30,7 @@ pub mod notices;
 pub mod parser;
 pub mod parts;
 pub mod provider;
+pub mod reader;
 pub mod request_reply;
 pub mod requests;
 pub mod service;

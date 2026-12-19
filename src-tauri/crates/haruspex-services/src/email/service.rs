@@ -66,6 +66,7 @@ impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
             to: None,
             unseen_only,
             folder,
+            before: None,
         };
         let listed = imap_client::list_recent(&acct, &filters).await?;
         Ok(listed

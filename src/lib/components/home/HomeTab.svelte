@@ -3,6 +3,7 @@
 	import AddCardMenu from '#lib/components/home/AddCardMenu.svelte';
 	import CardFrame from '#lib/components/home/CardFrame.svelte';
 	import SummaryBand from '#lib/components/home/SummaryBand.svelte';
+	import InboxDialog from '#lib/components/home/InboxDialog.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { cardSize, getCardType, isTall, isWide, type CardType } from '#lib/home/cardTypes.ts';
 	import {
@@ -158,6 +159,7 @@
 					onedit={card.job_id === null ? undefined : () => editJob(card.job_id as number)}
 					notify={type?.notifies ? card.notify : null}
 					onnotify={(on) => void setCardNotify(card.id, on)}
+					items={type?.menu?.(card) ?? []}
 					onremove={() => askRemove(card)}
 				>
 					{#if type}
@@ -170,6 +172,8 @@
 		{/each}
 	</div>
 </div>
+
+<InboxDialog />
 
 <ConfirmDialog
 	open={removing !== null}
