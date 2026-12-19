@@ -23,9 +23,6 @@ export type GenerationKind = 'image' | 'music' | 'video';
  */
 export type ListedKind = GenerationKind | 'upscale' | 'vupscale';
 
-/** The settings fields that hold a toolchest server's named key. */
-export type ApiKeyIdField = 'musicToolchestApiKeyId';
-
 /** What a request names, and what Settings shows about it. */
 export interface ToolchestInstance {
 	/** The instance id: what a request's `model` names. */

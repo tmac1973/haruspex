@@ -55,7 +55,7 @@ describe('save_generated names what can be made here', () => {
 		)!;
 
 	it('names neither pictures nor videos, nor songs, with none set up', () => {
-		updateSettings({ imageModels: [], videoModels: [], musicBackendKind: 'none' });
+		updateSettings({ imageModels: [], videoModels: [], musicModels: [] });
 		const text = JSON.stringify(schema());
 		expect(schema().function.description).toBe(
 			'Save a recording you made earlier into the working folder, by the URL in its markdown.'
@@ -64,7 +64,7 @@ describe('save_generated names what can be made here', () => {
 	});
 
 	it('names a picture once an image model is set up', () => {
-		updateSettings({ imageModels: [imageModel('comfyui')], musicBackendKind: 'none' });
+		updateSettings({ imageModels: [imageModel('comfyui')], musicModels: [] });
 		try {
 			expect(schema().function.description).toContain('Save a picture or recording');
 			expect(JSON.stringify(schema())).toContain('haruspex-img://');

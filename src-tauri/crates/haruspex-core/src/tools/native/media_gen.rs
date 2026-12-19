@@ -137,7 +137,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "generate_music",
-            "Make a song or instrumental from a description, with the music generation set up in Settings → Music generation. Takes a minute or more. Use it when the user asks for music, a song or a soundtrack.",
+            "Make a song or instrumental from a description, with the music models in Settings → Music generation. Takes a minute or more. Use it when the user asks for music, a song or a soundtrack.",
             json!({
                 "type": "object",
                 "properties": {
@@ -155,6 +155,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "path": { "type": "string", "description": "Also save it here, in the working folder, ending .mp3 or .wav." },
                     "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
                     "style_reference": { "type": "string", "description": "A song whose sound (voice, timbre) to borrow: \"attached\" for audio the user attached, a haruspex-audio:// URL from this conversation, or an audio file in the working folder. For just a voice, pass vocals that edit_music extract_instrument pulled out." },
+                    "model": { "type": "string", "description": "The music model to use, by name. Leave out to use the first model that can do this." },
                     "background": { "type": "boolean", "description": "Run it in the background: for several songs or a long one. The answer says it started, and the song arrives later as a notification. Default false." }
                 },
                 "required": ["caption"]

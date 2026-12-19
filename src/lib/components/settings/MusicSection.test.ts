@@ -5,16 +5,17 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import asmodean from '#lib/toolchest/fixtures/models-asmodean.json';
 import aceProps from '#lib/music/ace/fixtures/props-asmodean.json';
+import type { MusicModelEntry } from '#lib/music/types.ts';
+import { musicCaps, musicModel } from '#lib/testing/musicModels.ts';
 
 vi.mock('#lib/utils/async.ts', () => ({ sleep: () => Promise.resolve() }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
+vi.mock('#lib/stores/apiKeySecrets.ts', () => ({ apiKeysReady: () => Promise.resolve() }));
 
 const settings = vi.hoisted(() => ({
-	musicBackendKind: 'none' as string,
-	musicToolchestBaseUrl: '',
-	musicToolchestApiKeyId: null as string | null,
-	musicToolchestModelId: '',
-	musicAceBaseUrl: '',
-	musicAceModel: '',
+	musicModels: [] as MusicModelEntry[],
 	musicDefaultDurationSec: 30,
 	generationServers: [] as { kind: string; url: string; keyId: string | null }[],
 	inferenceBackend: {
@@ -45,12 +46,7 @@ const JOB = '/v1/music/jobs/j1';
 
 beforeEach(() => {
 	Object.assign(settings, {
-		musicBackendKind: 'none',
-		musicToolchestBaseUrl: '',
-		musicToolchestApiKeyId: null,
-		musicToolchestModelId: '',
-		musicAceBaseUrl: '',
-		musicAceModel: '',
+		musicModels: [],
 		musicDefaultDurationSec: 30,
 		generationServers: []
 	});
@@ -78,28 +74,33 @@ beforeEach(() => {
 	);
 });
 
-async function chooseToolchest() {
-	const backend = screen.getByLabelText('Backend:') as HTMLSelectElement;
-	await fireEvent.change(backend, { target: { value: 'llama-toolchest' } });
+/** A toolchest model on box:3000, its instance chosen. */
+const onBox = (fill: Partial<MusicModelEntry> = {}) =>
+	musicModel('llama-toolchest', { url: 'http://box:3000', keyId: 'k1', model: 'ace-xl', ...fill });
+
+/** Open the editor of the model called `name`. */
+async function open(name: string) {
+	await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name} `) }));
 }
 
 describe('Settings → Music generation', () => {
-	it('is off by default and says when the inference toolchest has music models', async () => {
+	it('is off with no models, and says when the inference toolchest has music models', async () => {
 		render(MusicSection);
-		expect((screen.getByLabelText('Backend:') as HTMLSelectElement).value).toBe('none');
-		expect(screen.queryByRole('heading', { name: 'Connection' })).toBeNull();
-		screen.getByText('Off until you pick one.');
+		screen.getByText('Music generation uses the first model in this list that can make the song.');
+		screen.getByText('None yet; music generation is off until you add one.');
+		expect(screen.queryByLabelText('Default length:')).toBeNull();
 		await screen.findByText('llama-toolchest on box:3000 has music models.');
 		await screen.findByText('Songs kept: 3 MB');
 	});
 
-	it('starts from the inference server, then lists its music instances', async () => {
+	it('adds a model from the inference toolchest, then lists its music instances', async () => {
 		render(MusicSection);
-		await chooseToolchest();
-		expect(settings.musicBackendKind).toBe('llama-toolchest');
-		expect(screen.queryByText('Off until you pick one.')).toBeNull();
-		expect(settings.musicToolchestBaseUrl).toBe('http://box:3000');
-		expect(settings.musicToolchestApiKeyId).toBe('k1');
+		await fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+		expect(settings.musicModels[0]).toMatchObject({
+			backend: 'llama-toolchest',
+			url: 'http://box:3000',
+			keyId: 'k1'
+		});
 		const select = (await screen.findByLabelText(/^Model:/, {
 			selector: 'select'
 		})) as HTMLSelectElement;
@@ -108,13 +109,36 @@ describe('Settings → Music generation', () => {
 		within(heading.closest('section')!).getByText('ace-xl');
 	});
 
+	it('shows each model with where it runs and what it can do, and reorders and removes', async () => {
+		settings.musicModels = [
+			onBox({ id: 'a', name: 'ace-xl', caps: musicCaps() }),
+			onBox({
+				id: 'b',
+				name: 'acemusic',
+				url: 'http://other:3000',
+				caps: musicCaps({ uploads: false })
+			})
+		];
+		render(MusicSection);
+		screen.getByText('llama-toolchest on box:3000');
+		screen.getByText('new songs, restyle, redo and extend, style references');
+		screen.getByText('new songs only');
+		await fireEvent.click(screen.getByRole('button', { name: 'Move acemusic up' }));
+		expect(settings.musicModels.map((e) => e.id)).toEqual(['b', 'a']);
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove ace-xl' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove acemusic' }));
+		expect(settings.musicModels).toEqual([]);
+		screen.getByText('None yet; music generation is off until you add one.');
+	});
+
 	it('saves a server it reached, and switches to another saved one with its key', async () => {
 		settings.generationServers = [
 			{ kind: 'llama-toolchest', url: 'http://other:3000', keyId: 'k2' },
 			{ kind: 'ace-server', url: 'http://ace:8083', keyId: null }
 		];
+		settings.musicModels = [onBox()];
 		render(MusicSection);
-		await chooseToolchest();
+		await open('ace-xl');
 		await waitFor(() =>
 			expect(settings.generationServers).toContainEqual({
 				kind: 'llama-toolchest',
@@ -131,48 +155,29 @@ describe('Settings → Music generation', () => {
 			])
 		);
 		await fireEvent.change(saved, { target: { value: 'http://other:3000' } });
-		expect(settings.musicToolchestBaseUrl).toBe('http://other:3000');
-		expect(settings.musicToolchestApiKeyId).toBe('k2');
+		expect(settings.musicModels[0]).toMatchObject({ url: 'http://other:3000', keyId: 'k2' });
 		expect((screen.getByLabelText('Server address:') as HTMLInputElement).value).toBe(
 			'http://other:3000'
 		);
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-		expect(settings.generationServers.map((s) => s.url)).not.toContain('http://other:3000');
-		expect(settings.musicToolchestBaseUrl).toBe('http://box:3000');
 	});
 
 	it('does not send the last server’s key to a saved one that has none', async () => {
 		settings.generationServers = [
 			{ kind: 'llama-toolchest', url: 'http://open:3000', keyId: null }
 		];
+		settings.musicModels = [onBox()];
 		render(MusicSection);
-		await chooseToolchest();
-		await waitFor(() => expect(settings.musicToolchestApiKeyId).toBe('k1'));
+		await open('ace-xl');
 		const saved = screen.getByLabelText('Saved servers:') as HTMLSelectElement;
 		await waitFor(() =>
 			expect([...saved.options].map((o) => o.value)).toContain('http://open:3000')
 		);
 		await fireEvent.change(saved, { target: { value: 'http://open:3000' } });
-		expect(settings.musicToolchestBaseUrl).toBe('http://open:3000');
-		expect(settings.musicToolchestApiKeyId).toBeNull();
-	});
-
-	it('adds a typed address to the saved list', async () => {
-		settings.musicBackendKind = 'llama-toolchest';
-		render(MusicSection);
-		const input = screen.getByLabelText('Server address:') as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: 'http://new:3000/' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-		expect(settings.generationServers).toEqual([
-			{ kind: 'llama-toolchest', url: 'http://new:3000', keyId: null }
-		]);
-		expect(screen.getByRole('button', { name: 'Add' })).toHaveProperty('disabled', true);
+		expect(settings.musicModels[0]).toMatchObject({ url: 'http://open:3000', keyId: null });
 	});
 
 	it('keeps the default length between 5 and 240 seconds', async () => {
-		settings.musicBackendKind = 'llama-toolchest';
-		settings.musicToolchestBaseUrl = 'http://box:3000';
+		settings.musicModels = [onBox()];
 		render(MusicSection);
 		const input = screen.getByLabelText('Default length:') as HTMLInputElement;
 		await fireEvent.input(input, { target: { value: '900' } });
@@ -183,10 +188,8 @@ describe('Settings → Music generation', () => {
 		expect(settings.musicDefaultDurationSec).toBe(5);
 	});
 
-	it('makes a test clip and plays it', async () => {
-		settings.musicBackendKind = 'llama-toolchest';
-		settings.musicToolchestBaseUrl = 'http://box:3000';
-		settings.musicToolchestModelId = 'ace-xl';
+	it('makes a test clip on the first model and plays it', async () => {
+		settings.musicModels = [onBox()];
 		URL.createObjectURL = vi.fn(() => 'blob:test-clip');
 		render(MusicSection);
 		await fireEvent.click(screen.getByRole('button', { name: 'Make a test clip' }));
@@ -199,7 +202,7 @@ describe('Settings → Music generation', () => {
 	});
 
 	it('stops a test clip a browser started on the computer Haruspex runs on', async () => {
-		settings.musicBackendKind = 'llama-toolchest';
+		settings.musicModels = [onBox()];
 		__setTransportRuntimeForTest('browser');
 		const calls: string[] = [];
 		let finish: (r: Response) => void = () => {};
@@ -235,18 +238,24 @@ describe('Settings → Music generation', () => {
 	});
 
 	it('connects to an ace-server by address and lists its synthesis models', async () => {
+		settings.musicModels = [musicModel('ace-server', { id: 'ace' })];
 		render(MusicSection);
-		const backend = screen.getByLabelText('Backend:') as HTMLSelectElement;
-		await fireEvent.change(backend, { target: { value: 'ace-server' } });
+		await open('ace-server');
 		const url = screen.getByLabelText('Server address:') as HTMLInputElement;
 		await fireEvent.input(url, { target: { value: 'http://box:8083' } });
 		await fireEvent.blur(url);
-		expect(settings.musicAceBaseUrl).toBe('http://box:8083');
+		expect(settings.musicModels[0].url).toBe('http://box:8083');
 		await screen.findByText('Connected — acestep-v15-xl-sft-Q8_0.gguf on box:8083.');
-		const model = document.getElementById('music-ace-model') as HTMLSelectElement;
+		expect(screen.queryByLabelText('API key:')).toBeNull();
+		const model = document.getElementById('music-model-ace') as HTMLSelectElement;
 		expect([...model.options].map((o) => o.value)).toEqual(['', 'acestep-v15-xl-sft-Q8_0.gguf']);
 		await fireEvent.change(model, { target: { value: 'acestep-v15-xl-sft-Q8_0.gguf' } });
-		expect(settings.musicAceModel).toBe('acestep-v15-xl-sft-Q8_0.gguf');
-		screen.getByRole('button', { name: 'Make a test clip' });
+		expect(settings.musicModels[0].model).toBe('acestep-v15-xl-sft-Q8_0.gguf');
+		await waitFor(() =>
+			expect(settings.musicModels[0].caps).toEqual({
+				tasks: ['text2music', 'cover', 'repaint'],
+				uploads: true
+			})
+		);
 	});
 });

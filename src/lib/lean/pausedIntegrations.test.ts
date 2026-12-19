@@ -20,11 +20,12 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 
 import { pausedIntegrations } from './pausedIntegrations';
 import { imageModelsFor } from '#lib/testing/imageModels.ts';
+import { musicModel } from '#lib/testing/musicModels.ts';
 
 const NOTHING = {
 	screenCaptureEnabled: false,
 	imageModels: imageModelsFor('none'),
-	musicBackendKind: 'none',
+	musicModels: [],
 	videoModels: [],
 	sandboxEnabled: false
 };
@@ -44,7 +45,7 @@ describe('pausedIntegrations', () => {
 		state.settings = {
 			screenCaptureEnabled: true,
 			imageModels: imageModelsFor('comfyui'),
-			musicBackendKind: 'toolchest',
+			musicModels: [musicModel('llama-toolchest')],
 			videoModels: [
 				{
 					id: 'v',

@@ -2,22 +2,24 @@
  * `edit_music`: a new song from one the user already has: restyled, with a
  * stretch redone, extended at either end, with an instrument added or pulled
  * out, or filled in around a part. ACE-Step's tasks on a source song
- * (`cover`, `repaint`, `lego`, `extract`, `complete`), made by the music
- * backend in Settings → Music generation and answered like `generate_music`: kept in
- * the audio cache, played in the answer, and saved to `path` if asked.
+ * (`cover`, `repaint`, `lego`, `extract`, `complete`), made by the first
+ * music model in Settings → Music generation that runs the task and takes a
+ * song, and answered like `generate_music`: kept in the audio cache, played
+ * in the answer, and saved to `path` if asked.
  *
  * The source is a song made earlier in the conversation (its
  * `haruspex-audio://` URL) or a file in the working folder
- * (`_musicSource.ts`). Offered wherever `generate_music` is; a model that
- * can't run the action (stem tasks on a turbo model) is a sentence here.
+ * (`_musicSource.ts`). Offered wherever `generate_music` is; when no model
+ * can run the action (stem tasks on turbo models only) it is a sentence here.
  * `trim` is cut here, not by the server (`_musicTrim.ts`).
  */
 import { getSettings } from '#lib/stores/settings.ts';
-import { errMessage } from '#lib/utils/error.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult } from '#lib/agent/tools/types.ts';
 import {
+	MODEL_PARAM,
 	SEED_PARAM,
+	musicToolSchema,
 	parseMusicArgs,
 	runMusic,
 	type MusicArgs
@@ -27,8 +29,8 @@ import {
 	resolveSong,
 	type MusicSource
 } from '#lib/agent/tools/_musicSource.ts';
-import { resolveMusicBackend, MUSIC_TRACKS, type MusicTask } from '#lib/music/index.ts';
-import { NO_SONGS } from '#lib/music/tasks.ts';
+import { MUSIC_TRACKS, type MusicTask } from '#lib/music/index.ts';
+import { refusalFor } from '#lib/music/route.ts';
 import { BACKGROUND_PARAM } from '#lib/agent/tools/_musicJob.ts';
 import { MAX_TRIM_SECONDS, trimSong } from '#lib/agent/tools/_musicTrim.ts';
 import { finiteOrUndefined, trimmed } from '#lib/utils/coerce.ts';
@@ -153,26 +155,6 @@ export function parseEditArgs(
 	return { ...base, req };
 }
 
-/** Why the configured model can't run `task`, or null. */
-async function unsupported(task: MusicTask): Promise<string | null> {
-	let tasks: MusicTask[];
-	try {
-		const backend = resolveMusicBackend();
-		if (backend.takesSongs && !(await backend.takesSongs())) return NO_SONGS;
-		tasks = await backend.tasks();
-	} catch (e) {
-		return `Could not reach the music server: ${errMessage(e)}`;
-	}
-	if (tasks.includes(task)) return null;
-	if (tasks.length <= 1) {
-		return 'The music server in Settings → Music generation only makes new songs; update it to work on existing ones.';
-	}
-	return (
-		'The music model in Settings → Music generation can only ' +
-		'restyle, redo or extend a song; adding, pulling out or completing instruments needs a base model, such as ACE-Step 1.5 XL base.'
-	);
-}
-
 registerTool({
 	category: 'music',
 	schema: {
@@ -182,7 +164,7 @@ registerTool({
 			description:
 				'Make a new version of an existing song: restyle it, redo a stretch, extend it, add or ' +
 				'complete instruments, pull out one part, such as the vocals (stem separation), or trim ' +
-				'it to a stretch. Uses the music generation in Settings → Music generation and takes a minute or ' +
+				'it to a stretch. Uses the music models in Settings → Music generation and takes a minute or ' +
 				'more; trim is cut here in a moment and works with any model. The original is kept.',
 			parameters: {
 				type: 'object',
@@ -254,12 +236,14 @@ registerTool({
 							'Also save it here, in the working folder, ending .mp3 or .wav. Not for trim.'
 					},
 					overwrite: { type: 'boolean', description: 'Replace an existing file. Default false.' },
+					model: MODEL_PARAM,
 					background: BACKGROUND_PARAM
 				},
 				required: ['source', 'action']
 			}
 		}
 	},
+	liveSchema: (schema) => musicToolSchema(schema),
 	displayLabel: (args) =>
 		`music: ${String(args.action ?? 'edit')} ${String(args.title ?? '').slice(0, 50)}`.trim(),
 	execute: async (args, ctx) => {
@@ -272,7 +256,10 @@ registerTool({
 		if (!(action in ACTIONS)) {
 			return toolResult(toolError(`action must be one of ${ALL_ACTIONS.join(', ')}.`));
 		}
-		const refused = await unsupported(ACTIONS[action as EditAction]);
+		// A model the call names is asked when the song is made, and says so itself.
+		const refused = trimmed(args.model)
+			? null
+			: await refusalFor({ task: ACTIONS[action as EditAction], uploads: true }, ctx.signal);
 		if (refused) return toolResult(toolError(refused));
 		const source = await resolveSong(trimmed(args.source), 'source', ctx);
 		if (typeof source === 'string') return toolResult(toolError(source));

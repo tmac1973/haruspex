@@ -15,6 +15,7 @@ import { LEAN_UNMET, MODELS_NOTE, needsNotes, unmetFor, unmetNeed } from './need
 import { updateSettings } from '#lib/stores/settings.ts';
 import { imageModelsFor } from '#lib/testing/imageModels.ts';
 import { videoModel } from '#lib/testing/videoModels.ts';
+import { musicModel } from '#lib/testing/musicModels.ts';
 
 const CAPS = {
 	transparency: true,
@@ -30,7 +31,7 @@ beforeEach(() => {
 	updateSettings({
 		imageModels: [],
 		imageUpscalers: [],
-		musicBackendKind: 'none',
+		musicModels: [],
 		leanMode: false
 	});
 	video.on = false;
@@ -49,7 +50,7 @@ describe('unmetNeed', () => {
 		expect(unmetNeed(['image', 'music'])).toBe(
 			'Needs a music backend: Settings → Music generation.'
 		);
-		updateSettings({ musicBackendKind: 'ace-server' });
+		updateSettings({ musicModels: [musicModel('ace-server')] });
 		expect(unmetNeed(['image', 'music', 'video'])).toContain('Settings → Video editing');
 		video.on = true;
 		expect(unmetNeed(['image', 'music', 'video'])).toBeNull();
@@ -138,7 +139,7 @@ describe('needsNotes', () => {
 
 describe('unmetFor in lean mode', () => {
 	it('leaves out a skill that names a tool lean mode drops, whatever is set up', () => {
-		updateSettings({ musicBackendKind: 'llama-toolchest' });
+		updateSettings({ musicModels: [musicModel('llama-toolchest')] });
 		const song = { needs: ['music' as const], tools: ['generate_music', 'edit_music'] };
 		expect(unmetFor(song)).toBeNull();
 		updateSettings({ leanMode: true });

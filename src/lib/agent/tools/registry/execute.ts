@@ -5,6 +5,7 @@ import { coerceArgsToSchema } from '#lib/agent/tools/_coerce.ts';
 import { heldByDelegate, writeOutsideLimit } from '#lib/agent/tools/_helpers.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { videoEntries } from '#lib/videogen/entries.ts';
+import { musicOn } from '#lib/music/entries.ts';
 import {
 	hasEnabledCalendarAccount,
 	hasEnabledContactsAccount,
@@ -63,8 +64,8 @@ function generationRefusal(reg: ToolRegistration, ctx: ToolContext): string | nu
 	}
 	if (reg.category === 'music') {
 		return backendRefusal(
-			s.musicBackendKind === 'none',
-			'Music generation is off. The user can choose a backend in Settings → Music generation.',
+			!musicOn(),
+			'Music generation is off. The user can add a music model in Settings → Music generation.',
 			'Music generation',
 			ctx
 		);

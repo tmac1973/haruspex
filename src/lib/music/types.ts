@@ -1,10 +1,15 @@
 /**
- * The music layer's shapes, as `image/types.ts` has the image layer's. One
- * request makes one song; which server makes it is the backend's business.
+ * The music layer's shapes, as `videogen/types.ts` has the video layer's. One
+ * request makes one song on one of the music models Settings → Music
+ * generation keeps (`musicModels`), the first that can do it
+ * (`#lib/music/route.ts`).
  */
 
-/** Which server makes music, if any. `'none'` is the shipped default. */
-export type MusicBackendKind = 'none' | 'llama-toolchest' | 'ace-server';
+import type { GenerationEntry } from '#lib/generation/entry.ts';
+import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
+
+/** Which kind of server a music model is on. */
+export type MusicBackendKind = 'llama-toolchest' | 'ace-server';
 
 /**
  * What a request does, as ACE-Step names it. `text2music` writes a new song;
@@ -22,6 +27,22 @@ export const MUSIC_TASKS: MusicTask[] = [
 	'extract',
 	'complete'
 ];
+
+/**
+ * What one music model can do, as its server reports it: kept with its entry
+ * so a call goes to one that can, without asking every server first.
+ */
+export interface MusicCaps {
+	/** The tasks it runs; `text2music` alone on a server that says nothing. */
+	tasks: MusicTask[];
+	/** It takes a song sent with a request (a source or a style reference). */
+	uploads: boolean;
+	/** What its songs must show, as its licence asks. */
+	credit?: AudioCredit;
+}
+
+/** One music model on one server, as Settings → Music generation keeps it. */
+export type MusicModelEntry = GenerationEntry<MusicBackendKind, MusicCaps>;
 
 /** The instruments ACE-Step knows, for `lego`, `extract` and `complete`. */
 export const MUSIC_TRACKS = [
@@ -120,6 +141,8 @@ export interface MusicGenerateOptions {
  */
 export interface MusicJobHandle {
 	backend: MusicBackendKind;
+	/** The entry it was sent for; absent from handles saved before the list. */
+	entryId?: string;
 	baseUrl: string;
 	/** The server's id for the job. */
 	id: string;
@@ -133,7 +156,7 @@ export interface MusicJobHandle {
 	extra?: Record<string, string>;
 }
 
-/** As `ImageBackendErrorKind`: `unreachable` and `timeout` are worth retrying. */
+/** As `VideoBackendErrorKind`: `unreachable` and `timeout` are worth retrying. */
 export type MusicBackendErrorKind =
 	'unconfigured' | 'unreachable' | 'rejected' | 'timeout' | 'cancelled';
 

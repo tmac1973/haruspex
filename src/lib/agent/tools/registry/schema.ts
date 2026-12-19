@@ -2,6 +2,7 @@ import type { ToolDefinition } from '#lib/api.ts';
 import type { ToolRegistration } from '#lib/agent/tools/types.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { videoEntries } from '#lib/videogen/entries.ts';
+import { musicOn } from '#lib/music/entries.ts';
 import {
 	hasEnabledEmailAccount,
 	hasSendableEmailAccount,
@@ -91,7 +92,7 @@ function buildFilterOpts(opts: ToolSchemaOpts): ToolFilterOpts {
 		screenCapture: s.screenCaptureEnabled,
 		cameras: mode.interactive && !mode.codeMode && !mode.shellMode && camerasUsable(opts.backend),
 		imageGeneration: mode.interactive && imageEntries().length > 0,
-		musicGeneration: mode.interactive && s.musicBackendKind !== 'none',
+		musicGeneration: mode.interactive && musicOn(),
 		videoGeneration: mode.interactive && videoEntries().length > 0,
 		videoTools: mode.interactive && opts.hasWorkingDir && videoToolsOn(),
 		sendableEmail: mode.interactive && hasSendableEmailAccount(),

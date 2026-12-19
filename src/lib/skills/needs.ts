@@ -19,6 +19,7 @@ import { getSettings } from '#lib/stores/settings.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { videoToolsOn } from '#lib/video/binaries.ts';
 import { videoEntries } from '#lib/videogen/entries.ts';
+import { musicOn } from '#lib/music/entries.ts';
 import { leanOffers } from '#lib/agent/tools/_leanProfile.ts';
 
 /** Why each need is unmet, in the words Settings uses. */
@@ -40,9 +41,8 @@ const BACKEND_NAME: Record<ImageBackendKind, string> = {
 };
 
 function met(need: SkillNeed): boolean {
-	const s = getSettings();
 	if (need === 'image') return imageEntries().length > 0;
-	if (need === 'music') return s.musicBackendKind !== 'none';
+	if (need === 'music') return musicOn();
 	if (need === 'video-gen') return videoEntries().length > 0;
 	return videoToolsOn();
 }

@@ -279,7 +279,7 @@ export function patchSettings(patch: unknown): { changed: string[] } {
 	if (changed.length) {
 		updateSettings(Object.fromEntries(changed.map((k) => [k, merged[k]])) as Partial<AppSettings>);
 	}
-	// Settings → Image generation and Video ask a model they add what it can do; one added
+	// Settings → Image, Music and Video generation ask a model they add what it can do; one added
 	// here would otherwise stay unknown to the tools and the prompt until a
 	// restart, and a video model would be tried after every one that is known.
 	if (changed.includes('imageModels')) {
@@ -291,6 +291,11 @@ export function patchSettings(patch: unknown): { changed: string[] } {
 		void import('#lib/videogen/refreshCaps.ts')
 			.then((m) => m.refreshMissingVideoCaps())
 			.catch((e) => console.warn('Video models were not asked what they can do:', e));
+	}
+	if (changed.includes('musicModels')) {
+		void import('#lib/music/refreshCaps.ts')
+			.then((m) => m.refreshMissingMusicCaps())
+			.catch((e) => console.warn('Music models were not asked what they can do:', e));
 	}
 	return { changed };
 }

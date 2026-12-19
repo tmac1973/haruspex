@@ -29,20 +29,30 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		overDefaults: true,
 		settings: () => ({
-			musicBackendKind: 'llama-toolchest',
+			musicModels: [
+				{
+					id: 'm',
+					name: 'ace-gpu2',
+					backend: 'llama-toolchest',
+					url: '',
+					keyId: null,
+					model: 'ace-gpu2',
+					options: {},
+					caps: null,
+					capsAt: null,
+					renamed: false
+				}
+			],
 			musicDefaultDurationSec: 45
 		})
 	})
 );
-vi.mock('#lib/music/index.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/music/index.ts')>()),
-	resolveMusicBackend: () => ({ kind: 'llama-toolchest', generate: state.generate })
-}));
-vi.mock('#lib/music/registry.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/music/registry.ts')>()),
-	getMusicBackend: (kind: string) =>
-		kind === 'ace-server' ? { kind, resume: state.resume } : undefined
-}));
+vi.mock('#lib/music/index.ts', async (importOriginal) =>
+	(await import('#lib/testing/musicBackend.ts')).mockMusicIndex(importOriginal, () => ({
+		generate: state.generate,
+		resume: state.resume
+	}))
+);
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
@@ -166,9 +176,6 @@ describe('runMusicJob', () => {
 		expect(out.servedBy).toBe('ace-server at box:8083');
 		expect(state.resume).toHaveBeenCalledWith(handle, request, expect.anything());
 		expect(state.generate).not.toHaveBeenCalled();
-		await expect(
-			runMusicJob(spec(), {}, { ...handle, backend: 'llama-toolchest' })
-		).rejects.toThrow(/can't pick a song up again/);
 	});
 
 	it('saves where the turn asked, and says so', async () => {

@@ -64,7 +64,7 @@ describe('Settings → Skills', () => {
 	});
 
 	it('says why a skill whose backend is off is not offered', async () => {
-		updateSettings({ musicBackendKind: 'none' });
+		updateSettings({ musicModels: [] });
 		listed.push(skill('write-song', { needs: ['music'] }));
 		render(SkillsSection);
 		await screen.findByText('Not offered: Needs a music backend: Settings → Music generation.');

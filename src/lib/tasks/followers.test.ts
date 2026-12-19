@@ -21,14 +21,33 @@ vi.mock('@tauri-apps/api/event', async () =>
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	getCurrentWebviewWindow: () => ({ label: 'main' })
 }));
-vi.mock('#lib/music/index.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/music/index.ts')>()),
-	resolveMusicBackend: () => ({ kind: 'llama-toolchest', generate: state.generate })
-}));
-vi.mock('#lib/music/registry.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/music/registry.ts')>()),
-	getMusicBackend: () => ({ kind: 'llama-toolchest', resume: state.resume })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		overDefaults: true,
+		settings: () => ({
+			musicModels: [
+				{
+					id: 'm',
+					name: 'ace-gpu2',
+					backend: 'llama-toolchest',
+					url: '',
+					keyId: null,
+					model: 'ace-gpu2',
+					options: {},
+					caps: null,
+					capsAt: null,
+					renamed: false
+				}
+			]
+		})
+	})
+);
+vi.mock('#lib/music/index.ts', async (importOriginal) =>
+	(await import('#lib/testing/musicBackend.ts')).mockMusicIndex(importOriginal, () => ({
+		generate: state.generate,
+		resume: state.resume
+	}))
+);
 
 import './followers.ts';
 import { _dispatchForTests as dispatch } from './runner.svelte.ts';

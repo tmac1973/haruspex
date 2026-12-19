@@ -1,26 +1,23 @@
 /**
  * What the image, music and video backends do the same way on a
- * llama-toolchest server: read their section's address, key and chosen
- * instance from settings, list the server's instances of their kind, check
- * the chosen one is running, answer Settings' Probe, and settle a job once
- * `followJob` has it ended. Each kind differs only in its settings fields and
- * the words it uses; what it sends and reads stays in its own backend.
+ * llama-toolchest server: read an entry's address, key and chosen instance,
+ * list the server's instances of their kind, check the chosen one is
+ * running, answer Settings' Probe, and settle a job once `followJob` has it
+ * ended. Each kind differs only in the words it uses; what it sends and
+ * reads stays in its own backend.
  *
  * Errors are {@link ToolchestError}s, which each backend turns into its own
  * error type as it does for the client's.
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import type { ModelOption, ProbeResult } from '#lib/image/backend.ts';
 import type { StoredAudio } from '#lib/ipc/gen/StoredAudio.ts';
 import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import { errMessage } from '#lib/utils/error.ts';
-import { inferenceToolchest, type FoundToolchest } from '#lib/toolchest/detect.ts';
 import {
 	parseGenerationModels,
 	toolchestKeyFor,
-	type ApiKeyIdField,
 	type GenerationKind,
 	type ToolchestInstance
 } from '#lib/toolchest/models.ts';
@@ -39,22 +36,6 @@ const SECTIONS: Record<GenerationKind, string> = {
 	music: 'Settings → Music generation',
 	video: 'Settings → Video generation'
 };
-
-/**
- * The kinds kept as one server in their own settings fields. An image or
- * video model names its server in its entry instead (`#lib/image/entries.ts`,
- * `#lib/videogen/entries.ts`).
- */
-export type FieldKind = Exclude<GenerationKind, 'image' | 'video'>;
-
-/** Each such kind's settings fields. */
-const FIELDS = {
-	music: {
-		url: 'musicToolchestBaseUrl',
-		key: 'musicToolchestApiKeyId',
-		model: 'musicToolchestModelId'
-	}
-} as const satisfies Record<FieldKind, { url: string; key: ApiKeyIdField; model: string }>;
 
 /** The upscalers each kind uses, and the route a build lists for them. */
 const UPSCALERS: Record<GenerationKind, { kind: 'upscale' | 'vupscale'; api: string } | null> = {
@@ -88,19 +69,6 @@ export function withSavedModel(current: string, models: ModelOption[]): ModelOpt
 	if (!id || models.some((m) => m.name === id)) return models;
 	const why = models.length > 0 ? 'not on the server' : 'probe to check';
 	return [{ name: id, label: `${id} — ${why}` }, ...models];
-}
-
-/**
- * A section switched to llama-toolchest with no address yet starts from the
- * inference server, when that is a toolchest: usually the same machine and
- * key. Returns what it filled in, or null when it left the section alone.
- */
-export function prefillFromInference(kind: FieldKind): FoundToolchest | null {
-	const k = FIELDS[kind];
-	const found = inferenceToolchest();
-	if (!found || getSettings()[k.url].trim()) return null;
-	updateSettings({ [k.url]: found.baseUrl, [k.key]: found.apiKeyId });
-	return found;
 }
 
 /**
@@ -147,15 +115,6 @@ export interface ToolchestSource {
 	baseUrl: string;
 	keyId: string | null;
 	modelId: string;
-}
-
-/** One kind's view of its toolchest server, from its section of the settings. */
-export function toolchestKind(kind: FieldKind) {
-	const k = FIELDS[kind];
-	return toolchestServer(kind, () => {
-		const s = getSettings();
-		return { baseUrl: s[k.url] ?? '', keyId: s[k.key] ?? null, modelId: s[k.model] ?? '' };
-	});
 }
 
 /**

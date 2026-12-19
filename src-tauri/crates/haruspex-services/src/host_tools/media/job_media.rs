@@ -26,11 +26,10 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::music::{make_job_song, ready_instance_tasks, Server, POLL, TOOLCHEST};
-use super::music_ace::{AceServer, ACE_SERVER};
+use super::music::{make_job_song, POLL};
 use super::speech::{engine_of, speak_for, SpeechArgs};
 use super::MediaHost;
-use super::{api_key, setting, text_setting};
+use super::{setting, text_setting};
 use crate::video::binaries::BinaryOverrides;
 use crate::video::project::VideoSettings;
 
@@ -63,12 +62,16 @@ pub fn video_settings(db: &InstanceDb) -> VideoSettings {
     }
 }
 
-/// Where Settings → Music generation's songs are made.
+/// Where Settings → Music generation's songs are made: here when a music
+/// model that is on runs here, none with no model on.
 pub fn music_place(db: &InstanceDb) -> MusicPlace {
-    match text_setting(db, "musicBackendKind").as_str() {
-        TOOLCHEST | ACE_SERVER => MusicPlace::Here,
-        "" | "none" => MusicPlace::None,
-        _ => MusicPlace::NeedsWindow,
+    let on = super::music_models::backends_on(db);
+    if on.is_empty() {
+        MusicPlace::None
+    } else if on.iter().any(|b| super::music_models::runs_here(b)) {
+        MusicPlace::Here
+    } else {
+        MusicPlace::NeedsWindow
     }
 }
 
@@ -81,17 +84,41 @@ pub struct AppJobSound {
 }
 
 impl AppJobSound {
-    async fn server(&self) -> (Server, String) {
-        let key_id = text_setting(&self.db, "musicToolchestApiKeyId");
-        let server = Server {
-            base_url: text_setting(&self.db, "musicToolchestBaseUrl"),
-            api_key: api_key(&self.db, &key_id).await.unwrap_or_default(),
-        };
-        (server, text_setting(&self.db, "musicToolchestModelId"))
-    }
-
-    fn on_ace(&self) -> bool {
-        text_setting(&self.db, "musicBackendKind") == ACE_SERVER
+    /// What the music models that run here can do, together: a task only a
+    /// model that takes no song runs is a new song, nothing more.
+    async fn tasks_here(&self) -> Result<Vec<String>, String> {
+        use super::music_models::{caps_of, entries_on, place_of, runs_here};
+        let mut tasks: Vec<String> = Vec::new();
+        let mut last_error = None;
+        for entry in entries_on(&self.db)
+            .into_iter()
+            .filter(|e| runs_here(&e.backend))
+        {
+            let caps = match entry.caps.clone() {
+                Some(caps) => caps,
+                None => match caps_of(&place_of(&self.db, &entry).await).await {
+                    Ok(caps) => caps,
+                    Err(e) => {
+                        last_error = Some(e);
+                        continue;
+                    }
+                },
+            };
+            let usable = if caps.uploads {
+                caps.tasks
+            } else {
+                vec!["text2music".to_string()]
+            };
+            for t in usable {
+                if !tasks.contains(&t) {
+                    tasks.push(t);
+                }
+            }
+        }
+        match (tasks.is_empty(), last_error) {
+            (true, Some(e)) => Err(e),
+            _ => Ok(tasks),
+        }
     }
 
     fn needs_here(&self) -> Result<(), String> {
@@ -143,17 +170,9 @@ impl JobSoundHost for AppJobSound {
 
     async fn music_tasks(&self, cancel: &CancellationToken) -> Result<Vec<String>, String> {
         self.needs_here()?;
-        if self.on_ace() {
-            let ace = AceServer::from_settings(&self.db);
-            return tokio::select! {
-                _ = cancel.cancelled() => Err("Cancelled.".into()),
-                got = super::music_ace::ready_tasks(&ace) => got,
-            };
-        }
-        let (server, chosen) = self.server().await;
         tokio::select! {
             _ = cancel.cancelled() => Err("Cancelled.".into()),
-            got = ready_instance_tasks(&server, &chosen) => got.map(|(_, tasks)| tasks),
+            got = self.tasks_here() => got,
         }
     }
 
@@ -164,12 +183,22 @@ impl JobSoundHost for AppJobSound {
     ) -> Result<Sound, String> {
         self.needs_here()?;
         let dir = self.host.audio_dir()?;
-        let (hash, said) = if self.on_ace() {
-            let ace = AceServer::from_settings(&self.db);
-            super::music_ace::make_job_song(&ace, request, (&self.user, &dir), cancel, POLL).await?
-        } else {
-            let (server, chosen) = self.server().await;
-            make_job_song(&server, &chosen, request, (&self.user, &dir), cancel, POLL).await?
+        use super::music_models::{pick, Need, Place};
+        let need = match request.repaint {
+            Some(_) => Need {
+                task: "repaint",
+                uploads: true,
+            },
+            None => Need::new_song(false),
+        };
+        let (hash, said) = match pick(&self.db, need, None).await?.1 {
+            Place::Ace(ace) => {
+                super::music_ace::make_job_song(&ace, request, (&self.user, &dir), cancel, POLL)
+                    .await?
+            }
+            Place::Toolchest { server, model } => {
+                make_job_song(&server, &model, request, (&self.user, &dir), cancel, POLL).await?
+            }
         };
         // The server says the length it planned; the file says the truth.
         let secs = measured((&self.db, &self.user), &dir, &hash)
@@ -575,7 +604,10 @@ mod tests {
             ("videoMeltChoice", json!("system")),
             ("videoEditor", json!("kdenlive")),
             ("videoIntroPath", json!("intro.mp4")),
-            ("musicBackendKind", json!("ace-server")),
+            (
+                "musicModels",
+                json!([{ "id": "a", "backend": "ace-server" }]),
+            ),
         ] {
             set(&db, key, value);
         }
@@ -591,10 +623,13 @@ mod tests {
         );
         assert_eq!(settings.intro, "intro.mp4");
         assert_eq!(music_place(&db), MusicPlace::Here);
-        set(&db, "musicBackendKind", json!("llama-toolchest"));
+        let one = |backend: &str, disabled: bool| json!([{ "id": "a", "backend": backend, "disabled": disabled }]);
+        set(&db, "musicModels", one("llama-toolchest", false));
         assert_eq!(music_place(&db), MusicPlace::Here);
-        set(&db, "musicBackendKind", json!("something-new"));
+        set(&db, "musicModels", one("something-new", false));
         assert_eq!(music_place(&db), MusicPlace::NeedsWindow);
+        set(&db, "musicModels", one("llama-toolchest", true));
+        assert_eq!(music_place(&db), MusicPlace::None);
     }
 
     /// Each command's arguments as the job's TypeScript sends them, without

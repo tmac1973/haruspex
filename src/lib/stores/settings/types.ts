@@ -7,7 +7,7 @@ import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import type { ImageModelEntry } from '#lib/image/types.ts';
 import type { VideoModelEntry } from '#lib/videogen/types.ts';
 import type { UpscalerEntry } from '#lib/upscale/types.ts';
-import type { MusicBackendKind } from '#lib/music/types.ts';
+import type { MusicModelEntry } from '#lib/music/types.ts';
 import type { VideoPreset } from '#lib/video/types.ts';
 import type { Format } from '#lib/ipc/gen/Format.ts';
 import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
@@ -895,20 +895,12 @@ export interface AppSettings {
 	 */
 	commandMemoryLimitPercent: number;
 	/**
-	 * Which server makes music, if any. `'none'` is the shipped default, and
-	 * the `generate_music` tool is offered only off it.
+	 * The music models the music tools use, in the order they are tried (see
+	 * `#lib/music/entries.ts`), edited in Settings → Music generation. An install
+	 * from before the list is seeded once from its old single-backend fields
+	 * (`#lib/music/fields.ts`).
 	 */
-	musicBackendKind: MusicBackendKind;
-	/** A llama-toolchest's music instances: address, named key, instance id. */
-	musicToolchestBaseUrl: string;
-	musicToolchestApiKeyId: string | null;
-	musicToolchestModelId: string;
-	/**
-	 * acestep.cpp's ace-server, reached directly: its address, and the DiT
-	 * model a song names (empty for the server's own).
-	 */
-	musicAceBaseUrl: string;
-	musicAceModel: string;
+	musicModels: MusicModelEntry[];
 	/** A song's length when the request names none, in seconds (5–240). */
 	musicDefaultDurationSec: number;
 	/**

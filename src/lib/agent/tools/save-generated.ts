@@ -9,7 +9,7 @@ import { registerTool } from '#lib/agent/tools/registry.ts';
 import type { ToolDefinition } from '#lib/api.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { videoEntries } from '#lib/videogen/entries.ts';
-import { getSettings } from '#lib/stores/settings.ts';
+import { musicOn } from '#lib/music/entries.ts';
 import { toolError, toolResult } from '#lib/agent/tools/types.ts';
 import {
 	generatedFromUrl,
@@ -33,7 +33,7 @@ const WANTED = { image: '.png', audio: '.mp3 or .wav', video: '.webm' };
  */
 function liveSaveSchema(schema: ToolDefinition): ToolDefinition {
 	const image = imageEntries().length > 0;
-	const music = getSettings().musicBackendKind !== 'none';
+	const music = musicOn();
 	const video = videoEntries().length > 0;
 	if (image && music && video) return schema;
 	const sound = music ? 'song' : 'recording';

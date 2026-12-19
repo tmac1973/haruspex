@@ -20,6 +20,7 @@ import {
 	startableMcpServers
 } from '#lib/stores/settings.ts';
 import { imageEntries } from '#lib/image/entries.ts';
+import { musicEntries } from '#lib/music/entries.ts';
 
 const BACKEND: Record<string, string> = {
 	local: 'the local model, on this computer',
@@ -52,10 +53,18 @@ function imageLine(): string {
 }
 
 const MUSIC: Record<string, string> = {
-	none: 'off',
 	'llama-toolchest': 'on, through a llama-toolchest server',
 	'ace-server': 'on, through an acestep.cpp ace-server'
 };
+
+/** What the music models are: off, the one, or how many and through what. */
+function musicLine(): string {
+	const entries = musicEntries();
+	const kinds = [...new Set(entries.map((e) => e.backend))];
+	if (kinds.length === 0) return 'off';
+	if (entries.length === 1) return MUSIC[kinds[0]] ?? kinds[0];
+	return `on, ${entries.length} models, through ${kinds.join(', ')}`;
+}
 
 const onOff = (on: boolean) => (on ? 'on' : 'off');
 
@@ -105,7 +114,7 @@ export async function guideStatus(override?: BackendOverride): Promise<string> {
 		`- Memory across chats: ${onOff(memoryActive())}`,
 		`- Python sandbox: ${onOff(s.sandboxEnabled)}`,
 		`- Image generation: ${imageLine()}`,
-		`- Music generation: ${MUSIC[s.musicBackendKind] ?? s.musicBackendKind}`,
+		`- Music generation: ${musicLine()}`,
 		`- Screen capture: ${onOff(s.screenCaptureEnabled)}${s.screenCaptureEnabled ? `, asks before each: ${s.screenCaptureConfirm ? 'yes' : 'no'}` : ''}`,
 		`- Model uses skills by itself: ${skillsAutonomous() ? 'yes' : 'no'} (setting: ${s.skills.autonomous})`,
 		`- Memory limit for commands and terminals: ${limit > 0 ? `${limit}% of RAM` : 'off'}`,

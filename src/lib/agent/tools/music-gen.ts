@@ -1,6 +1,7 @@
 /**
- * `generate_music`: a song from a description, made by the music backend set
- * up in Settings → Music generation, kept in the audio cache and played in the answer.
+ * `generate_music`: a song from a description, made by the first music model
+ * in Settings → Music generation that can make it (`#lib/music/route.ts`), or
+ * the one the call names, kept in the audio cache and played in the answer.
  *
  * Chat and the Code tab only. The song is linked to the chat or Code session
  * that made it, so the cache keeps it as long as that does; the model is told
@@ -23,16 +24,19 @@ import {
 	type ToolContext,
 	type ToolExecOutput
 } from '#lib/agent/tools/types.ts';
+import type { ToolDefinition } from '#lib/api.ts';
 import {
 	isSaveTarget,
 	prepareSave,
 	writeCached,
 	type SaveTarget
 } from '#lib/agent/tools/_saveGenerated.ts';
-import { resolveMusicBackend, MusicBackendError, type MusicRequest } from '#lib/music/index.ts';
+import { MusicBackendError, type MusicRequest } from '#lib/music/index.ts';
 import type { MusicProgress, MusicResult } from '#lib/music/types.ts';
 import { describeMusicProgress } from '#lib/music/progress.ts';
-import { configuredMusicServedBy } from '#lib/music/backend.ts';
+import { musicEntries, musicServedBy } from '#lib/music/entries.ts';
+import { needOf, refusalFor, routeMusic } from '#lib/music/route.ts';
+import { musicCapabilityLine } from '#lib/music/capabilityLine.ts';
 import { resolveSong } from '#lib/agent/tools/_musicSource.ts';
 import { canRunInBackground } from '#lib/agent/tools/_imageJob.ts';
 import {
@@ -43,7 +47,6 @@ import {
 	startMusicTask
 } from '#lib/agent/tools/_musicJob.ts';
 import { trimmed } from '#lib/utils/coerce.ts';
-import { NO_SONGS } from '#lib/music/tasks.ts';
 import { titleFromText } from '#lib/utils/format.ts';
 
 export const MIN_SECONDS = 5;
@@ -58,6 +61,8 @@ export interface MusicArgs {
 	overwrite: boolean;
 	/** Asked to run in the background. */
 	background: boolean;
+	/** The music model the call named; the first that can, when none. */
+	model?: string;
 	notes: string[];
 }
 
@@ -142,6 +147,7 @@ export function parseMusicArgs(
 		path,
 		overwrite: args.overwrite === true,
 		background: args.background === true,
+		...(trimmed(args.model) ? { model: trimmed(args.model) } : {}),
 		notes
 	};
 }
@@ -156,7 +162,7 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 	}
 	const seed = args.seed ?? randomSeed();
 	if (canRunInBackground({ background: args.background }, ctx)) {
-		return startMusicTask({ ...args.req, seed }, args.notes, target, ctx);
+		return startMusicTask({ ...args.req, seed }, args.notes, target, ctx, args.model);
 	}
 
 	const started = Date.now();
@@ -165,10 +171,15 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 		ctx.onProgress?.(describeMusicProgress(latest, Math.round((Date.now() - started) / 1000)));
 	const tick = setInterval(show, 1000);
 	let made: MusicResult;
-	const servedBy = configuredMusicServedBy();
+	let servedBy: string;
 	try {
 		show();
-		made = await resolveMusicBackend().generate(
+		const routed = await routeMusic(needOf(args.req), {
+			named: args.model,
+			signal: ctx.signal
+		});
+		servedBy = musicServedBy(routed.entry);
+		made = await routed.backend.generate(
 			{ ...args.req, seed },
 			{
 				signal: ctx.signal,
@@ -206,6 +217,47 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 	};
 }
 
+/** The `model` parameter, offered with two or more music models. */
+export const MODEL_PARAM = {
+	type: 'string',
+	description: 'The music model to use, by name. Leave out to use the first model that can do this.'
+};
+
+const builtSchemas = new Map<string, { key: string; schema: ToolDefinition }>();
+
+/**
+ * The schema as the music models in Settings stand: `model` as an enum of
+ * their names, each with what it can do, or no `model` for one. A model no
+ * probe has answered yet is named without the rest. `edit_music` shares it.
+ */
+export function musicToolSchema(schema: ToolDefinition): ToolDefinition {
+	const entries = musicEntries();
+	const key = JSON.stringify(entries.map((e) => [e.name, e.caps]));
+	const name = schema.function.name;
+	const have = builtSchemas.get(name);
+	if (have?.key === key) return have.schema;
+	const params = schema.function.parameters as { properties: Record<string, unknown> };
+	const properties = { ...params.properties };
+	if (entries.length < 2) {
+		delete properties.model;
+	} else {
+		const lines = entries.map((e) =>
+			e.caps ? `${e.name}: ${musicCapabilityLine(e.caps).text}.` : e.name
+		);
+		properties.model = {
+			...MODEL_PARAM,
+			description: `${MODEL_PARAM.description} In the order tried: ${lines.join(' ')}`,
+			enum: entries.map((e) => e.name)
+		};
+	}
+	const built = {
+		...schema,
+		function: { ...schema.function, parameters: { ...params, properties } }
+	};
+	builtSchemas.set(name, { key, schema: built });
+	return built;
+}
+
 registerTool({
 	category: 'music',
 	schema: {
@@ -213,7 +265,7 @@ registerTool({
 		function: {
 			name: 'generate_music',
 			description:
-				'Make a song or instrumental from a description, with the music generation set up in ' +
+				'Make a song or instrumental from a description, with the music models in ' +
 				'Settings → Music generation. Takes a minute or more. Use it when the user asks for music, a song ' +
 				'or a soundtrack.',
 			parameters: {
@@ -260,25 +312,25 @@ registerTool({
 							'working folder. For just a voice, pass ' +
 							'vocals that edit_music extract_instrument pulled out.'
 					},
+					model: MODEL_PARAM,
 					background: BACKGROUND_PARAM
 				},
 				required: ['caption']
 			}
 		}
 	},
+	liveSchema: (schema) => musicToolSchema(schema),
 	displayLabel: (args) => `music: ${String(args.title ?? args.caption ?? '').slice(0, 60)}`,
 	execute: async (args, ctx) => {
 		const parsed = parseMusicArgs(args, getSettings().musicDefaultDurationSec);
 		if (typeof parsed === 'string') return toolResult(toolError(parsed));
 		if (trimmed(args.style_reference)) {
 			// Before reading the song, so the refusal says what to change, as
-			// services' `make_song` does. A server that can't be reached is
-			// left for the run to report.
-			const backend = resolveMusicBackend();
-			const takes = await backend.takesSongs?.().catch(() => true);
-			if (takes === false) {
-				return toolResult(toolError(`${NO_SONGS} Leave out style_reference.`));
-			}
+			// services' `make_song` does. A model the call names says so itself.
+			const refused = trimmed(args.model)
+				? null
+				: await refusalFor({ task: 'text2music', uploads: true }, ctx.signal);
+			if (refused) return toolResult(toolError(`${refused} Leave out style_reference.`));
 			const ref = await resolveSong(trimmed(args.style_reference), 'style_reference', ctx);
 			if (typeof ref === 'string') return toolResult(toolError(ref));
 			parsed.req.reference = ref.input;

@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const settings = vi.hoisted(() => ({
-	musicToolchestBaseUrl: 'http://box:3000/',
-	musicToolchestApiKeyId: 'k1' as string | null,
-	musicToolchestModelId: 'ace-gpu2'
+/** The music model's server, key and instance, as its entry in Settings keeps them. */
+const at = vi.hoisted(() => ({
+	url: 'http://box:3000/',
+	keyId: 'k1' as string | null,
+	model: 'ace-gpu2'
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		settings,
+		settings: {},
 		apiKeys: { k1: 'sekrit' }
 	})
 );
@@ -18,7 +19,8 @@ import compute2 from '#lib/toolchest/fixtures/models-compute2.json';
 import asmodean from '#lib/toolchest/fixtures/models-asmodean.json';
 import succeeded from './fixtures/job-succeeded.json';
 import refused from './fixtures/refused-not-running.json';
-import { toolchestMusicBackend } from './backend';
+import { toolchestMusicFor } from './backend';
+import { musicModel } from '#lib/testing/musicModels.ts';
 import { invoke } from '@tauri-apps/api/core';
 import {
 	httpCalls,
@@ -46,6 +48,12 @@ interface Call extends HttpCall {
 	api_key: string;
 }
 type Answer = HttpAnswer<Call>;
+
+/** The backend for the entry `at` describes now. */
+const backend = () =>
+	toolchestMusicFor(
+		musicModel('llama-toolchest', { url: at.url, keyId: at.keyId, model: at.model })
+	);
 
 const HASH = 'c'.repeat(64);
 const JOB = '/v1/music/jobs/3f9a1c0d7e2b4a61';
@@ -90,15 +98,15 @@ const request: MusicRequest = {
 
 describe('llama-toolchest music backend', () => {
 	beforeEach(() => {
-		settings.musicToolchestBaseUrl = 'http://box:3000/';
-		settings.musicToolchestApiKeyId = 'k1';
-		settings.musicToolchestModelId = 'ace-gpu2';
+		at.url = 'http://box:3000/';
+		at.keyId = 'k1';
+		at.model = 'ace-gpu2';
 		use(jobRoutes());
 	});
 
 	it('makes a song through a job and keeps it in the audio cache', async () => {
 		const seen: MusicProgress[] = [];
-		const result = await toolchestMusicBackend.generate(request, {
+		const result = await backend().generate(request, {
 			conversationId: 'chat-1',
 			onProgress: (p) => seen.push(p)
 		});
@@ -143,9 +151,9 @@ describe('llama-toolchest music backend', () => {
 				[`DELETE ${JOB}`]: null
 			})
 		);
-		await expect(
-			toolchestMusicBackend.generate(request, { signal: controller.signal })
-		).rejects.toMatchObject({ kind: 'cancelled' });
+		await expect(backend().generate(request, { signal: controller.signal })).rejects.toMatchObject({
+			kind: 'cancelled'
+		});
 		const paths = httpCalls(vi.mocked(invoke), 'toolchest_json').map(
 			(c) => `${c.method} ${c.path}`
 		);
@@ -154,9 +162,11 @@ describe('llama-toolchest music backend', () => {
 
 	it('queues on a stopped instance, which toolchest starts, but says a failed one is', async () => {
 		use(jobRoutes({ 'GET /v1/models': musicState(compute2, 'stopped') }));
-		await expect(toolchestMusicBackend.generate(request)).resolves.toBeTruthy();
+		await expect(backend().generate(request)).resolves.toBeTruthy();
 		use({ 'GET /v1/models': musicState(compute2, 'failed') });
-		const err = await toolchestMusicBackend.generate(request).catch((e) => e);
+		const err = await backend()
+			.generate(request)
+			.catch((e) => e);
 		expect(err).toBeInstanceOf(MusicBackendError);
 		expect(err.message).toBe('ace-gpu2 is failed — check it in llama-toolchest.');
 	});
@@ -167,7 +177,7 @@ describe('llama-toolchest music backend', () => {
 				[`GET ${JOB}`]: { id: '3f9a1c0d7e2b4a61', status: 'failed', error: 'synthesizing: boom' }
 			})
 		);
-		await expect(toolchestMusicBackend.generate(request)).rejects.toThrow(
+		await expect(backend().generate(request)).rejects.toThrow(
 			'llama-toolchest: synthesizing: boom'
 		);
 		use(
@@ -177,26 +187,24 @@ describe('llama-toolchest music backend', () => {
 				}
 			})
 		);
-		await expect(toolchestMusicBackend.generate(request)).rejects.toThrow(
-			/backend ace-gpu2 is not running/
-		);
+		await expect(backend().generate(request)).rejects.toThrow(/backend ace-gpu2 is not running/);
 	});
 
 	it('probes into a sentence and lists music instances only', async () => {
-		settings.musicToolchestModelId = 'ace-xl';
+		at.model = 'ace-xl';
 		use({ 'GET /v1/models': musicState(asmodean, 'stopped') });
-		expect(await toolchestMusicBackend.probe()).toEqual({
+		expect(await backend().probe()).toEqual({
 			ok: true,
 			detail: 'Connected — ace-xl on box:3000 (stopped: it starts when used).',
 			models: [{ name: 'ace-xl', label: 'ace-xl — stopped' }]
 		});
 		use({ 'GET /v1/models': musicState(asmodean, 'running') });
-		expect((await toolchestMusicBackend.probe()).detail).toBe('Connected — ace-xl on box:3000.');
+		expect((await backend().probe()).detail).toBe('Connected — ace-xl on box:3000.');
 	});
 
 	it('sends a task on a song as a multipart job, with no length', async () => {
 		const source = { name: 'song.mp3', hash: 'a'.repeat(64) };
-		await toolchestMusicBackend.generate({
+		await backend().generate({
 			...request,
 			task: 'cover',
 			coverStrength: 0.3,
@@ -225,14 +233,14 @@ describe('llama-toolchest music backend', () => {
 	});
 
 	it('lists the tasks the chosen model runs, or text2music from an older build', async () => {
-		expect(await toolchestMusicBackend.tasks()).toEqual(['text2music']);
+		expect((await backend().capabilities()).tasks).toEqual(['text2music']);
 		const models = musicState(compute2, 'running');
 		for (const m of models.data) {
 			if (m.meta?.kind === 'music')
 				Object.assign(m.meta, { tasks: ['text2music', 'cover', 'repaint'] });
 		}
 		use({ 'GET /v1/models': models });
-		expect(await toolchestMusicBackend.tasks()).toEqual(['text2music', 'cover', 'repaint']);
+		expect((await backend().capabilities()).tasks).toEqual(['text2music', 'cover', 'repaint']);
 	});
 });
 
@@ -253,15 +261,15 @@ function aceMusicModels() {
 
 describe('llama-toolchest music on ACE Music', () => {
 	beforeEach(() => {
-		settings.musicToolchestBaseUrl = 'http://box:3000/';
-		settings.musicToolchestApiKeyId = 'k1';
-		settings.musicToolchestModelId = 'ace-gpu2';
+		at.url = 'http://box:3000/';
+		at.keyId = 'k1';
+		at.model = 'ace-gpu2';
 		use(jobRoutes({ 'GET /v1/models': aceMusicModels() }));
 	});
 
 	it('keeps the credit its licence asks for with the song, and in the handle', async () => {
 		const handles: MusicJobHandle[] = [];
-		await toolchestMusicBackend.generate(request, { onHandle: (h) => handles.push(h) });
+		await backend().generate(request, { onHandle: (h) => handles.push(h) });
 		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({
 			credit: { text: 'ACE Music', url: 'https://acemusic.ai' }
 		});
@@ -273,39 +281,37 @@ describe('llama-toolchest music on ACE Music', () => {
 	});
 
 	it('refuses a song sent with the request before it queues anything', async () => {
-		expect(await toolchestMusicBackend.takesSongs!()).toBe(false);
+		expect((await backend().capabilities()).uploads).toBe(false);
 		const source = { name: 'song.mp3', hash: 'a'.repeat(64) };
-		await expect(
-			toolchestMusicBackend.generate({ ...request, task: 'cover', source })
-		).rejects.toMatchObject({
+		await expect(backend().generate({ ...request, task: 'cover', source })).rejects.toMatchObject({
 			kind: 'rejected',
 			message: expect.stringMatching(/only makes new songs/)
 		});
-		await expect(
-			toolchestMusicBackend.generate({ ...request, reference: source })
-		).rejects.toMatchObject({ kind: 'rejected' });
+		await expect(backend().generate({ ...request, reference: source })).rejects.toMatchObject({
+			kind: 'rejected'
+		});
 		expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'toolchest_upload')).toBe(false);
 	});
 
 	it('takes songs on ACE-Step, and stores no credit for it', async () => {
 		use(jobRoutes());
-		expect(await toolchestMusicBackend.takesSongs!()).toBe(true);
-		await toolchestMusicBackend.generate(request);
+		expect((await backend().capabilities()).uploads).toBe(true);
+		await backend().generate(request);
 		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({ credit: null });
 	});
 });
 
 describe('llama-toolchest music jobs after a restart', () => {
 	beforeEach(() => {
-		settings.musicToolchestBaseUrl = 'http://box:3000/';
-		settings.musicToolchestApiKeyId = 'k1';
-		settings.musicToolchestModelId = 'ace-gpu2';
+		at.url = 'http://box:3000/';
+		at.keyId = 'k1';
+		at.model = 'ace-gpu2';
 		use(jobRoutes());
 	});
 
 	it('reports the job it sent, with the server, instance and key', async () => {
 		const handles: MusicJobHandle[] = [];
-		await toolchestMusicBackend.generate(request, { onHandle: (h) => handles.push(h) });
+		await backend().generate(request, { onHandle: (h) => handles.push(h) });
 		expect(handles).toEqual([
 			{
 				backend: 'llama-toolchest',
@@ -318,8 +324,8 @@ describe('llama-toolchest music jobs after a restart', () => {
 	});
 
 	it('follows the job on the server it went to, whatever Settings → Music generation says now', async () => {
-		settings.musicToolchestBaseUrl = 'http://elsewhere:3000/';
-		settings.musicToolchestApiKeyId = null;
+		at.url = 'http://elsewhere:3000/';
+		at.keyId = null;
 		const handle: MusicJobHandle = {
 			backend: 'llama-toolchest',
 			baseUrl: 'http://box:3000/',
@@ -327,7 +333,7 @@ describe('llama-toolchest music jobs after a restart', () => {
 			model: 'ace-gpu2',
 			extra: { keyId: 'k1' }
 		};
-		const result = await toolchestMusicBackend.resume!(handle, request, {
+		const result = await backend().resume(handle, request, {
 			codeSessionId: 'code-1'
 		});
 		expect(result).toMatchObject({ hash: HASH, model: 'ace-gpu2', bpm: 82 });
@@ -353,7 +359,7 @@ describe('llama-toolchest music jobs after a restart', () => {
 			id: 'gone',
 			model: 'ace-gpu2'
 		};
-		await expect(toolchestMusicBackend.resume!(handle, request)).rejects.toMatchObject({
+		await expect(backend().resume(handle, request)).rejects.toMatchObject({
 			status: 404
 		});
 	});

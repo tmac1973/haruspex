@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
 	settings: {} as Record<string, unknown>,
@@ -14,15 +14,8 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	})
 );
 
-import { prefillFromInference, settleJob, withSavedModel } from './kind';
+import { settleJob, withSavedModel } from './kind';
 import { ToolchestError } from './client';
-
-const toolchestInference = {
-	mode: 'remote',
-	remoteBackendKind: 'llama-toolchest',
-	remoteBaseUrl: 'http://box:3000',
-	remoteServers: [{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} }]
-};
 
 describe('withSavedModel', () => {
 	const models = [{ name: 'a', label: 'a' }];
@@ -35,35 +28,6 @@ describe('withSavedModel', () => {
 	it('puts a saved model the server lacks first, saying why', () => {
 		expect(withSavedModel(' b ', models)[0]).toEqual({ name: 'b', label: 'b — not on the server' });
 		expect(withSavedModel('b', [])).toEqual([{ name: 'b', label: 'b — probe to check' }]);
-	});
-});
-
-describe('prefillFromInference', () => {
-	beforeEach(() => {
-		state.updates = [];
-	});
-
-	it('fills an empty section from the inference toolchest', () => {
-		state.settings = { inferenceBackend: toolchestInference, musicToolchestBaseUrl: '' };
-		expect(prefillFromInference('music')).toEqual({ baseUrl: 'http://box:3000', apiKeyId: 'k1' });
-		expect(state.updates).toEqual([
-			{ musicToolchestBaseUrl: 'http://box:3000', musicToolchestApiKeyId: 'k1' }
-		]);
-	});
-
-	it('leaves a section that already has an address', () => {
-		state.settings = { inferenceBackend: toolchestInference, musicToolchestBaseUrl: 'http://x' };
-		expect(prefillFromInference('music')).toBeNull();
-		expect(state.updates).toEqual([]);
-	});
-
-	it('does nothing when inference is not a toolchest', () => {
-		state.settings = {
-			inferenceBackend: { ...toolchestInference, mode: 'local' },
-			musicToolchestBaseUrl: ''
-		};
-		expect(prefillFromInference('music')).toBeNull();
-		expect(state.updates).toEqual([]);
 	});
 });
 
