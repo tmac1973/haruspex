@@ -167,13 +167,9 @@ impl std::fmt::Debug for DavAccount {
 }
 
 impl DavAccount {
-    /// The `Authorization` header value for this account. For a Google account
-    /// `password` holds an access token by now — see [`DavAccount::resolved`].
+    /// The `Authorization` header value for this account.
     pub fn auth_header(&self) -> String {
         use base64::Engine;
-        if self.is_google() {
-            return format!("Bearer {}", self.password);
-        }
         let raw = format!("{}:{}", self.username, self.password);
         format!(
             "Basic {}",
@@ -213,27 +209,23 @@ impl DavAccount {
         }
     }
 
-    /// This account ready to connect: its secret read from the secret store,
-    /// and for Google swapped for a current access token. Called just before
-    /// connecting, so the secret crosses from the store to the request and
-    /// nowhere else.
-    pub async fn resolved(&self, proxy: Option<&ProxyConfig>) -> Result<DavAccount, String> {
-        let mut secret = self.stored_secret().await?;
+    /// This account ready to connect: its secret read from the secret store.
+    /// Called just before connecting, so the secret crosses from the store to
+    /// the request and nowhere else. A Google account serves nothing now; it
+    /// answers [`super::google::MOVED`].
+    pub async fn resolved(&self, _proxy: Option<&ProxyConfig>) -> Result<DavAccount, String> {
         if self.is_google() {
-            secret = super::google::access_token(&secret, proxy).await?;
+            return Err(super::google::MOVED.to_string());
         }
+        let secret = self.stored_secret().await?;
         Ok(DavAccount {
             password: secret,
             ..self.clone()
         })
     }
 
-    /// Where discovery starts. A Google account's calendars live on Google's
-    /// own DAV host, not on the host of its email address.
+    /// Where discovery starts.
     pub fn discovery_base(&self) -> Result<String, String> {
-        if self.is_google() {
-            return Ok(super::google::CALDAV_BASE.to_string());
-        }
         super::discovery::base_url(&self.address)
     }
 
@@ -246,7 +238,8 @@ impl DavAccount {
             .map(str::to_string)
     }
 
-    /// Whether this is a Google account signed in through OAuth.
+    /// Whether this is a Google account, saved before Sign in with Google was
+    /// retired ([`super::google`]).
     pub fn is_google(&self) -> bool {
         self.kind == Some(DavKind::Google)
     }

@@ -1,5 +1,4 @@
 fn main() {
-    google_oauth_client();
     github_oauth_client();
     let commands = app_commands();
     let editor_commands = allowed_commands_from("acl/editor-commands.txt", commands);
@@ -144,24 +143,9 @@ fn write_command_set<'a>(id: &str, description: &str, commands: impl Iterator<It
     }
 }
 
-/// Compile in Haruspex's Google OAuth desktop client, when this checkout has
-/// one (`google-oauth.json`, gitignored — see `docs/google-sign-in.md`).
-///
-/// Without it the build still works; "Sign in with Google" is just not
-/// offered. The file is watched only once it exists: a `rerun-if-changed` on a
-/// missing path reruns this script on every build, so after adding the file
-/// for the first time, touch this one.
-fn google_oauth_client() {
-    oauth_client(
-        "google-oauth.json",
-        "HARUSPEX_GOOGLE_CLIENT_ID",
-        "HARUSPEX_GOOGLE_CLIENT_SECRET",
-    );
-}
-
 /// Compile in Haruspex's GitHub OAuth app, for signing in to GitHub's hosted
 /// MCP server, which lets no app register itself (`github-oauth.json`,
-/// gitignored, same shape as Google's; see `docs/github-sign-in.md`).
+/// gitignored; see `docs/github-sign-in.md`).
 /// Without it, GitHub's hosted server asks the user for their own app.
 fn github_oauth_client() {
     oauth_client(

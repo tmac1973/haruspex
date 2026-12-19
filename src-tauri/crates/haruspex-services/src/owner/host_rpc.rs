@@ -614,15 +614,11 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // Settings → Integrations (`integrations_rpc.rs`): each caller's own
     // email and calendar accounts, read with their own passwords.
     ("email_list_providers", HostRpcAccess::Read),
-    ("google_sign_in_available", HostRpcAccess::Read),
     ("email_forget_session", HostRpcAccess::Drive),
     ("email_test_connection", HostRpcAccess::Drive),
     ("email_test_smtp", HostRpcAccess::Drive),
     ("dav_discover_collections", HostRpcAccess::Drive),
     ("google_sign_out", HostRpcAccess::Drive),
-    ("google_browser_sign_in_start", HostRpcAccess::Drive),
-    ("google_browser_sign_in_wait", HostRpcAccess::Drive),
-    ("google_browser_sign_in_cancel", HostRpcAccess::Drive),
     // Background tasks: their cards, Stop, and the notices a chat or Code
     // session takes when it opens in the browser.
     ("task_list", HostRpcAccess::Read),

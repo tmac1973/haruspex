@@ -182,6 +182,7 @@
           "google-slides",
           "google-calendar",
           "google-tasks",
+          "google-contacts",
           "google-gmail"
         ],
         "unticked": [
@@ -362,6 +363,31 @@
         "list_task_lists",
         "list_tasks",
         "get_task"
+      ],
+      "provenance": {
+        "maintainer": "Google",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
+      "id": "google-contacts",
+      "name": "Google Contacts",
+      "description": "Look up the people in your Google Contacts.",
+      "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+      "icon": "contacts",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://people.googleapis.com/mcp/v1",
+        "scopes": [
+          "https://www.googleapis.com/auth/contacts.readonly",
+          "https://www.googleapis.com/auth/userinfo.profile"
+        ],
+        "signInFirst": true
+      },
+      "defaultTools": [
+        "search_contacts",
+        "get_user_profile"
       ],
       "provenance": {
         "maintainer": "Google",

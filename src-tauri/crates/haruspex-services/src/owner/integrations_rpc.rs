@@ -1,5 +1,6 @@
 //! Settings → Integrations for a browser (`host_rpc.rs`): email accounts'
-//! presets and checks, calendar discovery, and Sign in with Google.
+//! presets and checks, calendar discovery, and removing a Google account
+//! saved before Sign in with Google was retired.
 //!
 //! The accounts come from the browser, as the form holds them, but what they
 //! may read is the caller's: email and calendar accounts are each user's own
@@ -29,11 +30,7 @@ pub const COMMANDS: &[&str] = &[
     "email_test_connection",
     "email_test_smtp",
     "dav_discover_collections",
-    "google_sign_in_available",
     "google_sign_out",
-    "google_browser_sign_in_start",
-    "google_browser_sign_in_wait",
-    "google_browser_sign_in_cancel",
 ];
 
 #[derive(Deserialize)]
@@ -54,14 +51,6 @@ struct DavAccountArg {
     account: DavAccount,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BrowserSignIn {
-    account_id: String,
-    /// The browser's `location.origin`, where a Web client redirects to.
-    origin: String,
-}
-
 /// `account` as the caller may use it: their own passwords, never another's.
 fn own_email(caller: &HostRpcCaller, mut account: EmailAccount) -> EmailAccount {
     account.secret_owner = caller.user_id.clone();
@@ -80,7 +69,6 @@ pub async fn call(
     caller: &HostRpcCaller,
     proxy: Option<ProxyConfig>,
 ) -> Result<Value, String> {
-    let owner = caller.user_id.as_deref();
     match cmd {
         "email_list_providers" => to_json(crate::email::provider::PRESETS),
         "email_forget_session" => {
@@ -105,31 +93,9 @@ pub async fn call(
                     .await?,
             )
         }
-        "google_sign_in_available" => to_json(google::google_sign_in_available()),
         "google_sign_out" => {
             let a: DavAccountArg = parse(args)?;
             google::google_sign_out(own_dav(caller, a.account), proxy).await?;
-            Ok(Value::Null)
-        }
-        "google_browser_sign_in_start" => {
-            let a: BrowserSignIn = parse(args)?;
-            to_json(
-                google::browser_sign_in_start(
-                    a.account_id,
-                    a.origin,
-                    caller.user_id.clone(),
-                    proxy,
-                )
-                .await?,
-            )
-        }
-        "google_browser_sign_in_wait" => {
-            let a: AccountId = parse(args)?;
-            to_json(google::browser_sign_in_wait(&a.account_id, owner).await?)
-        }
-        "google_browser_sign_in_cancel" => {
-            let a: AccountId = parse(args)?;
-            google::browser_sign_in_cancel(&a.account_id, owner);
             Ok(Value::Null)
         }
         other => Err(format!("Not an integrations command: {other}")),
@@ -181,15 +147,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_presets_and_availability_need_no_account() {
+    async fn the_presets_need_no_account() {
         let presets = call("email_list_providers", json!({}), &caller(None), None)
             .await
             .unwrap();
         assert!(presets.as_array().is_some_and(|p| !p.is_empty()));
-        let available = call("google_sign_in_available", json!({}), &caller(None), None)
-            .await
-            .unwrap();
-        assert!(available.is_boolean());
     }
 
     #[test]
@@ -199,18 +161,5 @@ mod tests {
         for cmd in COMMANDS {
             assert!(body.contains(&format!("\"{cmd}\" =>")), "{cmd}");
         }
-    }
-
-    #[tokio::test]
-    async fn waiting_on_no_sign_in_says_to_start_again() {
-        let err = call(
-            "google_browser_sign_in_wait",
-            json!({ "accountId": "dav-none" }),
-            &caller(Some("ann")),
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(err.contains("Start it again"), "{err}");
     }
 }

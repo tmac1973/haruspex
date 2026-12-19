@@ -278,14 +278,11 @@ async fn run(options: Options) -> Result<(), String> {
         log::info!("[server] metrics at /api/v1/metrics");
     }
     owner.set_preview(server.preview.clone());
-    if let Some(file) = &options.google_client {
-        let json = std::fs::read_to_string(file)
-            .map_err(|e| format!("Can't read --google-client {}: {e}", file.display()))?;
-        haruspex_services::dav::google::use_own_client(&json)
-            .map_err(|e| format!("--google-client {}: {e}", file.display()))?;
-        log::info!(
-            "[server] Google sign-in uses the client in {}",
-            file.display()
+    // Sign in with Google is retired (#1605); an old config still starts.
+    if options.google_client.is_some() {
+        log::warn!(
+            "[server] --google-client does nothing now: Sign in with Google is retired. \
+             Remove it; Google comes through the Google Workspace card in Settings → MCP servers."
         );
     }
     let config = options::owner_config(&server.db, &options);
