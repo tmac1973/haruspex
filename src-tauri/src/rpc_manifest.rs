@@ -1012,6 +1012,7 @@ typed_commands! {
     settings_reset_defaults() -> ();
     generation_spend_get() -> GenerationSpend;
     audio_credit(AudioHashArgs) -> Option<haruspex_core::db::AudioCredit>;
+    audio_score(AudioHashArgs) -> Option<String>;
     command_sandbox_grant_toolchains() -> SandboxProbe;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;

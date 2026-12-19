@@ -1108,6 +1108,7 @@ command_groups! {
         image_cache::commands::image_save_as,
         audio_cache::commands::audio_store_url,
         audio_cache::commands::audio_credit,
+        audio_cache::commands::audio_score,
         audio_cache::commands::audio_store_bytes,
         media_commands::audio_store_dropped,
         audio_cache::commands::audio_rehydrate,

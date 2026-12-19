@@ -37,7 +37,7 @@ import { describeMusicProgress } from '#lib/music/progress.ts';
 import { musicEntries, musicServedBy } from '#lib/music/entries.ts';
 import { fitLength, needOf, refusalFor, routeMusic } from '#lib/music/route.ts';
 import { musicCapabilityLine } from '#lib/music/capabilityLine.ts';
-import { resolveSong } from '#lib/agent/tools/_musicSource.ts';
+import { resolveScore, resolveSong } from '#lib/agent/tools/_musicSource.ts';
 import { canRunInBackground } from '#lib/agent/tools/_imageJob.ts';
 import {
 	BACKGROUND_PARAM,
@@ -219,6 +219,34 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 	};
 }
 
+/**
+ * Make `parsed` a cover of the score `args.score` names, or say why it can't
+ * be: asked before the score is read, so the refusal says what to change.
+ * A song's score brings its length, unless the call gave one.
+ */
+async function withScore(
+	parsed: MusicArgs,
+	args: Record<string, unknown>,
+	ctx: ToolContext
+): Promise<string | null> {
+	if (trimmed(args.style_reference)) return 'Give score or style_reference, not both.';
+	const refused = trimmed(args.model)
+		? null
+		: await refusalFor({ task: 'cover', uploads: false, score: true }, ctx.signal);
+	if (refused) return `${refused} Leave out score.`;
+	const score = await resolveScore(trimmed(args.score), ctx);
+	if (typeof score === 'string') return score;
+	parsed.req.task = 'cover';
+	parsed.req.score = score.text;
+	if (score.seconds && typeof args.duration_seconds !== 'number') {
+		parsed.req.durationSec = Math.min(
+			MAX_SECONDS,
+			Math.max(MIN_SECONDS, Math.round(score.seconds))
+		);
+	}
+	return null;
+}
+
 /** The `model` parameter, offered with two or more music models. */
 export const MODEL_PARAM = {
 	type: 'string',
@@ -315,6 +343,13 @@ registerTool({
 							'working folder. For just a voice, pass ' +
 							'vocals that edit_music extract_instrument pulled out.'
 					},
+					score: {
+						type: 'string',
+						description:
+							'A cover that keeps a tune and chords; the caption sets the style. An .abc file in ' +
+							'the working folder, or the haruspex-audio:// URL of a song an ACE Music model made. ' +
+							'Give its lyrics again to keep the words.'
+					},
 					model: MODEL_PARAM,
 					background: BACKGROUND_PARAM
 				},
@@ -327,6 +362,10 @@ registerTool({
 	execute: async (args, ctx) => {
 		const parsed = parseMusicArgs(args, getSettings().musicDefaultDurationSec);
 		if (typeof parsed === 'string') return toolResult(toolError(parsed));
+		if (trimmed(args.score)) {
+			const failed = await withScore(parsed, args, ctx);
+			if (failed) return toolResult(toolError(failed));
+		}
 		if (trimmed(args.style_reference)) {
 			// Before reading the song, so the refusal says what to change, as
 			// services' `make_song` does. A model the call names says so itself.

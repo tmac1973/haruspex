@@ -155,6 +155,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "path": { "type": "string", "description": "Also save it here, in the working folder, ending .mp3 or .wav." },
                     "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
                     "style_reference": { "type": "string", "description": "A song whose sound (voice, timbre) to borrow: \"attached\" for audio the user attached, a haruspex-audio:// URL from this conversation, or an audio file in the working folder. For just a voice, pass vocals that edit_music extract_instrument pulled out." },
+                    "score": { "type": "string", "description": "A cover that keeps a tune and chords; the caption sets the style. An .abc file in the working folder, or the haruspex-audio:// URL of a song an ACE Music model made. Give its lyrics again to keep the words." },
                     "model": { "type": "string", "description": "The music model to use, by name. Leave out to use the first model that can do this." },
                     "background": { "type": "boolean", "description": "Run it in the background: for several songs or a long one. The answer says it started, and the song arrives later as a notification. Default false." }
                 },
@@ -164,7 +165,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "edit_music",
-            "Edit, repaint, cover, or extract stems from an existing song using the configured music backend.",
+            "Edit, repaint, cover, or extract stems from an existing song using the configured music backend. To keep an ACE Music song's tune in a new style, use generate_music with score instead.",
             json!({
                 "type": "object",
                 "properties": {

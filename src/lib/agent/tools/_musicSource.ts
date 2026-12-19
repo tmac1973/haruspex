@@ -12,6 +12,7 @@ import { audioHashFromUrl } from '#lib/audio/url.ts';
 import type { ToolContext } from '#lib/agent/tools/types.ts';
 import { assetIo } from '#lib/agent/tools/_assetIo.ts';
 import type { MusicInput } from '#lib/music/types.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 
 /** ace-server's longest source: 15000 latent frames at 25 a second. */
 export const MAX_SOURCE_SECONDS = 600;
@@ -65,6 +66,11 @@ export function cachedSongName(bytes: ArrayBuffer): string {
 	return 'source.mp3';
 }
 
+/** A cached song's bytes. */
+function readCached(hash: string): Promise<ArrayBuffer> {
+	return invoke<ArrayBuffer>('audio_read_bytes', { hash });
+}
+
 /**
  * The song `raw` names, or why it can't be used. `what` names the argument
  * in the error (`source`, `style_reference`).
@@ -88,7 +94,7 @@ export async function resolveSong(
 	}
 	if (hash) {
 		try {
-			bytes = await invoke<ArrayBuffer>('audio_read_bytes', { hash });
+			bytes = await readCached(hash);
 		} catch {
 			return `${what} is no longer in the audio cache; make the song again or give a file.`;
 		}
@@ -119,4 +125,57 @@ export async function resolveSong(
 		return `${what} is ${Math.round(seconds)} s long; songs up to ${MAX_SOURCE_SECONDS} s can be worked on.`;
 	}
 	return { input, seconds };
+}
+
+/** A score a cover follows, and how long the song it came from is, when it came from one. */
+export interface MusicScore {
+	text: string;
+	seconds?: number;
+}
+
+/**
+ * The ABC score `raw` names, or why it can't be used: an `.abc` file in the
+ * working folder, or a song in the audio cache whose model wrote one (ACE
+ * Music keeps a score with each song it makes).
+ */
+export async function resolveScore(
+	raw: string,
+	ctx: ToolContext,
+	measure: MeasureSong = measureSong
+): Promise<MusicScore | string> {
+	const ref = raw.trim();
+	if (/\.abc$/i.test(ref)) {
+		if (!ctx.workingDir) {
+			return 'score is a path, but there is no working folder. In Chat, the user picks one with the folder button.';
+		}
+		let read: number[];
+		try {
+			read = await assetIo(ctx).read(ref);
+		} catch (e) {
+			return `Could not read ${ref}: ${errMessage(e)}`;
+		}
+		const text = new TextDecoder().decode(new Uint8Array(read));
+		return text.trim() ? { text } : `${ref} is empty.`;
+	}
+	let hash = audioHashFromUrl(ref);
+	const attached = ref.match(ATTACHED);
+	if (attached) {
+		const found = attachedHash(Number(attached[1] ?? 1), 'score', ctx);
+		if (typeof found === 'string') return found;
+		hash = found.hash;
+	}
+	if (!hash) {
+		return 'score must be an .abc file in the working folder, or the haruspex-audio:// URL of a song an ACE Music model made.';
+	}
+	const text = await rpc.audio_score({ hash }).catch(() => null);
+	if (!text?.trim()) {
+		return 'That song has no score: only songs an ACE Music model made keep one. Give an .abc file instead.';
+	}
+	let seconds: number | null = null;
+	try {
+		seconds = await measure(await readCached(hash));
+	} catch {
+		// The length is only a default; the score is what counts.
+	}
+	return seconds ? { text, seconds } : { text };
 }

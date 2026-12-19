@@ -207,6 +207,65 @@ pub async fn resolve_song(
     })
 }
 
+/// A score a cover follows, and the length of the song it came from, when
+/// it came from one (`MusicScore`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Score {
+    pub text: String,
+    pub seconds: Option<f64>,
+}
+
+/// The ABC score `raw` names (`resolveScore`): an `.abc` file in the working
+/// folder, or a song in the audio cache whose model wrote one.
+pub async fn resolve_score(
+    raw: &str,
+    ctx: &ToolExecContext,
+    db: &InstanceDb,
+    audio_dir: &Path,
+) -> Result<Score, String> {
+    let reference = raw.trim();
+    if reference.to_lowercase().ends_with(".abc") {
+        let Some(workdir) = ctx.workdir.as_ref() else {
+            return Err("score is a path, but there is no working folder. In Chat, the user picks one with the folder button.".into());
+        };
+        let file = resolve_in_workdir(workdir, reference)
+            .map_err(|e| format!("Could not read {reference}: {e}"))?;
+        let text = std::fs::read_to_string(&file)
+            .map_err(|e| format!("Could not read {reference}: {e}"))?;
+        if text.trim().is_empty() {
+            return Err(format!("{reference} is empty."));
+        }
+        return Ok(Score {
+            text,
+            seconds: None,
+        });
+    }
+    let hash = match attached_number(reference) {
+        Some(n) => attached_hash(n, "score", ctx)?,
+        None => audio_hash(reference).ok_or_else(|| {
+            "score must be an .abc file in the working folder, or the haruspex-audio:// URL of a song an ACE Music model made.".to_string()
+        })?,
+    };
+    let user = super::user_of(ctx)?;
+    let text = user
+        .audio_score(&hash)
+        .ok()
+        .flatten()
+        .filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| {
+            "That song has no score: only songs an ACE Music model made keep one. Give an .abc file instead.".to_string()
+        })?;
+    // The length is only a default; the score is what counts.
+    let seconds = match (
+        crate::audio_cache::store::read_bytes(&user, audio_dir, &hash),
+        crate::audio_cache::store::cached_path(&user, audio_dir, &hash),
+    ) {
+        (Ok(bytes), Ok(file)) => super::job_media::measured_file(db, &file, &bytes).await,
+        _ => None,
+    };
+    Ok(Score { text, seconds })
+}
+
 /// The song as every music server can decode it: ACE-Step reads only WAV
 /// and MP3 (llama-toolchest answers a FLAC with "Failed to decode audio"),
 /// so a FLAC or OGG, such as every dropped WMA, M4A, AAC or Opus file, is
@@ -314,6 +373,54 @@ mod tests {
         assert_eq!(cached_song_name(b"OggS...."), "source.ogg");
         assert_eq!(cached_song_name(b"ID3\x04"), "source.mp3");
         assert_eq!(cached_song_name(b""), "source.mp3");
+    }
+
+    #[tokio::test]
+    async fn a_score_is_read_from_an_abc_file_or_kept_with_a_song() {
+        let db = InstanceDb::open_in_memory();
+        let cache = crate::test_util::temp_dir("music_source_score");
+        let work = crate::test_util::temp_dir("music_source_score_work");
+        std::fs::write(work.join("tune.abc"), "X:1\nK:C\nCDEF|").unwrap();
+        std::fs::write(work.join("blank.abc"), "  ").unwrap();
+        let user = db.user();
+        let with =
+            crate::audio_cache::store::store_bytes(&user, &cache, &wav(4), "audio/wav", None, None)
+                .unwrap()
+                .hash;
+        user.set_audio_score(&with, "X:2\nK:G\nGABc|").unwrap();
+        let without =
+            crate::audio_cache::store::store_bytes(&user, &cache, &wav(2), "audio/wav", None, None)
+                .unwrap()
+                .hash;
+        let mut c = ctx(Some(&work), vec![]);
+        c.user_db = Some(user);
+
+        let file = resolve_score("tune.abc", &c, &db, &cache).await.unwrap();
+        assert_eq!(
+            (file.text.as_str(), file.seconds),
+            ("X:1\nK:C\nCDEF|", None)
+        );
+        assert_eq!(
+            resolve_score("blank.abc", &c, &db, &cache)
+                .await
+                .unwrap_err(),
+            "blank.abc is empty."
+        );
+        let song = format!("haruspex-audio://localhost/{with}");
+        let kept = resolve_score(&song, &c, &db, &cache).await.unwrap();
+        assert_eq!(
+            (kept.text.as_str(), kept.seconds),
+            ("X:2\nK:G\nGABc|", Some(4.0))
+        );
+        let plain = format!("haruspex-audio://localhost/{without}");
+        assert!(resolve_score(&plain, &c, &db, &cache)
+            .await
+            .unwrap_err()
+            .starts_with("That song has no score"));
+        assert!(resolve_score("song.mp3", &c, &db, &cache)
+            .await
+            .unwrap_err()
+            .starts_with("score must be an .abc file"));
     }
 
     #[tokio::test]

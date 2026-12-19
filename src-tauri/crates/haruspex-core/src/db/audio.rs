@@ -152,6 +152,35 @@ impl UserDb {
         }
     }
 
+    /// Keep the ABC score a song's model wrote for it, so a cover can follow
+    /// it later. An empty score is not kept.
+    pub fn set_audio_score(&self, hash: &str, score: &str) -> Result<(), String> {
+        if score.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn()
+            .execute(
+                "UPDATE audio SET score = ?2 WHERE hash = ?1",
+                params![hash, score],
+            )
+            .map_err(|e| format!("Failed to keep the song's score: {}", e))?;
+        Ok(())
+    }
+
+    /// The score kept with a song, if its model wrote one.
+    pub fn audio_score(&self, hash: &str) -> Result<Option<String>, String> {
+        let found = self.conn().query_row(
+            "SELECT score FROM audio WHERE hash = ?1",
+            params![hash],
+            |r| r.get::<_, Option<String>>(0),
+        );
+        match found {
+            Ok(score) => Ok(score),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("Failed to read the song's score: {}", e)),
+        }
+    }
+
     /// Record that a chat shows this audio. Idempotent.
     pub fn link_audio_to_conversation(
         &self,

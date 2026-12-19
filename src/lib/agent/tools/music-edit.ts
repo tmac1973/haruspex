@@ -165,7 +165,8 @@ registerTool({
 				'Make a new version of an existing song: restyle it, redo a stretch, extend it, add or ' +
 				'complete instruments, pull out one part, such as the vocals (stem separation), or trim ' +
 				'it to a stretch. Uses the music models in Settings → Music generation and takes a minute or ' +
-				'more; trim is cut here in a moment and works with any model. The original is kept.',
+				'more; trim is cut here in a moment and works with any model. The original is kept. ' +
+				"To keep an ACE Music song's tune in a new style, use generate_music with score instead.",
 			parameters: {
 				type: 'object',
 				properties: {

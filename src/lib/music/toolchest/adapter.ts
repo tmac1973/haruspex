@@ -36,6 +36,7 @@ export function buildJobBody(req: MusicRequest, model: string): Record<string, u
 		...taskFields(req)
 	};
 	if (!onSource(req)) body.duration = req.durationSec;
+	if (req.score) body.score = req.score;
 	if (lyrics) body.lyrics = lyrics;
 	if (req.bpm) body.bpm = req.bpm;
 	if (req.key?.trim()) body.keyscale = req.key.trim();
@@ -52,6 +53,8 @@ export interface MusicJob extends JobLike {
 	model: string;
 	/** Path of the finished file, relative to the server. */
 	audioUrl: string | null;
+	/** Path of the ABC score its model wrote (ACE Music); null for none. */
+	scoreUrl: string | null;
 	/** What ACE settled on, once composing is done. */
 	result: { bpm?: number; duration?: number; keyscale?: string; seed?: number };
 	error: string | null;
@@ -78,6 +81,7 @@ export function readMusicJob(v: unknown): MusicJob | null {
 	const j = (v && typeof v === 'object' ? v : {}) as Json;
 	if (typeof j.id !== 'string' || !j.id) return null;
 	const audio = text(j.audio_url)?.startsWith('/') ? (j.audio_url as string) : null;
+	const score = text(j.score_url)?.startsWith('/') ? (j.score_url as string) : null;
 	return {
 		id: j.id,
 		status: STATUSES.includes(j.status as JobLike['status'])
@@ -87,6 +91,7 @@ export function readMusicJob(v: unknown): MusicJob | null {
 		ahead: typeof j.queue_position === 'number' ? j.queue_position : 0,
 		model: text(j.model) ?? '',
 		audioUrl: audio,
+		scoreUrl: score,
 		result: readResult(j.result),
 		error: text(j.error) ?? null
 	};

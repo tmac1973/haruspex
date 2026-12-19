@@ -53,6 +53,42 @@ pub async fn store_url_in(
     )
 }
 
+/// The most a kept score may be. ACE Music's request takes 64,000 bytes for
+/// the score, lyrics and caption together, so a real one is far smaller.
+pub const MAX_SCORE_BYTES: usize = 256 * 1024;
+
+/// Fetch the ABC score at `url` (a toolchest job's `score_url`) and keep it
+/// with the song `hash`, so a later cover can follow its tune. A score that
+/// can't be fetched is logged and skipped: the song is kept either way.
+pub async fn keep_score(db: &UserDb, hash: &str, url: &str, api_key: &str) {
+    let fetched = async {
+        let mut req = crate::http_util::lan_client()
+            .get(url)
+            .timeout(std::time::Duration::from_secs(30));
+        if !api_key.trim().is_empty() {
+            req = req.bearer_auth(api_key.trim());
+        }
+        let resp = req.send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("status {}", resp.status()));
+        }
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_SCORE_BYTES {
+            return Err(format!("{} bytes is too large", bytes.len()));
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| "not text".to_string())
+    }
+    .await;
+    match fetched {
+        Ok(score) => {
+            if let Err(e) = db.set_audio_score(hash, &score) {
+                log::warn!("{e}");
+            }
+        }
+        Err(e) => log::warn!("[audio] could not keep the song's score: {e}"),
+    }
+}
+
 /// A finished download sitting in a temp file in the cache directory.
 pub struct Downloaded {
     temp: PathBuf,
@@ -742,6 +778,21 @@ mod tests {
         db.set_audio_credit(&other.hash, &plain).unwrap();
         assert_eq!(db.audio_credit(&other.hash).unwrap(), None);
         assert_eq!(db.audio_credit("no-such-song").unwrap(), None);
+    }
+
+    #[test]
+    fn a_song_keeps_its_score_and_others_have_none() {
+        let (db, dir) = setup("audio-score");
+        let stored = store_bytes(&db, &dir, &[8u8; 64], "audio/wav", Some("chat-1"), None).unwrap();
+        assert_eq!(db.audio_score(&stored.hash).unwrap(), None);
+        db.set_audio_score(&stored.hash, "   ").unwrap();
+        assert_eq!(db.audio_score(&stored.hash).unwrap(), None);
+        db.set_audio_score(&stored.hash, "X:1\nK:C\nCDEF|").unwrap();
+        assert_eq!(
+            db.audio_score(&stored.hash).unwrap().as_deref(),
+            Some("X:1\nK:C\nCDEF|")
+        );
+        assert_eq!(db.audio_score("no-such-song").unwrap(), None);
     }
 
     #[test]

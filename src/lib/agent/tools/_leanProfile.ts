@@ -56,5 +56,5 @@ export function leanOffers(name: string, fileWrites: boolean): boolean {
  */
 export const LEAN_SCHEMA_BUDGET_CHARS = 9800;
 
-/** The same for Lean + files. */
-export const LEAN_WRITE_SCHEMA_BUDGET_CHARS = 12000;
+/** The same for Lean + files: 12100 makes room for the `music-scores` page (12001 with it). */
+export const LEAN_WRITE_SCHEMA_BUDGET_CHARS = 12100;

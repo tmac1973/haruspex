@@ -54,6 +54,7 @@ const ORDER = [
 	'images',
 	'image-editing',
 	'music',
+	'music-scores',
 	'voice',
 	'speech',
 	'video-generation',

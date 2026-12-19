@@ -26,7 +26,7 @@ If your chat model comes from a toolchest, its address and key are filled in; ot
 
 ### ACE Music
 
-llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs only; changing a song or borrowing another's sound needs an ACE-Step model in the list. It takes over a minute to start. If it ends a song early, the assistant offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
+llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs and covers from a score; other changes need an ACE-Step model. It takes over a minute to start. If it ends early, the assistant offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
 
 ### Set up ace-server
 
@@ -40,7 +40,7 @@ Under **Songs**, **Make a test clip** makes a 10-second instrumental on the firs
 
 ## Make a song in Chat
 
-Ask for one: "a 45-second lo-fi track about rain", or give lyrics. The assistant writes style tags and lyrics. It plays in the answer, and starting it stops read-aloud. Stopping the reply cancels the song on the server.
+Ask for one: "a 45-second lo-fi track about rain", or give lyrics. The assistant writes style tags and lyrics. It plays in the answer, and starting it stops read-aloud. Stopping the reply cancels the song.
 
 You can ask for a length (5 to 600 seconds), tempo, key, time signature, language, or WAV. The seed is noted, so "the same, but faster" keeps the rest.
 
@@ -60,7 +60,7 @@ Ask the assistant to work on a song it made in the chat, an audio file in the wo
 - **Trim**: "keep only 0:10 to 1:20". It is cut on your computer, with any model.
 - **Add or pull out an instrument**: "add drums", "give me just the vocals", or fill in a band around a part. It knows vocals, drums, bass, guitar, keyboard, strings, synth, brass, woodwinds and more.
 
-A new song can also borrow another's sound: "a ballad in the voice of that last song". For the singer alone, it pulls out the vocals first.
+A new song can also borrow another's sound: "a ballad in the voice of that last song". For the singer alone, it pulls out the vocals first. To keep a tune, see the `music-scores` page.
 
 Instrument changes need a base model, such as ACE-Step 1.5 XL base; turbo and SFT models can only restyle, redo and extend.
 

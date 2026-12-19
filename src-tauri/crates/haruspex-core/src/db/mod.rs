@@ -937,7 +937,8 @@ impl InstanceDb {
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER NOT NULL,
                 credit_text TEXT,
-                credit_url TEXT
+                credit_url TEXT,
+                score TEXT
             );
 
             CREATE TABLE IF NOT EXISTS conversation_audio (
@@ -1351,6 +1352,9 @@ impl InstanceDb {
             // plays (ACE Music's link to acemusic.ai); db/audio.rs.
             "ALTER TABLE audio ADD COLUMN credit_text TEXT",
             "ALTER TABLE audio ADD COLUMN credit_url TEXT",
+            // The ABC score a song's model wrote for it (ACE Music), so a
+            // later cover can follow its tune; db/audio.rs.
+            "ALTER TABLE audio ADD COLUMN score TEXT",
             "ALTER TABLE jobs ADD COLUMN job_type TEXT NOT NULL DEFAULT 'research'",
             "ALTER TABLE jobs ADD COLUMN audit_num_runs INTEGER",
             "ALTER TABLE jobs ADD COLUMN audit_output_file TEXT",

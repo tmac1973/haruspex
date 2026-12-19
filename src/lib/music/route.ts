@@ -34,6 +34,8 @@ export interface MusicNeed {
 	 * (`fitLength`).
 	 */
 	seconds?: number;
+	/** It follows an ABC score (a `cover` with no source song). */
+	score?: boolean;
 }
 
 export const NOT_SET_UP =
@@ -43,13 +45,15 @@ const SECTION = 'Settings → Music generation';
 
 /** What `req` needs. */
 export function needOf(
-	req: Pick<MusicRequest, 'task' | 'source' | 'reference'> & { durationSec?: number }
+	req: Pick<MusicRequest, 'task' | 'source' | 'reference' | 'score'> & { durationSec?: number }
 ): MusicNeed {
 	const task = req.task ?? 'text2music';
+	const fresh = task === 'text2music' || !!req.score;
 	return {
 		task,
 		uploads: !!(req.source || req.reference),
-		...(task === 'text2music' && req.durationSec ? { seconds: req.durationSec } : {})
+		...(fresh && req.durationSec ? { seconds: req.durationSec } : {}),
+		...(req.score ? { score: true } : {})
 	};
 }
 
@@ -88,6 +92,7 @@ export function cantDo(caps: MusicCaps, need: MusicNeed): string[] {
 	const missing: string[] = [];
 	if (!caps.tasks.includes(need.task)) missing.push(TASK_PHRASE[need.task]);
 	if (need.uploads && !caps.uploads) missing.push('take a song to work from');
+	if (need.score && !caps.score) missing.push('follow a score');
 	return missing;
 }
 

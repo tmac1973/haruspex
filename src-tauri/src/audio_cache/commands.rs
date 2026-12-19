@@ -15,7 +15,9 @@ use std::path::Path;
 /// the audio is usually the one serving it. The type comes from the
 /// response's `Content-Type`, else `mime_hint`, and must be an audio type
 /// the cache stores. `credit`, when the model asks for one, is kept with the
-/// song for its players (`audio_credit`).
+/// song for its players (`audio_credit`). `score_url`, for a model that
+/// writes one (ACE Music), is the job's ABC score, kept with the song for a
+/// later cover (`audio_score`).
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn audio_store_url(
@@ -28,6 +30,7 @@ pub async fn audio_store_url(
     conversation_id: Option<String>,
     code_session_id: Option<String>,
     credit: Option<AudioCredit>,
+    score_url: Option<String>,
 ) -> Result<StoredAudio, String> {
     let dir = cache_dir(&app)?;
     let stored = store_url_in(
@@ -46,7 +49,17 @@ pub async fn audio_store_url(
             log::warn!("{e}");
         }
     }
+    if let Some(score_url) = score_url.filter(|u| !u.trim().is_empty()) {
+        let key = api_key.as_deref().unwrap_or("");
+        keep_score(&db, &stored.hash, &score_url, key).await;
+    }
     Ok(stored)
+}
+
+/// The ABC score kept with a song, if its model wrote one.
+#[tauri::command]
+pub async fn audio_score(db: State<'_, UserDb>, hash: String) -> Result<Option<String>, String> {
+    db.audio_score(&hash)
 }
 
 /// The credit a song is shown with, if its model asked for one.
