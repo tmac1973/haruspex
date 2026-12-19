@@ -112,8 +112,10 @@ export function buildEditSynthBody(req: MusicRequest, model: string): Json {
  * ACE-Step base GGUF we know of says "base" in its name.
  */
 export function tasksFor(model: string): MusicTask[] {
-	if (/base/i.test(model)) return MUSIC_TASKS;
-	return MUSIC_TASKS.filter((t) => t !== 'lego' && t !== 'extract' && t !== 'complete');
+	// `retake` is ACE Music's, from a job on llama-toolchest.
+	const ace = MUSIC_TASKS.filter((t) => t !== 'retake');
+	if (/base/i.test(model)) return ace;
+	return ace.filter((t) => t !== 'lego' && t !== 'extract' && t !== 'complete');
 }
 
 /** The tempo, key, length and seed a composed request holds. */

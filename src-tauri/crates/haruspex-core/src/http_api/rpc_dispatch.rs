@@ -513,10 +513,10 @@ async fn dispatch(
                 .steer_turn(&parsed.conversation_id, parsed.content);
             (StatusCode::OK, Json(json!(steered))).into_response()
         }
-        // The credit a song's model asks to show where it plays, and the
-        // score it wrote: a Guest may read them for the songs of its own
+        // The credit a song's model asks to show where it plays, the score
+        // it wrote and the job it came from: a Guest may read them for the songs of its own
         // chat, as `/media/audio`.
-        "audio_credit" | "audio_score" => {
+        "audio_credit" | "audio_score" | "audio_job" => {
             let parsed: AudioHashArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
@@ -535,10 +535,10 @@ async fn dispatch(
                 return resp;
             }
             let db = user_db!(state, role);
-            let read = if cmd == "audio_score" {
-                db.audio_score(&parsed.hash).map(|s| json!(s))
-            } else {
-                db.audio_credit(&parsed.hash).map(|c| json!(c))
+            let read = match cmd.as_str() {
+                "audio_score" => db.audio_score(&parsed.hash).map(|s| json!(s)),
+                "audio_job" => db.audio_job(&parsed.hash).map(|j| json!(j)),
+                _ => db.audio_credit(&parsed.hash).map(|c| json!(c)),
             };
             match read {
                 Ok(found) => (StatusCode::OK, Json(found)).into_response(),
@@ -1449,6 +1449,11 @@ mod tests {
             ),
             (
                 "audio_score",
+                json!({ "hash": "not-the-guests" }),
+                [Some(FORBIDDEN), none, none, none, none],
+            ),
+            (
+                "audio_job",
                 json!({ "hash": "not-the-guests" }),
                 [Some(FORBIDDEN), none, none, none, none],
             ),

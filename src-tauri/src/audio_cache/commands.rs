@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use super::sweep_orphans;
 use super::{cache_dir, clear_unlinked};
-use crate::db::{AudioCredit, AudioRow, UserDb};
+use crate::db::{AudioCredit, AudioJob, AudioRow, UserDb};
 use std::path::Path;
 
 /// Download `url` into the cache and link it to the chat or Code session
@@ -17,7 +17,8 @@ use std::path::Path;
 /// the cache stores. `credit`, when the model asks for one, is kept with the
 /// song for its players (`audio_credit`). `score_url`, for a model that
 /// writes one (ACE Music), is the job's ABC score, kept with the song for a
-/// later cover (`audio_score`).
+/// later cover (`audio_score`). `job`, for a model whose jobs a retake
+/// starts from, is the job the song came from (`audio_job`).
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn audio_store_url(
@@ -31,6 +32,7 @@ pub async fn audio_store_url(
     code_session_id: Option<String>,
     credit: Option<AudioCredit>,
     score_url: Option<String>,
+    job: Option<SongJob>,
 ) -> Result<StoredAudio, String> {
     let dir = cache_dir(&app)?;
     let stored = store_url_in(
@@ -53,7 +55,26 @@ pub async fn audio_store_url(
         let key = api_key.as_deref().unwrap_or("");
         keep_score(&db, &stored.hash, &score_url, key).await;
     }
+    if let Some(job) = job {
+        if let Err(e) = db.set_audio_job(&stored.hash, &job.server, &job.model, &job.id) {
+            log::warn!("{e}");
+        }
+    }
     Ok(stored)
+}
+
+/// The server job a song came from, as `audio_store_url` takes it.
+#[derive(serde::Deserialize)]
+pub struct SongJob {
+    server: String,
+    model: String,
+    id: String,
+}
+
+/// The server job a song came from, while a retake can start from it.
+#[tauri::command]
+pub async fn audio_job(db: State<'_, UserDb>, hash: String) -> Result<Option<AudioJob>, String> {
+    db.audio_job(&hash)
 }
 
 /// The ABC score kept with a song, if its model wrote one.

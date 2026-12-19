@@ -308,6 +308,10 @@ pub struct Job {
     pub error: Option<String>,
     /// The model's credit (`Ready::credit`), set once the song is made.
     pub credit: Option<AudioCredit>,
+    /// The instance that made it, when it retakes songs (ACE Music): the job
+    /// then stays on the server for the day toolchest keeps it, and the song
+    /// keeps its id (`audio_job`), so the window's retake can start from it.
+    pub retake_model: Option<String>,
 }
 
 impl Job {
@@ -343,6 +347,7 @@ pub fn read_job(v: &Value) -> Option<Job> {
         seed: number(field("seed")),
         error: text(v.get("error")),
         credit: None,
+        retake_model: None,
     })
 }
 
@@ -499,6 +504,15 @@ pub struct Ready {
 pub const NO_SONGS: &str = "The music model in Settings → Music generation only makes new \
 songs from a description; it can't take a song to work from.";
 
+/// The instance's id, when its jobs are kept for a retake.
+fn retakes(ready: &Ready) -> Option<String> {
+    ready
+        .tasks
+        .iter()
+        .any(|t| t == "retake")
+        .then(|| ready.id.clone())
+}
+
 /// The music instance an entry names, checked against the server.
 pub async fn ready_instance(server: &Server, chosen: &str) -> Result<Ready, String> {
     ready(server, chosen).await
@@ -550,13 +564,14 @@ fn credit_of(meta: Option<&Value>) -> Option<AudioCredit> {
 }
 
 /// The tasks ACE-Step takes, in this order (`MUSIC_TASKS`).
-const MUSIC_TASKS: [&str; 6] = [
+const MUSIC_TASKS: [&str; 7] = [
     "text2music",
     "cover",
     "repaint",
     "lego",
     "extract",
     "complete",
+    "retake",
 ];
 
 /// The tasks a server listed, in our order; `text2music` alone when it
@@ -729,7 +744,8 @@ pub async fn make_song(
         _ if job.audio_url.is_none() => Err("llama-toolchest gave no audio.".into()),
         _ => Ok((
             Job {
-                credit: ready.credit,
+                credit: ready.credit.clone(),
+                retake_model: retakes(&ready),
                 ..job
             },
             model,
@@ -832,7 +848,11 @@ pub async fn make_job_song(
     .await?;
     keep_credit(db, &stored.hash, ready.credit.as_ref());
     keep_score_of(db, &stored.hash, server, &job).await;
-    remove_job(server, &job.id);
+    let job = Job {
+        retake_model: retakes(&ready),
+        ..job
+    };
+    keep_or_remove_job(db, &stored.hash, server, &job);
     Ok((stored.hash, job.duration))
 }
 
@@ -945,7 +965,8 @@ fn random_seed() -> u64 {
 }
 
 /// Download a finished job's file into the audio cache in `dir`, for the chat
-/// or Code session `owner`, then drop the job from the server.
+/// or Code session `owner`, then drop the job from the server, unless a
+/// retake can start from it (`keep_or_remove_job`).
 async fn keep_song(
     db: &crate::db::UserDb,
     dir: &std::path::Path,
@@ -968,8 +989,22 @@ async fn keep_song(
     .await?;
     keep_credit(db, &stored.hash, job.credit.as_ref());
     keep_score_of(db, &stored.hash, server, job).await;
-    remove_job(server, &job.id);
+    keep_or_remove_job(db, &stored.hash, server, job);
     Ok(stored)
+}
+
+/// Leave a job a retake can start from on the server, and keep its id with
+/// the song; delete any other, now that the song is in the audio cache.
+fn keep_or_remove_job(db: &crate::db::UserDb, hash: &str, server: &Server, job: &Job) {
+    match &job.retake_model {
+        Some(model) => {
+            let base = server.base_url.trim_end_matches('/');
+            if let Err(e) = db.set_audio_job(hash, base, model, &job.id) {
+                log::warn!("{e}");
+            }
+        }
+        None => remove_job(server, &job.id),
+    }
 }
 
 /// Keep the score a job's model wrote with its song, for a later cover.
@@ -1388,7 +1423,7 @@ mod tests {
             "max_duration": 600, "max_request_bytes": 64000
         } });
         let r = ready_of("acemusic", &said);
-        assert_eq!(r.tasks, ["text2music", "cover"]);
+        assert_eq!(r.tasks, ["text2music", "cover", "retake"]);
         assert!(!r.takes_songs);
         assert!(r.writes_scores);
         assert_eq!(r.max_request_bytes, Some(64_000));
@@ -1827,6 +1862,31 @@ mod tests {
             base_url: format!("http://{addr}"),
             api_key: "sk-toolchest-secret".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn an_ace_music_job_stays_on_the_server_and_the_song_keeps_its_id() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        let server = serve(fake.clone()).await;
+        let db = InstanceDb::open_in_memory();
+        let cache = crate::test_util::temp_dir("media_song_retake");
+        let parsed = args(json!({ "title": "Theme" }));
+        let (job, _) = make(&server, "ace-step").await.unwrap();
+        let job = Job {
+            retake_model: Some("acemusic-gpu1".into()),
+            ..job
+        };
+        let stored = keep_song(&db.user(), &cache, &server, &job, &parsed, (None, None))
+            .await
+            .unwrap();
+        let kept = db.user().audio_job(&stored.hash).unwrap().unwrap();
+        assert_eq!(
+            (kept.server.as_str(), kept.model.as_str(), kept.id.as_str()),
+            (server.base_url.as_str(), "acemusic-gpu1", "j1")
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(fake.deleted.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

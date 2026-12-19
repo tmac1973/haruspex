@@ -13,6 +13,7 @@ import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
 import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
 import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import type { AudioHashArgs } from '#lib/ipc/gen/AudioHashArgs.ts';
+import type { AudioJob } from '#lib/ipc/gen/AudioJob.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
@@ -190,6 +191,9 @@ export const rpc = {
 	},
 	audio_credit(args: AudioHashArgs): Promise<AudioCredit | null> {
 		return callRpc<AudioCredit | null>(IPC.audio_credit, { ...args });
+	},
+	audio_job(args: AudioHashArgs): Promise<AudioJob | null> {
+		return callRpc<AudioJob | null>(IPC.audio_job, { ...args });
 	},
 	audio_score(args: AudioHashArgs): Promise<string | null> {
 		return callRpc<string | null>(IPC.audio_score, { ...args });

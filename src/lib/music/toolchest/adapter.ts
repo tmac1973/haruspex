@@ -24,6 +24,18 @@ export const INSTRUMENTAL = '[Instrumental]';
  * A task on a song takes its length from the song, so none is sent.
  */
 export function buildJobBody(req: MusicRequest, model: string): Record<string, unknown> {
+	// A retake keeps the source's caption, lyrics, length, tempo and key, and
+	// toolchest refuses them.
+	if (req.task === 'retake') {
+		return {
+			model,
+			task_type: 'retake',
+			source_job: req.sourceJob,
+			retake_from: req.retakeFrom,
+			seed: req.seed,
+			output_format: req.format
+		};
+	}
 	const lyrics = req.lyrics?.trim() || (req.instrumental ? INSTRUMENTAL : '');
 	const body: Record<string, unknown> = {
 		model,

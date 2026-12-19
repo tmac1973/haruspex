@@ -26,7 +26,7 @@ If your chat model comes from a toolchest, its address and key are filled in; ot
 
 ### ACE Music
 
-llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs and covers from a score; other changes need an ACE-Step model. It takes over a minute to start. If it ends early, the assistant offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
+llama-toolchest can also run ACE Music v1 Flash, with cleaner vocals and mix than ACE-Step. It makes new songs, score covers and retakes; other changes need ACE-Step. It takes over a minute to start. If it ends early, the assistant offers another seed. As its licence asks, its songs show an **ACE Music** link to acemusic.ai. Offering it to other people, such as through guest chat, can need a separate licence (its section 4.3).
 
 ### Set up ace-server
 
@@ -60,7 +60,7 @@ Ask the assistant to work on a song it made in the chat, an audio file in the wo
 - **Trim**: "keep only 0:10 to 1:20". It is cut on your computer, with any model.
 - **Add or pull out an instrument**: "add drums", "give me just the vocals", or fill in a band around a part. It knows vocals, drums, bass, guitar, keyboard, strings, synth, brass, woodwinds and more.
 
-A new song can also borrow another's sound: "a ballad in the voice of that last song". For the singer alone, it pulls out the vocals first. To keep a tune, see the `music-scores` page.
+A new song can also borrow another's sound: "a ballad in the voice of that last song". For the singer alone, it pulls out the vocals first. For score covers and retakes, see `music-scores`.
 
 Instrument changes need a base model, such as ACE-Step 1.5 XL base; turbo and SFT models can only restyle, redo and extend.
 

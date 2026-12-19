@@ -938,7 +938,11 @@ impl InstanceDb {
                 last_used_at INTEGER NOT NULL,
                 credit_text TEXT,
                 credit_url TEXT,
-                score TEXT
+                score TEXT,
+                job_server TEXT,
+                job_model TEXT,
+                job_id TEXT,
+                job_at INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS conversation_audio (
@@ -1355,6 +1359,12 @@ impl InstanceDb {
             // The ABC score a song's model wrote for it (ACE Music), so a
             // later cover can follow its tune; db/audio.rs.
             "ALTER TABLE audio ADD COLUMN score TEXT",
+            // The server job a song came from, while the server keeps it, so
+            // a retake can start from it (ACE Music); db/audio.rs.
+            "ALTER TABLE audio ADD COLUMN job_server TEXT",
+            "ALTER TABLE audio ADD COLUMN job_model TEXT",
+            "ALTER TABLE audio ADD COLUMN job_id TEXT",
+            "ALTER TABLE audio ADD COLUMN job_at INTEGER",
             "ALTER TABLE jobs ADD COLUMN job_type TEXT NOT NULL DEFAULT 'research'",
             "ALTER TABLE jobs ADD COLUMN audit_num_runs INTEGER",
             "ALTER TABLE jobs ADD COLUMN audit_output_file TEXT",
@@ -1720,7 +1730,7 @@ pub mod users;
 pub mod vector;
 
 pub use api_key_refs::{api_key_references_of, ApiKeyReference};
-pub use audio::{AudioCredit, AudioRow};
+pub use audio::{AudioCredit, AudioJob, AudioRow};
 pub use audit::{AuditActor, AuditEntry, AuditOutcome, AuditQuery, NewAuditEntry};
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};

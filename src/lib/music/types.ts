@@ -16,8 +16,11 @@ export type MusicBackendKind = 'llama-toolchest' | 'ace-server';
  * the rest work on a `source` song: `cover` restyles it, `repaint` redoes a
  * stretch (and extends it, with a window past either end), `lego` adds an
  * instrument, `extract` pulls one out and `complete` fills in the rest.
+ * `retake` (ACE Music) keeps the start of a song its model made and writes
+ * the rest again, from the job on the server rather than an upload.
  */
-export type MusicTask = 'text2music' | 'cover' | 'repaint' | 'lego' | 'extract' | 'complete';
+export type MusicTask =
+	'text2music' | 'cover' | 'repaint' | 'lego' | 'extract' | 'complete' | 'retake';
 
 export const MUSIC_TASKS: MusicTask[] = [
 	'text2music',
@@ -25,7 +28,8 @@ export const MUSIC_TASKS: MusicTask[] = [
 	'repaint',
 	'lego',
 	'extract',
-	'complete'
+	'complete',
+	'retake'
 ];
 
 /**
@@ -110,6 +114,12 @@ export interface MusicRequest {
 	 * `score` takes one.
 	 */
 	score?: string;
+	/**
+	 * For `retake`: the server job of the song to start from, which must
+	 * still be on the server that made it, and how many seconds of it to keep.
+	 */
+	sourceJob?: string;
+	retakeFrom?: number;
 }
 
 export interface MusicProgress {

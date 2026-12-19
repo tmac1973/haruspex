@@ -191,6 +191,16 @@
       ]
     },
     {
+      "name": "audio_job",
+      "args": "AudioHashArgs",
+      "channel": null,
+      "ret": "AudioJob | null",
+      "imports": [
+        "AudioHashArgs",
+        "AudioJob"
+      ]
+    },
+    {
       "name": "command_sandbox_grant_toolchains",
       "args": null,
       "channel": null,

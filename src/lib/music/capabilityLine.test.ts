@@ -8,12 +8,12 @@ describe('musicCapabilityLine', () => {
 		);
 		expect(
 			musicCapabilityLine({
-				tasks: ['text2music', 'cover'],
+				tasks: ['text2music', 'cover', 'retake'],
 				uploads: false,
 				score: true,
 				maxSeconds: 600
 			}).text
-		).toBe('new songs, covers from a score, up to 10 min');
+		).toBe('new songs, covers from a score, retakes, up to 10 min');
 		expect(
 			musicCapabilityLine({ tasks: ['text2music', 'cover', 'repaint'], uploads: true }).text
 		).toBe('new songs, restyle, redo and extend, style references');

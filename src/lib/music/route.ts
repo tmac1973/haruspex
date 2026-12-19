@@ -84,7 +84,8 @@ const TASK_PHRASE: Record<MusicTask, string> = {
 	repaint: 'redo or extend a song',
 	lego: 'add an instrument',
 	extract: 'pull out an instrument',
-	complete: 'complete instruments'
+	complete: 'complete instruments',
+	retake: 'retake a song'
 };
 
 /** What `caps` can't do of `need`, as phrases; none when it can do it all. */

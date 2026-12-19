@@ -4,7 +4,9 @@
  * A song is a job on toolchest's queue (`/v1/music/jobs`): polled once a
  * second for its phase, then downloaded straight into the audio cache by
  * Rust (`audio_store_url`), because toolchest forgets it after a day, and
- * then deleted from the server. Cancelling the turn sends `DELETE`, which
+ * then deleted from the server, except on a model that retakes songs (ACE
+ * Music): there the job stays for the day toolchest keeps it, and the song
+ * keeps its id (`audio_job`), so a retake can start from it. Cancelling the turn sends `DELETE`, which
  * ace-server honours mid-song. The job's id is reported (`onHandle`), so
  * `resume` can follow it again after a restart.
  * Instances are started in toolchest; a stopped one is a sentence here.
@@ -123,6 +125,7 @@ async function run(
 	);
 	if (!created) throw new MusicBackendError('rejected', 'llama-toolchest made no job.');
 	const credit = instance.attribution ?? null;
+	const retakes = instance.tasks.includes('retake');
 	opts.onHandle?.({
 		backend: 'llama-toolchest',
 		baseUrl: cfg.baseUrl,
@@ -130,20 +133,24 @@ async function run(
 		model: instance.id,
 		extra: {
 			keyId: server.keyId(),
-			...(credit ? { creditText: credit.text, creditUrl: credit.url } : {})
+			...(credit ? { creditText: credit.text, creditUrl: credit.url } : {}),
+			...(retakes ? { retakes: '1' } : {})
 		}
 	});
-	return finish(cfg, created, instance.id, req, opts, credit);
+	return finish(cfg, created, instance.id, req, opts, { credit, retakes });
 }
 
-/** Follow a job to its end and keep the song. */
+/**
+ * Follow a job to its end and keep the song. A model that `retakes` keeps
+ * the job, and the song its id; any other's job is deleted.
+ */
 async function finish(
 	cfg: ToolchestConfig,
 	created: MusicJob,
 	model: string,
 	req: MusicRequest,
 	opts: MusicGenerateOptions,
-	credit: AudioCredit | null
+	kept: { credit: AudioCredit | null; retakes: boolean }
 ): Promise<MusicResult> {
 	const job = settleJob(
 		await followJob(cfg, created, ROUTES.job, readMusicJob, {
@@ -157,10 +164,11 @@ async function finish(
 		title: req.title,
 		conversationId: opts.conversationId,
 		codeSessionId: opts.codeSessionId,
-		credit,
-		scorePath: job.scoreUrl
+		credit: kept.credit,
+		scorePath: job.scoreUrl,
+		job: kept.retakes ? { model, id: job.id } : null
 	});
-	removeJob(cfg, ROUTES.job(job.id));
+	if (!kept.retakes) removeJob(cfg, ROUTES.job(job.id));
 	return {
 		hash: stored.hash,
 		url: audioSrc(stored.hash) ?? '',
@@ -223,7 +231,10 @@ async function resume(
 	const cfg = await server.configFor(handle.baseUrl, handle.extra?.keyId);
 	try {
 		const job = readMusicJob({ id: handle.id })!;
-		return await finish(cfg, job, handle.model, req, opts, creditOf(handle));
+		return await finish(cfg, job, handle.model, req, opts, {
+			credit: creditOf(handle),
+			retakes: handle.extra?.retakes === '1'
+		});
 	} catch (e) {
 		throw asMusicError(e);
 	}

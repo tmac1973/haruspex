@@ -23,7 +23,10 @@ function longest(caps: MusicCaps): string {
 }
 
 export function musicCapabilityLine(caps: MusicCaps): { text: string; title?: string } {
-	const scores = caps.score ? ['covers from a score'] : [];
+	const scores = [
+		...(caps.score ? ['covers from a score'] : []),
+		...(caps.tasks.includes('retake') ? ['retakes'] : [])
+	];
 	if (!caps.uploads) {
 		return {
 			text:

@@ -50,6 +50,20 @@ pub struct AudioCredit {
     pub url: String,
 }
 
+/// The server job a song came from, which a retake starts from: the
+/// server's address, the instance that ran it, the job's id, and when the
+/// song was kept (ms), since the server deletes the job a day later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioJob {
+    pub server: String,
+    pub model: String,
+    pub id: String,
+    #[ts(type = "number")]
+    pub made_at: i64,
+}
+
 fn read_audio(row: &rusqlite::Row<'_>) -> rusqlite::Result<AudioRow> {
     Ok(AudioRow {
         hash: row.get(0)?,
@@ -178,6 +192,53 @@ impl UserDb {
             Ok(score) => Ok(score),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(format!("Failed to read the song's score: {}", e)),
+        }
+    }
+
+    /// Keep the server job a song came from. `made_at` is set here.
+    pub fn set_audio_job(
+        &self,
+        hash: &str,
+        server: &str,
+        model: &str,
+        id: &str,
+    ) -> Result<(), String> {
+        if server.trim().is_empty() || id.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn()
+            .execute(
+                "UPDATE audio SET job_server = ?2, job_model = ?3, job_id = ?4, job_at = ?5
+                 WHERE hash = ?1",
+                params![hash, server.trim(), model.trim(), id.trim(), chrono_now()],
+            )
+            .map_err(|e| format!("Failed to keep the song's job: {}", e))?;
+        Ok(())
+    }
+
+    /// The server job a song came from, if one was kept.
+    pub fn audio_job(&self, hash: &str) -> Result<Option<AudioJob>, String> {
+        let found = self.conn().query_row(
+            "SELECT job_server, job_model, job_id, job_at FROM audio WHERE hash = ?1",
+            params![hash],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            },
+        );
+        match found {
+            Ok((Some(server), model, Some(id), Some(made_at))) => Ok(Some(AudioJob {
+                server,
+                model: model.unwrap_or_default(),
+                id,
+                made_at,
+            })),
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("Failed to read the song's job: {}", e)),
         }
     }
 
