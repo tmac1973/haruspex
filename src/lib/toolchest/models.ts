@@ -1,7 +1,7 @@
 /**
  * What a llama-toolchest server can generate, from its `/v1/models`: every
  * generation instance it runs is listed beside the chat models, with
- * `meta.kind` saying image, music or video (or an image or video upscaler),
+ * `meta.kind` saying image, music, video or sound (or an image or video upscaler),
  * `meta.state` whether it can take
  * a request now, and `meta.api` which routes this build has (`images.jobs`
  * and so on). Shared by the image, music and video backends.
@@ -14,7 +14,7 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { apiKeyRef } from '#lib/utils/apiKeyRef.ts';
 import { BACKEND_TIMEOUT_MS } from '#lib/utils/backendCall.ts';
 
-export type GenerationKind = 'image' | 'music' | 'video';
+export type GenerationKind = 'image' | 'music' | 'video' | 'sound';
 
 /**
  * What `/v1/models` lists: the kinds above, and upscalers: `upscale` for
@@ -55,6 +55,16 @@ export interface ToolchestInstance {
 	attribution?: AudioCredit | null;
 	/** What a music instance says it takes; null for any other kind. */
 	music?: MusicMeta | null;
+	/** What a sound instance says it makes; null for any other kind. */
+	sound?: SoundMeta | null;
+}
+
+/** What a sound-effect instance says about itself; null where it doesn't. */
+export interface SoundMeta {
+	/** The longest sound, in seconds (`meta.duration.max`). */
+	maxSeconds: number | null;
+	/** The most takes one job makes (`meta.max_takes`). */
+	maxTakes: number | null;
 }
 
 /**
@@ -218,11 +228,16 @@ function musicMeta(meta: Record<string, unknown>): MusicMeta {
 	};
 }
 
+function soundMeta(meta: Record<string, unknown>): SoundMeta {
+	return { maxSeconds: num(obj(meta.duration).max), maxTakes: num(meta.max_takes) };
+}
+
 /** Builds before `meta.api` existed had these routes and no others. */
 const OLD_API: Record<ListedKind, string[]> = {
 	image: ['images.sync'],
 	music: ['music.jobs'],
 	video: ['video.jobs'],
+	sound: ['sound.jobs'],
 	// Upscalers came after `meta.api`, so a build always lists their route.
 	upscale: [],
 	vupscale: []
@@ -254,7 +269,8 @@ export function parseGenerationModels(json: unknown, kind: ListedKind): Toolches
 				licence: known?.licence ?? 'unknown',
 				commercialUse: known ? known.commercial : null,
 				attribution: attributionOf(meta.attribution),
-				music: kind === 'music' ? musicMeta(meta) : null
+				music: kind === 'music' ? musicMeta(meta) : null,
+				sound: kind === 'sound' ? soundMeta(meta) : null
 			};
 		})
 		.filter((i) => i.id !== '');

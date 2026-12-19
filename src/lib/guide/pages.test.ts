@@ -58,6 +58,7 @@ const PAGES = [
 	'image-editing',
 	'music',
 	'music-scores',
+	'sound-effects',
 	'voice',
 	'speech',
 	'video-generation',

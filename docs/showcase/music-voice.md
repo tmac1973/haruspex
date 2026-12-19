@@ -60,6 +60,25 @@ The new song plays in the answer. It has the original's tune and length, sung ov
 
 Read more: music-scores, music
 
+
+## Make sound effects for a game
+
+Describe a sound and get several takes to pick from, saved as WAV files where the game loads them.
+
+Tab: Code
+Required settings: Settings → Sound effects → Sound models (a llama-toolchest with a sound-effect instance, such as MOSS-SoundEffect)
+
+Prompt:
+
+> Make three takes of a sword hitting a wooden shield, 2 seconds each, and save them as assets/sfx/sword_hit.wav.
+
+Example output:
+
+Three players appear on the step, one per take, with their seeds. The files are written as `assets/sfx/sword_hit-1.wav` to `sword_hit-3.wav`.
+
+<!-- media: Code step with three sound-effect players and the saved file names -->
+
+Read more: sound-effects
 ## Keep the start, retake the rest
 
 Keep the opening of a song ACE Music made today and have it write everything after again, with the same lyrics, tempo and key.

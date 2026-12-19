@@ -1,6 +1,6 @@
 ---
 title: Settings reference (tools)
-description: What the Settings sections for cameras, the Shell and Code tabs, images, music, video, guest chat, remote control, feedback and licences hold, and their defaults.
+description: What the Settings sections for cameras, the Shell and Code tabs, images, music, sound effects, video, guest chat, remote control, feedback and licences hold, and their defaults.
 ---
 
 # Settings reference (tools)
@@ -58,6 +58,12 @@ See the `images` page.
 - **Default length**: 30 seconds.
 
 See the `music` page.
+
+## Sound effects
+
+- **Sound models**: none by default. Each is a sound-effect instance on llama-toolchest; a sound goes to the first whose server answers.
+
+See the `sound-effects` page.
 
 ## Video generation
 

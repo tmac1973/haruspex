@@ -8,6 +8,7 @@ import type { ImageModelEntry } from '#lib/image/types.ts';
 import type { VideoModelEntry } from '#lib/videogen/types.ts';
 import type { UpscalerEntry } from '#lib/upscale/types.ts';
 import type { MusicModelEntry } from '#lib/music/types.ts';
+import type { SoundModelEntry } from '#lib/sound/types.ts';
 import type { VideoPreset } from '#lib/video/types.ts';
 import type { Format } from '#lib/ipc/gen/Format.ts';
 import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
@@ -903,6 +904,12 @@ export interface AppSettings {
 	musicModels: MusicModelEntry[];
 	/** A song's length when the request names none, in seconds (5–240). */
 	musicDefaultDurationSec: number;
+	/**
+	 * The sound models `generate_sound` uses, in the order it tries them (see
+	 * `#lib/sound/entries.ts`), edited in Settings → Sound effects. Rust reads
+	 * the same list and runs the tool.
+	 */
+	soundModels: SoundModelEntry[];
 	/**
 	 * Which server makes video clips, if any: only a llama-toolchest's video
 	 * instances. `'none'` is the shipped default, and `generate_video` is

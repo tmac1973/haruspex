@@ -34,14 +34,16 @@ import type { JobLike } from '#lib/toolchest/jobs.ts';
 const SECTIONS: Record<GenerationKind, string> = {
 	image: 'Settings → Image generation',
 	music: 'Settings → Music generation',
-	video: 'Settings → Video generation'
+	video: 'Settings → Video generation',
+	sound: 'Settings → Sound effects'
 };
 
 /** The upscalers each kind uses, and the route a build lists for them. */
 const UPSCALERS: Record<GenerationKind, { kind: 'upscale' | 'vupscale'; api: string } | null> = {
 	image: { kind: 'upscale', api: 'images.upscale' },
 	video: { kind: 'vupscale', api: 'video.upscale.jobs' },
-	music: null
+	music: null,
+	sound: null
 };
 
 /** The `/v1/models` route every toolchest build serves. */

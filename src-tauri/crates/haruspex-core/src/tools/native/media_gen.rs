@@ -1,6 +1,8 @@
-//! Making pictures, music, speech and video, and saving what was made.
+//! Making pictures, music, sound effects, speech and video, and saving what
+//! was made.
 //!
-//! The eight generation tools run in the Desktop window, which holds the
+//! `generate_sound` runs only in the host (`host_tools::media::sound`), with
+//! a window or without. The other eight generation tools run in the Desktop window, which holds the
 //! backends (ComfyUI graphs, the bundled image engine, job polling, progress
 //! cards). Core has no implementation of them, so they are registered as
 //! schemas the window answers: offered while a window is attached, and
@@ -164,6 +166,26 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
             false,
         ),
         media_tool(
+            "generate_sound",
+            "Make a short sound effect from a description: footsteps, a door, an explosion, rain, a UI click, a creature. With the sound models in Settings → Sound effects. Not for music or speech. A take can take half a minute or more.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "The sound, in English: the source, the action, the material and the space, e.g. \"heavy wooden door creaking open slowly in a stone hall\"." },
+                    "negative_prompt": { "type": "string", "description": "What to keep out, e.g. \"music, voices\"." },
+                    "duration_seconds": { "type": "number", "description": "Length, 0.1 to 30. Default 3." },
+                    "takes": { "type": "integer", "description": "How many versions to make, 1 to 8, each with the next seed, so the user can pick. Default 1." },
+                    "seed": { "type": "integer", "description": "Reuse an earlier take's seed to change one thing and keep the rest. Omit for a new one." },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .wav. Several takes save as name-1.wav, name-2.wav, …" },
+                    "overwrite": { "type": "boolean", "description": "Replace existing files. Default false." },
+                    "model": { "type": "string", "description": "The sound model to use, by name. Leave out to use the first in Settings." }
+                },
+                "required": ["prompt"]
+            }),
+            true,
+        ),
+        media_tool(
             "edit_music",
             "Edit, repaint, cover, or extract stems from an existing song using the configured music backend. To keep an ACE Music song's tune in a new style, use generate_music with score instead.",
             json!({
@@ -268,10 +290,17 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
     ]
 }
 
+/// The generation tools only the host runs: never registered as a schema
+/// the window answers, so the host bridge offers and runs them.
+pub const HOST_ONLY_GENERATION_TOOLS: &[&str] = &["generate_sound"];
+
 /// Register the generation tools as window-hosted schemas, and
 /// `save_generated`, which reads the media caches under `data_dir`.
 pub fn register_media_tools(registry: &mut ToolRegistry, data_dir: PathBuf) {
     for (definition, meta) in generation_tools() {
+        if HOST_ONLY_GENERATION_TOOLS.contains(&meta.name.as_str()) {
+            continue;
+        }
         registry.register_external_schema(definition, meta);
     }
     registry.register_native(Arc::new(SaveGeneratedTool { data_dir }));
@@ -422,6 +451,7 @@ mod tests {
             "upscale_image",
             "generate_music",
             "edit_music",
+            "generate_sound",
             "generate_speech",
             "generate_video",
             "upscale_video",

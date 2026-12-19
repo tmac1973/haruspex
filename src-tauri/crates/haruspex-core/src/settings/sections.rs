@@ -197,6 +197,7 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "speechModel"
         | "musicModels"
         | "musicDefaultDurationSec"
+        | "soundModels"
         | "generationServers"
         | "imageModels"
         | "videoModels"

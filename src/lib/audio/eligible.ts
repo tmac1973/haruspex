@@ -8,7 +8,12 @@ import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { LOCAL_AUDIO_URL, audioHashFromUrl } from '#lib/audio/url.ts';
 
 /** The tools whose results carry a player line for the answer. */
-export const AUDIO_TOOLS: readonly string[] = ['generate_music', 'edit_music', 'generate_speech'];
+export const AUDIO_TOOLS: readonly string[] = [
+	'generate_music',
+	'edit_music',
+	'generate_sound',
+	'generate_speech'
+];
 
 /** `![title](url)`, the syntax a player is written in. */
 const REF_RE = /!\[[^\]]*\]\(([^)\s]+)\)/g;

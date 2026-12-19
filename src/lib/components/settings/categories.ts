@@ -18,6 +18,7 @@ export type Category =
 	| 'code'
 	| 'image'
 	| 'music'
+	| 'sound'
 	| 'videoGen'
 	| 'videoEditing'
 	| 'remote'

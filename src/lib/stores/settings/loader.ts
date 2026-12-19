@@ -317,6 +317,7 @@ function loadMediaAndCollections(
 		musicModels: Array.isArray(rest.musicModels)
 			? rest.musicModels
 			: musicModelsFromFields(legacy.music),
+		soundModels: Array.isArray(rest.soundModels) ? rest.soundModels : [],
 		imageUpscalers: Array.isArray(rest.imageUpscalers) ? rest.imageUpscalers : [],
 		videoUpscalers: Array.isArray(rest.videoUpscalers) ? rest.videoUpscalers : [],
 		upscalersSeeded: {

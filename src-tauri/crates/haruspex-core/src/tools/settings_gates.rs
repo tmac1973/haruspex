@@ -73,7 +73,8 @@ fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
 }
 
 /// The generation tools whose backend is not set up in Settings: pictures
-/// need an image model, songs a music server, video a video model. The same
+/// need an image model, songs a music server, sound effects a sound model,
+/// video a video model. The same
 /// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
 /// `src/lib/agent/tools/registry/schema.ts`.
 pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
@@ -83,6 +84,9 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     }
     if enabled_entries(db, "musicModels") == 0 {
         off.extend(["generate_music", "edit_music"]);
+    }
+    if enabled_entries(db, "soundModels") == 0 {
+        off.push("generate_sound");
     }
     if enabled_entries(db, "videoModels") == 0 {
         off.extend(["generate_video", "upscale_video"]);
@@ -303,6 +307,7 @@ mod tests {
                 "upscale_image",
                 "generate_music",
                 "edit_music",
+                "generate_sound",
                 "generate_video",
                 "upscale_video"
             ]
@@ -313,6 +318,7 @@ mod tests {
             json!([{ "name": "Ming", "disabled": false }]),
         );
         save(&db, "musicModels", json!([{ "name": "acestep" }]));
+        save(&db, "soundModels", json!([{ "name": "moss" }]));
         // A model that is listed and switched off is no backend.
         save(
             &db,
