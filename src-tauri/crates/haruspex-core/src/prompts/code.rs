@@ -63,6 +63,18 @@ pub fn build_code_system_prompt(ctx: &CodePromptContext) -> String {
 /// A fresh worktree starts at its source's commit, so a look at the wrong
 /// folder (a path from before the fork) shows the same history; and it has
 /// none of the ignored files a build needs.
+/// What a turn is told about its step limit. A turn with none (Settings → Code
+/// → Max steps per task off, the default) is told so: without it a model
+/// guesses at a budget and ends the turn early, saying it ran out.
+pub fn step_limit_line(max_iterations: Option<u32>) -> Option<&'static str> {
+    match max_iterations {
+        None => Some(
+            "This turn has no step, tool-call or token budget. Keep working until the task is done, and end the turn only when it is finished or you need the user.",
+        ),
+        Some(_) => None,
+    }
+}
+
 fn worktree_note(w: &WorktreeNote) -> String {
     let on = w
         .branch
@@ -104,6 +116,12 @@ $x first, so $x.prop arrives as .prop."
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_turn_with_no_step_limit_is_told_it_has_none() {
+        assert!(step_limit_line(None).is_some_and(|l| l.contains("no step")));
+        assert_eq!(step_limit_line(Some(200)), None);
+    }
 
     #[test]
     fn a_worktree_fork_is_told_where_it_works_and_to_set_up() {

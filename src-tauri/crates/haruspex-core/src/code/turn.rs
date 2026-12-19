@@ -732,6 +732,10 @@ impl CodeTurnService {
             Some(max_it) => Some(clamp_step_limit(max_it)),
             None => step_limit_for(&self.core.db, &scope.db, CODE_STEP_LIMIT),
         };
+        if let Some(line) = crate::prompts::step_limit_line(cfg.max_iterations) {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(line);
+        }
         cfg.denied_tools = denied_tools;
         cfg.command_reach = command_reach;
         cfg.mcp_allowlist = Some(mcp_tools);
