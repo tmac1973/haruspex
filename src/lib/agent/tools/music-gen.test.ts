@@ -247,6 +247,28 @@ describe('generate_music', () => {
 		expect(out.result).toContain('Could not make it: ace-gpu2 is stopped');
 	});
 
+	it('refuses a score when no model takes one, before reading it', async () => {
+		const out = await executeTool(
+			'generate_music',
+			{ caption: 'jazz', score: 'tune.abc' },
+			makeToolContext({ interactive: true, conversationId: 'c', workingDir: '/music' })
+		);
+		expect(out.result).toContain(
+			'None of the music models in Settings → Music generation can follow a score. Leave out score.'
+		);
+		expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'fs_read_bytes')).toBe(false);
+		expect(state.generate).not.toHaveBeenCalled();
+	});
+
+	it('refuses a score with a style_reference', async () => {
+		const out = await executeTool(
+			'generate_music',
+			{ caption: 'jazz', score: 'tune.abc', style_reference: 'attached' },
+			chat
+		);
+		expect(out.result).toContain('Give score or style_reference, not both.');
+	});
+
 	it("refuses a style_reference the model can't take, before reading the song", async () => {
 		state.uploads = false;
 		const out = await executeTool(

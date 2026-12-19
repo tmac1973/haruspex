@@ -34,6 +34,7 @@ export const IPC = {
 	audio_rehydrate: 'audio_rehydrate',
 	audio_save_as: 'audio_save_as',
 	audio_save_in_folder: 'audio_save_in_folder',
+	audio_score: 'audio_score',
 	audio_silences: 'audio_silences',
 	audio_store_bytes: 'audio_store_bytes',
 	audio_store_dropped: 'audio_store_dropped',

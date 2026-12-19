@@ -28,9 +28,9 @@ export function taskFields(req: MusicRequest): Record<string, unknown> {
 	return out;
 }
 
-/** True for a task that works on a source song. */
+/** True for a task that works on a source song; a cover of a score has none. */
 export function onSource(req: MusicRequest): boolean {
-	return (req.task ?? 'text2music') !== 'text2music';
+	return (req.task ?? 'text2music') !== 'text2music' && !req.score;
 }
 
 function upload(field: string, input: MusicInput): UploadFile {
@@ -59,6 +59,15 @@ export function uploadsOf(req: MusicRequest): UploadFile[] {
  */
 export function takesSongs(listed: string[], said: boolean | null = null): boolean {
 	return said ?? !listed.includes('retake');
+}
+
+/**
+ * Whether a model's covers take a score: what toolchest says (`meta.score`),
+ * else the same guess as `takesSongs`: ACE Music, the one that lists
+ * `retake`, writes scores. Rust's `writes_scores`.
+ */
+export function writesScores(listed: string[], said: boolean | null = null): boolean {
+	return said ?? listed.includes('retake');
 }
 
 /** The longest new song a model makes when it doesn't say. */

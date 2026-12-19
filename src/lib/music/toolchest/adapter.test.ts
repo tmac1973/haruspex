@@ -57,6 +57,11 @@ describe('buildJobBody', () => {
 });
 
 describe('readMusicJob', () => {
+	it("reads where an ACE Music job's score is", () => {
+		const job = readMusicJob({ ...succeeded, score_url: '/v1/music/jobs/3f9a1c0d7e2b4a61/score' });
+		expect(job?.scoreUrl).toBe('/v1/music/jobs/3f9a1c0d7e2b4a61/score');
+	});
+
 	it('reads a finished job and what ACE settled on', () => {
 		expect(readMusicJob(succeeded)).toMatchObject({
 			id: '3f9a1c0d7e2b4a61',
@@ -75,6 +80,7 @@ describe('readMusicJob', () => {
 	it('keeps only a relative audio path', () => {
 		const job = readMusicJob({ id: 'x', status: 'succeeded', audio_url: 'http://elsewhere/a.mp3' });
 		expect(job?.audioUrl).toBeNull();
+		expect(job?.scoreUrl).toBeNull();
 	});
 });
 
@@ -86,6 +92,7 @@ describe('musicProgressOf', () => {
 		ahead: 0,
 		model: 'm',
 		audioUrl: null,
+		scoreUrl: null,
 		result: {},
 		error: null
 	};

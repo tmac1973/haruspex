@@ -25,6 +25,8 @@ pub struct Caps {
     pub uploads: bool,
     /// The longest new song it makes, in seconds, when it says.
     pub max_seconds: Option<i64>,
+    /// Its covers take an ABC score.
+    pub score: bool,
 }
 
 /// The longest new song a model makes when it doesn't say
@@ -65,6 +67,8 @@ pub struct Need<'a> {
     /// How long a new song is to be: a model that makes one that long is
     /// preferred, but one that can't still takes it, as long as it can.
     pub seconds: Option<i64>,
+    /// It follows an ABC score: a cover with no source song.
+    pub score: bool,
 }
 
 impl<'a> Need<'a> {
@@ -74,6 +78,7 @@ impl<'a> Need<'a> {
             task: "text2music",
             uploads,
             seconds: None,
+            score: false,
         }
     }
 
@@ -83,6 +88,16 @@ impl<'a> Need<'a> {
             task,
             uploads: true,
             seconds: None,
+            score: false,
+        }
+    }
+
+    /// A cover of an ABC score instead.
+    pub fn following_score(self) -> Self {
+        Need {
+            task: "cover",
+            score: true,
+            ..self
         }
     }
 
@@ -140,6 +155,9 @@ pub fn cant_do(caps: &Caps, need: Need) -> Vec<&'static str> {
     if need.uploads && !caps.uploads {
         missing.push("take a song to work from");
     }
+    if need.score && !caps.score {
+        missing.push("follow a score");
+    }
     missing
 }
 
@@ -154,6 +172,7 @@ fn read_caps(v: &Value) -> Option<Caps> {
         tasks,
         uploads: v.get("uploads").and_then(Value::as_bool).unwrap_or(true),
         max_seconds: v.get("maxSeconds").and_then(Value::as_i64),
+        score: v.get("score").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -286,12 +305,14 @@ pub async fn caps_of(place: &Place) -> Result<Caps, String> {
                 tasks: ready.tasks,
                 uploads: ready.takes_songs,
                 max_seconds: ready.max_seconds,
+                score: ready.writes_scores,
             })
         }
         Place::Ace(server) => Ok(Caps {
             tasks: ready_tasks(server).await?,
             uploads: true,
             max_seconds: None,
+            score: false,
         }),
     }
 }
@@ -469,7 +490,8 @@ mod tests {
             Some(Caps {
                 tasks: vec!["text2music".into(), "cover".into()],
                 uploads: false,
-                max_seconds: None
+                max_seconds: None,
+                score: false
             })
         );
         assert!(all[1].disabled && all[1].caps.is_none());
@@ -502,6 +524,7 @@ mod tests {
             tasks: vec!["text2music".into(), "cover".into()],
             uploads: false,
             max_seconds: Some(600),
+            score: true,
         };
         assert!(cant_do(&ace_music, Need::new_song(false)).is_empty());
         assert_eq!(
@@ -569,6 +592,7 @@ mod tests {
                 tasks: vec!["text2music".into()],
                 uploads: true,
                 max_seconds,
+                score: false,
             },
         };
         let mut seconds = 400;

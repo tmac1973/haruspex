@@ -37,8 +37,10 @@ export interface MusicCaps {
 	tasks: MusicTask[];
 	/** It takes a song sent with a request (a source or a style reference). */
 	uploads: boolean;
-	/** Its `cover` takes an ABC score of the user's own. */
+	/** Its `cover` takes an ABC score, and it writes one for each song it makes. */
 	score?: boolean;
+	/** The most one request's caption, lyrics and score may come to, in bytes. */
+	maxRequestBytes?: number;
 	/** The longest new song it makes, in seconds; `DEFAULT_MAX_SECONDS` when it doesn't say. */
 	maxSeconds?: number;
 	/** What its songs must show, as its licence asks. */
@@ -102,6 +104,12 @@ export interface MusicRequest {
 	/** The stretch `repaint` redoes, in seconds; past either end extends the song. */
 	repaintStart?: number;
 	repaintEnd?: number;
+	/**
+	 * An ABC score a `cover` follows instead of a source song: its tune and
+	 * chords, with the caption deciding the rest. Only a model whose caps say
+	 * `score` takes one.
+	 */
+	score?: string;
 }
 
 export interface MusicProgress {

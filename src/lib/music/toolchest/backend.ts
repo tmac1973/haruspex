@@ -22,7 +22,7 @@ import {
 	type MusicRequest,
 	type MusicResult
 } from '#lib/music/types.ts';
-import { NO_SONGS, knownTasks, takesSongs, uploadsOf } from '#lib/music/tasks.ts';
+import { NO_SONGS, knownTasks, takesSongs, uploadsOf, writesScores } from '#lib/music/tasks.ts';
 import {
 	ToolchestError,
 	toolchestJson,
@@ -73,10 +73,28 @@ export function capsOfInstance(i: ToolchestInstance): MusicCaps {
 	return {
 		tasks: knownTasks(i.tasks),
 		uploads: takesSongs(i.tasks, m?.uploads ?? null),
-		...(m?.score ? { score: true } : {}),
+		...(writesScores(i.tasks, m?.score ?? null) ? { score: true } : {}),
 		...(m?.maxSeconds ? { maxSeconds: m.maxSeconds } : {}),
+		...(m?.maxRequestBytes ? { maxRequestBytes: m.maxRequestBytes } : {}),
 		...(i.attribution ? { credit: i.attribution } : {})
 	};
+}
+
+/** Refuse a score cover the instance can't take, or one too large for it, before it queues. */
+function checkScore(instance: ToolchestInstance, body: Record<string, unknown>): void {
+	if (!writesScores(instance.tasks, instance.music?.score ?? null)) {
+		throw new MusicBackendError('rejected', `${instance.id} can't follow a score.`);
+	}
+	const most = instance.music?.maxRequestBytes;
+	const size = [body.caption, body.lyrics, body.score]
+		.map((v) => (typeof v === 'string' ? new TextEncoder().encode(v).length : 0))
+		.reduce((a, b) => a + b, 0);
+	if (most && size > most) {
+		throw new MusicBackendError(
+			'rejected',
+			`The score, lyrics and caption come to ${size} bytes; ${instance.id} takes at most ${most}. Shorten the score or the lyrics.`
+		);
+	}
 }
 
 function asMusicError(e: unknown): unknown {
@@ -97,6 +115,7 @@ async function run(
 	if (files.length && !takesSongs(instance.tasks, instance.music?.uploads ?? null)) {
 		throw new MusicBackendError('rejected', NO_SONGS);
 	}
+	if (req.score) checkScore(instance, body);
 	const created = readMusicJob(
 		files.length
 			? await toolchestUpload(cfg, { path: ROUTES.jobs, body }, files, opts.signal)
@@ -138,7 +157,8 @@ async function finish(
 		title: req.title,
 		conversationId: opts.conversationId,
 		codeSessionId: opts.codeSessionId,
-		credit
+		credit,
+		scorePath: job.scoreUrl
 	});
 	removeJob(cfg, ROUTES.job(job.id));
 	return {

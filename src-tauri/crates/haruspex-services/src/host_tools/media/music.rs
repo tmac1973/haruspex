@@ -103,6 +103,9 @@ pub struct MusicArgs {
     pub overwrite: bool,
     /// The music model the call named; empty for the first that can.
     pub model: String,
+    /// The ABC score a cover follows (`score`); `parse_args` leaves it out:
+    /// `run` reads it.
+    pub score: Option<String>,
     pub notes: Vec<String>,
     /// The song whose sound to borrow (`style_reference`), sent as the
     /// `ref_audio` part. `parse_args` leaves it out: `run` reads it.
@@ -244,6 +247,7 @@ pub fn parse_args(args: &Value, default_sec: i64) -> Result<MusicArgs, String> {
         path: path.to_string(),
         overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
         model: trimmed(args.get("model")).to_string(),
+        score: None,
         notes,
         reference: None,
     })
@@ -260,6 +264,10 @@ pub fn job_body(args: &MusicArgs, seed: u64, model: &str) -> Value {
     // because it turned a male vocal into a female one in testing.
     body.insert("rewrite_caption".into(), json!(false));
     body.insert("duration".into(), json!(args.duration_sec));
+    if let Some(score) = &args.score {
+        body.insert("task_type".into(), json!("cover"));
+        body.insert("score".into(), json!(score));
+    }
     let lyrics = args.lyrics.as_deref().unwrap_or(INSTRUMENTAL);
     body.insert("lyrics".into(), json!(lyrics));
     if let Some(bpm) = args.bpm {
@@ -291,6 +299,8 @@ pub struct Job {
     pub ahead: u64,
     /// Path of the finished file, relative to the server.
     pub audio_url: Option<String>,
+    /// Path of the ABC score its model wrote (ACE Music), relative to the server.
+    pub score_url: Option<String>,
     pub bpm: Option<f64>,
     pub duration: Option<f64>,
     pub keyscale: Option<String>,
@@ -326,6 +336,7 @@ pub fn read_job(v: &Value) -> Option<Job> {
         phase: text(v.get("phase")).unwrap_or_default(),
         ahead: v.get("queue_position").and_then(Value::as_u64).unwrap_or(0),
         audio_url: text(v.get("audio_url")).filter(|path| path.starts_with('/')),
+        score_url: text(v.get("score_url")).filter(|path| path.starts_with('/')),
         bpm: number(field("bpm")),
         duration: number(field("duration")),
         keyscale: text(field("keyscale")),
@@ -476,6 +487,10 @@ pub struct Ready {
     pub takes_songs: bool,
     /// The longest new song it makes, when it says (`meta.max_duration`).
     pub max_seconds: Option<i64>,
+    /// Its covers take an ABC score (`writesScores`).
+    pub writes_scores: bool,
+    /// The most a request's caption, lyrics and score may come to.
+    pub max_request_bytes: Option<u64>,
     /// The credit its licence asks to show where its songs play.
     pub credit: Option<AudioCredit>,
 }
@@ -494,6 +509,33 @@ pub async fn ready_instance(server: &Server, chosen: &str) -> Result<Ready, Stri
 /// say: ACE Music, the one that lists `retake`, refuses every upload.
 fn takes_songs(listed: &[String], said: Option<bool>) -> bool {
     said.unwrap_or_else(|| !listed.iter().any(|t| t == "retake"))
+}
+
+/// Whether a model's covers take a score (`writesScores`): what toolchest
+/// says (`meta.score`), else the same guess: ACE Music lists `retake`.
+fn writes_scores(listed: &[String], said: Option<bool>) -> bool {
+    said.unwrap_or_else(|| listed.iter().any(|t| t == "retake"))
+}
+
+/// Refuse a score cover `ready` can't take, or one too large for it, before
+/// it queues (`checkScore`).
+fn check_score(ready: &Ready, body: &Value) -> Result<(), String> {
+    if !ready.writes_scores {
+        return Err(format!("{} can't follow a score.", ready.id));
+    }
+    let size: usize = ["caption", "lyrics", "score"]
+        .iter()
+        .filter_map(|k| body.get(*k).and_then(Value::as_str))
+        .map(str::len)
+        .sum();
+    match ready.max_request_bytes {
+        Some(most) if size as u64 > most => Err(format!(
+            "The score, lyrics and caption come to {size} bytes; {} takes at most {most}. \
+             Shorten the score or the lyrics.",
+            ready.id
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// A model's `meta.attribution`, kept only with an `https` link.
@@ -600,6 +642,8 @@ fn ready_of(chosen: &str, m: &Value) -> Ready {
             .and_then(Value::as_f64)
             .filter(|s| *s >= 1.0)
             .map(|s| s as i64),
+        writes_scores: writes_scores(&tasks, m.pointer("/meta/score").and_then(Value::as_bool)),
+        max_request_bytes: m.pointer("/meta/max_request_bytes").and_then(Value::as_u64),
         credit: credit_of(m.get("meta")),
     }
 }
@@ -661,8 +705,11 @@ pub async fn make_song(
     if args.reference.is_some() && !ready.takes_songs {
         return Err(format!("{NO_SONGS} Leave out style_reference."));
     }
-    let model = ready.id;
+    let model = ready.id.clone();
     let body = job_body(args, seed, &model);
+    if args.score.is_some() {
+        check_score(&ready, &body)?;
+    }
     let created = match &args.reference {
         Some(reference) => {
             upload_job(server, body, vec![reference.part("ref_audio")], cancel).await?
@@ -784,6 +831,7 @@ pub async fn make_job_song(
     )
     .await?;
     keep_credit(db, &stored.hash, ready.credit.as_ref());
+    keep_score_of(db, &stored.hash, server, &job).await;
     remove_job(server, &job.id);
     Ok((stored.hash, job.duration))
 }
@@ -919,8 +967,17 @@ async fn keep_song(
     )
     .await?;
     keep_credit(db, &stored.hash, job.credit.as_ref());
+    keep_score_of(db, &stored.hash, server, job).await;
     remove_job(server, &job.id);
     Ok(stored)
+}
+
+/// Keep the score a job's model wrote with its song, for a later cover.
+async fn keep_score_of(db: &crate::db::UserDb, hash: &str, server: &Server, job: &Job) {
+    if let Some(path) = &job.score_url {
+        let url = format!("{}{path}", server.base_url.trim_end_matches('/'));
+        crate::audio_cache::store::keep_score(db, hash, &url, &server.api_key).await;
+    }
 }
 
 /// Keep a song's credit with it. A song kept without one still plays.
@@ -980,6 +1037,31 @@ pub async fn test_clip(
     Ok(stored.hash)
 }
 
+/// Make `parsed` a cover of the score `args.score` names, or say why not.
+/// A song's score brings its length, unless the call gave one.
+async fn with_score(
+    media: &TurnMedia,
+    parsed: &mut MusicArgs,
+    args: &Value,
+    ctx: &ToolExecContext,
+) -> Result<(), String> {
+    if !trimmed(args.get("style_reference")).is_empty() {
+        return Err("Give score or style_reference, not both.".into());
+    }
+    let dir = media.host.audio_dir()?;
+    let raw = trimmed(args.get("score"));
+    let score = super::music_source::resolve_score(raw, ctx, &media.db, &dir).await?;
+    let asked = args
+        .get("duration_seconds")
+        .and_then(Value::as_f64)
+        .is_some();
+    if let (Some(seconds), false) = (score.seconds, asked) {
+        parsed.duration_sec = (seconds.round() as i64).clamp(MIN_SECONDS, MAX_SECONDS);
+    }
+    parsed.score = Some(score.text);
+    Ok(())
+}
+
 /// `generate_music`.
 pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let default_sec = setting(&media.db, "musicDefaultDurationSec")
@@ -990,6 +1072,12 @@ pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> Tool
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
+    let score = trimmed(args.get("score"));
+    if !score.is_empty() {
+        if let Err(e) = with_score(media, &mut parsed, args, ctx).await {
+            return failed(e);
+        }
+    }
     let reference = trimmed(args.get("style_reference"));
     if !reference.is_empty() {
         let read = match media.host.audio_dir() {
@@ -1082,7 +1170,10 @@ async fn make(
     cancel: &CancellationToken,
 ) -> Result<MadeSong, String> {
     use super::music_models::{pick, Need, Place};
-    let need = Need::new_song(parsed.reference.is_some()).lasting(parsed.duration_sec);
+    let mut need = Need::new_song(parsed.reference.is_some()).lasting(parsed.duration_sec);
+    if parsed.score.is_some() {
+        need = need.following_score();
+    }
     let named = Some(parsed.model.as_str()).filter(|m| !m.is_empty());
     let picked = pick(&media.db, need, named).await?;
     // As long as the chosen model makes, with a note when that is shorter.
@@ -1205,6 +1296,8 @@ fn start_task(
             "lyrics": parsed.lyrics,
             "durationSec": parsed.duration_sec,
             "seed": parsed.seed,
+            "task": parsed.score.as_ref().map(|_| "cover"),
+            "score": parsed.score,
         },
         "notes": parsed.notes,
         "save": target.as_ref().map(|t| json!({ "path": t.path })),
@@ -1251,6 +1344,43 @@ mod tests {
     }
 
     #[test]
+    fn a_score_cover_is_sent_as_a_cover_and_refused_where_it_cannot_go() {
+        let mut cover = args(json!({ "lyrics": "[verse]\nhi" }));
+        cover.score = Some("X:1\nK:C\nCDEF|".into());
+        let body = job_body(&cover, 7, "acemusic");
+        assert_eq!(body["task_type"], "cover");
+        assert_eq!(body["score"], "X:1\nK:C\nCDEF|");
+        assert_eq!(body["duration"], cover.duration_sec);
+        assert!(job_body(&args(json!({})), 7, "x")
+            .get("task_type")
+            .is_none());
+
+        let ace_music = |most| Ready {
+            id: "acemusic".into(),
+            writes_scores: true,
+            max_request_bytes: most,
+            ..Ready::default()
+        };
+        assert_eq!(check_score(&ace_music(Some(64_000)), &body), Ok(()));
+        assert!(check_score(&ace_music(Some(10)), &body)
+            .unwrap_err()
+            .starts_with("The score, lyrics and caption come to"));
+        let turbo = Ready {
+            id: "turbo".into(),
+            ..Ready::default()
+        };
+        assert_eq!(
+            check_score(&turbo, &body).unwrap_err(),
+            "turbo can't follow a score."
+        );
+        let job = read_job(
+            &json!({ "id": "j", "status": "succeeded", "score_url": "/v1/music/jobs/j/score" }),
+        )
+        .unwrap();
+        assert_eq!(job.score_url.as_deref(), Some("/v1/music/jobs/j/score"));
+    }
+
+    #[test]
     fn what_toolchest_says_a_model_takes_is_read_and_a_build_that_says_nothing_is_guessed() {
         // As compute2 lists ACE Music since llama-toolchest#969.
         let said = json!({ "id": "acemusic", "meta": {
@@ -1260,10 +1390,13 @@ mod tests {
         let r = ready_of("acemusic", &said);
         assert_eq!(r.tasks, ["text2music", "cover"]);
         assert!(!r.takes_songs);
+        assert!(r.writes_scores);
+        assert_eq!(r.max_request_bytes, Some(64_000));
         assert_eq!(r.max_seconds, Some(600));
         let old = json!({ "id": "acestep", "meta": { "tasks": ["text2music", "repaint"] } });
         let r = ready_of("acestep", &old);
         assert!(r.takes_songs);
+        assert!(!r.writes_scores);
         assert_eq!(r.max_seconds, None);
     }
 

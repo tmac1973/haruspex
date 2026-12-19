@@ -620,6 +620,7 @@ pub async fn make_job_song(
                 path: String::new(),
                 overwrite: false,
                 model: String::new(),
+                score: None,
                 notes: Vec::new(),
             };
             let mut lm = lm_body(&args, req.seed);

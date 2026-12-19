@@ -191,6 +191,9 @@ export const rpc = {
 	audio_credit(args: AudioHashArgs): Promise<AudioCredit | null> {
 		return callRpc<AudioCredit | null>(IPC.audio_credit, { ...args });
 	},
+	audio_score(args: AudioHashArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.audio_score, { ...args });
+	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
 		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });
 	},

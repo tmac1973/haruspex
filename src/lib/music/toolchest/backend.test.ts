@@ -308,6 +308,46 @@ describe('llama-toolchest music on ACE Music', () => {
 		});
 	});
 
+	it('sends a score cover as JSON with its length, and keeps the score the job wrote', async () => {
+		const scored = { ...succeeded, score_url: `${JOB}/score` };
+		use(
+			jobRoutes({
+				'GET /v1/models': aceMusicModels(),
+				[`GET ${JOB}`]: scored
+			})
+		);
+		await backend().generate({ ...request, task: 'cover', score: 'X:1\nK:C\nCDEF|' });
+		const sent = httpCalls(vi.mocked(invoke), 'toolchest_json').find(
+			(c) => c.method === 'POST' && c.path === '/v1/music/jobs'
+		)!;
+		expect(sent.body).toMatchObject({
+			task_type: 'cover',
+			score: 'X:1\nK:C\nCDEF|',
+			duration: 45,
+			lyrics: '[Instrumental]'
+		});
+		expect(invokeArgs(vi.mocked(invoke), 'audio_store_url')).toMatchObject({
+			scoreUrl: `http://box:3000${JOB}/score`
+		});
+	});
+
+	it('refuses a score cover larger than the model reads, or on a model with no scores', async () => {
+		const models = aceMusicModels();
+		for (const m of models.data) {
+			if (m.meta?.kind === 'music') Object.assign(m.meta, { max_request_bytes: 20 });
+		}
+		use(jobRoutes({ 'GET /v1/models': models }));
+		const cover = { ...request, task: 'cover' as const, score: 'X:1\nK:C\nCDEF|' };
+		await expect(backend().generate(cover)).rejects.toMatchObject({
+			kind: 'rejected',
+			message: expect.stringMatching(/come to \d+ bytes; ace-gpu2 takes at most 20/)
+		});
+		use(jobRoutes());
+		await expect(backend().generate(cover)).rejects.toMatchObject({
+			message: "ace-gpu2 can't follow a score."
+		});
+	});
+
 	it('takes songs on ACE-Step, and stores no credit for it', async () => {
 		use(jobRoutes());
 		expect((await backend().capabilities()).uploads).toBe(true);

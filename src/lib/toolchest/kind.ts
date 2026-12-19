@@ -97,16 +97,20 @@ export function storeJobFile(
 		codeSessionId?: string;
 		/** The model's credit, kept with the song for its players. */
 		credit?: AudioCredit | null;
+		/** Where the job's ABC score is, relative to the server; kept with the song. */
+		scorePath?: string | null;
 	}
 ): Promise<StoredAudio> {
+	const base = cfg.baseUrl.replace(/\/+$/, '');
 	return invoke<StoredAudio>('audio_store_url', {
-		url: `${cfg.baseUrl.replace(/\/+$/, '')}${path}`,
+		url: `${base}${path}`,
 		apiKey: cfg.apiKey || null,
 		mimeHint,
 		title: keep.title || null,
 		conversationId: keep.conversationId ?? null,
 		codeSessionId: keep.codeSessionId ?? null,
-		credit: keep.credit ?? null
+		credit: keep.credit ?? null,
+		...(keep.scorePath ? { scoreUrl: `${base}${keep.scorePath}` } : {})
 	});
 }
 

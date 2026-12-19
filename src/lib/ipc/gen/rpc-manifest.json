@@ -182,6 +182,15 @@
       ]
     },
     {
+      "name": "audio_score",
+      "args": "AudioHashArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "AudioHashArgs"
+      ]
+    },
+    {
       "name": "command_sandbox_grant_toolchains",
       "args": null,
       "channel": null,

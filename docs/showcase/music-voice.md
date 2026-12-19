@@ -27,7 +27,7 @@ Read more: music, media-skills
 Restyle, redo a stretch, extend, trim, or add or pull out an instrument. Works on a song it made, or an audio file you drop on the message box.
 
 Tab: Chat or Code
-Required settings: Settings → Music generation → Music models with an ACE-Step model (ACE Music makes new songs only); a base model such as ACE-Step 1.5 XL base for instrument changes
+Required settings: Settings → Music generation → Music models with an ACE-Step model (ACE Music makes new songs and score covers); a base model such as ACE-Step 1.5 XL base for instrument changes
 
 Prompt:
 
@@ -40,6 +40,25 @@ The original is kept, and the new version plays as a new song in the answer.
 <!-- media: two song players, the original and the changed version -->
 
 Read more: music, media-skills
+
+## Keep the tune, change the style
+
+Make a cover that follows a song's score: the same melody and chords in a new style. Works on a song ACE Music made, or an ABC score in the working folder.
+
+Tab: Chat or Code
+Required settings: Settings → Music generation → Music models with ACE Music on llama-toolchest
+
+Prompt:
+
+> Make that last song a smoky jazz trio, same lyrics.
+
+Example output:
+
+The new song plays in the answer. It has the original's tune and length, sung over brushed drums, upright bass and piano.
+
+<!-- media: two song players, the original and its jazz cover -->
+
+Read more: music-scores, music
 
 ## Make music for a game
 

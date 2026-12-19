@@ -110,6 +110,19 @@ describe('routeMusic', () => {
 		);
 	});
 
+	it('sends a score cover only to a model that takes a score', async () => {
+		const scores = { ...ACE_MUSIC, score: true };
+		state.models = [model('xl-base', BASE), model('acemusic', scores)];
+		state.answers = { 'xl-base': BASE, acemusic: scores };
+		const need = needOf({ task: 'cover', score: 'X:1', durationSec: 120 });
+		expect(need).toEqual({ task: 'cover', uploads: false, seconds: 120, score: true });
+		expect((await routeMusic(need)).entry.id).toBe('acemusic');
+		state.models = [model('xl-base', BASE)];
+		await expect(routeMusic(need)).rejects.toThrow(
+			'None of the music models in Settings → Music generation can follow a score.'
+		);
+	});
+
 	it('names the models when a named one is not in the list', async () => {
 		state.models = [model('acemusic', ACE_MUSIC), model('xl-base', BASE)];
 		await expect(

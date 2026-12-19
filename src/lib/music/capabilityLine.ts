@@ -23,12 +23,16 @@ function longest(caps: MusicCaps): string {
 }
 
 export function musicCapabilityLine(caps: MusicCaps): { text: string; title?: string } {
+	const scores = caps.score ? ['covers from a score'] : [];
 	if (!caps.uploads) {
 		return {
-			text: `new songs only${longest(caps)}`,
+			text:
+				(scores.length ? ['new songs', ...scores].join(', ') : 'new songs only') + longest(caps),
 			title: "It takes no song to work from, so it can't edit one or borrow its style."
 		};
 	}
 	const edits = EDITS.filter(([t]) => caps.tasks.includes(t)).map(([, say]) => say);
-	return { text: ['new songs', ...edits, 'style references'].join(', ') + longest(caps) };
+	return {
+		text: ['new songs', ...edits, ...scores, 'style references'].join(', ') + longest(caps)
+	};
 }
