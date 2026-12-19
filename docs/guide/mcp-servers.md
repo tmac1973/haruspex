@@ -29,7 +29,7 @@ From a browser on Remote control, or `haruspex-server`, Settings → MCP servers
 
 ## Sign in to a hosted server
 
-A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it.
+A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it. If a sign-in stops working, the card shows **Sign in** again.
 
 From another device's browser, the page opens in a new tab. If the service sends that tab to a `127.0.0.1` page that won't load (GitHub (sign in), your own app), paste its address into the card and click **Finish**.
 

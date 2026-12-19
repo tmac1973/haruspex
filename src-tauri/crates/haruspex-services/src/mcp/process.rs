@@ -330,7 +330,28 @@ impl McpSupervisor {
             },
         )
         .await;
-        result
+        match result {
+            Err(e) if is_auth_required(&e) => Err(self.refused_for_sign_in(id).await),
+            other => other,
+        }
+    }
+
+    /// A call the server refused for want of a sign-in: one that lapsed, or
+    /// one a server that lets anyone list its tools asks for only now
+    /// (Google's Workspace servers, #1605). The server is stopped with the
+    /// reason the row shows Sign in for, and the window is told to look
+    /// again, as when a server's tools change. The call answers the model
+    /// in words it can pass on.
+    async fn refused_for_sign_in(&self, id: &str) -> String {
+        let status = self.servers.lock().await.get(id).map(|h| h.status.clone());
+        if let Some(status) = status {
+            *status.lock().await = SidecarStatus::Error(sign_in_lapsed());
+        }
+        if let Some(tx) = &self.tools_changed {
+            let _ = tx.send(id.to_string());
+        }
+        info!("mcp: remote server {id} refused a call until the user signs in");
+        CALL_NEEDS_SIGN_IN.to_string()
     }
 
     /// Write one of our own lines into a server's log ring.
@@ -356,6 +377,10 @@ impl McpSupervisor {
         // A server that died keeps its session, whose every call then fails
         // with rmcp's bare "Transport closed". Its exit reason says more.
         if let SidecarStatus::Error(reason) = &*handle.status.lock().await {
+            // Kept whole, so the window still sees the Sign in marker.
+            if reason.starts_with(super::oauth::SIGN_IN_REQUIRED) {
+                return Err(reason.clone());
+            }
             return Err(format!("server is not running: {reason}"));
         }
         handle
@@ -881,6 +906,19 @@ async fn log_tail(log: &LogBuffer, secrets: &[String]) -> String {
 fn is_auth_required(error: &str) -> bool {
     error.contains("Auth required")
 }
+
+/// The status of a server that refused a call until the user signs in. The
+/// window turns the marker into a Sign in button, beside the server's name.
+fn sign_in_lapsed() -> String {
+    format!(
+        "{}This server needs you to sign in.",
+        super::oauth::SIGN_IN_REQUIRED
+    )
+}
+
+/// What a call refused that way tells the model.
+const CALL_NEEDS_SIGN_IN: &str = "This MCP server needs the user to sign in. Ask them to \
+     sign in under Settings → MCP servers; calling it again before then fails the same way.";
 
 #[cfg(test)]
 mod tests {
@@ -1724,5 +1762,81 @@ mod tests {
         );
         assert!(!tail.contains("line 14"), "the tail should be bounded");
         assert_eq!(tail.matches(" | ").count(), ERROR_TAIL_LINES - 1);
+    }
+
+    /// A server that, like Google's Workspace servers, lets anyone
+    /// `initialize` and list its tools and refuses a call with a Bearer
+    /// challenge (#1605).
+    async fn serve_sign_in_at_call() -> String {
+        use axum::http::{header, StatusCode};
+        use axum::response::IntoResponse;
+        async fn mcp(axum::Json(body): axum::Json<serde_json::Value>) -> axum::response::Response {
+            let id = body.get("id").cloned();
+            let ok = |result: serde_json::Value| {
+                axum::Json(serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result}))
+                    .into_response()
+            };
+            match body["method"].as_str() {
+                Some("initialize") => ok(serde_json::json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "fake", "version": "0"}
+                })),
+                Some("tools/list") => ok(serde_json::json!({"tools": [{
+                    "name": "read_thing",
+                    "inputSchema": {"type": "object"}
+                }]})),
+                Some("tools/call") => (
+                    StatusCode::UNAUTHORIZED,
+                    [(
+                        header::WWW_AUTHENTICATE,
+                        r#"Bearer realm="https://accounts.test/""#,
+                    )],
+                )
+                    .into_response(),
+                // A notification has no id and wants no answer.
+                _ if id.is_none() => StatusCode::ACCEPTED.into_response(),
+                _ => axum::Json(serde_json::json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32601, "message": "Method not found"}
+                }))
+                .into_response(),
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = axum::Router::new().route("/mcp", axum::routing::post(mcp));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{addr}/mcp")
+    }
+
+    #[tokio::test]
+    async fn a_call_refused_for_a_sign_in_asks_for_one() {
+        let url = serve_sign_in_at_call().await;
+        let (tx, mut changed) = tokio::sync::mpsc::unbounded_channel();
+        let sup = McpSupervisor::new(None).on_tools_changed(tx);
+        let http = super::super::http::HttpConfig::bearer(&url, None);
+        sup.connect_remote("g", &http, None, None, crate::proxy::ProxyUse::Never)
+            .await
+            .unwrap();
+        assert_eq!(sup.list_tools("g").await.unwrap().len(), 1);
+
+        let err = sup
+            .call_tool("g", "read_thing", None, None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, CALL_NEEDS_SIGN_IN);
+        // The row is told, and finds the marker it shows Sign in for.
+        assert_eq!(changed.try_recv().unwrap(), "g");
+        assert_eq!(
+            sup.status("g").await,
+            SidecarStatus::Error(sign_in_lapsed())
+        );
+        let listed = sup.list_tools("g").await.unwrap_err();
+        assert!(
+            listed.starts_with(super::super::oauth::SIGN_IN_REQUIRED),
+            "{listed}"
+        );
+        let _ = sup.stop("g").await;
     }
 }

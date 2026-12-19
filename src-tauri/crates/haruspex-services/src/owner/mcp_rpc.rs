@@ -363,6 +363,7 @@ pub async fn sign_in_start(
         crate::mcp::oauth::Whose::of(&config),
         url,
         &config.label,
+        &crate::mcp::oauth::catalog_scopes(&config),
         proxy.as_ref(),
         config.proxy_use,
         origin,

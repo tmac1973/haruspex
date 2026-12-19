@@ -655,6 +655,7 @@ pub async fn mcp_remote_sign_in(
         oauth::Whose::instance(&config.id),
         url,
         &config.label,
+        &oauth::catalog_scopes(&config),
         proxy.as_ref(),
         config.proxy_use,
     )

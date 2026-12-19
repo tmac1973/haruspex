@@ -593,10 +593,19 @@ export async function refreshMcpTools(serverId: string): Promise<void> {
 		});
 		registerMcpTools(serverId, config.label, tools, mcpDefaultTools(serverId));
 		patch(serverId, { tools });
-	} catch {
-		// The server went away mid-refresh. Its own stop path withdraws the
-		// tools; failing loudly here would put an error on a row whose server
-		// is fine or already known to be gone.
+	} catch (e) {
+		// A call the server refused until the user signs in, which Rust
+		// announces as a tools change: the row shows Sign in, by the
+		// server's name, and its tools are withdrawn.
+		if (errMessage(e).startsWith(SIGN_IN_REQUIRED_PREFIX)) {
+			settleFailedStart(
+				serverId,
+				`${SIGN_IN_REQUIRED_PREFIX}${config.label} needs you to sign in.`
+			);
+		}
+		// Anything else: the server went away mid-refresh. Its own stop path
+		// withdraws the tools; failing loudly here would put an error on a
+		// row whose server is fine or already known to be gone.
 	}
 }
 
