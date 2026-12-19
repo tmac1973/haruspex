@@ -34,7 +34,7 @@
 
 	/** The shortest and longest song a request may ask for, in seconds. */
 	const MIN_SEC = 5;
-	const MAX_SEC = 240;
+	const MAX_SEC = 600;
 
 	let entries = $state<MusicModelEntry[]>(allMusicEntries());
 	const refresh = () => (entries = allMusicEntries());

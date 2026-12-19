@@ -289,8 +289,8 @@ describe('background: true', () => {
 			owner: 'chat:c1',
 			label: 'Making Rain',
 			spec: {
-				request: { title: 'Rain', caption: 'lo-fi, rain', durationSec: 240 },
-				notes: ['Length set to 240 s (5–240).'],
+				request: { title: 'Rain', caption: 'lo-fi, rain', durationSec: 600 },
+				notes: ['Length set to 600 s (5–600).'],
 				save: null,
 				conversationId: 'c1',
 				codeSessionId: null

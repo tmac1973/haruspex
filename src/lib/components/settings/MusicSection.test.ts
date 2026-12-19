@@ -176,13 +176,13 @@ describe('Settings → Music generation', () => {
 		expect(settings.musicModels[0]).toMatchObject({ url: 'http://open:3000', keyId: null });
 	});
 
-	it('keeps the default length between 5 and 240 seconds', async () => {
+	it('keeps the default length between 5 and 600 seconds', async () => {
 		settings.musicModels = [onBox()];
 		render(MusicSection);
 		const input = screen.getByLabelText('Default length:') as HTMLInputElement;
 		await fireEvent.input(input, { target: { value: '900' } });
 		await fireEvent.blur(input);
-		expect(settings.musicDefaultDurationSec).toBe(240);
+		expect(settings.musicDefaultDurationSec).toBe(600);
 		await fireEvent.input(input, { target: { value: '1' } });
 		await fireEvent.blur(input);
 		expect(settings.musicDefaultDurationSec).toBe(5);

@@ -142,8 +142,8 @@ describe('parseMusicArgs', () => {
 	});
 
 	it('clamps the length and says so', () => {
-		const a = parseMusicArgs({ caption: 'x', duration_seconds: 300 }, 30);
-		expect(a).toMatchObject({ req: { durationSec: 240 }, notes: ['Length set to 240 s (5–240).'] });
+		const a = parseMusicArgs({ caption: 'x', duration_seconds: 900 }, 30);
+		expect(a).toMatchObject({ req: { durationSec: 600 }, notes: ['Length set to 600 s (5–600).'] });
 	});
 
 	it('takes the format from the path, and refuses another extension', () => {
@@ -171,6 +171,16 @@ describe('generate_music', () => {
 		);
 		expect(out.result).toContain(`![Rain](${URL})`);
 		expect(out.artifacts).toEqual([{ kind: 'audio', mime: 'audio/mpeg', src: URL, title: 'Rain' }]);
+	});
+
+	it('makes a song longer than the model says it can as long as it can, and says so', async () => {
+		const out = await executeTool(
+			'generate_music',
+			{ caption: 'ambient', title: 'Long', duration_seconds: 400 },
+			chat
+		);
+		expect(state.generate.mock.calls[0][0]).toMatchObject({ durationSec: 240 });
+		expect(out.result).toContain('Length set to 240 s, the longest acestep makes.');
 	});
 
 	it('makes the song with the seed asked for, so a follow-up can keep it', async () => {

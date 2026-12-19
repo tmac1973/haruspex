@@ -185,13 +185,10 @@ impl JobSoundHost for AppJobSound {
         let dir = self.host.audio_dir()?;
         use super::music_models::{pick, Need, Place};
         let need = match request.repaint {
-            Some(_) => Need {
-                task: "repaint",
-                uploads: true,
-            },
-            None => Need::new_song(false),
+            Some(_) => Need::edit("repaint"),
+            None => Need::new_song(false).lasting(request.duration_sec.ceil() as i64),
         };
-        let (hash, said) = match pick(&self.db, need, None).await?.1 {
+        let (hash, said) = match pick(&self.db, need, None).await?.place {
             Place::Ace(ace) => {
                 super::music_ace::make_job_song(&ace, request, (&self.user, &dir), cancel, POLL)
                     .await?

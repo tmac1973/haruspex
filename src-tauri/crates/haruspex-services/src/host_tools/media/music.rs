@@ -31,7 +31,9 @@ pub use super::toolchest_job::TOOLCHEST;
 use super::toolchest_job::{Polled, GONE, MODELS_ROUTE};
 
 const MIN_SECONDS: i64 = 5;
-const MAX_SECONDS: i64 = 240;
+/// The longest any model makes; each model's own limit is applied once it
+/// is chosen ([`super::music_models::Picked::fit_length`]).
+const MAX_SECONDS: i64 = 600;
 /// `musicDefaultDurationSec` when Settings has never saved one.
 const DEFAULT_SECONDS: i64 = 30;
 /// The largest seed every engine takes (acestep.cpp's noise is the tightest).
@@ -191,7 +193,9 @@ pub fn parse_args(args: &Value, default_sec: i64) -> Result<MusicArgs, String> {
         .map_or(default_sec, |n| n.round() as i64);
     let duration_sec = asked.clamp(MIN_SECONDS, MAX_SECONDS);
     if duration_sec != asked {
-        notes.push(format!("Length set to {duration_sec} s (5–240)."));
+        notes.push(format!(
+            "Length set to {duration_sec} s ({MIN_SECONDS}–{MAX_SECONDS})."
+        ));
     }
 
     let path = trimmed(args.get("path"));
@@ -470,6 +474,8 @@ pub struct Ready {
     pub tasks: Vec<String>,
     /// Whether a song may go with a request (`takesSongs`).
     pub takes_songs: bool,
+    /// The longest new song it makes, when it says (`meta.max_duration`).
+    pub max_seconds: Option<i64>,
     /// The credit its licence asks to show where its songs play.
     pub credit: Option<AudioCredit>,
 }
@@ -483,11 +489,11 @@ pub async fn ready_instance(server: &Server, chosen: &str) -> Result<Ready, Stri
     ready(server, chosen).await
 }
 
-/// Whether a model takes a song sent with a request (`takesSongs`). ACE
-/// Music, the one that lists `retake`, refuses every upload: it covers
-/// only songs it made, by their job or score.
-fn takes_songs(listed: &[String]) -> bool {
-    !listed.iter().any(|t| t == "retake")
+/// Whether a model takes a song sent with a request (`takesSongs`): what
+/// toolchest says (`meta.uploads`), else the guess for a build that doesn't
+/// say: ACE Music, the one that lists `retake`, refuses every upload.
+fn takes_songs(listed: &[String], said: Option<bool>) -> bool {
+    said.unwrap_or_else(|| !listed.iter().any(|t| t == "retake"))
 }
 
 /// A model's `meta.attribution`, kept only with an `https` link.
@@ -561,20 +567,7 @@ async fn ready(server: &Server, chosen: &str) -> Result<Ready, String> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown")
                 .to_string();
-            let tasks: Vec<String> = m
-                .pointer("/meta/tasks")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.as_str().map(str::to_string))
-                .collect();
-            let ready = Ready {
-                id: chosen.to_string(),
-                tasks: known_tasks(&tasks),
-                takes_songs: takes_songs(&tasks),
-                credit: credit_of(m.get("meta")),
-            };
-            (state, ready)
+            (state, ready_of(chosen, m))
         });
     match state {
         None => Err(format!(
@@ -585,6 +578,29 @@ async fn ready(server: &Server, chosen: &str) -> Result<Ready, String> {
             format!("{chosen} is {state} — check it in llama-toolchest."),
         ),
         Some((_, ready)) => Ok(ready),
+    }
+}
+
+/// What a listed music model says it can do. A field an older toolchest
+/// doesn't send keeps the guess (tmac1973/llama-toolchest#969).
+fn ready_of(chosen: &str, m: &Value) -> Ready {
+    let tasks: Vec<String> = m
+        .pointer("/meta/tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str().map(str::to_string))
+        .collect();
+    Ready {
+        id: chosen.to_string(),
+        tasks: known_tasks(&tasks),
+        takes_songs: takes_songs(&tasks, m.pointer("/meta/uploads").and_then(Value::as_bool)),
+        max_seconds: m
+            .pointer("/meta/max_duration")
+            .and_then(Value::as_f64)
+            .filter(|s| *s >= 1.0)
+            .map(|s| s as i64),
+        credit: credit_of(m.get("meta")),
     }
 }
 
@@ -924,8 +940,9 @@ pub async fn test_clip(
     host: &MediaHost,
     (db, user): (&InstanceDb, &UserDb),
 ) -> Result<String, String> {
-    let (_, place) =
-        super::music_models::pick(db, super::music_models::Need::new_song(false), None).await?;
+    let place = super::music_models::pick(db, super::music_models::Need::new_song(false), None)
+        .await?
+        .place;
     let args = parse_args(
         &json!({
             "title": "Test clip",
@@ -1065,9 +1082,16 @@ async fn make(
     cancel: &CancellationToken,
 ) -> Result<MadeSong, String> {
     use super::music_models::{pick, Need, Place};
-    let need = Need::new_song(parsed.reference.is_some());
+    let need = Need::new_song(parsed.reference.is_some()).lasting(parsed.duration_sec);
     let named = Some(parsed.model.as_str()).filter(|m| !m.is_empty());
-    let (server, chosen) = match pick(&media.db, need, named).await?.1 {
+    let picked = pick(&media.db, need, named).await?;
+    // As long as the chosen model makes, with a note when that is shorter.
+    let mut fitted = parsed.clone();
+    if let Some(note) = picked.fit_length(&mut fitted.duration_sec) {
+        fitted.notes.push(note);
+    }
+    let parsed = &fitted;
+    let (server, chosen) = match picked.place {
         Place::Ace(ace) => return make_on_ace(media, &ace, parsed, owner, cancel).await,
         Place::Toolchest { server, model } => (server, model),
     };
@@ -1227,11 +1251,37 @@ mod tests {
     }
 
     #[test]
+    fn what_toolchest_says_a_model_takes_is_read_and_a_build_that_says_nothing_is_guessed() {
+        // As compute2 lists ACE Music since llama-toolchest#969.
+        let said = json!({ "id": "acemusic", "meta": {
+            "tasks": ["text2music", "cover", "retake"], "uploads": false, "score": true,
+            "max_duration": 600, "max_request_bytes": 64000
+        } });
+        let r = ready_of("acemusic", &said);
+        assert_eq!(r.tasks, ["text2music", "cover"]);
+        assert!(!r.takes_songs);
+        assert_eq!(r.max_seconds, Some(600));
+        let old = json!({ "id": "acestep", "meta": { "tasks": ["text2music", "repaint"] } });
+        let r = ready_of("acestep", &old);
+        assert!(r.takes_songs);
+        assert_eq!(r.max_seconds, None);
+    }
+
+    #[test]
     fn ace_music_takes_no_songs_and_asks_for_its_credit() {
         let listed = |tasks: &[&str]| tasks.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-        assert!(!takes_songs(&listed(&["text2music", "cover", "retake"])));
-        assert!(takes_songs(&listed(&["text2music", "cover", "repaint"])));
-        assert!(takes_songs(&[]));
+        assert!(!takes_songs(
+            &listed(&["text2music", "cover", "retake"]),
+            None
+        ));
+        assert!(takes_songs(
+            &listed(&["text2music", "cover", "repaint"]),
+            None
+        ));
+        assert!(takes_songs(&[], None));
+        // What toolchest says wins over the guess.
+        assert!(takes_songs(&listed(&["retake"]), Some(true)));
+        assert!(!takes_songs(&listed(&["repaint"]), Some(false)));
         let meta = json!({ "attribution": { "text": "ACE Music", "url": "https://acemusic.ai" } });
         assert_eq!(
             credit_of(Some(&meta)),
@@ -1307,8 +1357,8 @@ mod tests {
     #[test]
     fn a_length_outside_its_range_is_moved_with_a_note() {
         let long = args(json!({ "duration_seconds": 900 }));
-        assert_eq!(long.duration_sec, 240);
-        assert_eq!(long.notes, ["Length set to 240 s (5–240)."]);
+        assert_eq!(long.duration_sec, 600);
+        assert_eq!(long.notes, ["Length set to 600 s (5–600)."]);
         let short = args(json!({ "duration_seconds": 1.4 }));
         assert_eq!(short.duration_sec, 5);
         // The default is the one from Settings.

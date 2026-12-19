@@ -19,7 +19,7 @@ import { saveFromCache } from '#lib/agent/tools/_cacheSave.ts';
 import { detachedTarget } from '#lib/agent/tools/_helpers.ts';
 import { musicBackendForEntry } from '#lib/music/index.ts';
 import { musicEntryForHandle, musicServedBy } from '#lib/music/entries.ts';
-import { needOf, routeMusic } from '#lib/music/route.ts';
+import { fitLength, needOf, routeMusic } from '#lib/music/route.ts';
 import { mimeFor } from '#lib/music/toolchest/adapter.ts';
 import type {
 	MusicInput,
@@ -147,6 +147,7 @@ export async function runMusicJob(
 	};
 	let made: MusicResult;
 	let servedBy: string;
+	const notes = [...spec.notes];
 	if (handle) {
 		const entry = musicEntryForHandle(handle);
 		const backend = musicBackendForEntry(entry);
@@ -159,6 +160,8 @@ export async function runMusicJob(
 			signal: env.signal
 		});
 		servedBy = musicServedBy(routed.entry);
+		const fitted = fitLength(spec.request, routed);
+		if (fitted) notes.push(fitted);
 		made = await routed.backend.generate(spec.request, opts);
 	}
 	const checked = await measuredSong(made, spec.request.durationSec);
@@ -173,7 +176,7 @@ export async function runMusicJob(
 		...(servedBy ? { servedBy } : {}),
 		...(made.bpm ? { bpm: made.bpm } : {}),
 		...(made.key ? { key: made.key } : {}),
-		notes: [...spec.notes, ...checked.notes],
+		notes: [...notes, ...checked.notes],
 		saved: spec.save ? await saveCachedAudio(spec.save, made.hash) : null
 	};
 }

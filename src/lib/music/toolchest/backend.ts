@@ -69,9 +69,12 @@ export function seenMusicInstances(entry: MusicModelEntry): ToolchestInstance[] 
 
 /** What an instance can do, as toolchest lists it. */
 export function capsOfInstance(i: ToolchestInstance): MusicCaps {
+	const m = i.music;
 	return {
 		tasks: knownTasks(i.tasks),
-		uploads: takesSongs(i.tasks),
+		uploads: takesSongs(i.tasks, m?.uploads ?? null),
+		...(m?.score ? { score: true } : {}),
+		...(m?.maxSeconds ? { maxSeconds: m.maxSeconds } : {}),
 		...(i.attribution ? { credit: i.attribution } : {})
 	};
 }
@@ -91,7 +94,7 @@ async function run(
 	const instance = await server.readyInstance(cfg, opts.signal);
 	const body = buildJobBody(req, instance.id);
 	const files = uploadsOf(req);
-	if (files.length && !takesSongs(instance.tasks)) {
+	if (files.length && !takesSongs(instance.tasks, instance.music?.uploads ?? null)) {
 		throw new MusicBackendError('rejected', NO_SONGS);
 	}
 	const created = readMusicJob(

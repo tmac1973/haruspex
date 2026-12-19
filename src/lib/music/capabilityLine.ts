@@ -15,13 +15,20 @@ const EDITS: [MusicTask, string][] = [
 	['complete', 'complete instruments']
 ];
 
+/** ", up to 10 min" for a model that says how long its songs can be. */
+function longest(caps: MusicCaps): string {
+	const s = caps.maxSeconds;
+	if (!s) return '';
+	return s % 60 === 0 ? `, up to ${s / 60} min` : `, up to ${s} s`;
+}
+
 export function musicCapabilityLine(caps: MusicCaps): { text: string; title?: string } {
 	if (!caps.uploads) {
 		return {
-			text: 'new songs only',
+			text: `new songs only${longest(caps)}`,
 			title: "It takes no song to work from, so it can't edit one or borrow its style."
 		};
 	}
 	const edits = EDITS.filter(([t]) => caps.tasks.includes(t)).map(([, say]) => say);
-	return { text: ['new songs', ...edits, 'style references'].join(', ') };
+	return { text: ['new songs', ...edits, 'style references'].join(', ') + longest(caps) };
 }

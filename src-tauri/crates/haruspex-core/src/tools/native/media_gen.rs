@@ -144,7 +144,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "caption": { "type": "string", "description": "Genre, mood, instruments and tempo feel, as comma-separated tags." },
                     "lyrics": { "type": "string", "description": "Song lyrics with [verse]/[chorus] section tags. Every line is sung, so no stage directions. Omit for an instrumental." },
                     "instrumental": { "type": "boolean", "description": "No vocals. Default: true without lyrics." },
-                    "duration_seconds": { "type": "number", "description": "Length, 5 to 240. Default from Settings → Music generation." },
+                    "duration_seconds": { "type": "number", "description": "Length, 5 to 600; a model that makes shorter songs makes its longest. Default from Settings → Music generation." },
                     "bpm": { "type": "integer", "description": "Tempo, 40 to 220. Omit to let it choose." },
                     "key": { "type": "string", "description": "Key, e.g. \"C major\". Omit to let it choose." },
                     "language": { "type": "string", "description": "ISO code of the lyrics, e.g. \"en\"." },
