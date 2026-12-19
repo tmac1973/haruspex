@@ -1,0 +1,114 @@
+# Open a PR that moves Haruspex to the newest 3d_model_checker_core release.
+#
+# check_3d's core is the 3d_model_checker_core package, which Haruspex takes
+# from the tarball on a core-v<version> release of
+# tmac1973/3d_model_checker_mcp (cut there by its "Release core" workflow).
+# This looks for a newer release, points package.json and the lockfile at it,
+# regenerates check3dTool.json (the Rust side's copy of the tool's schema)
+# and opens a PR with the release's notes. It runs when that workflow asks
+# (repository_dispatch), daily in case it couldn't, and by hand.
+#
+# The PR is pushed with the haruspex-release App's token, as release.yml's
+# is, so its CI runs without approval. Falls back to GITHUB_TOKEN when the
+# RELEASE_APP_ID variable is unset.
+name: Update 3D core
+
+on:
+  repository_dispatch:
+    types: [core-released]
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: core-update
+  cancel-in-progress: false
+
+env:
+  CORE_REPO: tmac1973/3d_model_checker_mcp
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - id: app-token
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+
+      - name: Find a newer release
+        id: find
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+        run: |
+          tag=$(gh release list --repo "$CORE_REPO" --limit 100 --exclude-drafts \
+            --json tagName -q '.[].tagName' | grep '^core-v' | sort -V | tail -1)
+          if [ -z "$tag" ]; then echo "No core release found"; exit 0; fi
+          v=${tag#core-v}
+          current=$(node -p "require('./package.json').dependencies['3d_model_checker_core']")
+          have=$(echo "$current" | sed -nE 's#.*/core-v([0-9.]+)/.*#\1#p')
+          echo "Haruspex has ${have:-?} ($current); the newest release is $v"
+          if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" = "$have" ]; then
+            echo "Up to date"; exit 0
+          fi
+          branch="deps/3d-core-$v"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
+            echo "A PR for $v is already open"; exit 0
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$v"
+            echo "previous=${have:-}"
+            echo "branch=$branch"
+            echo "url=https://github.com/$CORE_REPO/releases/download/$tag/3d_model_checker_core-$v.tgz"
+          } >> "$GITHUB_OUTPUT"
+
+      - if: steps.find.outputs.tag != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Point Haruspex at it
+        if: steps.find.outputs.tag != ''
+        env:
+          URL: ${{ steps.find.outputs.url }}
+        run: |
+          npm ci --ignore-scripts
+          npm install --save-exact --ignore-scripts "$URL"
+          node scripts/export-check3d-tool.mjs
+          git status --short
+
+      - name: Open the PR
+        if: steps.find.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.find.outputs.tag }}
+          V: ${{ steps.find.outputs.version }}
+          PREVIOUS: ${{ steps.find.outputs.previous }}
+          BRANCH: ${{ steps.find.outputs.branch }}
+        run: |
+          git config user.name 'haruspex-release[bot]'
+          git config user.email 'haruspex-release[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          git commit -qam "build(deps): update 3d_model_checker_core to $V"
+          git push -f origin "$BRANCH"
+          notes=$(gh release view "$TAG" --repo "$CORE_REPO" --json body -q .body)
+          body=$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
+            "Moves check_3d's core from ${PREVIOUS:-the old version} to [$TAG](https://github.com/$CORE_REPO/releases/tag/$TAG): the tarball URL in \`package.json\`, the lockfile, and \`src/lib/helpers/three/check3dTool.json\`." \
+            "### What's in the release" \
+            "$notes" \
+            "If a change shows in what check_3d does, update \`docs/guide/3d-helper.md\` in this PR.")
+          gh pr create --base main --head "$BRANCH" \
+            --title "build(deps): update 3d_model_checker_core to $V" --body "$body"
