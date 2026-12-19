@@ -259,6 +259,7 @@ export const defaults: AppSettings = {
 	// download and no startup cost for anyone who never adds a model.
 	musicModels: [],
 	musicDefaultDurationSec: 30,
+	soundModels: [],
 	generationServers: [],
 	imageModels: [],
 	videoModels: [],

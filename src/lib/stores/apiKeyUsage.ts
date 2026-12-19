@@ -25,6 +25,7 @@ function settingsUses(s: AppSettings): [string | null | undefined, string][] {
 	for (const e of entries(s.imageUpscalers)) uses.push([e.keyId, `Image upscaler: ${e.name}`]);
 	for (const e of entries(s.videoUpscalers)) uses.push([e.keyId, `Video upscaler: ${e.name}`]);
 	for (const e of entries(s.musicModels)) uses.push([e.keyId, `Music generation: ${e.name}`]);
+	for (const e of entries(s.soundModels)) uses.push([e.keyId, `Sound effects: ${e.name}`]);
 	uses.push([s.speechServerApiKeyId, 'Speech engine']);
 	const search = s.codeHelperConfig?.search as { rerank?: { keyId?: unknown } } | undefined;
 	const rerankKey = search?.rerank?.keyId;

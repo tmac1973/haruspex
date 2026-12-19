@@ -20,6 +20,7 @@
 	import CodeSection from '#lib/components/settings/CodeSection.svelte';
 	import ImageSection from '#lib/components/settings/ImageSection.svelte';
 	import MusicSection from '#lib/components/settings/MusicSection.svelte';
+	import SoundSection from '#lib/components/settings/SoundSection.svelte';
 	import VideoGenSection from '#lib/components/settings/VideoGenSection.svelte';
 	import VideoEditingSection from '#lib/components/settings/VideoEditingSection.svelte';
 	import RemoteSection from '#lib/components/settings/RemoteSection.svelte';
@@ -177,6 +178,12 @@
 					label: 'Music generation',
 					subtitle: 'Where songs are made, if anywhere.',
 					icon: '<path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle>'
+				},
+				{
+					id: 'sound',
+					label: 'Sound effects',
+					subtitle: 'Where sound effects are made, if anywhere.',
+					icon: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>'
 				},
 				{
 					id: 'videoGen',
@@ -452,6 +459,8 @@
 					<ImageSection />
 				{:else if activeCategory === 'music'}
 					<MusicSection />
+				{:else if activeCategory === 'sound'}
+					<SoundSection />
 				{:else if activeCategory === 'videoGen'}
 					<VideoGenSection />
 				{:else if activeCategory === 'videoEditing'}

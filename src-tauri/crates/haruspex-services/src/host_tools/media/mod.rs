@@ -8,6 +8,8 @@
 //!
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
+//! - `generate_sound`, sound effects on a llama-toolchest server, which
+//!   only Rust runs, with a window or without;
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
 //!   OpenRouter and ComfyUI, `edit_image` on those that edit, and
 //!   `upscale_image` on an upscaler or an image model that upscales;
@@ -42,6 +44,7 @@ pub mod music;
 pub mod music_ace;
 pub mod music_models;
 pub mod music_source;
+pub mod sound;
 pub mod speech;
 pub mod test_runs;
 pub mod toolchest_job;
@@ -207,6 +210,8 @@ pub struct MediaSetup {
     /// The backends of the music models that are on in Settings → Music
     /// generation (`musicModels`).
     pub music_backends: Vec<String>,
+    /// Sound models are on in Settings → Sound effects (`soundModels`).
+    pub sound: bool,
     /// The backends of the image models that are on in Settings → Image
     /// generation (`imageModels`).
     pub image_backends: Vec<String>,
@@ -235,6 +240,9 @@ impl MediaSetup {
         {
             tools.push("generate_music");
         }
+        if self.sound {
+            tools.push("generate_sound");
+        }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
             tools.push("generate_image");
             if self.edit_pictures > 0 {
@@ -262,6 +270,7 @@ impl HeadlessMedia {
     fn setup(&self) -> MediaSetup {
         MediaSetup {
             music_backends: music_models::backends_on(&self.db),
+            sound: !sound::entries_on(&self.db).is_empty(),
             image_backends: image::backends_on(&self.db),
             video_backends: video::backends_on(&self.db),
             edit_pictures: image_edit::max_edit_pictures(&image::read_entries(
@@ -319,6 +328,7 @@ impl HeadlessMedia {
         Some(match name {
             "generate_speech" => speech::run(media, args, ctx).await,
             "generate_music" => music::run(media, args, ctx).await,
+            "generate_sound" => sound::run(media, args, ctx).await,
             "generate_image" => image::run(media, args, ctx).await,
             "edit_image" => image_edit::run(media, args, ctx).await,
             "upscale_image" => image_upscale::run(media, args, ctx).await,
@@ -738,6 +748,16 @@ mod tests {
             ..MediaSetup::default()
         };
         assert_eq!(unknown.tools(), ["generate_speech"]);
+    }
+
+    #[test]
+    fn sound_effects_run_here_whenever_a_sound_model_is_on() {
+        let setup = MediaSetup {
+            sound: true,
+            ..MediaSetup::default()
+        };
+        assert_eq!(setup.tools(), ["generate_speech", "generate_sound"]);
+        assert!(generation_tool("generate_sound").is_some());
     }
 
     #[test]

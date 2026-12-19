@@ -12,6 +12,7 @@ pub const MAKING_TOOLS: &[&str] = &[
     "upscale_video",
     "generate_music",
     "edit_music",
+    "generate_sound",
     "generate_speech",
     "make_asset",
     "delegate_3d",
