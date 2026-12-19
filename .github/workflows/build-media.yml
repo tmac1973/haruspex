@@ -43,7 +43,7 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -89,7 +89,7 @@ jobs:
       - name: Size
         run: ./scripts/media-size.sh dist/media-${{ matrix.target }}.tar.xz ${{ matrix.target }} >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: media-${{ matrix.target }}
           path: dist/media-*.tar.xz
@@ -101,7 +101,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read versions
         run: |
@@ -113,7 +113,7 @@ jobs:
             echo "QT_VERSION=$QT_VERSION"
           } >> "$GITHUB_ENV"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: media-*
           path: dist
@@ -125,7 +125,7 @@ jobs:
           sha256sum media-*.tar.xz > SHA256SUMS
           cat SHA256SUMS
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: media-${{ env.MEDIA_TAG }}
           name: Media tools ${{ env.MEDIA_TAG }}
