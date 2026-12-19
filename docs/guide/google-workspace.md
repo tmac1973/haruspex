@@ -1,11 +1,11 @@
 ---
 title: Google Workspace
-description: Let the assistant read your Google Drive, Docs, Sheets, Slides, Calendar, Tasks and Gmail through Google's own MCP servers, with one sign-in.
+description: Let the assistant read your Google Drive, Docs, Sheets, Slides, Calendar, Tasks, Contacts and Gmail through Google's own MCP servers, with one sign-in.
 ---
 
 # Google Workspace
 
-Google runs MCP servers for Drive, Docs, Sheets, Slides, Calendar, Tasks and Gmail. Haruspex adds them from one card in the catalog, with one sign-in for all of them. Nothing is installed: the servers run at Google.
+Google runs MCP servers for Drive, Docs, Sheets, Slides, Calendar, Tasks, Contacts and Gmail. Haruspex adds them from one card in the catalog, with one sign-in for all of them. Nothing is installed: the servers run at Google.
 
 ## Add Google Workspace
 
@@ -48,4 +48,5 @@ To change your choice, remove the products and add them again.
 - With **Read only**, a tool that changes things fails even when you turn it on.
 - The servers run at Google: what the assistant gives their tools goes to Google, parts of your conversation included.
 - Files other people share with you show up too, and the assistant reads them like your own. A stranger can share a file with anyone, so treat what it says with care.
-- Your Google Calendar under Settings → Integrations → Calendar & Contacts is separate, with its own sign-in (see the `integrations` page).
+- Contacts only reads. It finds your own contacts, not your organisation's directory.
+- Home's meetings card doesn't read Google Calendar through this card. Give it Google Calendar's secret iCal address under Settings → Integrations → Calendar & Contacts (see the `integrations` page). Sign in with Google is no longer offered there.

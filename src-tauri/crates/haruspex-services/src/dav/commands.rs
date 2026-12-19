@@ -11,7 +11,7 @@ use super::client::DavClient;
 use super::discovery::{self, CalendarCollection};
 use super::ical::{parse_events, CalendarEvent, EventSource};
 use super::vcard::{Contact, ContactSource};
-use super::{caldav, carddav, google_calendar, google_contacts, ics_feed, vcard};
+use super::{caldav, carddav, ics_feed, vcard};
 use crate::proxy::ProxyConfig;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
@@ -97,7 +97,7 @@ pub async fn dav_discover_collections(
     if account.needs_oauth() {
         return Err(
             "Google needs its own sign-in, which a server account does not do. \
-             Use Sign in with Google, or add a calendar link."
+             Add Google Workspace in Settings → MCP servers, or add a calendar link."
                 .into(),
         );
     }
@@ -111,14 +111,14 @@ pub async fn dav_discover_collections(
     let client = DavClient::new(&account, proxy.as_ref())?;
 
     let mut problems = Vec::new();
-    let calendars = match discover_calendar_names(&client, &account, proxy.as_ref()).await {
+    let calendars = match discover_calendar_names(&client, &account).await {
         Ok(found) => found,
         Err(e) => {
             problems.push(format!("Calendars: {e}"));
             Vec::new()
         }
     };
-    let address_books = match discover_address_book_names(&client, &account, proxy.as_ref()).await {
+    let address_books = match discover_address_book_names(&client, &account).await {
         Ok(found) => found,
         Err(e) => {
             problems.push(format!("Contacts: {e}"));
@@ -140,24 +140,11 @@ pub async fn dav_discover_collections(
     })
 }
 
-/// The calendars an account can see, for the settings card. Google's come
-/// from its Calendar API; see `google_calendar.rs` for why.
+/// The calendars an account can see, for the settings card.
 async fn discover_calendar_names(
     client: &DavClient,
     account: &DavAccount,
-    proxy: Option<&ProxyConfig>,
 ) -> Result<Vec<DiscoveredCalendar>, String> {
-    if account.is_google() {
-        return Ok(google_calendar::list_calendars(&account.password, proxy)
-            .await?
-            .into_iter()
-            .map(|c| DiscoveredCalendar {
-                url: String::new(),
-                name: c.name,
-                color: c.color,
-            })
-            .collect());
-    }
     Ok(discovery::discover_calendars(client, account)
         .await?
         .into_iter()
@@ -165,20 +152,11 @@ async fn discover_calendar_names(
         .collect())
 }
 
-/// The address books an account can see, for the settings card. A Google
-/// account has one, read through the People API; see `google_contacts.rs`.
+/// The address books an account can see, for the settings card.
 async fn discover_address_book_names(
     client: &DavClient,
     account: &DavAccount,
-    proxy: Option<&ProxyConfig>,
 ) -> Result<Vec<DiscoveredAddressBook>, String> {
-    if account.is_google() {
-        google_contacts::check(&account.password, proxy).await?;
-        return Ok(vec![DiscoveredAddressBook {
-            url: String::new(),
-            name: google_contacts::ADDRESS_BOOK_NAME.into(),
-        }]);
-    }
     Ok(discovery::discover_address_books(client, account)
         .await?
         .into_iter()
@@ -356,14 +334,6 @@ async fn fetch_account_contacts(
     proxy: Option<&ProxyConfig>,
 ) -> Result<Vec<Contact>, String> {
     let account = &account.resolved(proxy).await?;
-    if account.is_google() {
-        let source = ContactSource {
-            account_id: account.id.clone(),
-            account_label: account.label.clone(),
-            address_book: google_contacts::ADDRESS_BOOK_NAME.into(),
-        };
-        return google_contacts::fetch_contacts(&account.password, &source, proxy).await;
-    }
     let client = DavClient::new(account, proxy)?;
     let books = discovery::discover_address_books(&client, account).await?;
 
@@ -396,9 +366,6 @@ async fn fetch_account(
     if account.is_link() {
         return fetch_link(account, from, to, calendar_filter, local, proxy).await;
     }
-    if account.is_google() {
-        return fetch_google(account, from, to, calendar_filter, local, proxy).await;
-    }
     let client = DavClient::new(account, proxy)?;
     let calendars = discovery::discover_calendars(&client, account).await?;
 
@@ -417,37 +384,6 @@ async fn fetch_account(
         // calendar rather than the whole answer.
         if let Ok(mut found) =
             caldav::fetch_events(&client, collection, &source, *from, *to, local).await
-        {
-            events.append(&mut found);
-        }
-    }
-    Ok(events)
-}
-
-/// A Google account's events in the window, from its Calendar API.
-async fn fetch_google(
-    account: &DavAccount,
-    from: &DateTime<Utc>,
-    to: &DateTime<Utc>,
-    calendar_filter: Option<&str>,
-    local: Tz,
-    proxy: Option<&ProxyConfig>,
-) -> Result<Vec<CalendarEvent>, String> {
-    let token = &account.password;
-    let mut events = Vec::new();
-    for calendar in google_calendar::list_calendars(token, proxy)
-        .await?
-        .iter()
-        .filter(|c| name_matches(&c.name, calendar_filter))
-    {
-        let source = EventSource {
-            account_id: account.id.clone(),
-            account_label: account.label.clone(),
-            calendar_name: calendar.name.clone(),
-        };
-        // As with CalDAV: one unreadable calendar costs that calendar only.
-        if let Ok(mut found) =
-            google_calendar::fetch_events(token, calendar, &source, *from, *to, local, proxy).await
         {
             events.append(&mut found);
         }

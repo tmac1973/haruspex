@@ -4,71 +4,48 @@ import { invoke } from '@tauri-apps/api/core';
 import CalendarSection from './CalendarSection.svelte';
 import { getSettings, setDavAccounts } from '#lib/stores/settings.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
 
-function answer(signIn: () => Promise<unknown>) {
-	vi.mocked(invoke).mockImplementation(
-		invokeRouter(
-			{
-				google_sign_in_available: true,
-				secret_store_kind: 'keychain',
-				google_sign_in: signIn,
-				dav_discover_collections: {
-					calendars: [{ url: '', name: 'Personal', color: null }],
-					addressBooks: [{ url: 'https://x/', name: 'Address Book' }],
-					problems: []
-				}
-			},
-			undefined
-		)
-	);
-}
+const savedGoogle: DavAccount = {
+	id: 'dav-g',
+	kind: 'google',
+	label: 'Google',
+	enabled: true,
+	address: 'me@gmail.com',
+	username: 'me@gmail.com',
+	password: '',
+	passwordRef: 'dav:dav-g',
+	calendarUrl: null,
+	contactsUrl: null,
+	hasCalendars: true,
+	hasContacts: true
+};
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	localStorage.clear();
 	setDavAccounts([]);
+	vi.mocked(invoke).mockImplementation(
+		invokeRouter({ secret_store_kind: 'keychain', google_sign_out: null }, undefined)
+	);
 });
 
-describe('Sign in with Google', () => {
-	it('adds a Google account holding only the secret-store key', async () => {
-		answer(() =>
-			Promise.resolve({
-				email: 'me@gmail.com',
-				passwordRef: 'dav:new',
-				hasCalendars: true,
-				hasContacts: true
-			})
-		);
-		render(CalendarSection);
-		await fireEvent.click(await screen.findByText('Sign in with Google'));
-
-		await waitFor(() => expect(getSettings().integrations.dav.accounts).toHaveLength(1));
-		const [account] = getSettings().integrations.dav.accounts;
-		expect(account.kind).toBe('google');
-		expect(account.address).toBe('me@gmail.com');
-		expect(account.password).toBe('');
-		expect(account.passwordRef).toBe('dav:new');
-		expect(account.enabled).toBe(true);
-		// The sign-in is followed by a check, which names what it found.
-		await screen.findByText('Calendars: Personal');
-		screen.getByText('Signed in as me@gmail.com.');
-	});
-
-	it('shows why a sign-in failed and adds nothing', async () => {
-		answer(() => Promise.reject('Google sign-in was cancelled.'));
-		render(CalendarSection);
-		await fireEvent.click(await screen.findByText('Sign in with Google'));
-
-		await screen.findByText('Google sign-in was cancelled.');
-		expect(getSettings().integrations.dav.accounts).toHaveLength(0);
-	});
-
-	it('is not offered by a build without the OAuth client', async () => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter({ google_sign_in_available: false }, undefined)
-		);
+describe('Google, now that Sign in with Google is retired', () => {
+	it('is not offered, and the section says where Google went', async () => {
 		render(CalendarSection);
 		await screen.findByText('Add a calendar link');
 		expect(screen.queryByText('Sign in with Google')).toBeNull();
+		screen.getByText(/add Google Workspace in Settings → MCP servers/);
+	});
+
+	it('shows a saved Google account moved, with no Check, and Remove revokes it', async () => {
+		setDavAccounts([savedGoogle]);
+		render(CalendarSection);
+		await screen.findByText(/Sign in with Google has moved/);
+		expect(screen.queryByRole('button', { name: 'Check' })).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		await waitFor(() => expect(getSettings().integrations.dav.accounts).toHaveLength(0));
+		expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toContain('google_sign_out');
 	});
 });

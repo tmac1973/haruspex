@@ -15,23 +15,15 @@
 	 * A calendar link is the second kind: one read-only calendar from its iCal
 	 * address. The link is the credential, so it is kept where a password is.
 	 *
-	 * A Google account is the third: "Sign in with Google" runs the consent in
-	 * the browser, and Rust keeps the refresh token in the secret store — only
-	 * its key comes back here. Offered only by builds that carry Haruspex's
-	 * OAuth client. In a browser on haruspex-server it may end with a pasted
-	 * address (`stores/googleSignIn.ts`).
+	 * A Google account is one saved before "Sign in with Google" was retired
+	 * (#1605): it serves nothing, says where Google went (the Google Workspace
+	 * card), and Remove still revokes its token at Google.
 	 */
-	import { onMount } from 'svelte';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { getSettings, setDavAccounts } from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
 	import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
 	import type { DavKind } from '#lib/ipc/gen/DavKind.ts';
-	import {
-		cancelGoogleSignIn,
-		pasteGoogleSignIn,
-		signInWithGoogle as googleSignIn
-	} from '#lib/stores/googleSignIn.ts';
 	import type { DavCollections } from '#lib/ipc/gen/DavCollections.ts';
 	import { forgetDavPassword, withStoredDavPassword } from '#lib/stores/davSecrets.ts';
 	import {
@@ -52,73 +44,6 @@
 	let drafts = $state<Record<string, string>>({});
 	let storeKind = $state<SecretStoreKind>('keychain');
 	void secretStoreKind().then((k) => (storeKind = k));
-	let googleAvailable = $state(false);
-	/** The account a Google sign-in is running for, while the browser is open. */
-	let signingIn = $state<string | null>(null);
-	/** A sign-in that failed before its account existed. */
-	let googleError = $state('');
-	/** Set when the browser must paste back the address Google's tab ended on. */
-	let askPaste = $state(false);
-	let pasted = $state('');
-	let pasteError = $state('');
-
-	onMount(() => {
-		void rpc
-			.google_sign_in_available()
-			.then((ok) => (googleAvailable = ok))
-			.catch(() => (googleAvailable = false));
-	});
-
-	async function submitPaste(): Promise<void> {
-		pasteError = '';
-		try {
-			await pasteGoogleSignIn(pasted);
-			askPaste = false;
-			pasted = '';
-		} catch (e) {
-			pasteError = errMessage(e);
-		}
-	}
-
-	function cancelSignIn(): void {
-		if (signingIn) void cancelGoogleSignIn(signingIn).catch(() => {});
-	}
-
-	/** Sign in to Google, for a new account or again for an existing one. */
-	async function signInWithGoogle(existing?: DavAccount): Promise<void> {
-		const id = existing?.id ?? newId('dav');
-		signingIn = id;
-		googleError = '';
-		errors = { ...errors, [id]: '' };
-		try {
-			const result = await googleSignIn(id, () => (askPaste = true));
-			const account: DavAccount = {
-				id,
-				kind: 'google',
-				label: existing?.label || 'Google',
-				enabled: true,
-				address: result.email,
-				username: result.email,
-				password: '',
-				passwordRef: result.passwordRef,
-				calendarUrl: null,
-				contactsUrl: null,
-				hasCalendars: result.hasCalendars,
-				hasContacts: result.hasContacts
-			};
-			persist(existing ? accounts.map((a) => (a.id === id ? account : a)) : [...accounts, account]);
-			await check(account);
-		} catch (e) {
-			if (existing) errors = { ...errors, [id]: errMessage(e) };
-			else googleError = errMessage(e);
-		} finally {
-			signingIn = null;
-			askPaste = false;
-			pasted = '';
-			pasteError = '';
-		}
-	}
-
 	async function savePassword(id: string): Promise<void> {
 		const draft = drafts[id];
 		const account = accounts.find((a) => a.id === id);
@@ -174,7 +99,7 @@
 
 	async function check(account: DavAccount): Promise<void> {
 		checking = account.id;
-		if (account.kind !== 'google') await savePassword(account.id);
+		await savePassword(account.id);
 		account = accounts.find((a) => a.id === account.id) ?? account;
 		errors = { ...errors, [account.id]: '' };
 		try {
@@ -217,57 +142,15 @@
 		class="section-help"
 		title="In Google Calendar: Settings → your calendar → Integrate calendar → Secret address in iCal format. Google's CalDAV needs OAuth, so a server account cannot reach it."
 	>
-		{googleAvailable
-			? 'For Google, sign in with Google or add a calendar link.'
-			: 'For Google Calendar, add a calendar link.'}
+		For Google, add Google Workspace in Settings → MCP servers, or add a calendar link.
 	</p>
 	{#if accounts.length === 0}
 		<p class="section-help">No accounts yet.</p>
 	{/if}
 	<div class="actions">
-		{#if googleAvailable}
-			<button
-				type="button"
-				disabled={signingIn !== null}
-				onclick={() => signInWithGoogle()}
-				title="Opens Google in your browser. Haruspex asks to read your calendars and contacts, never to change them."
-			>
-				{signingIn && !accounts.some((a) => a.id === signingIn)
-					? 'Waiting for Google…'
-					: 'Sign in with Google'}
-			</button>
-		{/if}
 		<button type="button" onclick={() => add('ics')}>Add a calendar link</button>
 		<button type="button" onclick={() => add('dav')}>Add a server account</button>
 	</div>
-	{#if signingIn}
-		<p class="sign-in">
-			Finish signing in in the Google tab.
-			<button type="button" class="link-button" onclick={cancelSignIn}>Cancel</button>
-		</p>
-		{#if askPaste}
-			<form
-				class="sign-in paste"
-				onsubmit={(e) => {
-					e.preventDefault();
-					void submitPaste();
-				}}
-			>
-				<input
-					type="url"
-					bind:value={pasted}
-					placeholder="Address the Google tab ended on"
-					aria-label="Address the Google tab ended on"
-					title="Haruspex's Google sign-in sends you back to 127.0.0.1, which this browser can't reach. After you allow access, copy the address from the tab's address bar."
-				/>
-				<button type="submit" disabled={!pasted.trim()}>Finish</button>
-			</form>
-			{#if pasteError}<p class="error">{pasteError}</p>{/if}
-		{/if}
-	{/if}
-	{#if googleError}
-		<p class="error">{googleError}</p>
-	{/if}
 </section>
 
 {#each accounts as account (account.id)}
@@ -292,7 +175,13 @@
 			/>
 		</div>
 		{#if account.kind === 'google'}
-			<p class="section-help">Signed in as {account.address}.</p>
+			<p
+				class="error"
+				title="Haruspex's shared Google sign-in ended before Google's 1 February 2027 terms. Google Workspace signs in with a client you make for your own account."
+			>
+				Sign in with Google has moved. Remove this account, then add Google Workspace in Settings →
+				MCP servers.
+			</p>
 		{:else if account.kind === 'ics'}
 			<div class="field">
 				<label
@@ -387,16 +276,9 @@
 		{/if}
 
 		<div class="actions">
-			<button type="button" disabled={checking === account.id} onclick={() => check(account)}>
-				{checking === account.id ? 'Checking…' : 'Check'}
-			</button>
-			{#if account.kind === 'google' && googleAvailable}
-				<button
-					type="button"
-					disabled={signingIn !== null}
-					onclick={() => signInWithGoogle(account)}
-				>
-					{signingIn === account.id ? 'Waiting for Google…' : 'Sign in again'}
+			{#if account.kind !== 'google'}
+				<button type="button" disabled={checking === account.id} onclick={() => check(account)}>
+					{checking === account.id ? 'Checking…' : 'Check'}
 				</button>
 			{/if}
 			<button type="button" class="danger" onclick={() => remove(account)}> Remove </button>
@@ -438,23 +320,5 @@
 	}
 	.danger {
 		color: var(--danger, #ef4444);
-	}
-	.sign-in {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		font-size: 0.9em;
-	}
-	.paste input {
-		flex: 1;
-		min-width: 0;
-	}
-	.link-button {
-		background: none;
-		border: none;
-		padding: 0;
-		color: var(--accent, #14b8a6);
-		cursor: pointer;
 	}
 </style>

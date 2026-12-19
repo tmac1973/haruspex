@@ -1507,6 +1507,7 @@ mod tests {
                 "google-slides",
                 "google-calendar",
                 "google-tasks",
+                "google-contacts",
                 "google-gmail"
             ]
         );
@@ -1522,15 +1523,20 @@ mod tests {
             else {
                 panic!("{id} is not hosted");
             };
-            assert!(url.ends_with("mcp.googleapis.com/mcp/v1"), "{url}");
-            // Reading asks only for read-only scopes; editing only for its
-            // own product's.
+            // People's MCP server lives on its API's host, not a `…mcp.` one.
+            assert!(
+                url.starts_with("https://") && url.ends_with(".googleapis.com/mcp/v1"),
+                "{url}"
+            );
+            // Reading asks only for read-only scopes (and Contacts for who
+            // you are, to answer "my" questions); editing only for its own
+            // product's.
             assert!(
                 scopes
                     .as_ref()
                     .unwrap()
                     .iter()
-                    .all(|s| s.ends_with(".readonly")),
+                    .all(|s| s.ends_with(".readonly") || s.ends_with("/userinfo.profile")),
                 "{id}: {scopes:?}"
             );
             let product = &id["google-".len()..];
@@ -1541,7 +1547,11 @@ mod tests {
                 "gmail" => s.contains("/gmail."),
                 _ => s.ends_with(&format!("/{product}")),
             };
-            let edit = edit_scopes.as_ref().unwrap();
+            // Contacts has nothing to edit.
+            let Some(edit) = edit_scopes.as_ref() else {
+                assert_eq!(id, "google-contacts");
+                continue;
+            };
             assert!(!edit.is_empty() && edit.iter().all(own), "{id}: {edit:?}");
         }
         let old = catalog.entry("google-workspace").unwrap();

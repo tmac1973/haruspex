@@ -968,17 +968,6 @@ pub struct AccountIdArgs {
     pub account_id: String,
 }
 
-/// Arguments for `google_sign_in`: the window's sign-in, through `proxy`.
-// No Serialize: `ProxyConfig` has none, and only its TypeScript is needed.
-#[derive(ts_rs::TS)]
-#[ts(export, rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct GoogleSignInArgs {
-    pub account_id: String,
-    #[ts(optional = nullable)]
-    pub proxy: Option<crate::proxy::ProxyConfig>,
-}
-
 /// Arguments for `dav_discover_collections` and `google_sign_out`. A browser's
 /// `proxy` is ignored: the server uses Settings → Network's as stored.
 // No Serialize: `ProxyConfig` has none, and only its TypeScript is needed.
@@ -997,8 +986,6 @@ typed_commands! {
     email_test_connection(EmailAccountArgs) -> ();
     email_test_smtp(EmailAccountArgs) -> ();
     dav_discover_collections(DavAccountArgs) -> haruspex_services::dav::commands::DavCollections;
-    google_sign_in_available() -> bool;
-    google_sign_in(GoogleSignInArgs) -> haruspex_services::dav::google::GoogleSignIn;
     google_sign_out(DavAccountArgs) -> ();
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
