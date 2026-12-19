@@ -19,6 +19,7 @@
 	import { describeSetup } from '#lib/stores/mcpSetup.ts';
 	import { mcpIcon } from '#lib/components/settings/mcpIcons.ts';
 	import {
+		firstPicked,
 		offersEditing,
 		suiteMemberIds,
 		suiteMembers,
@@ -35,7 +36,7 @@
 		installingId: string | null;
 		oninstall: (entry: CatalogEntry) => void;
 		/** A suite's card: add the members picked, signing in at `access`. */
-		onaddsuite: (members: CatalogEntry[], access: SuiteAccess) => void;
+		onaddsuite: (suite: CatalogEntry, members: CatalogEntry[], access: SuiteAccess) => void;
 		oncancel: () => void;
 	}
 
@@ -115,14 +116,14 @@
 
 	function openPicker(entry: CatalogEntry): void {
 		picking = entry.id;
-		picked = suiteMembers(entry, entries).map((m) => m.id);
+		picked = firstPicked(entry, entries);
 		access = 'read';
 	}
 
 	function addPicked(entry: CatalogEntry): void {
 		const members = suiteMembers(entry, entries).filter((m) => picked.includes(m.id));
 		picking = null;
-		onaddsuite(members, access);
+		onaddsuite(entry, members, access);
 	}
 
 	/**

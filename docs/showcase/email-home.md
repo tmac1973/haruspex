@@ -188,6 +188,24 @@ The assistant searches your Drive with Google's tools, reads the spreadsheet it 
 
 Read more: google-workspace
 
+## Search your Gmail with Google's own server
+
+On the Google Workspace card, tick Gmail and sign in with Google. The assistant can then search your threads and read messages and drafts, with no app password. Gmail starts unticked, since it reads all your mail.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → Google Workspace → Add, tick Gmail, then Sign in
+
+Prompt:
+
+> Find the shipping confirmation for my last order and tell me when it arrives.
+
+Example output:
+
+The assistant searches your threads with Gmail's tools, opens the latest confirmation, and gives the carrier, the tracking number and the expected delivery date.
+<!-- media: Chat answering from a Gmail thread, beside the signed-in Gmail server card -->
+
+Read more: google-workspace
+
 ## See what's on your plate in Linear
 
 Add Linear from the catalog's sign-in servers and approve Haruspex on Linear's page. The assistant can then read your issues, projects, cycles and documents. Tools that change anything stay off until you turn them on.

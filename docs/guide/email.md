@@ -13,6 +13,8 @@ An app password is a code your provider creates for Haruspex; it needs 2-factor 
 
 With an account on, the assistant can list recent mail, summarise a message, or read it in full. Reading a message never marks it as read. Home's Important emails card watches unread mail and drafts replies (see the `home` page).
 
+For Gmail there is also Google's own Gmail MCP server, signed in to with Google instead of an app password (see the `google-workspace` page). Home's cards, Research by email and the send window work only with an account here.
+
 ## Find mail you sent
 
 The assistant reads the inbox unless you ask about another folder. It can also list and read Sent, Drafts, Trash, Junk and Archive, so "what did I tell Sam about the invoice?" finds your Sent copy. It can narrow Sent by who a message went to.

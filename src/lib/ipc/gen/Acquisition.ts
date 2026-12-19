@@ -68,4 +68,10 @@ editScopes?: Array<string>, } | { "kind": "suite",
 /**
  * The remote entries it adds, in the order the card lists them.
  */
-members: Array<string>, };
+members: Array<string>, 
+/**
+ * Members the card lists but leaves unticked, for the user to ask
+ * for: Gmail, which reads all your mail, and which Settings →
+ * Integrations → Email may already cover.
+ */
+unticked?: Array<string>, };

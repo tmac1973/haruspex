@@ -114,6 +114,12 @@ pub enum Acquisition {
     Suite {
         /// The remote entries it adds, in the order the card lists them.
         members: Vec<String>,
+        /// Members the card lists but leaves unticked, for the user to ask
+        /// for: Gmail, which reads all your mail, and which Settings →
+        /// Integrations → Email may already cover.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        unticked: Option<Vec<String>>,
     },
 }
 
@@ -522,7 +528,9 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
                     validate_scopes(entry, edit)?;
                 }
             }
-            Acquisition::Suite { members } => validate_suite(catalog, entry, members)?,
+            Acquisition::Suite { members, unticked } => {
+                validate_suite(catalog, entry, members, unticked.as_deref().unwrap_or(&[]))?
+            }
             _ => {}
         }
         if let Some(next) = &entry.replaced_by {
@@ -684,10 +692,14 @@ fn validate_suite(
     catalog: &Catalog,
     entry: &CatalogEntry,
     members: &[String],
+    unticked: &[String],
 ) -> Result<(), String> {
     let fail = |why: String| Err(format!("entry {}: {why}", entry.id));
     if members.is_empty() {
         return fail("a suite needs members".into());
+    }
+    if let Some(id) = unticked.iter().find(|id| !members.contains(id)) {
+        return fail(format!("unticked '{id}' is not a member"));
     }
     let mut seen = std::collections::BTreeSet::new();
     for id in members {
@@ -1425,6 +1437,7 @@ mod tests {
             id: "suite".into(),
             acquisition: Acquisition::Suite {
                 members: members.iter().map(|m| m.to_string()).collect(),
+                unticked: None,
             },
             default_tools: Vec::new(),
             ..hosted("https://x.example.test/mcp")
@@ -1449,6 +1462,13 @@ mod tests {
         assert!(err.contains("twice"), "{err}");
         let err = check(vec![suite(&[])]).unwrap_err();
         assert!(err.contains("needs members"), "{err}");
+        let mut stray = suite(&["a"]);
+        stray.acquisition = Acquisition::Suite {
+            members: vec!["a".into()],
+            unticked: Some(vec!["b".into()]),
+        };
+        let err = check(vec![stray, member("a", Some(true))]).unwrap_err();
+        assert!(err.contains("not a member"), "{err}");
         let mut with_tools = suite(&["a"]);
         with_tools.default_tools = vec!["x".into()];
         let err = check(vec![with_tools, member("a", Some(true))]).unwrap_err();
@@ -1473,7 +1493,9 @@ mod tests {
     #[test]
     fn google_workspace_reads_by_default_and_replaces_the_community_server() {
         let catalog = load().unwrap();
-        let Acquisition::Suite { members } = &catalog.entry("google").unwrap().acquisition else {
+        let Acquisition::Suite { members, unticked } =
+            &catalog.entry("google").unwrap().acquisition
+        else {
             panic!("google is not a suite");
         };
         assert_eq!(
@@ -1484,9 +1506,12 @@ mod tests {
                 "google-sheets",
                 "google-slides",
                 "google-calendar",
-                "google-tasks"
+                "google-tasks",
+                "google-gmail"
             ]
         );
+        // Gmail reads all your mail: the user ticks it.
+        assert_eq!(unticked.as_deref(), Some(&["google-gmail".to_string()][..]));
         for id in members {
             let Acquisition::Remote {
                 url,
@@ -1498,8 +1523,8 @@ mod tests {
                 panic!("{id} is not hosted");
             };
             assert!(url.ends_with("mcp.googleapis.com/mcp/v1"), "{url}");
-            // Reading asks only for read-only scopes; editing never for
-            // Gmail's or anything outside its own product.
+            // Reading asks only for read-only scopes; editing only for its
+            // own product's.
             assert!(
                 scopes
                     .as_ref()
@@ -1508,7 +1533,16 @@ mod tests {
                     .all(|s| s.ends_with(".readonly")),
                 "{id}: {scopes:?}"
             );
-            assert_eq!(edit_scopes.as_ref().unwrap().len(), 1, "{id}");
+            let product = &id["google-".len()..];
+            let own = |s: &String| match product {
+                "docs" => s.ends_with("/documents"),
+                "sheets" => s.ends_with("/spreadsheets"),
+                "slides" => s.ends_with("/presentations"),
+                "gmail" => s.contains("/gmail."),
+                _ => s.ends_with(&format!("/{product}")),
+            };
+            let edit = edit_scopes.as_ref().unwrap();
+            assert!(!edit.is_empty() && edit.iter().all(own), "{id}: {edit:?}");
         }
         let old = catalog.entry("google-workspace").unwrap();
         assert_eq!(old.replaced_by.as_deref(), Some("google"));
