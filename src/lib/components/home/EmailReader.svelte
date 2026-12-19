@@ -1,7 +1,11 @@
 <script lang="ts">
-	/** Open, on an Important emails row: the whole message, read from IMAP. */
+	/**
+	 * Open, on an Important emails or Inbox row: the whole message, read from
+	 * IMAP. A message with an HTML part shows it formatted, or as text on request.
+	 */
 	import Modal from '#lib/components/Modal.svelte';
-	import { emailCall, type NormalizedEmailMessage } from '#lib/agent/tools/email.ts';
+	import HtmlEmail from '#lib/components/home/HtmlEmail.svelte';
+	import { emailCall, type ReaderEmailMessage } from '#lib/agent/tools/email.ts';
 	import type { EmailAccount } from '#lib/stores/settings.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -15,12 +19,15 @@
 
 	let { account, messageId, ondraft, onclose }: Props = $props();
 
-	let message = $state<NormalizedEmailMessage | null>(null);
+	let message = $state<ReaderEmailMessage | null>(null);
 	let error = $state<string | null>(null);
+	/** Show the text part even when there is HTML. */
+	let asText = $state(false);
+	const html = $derived(asText ? undefined : message?.html);
 
 	$effect(() => {
 		const abort = new AbortController();
-		void emailCall<NormalizedEmailMessage>('email_read_full', { account, messageId }, abort.signal)
+		void emailCall<ReaderEmailMessage>('email_open', { account, messageId }, abort.signal)
 			.then((m) => (message = m))
 			.catch((e) => {
 				if (!abort.signal.aborted) error = `Couldn't read it: ${errMessage(e)}`;
@@ -29,7 +36,13 @@
 	});
 </script>
 
-<Modal open title={message?.subject || 'Email'} dismissable {onclose} maxWidth={680}>
+<Modal
+	open
+	title={message?.subject || 'Email'}
+	dismissable
+	{onclose}
+	maxWidth={message?.html ? 760 : 680}
+>
 	{#if error}
 		<p class="error">{error}</p>
 	{:else if !message}
@@ -47,12 +60,21 @@
 			<dt>Date</dt>
 			<dd>{new Date(message.date).toLocaleString()}</dd>
 		</dl>
-		<pre class="body">{message.body}</pre>
+		{#if html}
+			<HtmlEmail {html} />
+		{:else}
+			<pre class="body">{message.body}</pre>
+		{/if}
 		{#if message.hasAttachments}
 			<p class="muted">It has attachments; open it in your mail app to see them.</p>
 		{/if}
 	{/if}
 	<div class="buttons">
+		{#if message?.html}
+			<button type="button" class="btn toggle" onclick={() => (asText = !asText)}>
+				{asText ? 'Show formatted' : 'Show as text'}
+			</button>
+		{/if}
 		{#if ondraft}
 			<button type="button" class="btn" onclick={ondraft} disabled={!message}>Draft reply</button>
 		{/if}
@@ -93,6 +115,10 @@
 
 	.error {
 		color: var(--error-text);
+	}
+
+	.toggle {
+		margin-right: auto;
 	}
 
 	.buttons {

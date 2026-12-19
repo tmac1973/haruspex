@@ -1,6 +1,6 @@
 ---
 title: Email
-description: Connect an email account, let the assistant read and draft mail, find mail you sent, email an answer, a conversation or a notebook, write to contacts by name, and the size limit.
+description: Connect an email account, read your inbox on Home, have the assistant read and draft mail, find mail you sent, email an answer, a conversation or a notebook, and write to contacts by name.
 ---
 
 # Email
@@ -14,6 +14,14 @@ An app password is a code your provider creates for Haruspex; it needs 2-factor 
 With an account on, the assistant can list recent mail, summarise a message, or read it in full. Reading a message never marks it as read. Home's Important emails card watches unread mail and drafts replies (see the `home` page).
 
 For Gmail there is also Google's own Gmail MCP server, signed in to with Google instead of an app password (see the `google-workspace` page). Home's cards, Research by email and the send window work only with an account here.
+
+## Read your whole inbox on Home
+
+On Home, an Important emails card's **⋯ → Inbox** lists every message in the inbox, newest first, with unread ones in bold. **Show more** loads older mail, and with more than one account on the card you pick which one to read. Each message's **⋯** has the card's **Open**, **Ask about this**, **Draft reply** and **Delete**.
+
+Mail sent as HTML opens formatted, as it was written. Pictures sent inside the message show; pictures on the web don't load, since loading them tells the sender you opened it. Links open in your browser. **Show as text** shows the plain version.
+
+It is a light reader, not a mail app: it can't search, move mail to folders, show attachments or mark mail as read. Opening a message leaves it unread.
 
 ## Find mail you sent
 

@@ -39,3 +39,20 @@ describe('CardFrame size menu', () => {
 		expect(await resize('large', 'Normal height')).toBe('wide');
 	});
 });
+
+describe('CardFrame card items', () => {
+	it("runs a card type's own item and closes the menu", async () => {
+		const run = vi.fn();
+		render(CardFrame, {
+			title: 'Card',
+			size: 'normal',
+			items: [{ label: 'Inbox', run }],
+			onremove: () => {},
+			children
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Card options' }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Inbox' }));
+		expect(run).toHaveBeenCalledOnce();
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+});

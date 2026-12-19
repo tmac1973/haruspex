@@ -29,6 +29,8 @@
 		/** Notify on new items, on or off; null for a card type that never notifies. */
 		notify?: boolean | null;
 		onnotify?: (on: boolean) => void;
+		/** The card type's own menu items ("Inbox"), above Edit job. */
+		items?: { label: string; run: () => void }[];
 		onremove: () => void;
 		/** A press on the header, where a drag to move the card starts. */
 		ongrab?: (e: PointerEvent) => void;
@@ -50,6 +52,7 @@
 		onedit,
 		notify = null,
 		onnotify,
+		items = [],
 		onremove,
 		ongrab,
 		children
@@ -131,6 +134,11 @@
 						>
 							{notify ? '✓ ' : ''}Notify on new items
 						</button>
+					{/if}
+					{#if arrangeable}
+						{#each items as item (item.label)}
+							<button role="menuitem" onclick={() => pick(item.run)}>{item.label}</button>
+						{/each}
 					{/if}
 					{#if arrangeable && onedit}
 						<button role="menuitem" onclick={() => pick(onedit)}>Edit job</button>

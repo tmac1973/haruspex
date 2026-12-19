@@ -16,6 +16,7 @@ use super::auth::EmailAccount;
 use super::imap_client::{self, ListFilters};
 use super::parser::{EmailListing, MailFolder, NormalizedMessage};
 use super::provider::{saves_sent_copy, EmailProviderPreset, PRESETS};
+use super::reader::ReaderMessage;
 use super::request_reply::{self, ReplyInput};
 use super::requests::{self, MoveOutcome, RequestCandidate, RequestFolder};
 use super::smtp_client::{self, OutgoingMessage, ReplyContext};
@@ -117,7 +118,8 @@ pub async fn email_test_connection(account: EmailAccount) -> Result<(), String> 
 /// Returns an array of `EmailListing` (metadata only — no bodies).
 /// `unseen_only` keeps unread mail alone (Home's Important emails card).
 /// `folder` is `inbox` (the default), `sent`, `drafts`, `trash`, `junk` or
-/// `archive`.
+/// `archive`. `before`, a listed message's handle, lists what is older than
+/// it (Home's Inbox, for Show more).
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn email_list_recent(
@@ -130,6 +132,7 @@ pub async fn email_list_recent(
     unseen_only: Option<bool>,
     to: Option<String>,
     folder: Option<String>,
+    before: Option<String>,
     call_id: Option<String>,
 ) -> Result<Vec<EmailListing>, String> {
     let folder = match folder.as_deref().map(str::trim) {
@@ -149,6 +152,7 @@ pub async fn email_list_recent(
         to,
         unseen_only: unseen_only.unwrap_or(false),
         folder,
+        before,
     };
     cancellable(call_id, async move {
         imap_client::list_recent(&account, &filters).await
@@ -166,6 +170,20 @@ pub async fn email_read_full(
 ) -> Result<NormalizedMessage, String> {
     cancellable(call_id, async move {
         imap_client::fetch_full(&account, &message_id).await
+    })
+    .await
+}
+
+/// One message for Home's email reader: the full view and its HTML part.
+/// No tool reads this; the model gets `email_read_full`'s text.
+#[tauri::command]
+pub async fn email_open(
+    account: EmailAccount,
+    message_id: String,
+    call_id: Option<String>,
+) -> Result<ReaderMessage, String> {
+    cancellable(call_id, async move {
+        imap_client::fetch_for_reader(&account, &message_id).await
     })
     .await
 }

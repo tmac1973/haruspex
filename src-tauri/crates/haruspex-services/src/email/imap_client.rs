@@ -35,6 +35,7 @@ use super::parser::{
     NormalizedMessage,
 };
 use super::provider::TlsMode;
+use super::reader::{parse_for_reader, ReaderMessage};
 use super::structure::{self, Part};
 use crate::time_util::{now_secs, now_secs_u64};
 
@@ -62,6 +63,10 @@ pub struct ListFilters {
     pub unseen_only: bool,
     /// The folder to list; INBOX by default.
     pub folder: MailFolder,
+    /// Only messages older than this handle's: the next page after it, for
+    /// Home's Inbox. A handle from before the folder's UIDVALIDITY changed
+    /// is refused.
+    pub before: Option<String>,
 }
 
 /// Results when the caller names no number. The tool's schema and its
@@ -565,6 +570,11 @@ async fn list_in(
     let query = build_search_query(filters);
     let found = within(t.command, host, "SEARCH", session.uid_search(&query)).await?;
     let mut uids: Vec<u32> = found.into_iter().collect();
+    if let Some(before) = &filters.before {
+        let (_, rest) = split_handle(before);
+        let below = uid_from_handle(rest, validity)?;
+        uids.retain(|&uid| uid < below);
+    }
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.truncate(result_cap(filters.max_results));
     if uids.is_empty() {
@@ -684,10 +694,28 @@ pub async fn fetch_full(
     account: &EmailAccount,
     message_id: &str,
 ) -> Result<NormalizedMessage, String> {
+    fetch_message(account, message_id, false)
+        .await
+        .map(|m| m.message)
+}
+
+/// [`fetch_full`] with the HTML part as well: Home's email reader.
+pub async fn fetch_for_reader(
+    account: &EmailAccount,
+    message_id: &str,
+) -> Result<ReaderMessage, String> {
+    fetch_message(account, message_id, true).await
+}
+
+async fn fetch_message(
+    account: &EmailAccount,
+    message_id: &str,
+    with_html: bool,
+) -> Result<ReaderMessage, String> {
     let t = TIMEOUTS;
     let account = &auth::resolve(account).await?;
     let mut session = checkout(account, &t).await?;
-    let out = read_in(&mut session, account, message_id, &t).await;
+    let out = read_in(&mut session, account, message_id, &t, with_html).await;
     if out.is_ok() {
         checkin(account, session);
     }
@@ -699,7 +727,8 @@ async fn read_in(
     account: &EmailAccount,
     message_id: &str,
     t: &Timeouts,
-) -> Result<NormalizedMessage, String> {
+    with_html: bool,
+) -> Result<ReaderMessage, String> {
     let host = account.imap_host.as_str();
     let (folder, rest) = split_handle(message_id);
     let validity = open_folder(session, host, t, folder).await?;
@@ -720,7 +749,11 @@ async fn read_in(
         let whole = fetch(session, host, t, &set, "(UID BODY.PEEK[])").await?;
         let bytes = whole.first().and_then(|f| f.body()).ok_or_else(missing)?;
         let (id, label, handle) = ids();
-        return parse_rfc5322(bytes, id, label, handle);
+        return if with_html {
+            parse_for_reader(bytes, id, label, handle)
+        } else {
+            parse_rfc5322(bytes, id, label, handle).map(ReaderMessage::from)
+        };
     }
 
     let parts = shape
@@ -763,6 +796,7 @@ async fn read_in(
         label,
         handle,
     )
+    .map(ReaderMessage::from)
 }
 
 /// Names a Sent folder goes by on servers that do not flag one `\Sent`.
@@ -1015,6 +1049,7 @@ mod tests {
             to: Some("bob".into()),
             unseen_only: false,
             folder: MailFolder::Sent,
+            before: None,
         });
         assert!(q.contains("SINCE 01-Jan-2026"));
         assert!(q.contains("FROM \"alice\""));

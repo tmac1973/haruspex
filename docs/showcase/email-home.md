@@ -1,6 +1,6 @@
 ---
 title: Email, calendar & home
-description: Home cards for important email, meetings, weather and news, research by email, your calendar and contacts, MCP servers and your screen.
+description: Home cards for important email and your inbox, meetings, weather and news, research by email, your calendar and contacts, MCP servers and your screen.
 ---
 
 ## See only the emails that matter
@@ -20,6 +20,24 @@ The Important emails card lists matching unread messages with their sender, subj
 <!-- media: Important emails card on Home with three messages and their reasons -->
 
 Read more: home, integrations
+
+## Glance at your whole inbox
+
+When the important ones aren't enough, open the full inbox from the card without switching to your mail app. Newsletters and other HTML mail show formatted, with pictures from the web left out so senders can't tell you looked.
+
+Tab: Home
+Required settings: Settings → Integrations → Email → add an account; Home → Add card → Important emails…
+
+Prompt:
+
+> ⋯ → Inbox on the Important emails card
+
+Example output:
+
+The Inbox lists every message newest first, unread ones in bold, with **Show more** for older mail. Click one to read it as it was sent; its **⋯** drafts a reply or moves it to Trash. Nothing is marked as read.
+<!-- media: Inbox dialog over Home, and a formatted newsletter open in the reader -->
+
+Read more: email, home
 
 ## Find what you told someone
 

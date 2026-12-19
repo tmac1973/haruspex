@@ -18,9 +18,9 @@ The Home tab is the first tab: cards that show what Haruspex is doing and what n
 
 ## See the email that matters
 
-**Add card → Important emails…** needs an email account (see the `email` page). Pick the accounts (named at the top of the card), say what counts as important ("from my manager, or about invoices"), how far back to look, how many to show and how often to check (every 30 minutes to start).
+**Add card → Important emails…** needs an email account (see the `email` page). Pick the accounts (named on the card), say what counts as important ("from my manager, or about invoices"), how far back to look, how many to show and how often to check (every 30 minutes to start).
 
-Each check, the model picks the unread inbox mail that fits your rule, reading only sender, subject and first lines. Subject, sender and age come straight from your mail; the model's short reason sits under each and can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now.
+Each check, the model picks the unread inbox mail that fits your rule, reading only sender, subject and first lines. Subject, sender and age come from your mail; the model's reason under each can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now; **⋯ → Inbox** lists all your mail (see the `email` page).
 
 ## Ask by email or on a GitHub issue
 
@@ -55,7 +55,7 @@ Each email, story, meeting and GitHub item has a **⋯** menu.
 
 ## Add, arrange and remove cards
 
-**Add card**, top right, adds a card at the end; drag a card's title to move it. Cards scroll inside. One that needs an account or server first is greyed out; hover it to see why. Each card's **⋯** menu has **Move up**, **Move down**, **Wide** (two columns) or **Normal width**, **Tall** (two rows) or **Normal height**, **Edit job** (its job's schedule and settings, in Jobs) and **Remove**.
+**Add card**, top right, adds a card at the end; drag a card's title to move it. One that needs an account or server first is greyed out; hover for why. Each card's **⋯** menu has **Move up**, **Move down**, **Wide** (two columns) or **Normal width**, **Tall** (two rows) or **Normal height**, **Edit job** (its job's schedule and settings, in Jobs) and **Remove**.
 
 The email and news cards make their own job, with a **Home** badge in the Jobs tab; **Use a job** in their form shows one of your jobs of that type instead, which stays yours. A card's job yields to chat and Code ("Waiting for model"), runs beside them on a spare parallel stream, and skips lean mode. **⋯ → Notify on new items** (off to start) sends a desktop notification naming what's new. Removing a card deletes a job it made unless you untick **Also delete the job**; a job of yours stays unless you tick it.
 
