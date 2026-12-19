@@ -85,6 +85,20 @@ pub enum Acquisition {
     Remote {
         /// The server's MCP endpoint. https only.
         url: String,
+        /// What its sign-in asks for. Absent, rmcp asks for every scope the
+        /// server lists, which for Google's Drive server includes full
+        /// `drive` access when `drive.readonly` would do (#1605). Not used
+        /// with one of Haruspex's own apps, which name their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scopes: Option<Vec<String>>,
+        /// Connect only once signed in. For a server that lets anyone list
+        /// its tools and asks for the sign-in only when one is called, as
+        /// Google's Workspace servers do (#1605): without this the row shows
+        /// it ready and the model's first call fails.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        sign_in_first: Option<bool>,
     },
 }
 
@@ -470,8 +484,8 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
                 }
             }
         }
-        if let Acquisition::Remote { url } = &entry.acquisition {
-            validate_remote(entry, url)?;
+        if let Acquisition::Remote { url, scopes, .. } = &entry.acquisition {
+            validate_remote(entry, url, scopes.as_deref())?;
         }
         if let Some(terms) = &entry.terms {
             if terms.text.trim().is_empty() || !terms.url.starts_with("https://") {
@@ -563,7 +577,27 @@ pub fn validate_probe_tool(
 /// A hosted entry is a URL and nothing else: anything that only means
 /// something for an installed server would be silently ignored, which is a
 /// catalog mistake, not a choice.
-fn validate_remote(entry: &CatalogEntry, url: &str) -> Result<(), String> {
+fn validate_remote(
+    entry: &CatalogEntry,
+    url: &str,
+    scopes: Option<&[String]>,
+) -> Result<(), String> {
+    // A scope is one token in a space-separated list: a blank or spaced one
+    // would ask for something no one wrote.
+    if let Some(scopes) = scopes {
+        if scopes.is_empty() {
+            return Err(format!(
+                "entry {}: leave scopes out rather than empty",
+                entry.id
+            ));
+        }
+        if let Some(bad) = scopes
+            .iter()
+            .find(|s| s.is_empty() || s.chars().any(char::is_whitespace))
+        {
+            return Err(format!("entry {}: '{bad}' is not a scope", entry.id));
+        }
+    }
     let parsed = reqwest::Url::parse(url)
         .map_err(|e| format!("entry {}: '{url}' is not a URL: {e}", entry.id))?;
     if parsed.scheme() != "https" {
@@ -1202,7 +1236,11 @@ mod tests {
 
     fn hosted(url: &str) -> CatalogEntry {
         CatalogEntry {
-            acquisition: Acquisition::Remote { url: url.into() },
+            acquisition: Acquisition::Remote {
+                url: url.into(),
+                scopes: None,
+                sign_in_first: None,
+            },
             default_tools: vec!["search".into()],
             ..entry_with(BTreeMap::new(), Vec::new())
         }
@@ -1233,13 +1271,35 @@ mod tests {
     }
 
     #[test]
+    fn a_hosted_entry_s_scopes_are_single_tokens() {
+        let with = |scopes: Option<Vec<&str>>| {
+            let mut entry = hosted("https://mcp.example.test/mcp");
+            entry.acquisition = Acquisition::Remote {
+                url: "https://mcp.example.test/mcp".into(),
+                scopes: scopes.map(|s| s.into_iter().map(String::from).collect()),
+                sign_in_first: None,
+            };
+            validate_one(entry)
+        };
+        assert!(with(None).is_ok());
+        assert!(with(Some(vec!["a.readonly", "b.readonly"])).is_ok());
+        assert!(with(Some(vec![]))
+            .unwrap_err()
+            .contains("rather than empty"));
+        assert!(with(Some(vec!["a b"])).unwrap_err().contains("not a scope"));
+        assert!(with(Some(vec![""])).unwrap_err().contains("not a scope"));
+    }
+
+    #[test]
     fn the_bundled_notion_entry_is_hosted_and_has_tested_defaults() {
         let catalog = load().unwrap();
         let notion = catalog.entry("notion").unwrap();
         assert_eq!(
             notion.acquisition,
             Acquisition::Remote {
-                url: "https://mcp.notion.com/mcp".into()
+                url: "https://mcp.notion.com/mcp".into(),
+                scopes: None,
+                sign_in_first: None
             }
         );
         // Both seen in the live sign-in of 2026-11-29 (#1452), out of 77.
@@ -1253,7 +1313,9 @@ mod tests {
         assert_eq!(
             suno.acquisition,
             Acquisition::Remote {
-                url: "https://api.suno.com/mcp".into()
+                url: "https://api.suno.com/mcp".into(),
+                scopes: None,
+                sign_in_first: None
             }
         );
         // All six among the 61 tools of the live sign-in of 2026-11-29
@@ -1301,7 +1363,9 @@ mod tests {
         assert_eq!(
             sentry.acquisition,
             Acquisition::Remote {
-                url: "https://mcp.sentry.dev/mcp".into()
+                url: "https://mcp.sentry.dev/mcp".into(),
+                scopes: None,
+                sign_in_first: None
             }
         );
         // All eight seen, each marked read-only, among the 77 tools of the
@@ -1329,7 +1393,9 @@ mod tests {
         assert_eq!(
             linear.acquisition,
             Acquisition::Remote {
-                url: "https://mcp.linear.app/mcp".into()
+                url: "https://mcp.linear.app/mcp".into(),
+                scopes: None,
+                sign_in_first: None
             }
         );
         // All eight seen, each marked read-only, among the 70 tools of the
@@ -1357,7 +1423,9 @@ mod tests {
         assert_eq!(
             hosted.acquisition,
             Acquisition::Remote {
-                url: "https://api.githubcopilot.com/mcp/".into()
+                url: "https://api.githubcopilot.com/mcp/".into(),
+                scopes: None,
+                sign_in_first: None
             }
         );
         // All nine were among the 46 tools, each marked read-only, in the

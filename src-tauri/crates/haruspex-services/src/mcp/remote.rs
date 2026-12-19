@@ -30,6 +30,11 @@ pub async fn connect(
     };
     let http =
         http::HttpConfig::bearer(url, config.remote_token()).public_only(config.owner.is_some());
+    // A server whose catalog entry asks for the sign-in first would connect
+    // and list its tools without one, then refuse every call.
+    if !signed_in && http.auth_header.is_none() && oauth::sign_in_first(&config) {
+        return Err(oauth::sign_in_required(&config.label));
+    }
     let result = supervisor
         .connect_remote(&config.id, &http, manager, proxy, config.proxy_use)
         .await;

@@ -45,4 +45,18 @@ executable: string, } | { "kind": "remote",
 /**
  * The server's MCP endpoint. https only.
  */
-url: string, };
+url: string, 
+/**
+ * What its sign-in asks for. Absent, rmcp asks for every scope the
+ * server lists, which for Google's Drive server includes full
+ * `drive` access when `drive.readonly` would do (#1605). Not used
+ * with one of Haruspex's own apps, which name their own.
+ */
+scopes?: Array<string>, 
+/**
+ * Connect only once signed in. For a server that lets anyone list
+ * its tools and asks for the sign-in only when one is called, as
+ * Google's Workspace servers do (#1605): without this the row shows
+ * it ready and the model's first call fails.
+ */
+signInFirst?: boolean, };

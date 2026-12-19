@@ -29,11 +29,11 @@ From a browser on Remote control, or `haruspex-server`, Settings → MCP servers
 
 ## Sign in to a hosted server
 
-A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it.
+A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it; **Sign in** returns if it lapses.
 
 From another device's browser, the page opens in a new tab. If the service sends that tab to a `127.0.0.1` page that won't load (GitHub (sign in), your own app), paste its address into the card and click **Finish**.
 
-**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in stopped working. If it didn't, the card says so; remove Haruspex in the service's own settings. Suno is one of these, and has no page to remove it from.
+**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in stopped working. If it didn't, the card says so; remove Haruspex in the service's own settings. Suno is one, with no page to remove it from.
 
 Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
 
@@ -44,7 +44,7 @@ The catalog has two GitHub servers, and they offer the same tools:
 - **GitHub (sign in)** is the easiest: approve Haruspex on GitHub's page. GitHub asks for full access to your private repositories, since it has no read-only choice; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex first. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications.
 - **GitHub** runs on this computer with a token you create. A fine-grained token can be read-only and limited to the repositories you pick.
 
-Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Code session's pull request use whichever is turned on; with both on, the token one. With GitHub (sign in), a new issue's label list is empty: the hosted server can't list a repository's labels.
+Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Code session's pull request use whichever is turned on; with both on, the token one. With GitHub (sign in), a new issue's label list is empty: the hosted server can't list them.
 
 ## Update an MCP server
 

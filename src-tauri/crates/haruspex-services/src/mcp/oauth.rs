@@ -437,6 +437,53 @@ pub fn sign_in_required(label: &str) -> String {
     format!("{SIGN_IN_REQUIRED}{label} needs you to sign in.")
 }
 
+/// What `config`'s sign-in asks for: the `scopes` of the catalog entry it
+/// was added from. Empty for a server added by URL, or from an entry that
+/// names none, and rmcp then asks for what the server lists.
+pub fn catalog_scopes(config: &super::server_config::McpServerConfig) -> Vec<String> {
+    entry_sign_in(config).scopes
+}
+
+/// Whether `config`'s catalog entry says to connect only once signed in.
+pub fn sign_in_first(config: &super::server_config::McpServerConfig) -> bool {
+    entry_sign_in(config).first
+}
+
+/// What a remote catalog entry says about signing in to it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EntrySignIn {
+    scopes: Vec<String>,
+    first: bool,
+}
+
+fn entry_sign_in(config: &super::server_config::McpServerConfig) -> EntrySignIn {
+    let super::server_config::McpServerSource::Remote {
+        entry_id: Some(id), ..
+    } = &config.source
+    else {
+        return EntrySignIn::default();
+    };
+    match super::catalog::load() {
+        Ok(catalog) => sign_in_of(&catalog, id),
+        Err(_) => EntrySignIn::default(),
+    }
+}
+
+/// What catalog entry `id` says about signing in, if it is a remote one.
+fn sign_in_of(catalog: &super::catalog::Catalog, id: &str) -> EntrySignIn {
+    match catalog.entry(id).map(|e| &e.acquisition) {
+        Some(super::catalog::Acquisition::Remote {
+            scopes,
+            sign_in_first,
+            ..
+        }) => EntrySignIn {
+            scopes: scopes.clone().unwrap_or_default(),
+            first: sign_in_first.unwrap_or(false),
+        },
+        _ => EntrySignIn::default(),
+    }
+}
+
 /// Sign-ins waiting for the browser, by server id, so a second click or a
 /// Cancel ends the first instead of leaving it holding a port for five
 /// minutes.
@@ -477,13 +524,15 @@ pub async fn sign_in(
     server: Whose<'_>,
     url: &str,
     label: &str,
+    scopes: &[String],
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> Result<(), String> {
     let server_id = server.id;
     let manager = manager(url, server, proxy, proxy_use).await?;
-    let (session, listener, _) = begin(manager, server, label, Back::Loopback).await?;
-    let listener = listener.ok_or("No port to listen on.")?;
+    let begun = begin(manager, server, label, scopes, Back::Loopback).await?;
+    let (session, authorization_url) = (begun.session, begun.authorization_url);
+    let listener = begun.listener.ok_or("No port to listen on.")?;
 
     let (stop, stopped) = oneshot::channel();
     cancel(server_id);
@@ -493,7 +542,7 @@ pub async fn sign_in(
         .insert(server_id.to_string(), (attempt, stop));
 
     let outcome = async {
-        crate::links::open_in_browser(session.get_authorization_url())?;
+        crate::links::open_in_browser(&authorization_url)?;
         tokio::select! {
             answer = tokio::time::timeout(
                 CONSENT_TIMEOUT,
@@ -537,8 +586,9 @@ async fn begin(
     mut manager: AuthorizationManager,
     server: Whose<'_>,
     label: &str,
+    scopes: &[String],
     back: Back,
-) -> Result<(AuthorizationSession, Option<TcpListener>, bool), String> {
+) -> Result<Begun, String> {
     let server_id = server.id;
     let own = load_client(server)
         .await?
@@ -570,11 +620,12 @@ async fn begin(
     let can_register = resolution.metadata.registration_endpoint.is_some();
     let takes_document = supports_client_metadata_document(&resolution.metadata.additional_fields);
     let built_in = built_in_client(resolution.metadata.issuer.as_deref());
+    let authorization_endpoint = resolution.metadata.authorization_endpoint.clone();
     manager.set_metadata(resolution.metadata);
 
     let scopes: Vec<String> = match (&own, built_in) {
         (None, Some(app)) => app.scopes.iter().map(|s| s.to_string()).collect(),
-        _ => Vec::new(),
+        _ => scopes.to_vec(),
     };
     let mut redirect_uri = loopback_uri.clone();
     let client = match (own, built_in) {
@@ -653,7 +704,48 @@ async fn begin(
     // The browser lands on a loopback page it can't load, and the user
     // pastes that address back.
     let paste = origin_uri.is_some_and(|o| o != redirect_uri);
-    Ok((session, listener, paste))
+    let authorization_url =
+        with_offline_access(session.get_authorization_url(), &authorization_endpoint);
+    Ok(Begun {
+        session,
+        authorization_url,
+        listener,
+        paste,
+    })
+}
+
+/// What [`begin`] settles: the session, the consent page to open, the
+/// listener the browser comes back to on this computer, and whether a
+/// browser elsewhere must paste back the address it ends on.
+struct Begun {
+    session: AuthorizationSession,
+    authorization_url: String,
+    listener: Option<TcpListener>,
+    paste: bool,
+}
+
+/// Google's consent page, made to give a refresh token. Google gives one
+/// only to a sign-in that asks with `access_type=offline`, and after the
+/// first consent only with `prompt=consent` as well. It lists no
+/// `offline_access` scope, so rmcp never asks for one, and without these a
+/// Workspace server's sign-in lasts an hour (#1605). Any other
+/// authorization server's page is left as it is.
+fn with_offline_access(authorization_url: &str, authorization_endpoint: &str) -> String {
+    let is_google = reqwest::Url::parse(authorization_endpoint)
+        .is_ok_and(|e| e.host_str() == Some("accounts.google.com"));
+    let Ok(mut url) = reqwest::Url::parse(authorization_url) else {
+        return authorization_url.to_string();
+    };
+    if !is_google {
+        return authorization_url.to_string();
+    }
+    let has = |key: &str| url.query_pairs().any(|(k, _)| k == key);
+    let missing: Vec<(&str, &str)> = [("access_type", "offline"), ("prompt", "consent")]
+        .into_iter()
+        .filter(|(k, _)| !has(k))
+        .collect();
+    url.query_pairs_mut().extend_pairs(missing);
+    url.into()
 }
 
 /// Where a sign-in's answer comes back.
@@ -691,6 +783,7 @@ pub async fn start_from_browser(
     server: Whose<'_>,
     url: &str,
     label: &str,
+    scopes: &[String],
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
     origin: &str,
@@ -698,8 +791,12 @@ pub async fn start_from_browser(
     let server_id = server.id;
     let redirect = crate::oauth_redirect::redirect_uri(origin)?;
     let manager = manager(url, server, proxy, proxy_use).await?;
-    let (session, _, paste) = begin(manager, server, label, Back::Origin(redirect)).await?;
-    let authorization_url = session.get_authorization_url().to_string();
+    let Begun {
+        session,
+        authorization_url,
+        paste,
+        ..
+    } = begin(manager, server, label, scopes, Back::Origin(redirect)).await?;
     let answer =
         crate::oauth_redirect::expect(&crate::oauth_redirect::state_of(&authorization_url)?);
 
@@ -1099,6 +1196,88 @@ mod tests {
     }
 
     #[test]
+    fn google_s_consent_page_asks_for_a_refresh_token() {
+        let google = "https://accounts.google.com/o/oauth2/v2/auth";
+        let url = with_offline_access(&format!("{google}?client_id=c&scope=a+b&state=s"), google);
+        let pairs: HashMap<String, String> = reqwest::Url::parse(&url)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert_eq!(pairs["access_type"], "offline");
+        assert_eq!(pairs["prompt"], "consent");
+        // What rmcp put there is kept as it was.
+        assert_eq!(pairs["scope"], "a b");
+        assert_eq!(pairs["state"], "s");
+    }
+
+    #[test]
+    fn google_s_own_choices_are_not_doubled() {
+        let google = "https://accounts.google.com/o/oauth2/v2/auth";
+        let url = with_offline_access(&format!("{google}?prompt=select_account"), google);
+        let parsed = reqwest::Url::parse(&url).unwrap();
+        let prompts: Vec<_> = parsed
+            .query_pairs()
+            .filter(|(k, _)| k == "prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].1, "select_account");
+        assert!(parsed
+            .query_pairs()
+            .any(|(k, v)| k == "access_type" && v == "offline"));
+    }
+
+    #[test]
+    fn other_consent_pages_are_left_alone() {
+        let page = "https://mcp.notion.com/authorize?client_id=c&state=s";
+        assert_eq!(
+            with_offline_access(page, "https://mcp.notion.com/authorize"),
+            page
+        );
+        // A page that only claims Google in its path or query is not Google's.
+        let page = "https://evil.test/accounts.google.com?state=s";
+        assert_eq!(with_offline_access(page, page), page);
+    }
+
+    #[test]
+    fn a_sign_in_follows_what_its_catalog_entry_says() {
+        let catalog = super::super::catalog::parse(
+            r#"{"entries":[
+                {"id":"g","name":"G","description":"d","homepage":"https://g.test","icon":"table",
+                 "acquisition":{"kind":"remote","url":"https://g.test/mcp",
+                    "scopes":["https://www.googleapis.com/auth/drive.readonly"],
+                    "signInFirst":true},
+                 "defaultTools":["search_files"]},
+                {"id":"n","name":"N","description":"d","homepage":"https://n.test","icon":"table",
+                 "acquisition":{"kind":"remote","url":"https://n.test/mcp"},
+                 "defaultTools":["search"]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            sign_in_of(&catalog, "g"),
+            EntrySignIn {
+                scopes: vec!["https://www.googleapis.com/auth/drive.readonly".into()],
+                first: true
+            }
+        );
+        assert_eq!(sign_in_of(&catalog, "n"), EntrySignIn::default());
+        assert_eq!(sign_in_of(&catalog, "gone"), EntrySignIn::default());
+    }
+
+    #[test]
+    fn a_server_added_by_url_names_no_scopes() {
+        let config: super::super::server_config::McpServerConfig =
+            serde_json::from_value(serde_json::json!({
+                "id": "x", "label": "X", "enabled": true,
+                "source": {"kind": "remote", "url": "https://x.test/mcp"}
+            }))
+            .unwrap();
+        assert!(catalog_scopes(&config).is_empty());
+        assert!(!sign_in_first(&config));
+    }
+
+    #[test]
     fn the_refusal_carries_the_marker_the_frontend_reads() {
         let e = sign_in_required("Suno");
         assert!(e.starts_with(SIGN_IN_REQUIRED), "{e}");
@@ -1478,10 +1657,15 @@ mod tests {
             .await
             .unwrap();
         let id = format!("live-linear-{}", uuid::Uuid::new_v4());
-        let begun = begin(manager, Whose::instance(&id), "Linear", Back::Loopback).await;
+        let begun = begin(manager, Whose::instance(&id), "Linear", &[], Back::Loopback).await;
         let kept = load_client(Whose::instance(&id)).await;
         delete_client(Whose::instance(&id)).await.unwrap();
-        let (session, listener, paste) = begun.unwrap();
+        let Begun {
+            session,
+            listener,
+            paste,
+            ..
+        } = begun.unwrap();
         let listener = listener.unwrap();
         assert!(!paste);
         // Linear fetches client ID metadata documents, so nothing is
@@ -1519,12 +1703,18 @@ mod tests {
             manager,
             Whose::instance(&id),
             "Linear",
+            &[],
             Back::Origin(redirect.clone()),
         )
         .await;
         let kept = load_client(Whose::instance(&id)).await;
         delete_client(Whose::instance(&id)).await.unwrap();
-        let (session, listener, paste) = begun.unwrap();
+        let Begun {
+            session,
+            listener,
+            paste,
+            ..
+        } = begun.unwrap();
         assert!(listener.is_none());
         assert!(!paste);
         assert_eq!(kept.unwrap().unwrap().source, ClientSource::Registered);
@@ -1544,10 +1734,10 @@ mod tests {
         let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
             .await
             .unwrap();
-        let begun = begin(manager, Whose::instance(&id), "Stripe", Back::Loopback).await;
+        let begun = begin(manager, Whose::instance(&id), "Stripe", &[], Back::Loopback).await;
         let kept = load_client(Whose::instance(&id)).await;
         delete_client(Whose::instance(&id)).await.unwrap();
-        let (session, _listener, _) = begun.unwrap();
+        let Begun { session, .. } = begun.unwrap();
         let kept = kept.unwrap().expect("the registered client was not kept");
         assert_eq!(kept.source, ClientSource::Registered);
         assert_ne!(kept.client_id, CLIENT_METADATA_URL);
@@ -1567,12 +1757,50 @@ mod tests {
         let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
             .await
             .unwrap();
-        let err = begin(manager, Whose::instance(&id), "Asana", Back::Loopback)
+        let err = begin(manager, Whose::instance(&id), "Asana", &[], Back::Loopback)
             .await
             .err()
             .unwrap();
         assert_eq!(err, needs_own_app("Asana"));
         assert!(load_client(Whose::instance(&id)).await.unwrap().is_none());
+    }
+
+    /// Google's Workspace servers (Drive here) let no app register, so the
+    /// user brings their own; the consent page asks for the scopes the
+    /// catalog names, not every one Drive lists, and for a refresh token.
+    /// Opens no browser and keeps nothing.
+    /// `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches drivemcp.googleapis.com"]
+    async fn live_google_drive_asks_for_named_scopes_and_a_refresh_token() {
+        const URL: &str = "https://drivemcp.googleapis.com/mcp/v1";
+        let id = format!("live-google-{}", uuid::Uuid::new_v4());
+        let own = own_app(None, "spike.apps.googleusercontent.com", Some("s"), 53682).unwrap();
+        save_client(Whose::instance(&id), &own).await.unwrap();
+        let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
+            .await
+            .unwrap();
+        let readonly = "https://www.googleapis.com/auth/drive.readonly".to_string();
+        let begun = begin(
+            manager,
+            Whose::instance(&id),
+            "Google Drive",
+            std::slice::from_ref(&readonly),
+            Back::Loopback,
+        )
+        .await;
+        delete_client(Whose::instance(&id)).await.unwrap();
+        let Begun {
+            authorization_url, ..
+        } = begun.unwrap();
+        let consent = url::Url::parse(&authorization_url).unwrap();
+        assert_eq!(consent.host_str(), Some("accounts.google.com"));
+        let params: HashMap<_, _> = consent.query_pairs().into_owned().collect();
+        assert_eq!(params["client_id"], "spike.apps.googleusercontent.com");
+        assert_eq!(params["scope"], readonly);
+        assert_eq!(params["access_type"], "offline");
+        assert_eq!(params["prompt"], "consent");
+        assert_eq!(params["redirect_uri"], "http://127.0.0.1:53682/callback");
     }
 
     /// The whole sign-in against a real server, by hand: opens your browser,
@@ -1642,7 +1870,7 @@ mod tests {
             return Err(format!("{url} did not ask for a sign-in"));
         }
         eprintln!("Approve Haruspex in the browser window that opens (5 minutes)…");
-        sign_in(Whose::instance(id), url, "Live test", None, auto).await?;
+        sign_in(Whose::instance(id), url, "Live test", &[], None, auto).await?;
         let stored = SecretCredentialStore::new(Whose::instance(id))
             .unwrap()
             .load()

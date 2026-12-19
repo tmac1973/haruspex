@@ -345,6 +345,23 @@ describe('a server that changes its toolset while running', () => {
 		expect(mcpState(ID).status.type).toBe('Ready');
 		expect(mcpState(ID).error).toBeNull();
 	});
+
+	it('asks for a sign-in when a call was refused for one', async () => {
+		// Google's Workspace servers list their tools for anyone and refuse
+		// the first call; Rust then stops the server and announces a change.
+		mockHappyStart();
+		await startMcpServer(config(), entry());
+		expect(registeredMcpToolNames()).toContain('mcp__srv-1__search');
+
+		vi.mocked(invoke).mockRejectedValue('SIGN_IN_REQUIRED:This server needs you to sign in.');
+		await refreshMcpTools(ID);
+
+		const state = mcpState(ID);
+		expect(state.signInNeeded).toBe(`${config().label} needs you to sign in.`);
+		expect(state.error).toBeNull();
+		expect(statusLabel(state)).toBe('Stopped');
+		expect(registeredMcpToolNames()).not.toContain('mcp__srv-1__search');
+	});
 });
 
 describe('what was installed', () => {
