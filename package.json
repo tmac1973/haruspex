@@ -82,7 +82,7 @@
 		"@xterm/addon-serialize": "^0.14.0",
 		"@xterm/addon-web-links": "^0.12.0",
 		"@xterm/xterm": "^6.0.0",
-		"3d_model_checker_core": "https://github.com/tmac1973/3d_model_checker_mcp/releases/download/core-v0.1.1/3d_model_checker_core-0.1.1.tgz",
+		"3d_model_checker_core": "https://github.com/tmac1973/3d_model_checker_mcp/releases/download/core-v0.1.2/3d_model_checker_core-0.1.2.tgz",
 		"codemirror": "^6.0.2",
 		"d3-array": "^3.2.5",
 		"d3-scale": "^4.0.3",
