@@ -447,6 +447,9 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         .map_err(|e| format!("The secret store's setup failed: {e}"))?;
     let db = InstanceDb::open(&data.join("haruspex.db"))
         .map_err(|e| format!("Failed to initialize database: {e}"))?;
+    if let Err(e) = haruspex_core::settings::seed_music_models(&db) {
+        log::warn!("[settings] seeding the music models: {e}");
+    }
     // With users, each has `users/<id>/` of their own: the first start with
     // them moves what is here to the first admin.
     let user_files = if haruspex_core::user_files::prepare(&db, &data)? {

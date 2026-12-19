@@ -6,6 +6,7 @@
 //! transactional SQLite table.
 
 pub mod migrate;
+pub mod music_seed;
 pub mod personal;
 pub mod remote_policy;
 pub mod sections;
@@ -23,6 +24,7 @@ use crate::secrets::REDACTED;
 use crate::time_util::now_ms;
 
 pub use migrate::{migrate_legacy_files, MigrationReport};
+pub use music_seed::seed_music_models;
 pub use remote_policy::{is_desktop_only_setting_key, redact_for_remote};
 pub use sections::{
     partition_legacy_app_settings, section_for_app_key, BackgroundPrefs, CreatedFilesRecord,
