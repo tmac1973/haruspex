@@ -10,11 +10,14 @@
 	import type { OwnApp } from '#lib/ipc/gen/OwnApp.ts';
 	import {
 		DEFAULT_OWN_APP_PORT,
+		GOOGLE_PERSONAL_CLIENT_URL,
 		clearOwnApp,
 		hasOwnApp,
 		loadOwnApp,
 		ownAppRedirect,
-		saveOwnApp
+		readGoogleClientFile,
+		saveOwnApp,
+		signsInAtGoogle
 	} from '#lib/stores/mcpOwnApp.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -34,11 +37,27 @@
 	let busy = $state(false);
 
 	const redirect = $derived(ownAppRedirect(Number(port) || DEFAULT_OWN_APP_PORT));
+	/** Google's desktop client: any port works, so no redirect to register. */
+	const google = $derived(signsInAtGoogle(config));
+
+	/** Fill the ID and secret from the client JSON file Google gave. */
+	async function chooseFile(event: Event): Promise<void> {
+		error = null;
+		const file = (event.currentTarget as HTMLInputElement).files?.[0];
+		if (!file) return;
+		const read = readGoogleClientFile(await file.text());
+		if ('error' in read) {
+			error = read.error;
+			return;
+		}
+		clientId = read.clientId;
+		clientSecret = read.clientSecret;
+	}
 
 	onMount(async () => {
 		if (!hasOwnApp(config)) return;
 		try {
-			saved = await loadOwnApp(config.id);
+			saved = await loadOwnApp(config);
 			if (saved) {
 				clientId = saved.clientId;
 				port = saved.port;
@@ -76,12 +95,25 @@
 </script>
 
 <div class="own-app">
-	<p class="help">
-		Register an app with the service, with this redirect URL, then enter its details.
-	</p>
-	<code class="redirect" title="Copy this into the service's app settings exactly.">
-		{redirect}
-	</code>
+	{#if google}
+		<p class="help">
+			<a href={GOOGLE_PERSONAL_CLIENT_URL} target="_blank" rel="noreferrer">
+				Make a desktop client
+			</a>
+			for your Google account, then choose its JSON file.
+		</p>
+		<label title="Haruspex reads the client ID and secret from it; the file stays where it is.">
+			Client JSON file
+			<input type="file" accept=".json,application/json" onchange={chooseFile} />
+		</label>
+	{:else}
+		<p class="help">
+			Register an app with the service, with this redirect URL, then enter its details.
+		</p>
+		<code class="redirect" title="Copy this into the service's app settings exactly.">
+			{redirect}
+		</code>
+	{/if}
 	<label>
 		Client ID
 		<input bind:value={clientId} autocomplete="off" />
@@ -95,16 +127,18 @@
 			placeholder={saved?.hasSecret ? 'Saved; leave blank to keep it' : 'Leave blank if none'}
 		/>
 	</label>
-	<label>
-		Callback port
-		<input
-			type="number"
-			min="1024"
-			max="65535"
-			bind:value={port}
-			title="The port in the redirect URL above. Change it only if another program uses it."
-		/>
-	</label>
+	{#if !google}
+		<label>
+			Callback port
+			<input
+				type="number"
+				min="1024"
+				max="65535"
+				bind:value={port}
+				title="The port in the redirect URL above. Change it only if another program uses it."
+			/>
+		</label>
+	{/if}
 	{#if error}<p class="error">{error}</p>{/if}
 	<div class="buttons">
 		<button type="button" disabled={busy || !clientId.trim()} onclick={save}>Save</button>

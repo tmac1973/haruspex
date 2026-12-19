@@ -186,10 +186,11 @@ impl<'a> Whose<'a> {
         Self { id, owner: None }
     }
 
-    /// `config`'s, by its owner.
+    /// `config`'s, by its owner: its sign-in group's when it shares one, so
+    /// every server of the group signs in, refreshes and signs out as one.
     pub fn of(config: &'a super::server_config::McpServerConfig) -> Self {
         Self {
-            id: &config.id,
+            id: config.sign_in_group.as_deref().unwrap_or(&config.id),
             owner: config.owner.as_deref(),
         }
     }
@@ -437,11 +438,15 @@ pub fn sign_in_required(label: &str) -> String {
     format!("{SIGN_IN_REQUIRED}{label} needs you to sign in.")
 }
 
-/// What `config`'s sign-in asks for: the `scopes` of the catalog entry it
-/// was added from. Empty for a server added by URL, or from an entry that
-/// names none, and rmcp then asks for what the server lists.
+/// What `config`'s sign-in asks for: the scopes chosen when it was added,
+/// else the reading `scopes` of the catalog entry it was added from. Empty
+/// for a server added by URL, or from an entry that names none, and rmcp
+/// then asks for what the server lists.
 pub fn catalog_scopes(config: &super::server_config::McpServerConfig) -> Vec<String> {
-    entry_sign_in(config).scopes
+    match &config.oauth_scopes {
+        Some(chosen) if !chosen.is_empty() => chosen.clone(),
+        _ => entry_sign_in(config).scopes,
+    }
 }
 
 /// Whether `config`'s catalog entry says to connect only once signed in.
@@ -1092,6 +1097,22 @@ fn revocation_endpoint(fields: &HashMap<String, serde_json::Value>) -> Option<St
 
 /// Whether a refused connection would work after a sign-in.
 ///
+/// Whether a token that could not be had means the user must sign in again.
+/// rmcp says so for no refresh token and for a standard `invalid_grant`. A
+/// refresh the server answered with something that isn't a token means the
+/// same: GitHub answers a stale refresh token `200` with a
+/// `bad_refresh_token` body, which oauth2 reports as a parse failure and rmcp
+/// as worth retrying, so the row showed that error with Sign out beside it.
+/// A refresh that never reached the server (oauth2's "Request failed") stays
+/// an error: signing in again would not help.
+fn refresh_lapsed(e: &AuthError) -> bool {
+    match e {
+        AuthError::AuthorizationRequired => true,
+        AuthError::TokenRefreshFailed(detail) => detail.contains("Failed to parse server response"),
+        _ => false,
+    }
+}
+
 /// Asked only after a connection failed, so the cost is one more request on a
 /// path that is already an error. Signed in, a sign-in that rmcp can no
 /// longer refresh is the answer. Otherwise the server is asked directly: an
@@ -1114,8 +1135,7 @@ pub async fn needs_sign_in(
             };
             match manager.get_access_token().await {
                 Ok(token) => Some(token),
-                Err(AuthError::AuthorizationRequired) => return true,
-                Err(_) => return false,
+                Err(e) => return refresh_lapsed(&e),
             }
         }
         false => None,
@@ -1263,6 +1283,39 @@ mod tests {
         );
         assert_eq!(sign_in_of(&catalog, "n"), EntrySignIn::default());
         assert_eq!(sign_in_of(&catalog, "gone"), EntrySignIn::default());
+    }
+
+    #[test]
+    fn a_suite_s_servers_share_one_sign_in_and_their_chosen_scopes() {
+        let config: super::super::server_config::McpServerConfig =
+            serde_json::from_value(serde_json::json!({
+                "id": "drive-1", "label": "Google Drive", "enabled": true,
+                "source": {"kind": "remote", "url": "https://drivemcp.googleapis.com/mcp/v1",
+                           "entryId": "google-drive"},
+                "signInGroup": "google-1",
+                "oauthScopes": ["https://www.googleapis.com/auth/drive"]
+            }))
+            .unwrap();
+        assert_eq!(Whose::of(&config).id, "google-1");
+        assert_eq!(
+            Whose::of(&config).key(OAUTH_KEY).unwrap(),
+            Whose::instance("google-1").key(OAUTH_KEY).unwrap()
+        );
+        // What was chosen at adding wins over the entry's reading scopes.
+        assert_eq!(
+            catalog_scopes(&config),
+            ["https://www.googleapis.com/auth/drive"]
+        );
+        assert!(sign_in_first(&config));
+
+        let mut alone = config.clone();
+        alone.sign_in_group = None;
+        alone.oauth_scopes = None;
+        assert_eq!(Whose::of(&alone).id, "drive-1");
+        assert_eq!(
+            catalog_scopes(&alone),
+            ["https://www.googleapis.com/auth/drive.readonly"]
+        );
     }
 
     #[test]
@@ -1937,6 +1990,18 @@ mod tests {
             Err(e) => return Err(format!("refresh failed: {e}")),
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_refresh_the_server_answers_with_no_token_asks_for_a_sign_in() {
+        assert!(refresh_lapsed(&AuthError::AuthorizationRequired));
+        // GitHub's `200 {"error":"bad_refresh_token"}`, as oauth2 words it.
+        let unreadable = AuthError::TokenRefreshFailed("Failed to parse server response".into());
+        assert!(refresh_lapsed(&unreadable));
+        // Offline: a sign-in would not help.
+        let offline = AuthError::TokenRefreshFailed("Request failed".into());
+        assert!(!refresh_lapsed(&offline));
+        assert!(!refresh_lapsed(&AuthError::InternalError("x".into())));
     }
 
     /// Hugging Face answers an anonymous `initialize`, so it is not offered a

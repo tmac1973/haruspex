@@ -590,6 +590,18 @@ describe('signing in to a remote server', () => {
 		expect(called).toContain(IPC.secret_delete);
 	});
 
+	it('removing one of a sign-in group leaves the sign-in its peers use', async () => {
+		vi.mocked(invoke).mockResolvedValue(null);
+		await removeMcpServer(
+			'grouped-1',
+			remote({ id: 'grouped-1', signInGroup: 'g1', storedSecrets: [OAUTH_KEY] }),
+			true
+		);
+		const called = vi.mocked(invoke).mock.calls.map((c) => c[0]);
+		expect(called).not.toContain(IPC.mcp_remote_sign_out);
+		expect(called).not.toContain(IPC.secret_delete);
+	});
+
 	it('a failed revocation does not stop the removal', async () => {
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({

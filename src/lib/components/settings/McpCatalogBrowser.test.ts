@@ -56,6 +56,7 @@ function show(oninstall = vi.fn(), installedEntryIds: string[] = []) {
 			progress: null,
 			installingId: null,
 			oninstall,
+			onaddsuite: () => {},
 			oncancel: () => {}
 		}
 	});
@@ -84,6 +85,7 @@ describe('the catalog browser', () => {
 				progress: null,
 				installingId: null,
 				oninstall: () => {},
+				onaddsuite: () => {},
 				oncancel: () => {}
 			}
 		});
@@ -131,5 +133,87 @@ describe('the catalog browser', () => {
 		expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Add another', 'Add', 'Add']);
 		await fireEvent.click(buttons[1]);
 		expect(oninstall).toHaveBeenCalledWith(ENTRIES[1]);
+	});
+
+	describe('a suite', () => {
+		const google = (id: string, name: string, editable = true) =>
+			entry({
+				id,
+				name,
+				icon: 'layers',
+				acquisition: {
+					kind: 'remote',
+					url: `https://${id}mcp.googleapis.com/mcp/v1`,
+					scopes: [`${id}.readonly`],
+					signInFirst: true,
+					...(editable ? { editScopes: [id] } : {})
+				}
+			});
+		const SUITE: CatalogEntry[] = [
+			entry({
+				id: 'google',
+				name: 'Google Workspace',
+				description: 'Google, with one sign-in.',
+				acquisition: { kind: 'suite', members: ['drive', 'calendar'] },
+				defaultTools: []
+			}),
+			google('drive', 'Google Drive'),
+			google('calendar', 'Google Calendar'),
+			entry({ id: 'old-google', name: 'Old Google', replacedBy: 'google' })
+		];
+
+		function showSuite(onaddsuite = vi.fn(), installedEntryIds: string[] = []) {
+			render(McpCatalogBrowser, {
+				props: {
+					entries: SUITE,
+					installedEntryIds,
+					runtimes: null,
+					progress: null,
+					installingId: null,
+					oninstall: () => {},
+					onaddsuite,
+					oncancel: () => {}
+				}
+			});
+			return onaddsuite;
+		}
+
+		it('is one card, without its members or the entry it replaces', () => {
+			showSuite();
+			screen.getByText('Google Workspace');
+			expect(screen.queryByText('Google Drive')).toBeNull();
+			expect(screen.queryByText('Old Google')).toBeNull();
+			screen.getByText('Runs on googleapis.com. One sign-in for all you pick.');
+		});
+
+		it('is found by a member it adds', async () => {
+			showSuite();
+			await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'calendar' } });
+			screen.getByText('Google Workspace');
+		});
+
+		it('adds the members picked, at the access picked', async () => {
+			const onaddsuite = showSuite();
+			await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+			// All picked to begin with; reading is the default.
+			await fireEvent.click(screen.getByLabelText('Google Drive'));
+			await fireEvent.click(screen.getByLabelText('Read and edit'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Add 1' }));
+			expect(onaddsuite).toHaveBeenCalledWith([SUITE[2]], 'edit');
+			expect(screen.queryByLabelText('Google Calendar')).toBeNull();
+		});
+
+		it('adds nothing with nothing picked, and says when a member is added', async () => {
+			const onaddsuite = showSuite(vi.fn(), ['calendar']);
+			await fireEvent.click(screen.getByRole('button', { name: 'Add another' }));
+			await fireEvent.click(screen.getByLabelText('Google Drive'));
+			await fireEvent.click(screen.getByLabelText('Google Calendar'));
+			expect((screen.getByRole('button', { name: 'Add 0' }) as HTMLButtonElement).disabled).toBe(
+				true
+			);
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+			expect(onaddsuite).not.toHaveBeenCalled();
+			screen.getByText('added');
+		});
 	});
 });

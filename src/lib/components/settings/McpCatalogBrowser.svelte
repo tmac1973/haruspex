@@ -18,6 +18,12 @@
 	import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
 	import { describeSetup } from '#lib/stores/mcpSetup.ts';
 	import { mcpIcon } from '#lib/components/settings/mcpIcons.ts';
+	import {
+		offersEditing,
+		suiteMemberIds,
+		suiteMembers,
+		type SuiteAccess
+	} from '#lib/stores/mcpSuites.ts';
 
 	interface Props {
 		entries: CatalogEntry[];
@@ -28,6 +34,8 @@
 		progress: DownloadProgress | null;
 		installingId: string | null;
 		oninstall: (entry: CatalogEntry) => void;
+		/** A suite's card: add the members picked, signing in at `access`. */
+		onaddsuite: (members: CatalogEntry[], access: SuiteAccess) => void;
 		oncancel: () => void;
 	}
 
@@ -38,6 +46,7 @@
 		progress,
 		installingId,
 		oninstall,
+		onaddsuite,
 		oncancel
 	}: Props = $props();
 
@@ -64,7 +73,7 @@
 	];
 
 	function kindOf(entry: CatalogEntry): Kind {
-		if (entry.acquisition.kind === 'remote') return 'hosted';
+		if (entry.acquisition.kind === 'remote' || entry.acquisition.kind === 'suite') return 'hosted';
 		return entry.companion ? 'app' : 'local';
 	}
 
@@ -78,14 +87,43 @@
 	let query = $state('');
 	let filter = $state<Kind | 'all'>('all');
 
+	/** A suite's members are added from its card, and a replaced entry not at all. */
+	const listed = $derived.by(() => {
+		const inSuites = suiteMemberIds(entries);
+		return entries.filter((e) => !e.replacedBy && !inSuites.has(e.id));
+	});
+
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		return entries.filter(
+		return listed.filter(
 			(e) =>
 				(filter === 'all' || kindOf(e) === filter) &&
-				(!q || `${e.name} ${e.description}`.toLowerCase().includes(q))
+				(!q || searchText(e).toLowerCase().includes(q))
 		);
 	});
+
+	/** What a search matches: a suite's members' names too, so "Calendar" finds it. */
+	function searchText(e: CatalogEntry): string {
+		const members = suiteMembers(e, entries).map((m) => m.name);
+		return [e.name, e.description, ...members].join(' ');
+	}
+
+	/** The suite whose picker is open, and what it has picked. */
+	let picking = $state<string | null>(null);
+	let picked = $state<string[]>([]);
+	let access = $state<SuiteAccess>('read');
+
+	function openPicker(entry: CatalogEntry): void {
+		picking = entry.id;
+		picked = suiteMembers(entry, entries).map((m) => m.id);
+		access = 'read';
+	}
+
+	function addPicked(entry: CatalogEntry): void {
+		const members = suiteMembers(entry, entries).filter((m) => picked.includes(m.id));
+		picking = null;
+		onaddsuite(members, access);
+	}
 
 	/**
 	 * Why an entry cannot be installed right now, or null.
@@ -108,8 +146,17 @@
 		}
 	}
 
-	/** Where a hosted entry's server runs, so the user sees who gets their data. */
+	/**
+	 * Where a hosted entry's server runs, so the user sees who gets their
+	 * data. A suite's members each have a host of their own under one domain
+	 * (`drivemcp.googleapis.com`, …), so it names the domain.
+	 */
 	function hostOf(entry: CatalogEntry): string | null {
+		if (entry.acquisition.kind === 'suite') {
+			const first = suiteMembers(entry, entries)[0];
+			const host = first ? hostOf(first) : null;
+			return host ? host.split('.').slice(-2).join('.') : null;
+		}
 		if (entry.acquisition.kind !== 'remote') return null;
 		try {
 			return new URL(entry.acquisition.url).host;
@@ -155,7 +202,9 @@
 	{#each shown as entry (entry.id)}
 		{@const blocked = blockedReason(entry)}
 		{@const setup = describeSetup(entry.setup)}
-		{@const installed = installedEntryIds.includes(entry.id)}
+		{@const members = suiteMembers(entry, entries)}
+		{@const installed =
+			installedEntryIds.includes(entry.id) || members.some((m) => installedEntryIds.includes(m.id))}
 		{@const host = hostOf(entry)}
 		<li>
 			<span class="icon" aria-hidden="true">
@@ -180,7 +229,14 @@
 					{#if installed}<span class="tag">added</span>{/if}
 				</div>
 				<p class="description">{entry.description}</p>
-				{#if host}
+				{#if host && members.length > 0}
+					<p
+						class="meta"
+						title="What the assistant sends these servers' tools goes to this domain."
+					>
+						Runs on {host}. One sign-in for all you pick.
+					</p>
+				{:else if host}
 					<p class="meta" title="What the assistant sends this server's tools goes to this host.">
 						Runs on {host}. Sign in when you start it.
 					</p>
@@ -205,6 +261,25 @@
 				{#if blocked}
 					<p class="blocked">{blocked}</p>
 				{/if}
+				{#if picking === entry.id}
+					<fieldset class="picker">
+						<legend>Add</legend>
+						{#each members as m (m.id)}
+							<label><input type="checkbox" value={m.id} bind:group={picked} /> {m.name}</label>
+						{/each}
+						{#if offersEditing(members)}
+							<div
+								class="access"
+								role="radiogroup"
+								aria-label="Access"
+								title="Read and edit asks for wider access. Edit tools stay off, and ask first when on."
+							>
+								<label><input type="radio" value="read" bind:group={access} /> Read only</label>
+								<label><input type="radio" value="edit" bind:group={access} /> Read and edit</label>
+							</div>
+						{/if}
+					</fieldset>
+				{/if}
 				{#if installingId === entry.id}
 					<p class="progress">
 						{progress?.stage ?? 'Installing…'}
@@ -215,11 +290,16 @@
 			<div class="action">
 				{#if installingId === entry.id}
 					<button type="button" onclick={oncancel}>Cancel</button>
+				{:else if picking === entry.id}
+					<button type="button" disabled={picked.length === 0} onclick={() => addPicked(entry)}>
+						Add {picked.length}
+					</button>
+					<button type="button" onclick={() => (picking = null)}>Cancel</button>
 				{:else}
 					<button
 						type="button"
 						disabled={blocked !== null || installingId !== null}
-						onclick={() => oninstall(entry)}
+						onclick={() => (members.length > 0 ? openPicker(entry) : oninstall(entry))}
 					>
 						{installed ? 'Add another' : 'Add'}
 					</button>
@@ -349,5 +429,29 @@
 	.catalog .body p.blocked {
 		font-size: 0.9em;
 		color: var(--danger, #ef4444);
+	}
+	.picker {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.9rem;
+		margin: 0.5rem 0 0;
+		padding: 0.5rem 0.6rem;
+		border: 1px solid var(--border-subtle, #292524);
+		border-radius: 6px;
+		font-size: 0.9em;
+	}
+	.picker legend {
+		padding: 0 0.25rem;
+		color: var(--text-secondary, #a8a29e);
+	}
+	.picker .access {
+		display: flex;
+		gap: 0.9rem;
+		flex-basis: 100%;
+	}
+	.action {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
 	}
 </style>

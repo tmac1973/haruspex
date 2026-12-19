@@ -41,7 +41,7 @@
 	import { addonStepIndex, pickAndInstallAddon } from '#lib/stores/mcpAddon.ts';
 	import McpToolList from '#lib/components/settings/McpToolList.svelte';
 	import McpOwnAppForm from '#lib/components/settings/McpOwnAppForm.svelte';
-	import { hasOwnApp } from '#lib/stores/mcpOwnApp.ts';
+	import { hasOwnApp, signsInAtGoogle } from '#lib/stores/mcpOwnApp.ts';
 	import McpSetupWizard from '#lib/components/settings/McpSetupWizard.svelte';
 	import McpCustomServerForm, {
 		customServerLabel,
@@ -55,12 +55,17 @@
 		entry: CatalogEntry | null;
 		onchange: (next: McpServerConfig) => void;
 		onremove: () => void;
+		/**
+		 * Another server of its sign-in group still uses its sign-in, so
+		 * removing this one leaves the sign-in in place.
+		 */
+		sharesSignIn?: boolean;
 		/** One a server user added for themselves: no app of their own, since
 		 *  that signs in through a fixed port on the host. */
 		own?: boolean;
 	}
 
-	const { config, entry, onchange, onremove, own = false }: Props = $props();
+	const { config, entry, onchange, onremove, own = false, sharesSignIn = false }: Props = $props();
 
 	let showTools = $state(false);
 	let showSetup = $state(false);
@@ -194,7 +199,11 @@
 		} catch (e) {
 			signInError = errMessage(e);
 			// `needs_own_app` in oauth.rs: the service lets no app register itself.
-			if (signInError.includes('Your own app')) showOwnApp = true;
+			if (signInError.includes('Your own app')) {
+				showOwnApp = true;
+				// Google's form says what to do; the general line would only repeat it.
+				if (signsInAtGoogle(config)) signInError = null;
+			}
 		} finally {
 			signingIn = false;
 			askPaste = false;
@@ -311,7 +320,7 @@
 	}
 
 	async function remove(): Promise<void> {
-		await removeMcpServer(config.id, config);
+		await removeMcpServer(config.id, config, sharesSignIn);
 		forgetUpdateNotice(config.id);
 		onremove();
 	}
@@ -370,7 +379,7 @@
 	{#if signingIn}
 		<p class="sign-in">
 			Finish signing in in your browser.
-			<button type="button" class="link-button" onclick={() => cancelMcpSignIn(config.id)}>
+			<button type="button" class="link-button" onclick={() => cancelMcpSignIn(config)}>
 				Cancel
 			</button>
 		</p>
@@ -530,7 +539,9 @@
 			<button
 				type="button"
 				disabled={runtime.busy || signingIn}
-				title="Ends Haruspex's access at the service, when it allows that, and forgets the sign-in here."
+				title={config.signInGroup
+					? 'Signs out every server added with this one: they share one sign-in.'
+					: "Ends Haruspex's access at the service, when it allows that, and forgets the sign-in here."}
 				onclick={signOut}
 			>
 				Sign out

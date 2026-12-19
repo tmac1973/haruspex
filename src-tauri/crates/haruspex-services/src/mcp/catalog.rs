@@ -99,6 +99,21 @@ pub enum Acquisition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         sign_in_first: Option<bool>,
+        /// What its sign-in asks for when the user picks Read and edit in a
+        /// suite's card. Absent, the entry offers reading only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        edit_scopes: Option<Vec<String>>,
+    },
+    /// Several hosted servers added from one card, with one sign-in between
+    /// them: Google's Workspace servers, one per product, all signed in to
+    /// with the same client and token (#1605). Nothing is installed or
+    /// connected for the suite itself; adding it adds a remote server for
+    /// each member picked, sharing a sign-in group.
+    #[serde(rename_all = "camelCase")]
+    Suite {
+        /// The remote entries it adds, in the order the card lists them.
+        members: Vec<String>,
     },
 }
 
@@ -312,7 +327,7 @@ impl Acquisition {
             | Acquisition::Pypi { version, .. }
             | Acquisition::Binary { version, .. } => version,
             // The service runs whatever version it runs.
-            Acquisition::Remote { .. } => "",
+            Acquisition::Remote { .. } | Acquisition::Suite { .. } => "",
         }
     }
 }
@@ -360,6 +375,11 @@ pub struct CatalogEntry {
     #[serde(default)]
     #[ts(optional)]
     pub terms: Option<Terms>,
+    /// The entry that takes this one's place. Not offered for adding, but a
+    /// server already added from it keeps working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaced_by: Option<String>,
 }
 
 /// A one-sentence summary of a service's terms, and where to read them.
@@ -484,8 +504,34 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
                 }
             }
         }
-        if let Acquisition::Remote { url, scopes, .. } = &entry.acquisition {
-            validate_remote(entry, url, scopes.as_deref())?;
+        match &entry.acquisition {
+            Acquisition::Remote {
+                url,
+                scopes,
+                edit_scopes,
+                ..
+            } => {
+                validate_remote(entry, url, scopes.as_deref())?;
+                if let Some(edit) = edit_scopes {
+                    if scopes.is_none() {
+                        return Err(format!(
+                            "entry {}: edit scopes need reading scopes too",
+                            entry.id
+                        ));
+                    }
+                    validate_scopes(entry, edit)?;
+                }
+            }
+            Acquisition::Suite { members } => validate_suite(catalog, entry, members)?,
+            _ => {}
+        }
+        if let Some(next) = &entry.replaced_by {
+            if next == &entry.id || catalog.entry(next).is_none() {
+                return Err(format!(
+                    "entry {}: replacedBy names no other entry ('{next}')",
+                    entry.id
+                ));
+            }
         }
         if let Some(terms) = &entry.terms {
             if terms.text.trim().is_empty() || !terms.url.starts_with("https://") {
@@ -582,21 +628,8 @@ fn validate_remote(
     url: &str,
     scopes: Option<&[String]>,
 ) -> Result<(), String> {
-    // A scope is one token in a space-separated list: a blank or spaced one
-    // would ask for something no one wrote.
     if let Some(scopes) = scopes {
-        if scopes.is_empty() {
-            return Err(format!(
-                "entry {}: leave scopes out rather than empty",
-                entry.id
-            ));
-        }
-        if let Some(bad) = scopes
-            .iter()
-            .find(|s| s.is_empty() || s.chars().any(char::is_whitespace))
-        {
-            return Err(format!("entry {}: '{bad}' is not a scope", entry.id));
-        }
+        validate_scopes(entry, scopes)?;
     }
     let parsed = reqwest::Url::parse(url)
         .map_err(|e| format!("entry {}: '{url}' is not a URL: {e}", entry.id))?;
@@ -620,6 +653,82 @@ fn validate_remote(
             "entry {}: a hosted server has nothing installed, so it cannot have {what}",
             entry.id
         )),
+        None => Ok(()),
+    }
+}
+
+/// A scope is one token in a space-separated list: a blank or spaced one
+/// would ask for something no one wrote.
+fn validate_scopes(entry: &CatalogEntry, scopes: &[String]) -> Result<(), String> {
+    if scopes.is_empty() {
+        return Err(format!(
+            "entry {}: leave scopes out rather than empty",
+            entry.id
+        ));
+    }
+    match scopes
+        .iter()
+        .find(|s| s.is_empty() || s.chars().any(char::is_whitespace))
+    {
+        Some(bad) => Err(format!("entry {}: '{bad}' is not a scope", entry.id)),
+        None => Ok(()),
+    }
+}
+
+/// A suite adds hosted servers that share one sign-in, so each member must
+/// be one: hosted, naming its scopes (the sign-in asks for every member's),
+/// and connecting only once signed in. The suite itself only describes the
+/// card, so it has no tools, command or versions of its own; its setup
+/// steps can only be instructions, shown before the sign-in.
+fn validate_suite(
+    catalog: &Catalog,
+    entry: &CatalogEntry,
+    members: &[String],
+) -> Result<(), String> {
+    let fail = |why: String| Err(format!("entry {}: {why}", entry.id));
+    if members.is_empty() {
+        return fail("a suite needs members".into());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for id in members {
+        if !seen.insert(id.as_str()) {
+            return fail(format!("member '{id}' is listed twice"));
+        }
+        let Some(member) = catalog.entry(id) else {
+            return fail(format!("member '{id}' is not in the catalog"));
+        };
+        let Acquisition::Remote {
+            scopes,
+            sign_in_first,
+            ..
+        } = &member.acquisition
+        else {
+            return fail(format!("member '{id}' is not a hosted server"));
+        };
+        if scopes.is_none() || *sign_in_first != Some(true) {
+            return fail(format!(
+                "member '{id}' must name its scopes and set signInFirst"
+            ));
+        }
+    }
+    let not_for_a_suite = [
+        (!entry.default_tools.is_empty(), "default tools"),
+        (!entry.command.args.is_empty(), "command args"),
+        (!entry.command.env.is_empty(), "command env"),
+        (!entry.command.files.is_empty(), "command files"),
+        (entry.command.pass_display, "passDisplay"),
+        (entry.companion.is_some(), "a companion"),
+        (!entry.blocked_versions.is_empty(), "blocked versions"),
+        (
+            entry
+                .setup
+                .iter()
+                .any(|s| !matches!(s, SetupStep::Instruction { .. })),
+            "setup steps other than instructions",
+        ),
+    ];
+    match not_for_a_suite.iter().find(|(set, _)| *set) {
+        Some((_, what)) => fail(format!("a suite cannot have {what}")),
         None => Ok(()),
     }
 }
@@ -741,7 +850,13 @@ mod tests {
 
     #[test]
     fn every_entry_names_the_tools_it_enables_by_default() {
-        for entry in load().unwrap().entries {
+        // A suite connects nothing itself; its members name theirs.
+        for entry in load()
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|e| !matches!(e.acquisition, Acquisition::Suite { .. }))
+        {
             assert!(
                 !entry.default_tools.is_empty(),
                 "entry {} would enable its whole toolset on a 9B model",
@@ -1240,6 +1355,7 @@ mod tests {
                 url: url.into(),
                 scopes: None,
                 sign_in_first: None,
+                edit_scopes: None,
             },
             default_tools: vec!["search".into()],
             ..entry_with(BTreeMap::new(), Vec::new())
@@ -1278,6 +1394,7 @@ mod tests {
                 url: "https://mcp.example.test/mcp".into(),
                 scopes: scopes.map(|s| s.into_iter().map(String::from).collect()),
                 sign_in_first: None,
+                edit_scopes: None,
             };
             validate_one(entry)
         };
@@ -1290,6 +1407,113 @@ mod tests {
         assert!(with(Some(vec![""])).unwrap_err().contains("not a scope"));
     }
 
+    fn member(id: &str, sign_in_first: Option<bool>) -> CatalogEntry {
+        CatalogEntry {
+            id: id.into(),
+            acquisition: Acquisition::Remote {
+                url: format!("https://{id}.example.test/mcp"),
+                scopes: Some(vec![format!("{id}.readonly")]),
+                sign_in_first,
+                edit_scopes: Some(vec![id.into()]),
+            },
+            ..hosted("https://x.example.test/mcp")
+        }
+    }
+
+    fn suite(members: &[&str]) -> CatalogEntry {
+        CatalogEntry {
+            id: "suite".into(),
+            acquisition: Acquisition::Suite {
+                members: members.iter().map(|m| m.to_string()).collect(),
+            },
+            default_tools: Vec::new(),
+            ..hosted("https://x.example.test/mcp")
+        }
+    }
+
+    #[test]
+    fn a_suite_adds_only_hosted_members_that_sign_in_first() {
+        let check = |entries: Vec<CatalogEntry>| validate(&Catalog { entries });
+        assert!(check(vec![
+            suite(&["a", "b"]),
+            member("a", Some(true)),
+            member("b", Some(true))
+        ])
+        .is_ok());
+
+        let err = check(vec![suite(&["a"]), member("a", None)]).unwrap_err();
+        assert!(err.contains("signInFirst"), "{err}");
+        let err = check(vec![suite(&["gone"])]).unwrap_err();
+        assert!(err.contains("not in the catalog"), "{err}");
+        let err = check(vec![suite(&["a", "a"]), member("a", Some(true))]).unwrap_err();
+        assert!(err.contains("twice"), "{err}");
+        let err = check(vec![suite(&[])]).unwrap_err();
+        assert!(err.contains("needs members"), "{err}");
+        let mut with_tools = suite(&["a"]);
+        with_tools.default_tools = vec!["x".into()];
+        let err = check(vec![with_tools, member("a", Some(true))]).unwrap_err();
+        assert!(err.contains("default tools"), "{err}");
+    }
+
+    #[test]
+    fn a_replacement_names_another_entry() {
+        let mut old = hosted("https://old.example.test/mcp");
+        old.id = "old".into();
+        old.replaced_by = Some("new".into());
+        let mut new = hosted("https://new.example.test/mcp");
+        new.id = "new".into();
+        assert!(validate(&Catalog {
+            entries: vec![old.clone(), new]
+        })
+        .is_ok());
+        let err = validate(&Catalog { entries: vec![old] }).unwrap_err();
+        assert!(err.contains("replacedBy"), "{err}");
+    }
+
+    #[test]
+    fn google_workspace_reads_by_default_and_replaces_the_community_server() {
+        let catalog = load().unwrap();
+        let Acquisition::Suite { members } = &catalog.entry("google").unwrap().acquisition else {
+            panic!("google is not a suite");
+        };
+        assert_eq!(
+            members,
+            &[
+                "google-drive",
+                "google-docs",
+                "google-sheets",
+                "google-slides",
+                "google-calendar",
+                "google-tasks"
+            ]
+        );
+        for id in members {
+            let Acquisition::Remote {
+                url,
+                scopes,
+                edit_scopes,
+                ..
+            } = &catalog.entry(id).unwrap().acquisition
+            else {
+                panic!("{id} is not hosted");
+            };
+            assert!(url.ends_with("mcp.googleapis.com/mcp/v1"), "{url}");
+            // Reading asks only for read-only scopes; editing never for
+            // Gmail's or anything outside its own product.
+            assert!(
+                scopes
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .all(|s| s.ends_with(".readonly")),
+                "{id}: {scopes:?}"
+            );
+            assert_eq!(edit_scopes.as_ref().unwrap().len(), 1, "{id}");
+        }
+        let old = catalog.entry("google-workspace").unwrap();
+        assert_eq!(old.replaced_by.as_deref(), Some("google"));
+    }
+
     #[test]
     fn the_bundled_notion_entry_is_hosted_and_has_tested_defaults() {
         let catalog = load().unwrap();
@@ -1299,7 +1523,8 @@ mod tests {
             Acquisition::Remote {
                 url: "https://mcp.notion.com/mcp".into(),
                 scopes: None,
-                sign_in_first: None
+                sign_in_first: None,
+                edit_scopes: None
             }
         );
         // Both seen in the live sign-in of 2026-11-29 (#1452), out of 77.
@@ -1315,7 +1540,8 @@ mod tests {
             Acquisition::Remote {
                 url: "https://api.suno.com/mcp".into(),
                 scopes: None,
-                sign_in_first: None
+                sign_in_first: None,
+                edit_scopes: None
             }
         );
         // All six among the 61 tools of the live sign-in of 2026-11-29
@@ -1365,7 +1591,8 @@ mod tests {
             Acquisition::Remote {
                 url: "https://mcp.sentry.dev/mcp".into(),
                 scopes: None,
-                sign_in_first: None
+                sign_in_first: None,
+                edit_scopes: None
             }
         );
         // All eight seen, each marked read-only, among the 77 tools of the
@@ -1395,7 +1622,8 @@ mod tests {
             Acquisition::Remote {
                 url: "https://mcp.linear.app/mcp".into(),
                 scopes: None,
-                sign_in_first: None
+                sign_in_first: None,
+                edit_scopes: None
             }
         );
         // All eight seen, each marked read-only, among the 70 tools of the
@@ -1425,7 +1653,8 @@ mod tests {
             Acquisition::Remote {
                 url: "https://api.githubcopilot.com/mcp/".into(),
                 scopes: None,
-                sign_in_first: None
+                sign_in_first: None,
+                edit_scopes: None
             }
         );
         // All nine were among the 46 tools, each marked read-only, in the
@@ -1476,6 +1705,7 @@ mod tests {
             provenance: None,
             blocked_versions: Vec::new(),
             terms: None,
+            replaced_by: None,
         }
     }
 

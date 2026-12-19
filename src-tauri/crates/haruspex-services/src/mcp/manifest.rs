@@ -172,7 +172,7 @@ fn set_version(acquisition: &mut Acquisition, to: String) {
         | Acquisition::Pypi { version, .. }
         | Acquisition::Binary { version, .. } => *version = to,
         // Never installed, so never given a version to record.
-        Acquisition::Remote { .. } => {}
+        Acquisition::Remote { .. } | Acquisition::Suite { .. } => {}
     }
 }
 
@@ -187,7 +187,7 @@ fn version_on_disk(dir: &Path, acquisition: &Acquisition) -> Option<String> {
         }
         Acquisition::Pypi { package, .. } => pypi_version(&dir.join("venv"), package),
         // A release asset carries no version we could read back.
-        Acquisition::Binary { .. } | Acquisition::Remote { .. } => None,
+        Acquisition::Binary { .. } | Acquisition::Remote { .. } | Acquisition::Suite { .. } => None,
     }
 }
 
@@ -257,7 +257,7 @@ fn backfill_package_files(dir: &Path, entry: &CatalogEntry) -> Vec<String> {
             .to_vec(),
         Acquisition::Pypi { .. } => vec!["venv".to_string()],
         // Never installed, so there is no directory to account for.
-        Acquisition::Remote { .. } => Vec::new(),
+        Acquisition::Remote { .. } | Acquisition::Suite { .. } => Vec::new(),
         Acquisition::Binary { .. } => {
             let placed: Vec<&str> = entry
                 .setup
@@ -310,6 +310,7 @@ mod tests {
             provenance: None,
             blocked_versions: Vec::new(),
             terms: None,
+            replaced_by: None,
         }
     }
 

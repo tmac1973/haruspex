@@ -148,6 +148,30 @@ describe('signing in', () => {
 		screen.getByText('http://127.0.0.1:53682/callback');
 	});
 
+	it("opens Google's form without repeating what it says", async () => {
+		vi.mocked(invoke).mockRejectedValue('SIGN_IN_REQUIRED:Google Drive needs you to sign in.');
+		render(McpServerRow, {
+			props: {
+				config: remote({
+					id: 'row-remote-google',
+					label: 'Google Drive',
+					source: { kind: 'remote', url: 'https://drivemcp.googleapis.com/mcp/v1' }
+				}),
+				entry: null,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByRole('button', { name: 'Start' }).click();
+		const signIn = await screen.findByRole('button', { name: 'Sign in' });
+		vi.mocked(invoke).mockRejectedValue(
+			"Google Drive doesn't let apps register themselves. Register Haruspex with it, then enter the app's details under Your own app."
+		);
+		signIn.click();
+		await screen.findByLabelText('Client JSON file');
+		expect(screen.queryByText(/doesn't let apps register themselves/)).toBeNull();
+	});
+
 	it('says when it signs in as the user’s own app', async () => {
 		render(McpServerRow, {
 			props: {

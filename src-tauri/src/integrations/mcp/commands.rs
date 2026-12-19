@@ -652,7 +652,7 @@ pub async fn mcp_remote_sign_in(
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
     oauth::sign_in(
-        oauth::Whose::instance(&config.id),
+        oauth::Whose::of(&config),
         url,
         &config.label,
         &oauth::catalog_scopes(&config),
@@ -681,7 +681,7 @@ pub async fn mcp_remote_sign_out(
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
     oauth::sign_out(
-        oauth::Whose::instance(&config.id),
+        oauth::Whose::of(&config),
         url,
         proxy.as_ref(),
         config.proxy_use,

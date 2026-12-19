@@ -253,7 +253,7 @@ impl McpInstaller {
                 ]);
                 run_to_completion(install, "uv pip install").await
             }
-            Acquisition::Remote { .. } => not_hosted(entry),
+            Acquisition::Remote { .. } | Acquisition::Suite { .. } => not_hosted(entry),
             Acquisition::Binary {
                 repo,
                 version,
@@ -901,7 +901,7 @@ pub fn catalog_spawn_config(
             Vec::new(),
         ),
         Acquisition::Binary { executable, .. } => (dir.join(exe_name(executable)), Vec::new()),
-        Acquisition::Remote { .. } => {
+        Acquisition::Remote { .. } | Acquisition::Suite { .. } => {
             return Err(format!(
                 "{} is hosted by its service and is not spawned",
                 entry.name
@@ -1051,7 +1051,7 @@ fn make_executable(path: &Path) -> Result<(), String> {
 /// says what to do instead.
 fn not_hosted(entry: &CatalogEntry) -> Result<(), String> {
     match entry.acquisition {
-        Acquisition::Remote { .. } => Err(format!(
+        Acquisition::Remote { .. } | Acquisition::Suite { .. } => Err(format!(
             "{} is hosted by its service: add it as a remote server, there is nothing to install",
             entry.name
         )),
@@ -1251,6 +1251,8 @@ mod tests {
             access: Default::default(),
             shared: false,
             owner: None,
+            sign_in_group: None,
+            oauth_scopes: None,
         }
     }
 

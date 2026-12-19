@@ -348,6 +348,17 @@ fn remote_server(
     Ok((config, saved(db).proxy))
 }
 
+/// What remote server `id`'s waiting sign-in is filed under: its sign-in
+/// group's key when it shares one (`mcp::oauth::Whose::of`), else its id.
+pub fn sign_in_key(
+    db: &InstanceDb,
+    own: Option<(&str, &UserDb)>,
+    id: &str,
+) -> Result<String, String> {
+    let (config, _) = remote_server(db, own, id)?;
+    Ok(crate::mcp::oauth::Whose::of(&config).id.to_string())
+}
+
 /// Start a stored remote server's sign-in for a browser at `origin`, with
 /// the stored proxy: the instance's server, or with `own` the caller's own.
 /// See `mcp::oauth::start_from_browser`.

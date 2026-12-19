@@ -221,6 +221,21 @@ pub struct McpServerConfig {
     #[serde(skip)]
     #[ts(skip)]
     pub owner: Option<String>,
+
+    /// The sign-in this remote server shares with others added from the
+    /// same suite card (`catalog::Acquisition::Suite`): its OAuth client and
+    /// tokens are kept under this key instead of the server's own id, so
+    /// signing in to one signs in to them all (`oauth::Whose::of`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in_group: Option<String>,
+
+    /// What its sign-in asks for, chosen when it was added: a suite's
+    /// members ask for every member's scopes at the access picked. Absent,
+    /// the catalog entry's reading scopes apply (`oauth::catalog_scopes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub oauth_scopes: Option<Vec<String>>,
 }
 
 /// By hand, so a `{:?}` in a log or an error shows which secrets are set but
@@ -241,6 +256,8 @@ impl std::fmt::Debug for McpServerConfig {
             access,
             shared,
             owner,
+            sign_in_group,
+            oauth_scopes,
         } = self;
         let secrets: BTreeMap<&str, &str> = secrets
             .iter()
@@ -260,6 +277,8 @@ impl std::fmt::Debug for McpServerConfig {
             .field("access", access)
             .field("shared", shared)
             .field("owner", owner)
+            .field("sign_in_group", sign_in_group)
+            .field("oauth_scopes", oauth_scopes)
             .finish()
     }
 }
@@ -398,6 +417,8 @@ mod tests {
             access: McpServerAccess::default(),
             shared: false,
             owner: None,
+            sign_in_group: None,
+            oauth_scopes: None,
         }
     }
 

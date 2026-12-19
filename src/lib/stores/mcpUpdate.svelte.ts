@@ -320,7 +320,7 @@ async function swapIn(a: Attempt): Promise<void> {
 		forgetServerApprovals(a.id);
 		// Only an installed entry is ever updated; a hosted one has no version.
 		const acq = a.entry.acquisition;
-		const version = acq.kind === 'remote' ? '' : acq.version;
+		const version = 'version' in acq ? acq.version : '';
 		results[a.id] = updatedText(version, a.toolsBefore, toolsAfter);
 	} catch (e) {
 		results[a.id] = failed(a, e);

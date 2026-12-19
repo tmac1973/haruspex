@@ -68,6 +68,7 @@ const ORDER = [
 	'textures',
 	'integrations',
 	'mcp-servers',
+	'google-workspace',
 	'email',
 	'cameras',
 	'camera-chat',

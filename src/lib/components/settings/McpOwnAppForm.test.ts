@@ -76,4 +76,58 @@ describe('the own-app form', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await screen.findByText('Use a port from 1024 to 65535.');
 	});
+
+	it("reads a Google desktop client's file, with no redirect or port to set", async () => {
+		const onchange = vi.fn();
+		const config = remote({
+			label: 'Google Drive',
+			source: { kind: 'remote', url: 'https://drivemcp.googleapis.com/mcp/v1' },
+			signInGroup: 'g1'
+		});
+		render(McpOwnAppForm, { props: { config, onchange, ondone: () => {} } });
+		expect(screen.queryByText(/127\.0\.0\.1/)).toBeNull();
+		expect(screen.queryByLabelText('Callback port')).toBeNull();
+
+		const file = new File(
+			[
+				JSON.stringify({
+					installed: { client_id: 'c.apps.googleusercontent.com', client_secret: 's' }
+				})
+			],
+			'client.json',
+			{ type: 'application/json' }
+		);
+		await fireEvent.change(screen.getByLabelText('Client JSON file'), {
+			target: { files: [file] }
+		});
+		await vi.waitFor(() =>
+			expect((screen.getByLabelText('Client ID') as HTMLInputElement).value).toBe(
+				'c.apps.googleusercontent.com'
+			)
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await vi.waitFor(() =>
+			expect(invoke).toHaveBeenCalledWith('mcp_remote_set_own_app', {
+				id: 'g1',
+				clientId: 'c.apps.googleusercontent.com',
+				clientSecret: 's',
+				port: 53682
+			})
+		);
+	});
+
+	it("refuses a Google web client's file", async () => {
+		const config = remote({
+			source: { kind: 'remote', url: 'https://drivemcp.googleapis.com/mcp/v1' }
+		});
+		render(McpOwnAppForm, { props: { config, onchange: () => {}, ondone: () => {} } });
+		const file = new File(
+			[JSON.stringify({ web: { client_id: 'c', client_secret: 's' } })],
+			'w.json'
+		);
+		await fireEvent.change(screen.getByLabelText('Client JSON file'), {
+			target: { files: [file] }
+		});
+		await screen.findByText('That is a web client. Make a Desktop app client and choose its file.');
+	});
 });

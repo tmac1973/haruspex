@@ -78,4 +78,17 @@ access: McpServerAccess,
  * (`haruspex_core::tools::mcp::access::server_usable`). Means nothing
  * on the desktop.
  */
-shared?: boolean, };
+shared?: boolean, 
+/**
+ * The sign-in this remote server shares with others added from the
+ * same suite card (`catalog::Acquisition::Suite`): its OAuth client and
+ * tokens are kept under this key instead of the server's own id, so
+ * signing in to one signs in to them all (`oauth::Whose::of`).
+ */
+signInGroup?: string, 
+/**
+ * What its sign-in asks for, chosen when it was added: a suite's
+ * members ask for every member's scopes at the access picked. Absent,
+ * the catalog entry's reading scopes apply (`oauth::catalog_scopes`).
+ */
+oauthScopes?: Array<string>, };
