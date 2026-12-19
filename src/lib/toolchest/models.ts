@@ -53,6 +53,24 @@ export interface ToolchestInstance {
 	 * (ACE Music's link to acemusic.ai); absent when it asks for none.
 	 */
 	attribution?: AudioCredit | null;
+	/** What a music instance says it takes; null for any other kind. */
+	music?: MusicMeta | null;
+}
+
+/**
+ * What a music instance says about itself (llama-toolchest#969). Each is
+ * null from a build that doesn't say, so a missing field reads as "older
+ * toolchest", not "no".
+ */
+export interface MusicMeta {
+	/** It takes an uploaded song: a source to work on, or a style reference. */
+	uploads: boolean | null;
+	/** Its `cover` takes an ABC score, and it keeps one per job. */
+	score: boolean | null;
+	/** The longest song it makes, in seconds. */
+	maxSeconds: number | null;
+	/** The most one request (score, lyrics and caption) may hold. */
+	maxRequestBytes: number | null;
 }
 
 /** What a video instance makes by default, and the most it can. */
@@ -190,6 +208,16 @@ function vupscaleLimits(v: unknown, scale: number | null): VupscaleLimits {
 	};
 }
 
+function musicMeta(meta: Record<string, unknown>): MusicMeta {
+	const bool = (v: unknown) => (typeof v === 'boolean' ? v : null);
+	return {
+		uploads: bool(meta.uploads),
+		score: bool(meta.score),
+		maxSeconds: num(meta.max_duration),
+		maxRequestBytes: num(meta.max_request_bytes)
+	};
+}
+
 /** Builds before `meta.api` existed had these routes and no others. */
 const OLD_API: Record<ListedKind, string[]> = {
 	image: ['images.sync'],
@@ -225,7 +253,8 @@ export function parseGenerationModels(json: unknown, kind: ListedKind): Toolches
 				vupscale: kind === 'vupscale' ? vupscaleLimits(meta.vupscale, num(meta.scale)) : null,
 				licence: known?.licence ?? 'unknown',
 				commercialUse: known ? known.commercial : null,
-				attribution: attributionOf(meta.attribution)
+				attribution: attributionOf(meta.attribution),
+				music: kind === 'music' ? musicMeta(meta) : null
 			};
 		})
 		.filter((i) => i.id !== '');

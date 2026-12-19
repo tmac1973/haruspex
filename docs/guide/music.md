@@ -18,7 +18,7 @@ A server you probe is kept under **Saved servers**.
 
 ## Use more than one model
 
-Add ACE Music for new songs and an ACE-Step base model for changes, say. Each row says what its model can do. A song goes to the first model in the list that can make it; a switched-off model is skipped. With two or more, the assistant can name one ("use the XL base model").
+Add ACE Music for new songs and an ACE-Step base model for changes, say. Each row says what its model can do. A song goes to the first model that can make it, and that long if one can; a switched-off model is skipped. With two or more, the assistant can name one ("use the XL base model").
 
 ### Set up llama-toolchest
 
@@ -36,13 +36,13 @@ Enter the **Server address** of ace-server itself (`http://host:8083`). Press **
 
 Under **Songs**, **Make a test clip** makes a 10-second instrumental on the first model and plays it. Progress shows your place in the queue (llama-toolchest only), then **Composing** and **Synthesizing**. **Stop** cancels it.
 
-**Default length** is how long a song is when a request doesn't say: 30 seconds unless you change it, from 5 to 240.
+**Default length** is how long a song is when a request doesn't say: 30 seconds unless you change it, from 5 to 600.
 
 ## Make a song in Chat
 
 Ask for one: "a 45-second lo-fi track about rain", or give lyrics. The assistant writes style tags and lyrics. It plays in the answer, and starting it stops read-aloud. Stopping the reply cancels the song on the server.
 
-You can ask for a length (5 to 240 seconds), tempo, key, time signature, language, or WAV. The seed is noted, so "the same, but faster" keeps the rest.
+You can ask for a length (5 to 600 seconds), tempo, key, time signature, language, or WAV. The seed is noted, so "the same, but faster" keeps the rest.
 
 With a working folder set in Chat, the assistant can also save the song there: ask "save it as rain.mp3", then or later. You're asked before an existing file is replaced.
 
@@ -80,7 +80,7 @@ Haruspex keeps its own copy of each song and deletes it from llama-toolchest. A 
 
 - With ace-server, the server's own settings (steps, guidance) are used; Haruspex doesn't change them.
 - Players use your system's default audio output, not the device in Settings → Audio.
-- A new song can't be longer than 240 seconds; a changed one can be up to 600.
+- A new song is at most 600 seconds, or its model's own limit (240 when it doesn't say).
 - A short song can come out a little short.
 
 ## What has been tested

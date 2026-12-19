@@ -293,6 +293,21 @@ describe('llama-toolchest music on ACE Music', () => {
 		expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'toolchest_upload')).toBe(false);
 	});
 
+	it('reads what toolchest says over the guess: its uploads, score and longest song', async () => {
+		const models = aceMusicModels();
+		for (const m of models.data) {
+			if (m.meta?.kind === 'music') {
+				Object.assign(m.meta, { uploads: true, score: true, max_duration: 600 });
+			}
+		}
+		use(jobRoutes({ 'GET /v1/models': models }));
+		expect(await backend().capabilities()).toMatchObject({
+			uploads: true,
+			score: true,
+			maxSeconds: 600
+		});
+	});
+
 	it('takes songs on ACE-Step, and stores no credit for it', async () => {
 		use(jobRoutes());
 		expect((await backend().capabilities()).uploads).toBe(true);

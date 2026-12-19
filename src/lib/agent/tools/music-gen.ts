@@ -35,7 +35,7 @@ import { MusicBackendError, type MusicRequest } from '#lib/music/index.ts';
 import type { MusicProgress, MusicResult } from '#lib/music/types.ts';
 import { describeMusicProgress } from '#lib/music/progress.ts';
 import { musicEntries, musicServedBy } from '#lib/music/entries.ts';
-import { needOf, refusalFor, routeMusic } from '#lib/music/route.ts';
+import { fitLength, needOf, refusalFor, routeMusic } from '#lib/music/route.ts';
 import { musicCapabilityLine } from '#lib/music/capabilityLine.ts';
 import { resolveSong } from '#lib/agent/tools/_musicSource.ts';
 import { canRunInBackground } from '#lib/agent/tools/_imageJob.ts';
@@ -50,7 +50,8 @@ import { trimmed } from '#lib/utils/coerce.ts';
 import { titleFromText } from '#lib/utils/format.ts';
 
 export const MIN_SECONDS = 5;
-export const MAX_SECONDS = 240;
+/** The longest any model makes; each model's own limit is applied once it is chosen. */
+export const MAX_SECONDS = 600;
 
 /** What a request asked for, cleaned, with what was changed on the way. */
 export interface MusicArgs {
@@ -73,11 +74,11 @@ function formatOfPath(path: string): 'mp3' | 'wav' | null | 'bad' {
 	return ext === 'mp3' || ext === 'wav' ? ext : 'bad';
 }
 
-/** The length asked for, or the default, clamped to 5–240 with a note if it moved. */
+/** The length asked for, or the default, clamped to 5–600 with a note if it moved. */
 function lengthOf(raw: unknown, defaultSec: number, notes: string[]): number {
 	const asked = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : defaultSec;
 	const clamped = Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, asked));
-	if (clamped !== asked) notes.push(`Length set to ${clamped} s (5–240).`);
+	if (clamped !== asked) notes.push(`Length set to ${clamped} s (5–${MAX_SECONDS}).`);
 	return clamped;
 }
 
@@ -172,6 +173,8 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 	const tick = setInterval(show, 1000);
 	let made: MusicResult;
 	let servedBy: string;
+	const req = { ...args.req, seed };
+	const notes = [...args.notes];
 	try {
 		show();
 		const routed = await routeMusic(needOf(args.req), {
@@ -179,18 +182,17 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 			signal: ctx.signal
 		});
 		servedBy = musicServedBy(routed.entry);
-		made = await routed.backend.generate(
-			{ ...args.req, seed },
-			{
-				signal: ctx.signal,
-				conversationId: ctx.conversationId,
-				codeSessionId: ctx.codeSessionId,
-				onProgress: (p) => {
-					latest = p;
-					show();
-				}
+		const fitted = fitLength(req, routed);
+		if (fitted) notes.push(fitted);
+		made = await routed.backend.generate(req, {
+			signal: ctx.signal,
+			conversationId: ctx.conversationId,
+			codeSessionId: ctx.codeSessionId,
+			onProgress: (p) => {
+				latest = p;
+				show();
 			}
-		);
+		});
 	} catch (e) {
 		if (e instanceof MusicBackendError && e.kind === 'cancelled') throw e;
 		return toolResult(toolError(`Could not make it: ${errMessage(e)}`));
@@ -198,7 +200,7 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 		clearInterval(tick);
 	}
 
-	const checked = await measuredSong(made, args.req.durationSec);
+	const checked = await measuredSong(made, req.durationSec);
 	made = checked.made;
 	const title = args.req.title;
 	let saved: string | null = null;
@@ -211,7 +213,7 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 			made: { ...made, servedBy },
 			title,
 			saved,
-			notes: [...args.notes, ...checked.notes]
+			notes: [...notes, ...checked.notes]
 		}),
 		artifacts: [{ kind: 'audio', mime: made.mime, src: made.url, title }]
 	};
@@ -286,7 +288,8 @@ registerTool({
 					},
 					duration_seconds: {
 						type: 'number',
-						description: 'Length, 5 to 240. Default from Settings → Music generation.'
+						description:
+							'Length, 5 to 600; a model that makes shorter songs makes its longest. Default from Settings → Music generation.'
 					},
 					bpm: { type: 'integer', description: 'Tempo, 40 to 220. Omit to let it choose.' },
 					key: { type: 'string', description: 'Key, e.g. "C major". Omit to let it choose.' },

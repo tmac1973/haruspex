@@ -52,13 +52,17 @@ export function uploadsOf(req: MusicRequest): UploadFile[] {
 }
 
 /**
- * Whether a model takes a song sent with a request. ACE Music, the one that
- * lists `retake`, refuses every upload: it covers only songs it made itself.
- * Rust's `takes_songs` is the same rule.
+ * Whether a model takes a song sent with a request: what toolchest says
+ * (`meta.uploads`), else the guess for a build that doesn't say: ACE Music,
+ * the one that lists `retake`, refuses every upload. Rust's `takes_songs` is
+ * the same rule.
  */
-export function takesSongs(listed: string[]): boolean {
-	return !listed.includes('retake');
+export function takesSongs(listed: string[], said: boolean | null = null): boolean {
+	return said ?? !listed.includes('retake');
 }
+
+/** The longest new song a model makes when it doesn't say. */
+export const DEFAULT_MAX_SECONDS = 240;
 
 /** Why a song can't go with a request to such a model. Rust's `NO_SONGS`. */
 export const NO_SONGS =

@@ -137,4 +137,38 @@ describe('parseGenerationModels', () => {
 		expect(read({ url: 'https://acemusic.ai' })).toBeNull();
 		expect(read(undefined)).toBeNull();
 	});
+
+	it('reads what a music model says it takes, and null where an older build says nothing', () => {
+		const json = {
+			data: [
+				{
+					id: 'acemusic-v1-flash',
+					owned_by: 'llama-toolchest',
+					meta: {
+						kind: 'music',
+						state: 'stopped',
+						tasks: ['text2music', 'cover', 'retake'],
+						uploads: false,
+						score: true,
+						max_duration: 600,
+						max_request_bytes: 64000
+					}
+				},
+				{ id: 'old', owned_by: 'llama-toolchest', meta: { kind: 'music', state: 'running' } }
+			]
+		};
+		const [said, old] = parseGenerationModels(json, 'music');
+		expect(said.music).toEqual({
+			uploads: false,
+			score: true,
+			maxSeconds: 600,
+			maxRequestBytes: 64000
+		});
+		expect(old.music).toEqual({
+			uploads: null,
+			score: null,
+			maxSeconds: null,
+			maxRequestBytes: null
+		});
+	});
 });

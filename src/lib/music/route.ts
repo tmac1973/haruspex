@@ -18,6 +18,7 @@ import {
 	type MusicRequest,
 	type MusicTask
 } from '#lib/music/types.ts';
+import { DEFAULT_MAX_SECONDS } from '#lib/music/tasks.ts';
 import { hostOf } from '#lib/toolchest/client.ts';
 import { couldNotStart } from '#lib/toolchest/startFailure.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -27,6 +28,12 @@ export interface MusicNeed {
 	task: MusicTask;
 	/** A song goes with it: a source to work on, or a style reference. */
 	uploads: boolean;
+	/**
+	 * How long a new song is to be. A model that makes one that long is
+	 * preferred, but one that can't still takes it, made as long as it can
+	 * (`fitLength`).
+	 */
+	seconds?: number;
 }
 
 export const NOT_SET_UP =
@@ -35,8 +42,35 @@ export const NOT_SET_UP =
 const SECTION = 'Settings → Music generation';
 
 /** What `req` needs. */
-export function needOf(req: Pick<MusicRequest, 'task' | 'source' | 'reference'>): MusicNeed {
-	return { task: req.task ?? 'text2music', uploads: !!(req.source || req.reference) };
+export function needOf(
+	req: Pick<MusicRequest, 'task' | 'source' | 'reference'> & { durationSec?: number }
+): MusicNeed {
+	const task = req.task ?? 'text2music';
+	return {
+		task,
+		uploads: !!(req.source || req.reference),
+		...(task === 'text2music' && req.durationSec ? { seconds: req.durationSec } : {})
+	};
+}
+
+/** The longest new song `caps` says its model makes. */
+export function maxSecondsOf(caps: MusicCaps): number {
+	return caps.maxSeconds ?? DEFAULT_MAX_SECONDS;
+}
+
+function longEnough(caps: MusicCaps, need: MusicNeed): boolean {
+	return !need.seconds || need.seconds <= maxSecondsOf(caps);
+}
+
+/**
+ * Shorten `req` to the longest song the routed model makes; the note that
+ * says so, or null when it fits.
+ */
+export function fitLength(req: { durationSec: number }, routed: RoutedMusic): string | null {
+	const most = maxSecondsOf(routed.caps);
+	if (req.durationSec <= most) return null;
+	req.durationSec = most;
+	return `Length set to ${most} s, the longest ${routed.entry.name} makes.`;
 }
 
 /** How a sentence says a model can't run each task. */
@@ -133,10 +167,14 @@ export interface RoutedMusic {
 	caps: MusicCaps;
 }
 
-/** The entries worth asking, in order: those known to be able, then those no probe has answered for. */
+/**
+ * The entries worth asking, in order: those known to be able (those long
+ * enough first), then those no probe has answered for.
+ */
 function candidates(need: MusicNeed): MusicModelEntry[] {
 	const list = musicEntries();
 	const able = list.filter((e) => e.caps && meetsNeed(e.caps, need));
+	able.sort((a, b) => Number(longEnough(b.caps!, need)) - Number(longEnough(a.caps!, need)));
 	const unknown = list.filter((e) => !e.caps);
 	return [...able, ...unknown];
 }
@@ -167,6 +205,24 @@ async function routeNamed(
 	return { entry, ...ready };
 }
 
+/** Add the models known to be unable, which were never asked: they still say why. */
+function addKnownUnable(
+	need: MusicNeed,
+	unable: { entry: MusicModelEntry; caps: MusicCaps }[],
+	reasons: { entry: MusicModelEntry; reason: string }[]
+): void {
+	for (const entry of musicEntries()) {
+		if (
+			entry.caps &&
+			!meetsNeed(entry.caps, need) &&
+			!reasons.some((r) => r.entry.id === entry.id)
+		) {
+			unable.push({ entry, caps: entry.caps });
+			reasons.push({ entry, reason: cant(cantDo(entry.caps, need)) });
+		}
+	}
+}
+
 /**
  * The model that makes a song needing `need`: `named`, or the first that can.
  * Throws the not-set-up sentence for an empty list, what's missing when every
@@ -180,12 +236,15 @@ export async function routeMusic(
 	if (opts.named) return routeNamed(opts.named, need, opts.signal);
 	const reasons: { entry: MusicModelEntry; reason: string }[] = [];
 	const unable: { entry: MusicModelEntry; caps: MusicCaps }[] = [];
+	// One that can, but not that long: taken when none longer can.
+	let short: RoutedMusic | null = null;
 	for (const entry of candidates(need)) {
 		try {
 			const ready = await readyMusicEntry(entry, opts.signal);
 			const missing = cantDo(ready.caps, need);
 			if (missing.length > 0) throw new CannotDo(ready.caps, missing);
-			return { entry, ...ready };
+			if (longEnough(ready.caps, need)) return { entry, ...ready };
+			short ??= { entry, ...ready };
 		} catch (e) {
 			if (e instanceof CannotDo) {
 				unable.push({ entry, caps: e.caps });
@@ -196,17 +255,8 @@ export async function routeMusic(
 			reasons.push({ entry, reason: errMessage(e).replace(/\.$/, '') });
 		}
 	}
-	// Known unable ones were never asked; they still say why.
-	for (const entry of musicEntries()) {
-		if (
-			entry.caps &&
-			!meetsNeed(entry.caps, need) &&
-			!reasons.some((r) => r.entry.id === entry.id)
-		) {
-			unable.push({ entry, caps: entry.caps });
-			reasons.push({ entry, reason: cant(cantDo(entry.caps, need)) });
-		}
-	}
+	if (short) return short;
+	addKnownUnable(need, unable, reasons);
 	if (unable.length === musicEntries().length) {
 		throw new MusicBackendError('rejected', noneCanSay(need, unable));
 	}

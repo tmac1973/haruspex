@@ -37,6 +37,10 @@ export interface MusicCaps {
 	tasks: MusicTask[];
 	/** It takes a song sent with a request (a source or a style reference). */
 	uploads: boolean;
+	/** Its `cover` takes an ABC score of the user's own. */
+	score?: boolean;
+	/** The longest new song it makes, in seconds; `DEFAULT_MAX_SECONDS` when it doesn't say. */
+	maxSeconds?: number;
 	/** What its songs must show, as its licence asks. */
 	credit?: AudioCredit;
 }

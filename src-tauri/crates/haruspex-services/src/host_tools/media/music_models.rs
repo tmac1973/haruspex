@@ -23,6 +23,23 @@ pub struct Caps {
     pub tasks: Vec<String>,
     /// It takes a song sent with a request.
     pub uploads: bool,
+    /// The longest new song it makes, in seconds, when it says.
+    pub max_seconds: Option<i64>,
+}
+
+/// The longest new song a model makes when it doesn't say
+/// (`DEFAULT_MAX_SECONDS`).
+pub const DEFAULT_MAX_SECONDS: i64 = 240;
+
+impl Caps {
+    /// The longest new song its model makes (`maxSecondsOf`).
+    pub fn max_seconds(&self) -> i64 {
+        self.max_seconds.unwrap_or(DEFAULT_MAX_SECONDS)
+    }
+
+    fn long_enough(&self, need: Need) -> bool {
+        need.seconds.is_none_or(|s| s <= self.max_seconds())
+    }
 }
 
 /// One music model on one server.
@@ -45,15 +62,60 @@ pub struct Need<'a> {
     pub task: &'a str,
     /// A song goes with it: a source to work on, or a style reference.
     pub uploads: bool,
+    /// How long a new song is to be: a model that makes one that long is
+    /// preferred, but one that can't still takes it, as long as it can.
+    pub seconds: Option<i64>,
 }
 
-impl Need<'_> {
+impl<'a> Need<'a> {
     /// A new song from a description, with a style reference or not.
     pub fn new_song(uploads: bool) -> Self {
         Need {
             task: "text2music",
             uploads,
+            seconds: None,
         }
+    }
+
+    /// A task on a song that goes with it.
+    pub fn edit(task: &'a str) -> Self {
+        Need {
+            task,
+            uploads: true,
+            seconds: None,
+        }
+    }
+
+    /// The same, `seconds` long.
+    pub fn lasting(self, seconds: i64) -> Self {
+        Need {
+            seconds: Some(seconds),
+            ..self
+        }
+    }
+}
+
+/// The model chosen for a song, its server, and what it can do.
+#[derive(Clone, Debug)]
+pub struct Picked {
+    pub entry: Entry,
+    pub place: Place,
+    pub caps: Caps,
+}
+
+impl Picked {
+    /// Shorten `seconds` to the longest song this model makes (`fitLength`):
+    /// the note that says so, when it moved.
+    pub fn fit_length(&self, seconds: &mut i64) -> Option<String> {
+        let most = self.caps.max_seconds();
+        if *seconds <= most {
+            return None;
+        }
+        *seconds = most;
+        Some(format!(
+            "Length set to {most} s, the longest {} makes.",
+            self.entry.name
+        ))
     }
 }
 
@@ -91,6 +153,7 @@ fn read_caps(v: &Value) -> Option<Caps> {
     Some(Caps {
         tasks,
         uploads: v.get("uploads").and_then(Value::as_bool).unwrap_or(true),
+        max_seconds: v.get("maxSeconds").and_then(Value::as_i64),
     })
 }
 
@@ -222,23 +285,28 @@ pub async fn caps_of(place: &Place) -> Result<Caps, String> {
             Ok(Caps {
                 tasks: ready.tasks,
                 uploads: ready.takes_songs,
+                max_seconds: ready.max_seconds,
             })
         }
         Place::Ace(server) => Ok(Caps {
             tasks: ready_tasks(server).await?,
             uploads: true,
+            max_seconds: None,
         }),
     }
 }
 
-/// The entry worth asking for `need`, in order: those known to be able,
-/// then those no probe has answered for.
+/// The entry worth asking for `need`, in order: those known to be able
+/// (those long enough first), then those no probe has answered for.
 fn candidates(on: &[Entry], need: Need) -> Vec<Entry> {
-    let able = on
+    let mut able: Vec<&Entry> = on
         .iter()
-        .filter(|e| e.caps.as_ref().is_some_and(|c| cant_do(c, need).is_empty()));
+        .filter(|e| e.caps.as_ref().is_some_and(|c| cant_do(c, need).is_empty()))
+        .collect();
+    able.sort_by_key(|e| !e.caps.as_ref().is_some_and(|c| c.long_enough(need)));
     let unknown = on.iter().filter(|e| e.caps.is_none());
-    able.chain(unknown)
+    able.into_iter()
+        .chain(unknown)
         .filter(|e| runs_here(&e.backend))
         .cloned()
         .collect()
@@ -288,7 +356,7 @@ async fn pick_named(
     on: &[Entry],
     name: &str,
     need: Need<'_>,
-) -> Result<(Entry, Place), String> {
+) -> Result<Picked, String> {
     let Some(entry) = on.iter().find(|e| e.name == name) else {
         let names: Vec<&str> = on.iter().map(|e| e.name.as_str()).collect();
         return Err(format!(
@@ -305,17 +373,17 @@ async fn pick_named(
     if !missing.is_empty() {
         return Err(format!("{} {}.", entry.name, cant(&missing)));
     }
-    Ok((entry.clone(), place))
+    Ok(Picked {
+        entry: entry.clone(),
+        place,
+        caps,
+    })
 }
 
 /// The model that makes a song needing `need`: `named`, or the first that
 /// can (`routeMusic`). The not-set-up sentence for an empty list, what is
 /// missing when every model answered and none can, or each model's reason.
-pub async fn pick(
-    db: &InstanceDb,
-    need: Need<'_>,
-    named: Option<&str>,
-) -> Result<(Entry, Place), String> {
+pub async fn pick(db: &InstanceDb, need: Need<'_>, named: Option<&str>) -> Result<Picked, String> {
     let on = entries_on(db);
     if on.is_empty() {
         return Err(format!(
@@ -327,16 +395,28 @@ pub async fn pick(
     }
     let mut unable: Vec<(Entry, Caps)> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
+    // One that can, but not that long: taken when none longer can.
+    let mut short: Option<Picked> = None;
     for entry in candidates(&on, need) {
         let place = place_of(db, &entry).await;
         match caps_of(&place).await {
-            Ok(caps) if cant_do(&caps, need).is_empty() => return Ok((entry, place)),
+            Ok(caps) if cant_do(&caps, need).is_empty() => {
+                let long_enough = caps.long_enough(need);
+                let picked = Picked { entry, place, caps };
+                if long_enough {
+                    return Ok(picked);
+                }
+                short.get_or_insert(picked);
+            }
             Ok(caps) => {
                 reasons.push(format!("{}: {}", entry.name, cant(&cant_do(&caps, need))));
                 unable.push((entry, caps));
             }
             Err(e) => reasons.push(format!("{}: {}", entry.name, e.trim_end_matches('.'))),
         }
+    }
+    if let Some(picked) = short {
+        return Ok(picked);
     }
     // Known unable ones were never asked; they still say why.
     for entry in &on {
@@ -388,7 +468,8 @@ mod tests {
             all[0].caps,
             Some(Caps {
                 tasks: vec!["text2music".into(), "cover".into()],
-                uploads: false
+                uploads: false,
+                max_seconds: None
             })
         );
         assert!(all[1].disabled && all[1].caps.is_none());
@@ -420,6 +501,7 @@ mod tests {
         let ace_music = Caps {
             tasks: vec!["text2music".into(), "cover".into()],
             uploads: false,
+            max_seconds: Some(600),
         };
         assert!(cant_do(&ace_music, Need::new_song(false)).is_empty());
         assert_eq!(
@@ -427,13 +509,7 @@ mod tests {
             vec!["take a song to work from"]
         );
         assert_eq!(
-            cant_do(
-                &ace_music,
-                Need {
-                    task: "repaint",
-                    uploads: true
-                }
-            ),
+            cant_do(&ace_music, Need::edit("repaint")),
             vec!["redo or extend a song", "take a song to work from"]
         );
     }
@@ -446,16 +522,7 @@ mod tests {
             { "id": "b", "name": "turbo", "backend": "ace-server", "url": "http://127.0.0.1:9",
               "model": "", "caps": caps(&["text2music", "cover", "repaint"], true) }
         ]}));
-        let err = pick(
-            &db,
-            Need {
-                task: "lego",
-                uploads: true,
-            },
-            None,
-        )
-        .await
-        .unwrap_err();
+        let err = pick(&db, Need::edit("lego"), None).await.unwrap_err();
         assert_eq!(
             err,
             "None of the music models in Settings → Music generation can add an instrument. \
@@ -468,6 +535,51 @@ mod tests {
             err,
             "There is no music model called nope. The models are: acemusic, turbo."
         );
+    }
+
+    #[test]
+    fn a_model_that_makes_songs_that_long_is_asked_first() {
+        let (_dir, db) = db_with(json!({ "musicModels": [
+            { "id": "turbo", "name": "turbo", "backend": "llama-toolchest",
+              "caps": caps(&["text2music"], true) },
+            { "id": "long", "name": "long", "backend": "llama-toolchest",
+              "caps": { "tasks": ["text2music"], "uploads": false, "maxSeconds": 600 } }
+        ]}));
+        let on = entries_on(&db);
+        let ids =
+            |need| -> Vec<String> { candidates(&on, need).into_iter().map(|e| e.id).collect() };
+        assert_eq!(ids(Need::new_song(false)), ["turbo", "long"]);
+        assert_eq!(ids(Need::new_song(false).lasting(400)), ["long", "turbo"]);
+        assert_eq!(ids(Need::new_song(false).lasting(200)), ["turbo", "long"]);
+    }
+
+    #[test]
+    fn a_song_longer_than_its_model_makes_is_shortened_with_a_note() {
+        let picked = |max_seconds| Picked {
+            entry: Entry {
+                name: "turbo".into(),
+                ..Entry::default()
+            },
+            place: Place::Ace(AceServer {
+                base_url: String::new(),
+                model: String::new(),
+                tools: Default::default(),
+            }),
+            caps: Caps {
+                tasks: vec!["text2music".into()],
+                uploads: true,
+                max_seconds,
+            },
+        };
+        let mut seconds = 400;
+        assert_eq!(
+            picked(None).fit_length(&mut seconds).as_deref(),
+            Some("Length set to 240 s, the longest turbo makes.")
+        );
+        assert_eq!(seconds, 240);
+        let mut seconds = 400;
+        assert_eq!(picked(Some(600)).fit_length(&mut seconds), None);
+        assert_eq!(seconds, 400);
     }
 
     #[tokio::test]

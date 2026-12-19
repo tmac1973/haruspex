@@ -36,7 +36,7 @@ vi.mock('#lib/music/index.ts', async (importOriginal) => {
 	};
 });
 
-import { needOf, refusalFor, routeMusic, NOT_SET_UP } from './route';
+import { fitLength, needOf, refusalFor, routeMusic, NOT_SET_UP } from './route';
 import { musicCaps, musicModel } from '#lib/testing/musicModels.ts';
 
 const ACE_MUSIC = musicCaps({ tasks: ['text2music', 'cover'], uploads: false });
@@ -79,6 +79,20 @@ describe('routeMusic', () => {
 		const repaint = await routeMusic({ task: 'repaint', uploads: true });
 		expect(repaint.entry.id).toBe('xl-base');
 		expect(state.asked).toEqual(['xl-base']);
+	});
+
+	it('prefers a model that makes a song that long, and takes a shorter one when none does', async () => {
+		const long = musicCaps({ tasks: ['text2music'], uploads: false, maxSeconds: 600 });
+		state.models = [model('turbo', musicCaps()), model('acemusic', long)];
+		state.answers = { turbo: musicCaps(), acemusic: long };
+		const fits = await routeMusic(needOf({ durationSec: 400 }));
+		expect(fits.entry.id).toBe('acemusic');
+		const short = await routeMusic({ task: 'cover', uploads: true, seconds: 400 });
+		expect(short.entry.id).toBe('turbo');
+		const req = { durationSec: 400 };
+		expect(fitLength(req, short)).toBe('Length set to 240 s, the longest turbo makes.');
+		expect(req.durationSec).toBe(240);
+		expect(fitLength({ durationSec: 400 }, fits)).toBeNull();
 	});
 
 	it('passes over a model that is away and skips one switched off', async () => {
