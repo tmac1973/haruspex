@@ -219,6 +219,9 @@ pub fn run() {
             if let Err(e) = haruspex_core::settings::migrate_legacy_files(&data_dir, &database) {
                 log::warn!("[settings] legacy settings migration warning: {e}");
             }
+            if let Err(e) = haruspex_core::settings::seed_music_models(&database) {
+                log::warn!("[settings] seeding the music models: {e}");
+            }
             // The main window starts hidden (tauri.conf.json); this shows it,
             // unless a login start can stay in the tray. See background.
             app.manage(background::Background::from_db(database.clone()));

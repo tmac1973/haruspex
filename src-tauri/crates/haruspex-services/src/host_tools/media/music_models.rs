@@ -13,7 +13,6 @@ use super::music::{ready_instance, Server, TOOLCHEST};
 use super::music_ace::{ready_tasks, AceServer, ACE_SERVER};
 use super::{api_key, setting, trimmed};
 use haruspex_core::db::InstanceDb;
-use haruspex_core::settings::{get_section_value, SettingsSection};
 
 const SECTION: &str = "Settings → Music generation";
 
@@ -177,54 +176,10 @@ fn read_caps(v: &Value) -> Option<Caps> {
     })
 }
 
-/// One of the old fields, as the Media section still holds it (the
-/// section map no longer names them).
-fn legacy(db: &InstanceDb, key: &str) -> String {
-    get_section_value(db, SettingsSection::Media)
-        .ok()
-        .flatten()
-        .and_then(|media| media.get(key).and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default()
-}
-
-/// The one model the old fields describe, or none for None.
-fn legacy_entry(db: &InstanceDb) -> Option<Entry> {
-    let kind = legacy(db, "musicBackendKind");
-    let ace = kind == ACE_SERVER;
-    if !ace && kind != TOOLCHEST {
-        return None;
-    }
-    let (url, model) = if ace {
-        ("musicAceBaseUrl", "musicAceModel")
-    } else {
-        ("musicToolchestBaseUrl", "musicToolchestModelId")
-    };
-    let model = legacy(db, model).trim().to_string();
-    Some(Entry {
-        id: "legacy".into(),
-        // `defaultMusicName`.
-        name: match (model.is_empty(), ace) {
-            (false, _) => model.clone(),
-            (true, true) => ACE_SERVER.to_string(),
-            (true, false) => "Music model".to_string(),
-        },
-        backend: kind,
-        url: legacy(db, url).trim().to_string(),
-        key_id: if ace {
-            String::new()
-        } else {
-            legacy(db, "musicToolchestApiKeyId")
-        },
-        model,
-        disabled: false,
-        caps: None,
-    })
-}
-
 /// Every music model in Settings, in the user's order, turned off or not.
 pub fn read_entries(db: &InstanceDb) -> Vec<Entry> {
     let Some(saved) = setting(db, "musicModels").filter(Value::is_array) else {
-        return legacy_entry(db).into_iter().collect();
+        return Vec::new();
     };
     let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
     saved
@@ -500,23 +455,15 @@ mod tests {
     }
 
     #[test]
-    fn a_blob_from_before_the_list_is_its_one_model() {
+    fn a_blob_from_before_the_list_has_no_music_model_until_it_is_seeded() {
         let (_dir, db) = db_with(json!({
             "musicBackendKind": "ace-server",
-            "musicAceBaseUrl": "http://box:8083/",
-            "musicAceModel": "",
-            "musicToolchestApiKeyId": "k1"
+            "musicAceBaseUrl": "http://box:8083/"
         }));
+        assert!(read_entries(&db).is_empty());
+        haruspex_core::settings::seed_music_models(&db).unwrap();
         let all = read_entries(&db);
-        assert_eq!(all.len(), 1);
-        assert_eq!(all[0].backend, "ace-server");
-        assert_eq!(all[0].name, "ace-server");
-        assert_eq!(all[0].key_id, "");
-        let (_dir, db) = db_with(json!({ "musicBackendKind": "none" }));
-        assert!(read_entries(&db).is_empty());
-        // Once the list is saved, the old fields are not read.
-        let (_dir, db) = db_with(json!({ "musicBackendKind": "ace-server", "musicModels": [] }));
-        assert!(read_entries(&db).is_empty());
+        assert_eq!((all.len(), all[0].backend.as_str()), (1, "ace-server"));
     }
 
     #[test]

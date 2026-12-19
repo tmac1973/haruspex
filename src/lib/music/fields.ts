@@ -2,8 +2,8 @@
  * Settings → Music generation's single-backend fields from before the list,
  * as an install may still have them stored: the saved list (`musicModels`)
  * is seeded from them once. Reads no settings itself, so the settings store
- * can use it. Services' `music::read_entries` reads the same fields while a
- * stored blob has no list yet.
+ * can use it. Core's `settings::seed_music_models` does the same at startup
+ * and drops the fields, so a server no window has loaded has the list too.
  */
 
 import { servedByOf } from '#lib/generation/entry.ts';

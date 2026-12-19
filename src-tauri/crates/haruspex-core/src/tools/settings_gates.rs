@@ -72,21 +72,6 @@ fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
         .count()
 }
 
-/// Whether a music model is on. A stored blob from before the list has
-/// none: its old `musicBackendKind` says, until the window saves the list
-/// (services' `music_models::read_entries`).
-fn music_on(db: &InstanceDb) -> bool {
-    if setting(db, "musicModels").is_some_and(|v| v.is_array()) {
-        return enabled_entries(db, "musicModels") > 0;
-    }
-    // The section map no longer names the old field; the Media section holds it.
-    let legacy = get_section_value(db, crate::settings::SettingsSection::Media)
-        .ok()
-        .flatten()
-        .and_then(|media| media.get("musicBackendKind").cloned());
-    !matches!(legacy.as_ref().and_then(Value::as_str), None | Some("none"))
-}
-
 /// The generation tools whose backend is not set up in Settings: pictures
 /// need an image model, songs a music server, video a video model. The same
 /// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
@@ -96,7 +81,7 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     if enabled_entries(db, "imageModels") == 0 {
         off.extend(["generate_image", "edit_image", "upscale_image"]);
     }
-    if !music_on(db) {
+    if enabled_entries(db, "musicModels") == 0 {
         off.extend(["generate_music", "edit_music"]);
     }
     if enabled_entries(db, "videoModels") == 0 {
@@ -341,14 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn music_from_before_the_list_is_on_until_the_list_is_saved() {
+    fn music_is_on_while_a_music_model_is() {
         let (_dir, db) = db();
-        put_section_value(
-            &db,
-            crate::settings::SettingsSection::Media,
-            &json!({ "musicBackendKind": "ace-server" }),
-        )
-        .unwrap();
+        assert!(tools_without_a_backend(&db).contains(&"generate_music"));
+        save(&db, "musicModels", json!([{ "name": "x" }]));
         assert!(!tools_without_a_backend(&db).contains(&"generate_music"));
         save(
             &db,

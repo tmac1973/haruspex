@@ -14,7 +14,6 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 			leanFileWrites: lean.files,
 			screenCaptureEnabled: true,
 			imageModels: imageModelsFor('comfyui'),
-			musicBackendKind: 'toolchest',
 			videoModels: [
 				{
 					id: 'v',
