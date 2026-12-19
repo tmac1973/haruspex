@@ -1,14 +1,11 @@
 /**
- * Music-backend registration barrel. Import THIS from anything that needs the
- * built-in backends registered, never `./registry` directly.
+ * Registers every music backend. Import this, not `./registry.ts`, from
+ * anything that builds a backend from an entry.
  */
 
-import { registerMusicBackend } from '#lib/music/registry.ts';
-import { toolchestMusicBackend } from '#lib/music/toolchest/backend.ts';
-import { aceMusicBackend } from '#lib/music/ace/backend.ts';
+import '#lib/music/toolchest/backend.ts';
+import '#lib/music/ace/backend.ts';
 
-registerMusicBackend(toolchestMusicBackend);
-registerMusicBackend(aceMusicBackend);
-
-export { resolveMusicBackend, type MusicBackend } from '#lib/music/backend.ts';
+export { musicBackendForEntry, musicBackendKinds } from '#lib/music/registry.ts';
+export type { MusicBackend } from '#lib/music/backend.ts';
 export * from '#lib/music/types.ts';

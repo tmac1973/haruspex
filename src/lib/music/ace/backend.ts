@@ -7,12 +7,12 @@
  * keeps the audio part of ace-server's multipart answer). Cancelling the turn
  * cancels the job in flight on the server. Each job's id is reported
  * (`onHandle`), so `resume` can pick the song up after a restart at
- * whichever of the two it had reached.
+ * whichever of the two it had reached. One backend per music model in
+ * Settings → Music generation.
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { getSettings } from '#lib/stores/settings.ts';
-import { registerMusicBackend } from '#lib/music/registry.ts';
+import { registerMusicBackendKind } from '#lib/music/registry.ts';
 import type { MusicBackend, ProbeResult } from '#lib/music/backend.ts';
 import {
 	MusicBackendError,
@@ -20,8 +20,9 @@ import {
 	type MusicJobHandle,
 	type MusicProgress,
 	type MusicRequest,
-	type MusicResult,
-	type MusicTask
+	type MusicCaps,
+	type MusicModelEntry,
+	type MusicResult
 } from '#lib/music/types.ts';
 import { onSource, uploadsOf } from '#lib/music/tasks.ts';
 import type { UploadFile } from '#lib/ipc/gen/UploadFile.ts';
@@ -47,13 +48,8 @@ import {
 import { errMessage } from '#lib/utils/error.ts';
 import { pollJob } from '#lib/utils/pollJob.ts';
 
-function baseUrl(): string {
-	return getSettings().musicAceBaseUrl.trim().replace(/\/+$/, '');
-}
-
-/** The synthesis model asked for; empty for the server's own. */
-function chosenModel(): string {
-	return (getSettings().musicAceModel ?? '').trim();
+function baseUrlOf(entry: MusicModelEntry): string {
+	return entry.url.trim().replace(/\/+$/, '');
 }
 
 async function props(base: string, signal?: AbortSignal): Promise<AceProps> {
@@ -188,11 +184,11 @@ async function render(
 
 async function run(
 	base: string,
+	synthModel: string,
 	req: MusicRequest,
 	opts: MusicGenerateOptions
 ): Promise<MusicResult> {
 	const host = hostOf(base);
-	const synthModel = chosenModel();
 	const p = await props(base, opts.signal);
 	const why = unusable(p, synthModel, host);
 	if (why) throw new MusicBackendError('unconfigured', why);
@@ -211,63 +207,76 @@ async function run(
 	return synthesize(t, lm, req, opts);
 }
 
-export const aceMusicBackend: MusicBackend = {
-	kind: 'ace-server',
+/** The backend for one synthesis model (or the server's own) on an ace-server. */
+export function aceMusicFor(entry: MusicModelEntry): MusicBackend {
+	const base = baseUrlOf(entry);
+	/** The synthesis model asked for; empty for the server's own. */
+	const model = entry.model.trim();
+	return {
+		kind: 'ace-server',
 
-	async probe(): Promise<ProbeResult> {
-		const base = baseUrl();
-		if (!base) return { ok: false, detail: 'No server address — Settings → Music generation.' };
-		const host = hostOf(base);
-		let p: AceProps;
-		try {
-			p = await props(base);
-		} catch (e) {
-			if (e instanceof MusicBackendError && e.kind === 'unreachable') {
-				return { ok: false, detail: `Can't reach ${host}.` };
+		async probe(signal?: AbortSignal): Promise<ProbeResult> {
+			if (!base) return { ok: false, detail: 'No server address — Settings → Music generation.' };
+			const host = hostOf(base);
+			let p: AceProps;
+			try {
+				p = await props(base, signal);
+			} catch (e) {
+				if (e instanceof MusicBackendError && e.kind === 'unreachable') {
+					return { ok: false, detail: `Can't reach ${host}.` };
+				}
+				return { ok: false, detail: errMessage(e) };
 			}
-			return { ok: false, detail: errMessage(e) };
-		}
-		const models = p.synthModels.map((name) => ({ name, label: name }));
-		const model = chosenModel();
-		const why = unusable(p, model, host);
-		if (why) return { ok: false, detail: why, models };
-		return { ok: true, detail: `Connected — ${model || p.synthModels[0]} on ${host}.`, models };
-	},
+			const models = p.synthModels.map((name) => ({ name, label: name }));
+			const why = unusable(p, model, host);
+			if (why) return { ok: false, detail: why, models };
+			return { ok: true, detail: `Connected — ${model || p.synthModels[0]} on ${host}.`, models };
+		},
 
-	async tasks(): Promise<MusicTask[]> {
-		const base = baseUrl();
-		if (!base) return [];
-		const p = await props(base);
-		return tasksFor(chosenModel() || p.synthModels[0] || '');
-	},
+		async capabilities(signal?: AbortSignal): Promise<MusicCaps> {
+			if (!base) {
+				throw new MusicBackendError(
+					'unconfigured',
+					'No server address — Settings → Music generation.'
+				);
+			}
+			const p = await props(base, signal);
+			return { tasks: tasksFor(model || p.synthModels[0] || ''), uploads: true };
+		},
 
-	generate(req: MusicRequest, opts: MusicGenerateOptions = {}): Promise<MusicResult> {
-		const base = baseUrl();
-		if (!base) {
-			return Promise.reject(
-				new MusicBackendError('unconfigured', 'No ace-server is set — Settings → Music generation.')
-			);
-		}
-		return run(base, req, opts);
-	},
+		generate(req: MusicRequest, opts: MusicGenerateOptions = {}): Promise<MusicResult> {
+			if (!base) {
+				return Promise.reject(
+					new MusicBackendError(
+						'unconfigured',
+						'No ace-server is set — Settings → Music generation.'
+					)
+				);
+			}
+			return run(base, model, req, opts);
+		},
 
-	async resume(
-		handle: MusicJobHandle,
-		req: MusicRequest,
-		opts: MusicGenerateOptions = {}
-	): Promise<MusicResult> {
-		// The server it went to, whatever Settings → Music generation says now.
-		const t: AceTarget = {
-			base: handle.baseUrl,
-			synthModel: handle.extra?.synthModel ?? '',
-			model: handle.model
-		};
-		if (handle.stage === 'lm') {
-			await followAceJob(t.base, handle.id, 'composing', opts);
-			return synthesize(t, handle.id, req, opts);
-		}
-		return render(t, handle.id, handle.facts ?? {}, req, opts);
+		resume
+	};
+}
+
+/** Follow a job a handle names to its end, on the server it went to. */
+async function resume(
+	handle: MusicJobHandle,
+	req: MusicRequest,
+	opts: MusicGenerateOptions = {}
+): Promise<MusicResult> {
+	// The server it went to, whatever Settings → Music generation says now.
+	const t: AceTarget = {
+		base: handle.baseUrl,
+		synthModel: handle.extra?.synthModel ?? '',
+		model: handle.model
+	};
+	if (handle.stage === 'lm') {
+		await followAceJob(t.base, handle.id, 'composing', opts);
+		return synthesize(t, handle.id, req, opts);
 	}
-};
+	return render(t, handle.id, handle.facts ?? {}, req, opts);
+}
 
-registerMusicBackend(aceMusicBackend);
+registerMusicBackendKind('ace-server', aceMusicFor);

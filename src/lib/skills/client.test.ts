@@ -11,6 +11,7 @@ vi.mock('#lib/skills/needs.ts', async (original) => ({
 }));
 
 import { invoke } from '@tauri-apps/api/core';
+import { musicModel } from '#lib/testing/musicModels.ts';
 import {
 	listSkills,
 	readSkill,
@@ -109,10 +110,10 @@ describe('usableSkills in and out of Code mode', () => {
 
 describe('usableSkills and what a skill needs', () => {
 	it('leaves out a skill whose backend is off', () => {
-		updateSettings({ musicBackendKind: 'none' });
+		updateSettings({ musicModels: [] });
 		const song = skill('write-song', { needs: ['music'] });
 		expect(usableSkills([song])).toEqual([]);
-		updateSettings({ musicBackendKind: 'ace-server' });
+		updateSettings({ musicModels: [musicModel('ace-server')] });
 		expect(usableSkills([song])).toEqual([song]);
 	});
 });

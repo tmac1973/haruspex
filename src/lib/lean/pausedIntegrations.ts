@@ -5,6 +5,7 @@
  * offered their tools (see `_leanProfile.ts`).
  */
 import { videoEntries } from '#lib/videogen/entries.ts';
+import { musicOn } from '#lib/music/entries.ts';
 import {
 	getSettings,
 	hasEnabledCalendarAccount,
@@ -22,7 +23,7 @@ export function pausedIntegrations(): string[] {
 		...(hasEnabledContactsAccount() ? ['Contacts'] : []),
 		...(s.screenCaptureEnabled ? ['Screen capture'] : []),
 		...(imageEntries().length > 0 ? ['Image generation'] : []),
-		...(s.musicBackendKind !== 'none' ? ['Music generation'] : []),
+		...(musicOn() ? ['Music generation'] : []),
 		...(videoEntries().length > 0 ? ['Video generation'] : []),
 		...(s.sandboxEnabled ? ['Python sandbox'] : []),
 		...startableMcpServers().map((m) => `MCP: ${m.label}`)

@@ -21,7 +21,7 @@ function fixture(): AppSettings {
 		videoModels: [{ name: 'Wan', keyId: null }],
 		imageUpscalers: [{ name: 'ESRGAN', keyId: 'k3' }],
 		videoUpscalers: [],
-		musicToolchestApiKeyId: 'k1',
+		musicModels: [{ name: 'acestep', keyId: 'k1' }],
 		speechServerApiKeyId: null,
 		codeHelperConfig: { search: { rerank: { url: 'http://r', model: 'm', keyId: 'k3' } } },
 		inferenceBackend: {
@@ -46,7 +46,11 @@ const ref = (
 describe('keyUsageLabels', () => {
 	it('names the Settings sections and saved servers that hold each key', () => {
 		const uses = keyUsageLabels(fixture(), []);
-		expect(uses.get('k1')).toEqual(['Image generation: Flux', 'Music generation', 'Inference']);
+		expect(uses.get('k1')).toEqual([
+			'Image generation: Flux',
+			'Music generation: acestep',
+			'Inference'
+		]);
 		expect(uses.get('k2')).toEqual(['Server: Rig']);
 		expect(uses.get('k3')).toEqual(['Image upscaler: ESRGAN', 'Search helper', 'OpenRouter']);
 	});

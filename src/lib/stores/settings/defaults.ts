@@ -255,14 +255,9 @@ export const defaults: AppSettings = {
 	memoryEnabled: true,
 	memoryConfirmWrites: true,
 	skills: defaultSkills,
-	// Image generation is entirely opt-in: 'none' means no process, no
-	// download and no startup cost for anyone who never turns it on.
-	musicBackendKind: 'none',
-	musicToolchestBaseUrl: '',
-	musicToolchestApiKeyId: null,
-	musicToolchestModelId: '',
-	musicAceBaseUrl: '',
-	musicAceModel: '',
+	// Generation is entirely opt-in: an empty list means no process, no
+	// download and no startup cost for anyone who never adds a model.
+	musicModels: [],
 	musicDefaultDurationSec: 30,
 	generationServers: [],
 	imageModels: [],

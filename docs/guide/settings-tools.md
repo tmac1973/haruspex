@@ -54,7 +54,7 @@ See the `images` page.
 
 ## Music generation
 
-- **Backend**: None (default) or llama-toolchest.
+- **Music models**: none by default. Each is on llama-toolchest or ace-server; a song goes to the first that can make it.
 - **Default length**: 30 seconds.
 
 See the `music` page.

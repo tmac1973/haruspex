@@ -40,6 +40,7 @@ pub mod job_media;
 pub mod job_video;
 pub mod music;
 pub mod music_ace;
+pub mod music_models;
 pub mod music_source;
 pub mod speech;
 pub mod test_runs;
@@ -203,8 +204,9 @@ pub fn video_binary_overrides(ctx: &ToolExecContext) -> crate::video::binaries::
 /// What Settings says about each kind of media, as far as running it here goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaSetup {
-    /// Settings → Music generation's backend (`musicBackendKind`).
-    pub music_backend: String,
+    /// The backends of the music models that are on in Settings → Music
+    /// generation (`musicModels`).
+    pub music_backends: Vec<String>,
     /// The backends of the image models that are on in Settings → Image
     /// generation (`imageModels`).
     pub image_backends: Vec<String>,
@@ -226,7 +228,11 @@ impl MediaSetup {
     /// the app, and a speech server that is not set up says so when asked.
     pub fn tools(&self) -> Vec<&'static str> {
         let mut tools = vec!["generate_speech"];
-        if self.music_backend == music::TOOLCHEST || self.music_backend == music_ace::ACE_SERVER {
+        if self
+            .music_backends
+            .iter()
+            .any(|b| music_models::runs_here(b))
+        {
             tools.push("generate_music");
         }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
@@ -255,7 +261,7 @@ impl HeadlessMedia {
 
     fn setup(&self) -> MediaSetup {
         MediaSetup {
-            music_backend: text_setting(&self.db, "musicBackendKind"),
+            music_backends: music_models::backends_on(&self.db),
             image_backends: image::backends_on(&self.db),
             video_backends: video::backends_on(&self.db),
             edit_pictures: image_edit::max_edit_pictures(&image::read_entries(
@@ -718,17 +724,17 @@ mod tests {
     fn speech_runs_everywhere_and_music_on_a_toolchest_or_ace_server() {
         assert_eq!(MediaSetup::default().tools(), ["generate_speech"]);
         let toolchest = MediaSetup {
-            music_backend: "llama-toolchest".into(),
+            music_backends: vec!["llama-toolchest".into()],
             ..MediaSetup::default()
         };
         assert_eq!(toolchest.tools(), ["generate_speech", "generate_music"]);
         let ace = MediaSetup {
-            music_backend: "ace-server".into(),
+            music_backends: vec!["ace-server".into()],
             ..MediaSetup::default()
         };
         assert_eq!(ace.tools(), ["generate_speech", "generate_music"]);
         let unknown = MediaSetup {
-            music_backend: "something-new".into(),
+            music_backends: vec!["something-new".into()],
             ..MediaSetup::default()
         };
         assert_eq!(unknown.tools(), ["generate_speech"]);

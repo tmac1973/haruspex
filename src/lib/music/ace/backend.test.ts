@@ -1,17 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const settings = vi.hoisted(() => ({
-	musicAceBaseUrl: 'http://box:8083/',
-	musicAceModel: ''
-}));
+/** The music model's server and synthesis model, as its entry in Settings keeps them. */
+const at = vi.hoisted(() => ({ url: 'http://box:8083/', model: '' }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
-	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, { settings })
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, { settings: {} })
 );
 vi.mock('#lib/utils/async.ts', () => ({ sleep: () => Promise.resolve() }));
 
 import asmodean from './fixtures/props-asmodean.json';
 import composed from './fixtures/lm-result.json';
-import { aceMusicBackend } from './backend';
+import { aceMusicFor } from './backend';
+import { musicModel } from '#lib/testing/musicModels.ts';
 import { invoke } from '@tauri-apps/api/core';
 import {
 	allInvokeArgs,
@@ -30,6 +29,9 @@ import {
 } from '#lib/music/types.ts';
 
 type Answer = HttpAnswer;
+
+/** The backend for the entry `at` describes now. */
+const backend = () => aceMusicFor(musicModel('ace-server', { url: at.url, model: at.model }));
 
 const HASH = 'c'.repeat(64);
 const DIT = 'acestep-v15-xl-sft-Q8_0.gguf';
@@ -83,14 +85,14 @@ const request: MusicRequest = {
 
 describe('ace-server music backend', () => {
 	beforeEach(() => {
-		settings.musicAceBaseUrl = 'http://box:8083/';
-		settings.musicAceModel = '';
+		at.url = 'http://box:8083/';
+		at.model = '';
 		use(songRoutes());
 	});
 
 	it('composes, synthesizes the composed request, and keeps the song', async () => {
 		const seen: MusicProgress[] = [];
-		const result = await aceMusicBackend.generate(request, {
+		const result = await backend().generate(request, {
 			conversationId: 'chat-1',
 			onProgress: (p) => seen.push(p)
 		});
@@ -125,8 +127,8 @@ describe('ace-server music backend', () => {
 	});
 
 	it('names the chosen model to synthesis', async () => {
-		settings.musicAceModel = DIT;
-		await aceMusicBackend.generate(request);
+		at.model = DIT;
+		await backend().generate(request);
 		expect(sent('POST', '/synth')?.synth_model).toBe(DIT);
 	});
 
@@ -141,9 +143,9 @@ describe('ace-server music backend', () => {
 				'POST /job?id=lm&cancel=1': { status: 'cancelled' }
 			})
 		);
-		await expect(
-			aceMusicBackend.generate(request, { signal: controller.signal })
-		).rejects.toMatchObject({ kind: 'cancelled' });
+		await expect(backend().generate(request, { signal: controller.signal })).rejects.toMatchObject({
+			kind: 'cancelled'
+		});
 		expect(
 			allInvokeArgs<{ call?: HttpCall }>(vi.mocked(invoke)).some(
 				(a) => a?.call?.path === '/job?id=lm&cancel=1'
@@ -154,14 +156,14 @@ describe('ace-server music backend', () => {
 
 	it('says which stage failed', async () => {
 		use(songRoutes({ 'GET /job?id=syn': { status: 'failed' } }));
-		await expect(aceMusicBackend.generate(request)).rejects.toThrow(
-			'ace-server: synthesis failed.'
-		);
+		await expect(backend().generate(request)).rejects.toThrow('ace-server: synthesis failed.');
 	});
 
 	it('refuses a model the server does not have, before starting a job', async () => {
-		settings.musicAceModel = 'gone.gguf';
-		const err = await aceMusicBackend.generate(request).catch((e) => e);
+		at.model = 'gone.gguf';
+		const err = await backend()
+			.generate(request)
+			.catch((e) => e);
 		expect(err).toBeInstanceOf(MusicBackendError);
 		expect(err.message).toBe(
 			'gone.gguf is not on box:8083 any more — Settings → Music generation.'
@@ -170,28 +172,28 @@ describe('ace-server music backend', () => {
 	});
 
 	it('probes into a sentence and lists the synthesis models', async () => {
-		expect(await aceMusicBackend.probe()).toEqual({
+		expect(await backend().probe()).toEqual({
 			ok: true,
 			detail: `Connected — ${DIT} on box:8083.`,
 			models: [{ name: DIT, label: DIT }]
 		});
 		use({ 'GET /props': { status: 'ok' } });
-		expect((await aceMusicBackend.probe()).detail).toBe('box:8083 is not an ace-server.');
+		expect((await backend().probe()).detail).toBe('box:8083 is not an ace-server.');
 		use({
 			'GET /props': () => {
 				throw { kind: 'unreachable', message: 'down' };
 			}
 		});
-		expect((await aceMusicBackend.probe()).detail).toBe("Can't reach box:8083.");
-		settings.musicAceBaseUrl = ' ';
-		expect((await aceMusicBackend.probe()).detail).toBe(
+		expect((await backend().probe()).detail).toBe("Can't reach box:8083.");
+		at.url = ' ';
+		expect((await backend().probe()).detail).toBe(
 			'No server address — Settings → Music generation.'
 		);
 	});
 
 	it('sends a task on a song straight to /synth with the song, skipping composing', async () => {
 		const seen: MusicProgress[] = [];
-		const result = await aceMusicBackend.generate(
+		const result = await backend().generate(
 			{
 				...request,
 				task: 'repaint',
@@ -225,7 +227,7 @@ describe('ace-server music backend', () => {
 
 	it('sends a style reference with synthesis, after composing', async () => {
 		use(songRoutes());
-		await aceMusicBackend.generate({
+		await backend().generate({
 			...request,
 			reference: { name: 'voice.wav', bytes: [1, 2] }
 		});
@@ -240,11 +242,11 @@ describe('ace-server music backend', () => {
 
 	it('runs every task on a base model, and no instrument tasks on SFT or turbo', async () => {
 		// The recorded server loaded XL SFT.
-		expect(await aceMusicBackend.tasks()).toEqual(['text2music', 'cover', 'repaint']);
-		settings.musicAceModel = 'acestep-v15-turbo-Q8_0.gguf';
-		expect(await aceMusicBackend.tasks()).toEqual(['text2music', 'cover', 'repaint']);
-		settings.musicAceModel = 'acestep-v15-xl-base-Q8_0.gguf';
-		expect(await aceMusicBackend.tasks()).toEqual([
+		expect((await backend().capabilities()).tasks).toEqual(['text2music', 'cover', 'repaint']);
+		at.model = 'acestep-v15-turbo-Q8_0.gguf';
+		expect((await backend().capabilities()).tasks).toEqual(['text2music', 'cover', 'repaint']);
+		at.model = 'acestep-v15-xl-base-Q8_0.gguf';
+		expect((await backend().capabilities()).tasks).toEqual([
 			'text2music',
 			'cover',
 			'repaint',
@@ -257,14 +259,14 @@ describe('ace-server music backend', () => {
 
 describe('ace-server music jobs after a restart', () => {
 	beforeEach(() => {
-		settings.musicAceBaseUrl = 'http://box:8083/';
-		settings.musicAceModel = '';
+		at.url = 'http://box:8083/';
+		at.model = '';
 		use(songRoutes());
 	});
 
 	it('reports the composing job, then the synthesis job with what composing settled', async () => {
 		const handles: MusicJobHandle[] = [];
-		await aceMusicBackend.generate(request, { onHandle: (h) => handles.push(h) });
+		await backend().generate(request, { onHandle: (h) => handles.push(h) });
 		expect(handles).toEqual([
 			{
 				backend: 'ace-server',
@@ -287,9 +289,9 @@ describe('ace-server music jobs after a restart', () => {
 	});
 
 	it('picks up while composing: waits for it, then synthesizes', async () => {
-		settings.musicAceBaseUrl = 'http://elsewhere:8083/';
+		at.url = 'http://elsewhere:8083/';
 		const handles: MusicJobHandle[] = [];
-		const result = await aceMusicBackend.resume!(
+		const result = await backend().resume(
 			{
 				backend: 'ace-server',
 				baseUrl: 'http://box:8083',
@@ -308,7 +310,7 @@ describe('ace-server music jobs after a restart', () => {
 	});
 
 	it('picks up while synthesizing: follows it and keeps the song', async () => {
-		const result = await aceMusicBackend.resume!(
+		const result = await backend().resume(
 			{
 				backend: 'ace-server',
 				baseUrl: 'http://box:8083',
@@ -326,7 +328,7 @@ describe('ace-server music jobs after a restart', () => {
 	it('passes on a 404 at once for a job the server no longer has', async () => {
 		use({});
 		await expect(
-			aceMusicBackend.resume!(
+			backend().resume(
 				{ backend: 'ace-server', baseUrl: 'http://box:8083', id: 'x', model: DIT, stage: 'synth' },
 				request
 			)

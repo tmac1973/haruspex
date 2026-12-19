@@ -5,6 +5,7 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 
 import ApiKeysSection from './ApiKeysSection.svelte';
 import { getSettings, updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
+import { musicModel } from '#lib/testing/musicModels.ts';
 
 function storeKind(kind: string) {
 	vi.mocked(invoke).mockImplementation(invokeRouter({ secret_store_kind: kind }, true));
@@ -47,7 +48,7 @@ describe('ApiKeysSection', () => {
 		afterEach(() => {
 			updateSettings({
 				apiKeys: initialSettings.apiKeys,
-				musicToolchestApiKeyId: initialSettings.musicToolchestApiKeyId
+				musicModels: initialSettings.musicModels
 			});
 			updateInferenceBackend(initialSettings.inferenceBackend);
 		});
@@ -75,7 +76,7 @@ describe('ApiKeysSection', () => {
 					{ id: 'k1', name: 'MiniMax', value: 'sk-1' },
 					{ id: 'k2', name: 'Spare', value: 'sk-2' }
 				],
-				musicToolchestApiKeyId: 'k1'
+				musicModels: [musicModel('llama-toolchest', { model: 'acestep', keyId: 'k1' })]
 			});
 			updateInferenceBackend({
 				mode: 'local',
@@ -87,7 +88,7 @@ describe('ApiKeysSection', () => {
 
 		it('says under each key what uses it', async () => {
 			render(ApiKeysSection);
-			await screen.findByText('Used by: Music generation, Server: Box, 1 job');
+			await screen.findByText('Used by: Music generation: acestep, Server: Box, 1 job');
 			expect(screen.getByText('Not used')).toBeTruthy();
 		});
 

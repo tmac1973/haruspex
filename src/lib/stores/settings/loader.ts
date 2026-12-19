@@ -7,7 +7,19 @@ import type { ToolChoice } from '#lib/ipc/gen/ToolChoice.ts';
 import type { OpenRouterModel } from '#lib/openrouter.ts';
 import { normalizeAlertConfig, normalizeCameraAlerts } from '#lib/camera/alertConfig.ts';
 import { imageModelsFromFields, type LegacyImageFields } from '#lib/image/fields.ts';
-import { videoModelsFromFields, type LegacyVideoFields } from '#lib/videogen/fields.ts';
+import {
+	LEGACY_VIDEO_FIELDS,
+	videoModelsFromFields,
+	type LegacyVideoFields
+} from '#lib/videogen/fields.ts';
+import {
+	LEGACY_MUSIC_FIELDS,
+	musicModelsFromFields,
+	type LegacyMusicFields
+} from '#lib/music/fields.ts';
+import { seedGenerationServers } from '#lib/stores/settings/generationSeed.ts';
+
+export { normalizeServerUrl, seedGenerationServers } from '#lib/stores/settings/generationSeed.ts';
 import {
 	migrateLegacyRemote,
 	serverKeyId,
@@ -24,7 +36,6 @@ import {
 	jsonRecord,
 	migrateTrustedRepos,
 	type AppSettings,
-	type GenerationServer,
 	type InferenceBackendConfig,
 	type IntegrationsConfig,
 	type KvCacheQuant,
@@ -48,41 +59,6 @@ import {
 	defaultWatcherConfig,
 	defaults
 } from '#lib/stores/settings/defaults.ts';
-
-export function normalizeServerUrl(url: string): string {
-	return url.trim().replace(/\/+$/, '');
-}
-
-export function seedGenerationServers(
-	s: Partial<AppSettings> & LegacyImageFields & LegacyVideoFields
-): GenerationServer[] {
-	const found: GenerationServer[] = [
-		{ kind: 'comfyui', url: s.imageBackendBaseUrl ?? '', keyId: null },
-		{ kind: 'lemonade', url: s.imageLemonadeBaseUrl ?? '', keyId: null },
-		{
-			kind: 'llama-toolchest',
-			url: s.imageToolchestBaseUrl ?? '',
-			keyId: s.imageToolchestApiKeyId ?? null
-		},
-		{
-			kind: 'llama-toolchest',
-			url: s.musicToolchestBaseUrl ?? '',
-			keyId: s.musicToolchestApiKeyId ?? null
-		},
-		{
-			kind: 'llama-toolchest',
-			url: s.videoGenToolchestBaseUrl ?? '',
-			keyId: s.videoGenToolchestApiKeyId ?? null
-		},
-		{ kind: 'ace-server', url: s.musicAceBaseUrl ?? '', keyId: null }
-	];
-	const out: GenerationServer[] = [];
-	for (const f of found) {
-		const url = normalizeServerUrl(f.url);
-		if (url && !out.some((o) => o.kind === f.kind && o.url === url)) out.push({ ...f, url });
-	}
-	return out;
-}
 
 const TOOL_CHOICES: readonly ToolChoice[] = ['auto', 'bundled', 'system', 'custom'];
 
@@ -324,12 +300,7 @@ function stringList(value: unknown): string[] {
 function loadMediaAndCollections(
 	rest: Record<string, unknown>,
 	parsed: Record<string, unknown>,
-	legacyVideo: {
-		videoGenBackendKind?: unknown;
-		videoGenToolchestBaseUrl?: unknown;
-		videoGenToolchestApiKeyId?: unknown;
-		videoGenToolchestModelId?: unknown;
-	}
+	legacy: { video: LegacyVideoFields; music: LegacyMusicFields }
 ) {
 	const upscalersSeeded = rest.upscalersSeeded as { image?: boolean; video?: boolean } | undefined;
 	const skillsRaw = (parsed.skills ?? {}) as Partial<AppSettings['skills']>;
@@ -342,7 +313,10 @@ function loadMediaAndCollections(
 			: imageModelsFromFields(rest as LegacyImageFields),
 		videoModels: Array.isArray(rest.videoModels)
 			? rest.videoModels
-			: videoModelsFromFields(legacyVideo as LegacyVideoFields),
+			: videoModelsFromFields(legacy.video),
+		musicModels: Array.isArray(rest.musicModels)
+			? rest.musicModels
+			: musicModelsFromFields(legacy.music),
 		imageUpscalers: Array.isArray(rest.imageUpscalers) ? rest.imageUpscalers : [],
 		videoUpscalers: Array.isArray(rest.videoUpscalers) ? rest.videoUpscalers : [],
 		upscalersSeeded: {
@@ -372,6 +346,16 @@ function loadMediaAndCollections(
 	};
 }
 
+/** Remove `names` from `rest`, and give them back. */
+function takeFields(rest: Record<string, unknown>, names: readonly string[]) {
+	const taken: Record<string, unknown> = {};
+	for (const k of names) {
+		taken[k] = rest[k];
+		delete rest[k];
+	}
+	return taken;
+}
+
 export function load(): AppSettings {
 	try {
 		const raw = localStorage.getItem(SETTINGS_KEY);
@@ -380,15 +364,13 @@ export function load(): AppSettings {
 		const { inferenceBackend, apiKeys } = loadInferenceAndKeys(parsed);
 		const integrations = loadIntegrations(parsed.integrations);
 		const { proxy, searchProxy } = loadProxyConfigs(parsed);
-		const {
-			shellCodeModeDefault,
-			videoGenBackendKind,
-			videoGenToolchestBaseUrl,
-			videoGenToolchestApiKeyId,
-			videoGenToolchestModelId,
-			...rest
-		} = parsed;
+		const { shellCodeModeDefault, ...rest } = parsed;
 		delete rest.specialists;
+		// The single-backend fields the video and music lists were seeded from.
+		const legacy = {
+			video: takeFields(rest, LEGACY_VIDEO_FIELDS) as LegacyVideoFields,
+			music: takeFields(rest, LEGACY_MUSIC_FIELDS) as LegacyMusicFields
+		};
 		return {
 			...defaults,
 			...rest,
@@ -398,12 +380,7 @@ export function load(): AppSettings {
 			integrations,
 			proxy,
 			searchProxy,
-			...loadMediaAndCollections(rest, parsed, {
-				videoGenBackendKind,
-				videoGenToolchestBaseUrl,
-				videoGenToolchestApiKeyId,
-				videoGenToolchestModelId
-			})
+			...loadMediaAndCollections(rest, parsed, legacy)
 		} as AppSettings;
 	} catch {
 		return { ...defaults };

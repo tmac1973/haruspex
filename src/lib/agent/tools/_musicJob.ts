@@ -17,9 +17,9 @@ import { toolResult, type ToolContext, type ToolExecOutput } from '#lib/agent/to
 import type { SaveTarget } from '#lib/agent/tools/_saveGenerated.ts';
 import { saveFromCache } from '#lib/agent/tools/_cacheSave.ts';
 import { detachedTarget } from '#lib/agent/tools/_helpers.ts';
-import { resolveMusicBackend } from '#lib/music/index.ts';
-import { configuredMusicServedBy, musicServedBy } from '#lib/music/backend.ts';
-import { getMusicBackend } from '#lib/music/registry.ts';
+import { musicBackendForEntry } from '#lib/music/index.ts';
+import { musicEntryForHandle, musicServedBy } from '#lib/music/entries.ts';
+import { needOf, routeMusic } from '#lib/music/route.ts';
 import { mimeFor } from '#lib/music/toolchest/adapter.ts';
 import type {
 	MusicInput,
@@ -45,6 +45,8 @@ export interface MusicTaskSpec {
 	notes: string[];
 	/** A folder target: the runner writes with no turn behind it. */
 	save: SaveTarget | null;
+	/** The music model the call named; the first that can, when none. */
+	model?: string;
 	conversationId: string | null;
 	codeSessionId: string | null;
 }
@@ -144,15 +146,20 @@ export async function runMusicJob(
 		codeSessionId: spec.codeSessionId ?? undefined
 	};
 	let made: MusicResult;
-	const servedBy = handle
-		? musicServedBy(handle.backend, handle.baseUrl)
-		: configuredMusicServedBy();
+	let servedBy: string;
 	if (handle) {
-		const backend = getMusicBackend(handle.backend);
-		if (!backend?.resume) throw new Error(`${handle.backend} can't pick a song up again.`);
+		const entry = musicEntryForHandle(handle);
+		const backend = musicBackendForEntry(entry);
+		if (!backend) throw new Error(`${handle.backend} can't pick a song up again.`);
+		servedBy = musicServedBy({ backend: handle.backend, url: handle.baseUrl });
 		made = await backend.resume(handle, spec.request, opts);
 	} else {
-		made = await resolveMusicBackend().generate(spec.request, opts);
+		const routed = await routeMusic(needOf(spec.request), {
+			named: spec.model,
+			signal: env.signal
+		});
+		servedBy = musicServedBy(routed.entry);
+		made = await routed.backend.generate(spec.request, opts);
 	}
 	const checked = await measuredSong(made, spec.request.durationSec);
 	made = checked.made;
@@ -192,7 +199,8 @@ export async function startMusicTask(
 	request: MusicRequest,
 	notes: string[],
 	save: SaveTarget | null,
-	ctx: ToolContext
+	ctx: ToolContext,
+	model?: string
 ): Promise<ToolExecOutput> {
 	const spec: MusicTaskSpec = {
 		request: {
@@ -202,6 +210,7 @@ export async function startMusicTask(
 		},
 		notes,
 		save: save && detachedTarget(save, ctx),
+		...(model ? { model } : {}),
 		conversationId: ctx.conversationId ?? null,
 		codeSessionId: ctx.codeSessionId ?? null
 	};

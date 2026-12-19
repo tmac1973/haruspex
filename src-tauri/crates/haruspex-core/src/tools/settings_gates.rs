@@ -72,6 +72,21 @@ fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
         .count()
 }
 
+/// Whether a music model is on. A stored blob from before the list has
+/// none: its old `musicBackendKind` says, until the window saves the list
+/// (services' `music_models::read_entries`).
+fn music_on(db: &InstanceDb) -> bool {
+    if setting(db, "musicModels").is_some_and(|v| v.is_array()) {
+        return enabled_entries(db, "musicModels") > 0;
+    }
+    // The section map no longer names the old field; the Media section holds it.
+    let legacy = get_section_value(db, crate::settings::SettingsSection::Media)
+        .ok()
+        .flatten()
+        .and_then(|media| media.get("musicBackendKind").cloned());
+    !matches!(legacy.as_ref().and_then(Value::as_str), None | Some("none"))
+}
+
 /// The generation tools whose backend is not set up in Settings: pictures
 /// need an image model, songs a music server, video a video model. The same
 /// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
@@ -81,8 +96,7 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     if enabled_entries(db, "imageModels") == 0 {
         off.extend(["generate_image", "edit_image", "upscale_image"]);
     }
-    let music = setting(db, "musicBackendKind");
-    if music.as_ref().and_then(Value::as_str).unwrap_or("none") == "none" {
+    if !music_on(db) {
         off.extend(["generate_music", "edit_music"]);
     }
     if enabled_entries(db, "videoModels") == 0 {
@@ -313,7 +327,7 @@ mod tests {
             "imageModels",
             json!([{ "name": "Ming", "disabled": false }]),
         );
-        save(&db, "musicBackendKind", json!("llama-toolchest"));
+        save(&db, "musicModels", json!([{ "name": "acestep" }]));
         // A model that is listed and switched off is no backend.
         save(
             &db,
@@ -324,6 +338,24 @@ mod tests {
             tools_without_a_backend(&db),
             ["generate_video", "upscale_video"]
         );
+    }
+
+    #[test]
+    fn music_from_before_the_list_is_on_until_the_list_is_saved() {
+        let (_dir, db) = db();
+        put_section_value(
+            &db,
+            crate::settings::SettingsSection::Media,
+            &json!({ "musicBackendKind": "ace-server" }),
+        )
+        .unwrap();
+        assert!(!tools_without_a_backend(&db).contains(&"generate_music"));
+        save(
+            &db,
+            "musicModels",
+            json!([{ "name": "x", "disabled": true }]),
+        );
+        assert!(tools_without_a_backend(&db).contains(&"generate_music"));
     }
 
     #[test]

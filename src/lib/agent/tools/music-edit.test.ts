@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const state = vi.hoisted(() => ({
 	backend: 'llama-toolchest',
 	generate: vi.fn(),
-	tasks: vi.fn(),
+	tasks: ['text2music'] as string[],
 	seconds: 30 as number | null
 }));
 
@@ -12,24 +12,37 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		overDefaults: true,
 		settings: () => ({
-			musicBackendKind: state.backend,
+			musicModels:
+				state.backend === 'none'
+					? []
+					: [
+							{
+								id: 'm',
+								name: 'ace-xl',
+								backend: state.backend,
+								url: '',
+								keyId: null,
+								model: 'ace-xl',
+								options: {},
+								caps: null,
+								capsAt: null,
+								renamed: false
+							}
+						],
 			musicDefaultDurationSec: 45
 		})
 	})
 );
-vi.mock('#lib/music/index.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/music/index.ts')>()),
-	resolveMusicBackend: () => ({
-		kind: 'llama-toolchest',
-		probe: vi.fn(),
-		tasks: state.tasks,
+vi.mock('#lib/music/index.ts', async (importOriginal) =>
+	(await import('#lib/testing/musicBackend.ts')).mockMusicIndex(importOriginal, () => ({
+		caps: { tasks: state.tasks as MusicTask[], uploads: true },
 		generate: state.generate
-	})
-}));
+	}))
+);
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { parseEditArgs } from './music-edit';
-import { MUSIC_TASKS } from '#lib/music/types.ts';
+import { MUSIC_TASKS, type MusicTask } from '#lib/music/types.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { attachedAudioLine } from '#lib/audio/attached.ts';
 import { trimWindow } from './_musicTrim';
@@ -72,7 +85,7 @@ beforeEach(() => {
 				fs_read_bytes: [7, 7, 7]
 			})
 		);
-	state.tasks.mockReset().mockResolvedValue(MUSIC_TASKS);
+	state.tasks = MUSIC_TASKS;
 	state.generate.mockReset().mockResolvedValue({
 		hash: OUT,
 		url: OUT_URL,
@@ -206,7 +219,6 @@ describe('edit_music', () => {
 			{ source: SRC_URL, action: 'trim', start_seconds: 0, end_seconds: 12, title: 'First voice' },
 			chat
 		);
-		expect(state.tasks).not.toHaveBeenCalled();
 		expect(state.generate).not.toHaveBeenCalled();
 		const store = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'audio_store_bytes')!;
 		expect(store[2]).toEqual({
@@ -299,20 +311,20 @@ describe('edit_music', () => {
 	});
 
 	it('says when the model can’t run the action', async () => {
-		state.tasks.mockResolvedValue(['text2music', 'cover', 'repaint']);
+		state.tasks = ['text2music', 'cover', 'repaint'];
 		const out = await executeTool(
 			'edit_music',
 			{ source: SRC_URL, action: 'add_instrument', instrument: 'drums', caption: 'rock' },
 			chat
 		);
-		expect(out.result).toMatch(/needs a base model/);
-		state.tasks.mockResolvedValue(['text2music']);
+		expect(out.result).toMatch(/can add an instrument\. It needs a base model/);
+		state.tasks = ['text2music'];
 		const old = await executeTool(
 			'edit_music',
 			{ source: SRC_URL, action: 'restyle', caption: 'x' },
 			chat
 		);
-		expect(old.result).toMatch(/only makes new songs/);
+		expect(old.result).toMatch(/None of the music models .* can restyle a song\./);
 		expect(state.generate).not.toHaveBeenCalled();
 	});
 });

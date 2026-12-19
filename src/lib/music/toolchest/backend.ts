@@ -8,17 +8,19 @@
  * ace-server honours mid-song. The job's id is reported (`onHandle`), so
  * `resume` can follow it again after a restart.
  * Instances are started in toolchest; a stopped one is a sentence here.
+ * One backend per music model in Settings → Music generation.
  */
 
-import { registerMusicBackend } from '#lib/music/registry.ts';
+import { registerMusicBackendKind } from '#lib/music/registry.ts';
 import type { MusicBackend, ProbeResult } from '#lib/music/backend.ts';
 import {
 	MusicBackendError,
 	type MusicGenerateOptions,
 	type MusicJobHandle,
+	type MusicCaps,
+	type MusicModelEntry,
 	type MusicRequest,
-	type MusicResult,
-	type MusicTask
+	type MusicResult
 } from '#lib/music/types.ts';
 import { NO_SONGS, knownTasks, takesSongs, uploadsOf } from '#lib/music/tasks.ts';
 import {
@@ -28,7 +30,9 @@ import {
 	type ToolchestConfig
 } from '#lib/toolchest/client.ts';
 import { followJob, removeJob } from '#lib/toolchest/jobs.ts';
-import { settleJob, storeJobFile, toolchestKind } from '#lib/toolchest/kind.ts';
+import { settleJob, storeJobFile, toolchestServer } from '#lib/toolchest/kind.ts';
+import type { ToolchestInstance } from '#lib/toolchest/models.ts';
+import { entryConfigKey } from '#lib/generation/entry.ts';
 import { audioSrc } from '#lib/audio/url.ts';
 import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
 import {
@@ -40,10 +44,37 @@ import {
 	type MusicJob
 } from '#lib/music/toolchest/adapter.ts';
 
-const server = toolchestKind('music');
+type Server = ReturnType<typeof toolchestServer>;
 
-/** Every music instance the last probe saw. */
-export const seenMusicInstances = server.seen;
+/** Each entry's view of its server, kept while the entry's config is unchanged. */
+const servers = new Map<string, { key: string; server: Server }>();
+
+function serverFor(entry: MusicModelEntry): Server {
+	const key = entryConfigKey(entry);
+	const have = servers.get(entry.id);
+	if (have?.key === key) return have.server;
+	const server = toolchestServer('music', () => ({
+		baseUrl: entry.url,
+		keyId: entry.keyId,
+		modelId: entry.model
+	}));
+	servers.set(entry.id, { key, server });
+	return server;
+}
+
+/** The music instances on `entry`'s server, as its last probe or song saw them. */
+export function seenMusicInstances(entry: MusicModelEntry): ToolchestInstance[] {
+	return serverFor(entry).seen();
+}
+
+/** What an instance can do, as toolchest lists it. */
+export function capsOfInstance(i: ToolchestInstance): MusicCaps {
+	return {
+		tasks: knownTasks(i.tasks),
+		uploads: takesSongs(i.tasks),
+		...(i.attribution ? { credit: i.attribution } : {})
+	};
+}
 
 function asMusicError(e: unknown): unknown {
 	if (!(e instanceof ToolchestError)) return e;
@@ -52,6 +83,7 @@ function asMusicError(e: unknown): unknown {
 }
 
 async function run(
+	server: Server,
 	cfg: ToolchestConfig,
 	req: MusicRequest,
 	opts: MusicGenerateOptions
@@ -125,54 +157,53 @@ function creditOf(handle: MusicJobHandle): AudioCredit | null {
 	return text && url ? { text, url } : null;
 }
 
-export const toolchestMusicBackend: MusicBackend = {
-	kind: 'llama-toolchest',
+/** The backend for one music model on a llama-toolchest server. */
+export function toolchestMusicFor(entry: MusicModelEntry): MusicBackend {
+	const server = serverFor(entry);
+	return {
+		kind: 'llama-toolchest',
 
-	probe(): Promise<ProbeResult> {
-		return server.probe();
-	},
+		probe(): Promise<ProbeResult> {
+			return server.probe();
+		},
 
-	async tasks(): Promise<MusicTask[]> {
-		const cfg = await server.config();
-		try {
-			return knownTasks((await server.readyInstance(cfg)).tasks);
-		} catch (e) {
-			throw asMusicError(e);
-		}
-	},
+		async capabilities(signal?: AbortSignal): Promise<MusicCaps> {
+			const cfg = await server.config();
+			try {
+				return capsOfInstance(await server.readyInstance(cfg, signal));
+			} catch (e) {
+				throw asMusicError(e);
+			}
+		},
 
-	async takesSongs(): Promise<boolean> {
-		const cfg = await server.config();
-		try {
-			return takesSongs((await server.readyInstance(cfg)).tasks);
-		} catch (e) {
-			throw asMusicError(e);
-		}
-	},
+		async generate(req: MusicRequest, opts: MusicGenerateOptions = {}): Promise<MusicResult> {
+			const cfg = await server.config();
+			try {
+				return await run(server, cfg, req, opts);
+			} catch (e) {
+				throw asMusicError(e);
+			}
+		},
 
-	async generate(req: MusicRequest, opts: MusicGenerateOptions = {}): Promise<MusicResult> {
-		const cfg = await server.config();
-		try {
-			return await run(cfg, req, opts);
-		} catch (e) {
-			throw asMusicError(e);
-		}
-	},
+		resume: (handle, req, opts = {}) => resume(server, handle, req, opts)
+	};
+}
 
-	async resume(
-		handle: MusicJobHandle,
-		req: MusicRequest,
-		opts: MusicGenerateOptions = {}
-	): Promise<MusicResult> {
-		// The server it went to, whatever Settings → Music generation says now.
-		const cfg = await server.configFor(handle.baseUrl, handle.extra?.keyId);
-		try {
-			const job = readMusicJob({ id: handle.id })!;
-			return await finish(cfg, job, handle.model, req, opts, creditOf(handle));
-		} catch (e) {
-			throw asMusicError(e);
-		}
+/** Follow a job a handle names, on the server it went to. */
+async function resume(
+	server: Server,
+	handle: MusicJobHandle,
+	req: MusicRequest,
+	opts: MusicGenerateOptions
+): Promise<MusicResult> {
+	// The server it went to, whatever Settings → Music generation says now.
+	const cfg = await server.configFor(handle.baseUrl, handle.extra?.keyId);
+	try {
+		const job = readMusicJob({ id: handle.id })!;
+		return await finish(cfg, job, handle.model, req, opts, creditOf(handle));
+	} catch (e) {
+		throw asMusicError(e);
 	}
-};
+}
 
-registerMusicBackend(toolchestMusicBackend);
+registerMusicBackendKind('llama-toolchest', toolchestMusicFor);
