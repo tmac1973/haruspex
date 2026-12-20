@@ -477,6 +477,29 @@ pub fn read_manifest(file: &Path) -> Result<Manifest, String> {
     Err(not_a_backup(file))
 }
 
+/// The saved secrets sealed in the backup in `file`, opened with
+/// `passphrase`: checks the passphrase before a restore is staged. An empty
+/// map when the backup holds none.
+pub fn read_secrets(file: &Path, passphrase: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut archive = open_archive(file)?;
+    for entry in archive
+        .entries()
+        .map_err(|e| format!("Can't read {}: {e}", file.display()))?
+    {
+        let mut entry = entry.map_err(|_| not_a_backup(file))?;
+        match entry_name(&entry)?.as_str() {
+            MANIFEST => {}
+            SECRETS => {
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                return open_sealed(&bytes, passphrase);
+            }
+            _ => break,
+        }
+    }
+    Ok(BTreeMap::new())
+}
+
 fn not_a_backup(file: &Path) -> String {
     format!("{} isn't a Haruspex backup.", file.display())
 }

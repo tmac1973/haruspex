@@ -528,12 +528,22 @@ pub struct ModelsRamOffloadContextArgs {
     pub kv_cache_quant: String,
 }
 
-/// Arguments for `backup_inspect` and `backup_restore_stage`.
+/// Arguments for `backup_inspect`.
 #[derive(ts_rs::TS)]
 #[ts(export)]
 #[allow(dead_code)]
 pub struct BackupPathArgs {
     pub path: String,
+}
+
+/// Arguments for `backup_restore_stage`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct BackupRestoreStageArgs {
+    pub path: String,
+    /// Opens the backup's saved secrets; none leaves them out.
+    pub passphrase: Option<String>,
 }
 
 /// Arguments for `folder_open`.
@@ -1124,7 +1134,7 @@ typed_commands! {
     agents_md_save(AgentsMdSaveArgs) -> String;
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
-    backup_restore_stage(BackupPathArgs) -> ();
+    backup_restore_stage(BackupRestoreStageArgs) -> ();
     backup_restore_outcome() -> Option<BackupRestoreOutcome>;
     secret_get(SecretKeyArgs) -> Option<String>;
     image_engine_status() -> ImageEngineStatus;

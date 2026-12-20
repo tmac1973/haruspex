@@ -21,10 +21,10 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// The kinds of secret each server user has their own of (#1782): their email
-/// and calendar passwords. On a server with users one is kept as
+/// and calendar passwords, and their backup jobs' passphrases. On a server with users one is kept as
 /// `u:<user id>:<key>` ([`owned_key`]), so two users' accounts with the same
 /// key never share a password, and nobody reaches another's.
-pub const PERSONAL_NAMESPACES: &[&str] = &["email:", "dav:"];
+pub const PERSONAL_NAMESPACES: &[&str] = &["email:", "dav:", "backup:"];
 
 /// Whether `key` is of a kind each user has their own of.
 pub fn is_personal(key: &str) -> bool {

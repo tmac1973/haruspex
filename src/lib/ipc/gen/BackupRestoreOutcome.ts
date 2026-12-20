@@ -15,4 +15,8 @@ createdAt: string | null,
 /**
  * Where what it replaced went, when it replaced anything.
  */
-previous: string | null, };
+previous: string | null, 
+/**
+ * How many saved secrets it put back; `None` when it put back none.
+ */
+secrets: number | null, };

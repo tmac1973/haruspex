@@ -17,11 +17,13 @@
 	let busy = $state(false);
 	let picked = $state<BackupSummary | null>(null);
 	let confirming = $state(false);
+	let passphrase = $state('');
 
 	async function choose() {
 		busy = true;
 		try {
 			picked = await pickBackupToRestore();
+			passphrase = '';
 		} catch (e) {
 			showToast(errMessage(e), { kind: 'error' });
 		} finally {
@@ -34,7 +36,7 @@
 		confirming = false;
 		busy = true;
 		try {
-			await restoreAndRestart(picked);
+			await restoreAndRestart(picked, passphrase);
 		} catch (e) {
 			showToast(`The restore didn't start: ${errMessage(e)}`, { kind: 'error' });
 			busy = false;
@@ -57,7 +59,16 @@
 		<div class="restore">
 			<p>{describeBackup(picked)}</p>
 			{#if picked.secrets}
-				<p class="hint">Its saved secrets aren't restored; the ones here stay.</p>
+				<label class="pass">
+					<span>Passphrase</span>
+					<input
+						type="password"
+						autocomplete="off"
+						bind:value={passphrase}
+						aria-label="Backup passphrase"
+						title="Restores its saved secrets too. Leave it empty to keep the ones here."
+					/>
+				</label>
 			{/if}
 			<div class="actions">
 				<button class="btn btn-danger" onclick={() => (confirming = true)} disabled={busy}>
@@ -103,8 +114,16 @@
 		font-size: 0.9rem;
 	}
 
-	.restore .hint {
-		color: var(--text-secondary);
-		font-size: 0.85rem;
+	.pass {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 0 10px;
+		font-size: 0.9rem;
+	}
+
+	.pass input {
+		flex: 1;
+		max-width: 260px;
 	}
 </style>

@@ -3,8 +3,9 @@
 //! as `haruspex-backup-<time>.tar.gz`, then the oldest of those beyond the
 //! job's `keep` removed. Nothing else in the folder is touched.
 //!
-//! Saved secrets are left out: a scheduled run has no passphrase to seal
-//! them with.
+//! Saved secrets go in sealed with the job's passphrase, when it has one
+//! (`secrets.enc`, as `haruspex-server backup --passphrase-file` writes);
+//! without one they are left out.
 
 use haruspex_core::job_backup::{BackupDone, BackupRequest, JobBackupHost};
 use std::path::{Path, PathBuf};
@@ -33,17 +34,28 @@ impl OsBackupHost {
 impl JobBackupHost for OsBackupHost {
     fn back_up(&self, request: &BackupRequest) -> Result<BackupDone, String> {
         let file = free_name(&request.folder, chrono::Local::now());
-        let bytes = match &request.user_id {
-            None => super::backup(&self.data, &file, request.with_models, None)?.bytes,
+        let pass = request.passphrase.as_deref();
+        let (bytes, secrets) = match &request.user_id {
+            None => {
+                let report = super::backup(&self.data, &file, request.with_models, pass)?;
+                (report.bytes, report.manifest.secrets)
+            }
             Some(id) => {
                 let user = self.db.get_user(id)?.ok_or("This user was removed.")?;
-                super::user::export_user(&self.data, &user, &file, None)?.bytes
+                let theirs = match pass {
+                    Some(_) => Some(crate::secrets::export_prefixed(&format!("u:{id}:"))?),
+                    None => None,
+                };
+                let report =
+                    super::user::export_user(&self.data, &user, &file, theirs.as_ref().zip(pass))?;
+                (report.bytes, report.manifest.secrets)
             }
         };
         let removed = prune(&request.folder, request.keep)?;
         Ok(BackupDone {
             file,
             bytes,
+            secrets,
             removed,
         })
     }
@@ -214,6 +226,7 @@ mod tests {
                 user_id: None,
                 keep: 1,
                 with_models: false,
+                passphrase: None,
             })
             .unwrap();
         assert!(done.bytes > 0);

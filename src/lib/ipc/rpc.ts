@@ -18,6 +18,7 @@ import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
+import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { CameraAimArgs } from '#lib/ipc/gen/CameraAimArgs.ts';
@@ -207,7 +208,7 @@ export const rpc = {
 	backup_restore_outcome(): Promise<BackupRestoreOutcome | null> {
 		return callRpc<BackupRestoreOutcome | null>(IPC.backup_restore_outcome);
 	},
-	backup_restore_stage(args: BackupPathArgs): Promise<void> {
+	backup_restore_stage(args: BackupRestoreStageArgs): Promise<void> {
 		return callRpc<void>(IPC.backup_restore_stage, { ...args });
 	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {

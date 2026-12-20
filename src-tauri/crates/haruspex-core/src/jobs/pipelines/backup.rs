@@ -77,12 +77,40 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn summary(file: &Path, bytes: u64, removed: usize) -> String {
+/// The job's passphrase, from the secret its `passphraseRef` names. `None`
+/// when the job has none; an error when it names one that is gone, since the
+/// user asked for the secrets to go in.
+fn passphrase(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+) -> Result<Option<String>, String> {
+    let Some(reference) = cfg.get("passphraseRef").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if reference.is_empty() {
+        return Ok(None);
+    }
+    let key = crate::job_backup::passphrase_key(reference)
+        .ok_or("The job's passphrase setting is damaged. Set the passphrase again.")?;
+    let key = crate::secrets::owned_key(user_id, &key)?;
+    match core.secrets.get_secret(&key)? {
+        Some(p) if !p.is_empty() => Ok(Some(p)),
+        _ => Err("The job's passphrase is gone. Set it again in the job's Back up section.".into()),
+    }
+}
+
+fn summary(file: &Path, bytes: u64, removed: usize, secrets: Option<usize>) -> String {
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display().to_string());
     let mut out = format!("Saved {name} ({}).", size(bytes));
+    match secrets {
+        None => {}
+        Some(1) => out.push_str(" 1 saved secret sealed in."),
+        Some(n) => out.push_str(&format!(" {n} saved secrets sealed in.")),
+    }
     match removed {
         0 => {}
         1 => out.push_str(" Removed 1 older backup."),
@@ -103,6 +131,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
                 .get("withModels")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+        passphrase: passphrase(&ctx.core, user_id.as_deref(), &cfg)?,
         user_id,
         keep: keep(&cfg),
     };
@@ -113,12 +142,13 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         .await
         .map_err(|e| format!("The backup stopped: {e}"))??;
 
-    let summary = summary(&done.file, done.bytes, done.removed.len());
+    let summary = summary(&done.file, done.bytes, done.removed.len(), done.secrets);
     Ok(PipelineOutcome {
         result: Some(json!({
             "file": done.file.display().to_string(),
             "bytes": done.bytes,
             "removed": done.removed,
+            "secrets": done.secrets,
             "summary": summary,
         })),
         fallback_step_output: Some(summary),
@@ -154,6 +184,33 @@ mod tests {
     }
 
     #[test]
+    fn the_passphrase_comes_from_the_secret_the_job_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db =
+            std::sync::Arc::new(crate::db::InstanceDb::open(&tmp.path().join("i.db")).unwrap());
+        let mut cfg = crate::HaruspexCoreConfig::headless(db, tmp.path().join("models"));
+        cfg.secrets = std::sync::Arc::new(
+            crate::secrets::MemorySecretStore::new().with_secret("backup:ab12-cd", "horse"),
+        );
+        let core = HaruspexCore::new(cfg);
+        assert_eq!(passphrase(&core, None, &json!({})).unwrap(), None);
+        assert_eq!(
+            passphrase(&core, None, &json!({ "passphraseRef": "" })).unwrap(),
+            None
+        );
+        assert_eq!(
+            passphrase(&core, None, &json!({ "passphraseRef": "ab12-cd" })).unwrap(),
+            Some("horse".into())
+        );
+        assert!(passphrase(&core, None, &json!({ "passphraseRef": "gone" }))
+            .unwrap_err()
+            .contains("is gone"));
+        assert!(passphrase(&core, None, &json!({ "passphraseRef": "../x" }))
+            .unwrap_err()
+            .contains("damaged"));
+    }
+
+    #[test]
     fn keep_defaults_and_stays_in_range() {
         assert_eq!(keep(&json!({})), DEFAULT_KEEP);
         assert_eq!(keep(&json!({ "keep": 0 })), 1);
@@ -166,16 +223,20 @@ mod tests {
     fn the_summary_names_the_file_its_size_and_what_went() {
         let file = Path::new("/b/haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            summary(file, 3 * 1024 * 1024 / 2, 0),
+            summary(file, 3 * 1024 * 1024 / 2, 0, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (1.5 MB)."
         );
         assert_eq!(
-            summary(file, 412 * 1024 * 1024, 1),
+            summary(file, 412 * 1024 * 1024, 1, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup."
         );
         assert_eq!(
-            summary(file, 3 * 1024 * 1024 * 1024, 2),
+            summary(file, 3 * 1024 * 1024 * 1024, 2, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (3.0 GB). Removed 2 older backups."
+        );
+        assert_eq!(
+            summary(file, 412 * 1024 * 1024, 0, Some(12)),
+            "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed in."
         );
     }
 }

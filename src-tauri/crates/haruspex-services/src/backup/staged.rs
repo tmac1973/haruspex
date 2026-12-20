@@ -5,9 +5,13 @@
 //! app runs it ([`run_staged`]) and leaves how it went in [`OUTCOME`] for
 //! the window to show once ([`take_outcome`]).
 //!
-//! The restore is [`super::restore`] with no passphrase: what it replaces
-//! goes to `restore-previous-<time>/`, and saved secrets stay as they are.
+//! The restore is [`super::restore`]: what it replaces goes to
+//! `restore-previous-<time>/`. Given the passphrase, the backup's saved
+//! secrets go into this machine's store too (others here stay); the
+//! passphrase waits for the restart in the secret store ([`PASSPHRASE`]),
+//! never in a file. Without it, saved secrets stay as they are.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +20,8 @@ use serde::{Deserialize, Serialize};
 pub const PENDING: &str = "restore-pending.json";
 /// How the last staged restore went, until the window has shown it.
 pub const OUTCOME: &str = "restore-outcome.json";
+/// The secret the staged restore's passphrase waits in until the restart.
+pub const PASSPHRASE: &str = "backup:restore-pending";
 
 /// What a backup file holds, for the window to show before it restores.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -52,6 +58,21 @@ pub struct Outcome {
     pub created_at: Option<String>,
     /// Where what it replaced went, when it replaced anything.
     pub previous: Option<String>,
+    /// How many saved secrets it put back; `None` when it put back none.
+    #[serde(default)]
+    pub secrets: Option<u32>,
+}
+
+impl Outcome {
+    fn failed(file: String, error: String) -> Self {
+        Self {
+            file,
+            error: Some(error),
+            created_at: None,
+            previous: None,
+            secrets: None,
+        }
+    }
 }
 
 /// Check `file` as a restore would, and say what it holds.
@@ -68,9 +89,10 @@ pub fn inspect(file: &Path) -> Result<Summary, String> {
     })
 }
 
-/// Check `file` and have the next start of the app in `data` restore it.
-/// The file has to be outside `data`: the restore moves parts of it aside.
-pub fn stage(data: &Path, file: &Path) -> Result<Summary, String> {
+/// Check `file` and have the next start of the app in `data` restore it,
+/// with its saved secrets when `passphrase` opens them. The file has to be
+/// outside `data`: the restore moves parts of it aside.
+pub fn stage(data: &Path, file: &Path, passphrase: Option<&str>) -> Result<Summary, String> {
     let file =
         std::fs::canonicalize(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
     let canon_data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
@@ -80,12 +102,30 @@ pub fn stage(data: &Path, file: &Path) -> Result<Summary, String> {
         );
     }
     let summary = inspect(&file)?;
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    if let Some(p) = passphrase {
+        if summary.secrets.is_none() {
+            return Err("This backup holds no saved secrets: leave the passphrase empty.".into());
+        }
+        super::read_secrets(&file, p)?;
+    }
+    // A passphrase left by an earlier staging that never ran goes first.
+    forget_passphrase();
+    if let Some(p) = passphrase {
+        crate::secrets::import_all(&BTreeMap::from([(PASSPHRASE.to_string(), p.to_string())]))?;
+    }
     let json = serde_json::to_vec_pretty(&Pending { file }).map_err(|e| e.to_string())?;
     let partial = data.join(format!("{PENDING}.partial"));
     std::fs::write(&partial, json)
         .and_then(|()| std::fs::rename(&partial, data.join(PENDING)))
         .map_err(|e| format!("Can't stage the restore: {e}"))?;
     Ok(summary)
+}
+
+fn forget_passphrase() {
+    if let Err(e) = crate::secrets::delete_prefixed(PASSPHRASE) {
+        log::warn!("[restore] can't forget the passphrase: {e}");
+    }
 }
 
 /// The backup the next start restores, if one is staged.
@@ -97,8 +137,9 @@ pub fn staged(data: &Path) -> Option<PathBuf> {
 }
 
 /// Run the restore staged in `data`, if there is one, and keep how it went.
-/// Call it before anything opens the data folder. The marker goes first, so
-/// a restore that crashes the app isn't tried again at every start.
+/// Call it before anything opens the data folder, once `secrets::init` has
+/// run. The marker and the passphrase go first, so a restore that crashes
+/// the app isn't tried again at every start.
 pub fn run_staged(data: &Path) -> Option<Outcome> {
     let marker = data.join(PENDING);
     if std::fs::symlink_metadata(&marker).is_err() {
@@ -112,26 +153,24 @@ pub fn run_staged(data: &Path) -> Option<Outcome> {
         );
         return None;
     }
+    let passphrase = crate::secrets::get_blocking(PASSPHRASE).ok().flatten();
+    if passphrase.is_some() {
+        forget_passphrase();
+    }
     let outcome = match file {
-        None => Outcome {
-            file: String::new(),
-            error: Some("The staged restore was damaged, so nothing was restored.".into()),
-            created_at: None,
-            previous: None,
-        },
-        Some(file) => match super::restore(data, &file, None) {
+        None => Outcome::failed(
+            String::new(),
+            "The staged restore was damaged, so nothing was restored.".into(),
+        ),
+        Some(file) => match super::restore(data, &file, passphrase.as_deref()) {
             Ok(report) => Outcome {
                 file: file.display().to_string(),
                 error: None,
                 created_at: Some(report.manifest.created_at),
                 previous: report.previous.map(|p| p.display().to_string()),
+                secrets: report.secrets.map(|n| n as u32),
             },
-            Err(e) => Outcome {
-                file: file.display().to_string(),
-                error: Some(e),
-                created_at: None,
-                previous: None,
-            },
+            Err(e) => Outcome::failed(file.display().to_string(), e),
         },
     };
     match &outcome.error {
@@ -181,7 +220,7 @@ mod tests {
 
         let here = tempfile::tempdir().unwrap();
         instance(here.path(), "Here now");
-        let summary = stage(here.path(), &file).unwrap();
+        let summary = stage(here.path(), &file, None).unwrap();
         assert!(!summary.with_models);
         assert!(summary.bytes > 0);
         assert_eq!(
@@ -204,13 +243,58 @@ mod tests {
         assert_eq!(take_outcome(here.path()), None);
     }
 
+    /// A backup with one secret sealed with `pass`, and no data: enough to
+    /// inspect and to check a passphrase against.
+    fn sealed_backup(file: &Path, pass: &str) {
+        use super::super::{append_bytes, seal, MANIFEST, SECRETS};
+        let f = std::fs::File::create(file).unwrap();
+        let gz = flate2::write::GzEncoder::new(f, flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let manifest = serde_json::json!({
+            "format": 1, "app_version": "0.3.3", "schema_version": 1,
+            "created_at": "2026-12-20T03:00:00+00:00", "with_models": false,
+            "secrets": 1, "items": ["haruspex.db"], "left_out": []
+        });
+        let secrets = BTreeMap::from([("apikey:a".to_string(), "k".to_string())]);
+        append_bytes(&mut tar, MANIFEST, manifest.to_string().as_bytes()).unwrap();
+        append_bytes(&mut tar, SECRETS, &seal(&secrets, pass).unwrap()).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn the_secrets_open_only_with_their_passphrase() {
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        sealed_backup(&file, "horse");
+        assert_eq!(inspect(&file).unwrap().secrets, Some(1));
+        assert_eq!(super::super::read_secrets(&file, "horse").unwrap().len(), 1);
+        let wrong = super::super::read_secrets(&file, "battery").unwrap_err();
+        assert!(wrong.contains("Wrong passphrase"), "{wrong}");
+        // Checked before anything is staged.
+        let here = tempfile::tempdir().unwrap();
+        assert!(stage(here.path(), &file, Some("battery")).is_err());
+        assert_eq!(staged(here.path()), None);
+    }
+
+    #[test]
+    fn a_passphrase_for_a_backup_with_no_secrets_is_refused() {
+        let made = tempfile::tempdir().unwrap();
+        instance(made.path(), "From the backup");
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        super::super::backup(made.path(), &file, false, None).unwrap();
+        let here = tempfile::tempdir().unwrap();
+        let err = stage(here.path(), &file, Some("horse")).unwrap_err();
+        assert!(err.contains("holds no saved secrets"), "{err}");
+    }
+
     #[test]
     fn a_file_that_isnt_a_backup_is_refused_before_anything_is_staged() {
         let here = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
         let file = out.path().join("notes.tar.gz");
         std::fs::write(&file, b"not a tarball").unwrap();
-        assert!(stage(here.path(), &file).is_err());
+        assert!(stage(here.path(), &file, None).is_err());
         assert_eq!(staged(here.path()), None);
         assert!(run_staged(here.path()).is_none());
     }
@@ -223,7 +307,7 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         super::super::backup(here.path(), &other.path().join("b.tar.gz"), false, None).unwrap();
         std::fs::copy(other.path().join("b.tar.gz"), &file).unwrap();
-        let err = stage(here.path(), &file).unwrap_err();
+        let err = stage(here.path(), &file, None).unwrap_err();
         assert!(err.contains("inside Haruspex's own data folder"), "{err}");
     }
 
@@ -234,7 +318,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let file = out.path().join("b.tar.gz");
         super::super::backup(here.path(), &file, false, None).unwrap();
-        stage(here.path(), &file).unwrap();
+        stage(here.path(), &file, None).unwrap();
         std::fs::write(&file, b"damaged since").unwrap();
 
         let outcome = run_staged(here.path()).unwrap();

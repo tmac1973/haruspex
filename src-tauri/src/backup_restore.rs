@@ -16,14 +16,20 @@ pub async fn backup_inspect(path: String) -> Result<Summary, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Stage the backup at `path` and restart Haruspex to restore it.
+/// Stage the backup at `path` and restart Haruspex to restore it, with its
+/// saved secrets when `passphrase` opens them.
 #[tauri::command]
-pub async fn backup_restore_stage(app: AppHandle, path: String) -> Result<(), String> {
+pub async fn backup_restore_stage(
+    app: AppHandle,
+    path: String,
+    passphrase: Option<String>,
+) -> Result<(), String> {
     let data = crate::app_paths::data_dir(&app)?;
-    let summary =
-        tauri::async_runtime::spawn_blocking(move || staged::stage(&data, &PathBuf::from(path)))
-            .await
-            .map_err(|e| e.to_string())??;
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        staged::stage(&data, &PathBuf::from(path), passphrase.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     log::info!("[restore] staged {}; restarting", summary.file);
     app.request_restart();
     Ok(())
