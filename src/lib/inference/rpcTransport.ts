@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { InferenceError } from '#lib/ipc/gen/InferenceError.ts';
 import type { StreamChunk as RpcStreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
+import type { Wire } from '#lib/ipc/gen/Wire.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 
 export interface MappedInferenceFailure {
@@ -18,6 +19,8 @@ export interface RpcChatParams {
 	headers: Record<string, string>;
 	body: Record<string, unknown>;
 	model?: string;
+	/** The protocol the server speaks; omitted means OpenAI chat completions. */
+	wire?: Wire;
 	signal?: AbortSignal;
 }
 
@@ -126,7 +129,8 @@ export async function rpcChatCompleteAttempt(params: RpcChatParams): Promise<unk
 			headers: params.headers,
 			body: params.body,
 			model: params.model ?? null,
-			maxRetries: 0
+			maxRetries: 0,
+			wire: params.wire ?? null
 		});
 	} finally {
 		unbind();
@@ -162,7 +166,8 @@ export async function* rpcChatStreamAttempt(params: RpcChatParams): AsyncGenerat
 				headers: params.headers,
 				body: params.body,
 				model: params.model ?? null,
-				maxRetries: 0
+				maxRetries: 0,
+				wire: params.wire ?? null
 			},
 			(chunk) => {
 				queue.push(chunk);

@@ -429,6 +429,29 @@ fn an_error_event_ends_the_stream() {
     assert_eq!(err.as_deref(), Some("Overloaded (overloaded_error)"));
 }
 
+#[test]
+fn cost_follows_the_model_that_served_and_unknown_models_report_none() {
+    assert_eq!(cost_of("claude-sonnet-5-5", 1_000_000, 0, 0, 0), Some(2.0));
+    // A dated id prices as its model; a longer id is not mistaken for a shorter one.
+    assert_eq!(
+        cost_of("claude-haiku-4-5-20251001", 0, 0, 0, 1_000_000),
+        Some(5.0)
+    );
+    assert_eq!(cost_of("claude-opus-5-5", 0, 0, 0, 1_000_000), Some(20.0));
+    assert_eq!(cost_of("claude-opus-5", 0, 0, 0, 1_000_000), Some(25.0));
+    // Haiku 5.5 past 100K prompt tokens costs five times as much.
+    assert_eq!(cost_of("claude-haiku-5-5", 100_000, 0, 0, 0), Some(0.01));
+    assert_eq!(cost_of("claude-haiku-5-5", 200_000, 0, 0, 0), Some(0.1));
+    assert_eq!(cost_of("claude-future-9", 1, 0, 0, 1), None);
+
+    let mut s = AnthropicStream::new(Some("claude-opus-5-5"));
+    s.push(r#"{"type":"message_start","message":{"model":"claude-opus-4-8","usage":{"input_tokens":1000000}}}"#);
+    let last = s
+        .push(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}"#)
+        .unwrap();
+    assert_eq!(last.usage.unwrap().cost, Some(5.0));
+}
+
 // --- non-streaming -------------------------------------------------------------
 
 #[test]

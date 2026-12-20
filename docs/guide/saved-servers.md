@@ -33,6 +33,12 @@ In Settings → Inference → Inference backend → Remote server (advanced), en
 
 If the key's policy doesn't allow `bedrock:ListFoundationModels`, the server is still saved and you type the model ID. Models that only speak Bedrock's own APIs, Anthropic's among them, are not listed and can't be used.
 
+## Add the Anthropic API
+
+To run Claude models, enter `https://api.anthropic.com` in Settings → Inference → Inference backend → Remote server (advanced), pick an API key from the Claude Console under **API Key**, and press **Probe connection**. **Model** lists the Claude models your key can use, with their context size, image support and effort levels, and Settings → Inference → Model defaults → **Reasoning effort** picks among them.
+
+Calls are billed to your Console account; Code sessions and job cost caps count them at Anthropic's list prices. A Claude Pro or Max subscription can't be used here, only a Console key. Current Claude models always think a little: turning **Reasoning mode** off sends the lowest effort. Camera frames and sound never go to it.
+
 ## Where a context size came from
 
 Each model row says where its size came from:

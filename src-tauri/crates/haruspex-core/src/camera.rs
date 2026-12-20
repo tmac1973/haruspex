@@ -141,12 +141,12 @@ pub fn is_trustable_server(url: &str) -> bool {
 }
 
 /// Whether camera frames and sound may go to the model at `base_url`:
-/// always for the local model, never for OpenRouter, and for a remote server
+/// always for the local model, never for OpenRouter or Anthropic, and for a remote server
 /// only when it is in `trusted` and on the user's own network.
 pub fn camera_data_allowed(kind: BackendKind, base_url: &str, trusted: &[String]) -> bool {
     match kind {
         BackendKind::Local => true,
-        BackendKind::Openrouter => false,
+        BackendKind::Openrouter | BackendKind::Anthropic => false,
         BackendKind::Remote => {
             let key = server_key(base_url);
             !key.is_empty()

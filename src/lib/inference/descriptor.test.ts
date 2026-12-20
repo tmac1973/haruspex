@@ -859,3 +859,70 @@ describe('#172 regression pin — remote non-Qwen gets no Qwen-isms', () => {
 		expect(getSamplingParams(d, { thinkingEnabled: true })).toEqual({});
 	});
 });
+
+describe('resolveBackendDescriptor — Anthropic', () => {
+	const claude = {
+		supported: true,
+		default_enabled: true,
+		toggle: 'effort',
+		kwarg: null,
+		effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+		default_effort: 'medium'
+	};
+
+	it('is told by its host and drives effort from the probed levels', () => {
+		updateSettings({ reasoningEffort: 'xhigh' });
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: 'https://api.anthropic.com',
+			remoteModelId: 'claude-opus-5-5',
+			remoteReasoning: claude
+		});
+		const d = resolveBackendDescriptor();
+		expect(d.kind).toBe('anthropic');
+		expect(d.reasoningMode).toEqual({
+			kind: 'openrouter-effort',
+			effort: 'xhigh',
+			mandatory: false
+		});
+		expect(d.reasoningEffort?.levels).toEqual(claude.effort_levels);
+		expect(d.qwenTuning).toBe(false);
+		expect(getChatTemplateKwargs(d)).toEqual({});
+	});
+
+	it('falls back to the model default for a level Claude lacks', () => {
+		updateSettings({ reasoningEffort: 'minimal' });
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: 'https://api.anthropic.com/v1',
+			remoteModelId: 'claude-sonnet-5-5',
+			remoteBackendKind: 'anthropic',
+			remoteReasoning: claude
+		});
+		expect(resolveBackendDescriptor().reasoningMode).toEqual({
+			kind: 'openrouter-effort',
+			effort: 'medium',
+			mandatory: false
+		});
+	});
+
+	it('resolves a per-job override on the Anthropic API', () => {
+		const d = resolveBackendDescriptor({
+			baseUrl: 'https://api.anthropic.com',
+			modelId: 'claude-haiku-5-5',
+			discovered: { reasoning: claude, sampling: null, parallel: null }
+		});
+		expect(d.kind).toBe('anthropic');
+		expect(d.reasoningSupported).toBe(true);
+		expect(d.reasoningEffort?.transport).toBe('openrouter');
+	});
+
+	it('does not take a look-alike host for Anthropic', () => {
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: 'https://api.anthropic.com.example.net',
+			remoteModelId: 'claude-opus-5-5'
+		});
+		expect(resolveBackendDescriptor().kind).toBe('remote');
+	});
+});

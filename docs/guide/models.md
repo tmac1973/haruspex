@@ -66,13 +66,13 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Pick a saved **Server URL** or **Another server…**, add an **API Key** if needed, and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that and Amazon Bedrock see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles parallel requests.
+Pick a saved **Server URL** or **Another server…**, add an **API Key** if needed, and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that, Amazon Bedrock and Anthropic see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles parallel requests.
 
 A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
 At startup Haruspex checks that the server or OpenRouter still has your model. If not, the status badge reads **Model not found** (or **Unreachable**); click it to pick one in Settings → Inference. Haruspex never changes the model itself.
 
-The built-in model server answers only Haruspex; to share a model with other apps, run your own.
+The built-in model server answers only Haruspex; to share a model, run your own.
 
 ## OpenRouter (cloud)
 

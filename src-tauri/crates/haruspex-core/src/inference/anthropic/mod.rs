@@ -476,17 +476,65 @@ fn finish_reason_of(stop: &str) -> &'static str {
     }
 }
 
-fn usage_of(input: &Value, output_tokens: u64) -> StreamUsage {
+/// List prices in USD per million tokens: input, output, cache read. A cache
+/// write is 1.25 times input (the five-minute cache). Longest id first, so a
+/// dated or longer id matches its own row. Prices as of December 2026; a
+/// model not listed reports no cost.
+const PRICES: &[(&str, f64, f64, f64)] = &[
+    ("claude-fable-5-2", 8.0, 40.0, 0.20),
+    ("claude-mythos-5-2", 8.0, 40.0, 0.20),
+    ("claude-fable-5-1", 10.0, 50.0, 0.25),
+    ("claude-mythos-5-1", 10.0, 50.0, 0.25),
+    ("claude-opus-5-5", 4.0, 20.0, 0.20),
+    ("claude-sonnet-5-5", 2.0, 10.0, 0.10),
+    ("claude-haiku-5-5", 0.10, 0.50, 0.01),
+    ("claude-opus-4-8", 5.0, 25.0, 0.50),
+    ("claude-opus-4-7", 5.0, 25.0, 0.50),
+    ("claude-opus-4-6", 5.0, 25.0, 0.50),
+    ("claude-sonnet-4-6", 3.0, 15.0, 0.30),
+    ("claude-haiku-4-5", 1.0, 5.0, 0.10),
+    ("claude-fable-5", 10.0, 50.0, 1.0),
+    ("claude-mythos-5", 10.0, 50.0, 1.0),
+    ("claude-opus-5", 5.0, 25.0, 0.50),
+    ("claude-sonnet-5", 2.0, 10.0, 0.20),
+];
+
+/// Claude Haiku 5.5 costs five times as much once the prompt passes this.
+const HAIKU_55_TIER_TOKENS: u64 = 100_000;
+
+/// What a call cost in USD, from its usage and the list prices of the model
+/// that served it; `None` for a model the table doesn't know.
+fn cost_of(model: &str, input: u64, cache_write: u64, cache_read: u64, output: u64) -> Option<f64> {
+    let &(_, mut inp, mut out, mut read) = PRICES.iter().find(|(id, ..)| {
+        model == *id
+            || model.strip_prefix(id).is_some_and(|rest| {
+                rest.starts_with('-') && rest[1..].chars().all(|c| c.is_ascii_digit())
+            })
+    })?;
+    if model.starts_with("claude-haiku-5-5")
+        && input + cache_write + cache_read > HAIKU_55_TIER_TOKENS
+    {
+        inp *= 5.0;
+        out *= 5.0;
+        read *= 5.0;
+    }
+    let per = |tokens: u64, price: f64| tokens as f64 * price / 1_000_000.0;
+    Some(per(input, inp) + per(cache_write, inp * 1.25) + per(cache_read, read) + per(output, out))
+}
+
+fn usage_of(input: &Value, output_tokens: u64, model: Option<&str>) -> StreamUsage {
     let n = |k: &str| input.get(k).and_then(Value::as_u64).unwrap_or(0);
     let cache_read = n("cache_read_input_tokens");
-    let prompt = n("input_tokens") + n("cache_creation_input_tokens") + cache_read;
+    let cache_write = n("cache_creation_input_tokens");
+    let uncached = n("input_tokens");
+    let prompt = uncached + cache_write + cache_read;
     StreamUsage {
         prompt_tokens: prompt as u32,
         completion_tokens: output_tokens as u32,
         total_tokens: (prompt + output_tokens) as u32,
         prompt_tokens_details: Some(json!({ "cached_tokens": cache_read })),
         completion_tokens_details: None,
-        cost: None,
+        cost: model.and_then(|m| cost_of(m, uncached, cache_write, cache_read, output_tokens)),
     }
 }
 
@@ -561,7 +609,11 @@ pub fn to_completion_response(msg: &Value) -> Result<Value, String> {
         .and_then(|u| u.get("output_tokens"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let usage = usage_of(msg.get("usage").unwrap_or(&Value::Null), output);
+    let usage = usage_of(
+        msg.get("usage").unwrap_or(&Value::Null),
+        output,
+        msg.get("model").and_then(Value::as_str),
+    );
     Ok(json!({
         "id": msg.get("id").cloned().unwrap_or(Value::Null),
         "model": msg.get("model").cloned().unwrap_or(Value::Null),
@@ -749,7 +801,13 @@ impl AnthropicStream {
                         ..StreamDelta::default()
                     },
                     finish_reason: Some(finish_reason_of(stop).into()),
-                    usage: Some(usage_of(&self.input_usage, output)),
+                    usage: Some(usage_of(
+                        &self.input_usage,
+                        output,
+                        self.served_model
+                            .as_deref()
+                            .or(self.requested_model.as_deref()),
+                    )),
                     served_by,
                     ..StreamChunk::default()
                 })

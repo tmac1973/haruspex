@@ -318,16 +318,16 @@
 			<code>http://localhost:11434</code> (Ollama),
 			<code>http://localhost:1234</code> (LM Studio),
 			<code>http://10.0.0.5:8080</code> (llama-server or llama-toolchest),
-			<code>https://bedrock-runtime.us-west-2.amazonaws.com</code> (Amazon Bedrock).
+			<code>https://bedrock-runtime.us-west-2.amazonaws.com</code> (Amazon Bedrock),
+			<code>https://api.anthropic.com</code> (Anthropic).
 		</p>
 	</div>
 
 	<div class="field">
 		<label for="inf-api-key">API Key</label>
 		<ApiKeyPicker selectedId={apiKeyId} onSelect={onKeySelect} />
-		<p class="hint">
-			Only needed for servers that require authentication. Sent as
-			<code>Authorization: Bearer …</code>. Managed in Settings → API keys.
+		<p class="hint" title="Sent as Authorization: Bearer …, or as x-api-key to the Anthropic API.">
+			Only needed for servers that require authentication. Managed in Settings → API keys.
 		</p>
 	</div>
 

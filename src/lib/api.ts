@@ -8,6 +8,7 @@ import {
 	shouldUseRustInference
 } from '#lib/inference/rpcTransport.ts';
 import type { RemoteReasoningCaps, RemoteSamplingCaps } from '#lib/stores/settings.ts';
+import type { Wire } from '#lib/ipc/gen/Wire.ts';
 import { logDebug, isVerbosePayloads, previewPayload } from '#lib/debugLog.ts';
 import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
 import { localServerKeyReady } from '#lib/inference/localServerKey.ts';
@@ -467,9 +468,15 @@ function resolveChatEndpoint(
 	headers: Record<string, string>;
 	model: string;
 	isOpenRouter: boolean;
+	wire: Wire;
 } {
 	const descriptor = resolveBackendDescriptor(override);
 	if (descriptor.apiKeyError) throw new ApiError(descriptor.apiKeyError);
+	// Only core's client speaks the Messages API; a plain fetch would send an
+	// OpenAI request to Anthropic.
+	if (descriptor.kind === 'anthropic' && !shouldUseRustInference()) {
+		throw new ApiError('Anthropic models run only in the desktop app.');
+	}
 	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 	if (descriptor.apiKey) {
 		headers['Authorization'] = `Bearer ${descriptor.apiKey}`;
@@ -482,7 +489,9 @@ function resolveChatEndpoint(
 		url: `${base}/v1/chat/completions`,
 		headers,
 		model: descriptor.modelId,
-		isOpenRouter
+		isOpenRouter,
+		// Core's client translates to and from the Anthropic Messages API.
+		wire: descriptor.kind === 'anthropic' ? 'anthropic' : 'openAi'
 	};
 }
 
@@ -908,7 +917,8 @@ async function sendChatJsonRpc(
 	signal: AbortSignal | undefined,
 	reqId: number,
 	limitKey: string,
-	pinnedProvider?: string
+	pinnedProvider?: string,
+	wire?: Wire
 ): Promise<unknown> {
 	let currentBody = body;
 	const state: RetryState = { retries: 0, rateLimitWaits: 0, waitedMs: 0 };
@@ -921,6 +931,7 @@ async function sendChatJsonRpc(
 				headers,
 				body: currentBody,
 				model,
+				wire,
 				signal
 			});
 		} catch (e) {
@@ -958,7 +969,8 @@ async function* sendChatStreamRpc(
 	signal: AbortSignal | undefined,
 	reqId: number,
 	limitKey: string,
-	pinnedProvider?: string
+	pinnedProvider?: string,
+	wire?: Wire
 ): AsyncGenerator<StreamChunk> {
 	let currentBody = body;
 	const state: RetryState = { retries: 0, rateLimitWaits: 0, waitedMs: 0 };
@@ -972,6 +984,7 @@ async function* sendChatStreamRpc(
 				headers,
 				body: currentBody,
 				model,
+				wire,
 				signal
 			})) {
 				yieldedAny = true;
@@ -1054,7 +1067,7 @@ export async function* chatCompletionStream(
 		summarizeRequestBody(body)
 	);
 
-	const model = endpoint.isOpenRouter ? endpoint.model : undefined;
+	const model = endpoint.isOpenRouter || endpoint.wire === 'anthropic' ? endpoint.model : undefined;
 	const streamSource = shouldUseRustInference()
 		? sendChatStreamRpc(
 				endpoint.url,
@@ -1064,7 +1077,8 @@ export async function* chatCompletionStream(
 				signal,
 				reqId,
 				imageLimitKey(endpoint.url, endpoint.model),
-				pin?.name
+				pin?.name,
+				endpoint.wire
 			)
 		: await (async () => {
 				const response = await sendChatRequest(
@@ -1158,11 +1172,12 @@ async function chatCompletionOnce(
 				endpoint.url,
 				endpoint.headers,
 				body,
-				endpoint.isOpenRouter ? endpoint.model : undefined,
+				endpoint.isOpenRouter || endpoint.wire === 'anthropic' ? endpoint.model : undefined,
 				signal,
 				reqId,
 				imageLimitKey(endpoint.url, endpoint.model),
-				pin?.name
+				pin?.name,
+				endpoint.wire
 			)
 		: await (
 				await sendChatRequest(

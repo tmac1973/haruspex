@@ -28,6 +28,19 @@ pub enum BackendKind {
     Local,
     Remote,
     Openrouter,
+    /// The Anthropic Messages API (`api.anthropic.com`), spoken through
+    /// [`Wire::Anthropic`](super::client::Wire::Anthropic).
+    Anthropic,
+}
+
+impl BackendKind {
+    /// The protocol requests to this backend speak.
+    pub fn wire(self) -> super::client::Wire {
+        match self {
+            BackendKind::Anthropic => super::client::Wire::Anthropic,
+            _ => super::client::Wire::OpenAi,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
@@ -326,6 +339,50 @@ pub fn is_openrouter_url(base_url: &str) -> bool {
     lower.contains("://openrouter.ai") || lower.contains(".openrouter.ai")
 }
 
+/// True when `base_url` points at the Anthropic API (`api.anthropic.com`).
+pub fn is_anthropic_url(base_url: &str) -> bool {
+    let lower = base_url.trim().to_ascii_lowercase();
+    let host = lower
+        .split_once("://")
+        .map_or(lower.as_str(), |(_, rest)| rest)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    host == "api.anthropic.com"
+}
+
+/// Effort for an Anthropic model, from what the probe saved: the levels its
+/// model card lists, sent as `reasoning.effort` (the adapter turns that into
+/// `output_config.effort`). `mandatory` is false so that thinking off sends
+/// `none`, which the adapter makes the lowest level: current Claude models
+/// can't stop thinking.
+fn anthropic_reasoning(
+    caps: Option<&RemoteReasoningCaps>,
+    desired: Option<&str>,
+) -> (ReasoningMode, bool, Option<EffortCaps>) {
+    let Some(c) = caps.filter(|c| c.supported && !c.effort_levels.is_empty()) else {
+        return (ReasoningMode::None, false, None);
+    };
+    let effort_caps = EffortCaps {
+        transport: "openrouter".into(),
+        kwarg: None,
+        levels: c.effort_levels.clone(),
+        model_default: c.default_effort.clone(),
+        mandatory: false,
+    };
+    let effort = resolve_effort(Some(&effort_caps), desired)
+        .or_else(|| c.default_effort.clone())
+        .unwrap_or_else(|| "high".into());
+    (
+        ReasoningMode::OpenrouterEffort {
+            effort,
+            mandatory: false,
+        },
+        true,
+        Some(effort_caps),
+    )
+}
+
 /// Parse a parameter count in billions from a model filename or ID (e.g. `9B`, `35B-A3B`, `4.5b`).
 pub fn parse_params_b(id: &str) -> Option<f64> {
     let bytes = id.as_bytes();
@@ -541,7 +598,9 @@ fn resolve_remote_descriptor(
     remote_base: &str,
     secrets: Option<&dyn SecretStore>,
 ) -> BackendDescriptor {
-    let openrouter = input.remote_backend_kind == "openrouter" || is_openrouter_url(remote_base);
+    let anthropic = input.remote_backend_kind == "anthropic" || is_anthropic_url(remote_base);
+    let openrouter =
+        !anthropic && (input.remote_backend_kind == "openrouter" || is_openrouter_url(remote_base));
     let traits = model_traits_from_id(&input.remote_model_id);
     let family = traits.as_ref().map(|t| t.family);
     let toolchest = input.remote_backend_kind == "llama-toolchest";
@@ -550,7 +609,12 @@ fn resolve_remote_descriptor(
     let mut reasoning_supported = false;
     let mut reasoning_effort: Option<EffortCaps> = None;
 
-    if openrouter {
+    if anthropic {
+        (reasoning_mode, reasoning_supported, reasoning_effort) = anthropic_reasoning(
+            input.remote_reasoning.as_ref(),
+            input.desired_reasoning_effort.as_deref(),
+        );
+    } else if openrouter {
         if let Some(or_info) = input.openrouter_reasoning.as_ref() {
             let caps = EffortCaps {
                 transport: "openrouter".into(),
@@ -568,8 +632,7 @@ fn resolve_remote_descriptor(
             };
             reasoning_effort = Some(caps);
         }
-    } else if toolchest && input.remote_reasoning.is_some() {
-        let caps = input.remote_reasoning.as_ref().unwrap();
+    } else if let (true, Some(caps)) = (toolchest, input.remote_reasoning.as_ref()) {
         reasoning_supported = caps.supported;
         if caps.supported && caps.toggle.as_deref() == Some("chat_template_kwargs") {
             if let Some(kw) = caps.kwarg.as_ref().filter(|s| !s.is_empty()) {
@@ -585,7 +648,9 @@ fn resolve_remote_descriptor(
         reasoning_effort = traits.as_ref().and_then(|t| t.effort.clone());
     }
 
-    let kind = if openrouter {
+    let kind = if anthropic {
+        BackendKind::Anthropic
+    } else if openrouter {
         BackendKind::Openrouter
     } else {
         BackendKind::Remote
@@ -642,6 +707,7 @@ fn resolve_override_descriptor(
     secrets: Option<&dyn SecretStore>,
 ) -> BackendDescriptor {
     let base = normalize_base_url(&ov.base_url);
+    let anthropic = is_anthropic_url(&base);
     let openrouter = is_openrouter_url(&base);
     let model_id_raw = ov.model_id.as_deref().unwrap_or("").trim();
     let traits = model_traits_from_id(model_id_raw);
@@ -653,7 +719,13 @@ fn resolve_override_descriptor(
     } else {
         ov.discovered.as_ref().and_then(|d| d.reasoning.as_ref())
     };
+    let (anthropic_mode, anthropic_supported, anthropic_effort) = if anthropic {
+        anthropic_reasoning(caps, input.desired_reasoning_effort.as_deref())
+    } else {
+        (ReasoningMode::None, false, None)
+    };
     let (reasoning_mode, reasoning_supported) = match caps {
+        _ if anthropic => (anthropic_mode, anthropic_supported),
         None => (
             if qwen_kwargs {
                 ReasoningMode::TemplateKwarg {
@@ -681,13 +753,17 @@ fn resolve_override_descriptor(
         }
     };
 
-    let reasoning_effort = if openrouter {
+    let reasoning_effort = if anthropic {
+        anthropic_effort
+    } else if openrouter {
         None
     } else {
         effort_from_caps(caps, traits.as_ref())
     };
 
-    let kind = if openrouter {
+    let kind = if anthropic {
+        BackendKind::Anthropic
+    } else if openrouter {
         BackendKind::Openrouter
     } else {
         BackendKind::Remote
@@ -1051,6 +1127,109 @@ mod tests {
         // No `off`: that is thinking off, sent as `enable_thinking: false`.
         assert_eq!(effort.levels, vec!["low", "high", "xhigh"]);
         assert_eq!(effort.model_default.as_deref(), Some("high"));
+    }
+
+    fn claude_caps() -> RemoteReasoningCaps {
+        RemoteReasoningCaps {
+            supported: true,
+            toggle: Some("effort".into()),
+            kwarg: None,
+            effort_levels: vec![
+                "low".into(),
+                "medium".into(),
+                "high".into(),
+                "xhigh".into(),
+                "max".into(),
+            ],
+            default_effort: Some("medium".into()),
+        }
+    }
+
+    #[test]
+    fn anthropic_is_told_by_its_host() {
+        assert!(is_anthropic_url("https://api.anthropic.com"));
+        assert!(is_anthropic_url("https://API.anthropic.com/v1/"));
+        assert!(is_anthropic_url("api.anthropic.com:443"));
+        assert!(!is_anthropic_url("https://api.anthropic.com.evil.example"));
+        assert!(!is_anthropic_url("https://openrouter.ai/api"));
+    }
+
+    #[test]
+    fn remote_anthropic_speaks_messages_with_its_probed_effort() {
+        let input = ResolveDescriptorInput {
+            mode: "remote".into(),
+            remote_base_url: "https://api.anthropic.com".into(),
+            remote_model_id: "claude-opus-5-5".into(),
+            remote_backend_kind: "anthropic".into(),
+            remote_api_key: Some("sk-ant-x".into()),
+            remote_reasoning: Some(claude_caps()),
+            desired_reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&input, None);
+        assert_eq!(d.kind, BackendKind::Anthropic);
+        assert_eq!(d.kind.wire(), super::super::client::Wire::Anthropic);
+        assert_eq!(d.capability_tier, ModelCapabilityTier::Medium);
+        assert!(d.reasoning_supported);
+        assert_eq!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                effort: "xhigh".into(),
+                mandatory: false
+            }
+        );
+        let effort = d.reasoning_effort.unwrap();
+        assert_eq!(effort.levels.len(), 5);
+        assert_eq!(effort.model_default.as_deref(), Some("medium"));
+        assert!(!d.qwen_tuning && d.sampling_family.is_none());
+
+        // An unknown level falls back to the model's default.
+        let odd = ResolveDescriptorInput {
+            desired_reasoning_effort: Some("minimal".into()),
+            ..input
+        };
+        assert_eq!(
+            resolve_backend_descriptor(&odd, None).reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                effort: "medium".into(),
+                mandatory: false
+            }
+        );
+    }
+
+    #[test]
+    fn an_anthropic_override_is_anthropic_and_a_bare_one_sends_no_effort() {
+        let input = ResolveDescriptorInput {
+            r#override: Some(BackendOverride {
+                base_url: "https://api.anthropic.com".into(),
+                model_id: Some("claude-sonnet-5-5".into()),
+                discovered: Some(DiscoveredCaps {
+                    reasoning: Some(claude_caps()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&input, None);
+        assert_eq!(d.kind, BackendKind::Anthropic);
+        assert!(matches!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort { .. }
+        ));
+
+        let bare = ResolveDescriptorInput {
+            r#override: Some(BackendOverride {
+                base_url: "https://api.anthropic.com".into(),
+                model_id: Some("claude-sonnet-5-5".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let d = resolve_backend_descriptor(&bare, None);
+        assert_eq!(d.kind, BackendKind::Anthropic);
+        assert_eq!(d.reasoning_mode, ReasoningMode::None);
+        assert!(d.reasoning_effort.is_none());
     }
 
     #[test]

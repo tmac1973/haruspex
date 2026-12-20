@@ -11,7 +11,7 @@ use crate::sync_util::LockExt;
 use haruspex_core::events::EventBus;
 use haruspex_core::inference::{
     resolve_backend_descriptor, BackendDescriptor, CancellationToken, ChatRequest, InferenceClient,
-    InferenceError, InferenceTlsMode, ResolveDescriptorInput, StreamChunk,
+    InferenceError, InferenceTlsMode, ResolveDescriptorInput, StreamChunk, Wire,
 };
 use haruspex_core::secrets::SecretRedactor;
 
@@ -79,6 +79,7 @@ pub async fn inference_complete(
     model: Option<String>,
     tls_mode: Option<InferenceTlsMode>,
     max_retries: Option<u32>,
+    wire: Option<Wire>,
 ) -> Result<Value, InferenceError> {
     state.sync_secrets();
     let token = match request_id.as_deref() {
@@ -92,7 +93,7 @@ pub async fn inference_complete(
         model,
         tls_mode,
         max_retries,
-        wire: Default::default(),
+        wire: wire.unwrap_or_default(),
     };
     let result = state.client.chat_completion(&req, token).await;
     if let Some(id) = request_id.as_deref() {
@@ -112,6 +113,7 @@ pub async fn inference_stream_start(
     model: Option<String>,
     tls_mode: Option<InferenceTlsMode>,
     max_retries: Option<u32>,
+    wire: Option<Wire>,
     on_chunk: Channel<StreamChunk>,
 ) -> Result<(), InferenceError> {
     state.sync_secrets();
@@ -123,7 +125,7 @@ pub async fn inference_stream_start(
         model,
         tls_mode,
         max_retries,
-        wire: Default::default(),
+        wire: wire.unwrap_or_default(),
     };
     let result = state
         .client

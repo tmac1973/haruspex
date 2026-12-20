@@ -70,6 +70,8 @@ export function backendLabel(kind: InferenceBackendKind, engine: string | null =
 			return 'Ollama';
 		case 'bedrock':
 			return 'Amazon Bedrock';
+		case 'anthropic':
+			return 'Anthropic';
 		case 'openrouter':
 			return 'OpenRouter';
 		default:

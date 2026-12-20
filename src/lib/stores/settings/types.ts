@@ -61,7 +61,14 @@ export type InferenceMode = 'local' | 'remote';
  * activation). `null` means the probe hasn't run yet or it failed.
  */
 export type InferenceBackendKind =
-	'llama-toolchest' | 'llama-server' | 'openai-compat' | 'ollama' | 'bedrock' | 'openrouter' | null;
+	| 'llama-toolchest'
+	| 'llama-server'
+	| 'openai-compat'
+	| 'ollama'
+	| 'bedrock'
+	| 'anthropic'
+	| 'openrouter'
+	| null;
 
 /**
  * Recommended sampling parameters discovered from a remote backend. Every

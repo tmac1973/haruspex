@@ -7,6 +7,10 @@
 //! llama-toolchest don't have to duplicate their model into Haruspex's
 //! managed directory.
 //!
+//! The Anthropic API is told by its host too (`try_anthropic`): it speaks
+//! the Messages API, not chat completions, and lists its models with their
+//! context size, vision and effort levels.
+//!
 //! Amazon Bedrock is told by its host and handled apart (`try_bedrock`): its
 //! OpenAI-compatible endpoint has chat completions and no model list, so the
 //! list comes from Bedrock's own API in the same Region.
@@ -72,6 +76,9 @@ pub enum BackendKind {
     /// Amazon Bedrock's `bedrock-runtime` endpoint: OpenAI chat completions,
     /// with the model list read from Bedrock's own API.
     Bedrock,
+    /// The Anthropic API (`api.anthropic.com`), spoken through core's
+    /// Messages API adapter.
+    Anthropic,
 }
 
 /// Recommended sampling parameters for a model. Every field is optional —
@@ -274,6 +281,14 @@ pub async fn probe_inference_server(
     let normalized = normalize_base_url(&base_url)?;
     let client = crate::sidecar_util::http_client(PROBE_TIMEOUT);
     let api_key_ref = api_key.as_deref();
+
+    if haruspex_core::inference::is_anthropic_url(&normalized) {
+        let key = api_key_ref.map(str::trim).filter(|k| !k.is_empty());
+        let Some(key) = key else {
+            return Err(ANTHROPIC_NEEDS_KEY.to_string());
+        };
+        return try_anthropic(&client, &normalized, key).await;
+    }
 
     if let Some(bedrock) = bedrock_endpoint(&normalized) {
         // Bedrock has no anonymous access: say so before any request.
@@ -582,6 +597,118 @@ async fn try_chat_completions_only(
 // ---------------------------------------------------------------------
 // Amazon Bedrock
 // ---------------------------------------------------------------------
+
+const ANTHROPIC_NEEDS_KEY: &str =
+    "The Anthropic API needs an API key from the Claude Console. Pick one under API Key.";
+
+const ANTHROPIC_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// What a Claude model does with no effort sent. The Models API lists the
+/// levels but not the default; these two default to `medium`, the rest to
+/// `high`.
+fn anthropic_default_effort(id: &str) -> &'static str {
+    if id.starts_with("claude-opus-5-5") || id.starts_with("claude-haiku-5-5") {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
+/// List the Anthropic API's models (`GET /v1/models`, every page) with what
+/// each card says: context window, vision, and effort levels.
+async fn try_anthropic(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+) -> Result<ProbeResult, String> {
+    let mut models = Vec::new();
+    let mut after: Option<String> = None;
+    // Far more pages than there are models; a bound all the same.
+    for _ in 0..20 {
+        let mut req = client
+            .get(format!("{base}/v1/models"))
+            .header("x-api-key", key)
+            .header(
+                "anthropic-version",
+                haruspex_core::inference::anthropic::ANTHROPIC_VERSION,
+            )
+            .query(&[("limit", "1000")]);
+        if let Some(id) = &after {
+            req = req.query(&[("after_id", id)]);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach the Anthropic API: {e}"))?;
+        let status = resp.status();
+        let page = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        if !status.is_success() {
+            let said = page["error"]["message"].as_str().unwrap_or_default();
+            let said: String = said.chars().take(200).collect();
+            let code = status.as_u16();
+            return Err(if matches!(code, 401 | 403) {
+                format!(
+                    "The Anthropic API refused the API key ({code}). {said} Check it in Settings → API keys."
+                )
+            } else {
+                format!("The Anthropic API answered {code} when asked for its models. {said}")
+            });
+        }
+        for m in page["data"].as_array().into_iter().flatten() {
+            if let Some(model) = anthropic_model(m) {
+                models.push(model);
+            }
+        }
+        after = page["last_id"].as_str().map(str::to_string);
+        if page["has_more"] != true || after.is_none() {
+            break;
+        }
+    }
+    let notes = match models.len() {
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    };
+    Ok(ProbeResult {
+        base_url: base.to_string(),
+        kind: BackendKind::Anthropic,
+        engine: None,
+        default_context_size: None,
+        models,
+        notes,
+    })
+}
+
+/// One model from the Models API.
+fn anthropic_model(m: &serde_json::Value) -> Option<NormalizedModel> {
+    let id = m["id"].as_str()?;
+    let caps = &m["capabilities"];
+    let supported = |v: &serde_json::Value| v["supported"] == true;
+    let levels: Vec<String> = ANTHROPIC_EFFORTS
+        .iter()
+        .filter(|l| supported(&caps["effort"][**l]))
+        .map(|l| l.to_string())
+        .collect();
+    let reasoning = (!levels.is_empty()).then(|| ReasoningCaps {
+        supported: true,
+        default_enabled: true,
+        toggle: "effort".into(),
+        kwarg: None,
+        default_effort: Some(anthropic_default_effort(id).to_string()),
+        effort_levels: Some(levels),
+    });
+    Some(NormalizedModel {
+        id: id.to_string(),
+        display_name: m["display_name"].as_str().unwrap_or(id).to_string(),
+        context_size: m["max_input_tokens"]
+            .as_u64()
+            .map(|n| n.min(u32::MAX as u64) as u32),
+        vision_supported: caps.get("image_input").map(supported),
+        loaded: None,
+        parallel: None,
+        reasoning,
+        sampling: None,
+    })
+}
 
 const BEDROCK_NEEDS_KEY: &str = "Amazon Bedrock needs an API key. Pick one under API Key.";
 
@@ -1440,6 +1567,78 @@ mod tests {
         }
     }
 
+    /// Two pages of the Models API, as `GET /v1/models` sends them.
+    #[tokio::test]
+    async fn anthropic_models_list_with_context_vision_and_effort() {
+        use axum::extract::Query;
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use std::collections::HashMap;
+        let models = get(
+            |headers: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                if headers.get("x-api-key").map(|v| v.as_bytes()) != Some(b"sk-ant-good") {
+                    let body = serde_json::json!({ "type": "error",
+                    "error": { "type": "authentication_error", "message": "invalid x-api-key" } });
+                    return (StatusCode::UNAUTHORIZED, Json(body));
+                }
+                let effort = serde_json::json!({ "supported": true,
+                "low": { "supported": true }, "medium": { "supported": true },
+                "high": { "supported": true }, "xhigh": { "supported": true },
+                "max": { "supported": true } });
+                let page = if !q.contains_key("after_id") {
+                    serde_json::json!({ "has_more": true, "last_id": "claude-opus-5-5", "data": [{
+                        "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5",
+                        "max_input_tokens": 1_000_000, "max_tokens": 128_000,
+                        "capabilities": { "image_input": { "supported": true }, "effort": effort }
+                    }]})
+                } else {
+                    serde_json::json!({ "has_more": false, "last_id": "claude-haiku-4-5", "data": [{
+                        "id": "claude-haiku-4-5", "display_name": "Claude Haiku 4.5",
+                        "max_input_tokens": 200_000, "max_tokens": 64_000,
+                        "capabilities": { "image_input": { "supported": true },
+                            "effort": { "supported": false, "low": { "supported": false } } }
+                    }]})
+                };
+                (StatusCode::OK, Json(page))
+            },
+        );
+        let base = serve(Router::new().route("/v1/models", models)).await;
+        let client = crate::sidecar_util::http_client(PROBE_TIMEOUT);
+
+        let result = try_anthropic(&client, &base, "sk-ant-good").await.unwrap();
+        assert_eq!(result.kind, BackendKind::Anthropic);
+        assert_eq!(result.notes, "2 models");
+        let opus = &result.models[0];
+        assert_eq!(opus.id, "claude-opus-5-5");
+        assert_eq!(opus.display_name, "Claude Opus 5.5");
+        assert_eq!(opus.context_size, Some(1_000_000));
+        assert_eq!(opus.vision_supported, Some(true));
+        let reasoning = opus.reasoning.as_ref().unwrap();
+        assert_eq!(
+            reasoning.effort_levels.as_deref(),
+            Some(&["low", "medium", "high", "xhigh", "max"].map(String::from)[..])
+        );
+        assert_eq!(reasoning.default_effort.as_deref(), Some("medium"));
+        let haiku = &result.models[1];
+        assert_eq!(haiku.context_size, Some(200_000));
+        assert!(haiku.reasoning.is_none());
+
+        let refused = try_anthropic(&client, &base, "sk-ant-bad")
+            .await
+            .unwrap_err();
+        assert!(refused.contains("refused the API key (401)"), "{refused}");
+        assert!(refused.contains("invalid x-api-key"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn anthropic_needs_a_key_before_any_request() {
+        let err = probe_inference_server("https://api.anthropic.com/v1".into(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, ANTHROPIC_NEEDS_KEY);
+    }
+
     #[test]
     fn props_without_modalities_leave_vision_unknown() {
         let props = serde_json::json!({ "default_generation_settings": { "n_ctx": 4096 } });
@@ -1506,6 +1705,7 @@ mod tests {
         assert_eq!(spelled(BackendKind::LlamaServer), "llama-server");
         assert_eq!(spelled(BackendKind::Ollama), "ollama");
         assert_eq!(spelled(BackendKind::Bedrock), "bedrock");
+        assert_eq!(spelled(BackendKind::Anthropic), "anthropic");
     }
 
     #[test]

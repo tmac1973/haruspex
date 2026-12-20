@@ -28,7 +28,7 @@ use haruspex_core::image_ops::checks::CheckReport;
 use haruspex_core::image_ops::ops::NormalizeResult;
 use haruspex_core::image_ops::profile::{AssetKind, Background, NormalizeProfile};
 use haruspex_core::image_ops::stats::ImageStats;
-use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
+use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk, Wire};
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::services::home::HomeDashboardSnapshot;
 use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFolderListing};
@@ -395,6 +395,8 @@ pub struct InferenceCompleteArgs {
     pub tls_mode: Option<InferenceTlsMode>,
     #[ts(optional = nullable, rename = "maxRetries")]
     pub max_retries: Option<u32>,
+    #[ts(optional = nullable)]
+    pub wire: Option<Wire>,
 }
 
 #[derive(ts_rs::TS)]
@@ -413,6 +415,8 @@ pub struct InferenceStreamStartArgs {
     pub tls_mode: Option<InferenceTlsMode>,
     #[ts(optional = nullable, rename = "maxRetries")]
     pub max_retries: Option<u32>,
+    #[ts(optional = nullable)]
+    pub wire: Option<Wire>,
 }
 
 #[derive(Serialize, ts_rs::TS)]

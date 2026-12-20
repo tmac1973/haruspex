@@ -20,6 +20,7 @@ import { isOpenRouterUrl, type OpenRouterModel } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { localServerKey } from '#lib/inference/localServerKey.ts';
+import { anthropicReasoning, isAnthropicUrl } from '#lib/inference/anthropic.ts';
 import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import {
 	getActiveLocalModelFilename,
@@ -35,7 +36,7 @@ import {
 	type RemoteSamplingCaps
 } from '#lib/stores/settings.ts';
 
-export type BackendKind = 'local' | 'remote' | 'openrouter';
+export type BackendKind = 'local' | 'remote' | 'openrouter' | 'anthropic';
 
 /**
  * Capability tier driving model-strength-sensitive defaults (skill autonomy,
@@ -467,7 +468,9 @@ function resolveRemoteDescriptor(
 	inf: InferenceBackendConfig,
 	remoteBase: string
 ): BackendDescriptor {
-	const openrouter = inf.remoteBackendKind === 'openrouter' || isOpenRouterUrl(remoteBase);
+	const anthropic = inf.remoteBackendKind === 'anthropic' || isAnthropicUrl(remoteBase);
+	const openrouter =
+		!anthropic && (inf.remoteBackendKind === 'openrouter' || isOpenRouterUrl(remoteBase));
 	const traits = modelTraitsFromId(inf.remoteModelId);
 	const family = traits?.family ?? null;
 	// Discovered capabilities are trusted only from a llama-toolchest probe;
@@ -477,7 +480,11 @@ function resolveRemoteDescriptor(
 	let reasoningMode: ReasoningMode = { kind: 'none' };
 	let reasoningSupported = false;
 	let reasoningEffort: EffortCaps | null = null;
-	if (openrouter) {
+	if (anthropic) {
+		({ reasoningMode, reasoningSupported, reasoningEffort } = anthropicReasoning(
+			inf.remoteReasoning
+		));
+	} else if (openrouter) {
 		// OpenRouter reasoning is driven by the `reasoning.effort` request
 		// param, never llama.cpp chat_template_kwargs.
 		const model = getOpenRouterCatalog()?.find((m) => m.id === inf.remoteModelId) ?? null;
@@ -507,7 +514,7 @@ function resolveRemoteDescriptor(
 		reasoningEffort = traits?.effort ?? null;
 	}
 
-	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
+	const kind: BackendKind = anthropic ? 'anthropic' : openrouter ? 'openrouter' : 'remote';
 	return {
 		kind,
 		capabilityTier: resolveCapabilityTier(settings, kind, inf.remoteModelId),
@@ -616,6 +623,7 @@ function resolveOverrideDescriptor(
 	override: BackendOverride
 ): BackendDescriptor {
 	const base = normalizeBaseUrl(override.baseUrl);
+	const anthropic = isAnthropicUrl(base);
 	const openrouter = isOpenRouterUrl(base);
 	const traits = modelTraitsFromId(override.modelId);
 	const family = traits?.family ?? null;
@@ -627,18 +635,20 @@ function resolveOverrideDescriptor(
 	// OpenRouter is excluded from discovered reasoning: its reasoning is driven
 	// by the `reasoning.effort` request param, never chat_template_kwargs, so a
 	// discovered kwarg there would be sent to a server that ignores it.
-	const { reasoningMode, reasoningSupported } = overrideReasoning(
-		openrouter ? null : (override.discovered?.reasoning ?? null),
-		qwenKwargs
-	);
+	const claude = anthropic ? anthropicReasoning(override.discovered?.reasoning ?? null) : null;
+	const { reasoningMode, reasoningSupported } =
+		claude ??
+		overrideReasoning(openrouter ? null : (override.discovered?.reasoning ?? null), qwenKwargs);
 
 	// A per-job override has no OpenRouter catalog to consult, so an OpenRouter
 	// override gets no effort vocabulary — the model's own default applies,
 	// exactly as it did before this control existed. Everything else resolves
 	// from its persisted probe caps, then its model id.
-	const reasoningEffort = openrouter
-		? null
-		: effortFromCaps(override.discovered?.reasoning ?? null, traits);
+	const reasoningEffort = claude
+		? claude.reasoningEffort
+		: openrouter
+			? null
+			: effortFromCaps(override.discovered?.reasoning ?? null, traits);
 
 	// What the override leaves blank comes from the saved server: its key, and
 	// its model's context size and vision, then Settings as before. A value
@@ -648,7 +658,7 @@ function resolveOverrideDescriptor(
 	const facts = modelFacts(inf, base, modelId);
 	const keyId = override.apiKeyId || (override.apiKey?.trim() ? null : serverKeyId(inf, base));
 
-	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
+	const kind: BackendKind = anthropic ? 'anthropic' : openrouter ? 'openrouter' : 'remote';
 	return {
 		kind,
 		capabilityTier: resolveCapabilityTier(settings, kind, modelId),
