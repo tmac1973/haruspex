@@ -29,6 +29,7 @@ import {
 	serverNotice
 } from '#lib/home/github.ts';
 import { DEFAULT_MEETING_HOURS, fetchMeetings, type MeetingsConfig } from '#lib/home/meetings.ts';
+import { googleCalendarServer } from '#lib/home/googleCalendar.ts';
 import { fetchWeather, type WeatherConfig } from '#lib/home/weather.ts';
 import { openInboxForJob } from '#lib/home/emailInbox.svelte.ts';
 import { getJobs, type JobType, type Schedule } from '#lib/stores/jobs.svelte.ts';
@@ -223,9 +224,9 @@ const CARD_TYPES: CardType[] = [
 		form: MeetingsForm,
 		defaultSize: 'normal',
 		unavailable: () =>
-			hasEnabledCalendarAccount()
+			hasEnabledCalendarAccount() || googleCalendarServer()
 				? null
-				: 'Add a calendar account in Settings → Integrations → Calendar & Contacts.',
+				: 'Add a calendar in Settings → Integrations → Calendar & Contacts, or Google Workspace in Settings → MCP servers.',
 		fetch: (config) =>
 			fetchMeetings({
 				hours: DEFAULT_MEETING_HOURS,

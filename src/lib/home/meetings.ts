@@ -1,16 +1,24 @@
 /**
  * Upcoming meetings for Home: the next few hours of the user's calendars,
- * read with the same command the calendar tools use, and no model.
+ * read with no model: CalDAV accounts and calendar links with the same
+ * command the calendar tools use, and Google Calendar through the Google
+ * Workspace card's Calendar MCP server (`googleCalendar.ts`).
  */
 import { invoke } from '@tauri-apps/api/core';
 import type { CalendarEvent } from '#lib/ipc/gen/CalendarEvent.ts';
 import type { CalendarQueryResult } from '#lib/ipc/gen/CalendarQueryResult.ts';
 import { enabledDavAccounts, getSettings } from '#lib/stores/settings.ts';
+import {
+	GOOGLE_CALENDAR_SOURCE,
+	fetchGoogleMeetings,
+	googleCalendarServer
+} from '#lib/home/googleCalendar.ts';
 
 export interface MeetingsConfig {
 	/** How far ahead to look. */
 	hours: number;
-	/** The calendar accounts to read; empty reads every enabled one. */
+	/** The calendar accounts to read, Google Calendar's as `GOOGLE_CALENDAR_SOURCE`;
+	 *  empty reads every enabled one. */
 	accountIds: string[];
 }
 
@@ -94,28 +102,50 @@ export async function fetchMeetings(
 	config: MeetingsConfig,
 	now = Date.now()
 ): Promise<MeetingsResult> {
-	const enabled = enabledDavAccounts();
-	const accounts =
-		config.accountIds.length > 0
-			? enabled.filter((a) => config.accountIds.includes(a.id))
-			: enabled;
-	if (accounts.length === 0) {
-		throw new Error('No calendar account is on. Add one in Settings → Integrations.');
+	const picked = (id: string) => config.accountIds.length === 0 || config.accountIds.includes(id);
+	const accounts = enabledDavAccounts().filter((a) => picked(a.id));
+	const google = picked(GOOGLE_CALENDAR_SOURCE) ? googleCalendarServer() : null;
+	if (accounts.length === 0 && !google) {
+		throw new Error(
+			'No calendar is on. Add one in Settings → Integrations, or Google Workspace in Settings → MCP servers.'
+		);
 	}
-	const result = await invoke<CalendarQueryResult>('dav_list_events', {
-		accounts,
-		start: new Date(now).toISOString(),
-		end: new Date(now + config.hours * 3_600_000).toISOString(),
-		calendar: null,
-		timeZone: localZone(),
-		proxy: getSettings().proxy
-	});
-	const events = result.events
-		.filter((e) => e.status?.toUpperCase() !== 'CANCELLED')
-		.filter((e) => Date.parse(e.end) > now)
-		.map(meetingOf)
+	const start = new Date(now);
+	const end = new Date(now + config.hours * 3_600_000);
+	const zone = localZone();
+	const [dav, fromGoogle] = await Promise.all([
+		accounts.length === 0
+			? Promise.resolve<CalendarQueryResult>({ events: [], problems: [] })
+			: invoke<CalendarQueryResult>('dav_list_events', {
+					accounts,
+					start: start.toISOString(),
+					end: end.toISOString(),
+					calendar: null,
+					timeZone: zone,
+					proxy: getSettings().proxy
+				}),
+		google
+			? fetchGoogleMeetings(google, start, end, zone, joinUrl).then(
+					(events) => ({ events, problem: null }),
+					(e: unknown) => ({
+						events: [] as Meeting[],
+						problem: `Google Calendar: ${e instanceof Error ? e.message : String(e)}`
+					})
+				)
+			: Promise.resolve({ events: [] as Meeting[], problem: null })
+	]);
+	// Google was the only calendar, and it failed: the card's error, not a note.
+	if (accounts.length === 0 && fromGoogle.problem) throw new Error(fromGoogle.problem);
+	const events = [
+		...dav.events.filter((e) => e.status?.toUpperCase() !== 'CANCELLED').map(meetingOf),
+		...fromGoogle.events
+	]
+		.filter((e) => Date.parse(e.end) > now && Date.parse(e.start) < end.getTime())
 		.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-	return { events, problems: result.problems };
+	return {
+		events,
+		problems: [...dav.problems, ...(fromGoogle.problem ? [fromGoogle.problem] : [])]
+	};
 }
 
 export type MeetingGroup = 'Now' | 'Later today' | 'Tomorrow' | 'Later';
