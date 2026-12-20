@@ -52,6 +52,17 @@ const EMPTY_REPLY_NUDGE: &str =
 const EMPTY_ANSWER_ERROR: &str =
     "The model sent back an empty reply, so the turn stopped. Send \"continue\" to carry on.";
 
+/// How often a turn asks again after a reply that ran out of room while it
+/// was still thinking.
+const MAX_THINKING_CUTOFF_RETRIES: u32 = 2;
+
+/// Some models draft a whole program in their reasoning and hit the output
+/// limit before they call a tool. More room only makes them think longer.
+const THINKING_CUTOFF_NUDGE: &str = "Your last reply ran out of room while you were still thinking, so no tool ran and nothing was written. Do not draft code or long text in your thinking. Act now: call the next tool. Write a large file in several smaller writes.";
+
+/// What a turn ends with when every reply ran out of room while thinking.
+const THINKING_CUTOFF_ERROR: &str = "The model used up its reply thinking and never wrote anything, so the turn stopped. Send \"continue\" to carry on.";
+
 fn is_blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
@@ -270,6 +281,8 @@ pub async fn run_agent_loop(
     let mut tool_steps = Vec::new();
     // `end_turn_when` ended the turn: no forced final tool, no wrap-up.
     let mut ended_by_caller = false;
+    // The last reply ran out of room with only reasoning in it.
+    let mut thinking_cut_off = false;
 
     let exec_ctx = ToolExecContext {
         descriptor: Some(config.descriptor.clone()),
@@ -332,6 +345,7 @@ pub async fn run_agent_loop(
         }
 
         iterations += 1;
+        thinking_cut_off = false;
         runtime.bus.publish(CoreEvent::ToolRoundStart {
             session_id: config.session_id.clone(),
             turn_id: config.turn_id.clone(),
@@ -570,6 +584,27 @@ pub async fn run_agent_loop(
                     break;
                 }
 
+                // Reasoning only, cut off at the output limit: the model was
+                // still planning. Synthesis has no tools, so it would only think
+                // again until the limit; ask it to act instead.
+                if response.finish_reason == "length" && !is_blank(response.reasoning.as_deref()) {
+                    thinking_cut_off = true;
+                    if nudges.thinking_cutoff_retries < MAX_THINKING_CUTOFF_RETRIES {
+                        nudges.thinking_cutoff_retries += 1;
+                        log::warn!(
+                            "[agent] reply ran out of room while thinking in round {iterations} ({} completion tokens); asking it to act",
+                            response.usage.as_ref().map_or(0, |u| u.completion_tokens)
+                        );
+                        messages.push(ChatMessage::user(THINKING_CUTOFF_NUDGE));
+                        runtime.bus.publish(CoreEvent::Nudge {
+                            session_id: config.session_id.clone(),
+                            turn_id: config.turn_id.clone(),
+                            reason: "thinking_cutoff".into(),
+                        });
+                        continue;
+                    }
+                }
+
                 // Nothing at all: no words, no reasoning, no call. A model that
                 // fumbles a step (a large batch of pictures, say) does this; it
                 // is not an answer, so ask once more before giving up.
@@ -680,8 +715,13 @@ pub async fn run_agent_loop(
                 "[agent] final synthesis came back empty after {iterations} rounds ({} completion tokens)",
                 last_usage.as_ref().map_or(0, |u| u.completion_tokens)
             );
+            let message = if thinking_cut_off {
+                THINKING_CUTOFF_ERROR
+            } else {
+                EMPTY_ANSWER_ERROR
+            };
             let err = InferenceError::InvalidResponse {
-                message: EMPTY_ANSWER_ERROR.into(),
+                message: message.into(),
             };
             runtime.bus.publish(CoreEvent::TurnError {
                 session_id: config.session_id.clone(),

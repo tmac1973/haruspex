@@ -34,6 +34,8 @@ pub struct NudgeState {
     pub mid_answer_length_continues: u32,
     /// Replies that came back with no text, no reasoning and no tool call.
     pub empty_reply_retries: u32,
+    /// Replies cut off at the output limit with only reasoning in them.
+    pub thinking_cutoff_retries: u32,
     pub web_search_used: bool,
     pub image_search_used: bool,
     pub something_made: bool,
