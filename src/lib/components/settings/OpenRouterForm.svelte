@@ -9,7 +9,8 @@
 	import { untrack } from 'svelte';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import type { InferenceBackendConfig } from '#lib/stores/settings.ts';
-	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
+	import { choiceOf, choiceOptions, reasoningOfChoice } from '#lib/inference/modelReasoning.ts';
+	import { openRouterReasoningCaps } from '#lib/inference/openrouterReasoning.ts';
 	import { toolchestKeyFor } from '#lib/toolchest/models.ts';
 	import {
 		getOpenRouterCatalog,
@@ -80,27 +81,18 @@
 	}
 
 	/**
-	 * `cfg` with the model card's context and vision saved for `m`. They count
-	 * as an automatic probe, so a size typed by hand for this model is kept.
+	 * `cfg` with the model card's context, vision and reasoning levels saved
+	 * for `m`. They count as an automatic probe, so a size typed by hand for
+	 * this model is kept. The levels let core, which has no catalog, send the
+	 * model's effort.
 	 */
 	function withModelFacts(
 		cfg: InferenceBackendConfig,
 		m: OpenRouterModel | undefined
 	): InferenceBackendConfig {
 		if (!m) return cfg;
-		const caps = openRouterModelCaps(m);
-		const next = withFacts(cfg, OPENROUTER_BASE_URL, m.id, caps, 'auto-probe');
-		// Effort now lives in one shared setting rather than per backend, so a
-		// model switch can leave a level the new model doesn't publish. Clear it
-		// in that case — the model's own default applies, which is exactly what
-		// `resolveEffort` would fall back to anyway. Keeping the stale value
-		// would leave the dropdown displaying a level that is never sent.
-		const levels = m.reasoning?.supported_efforts ?? [];
-		const current = getSettings().reasoningEffort;
-		if (current && !levels.includes(current)) {
-			updateSettings({ reasoningEffort: null });
-		}
-		return next;
+		const caps = { ...openRouterModelCaps(m), reasoningCaps: openRouterReasoningCaps(m) };
+		return withFacts(cfg, OPENROUTER_BASE_URL, m.id, caps, 'auto-probe');
 	}
 
 	async function testKey() {
@@ -145,8 +137,11 @@
 		onConfigChange(withFacts(config, OPENROUTER_BASE_URL, modelId, { vision: val }, 'manual'));
 	}
 
-	function onEffortChange(effort: string) {
-		updateSettings({ reasoningEffort: effort || null });
+	/** This model's own reasoning choice, kept with it like its context size. */
+	function onReasoningChange(value: string) {
+		onConfigChange(
+			withFacts(config, OPENROUTER_BASE_URL, modelId, reasoningOfChoice(value), 'manual')
+		);
 	}
 
 	function onApiKeySelect(id: string | null) {
@@ -225,25 +220,22 @@
 	</div>
 
 	{#if selectedModel?.reasoning}
+		{@const choice = choiceOf(facts)}
 		<div class="field">
-			<label for="or-effort">Reasoning effort</label>
+			<label for="or-effort">Reasoning</label>
 			<select
 				id="or-effort"
-				value={getSettings().reasoningEffort ?? ''}
-				onchange={(e) => onEffortChange((e.target as HTMLSelectElement).value)}
-				disabled={selectedModel.reasoning.mandatory}
+				value={choice}
+				onchange={(e) => onReasoningChange((e.target as HTMLSelectElement).value)}
+				title="Model defaults follows Settings → Inference → Model defaults. A job, Code session or Think toggle can still choose for itself."
 			>
-				<option value="">Model default ({selectedModel.reasoning.default_effort})</option>
-				{#each selectedModel.reasoning.supported_efforts as effort (effort)}
-					<option value={effort}>{effort}</option>
+				{#each choiceOptions(selectedModel.reasoning.supported_efforts, choice, !selectedModel.reasoning.mandatory) as o (o.value)}
+					<option value={o.value}>{o.label}</option>
 				{/each}
 			</select>
 			<p class="hint">
-				{#if selectedModel.reasoning.mandatory}
-					This model always reasons — effort is locked.
-				{:else}
-					Controls how many tokens the model spends on internal reasoning before answering.
-				{/if}
+				How this model reasons; its own default is {selectedModel.reasoning.default_effort}.
+				{#if selectedModel.reasoning.mandatory}It can't stop reasoning.{/if}
 			</p>
 		</div>
 	{/if}

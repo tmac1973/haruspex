@@ -150,3 +150,57 @@ describe('a local model reasons its own way, by file name', () => {
 		expect(resolveBackendDescriptor().modelReasoning).toEqual({ thinking: null, effort: null });
 	});
 });
+
+describe('an OpenRouter model reasons its own way', () => {
+	const OR = 'https://openrouter.ai/api';
+	const orCaps: RemoteReasoningCaps = {
+		supported: true,
+		default_enabled: true,
+		toggle: 'effort',
+		kwarg: null,
+		effort_levels: ['none', 'low', 'medium', 'high'],
+		default_effort: 'medium',
+		mandatory: false
+	};
+
+	function useOpenRouter(model: string): void {
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: OR,
+			remoteModelId: model,
+			remoteBackendKind: 'openrouter'
+		});
+	}
+
+	it('takes its effort from the levels saved with it when no catalog is loaded', () => {
+		recordFacts(OR, 'openai/gpt-6', { reasoningCaps: orCaps }, 'auto-probe');
+		recordFacts(OR, 'openai/gpt-6', { thinking: true, effort: 'low' }, 'manual');
+		useOpenRouter('openai/gpt-6');
+		const d = resolveBackendDescriptor();
+		expect(d.kind).toBe('openrouter');
+		expect(d.reasoningMode).toEqual({ kind: 'openrouter-effort', effort: 'low', mandatory: false });
+		expect(getOpenRouterReasoningParam(d)).toEqual({ effort: 'low' });
+	});
+
+	it('does the same for a job pointed at it', () => {
+		recordFacts(OR, 'openai/gpt-6', { reasoningCaps: orCaps }, 'auto-probe');
+		const d = resolveBackendDescriptor({ baseUrl: `${OR}/v1`, modelId: 'openai/gpt-6' });
+		expect(d.reasoningSupported).toBe(true);
+		expect(d.reasoningEffort?.levels).toEqual(orCaps.effort_levels);
+	});
+
+	it('offers Off for none, and no Off when it must reason', () => {
+		expect(choiceOptions(orCaps.effort_levels ?? [], '').map((o) => o.value)).toEqual([
+			'',
+			'low',
+			'medium',
+			'high',
+			'off'
+		]);
+		expect(choiceOptions(['low', 'high'], '', false).map((o) => o.value)).toEqual([
+			'',
+			'low',
+			'high'
+		]);
+	});
+});

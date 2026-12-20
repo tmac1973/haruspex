@@ -62,7 +62,7 @@ In Settings → Inference → Model defaults:
 - **Reasoning mode** (on by default) lets the model think before answering. It helps code and multi-step tasks but uses more context.
 - **Reasoning effort** (default medium) sets how long it thinks; a model ignores levels it lacks. High levels can run long coding tasks out of room.
 
-Each model can override both in Settings → Inference → Models or Saved servers; a Think toggle, Code session or job still wins. The badge shows it (**think: max**).
+Each model can override both in Settings → Inference → Models, Saved servers or OpenRouter; a Think toggle, Code session or job wins. The badge shows it (**think: max**).
 
 ## Use your own server
 
@@ -78,7 +78,7 @@ The built-in model server answers only Haruspex; to share a model, run your own.
 
 ## OpenRouter (cloud)
 
-**OpenRouter (cloud)** runs hundreds of large hosted models. **Your prompts and the model's answers leave your device** and are handled by OpenRouter and the model provider under their privacy policies. It is off by default and labelled while in use.
+**OpenRouter (cloud)** runs hundreds of hosted models. **Your prompts and the model's answers leave your device** and are handled by OpenRouter and the model provider under their privacy policies. It is off by default and labelled while in use.
 
 Add an API key from openrouter.ai/keys, press **Load models**, and pick one. Keep **Only show models that support tool calling** on; the assistant needs tools.
 
