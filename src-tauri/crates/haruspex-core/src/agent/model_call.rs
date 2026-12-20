@@ -336,6 +336,7 @@ pub async fn call_model_with_overflow_retry(
             model: Some(config.descriptor.model_id.clone()),
             tls_mode: None,
             max_retries: Some(2),
+            wire: Default::default(),
         };
 
         // Acquire an InferenceQueue slot ONLY for the duration of the model HTTP call;
