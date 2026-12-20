@@ -622,7 +622,7 @@ async fn follow_job(
             Ok(())
         },
         |job| {
-            remove_job(server, kind, &job.id);
+            super::toolchest_job::stop_job(server, &(kind.route)(&job.id));
             VideoError::cancelled()
         },
     )
