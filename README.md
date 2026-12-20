@@ -23,9 +23,9 @@ The **[user guide](https://haruspex.spronglehump.com/guide/)** explains every fe
 - **Open Source / Open Weight** — Open weight models mean no monthly bill and no vendor lock-in.
 - **Consumer Hardware** — We target normal consumer graphics, from integrated graphics up to 32 GB discrete GPUs. The app looks at your hardware on first run and suggests a model that fits.
 
-  On 8 GB or less you get Qwen 3.5 9B (or Qwen 3.5 4B if memory is tight). These small models are remarkably capable for their size and they do research well, though they aren't great at coding tasks.
+  With 8–12 GB you get Qwen 3.5 9B, and below that Spark-X2.6 4B. These small models are remarkably capable for their size and they do research well, though they aren't great at coding tasks.
 
-  The coding features — the Code tab, Full access in the Shell tab, guided planning, autonomous coding, audit jobs, and the Python sandbox in the Chat tab — will work much better with a bigger model. We recommend **Qwen 3.6 35B-A3B** or **Qwen 3.8 27B**, which need at least 16 GB of VRAM but better quantizations are available for those with 24 and 32 GB of VRAM. You can also point those features at a bigger model on another machine, or at OpenRouter (though you lose the privacy of running locally).
+  The coding features — the Code tab, Full access in the Shell tab, guided planning, autonomous coding, audit jobs, and the Python sandbox in the Chat tab — work much better with a bigger model. From 24 GB of VRAM you get **Qwen4 35B-A3B**, and a 16 GB card gets it too when the computer has 32 GB of RAM to hold part of it. You can also point those features at a bigger model on another machine, or at OpenRouter (though you lose the privacy of running locally).
 
 - **Human Enablement, Not Human Replacement** — Many projects are building fully autonomous agents that replace people. This is not one of them. Haruspex is meant to help you learn, create, and fix things, with you still in the chair.
 
@@ -36,17 +36,29 @@ The **[user guide](https://haruspex.spronglehump.com/guide/)** explains every fe
 - **Web research** — Ask a question, and it searches the web, reads the results and answers. Turn on **deep research** for a slower, more thorough answer that uses more sources.
 - **Files (you opt in)** — Pick a working directory in the chat tab and the model can read and write files there, and only there. It handles text, PDF, Word, Excel, PowerPoint, OpenDocument and images. Great for creating reports from your research. ([details](https://haruspex.spronglehump.com/guide/chat/))
 - **Python sandbox** — The model can write and run Python on your computer, in a sandbox that uv sets up. It comes with numpy, pandas, matplotlib and other common packages, and can reach the network only if you allow it. Use it to make charts, do maths, or build documents. It is on by default and asks once per chat before running code; Settings → Chat → Python Sandbox can make it ask every time, or turn it off. Works best with a larger model.
-- **Pictures in answers** — With **Include images in answers** on (Settings → Agent → Pictures in answers), answers about visual things — a place, an animal, an object, a person — come with one to three relevant pictures. They come from Openverse, Wikimedia Commons and Wikipedia, and each one shows who made it and under what licence. Haruspex downloads them itself, so the site never sees your computer, and it keeps them on this device. Small models often look for a picture and then forget to put it in the answer, so when that happens the pictures it found appear under the answer instead of beside the paragraph — you still get them.
+- **Pictures in answers** — With **Include images in answers** on (Settings → Chat → Pictures in answers), answers about visual things — a place, an animal, an object, a person — come with one to three relevant pictures. They come from Openverse, Wikimedia Commons and Wikipedia, and each one shows who made it and under what licence. Haruspex downloads them itself, so the site never sees your computer, and it keeps them on this device. Small models often look for a picture and then forget to put it in the answer, so when that happens the pictures it found appear under the answer instead of beside the paragraph — you still get them.
 - **Vision** — Show it an image or a scanned PDF and it can describe or read it.
 - **Voice** — Speak your question with push-to-talk, and have answers read aloud.
 - **Memory** — Haruspex quietly reads your finished conversations, keeps the stable facts (your preferences, your corrections, ongoing project details) and brings the relevant ones into later chats. You can also just say "remember that…". What it remembers is stored only on this device. The pass that picks out facts runs on the same model as Chat, so with a remote server or OpenRouter your conversation goes there for that, as it does when you chat. You can mark a single chat as incognito, and you can read, edit or delete anything it remembered. ([details](https://haruspex.spronglehump.com/guide/memory/))
 - **Open in shell** — If an answer ends with "run this command", press the `>_` button to open the whole conversation in a new Shell tab, where the commands become buttons you can run.
-- **Remote access (off by default)** — Let other devices on your home network chat with your Haruspex through a web page, using your computer's GPU. Useful when your main machine is busy with a game and you want to ask a question from a phone or laptop. Share a link or scan a QR code. ([details](https://haruspex.spronglehump.com/guide/remote-access/))
-- **Email (off by default)** — Connect an IMAP account (Gmail, Fastmail, iCloud, Yahoo or custom) so the model can summarise and search your recent messages. Turn on **Allow sending** and it can also draft replies and new mail — but every draft opens for you to edit, and only your click on Send sends it. ([details](https://haruspex.spronglehump.com/guide/integrations/))
-- **Calendar and contacts (off by default, read-only)** — Connect a CalDAV/CardDAV account (Nextcloud, Fastmail, iCloud, Radicale, Baikal, Synology), sign in with Google, or paste a calendar link (Outlook, iCloud) and ask what is on this week or how to reach someone. ([details](https://haruspex.spronglehump.com/guide/integrations/))
-- **MCP integrations (off by default)** — Connect other services through MCP servers. Haruspex installs and runs them itself, so you never need a terminal. ([details](https://haruspex.spronglehump.com/guide/integrations/))
+- **Email (off by default)** — Connect an IMAP account (Gmail, Fastmail, iCloud, Yahoo or custom) so the model can summarise and search your recent messages. Turn on **Allow sending** and it can also draft replies and new mail — but every draft opens for you to edit, and only your click on Send sends it. You can also email yourself a question and get a researched reply in the same thread. ([details](https://haruspex.spronglehump.com/guide/email/))
+- **Calendar and contacts (off by default, read-only)** — Connect a CalDAV/CardDAV account (Nextcloud, Fastmail, iCloud, Radicale, Baikal, Synology) or paste a calendar link (Outlook, iCloud) and ask what is on this week or how to reach someone. ([details](https://haruspex.spronglehump.com/guide/integrations/))
+- **MCP integrations (off by default)** — Connect other services through MCP servers. Haruspex installs and runs them itself, so you never need a terminal. Google Workspace (Drive, Docs, Sheets, Slides, Calendar, Tasks, Contacts and Gmail) is one card with one sign-in. ([details](https://haruspex.spronglehump.com/guide/mcp-servers/))
 - **Screen capture (off by default)** — Ask about what is on your screen. There is also a camera button in the chat box for attaching a screenshot yourself. ([details](https://haruspex.spronglehump.com/guide/integrations/))
 - **Conversations are saved** — Chat history lives in a local SQLite database and survives restarts.
+
+### Code
+
+- **Coding sessions in a project folder** — The assistant reads the project, edits it, runs the build and tests, and shows each change as a diff. Commands that need a terminal open one beside the session. ([details](https://haruspex.spronglehump.com/guide/code/))
+- **Worktrees and pull requests** — A session can work in its own worktree, so several can share a project. Its pull request shows in the header with its checks, and Auto-fix can deal with failures and review comments. Large tasks are split among subtasks. ([details](https://haruspex.spronglehump.com/guide/code-sessions/))
+- **GitHub requests (off by default)** — Comment `/haruspex investigate` or `/haruspex fix` on an issue, and Haruspex posts what it found or opens a draft pull request. ([details](https://haruspex.spronglehump.com/guide/github-requests/))
+
+This is a coding feature, so it needs a larger model to be useful.
+
+### Home and Notebooks
+
+- **Home** — Cards for running jobs, Code sessions that need you, important email, news, meetings and the weather. ([details](https://haruspex.spronglehump.com/guide/home/))
+- **Notebooks** — Notes and research kept as text, tables and checklists. You and the agents can both edit them, and a job can keep one up to date. ([details](https://haruspex.spronglehump.com/guide/notebooks/))
 
 ### Shell
 
@@ -68,26 +80,41 @@ The **[user guide](https://haruspex.spronglehump.com/guide/)** explains every fe
 
 ### Jobs and schedules
 
-Save a prompt once and run it again later, by hand or on a schedule, without sitting there. There are five kinds of job: **research**, **audit**, **guided planning**, **autonomous coding** and **asset generation**. Each job can use its own model, so you can send a heavy job to a big remote model while your local model keeps serving the Chat and Shell tabs. ([details](https://haruspex.spronglehump.com/guide/jobs/))
+Save a prompt once and run it again later, by hand or on a schedule, without sitting there. Jobs cover research, email and news digests, keeping a notebook up to date, audits, guided planning, autonomous coding, game art, 3D models and video sequences. Each job can use its own model, so you can send a heavy job to a big remote model while your local model keeps serving the Chat and Shell tabs. ([details](https://haruspex.spronglehump.com/guide/job-types/))
 
 Audit, guided planning and autonomous coding are coding-focused. They need a larger model to be useful.
 
-### Image generation (off by default)
+### Pictures, music, speech and video
 
 - **Pictures in Chat** — Ask Chat to draw something and the picture appears in the answer, and stays with the conversation. ([details](https://haruspex.spronglehump.com/guide/images/))
 - **Art for the project you are coding** — In the Code tab or a Shell with Full access, ask for "a 32 px coin sprite in assets/" and the assistant writes a finished sprite, icon or tiling texture into your project, made the same way the asset job makes them. It can match the colours of an asset you already have.
 - **Game art from a description** — The asset generation job draws a project's sprites, icons and tiling textures in one consistent style, checks each one, and writes them into the project. Guided planning can hand off to it and then to autonomous coding, so you can go from an idea to a game with its own art in one unattended run. ([details](https://haruspex.spronglehump.com/guide/images/))
-- **Runs on your machine** — Either a [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server you run, or a bundled engine that needs nothing installed. Nothing starts until you pick one in Settings → Image generation.
+- **Runs on your machine** — A bundled engine that needs nothing installed, or a [ComfyUI](https://github.com/comfyanonymous/ComfyUI), [Lemonade](https://lemonade-server.ai) or llama-toolchest server you run. OpenRouter's paid image models are there too, if you accept that the prompts leave your device. Nothing starts until you pick one in Settings → Image generation.
+- **Editing pictures** — Change a picture or part of it, extend it, combine several, or upscale it. ([details](https://haruspex.spronglehump.com/guide/image-editing/))
+- **Music and sound effects** — Make songs and sound effects in Chat or the Code tab, with models on a llama-toolchest or ace-server you run. ([details](https://haruspex.spronglehump.com/guide/music/))
+- **Speech** — Answers can be read aloud, and the assistant can speak text into an audio file for a voiceover or a game, in a voice you saved. ([details](https://haruspex.spronglehump.com/guide/speech/))
+- **Video** — Ask about your clips, have the assistant cut a Shotcut or Kdenlive project from them, and render it in the background, with FFmpeg and MLT bundled. Video models on ComfyUI, llama-toolchest or OpenRouter can make new clips. ([details](https://haruspex.spronglehump.com/guide/video-editing/))
+
+### Cameras (off by default)
+
+Add a network camera (found over ONVIF or by its RTSP address) or a USB webcam, and ask what it sees, keep a log, or get an alert. ([details](https://haruspex.spronglehump.com/guide/cameras/))
+
+### Use it from other devices
+
+- **Remote control (off by default)** — Use your chats and Code sessions from the browser on your other computers, or drive Haruspex from a script. ([details](https://haruspex.spronglehump.com/guide/remote-control/))
+- **Guest chat (off by default)** — Let other people's phones and laptops on your home network chat with your Haruspex through a link or a QR code, using your GPU. ([details](https://haruspex.spronglehump.com/guide/guest-chat/))
+- **haruspex-server** — Haruspex with no window, for a Linux server or a container, used from a browser. It can have several users, each with their own sign-in. See [Running Haruspex on a server](#running-haruspex-on-a-server).
 
 ### Where the model runs
 
 - **Local (default)** — A bundled `llama-server` runs the model on your GPU. Vulkan on Linux and Windows, Metal on macOS.
 - **Your own server** — Point Haruspex at any OpenAI-compatible server you already run (llama.cpp, LM Studio, Ollama, vLLM and others). ([details](https://haruspex.spronglehump.com/guide/models/))
-- **OpenRouter (cloud, off by default)** — ⚠️ **This one is not local and may not be private.** Your prompts leave your device and go to OpenRouter's servers, under whatever privacy policy OpenRouter and the model provider have. We include it anyway because some people want access to large frontier models — especially for the coding features —. Add your API key in Settings → Inference and pick from around 300 models. It stays off until you turn it on, and the app labels it clearly while it is on. Local inference is still the recommended setup for privacy.
+- **OpenRouter (cloud, off by default)** — ⚠️ **This one is not local and may not be private.** Your prompts leave your device and go to OpenRouter's servers, under whatever privacy policy OpenRouter and the model provider have. We include it anyway because some people want access to large frontier models — especially for the coding features —. Add your key in Settings → API keys, choose it in Settings → Inference, and pick from hundreds of models. It stays off until you turn it on, and the app labels it clearly while it is on. Local inference is still the recommended setup for privacy.
 
 ### Other
 
 - **First-run wizard** — Checks your hardware and downloads a model that fits.
+- **Updates** — The Windows, macOS and AppImage builds update themselves from the window. The `.deb` and `.rpm` link to the release page. ([details](https://haruspex.spronglehump.com/guide/updates/))
 - **Log viewer** — Copy the logs of each background process from the toolbar, so bug reports are easy.
 - **Dark mode** — Follows your system, or set it yourself.
 
@@ -125,7 +152,7 @@ sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1
 
 ```bash
 # The .rpm package handles most dependencies automatically
-sudo dnf install webkit2gtk4.1 libappindicator-gtk3
+sudo dnf install webkit2gtk4.1 libayatana-appindicator-gtk3
 ```
 
 ### Arch / CachyOS
@@ -145,6 +172,37 @@ The installer is signed by Timothy MacDonald. SmartScreen can still show "Window
 ### macOS
 
 Open the `.dmg` and drag Haruspex to Applications. The app is signed and notarized, so Gatekeeper opens it without a warning.
+
+### Running Haruspex on a server
+
+`haruspex-server` is Haruspex with no window. It runs on a Linux machine with a GPU and serves the same app to your browsers over HTTPS, for one person or several, each with their own sign-in. Each release ships it two ways.
+
+**As a container image**, [`ghcr.io/tmac1973/haruspex-server`](https://github.com/tmac1973/haruspex/pkgs/container/haruspex-server), tagged with the version, the minor version (`0.3`) and `latest`:
+
+```bash
+docker run -d --name haruspex --restart unless-stopped \
+  --hostname "$(hostname)" -p 8788:8788 \
+  -v haruspex-data:/var/lib/haruspex-server \
+  -v haruspex-work:/srv/haruspex \
+  --device /dev/dri \
+  --group-add "$(getent group render | cut -d: -f3)" \
+  --group-add "$(getent group video | cut -d: -f3)" \
+  --security-opt seccomp=unconfined \
+  --security-opt systempaths=unconfined \
+  ghcr.io/tmac1973/haruspex-server:latest
+```
+
+The security options let the Python and command sandbox work inside the container; without them the server still runs, but those two tools don't. NVIDIA GPUs, Podman and AppArmor hosts need a few changes.
+
+**As a tarball** with a systemd unit, `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz` on the [Releases](https://github.com/tmac1973/haruspex/releases) page, for Ubuntu 24.04, Debian 13, Fedora 41 or newer:
+
+```bash
+tar -xzf haruspex-server-*.tar.gz
+cd haruspex-server-*-x86_64-unknown-linux-gnu
+sudo ./install.sh --pair laptop
+```
+
+[`docs/server.md`](./docs/server.md) covers pairing the first browser, adding users, the GPU, backups and upgrades for both.
 
 ### Building the packages yourself
 
@@ -168,20 +226,20 @@ On Linux that gives you the AppImage, `.deb` and `.rpm`; on Windows the NSIS `.e
 
 Haruspex runs the model on your GPU. How much VRAM you have decides which model you get and how well the coding features work.
 
-| Your GPU          | Model you get                                 | What to expect                                                            |
-| ----------------- | --------------------------------------------- | ------------------------------------------------------------------------- |
-| Under 8 GB / iGPU | Qwen 3.5 4B                                   | Chat, research and documents work. Slower. Coding features will struggle. |
-| 8 GB              | Qwen 3.5 9B                                   | Good research and document work. Coding features will struggle.           |
-| 12 GB             | Qwen 3.5 9B (Q6)                              | Same abilities, better quality answers.                                   |
-| 16 GB             | Gemma 4 12B (Q6)                              | Coding features become usable, with room for very long conversations.     |
-| 24 GB             | Qwen 3.6 35B-A3B _or_ Qwen 3.8 27B            | Everything, including the coding features.                                |
-| 32 GB and up      | The same two models, at higher-quality quants | The best local quality Haruspex offers.                                   |
+| Your GPU          | Model you get                                                     | What to expect                                                            |
+| ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Under 8 GB / iGPU | Spark-X2.6 4B, or Qwen 3.5 4B if you want to show it images       | Chat, research and documents work. Slower. Coding features will struggle. |
+| 8 GB              | Qwen 3.5 9B                                                       | Good research and document work. Coding features will struggle.           |
+| 12 GB             | Qwen 3.5 9B (Q6)                                                  | Same abilities, better quality answers.                                   |
+| 16 GB             | Qwen4 35B-A3B with 32 GB of RAM, otherwise Ternary Bonsai 2.5 27B | Coding features become usable.                                            |
+| 24 GB             | Qwen4 35B-A3B                                                     | Everything, including the coding features.                                |
+| 32 GB and up      | Qwen4 35B-A3B, at a higher-quality quant                          | The best local quality Haruspex offers.                                   |
 
 The first-run wizard picks one of these for you. You can change it later in Settings → Inference → Models, and re-run the wizard from Settings → Inference.
 
-**From 24 GB up, each tier offers two models.** The default is the sparse mixture-of-experts model, which activates only a fraction of its parameters per token and so answers faster; the alternative is a dense model of similar size, which some people prefer. Both are listed in Settings → Inference → Models with their sizes.
+**A 35B on a 16 GB card?** Qwen4 35B-A3B is a mixture-of-experts model: it activates only a few billion of its parameters per token. With 32 GB of system RAM, the wizard keeps its experts there and turns on Settings → Inference → Let models use system RAM, so the card holds the rest and the conversation. With less RAM you get Ternary Bonsai 2.5 27B, which fits in VRAM on its own.
 
-**Why a 12B at 16 GB and not something bigger?** A bigger model has to fit its weights _and_ the conversation in the same VRAM, and the conversation is not free. Gemma 4 12B keeps only 8 of its 48 attention layers at full range, so its share of the memory grows about four times more slowly per word than a 27B's — which is what lets this tier hold a very long conversation instead of spending everything on parameters and running out of room mid-task.
+**From 24 GB up you have a choice.** Qwen 3.6 35B-A3B (a smaller download) and the dense Qwen 3.8 27B, which some people prefer, are listed beside the default in Settings → Inference → Models, with their sizes.
 
 **Short on VRAM?** Settings → Inference has an option to keep the vision projector in system RAM. The projector only does work on messages that actually contain an image, so moving it out of VRAM buys a longer conversation — up to twice as much on the 8 GB tier, where it is the largest. Messages with images take a few seconds longer to process; nothing else changes.
 
@@ -198,22 +256,26 @@ The first-run wizard picks one of these for you. You can change it later in Sett
 
 Everything about using Haruspex is in the **[user guide](https://haruspex.spronglehump.com/guide/)**, which is also built into the app: ask the assistant how something works, or press **F1** for the shortcuts and a link to the guide.
 
+A few places to start:
+
 - [Getting started](https://haruspex.spronglehump.com/guide/) — first run, the tabs, where to go next
 - [Models](https://haruspex.spronglehump.com/guide/models/) — choosing a model for your hardware, your own server, OpenRouter
 - [Chat](https://haruspex.spronglehump.com/guide/chat/) — web research, files, the Python sandbox, pictures, voice
+- [Code](https://haruspex.spronglehump.com/guide/code/) — coding sessions, worktrees, pull requests, subtasks
 - [Shell tab](https://haruspex.spronglehump.com/guide/shell/) — the terminal, the assistant, Read-only and Full access, command approval, the memory limit
+- [Home](https://haruspex.spronglehump.com/guide/home/) and [Notebooks](https://haruspex.spronglehump.com/guide/notebooks/)
+- [Jobs](https://haruspex.spronglehump.com/guide/jobs/) and [what each kind does](https://haruspex.spronglehump.com/guide/job-types/)
 - [Skills](https://haruspex.spronglehump.com/guide/skills/) — skills, `/name`, `AGENTS.md`, repo trust, `/init`
-- [Jobs](https://haruspex.spronglehump.com/guide/jobs/) — research, audit, guided planning, autonomous coding, asset generation, schedules
 - [Memory](https://haruspex.spronglehump.com/guide/memory/) — what is remembered, approval, duplicates, privacy
-- [Image generation](https://haruspex.spronglehump.com/guide/images/) — ComfyUI or the bundled engine, models and licences
-- [Integrations](https://haruspex.spronglehump.com/guide/integrations/) — email, calendar and contacts, MCP servers, screen capture
+- [Image generation](https://haruspex.spronglehump.com/guide/images/), [music](https://haruspex.spronglehump.com/guide/music/), [speech](https://haruspex.spronglehump.com/guide/speech/) and [video](https://haruspex.spronglehump.com/guide/video-editing/)
+- [Integrations](https://haruspex.spronglehump.com/guide/integrations/) — calendar and contacts, screen capture; [email](https://haruspex.spronglehump.com/guide/email/), [MCP servers](https://haruspex.spronglehump.com/guide/mcp-servers/), [Google Workspace](https://haruspex.spronglehump.com/guide/google-workspace/) and [cameras](https://haruspex.spronglehump.com/guide/cameras/) have their own pages
 - [Search and network](https://haruspex.spronglehump.com/guide/search-and-network/) — search providers, proxies, sandbox network access
-- [Remote access](https://haruspex.spronglehump.com/guide/remote-access/) — chatting with this Haruspex from other devices
+- [Remote control](https://haruspex.spronglehump.com/guide/remote-control/) and [Guest chat](https://haruspex.spronglehump.com/guide/guest-chat/) — using this Haruspex from other devices
 - [Settings](https://haruspex.spronglehump.com/guide/settings/) — every Settings section
 - [Keyboard shortcuts](https://haruspex.spronglehump.com/guide/shortcuts/)
 - [Troubleshooting](https://haruspex.spronglehump.com/guide/troubleshooting/) — known issues, small-model limits, logs, reporting a bug
 
-The guide's source is [`docs/guide/`](./docs/guide/). Setup notes for developers are in [`docs/`](./docs/): image generation (including the asset spec format and ComfyUI setup), Google sign-in, and testing.
+The guide's source is [`docs/guide/`](./docs/guide/). Notes for developers and server admins are in [`docs/`](./docs/): running [`haruspex-server`](./docs/server.md), image generation (including the asset spec format and ComfyUI setup), GitHub sign-in, testing, and Windows signing and the Windows Python sandbox.
 
 ## Development
 
@@ -287,12 +349,13 @@ brew install cmake pkg-config opus rust node
 git clone https://github.com/tmac1973/haruspex.git
 cd haruspex
 
-# Required on the first run. This builds the sidecars and downloads the other
-# resources the app needs — ruff, PDFium, Node and uv. `make dev`
-# only checks the sidecars, so it does NOT replace this step.
+# Required on the first run. This checks your system for the build tools,
+# builds the sidecars, downloads the other binaries the app bundles (sd-server,
+# FFmpeg and MLT, ruff, PDFium, Node and uv) and downloads the default models.
 ./scripts/dev-setup.sh
 
-# Run the app (after the first time, this is all you need)
+# Run the app. It builds or fetches anything missing or out of date first,
+# but it doesn't download models or check your system.
 make dev
 ```
 
@@ -313,7 +376,7 @@ Run `make help` to see all targets:
 | Target               | Description                                                         |
 | -------------------- | ------------------------------------------------------------------- |
 | `make dev`           | Run the app in dev mode (checks sidecars; run `dev-setup.sh` first) |
-| `make check`         | Run all checks (lint, format, typecheck, test)                      |
+| `make check`         | Run all checks (lint, format, typecheck, tests, Rust and CI guards) |
 | `make fmt`           | Auto-format all code (Prettier + cargo fmt)                         |
 | `make sidecars`      | Build sidecar binaries (llama-server, whisper-server, koko)         |
 | `make app`           | Build the Tauri app packages (needs sidecars)                       |
@@ -330,34 +393,37 @@ Run `make help` to see all targets:
 | macOS    | `~/Library/Application Support/com.haruspex.app/` |
 | Windows  | `%APPDATA%\com.haruspex.app\`                     |
 
-Use `make reset-data` to wipe this directory and start fresh (Linux/macOS).
+Use `make reset-data` to wipe this directory and start fresh (Linux only).
 
 ## Tech stack
 
-| Component                  | Technology                                                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App framework              | [Tauri 2.x](https://v2.tauri.app/) (Rust backend, system webview)                                                                                                                                                                                 |
-| Frontend                   | [SvelteKit 5](https://svelte.dev/) (TypeScript, static SPA, Svelte 5 runes)                                                                                                                                                                       |
-| LLM inference              | [llama.cpp](https://github.com/ggml-org/llama.cpp) (Vulkan/Metal, with image support via mmproj)                                                                                                                                                  |
-| Speech-to-text             | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan/Metal)                                                                                                                                                                             |
-| Text-to-speech             | [Kokoros](https://github.com/lucasjinreal/Kokoros) (CPU)                                                                                                                                                                                          |
-| Models (small)             | [Qwen 3.5 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) and [Qwen 3.5 9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF)                                                                                                                   |
-| Models (16 GB and up)      | [Gemma 4 12B](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF), [Qwen 3.6 35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) and [Qwen 3.8 27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF)                                    |
-| Image generation           | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (yours) or [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (bundled, Vulkan/Metal); Ming-Image 0.2 Design and Qwen-Image 2.1                                          |
-| Python sandbox             | Python in a [uv](https://github.com/astral-sh/uv)-managed environment, in the operating system's sandbox                                                                                                                                          |
-| PDF text extraction        | [PDFium](https://github.com/bblanchon/pdfium-binaries) with custom layout reconstruction                                                                                                                                                          |
-| PDF rendering (for vision) | [PDF.js](https://mozilla.github.io/pdf.js/) running in the Tauri webview                                                                                                                                                                          |
-| PDF creation               | [pdfmake](https://github.com/bpampuch/pdfmake) in the webview, with Roboto embedded                                                                                                                                                               |
-| Word and LibreOffice files | Built in the webview from the same parsed markdown as PDFs ([marked](https://github.com/markedjs/marked)), zipped with [JSZip](https://stuk.github.io/jszip/); a custom zip+XML reader for docx text                                              |
-| xlsx                       | [calamine](https://crates.io/crates/calamine) for reads, [rust_xlsxwriter](https://crates.io/crates/rust_xlsxwriter) for writes                                                                                                                   |
-| Slides                     | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) in the webview for pptx; hand-written zip+XML for odp                                                                                                                                          |
-| ods                        | Hand-written zip+XML following the OASIS OpenDocument spec                                                                                                                                                                                        |
-| MCP client                 | [rmcp](https://crates.io/crates/rmcp) (stdio and streamable HTTP), with [node](https://nodejs.org/) and [uv](https://github.com/astral-sh/uv) bundled to run servers                                                                              |
-| Email                      | [async-imap](https://crates.io/crates/async-imap) and [mail-parser](https://crates.io/crates/mail-parser) for reading, [lettre](https://crates.io/crates/lettre) for sending, [keyring](https://crates.io/crates/keyring) for the system keychain |
-| Calendar / contacts        | CalDAV and CardDAV over [quick-xml](https://crates.io/crates/quick-xml), with [rrule](https://crates.io/crates/rrule) for recurrence                                                                                                              |
-| Screen capture             | XDG desktop portal on Linux ([ashpd](https://crates.io/crates/ashpd)), [xcap](https://crates.io/crates/xcap) on macOS and Windows                                                                                                                 |
-| Database                   | SQLite (via rusqlite)                                                                                                                                                                                                                             |
-| Web search                 | Rotation of free engines, Brave Search API, SearXNG, or a local Chrome/Chromium                                                                                                                                                                   |
+| Component                  | Technology                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App framework              | [Tauri 2.x](https://v2.tauri.app/) (Rust backend, system webview)                                                                                                                                                                                                                                                                                                                                        |
+| Frontend                   | [SvelteKit 5](https://svelte.dev/) (TypeScript, static SPA, Svelte 5 runes)                                                                                                                                                                                                                                                                                                                              |
+| LLM inference              | [llama.cpp](https://github.com/ggml-org/llama.cpp) (Vulkan/Metal, with image support via mmproj)                                                                                                                                                                                                                                                                                                         |
+| Speech-to-text             | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan/Metal)                                                                                                                                                                                                                                                                                                                                    |
+| Text-to-speech             | [Kokoros](https://github.com/lucasjinreal/Kokoros) (CPU)                                                                                                                                                                                                                                                                                                                                                 |
+| Models (small)             | [Spark-X2.6 4B](https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF), [Qwen 3.5 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) and [Qwen 3.5 9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF)                                                                                                                                                                                                      |
+| Models (16 GB and up)      | [Qwen4 35B-A3B](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) and [Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF); [Qwen 3.6 35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF), [Qwen 3.8 27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) and [Gemma 4 12B](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) as alternatives |
+| Image generation           | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (bundled, Vulkan/Metal), or a [ComfyUI](https://github.com/comfyanonymous/ComfyUI), Lemonade or llama-toolchest server you run, or OpenRouter; Ming-Image 0.2 Design and Qwen-Image 2.1 Turbo, plus FLUX.2 klein 4B and Qwen-Image-Edit-2511 on ComfyUI                                                                           |
+| Python sandbox             | Python in a [uv](https://github.com/astral-sh/uv)-managed environment, in the operating system's sandbox                                                                                                                                                                                                                                                                                                 |
+| PDF text extraction        | [PDFium](https://github.com/bblanchon/pdfium-binaries) with custom layout reconstruction                                                                                                                                                                                                                                                                                                                 |
+| PDF rendering (for vision) | [PDF.js](https://mozilla.github.io/pdf.js/) running in the Tauri webview                                                                                                                                                                                                                                                                                                                                 |
+| PDF creation               | [pdfmake](https://github.com/bpampuch/pdfmake), with Roboto embedded. The document builders run in the window, or in the bundled Node when no window is open (the tray, jobs, other devices)                                                                                                                                                                                                             |
+| Word and LibreOffice files | Built from the same parsed markdown as PDFs ([marked](https://github.com/markedjs/marked)), zipped with [JSZip](https://stuk.github.io/jszip/); a custom zip+XML reader for docx text                                                                                                                                                                                                                    |
+| xlsx                       | [calamine](https://crates.io/crates/calamine) for reads, [rust_xlsxwriter](https://crates.io/crates/rust_xlsxwriter) for writes                                                                                                                                                                                                                                                                          |
+| Slides                     | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) for pptx; hand-written zip+XML for odp                                                                                                                                                                                                                                                                                                                |
+| ods                        | Hand-written zip+XML following the OASIS OpenDocument spec                                                                                                                                                                                                                                                                                                                                               |
+| MCP client                 | [rmcp](https://crates.io/crates/rmcp) (stdio and streamable HTTP), with [node](https://nodejs.org/) and [uv](https://github.com/astral-sh/uv) bundled to run servers                                                                                                                                                                                                                                     |
+| Email                      | [async-imap](https://crates.io/crates/async-imap) and [mail-parser](https://crates.io/crates/mail-parser) for reading, [lettre](https://crates.io/crates/lettre) for sending, [keyring-core](https://crates.io/crates/keyring-core) for the system keychain                                                                                                                                              |
+| Calendar / contacts        | CalDAV and CardDAV over [quick-xml](https://crates.io/crates/quick-xml), with [rrule](https://crates.io/crates/rrule) for recurrence                                                                                                                                                                                                                                                                     |
+| Video tools                | [FFmpeg](https://ffmpeg.org/) and [MLT](https://www.mltframework.org/)'s `melt`, bundled, for clips, cameras and rendering Shotcut and Kdenlive projects                                                                                                                                                                                                                                                 |
+| Music and sound effects    | ACE-Step and ACE Music on a llama-toolchest or ace-server you run                                                                                                                                                                                                                                                                                                                                        |
+| Server                     | `haruspex-server`: the same Rust core and services with no window, serving the SvelteKit app to browsers                                                                                                                                                                                                                                                                                                 |
+| Screen capture             | XDG desktop portal on Linux ([ashpd](https://crates.io/crates/ashpd)), [xcap](https://crates.io/crates/xcap) on macOS and Windows                                                                                                                                                                                                                                                                        |
+| Database                   | SQLite (via rusqlite)                                                                                                                                                                                                                                                                                                                                                                                    |
+| Web search                 | Rotation of free engines, Brave Search API, SearXNG, or a local Chrome/Chromium                                                                                                                                                                                                                                                                                                                          |
 
 ## Building a release
 
@@ -365,9 +431,10 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 1. Commits on `main` must use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`, `feat!:` for breaking changes).
 2. release-please keeps a pull request open, titled "chore(main): release X.Y.Z", that bumps the versions, updates `CHANGELOG.md` and collects the notes from each new commit.
-3. Merge that PR to cut a release. That creates the `vX.Y.Z` tag and a draft GitHub release with the changelog already filled in.
-4. Pushing the tag runs the `Release` workflow, which builds the sidecars and the app for every platform and attaches the installers (Linux AppImage/deb/rpm, Windows NSIS/MSI, macOS DMG) to the draft.
-5. Review the draft and click **Publish**.
+3. Merge that PR to cut a release. The `Release` workflow run for that merge creates a draft GitHub release with the changelog filled in, tags it `vX.Y.Z`, and in the same run builds every platform. It attaches the installers (Linux AppImage/deb/rpm, Windows NSIS/MSI, macOS DMG), the updater bundles and their signatures, `latest.json` for the in-app updater, and the `haruspex-server` tarball.
+4. Review the draft and click **Publish**.
+
+Publishing a full release (not a pre-release) starts three more workflows. `Server image` builds `ghcr.io/tmac1973/haruspex-server` from the release's tarball and adds a pull command to the release notes. `Pages` moves the website's `/guide/` to the release. `AUR` pushes the `haruspex-bin` package to the AUR when the `AUR_SSH_KEY` secret is set. A pre-release starts none of them until it is promoted to a full release.
 
 To build locally: `make release-local`.
 
@@ -380,7 +447,7 @@ To build locally: `make release-local`.
 3. In Actions → Release → Run workflow, pick `release/0.2.x` under "Use workflow from" and give it the tag. That builds every platform from the branch's own workflow and attaches the installers to a new draft release.
 4. Fill in the draft's notes from the changelog, and clear **Set as latest release** before you publish. The website's download button follows "latest", so a 0.2 release left marked as latest would send 0.3 users back.
 
-The AUR job skips a release older than the newest published one, and the website's guide is built from the highest version tag, so neither moves backwards.
+The AUR job skips a release older than the newest published one, the server image moves `latest` only for the newest release, and the website's guide is built from the release marked latest, so none of them moves backwards.
 
 ## Credits
 
