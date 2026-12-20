@@ -40,6 +40,33 @@ describe('show_preview', () => {
 		);
 	});
 
+	it('says how to see the page when the browser tools are held back', async () => {
+		const tool = (name: string) => ({
+			type: 'function' as const,
+			function: { name, description: '', parameters: {} }
+		});
+		const deferredTools = [
+			{ id: 'files', line: '', schemas: [tool('fs_delete')] },
+			{
+				id: 'mcp-browser-playwright',
+				line: '',
+				schemas: [tool('mcp__pw__browser_navigate'), tool('mcp__pw__browser_take_screenshot')]
+			}
+		];
+		const out = (await executeShowPreview({ path: 'a.html' }, { ...ctx, deferredTools }))
+			.result as string;
+		expect(out).toContain('load_tools with family "mcp-browser-playwright"');
+		expect(out).toContain('mcp__pw__browser_navigate');
+		expect(out).toContain('mcp__pw__browser_take_screenshot');
+		// The address stays on a line of its own, nothing stuck to it.
+		expect(out).toContain('Address: http://127.0.0.1:9/t/mockup/index.html\n');
+	});
+
+	it('adds nothing when no held-back family can take a screenshot', async () => {
+		const out = await text(executeShowPreview({ path: 'a.html' }, { ...ctx, deferredTools: [] }));
+		expect(out).not.toContain('load_tools');
+	});
+
 	it("passes on the server's refusal", async () => {
 		openPreview.mockRejectedValue('Not found: gone.html');
 		expect(await text(executeShowPreview({ path: 'gone.html' }, ctx))).toContain(
