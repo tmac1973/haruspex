@@ -71,6 +71,11 @@
 
 	const modelOptions = $derived(withSavedModel(ed.model, serverModels));
 
+	/** The chosen instance's credit, which its sounds show. */
+	const credit = $derived(
+		instances.find((i) => i.id === ed.model || i.modelSet === ed.model)?.attribution ?? null
+	);
+
 	// --- Test sound -------------------------------------------------------------
 
 	let generating = $state(false);
@@ -163,6 +168,14 @@
 	result={ed.probeResult}
 	onProbe={ed.probe}
 />
+
+{#if credit}
+	<p class="help">
+		Its sounds show
+		<a href={credit.url} target="_blank" rel="noopener noreferrer">{credit.text}</a>, as its licence
+		asks.
+	</p>
+{/if}
 
 {#if ed.probeCount > 0 && instances.length > 0}
 	<ToolchestModels kind="sound" {instances} baseUrl={ed.url.trim()} />

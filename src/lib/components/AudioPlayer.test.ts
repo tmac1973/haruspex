@@ -128,6 +128,17 @@ describe('AudioPlayer', () => {
 		expect(invoke).toHaveBeenCalledWith('audio_credit', { hash });
 	});
 
+	it('shows a credit that is already a phrase as it is', async () => {
+		vi.mocked(invoke).mockImplementation(async (cmd) =>
+			cmd === 'audio_credit'
+				? { text: 'Powered by Stability AI', url: 'https://stability.ai/' }
+				: new Uint8Array([0x52, 0x49, 0x46, 0x46]).buffer
+		);
+		render(AudioPlayer, { src: `haruspex-audio://localhost/${'f'.repeat(64)}`, title: 'Laser' });
+		const link = await screen.findByRole('link', { name: 'Powered by Stability AI' });
+		expect(link.closest('p')?.textContent?.trim()).toBe('Powered by Stability AI');
+	});
+
 	it('shows no credit for a song whose model asked for none', async () => {
 		await loaded();
 		await Promise.resolve();

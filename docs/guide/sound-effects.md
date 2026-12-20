@@ -15,11 +15,13 @@ Open Settings → Sound effects → **Sound models** and press **Add model**. If
 
 To check a model, open its row and press **Make a test sound**. It makes one 3-second take of a door and plays it there, even when the model is switched off. **Stop** cancels it.
 
+Some models ask for a credit where their sounds play: Stable Audio's sounds show "Powered by Stability AI" under the player, and its row says so.
+
 Each row says how long a sound its model makes and how many takes it makes at once. With two or more models, a sound goes to the first whose server answers; a switched-off model is skipped. The assistant can also name one ("use Stable Audio").
 
 ## Make a sound effect
 
-Ask in Chat or the Code tab: "the sound of a heavy wooden door creaking open". The assistant describes the sound for the model: what makes it, the material, the space. The sound plays in the answer. A take can take half a minute or more; the step shows your place in the queue, then which take is being made. Stopping the reply cancels it.
+Ask in Chat or the Code tab: "the sound of a heavy wooden door creaking open". The assistant describes the sound for the model: what makes it, the material, the space. The sound plays in the answer. A take takes about a second on Stable Audio and half a minute or more on MOSS; the step shows your place in the queue, then which take is being made. Stopping the reply cancels it.
 
 You can ask for:
 

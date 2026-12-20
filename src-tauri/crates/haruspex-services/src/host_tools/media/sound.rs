@@ -16,12 +16,12 @@
 use std::path::Path;
 use std::time::Duration;
 
-use haruspex_core::db::{InstanceDb, UserDb};
+use haruspex_core::db::{AudioCredit, InstanceDb, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
 
-use super::music::{call_error, served_by, title_from, CallError, Server};
+use super::music::{call_error, credit_of, keep_credit, served_by, title_from, CallError, Server};
 use super::toolchest_job::{Polled, GONE, MODELS_ROUTE, TOOLCHEST};
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, trimmed,
@@ -231,6 +231,9 @@ pub struct Ready {
     pub min_seconds: f64,
     pub max_seconds: f64,
     pub max_takes: u32,
+    /// The credit its licence asks to show where its sounds play (Stable
+    /// Audio's "Powered by Stability AI").
+    pub credit: Option<AudioCredit>,
 }
 
 impl Ready {
@@ -273,6 +276,7 @@ fn ready_of(m: &Value) -> Ready {
         max_takes: num("/max_takes")
             .filter(|n| *n >= 1.0)
             .map_or(MAX_TAKES, |n| n as u32),
+        credit: credit_of(meta),
     }
 }
 
@@ -716,6 +720,7 @@ async fn make_on(
                 return Err(e);
             }
         };
+        keep_credit(user, &stored.hash, picked.ready.credit.as_ref());
         takes.push(MadeTake {
             url: cache_url("haruspex-audio", &stored.hash),
             hash: stored.hash,
@@ -890,6 +895,31 @@ mod tests {
         ]})
     }
 
+    /// compute2's Stable Audio 3 instance, as llama-toolchest lists it.
+    fn stable_audio() -> Value {
+        json!({ "data": [{ "id": "stable-audio", "owned_by": "llama-toolchest", "meta": {
+            "api": ["sound.jobs"], "kind": "sound", "model_set": "stable-audio-3-small-sfx",
+            "attribution": { "text": "Powered by Stability AI", "url": "https://stability.ai/" },
+            "channels": 2, "sample_rate": 44100, "defaults": { "guidance_scale": 1, "steps": 8 },
+            "duration": { "max": 30, "min": 0.1 }, "max_takes": 8, "state": "stopped" } }] })
+    }
+
+    #[test]
+    fn stable_audio_brings_its_limits_and_its_credit() {
+        let r = choose(&stable_audio(), "stable-audio-3-small-sfx", "h").unwrap();
+        assert_eq!(r.id, "stable-audio");
+        assert_eq!((r.min_seconds, r.max_seconds, r.max_takes), (0.1, 30.0, 8));
+        assert_eq!(
+            r.credit,
+            Some(AudioCredit {
+                text: "Powered by Stability AI".into(),
+                url: "https://stability.ai/".into()
+            })
+        );
+        // MOSS asks for none.
+        assert_eq!(choose(&listed(), "", "h").unwrap().credit, None);
+    }
+
     #[test]
     fn the_only_sound_model_is_chosen_by_id_set_or_alone() {
         let r = choose(&listed(), "", "h").unwrap();
@@ -914,6 +944,7 @@ mod tests {
             min_seconds: 1.0,
             max_seconds: 10.0,
             max_takes: 4,
+            credit: None,
         };
         let mut a =
             parse_args(&json!({ "prompt": "x", "duration_seconds": 20, "takes": 6 })).unwrap();
@@ -1101,7 +1132,7 @@ mod tests {
     async fn serve_one_take() -> (Arc<Mutex<Vec<Value>>>, String) {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let app = Router::new()
-            .route("/v1/models", get(|| async { Json(listed()) }))
+            .route("/v1/models", get(|| async { Json(stable_audio()) }))
             .route(
                 "/v1/sound/jobs",
                 post(
@@ -1136,7 +1167,7 @@ mod tests {
         let (sent, base) = serve_one_take().await;
         let db = InstanceDb::open_in_memory();
         let entry = json!({ "id": "e1", "name": "MOSS", "backend": "llama-toolchest",
-                            "url": base, "model": "moss", "disabled": true });
+                            "url": base, "model": "stable-audio-3-small-sfx", "disabled": true });
         put_section_value(&db, SettingsSection::Media, &json!({ SETTING: [entry] })).unwrap();
         let user = UserDb::open_in_memory();
         let dir = tempfile::tempdir().unwrap();
@@ -1144,9 +1175,13 @@ mod tests {
         let hash = test_sound_in(dir.path(), (&db, &user), "e1", Duration::from_millis(1))
             .await
             .unwrap();
-        assert!(!hash.is_empty());
+        // Its player shows Stability's credit.
+        assert_eq!(
+            user.audio_credit(&hash).unwrap().map(|c| c.text),
+            Some("Powered by Stability AI".to_string())
+        );
         let body = sent.lock().unwrap()[0].clone();
-        assert_eq!(body["model"], "moss");
+        assert_eq!(body["model"], "stable-audio");
         assert_eq!(body["takes"], 1);
         assert_eq!(body["duration"], TEST_SECONDS);
 

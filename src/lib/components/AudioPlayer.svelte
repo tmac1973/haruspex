@@ -21,7 +21,7 @@
 	import { persistItem } from '#lib/persist.ts';
 	import { audioHashFromUrl } from '#lib/audio/url.ts';
 	import { audioExtension, playableSong, songFileName } from '#lib/audio/playable.ts';
-	import { songCredit, type AudioCredit } from '#lib/audio/credit.ts';
+	import { creditLead, songCredit, type AudioCredit } from '#lib/audio/credit.ts';
 
 	interface Props {
 		src: string;
@@ -237,7 +237,9 @@
 	</div>
 	{#if credit}
 		<p class="credit">
-			Made with <a href={credit.url} target="_blank" rel="noopener noreferrer">{credit.text}</a>
+			{creditLead(credit.text)}<a href={credit.url} target="_blank" rel="noopener noreferrer">
+				{credit.text}
+			</a>
 		</p>
 	{/if}
 	{#if saveNote}<p class="save-note">{saveNote}</p>{/if}
