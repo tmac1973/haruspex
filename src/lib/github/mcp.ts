@@ -3,11 +3,11 @@
  * by `#lib/github/issues.ts`, `#lib/github/requests.ts`, and `#lib/home/github.ts`
  * without introducing a circular dependency between `github/` and `home/`.
  */
-import { invoke } from '@tauri-apps/api/core';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { mcpState } from '#lib/stores/mcpServers.svelte.ts';
+import { callMcpToolDirect } from '#lib/ipc/mcpCall.ts';
 
 /** The catalog id of GitHub (sign in), the hosted server. */
 export const GITHUB_HOSTED_ENTRY = 'github-hosted';
@@ -67,14 +67,7 @@ export function serverNotice(): string | null {
 export async function callGitHubTool(name: string, args: Record<string, unknown>): Promise<string> {
 	const server = githubServer();
 	if (!server) throw new Error('No GitHub server is set up.');
-	const outcome = await invoke<McpCallOutcome>('mcp_call_tool', {
-		id: server.id,
-		name,
-		arguments: args,
-		inputResponses: null,
-		requestState: null
-	});
-	return outcomeText(outcome);
+	return outcomeText(await callMcpToolDirect(server.id, name, args));
 }
 
 /** A tool reply's text. Exported for the tests. */

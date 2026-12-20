@@ -9,11 +9,11 @@
  * each with `start`/`end` as `dateTime` (with an offset) or `date` (all
  * day). It takes local times with no offset, in `timeZone`.
  */
-import { invoke } from '@tauri-apps/api/core';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { Meeting } from '#lib/home/meetings.ts';
+import { callMcpToolDirect } from '#lib/ipc/mcpCall.ts';
 
 /** The catalog id of the Workspace card's Calendar member. */
 export const GOOGLE_CALENDAR_ENTRY = 'google-calendar';
@@ -133,18 +133,12 @@ export async function fetchGoogleMeetings(
 	timeZone: string,
 	joinUrl: (location: string | null, description: string | null) => string | null
 ): Promise<Meeting[]> {
-	const outcome = await invoke<McpCallOutcome>('mcp_call_tool', {
-		id: server.id,
-		name: 'list_events',
-		arguments: {
-			startTime: localStamp(from),
-			endTime: localStamp(to),
-			timeZone,
-			orderBy: 'startTime',
-			pageSize: 250
-		},
-		inputResponses: null,
-		requestState: null
+	const outcome = await callMcpToolDirect(server.id, 'list_events', {
+		startTime: localStamp(from),
+		endTime: localStamp(to),
+		timeZone,
+		orderBy: 'startTime',
+		pageSize: 250
 	});
 	return itemsOf(outcome).flatMap((e) => meetingOfGoogle(e, joinUrl) ?? []);
 }
