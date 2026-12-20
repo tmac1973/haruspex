@@ -20,7 +20,7 @@ The Home tab is the first tab: cards that show what Haruspex is doing and what n
 
 **Add card → Important emails…** needs an email account (see the `email` page). Pick the accounts (named on the card), say what counts as important ("from my manager, or about invoices"), how far back to look, how many to show and how often to check (every 30 minutes to start).
 
-Each check, the model picks the unread inbox mail that fits your rule, reading only sender, subject and first lines. Subject, sender and age come from your mail; the model's reason under each can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now; **⋯ → Inbox** lists all your mail (see the `email` page).
+Each check, the model picks the unread inbox mail that fits your rule from sender, subject and first lines. The model's reason under each can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now; **⋯ → Inbox** lists all your mail (see the `email` page).
 
 ## Ask by email or on a GitHub issue
 
@@ -32,11 +32,11 @@ Each check, the model picks the unread inbox mail that fits your rule, reading o
 
 ## See your next meetings and the weather
 
-**Add card → Upcoming meetings…** needs a calendar account. Tick calendars, or none for all, and say how far ahead to look (12 hours to start). Events show under Now, Later today and Tomorrow, with **Join** for Meet, Zoom, Teams, Webex, Whereby and Jitsi links. It reads every 10 minutes, with no model, naming a calendar it can't read.
+**Add card → Upcoming meetings…** needs a calendar under Settings → Integrations → Calendar & Contacts, or Google Calendar from Google Workspace (your primary calendar only). Tick calendars, or none for all, and say how far ahead to look (12 hours to start). Events show under Now, Later today and Tomorrow, with **Join** for video-call links (Meet, Zoom, Teams and others). It reads every 10 minutes, with no model, naming a calendar it can't read.
 
 **Add card → Weather…** looks up a town or city, in °C or °F. The forecast comes from Open-Meteo (no account) through Settings → Network → Network Proxy, which is sent only the place's coordinates. Now, today and tomorrow; every 30 minutes.
 
-Both keep their last result, shown at start-up with the time it was read. **↻** reads again now. A failed read keeps it and says what went wrong.
+Both keep their last result, with the time it was read. **↻** reads again now; a failed read says what went wrong.
 
 ## Keep up with GitHub
 
@@ -59,6 +59,6 @@ Each email, story, meeting and GitHub item has a **⋯** menu.
 
 The email and news cards make their own job, with a **Home** badge in the Jobs tab; **Use a job** in their form shows one of your jobs of that type instead, which stays yours. A card's job yields to chat and Code ("Waiting for model"), runs beside them on a spare parallel stream, and skips lean mode. **⋯ → Notify on new items** (off to start) sends a desktop notification naming what's new. Removing a card deletes a job it made unless you untick **Also delete the job**; a job of yours stays unless you tick it.
 
-Cards and their order survive restarts and stack on a narrow window. A card from a newer Haruspex shows as **Unknown card**.
+Cards keep their order across restarts. A card from a newer Haruspex shows as **Unknown card**.
 
 Remote control's page shows Home too, read-only (see the `remote-control` page).

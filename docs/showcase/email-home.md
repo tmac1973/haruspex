@@ -79,7 +79,7 @@ Read more: email-research, home
 Add an Upcoming meetings card and a Weather card to Home. Meetings show under Now, Later today and Tomorrow, with Join for video calls; the forecast covers now, today and tomorrow.
 
 Tab: Home
-Required settings: Settings → Integrations → Calendar & Contacts → add a calendar (for meetings)
+Required settings: Settings → Integrations → Calendar & Contacts → add a calendar, or Settings → MCP servers → Google Workspace with Google Calendar (for meetings)
 
 Prompt:
 

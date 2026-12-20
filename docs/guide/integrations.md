@@ -20,7 +20,7 @@ Settings → Integrations → Calendar & Contacts. Access is read-only: the assi
 
 To find the link:
 
-- **Google Calendar:** Settings → your calendar → Integrate calendar → **Secret address in iCal format**. Home's meetings card reads Google Calendar this way.
+- **Google Calendar:** Settings → your calendar → Integrate calendar → **Secret address in iCal format**. Google Workspace in Settings → MCP servers reads Google Calendar without a link (see the `google-workspace` page).
 - **Outlook:** Settings → Calendar → Shared calendars → Publish a calendar, then copy the ICS link.
 - **iCloud:** share the calendar as a Public Calendar and copy its link.
 

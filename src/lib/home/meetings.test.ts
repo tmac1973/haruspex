@@ -6,14 +6,33 @@ const dav = vi.hoisted(() => ({
 	accounts: [
 		{ id: 'work', label: 'Work' },
 		{ id: 'home', label: 'Home' }
-	]
+	] as { id: string; label: string }[],
+	servers: [] as unknown[]
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		settings: { proxy: null },
+		settings: () => ({ proxy: null, integrations: { mcp: { servers: dav.servers } } }),
 		enabledDavAccounts: () => dav.accounts
 	})
 );
+
+const googleServer = {
+	id: 'gcal',
+	enabled: true,
+	source: {
+		kind: 'remote',
+		url: 'https://calendarmcp.googleapis.com/mcp/v1',
+		entryId: 'google-calendar'
+	}
+};
+
+/** A `list_events` reply, in the Calendar API's `Events.list` shape. */
+const googleReply = (items: unknown[]) => ({
+	type: 'complete',
+	content: [{ type: 'text', text: JSON.stringify({ items }) }],
+	structuredContent: { items },
+	isError: false
+});
 
 import { fetchMeetings, groupOf, joinUrl, type Meeting } from './meetings';
 
@@ -81,6 +100,11 @@ describe('fetchMeetings', () => {
 
 	beforeEach(() => {
 		vi.mocked(invoke).mockReset();
+		dav.accounts = [
+			{ id: 'work', label: 'Work' },
+			{ id: 'home', label: 'Home' }
+		];
+		dav.servers = [];
 	});
 
 	it('asks for the next hours of the chosen accounts and drops cancelled and ended events', async () => {
@@ -118,5 +142,101 @@ describe('fetchMeetings', () => {
 		await expect(fetchMeetings({ hours: 6, accountIds: ['gone'] }, now)).rejects.toThrow(
 			/Settings → Integrations/
 		);
+	});
+
+	it('reads Google Calendar through the Workspace card, merged with the accounts', async () => {
+		dav.servers = [googleServer];
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				dav_list_events: {
+					events: [event('dav', '2026-11-02T12:00:00Z', '2026-11-02T13:00:00Z')],
+					problems: []
+				},
+				mcp_call_tool: googleReply([
+					{
+						id: 'g1',
+						iCalUID: 'g1@google.com',
+						summary: 'Standup',
+						start: { dateTime: '2026-11-02T11:00:00Z' },
+						end: { dateTime: '2026-11-02T11:15:00Z' },
+						hangoutLink: 'https://meet.google.com/abc-defg-hij',
+						attendees: [{ email: 'pat@example.com' }, { displayName: 'Room' }]
+					},
+					{ id: 'g2', status: 'cancelled', start: { dateTime: '2026-11-02T11:30:00Z' } },
+					{
+						id: 'g3',
+						summary: 'Past the window',
+						start: { dateTime: '2026-11-03T11:00:00Z' },
+						end: { dateTime: '2026-11-03T12:00:00Z' }
+					}
+				])
+			})
+		);
+		const out = await fetchMeetings({ hours: 6, accountIds: [] }, now);
+		expect(out.events.map((e) => e.uid)).toEqual(['g1@google.com', 'dav']);
+		const standup = out.events[0];
+		expect(standup.accountId).toBe('google-calendar');
+		expect(standup.joinUrl).toBe('https://meet.google.com/abc-defg-hij');
+		expect(standup.attendees).toEqual(['pat@example.com']);
+
+		const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'mcp_call_tool')?.[1] as {
+			id: string;
+			name: string;
+			arguments: { startTime: string; endTime: string };
+		};
+		expect(call.id).toBe('gcal');
+		expect(call.name).toBe('list_events');
+		// Local time with no offset, as the tool asks.
+		expect(call.arguments.startTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+	});
+
+	it('reads only Google when it is the one calendar picked', async () => {
+		dav.servers = [googleServer];
+		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_call_tool: googleReply([]) }));
+		await fetchMeetings({ hours: 6, accountIds: ['google-calendar'] }, now);
+		expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual(['mcp_call_tool']);
+	});
+
+	it('keeps the accounts when Google fails, and names it', async () => {
+		dav.servers = [googleServer];
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				dav_list_events: { events: [], problems: [] },
+				mcp_call_tool: () => Promise.reject(new Error('SIGN_IN_REQUIRED'))
+			})
+		);
+		const out = await fetchMeetings({ hours: 6, accountIds: [] }, now);
+		expect(out.problems).toEqual(['Google Calendar: SIGN_IN_REQUIRED']);
+	});
+
+	it('fails the card when Google is the only calendar and it fails', async () => {
+		dav.accounts = [];
+		dav.servers = [googleServer];
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ mcp_call_tool: () => Promise.reject(new Error('offline')) })
+		);
+		await expect(fetchMeetings({ hours: 6, accountIds: [] }, now)).rejects.toThrow(
+			'Google Calendar: offline'
+		);
+	});
+
+	it('reads an all-day Google event as local midnight', async () => {
+		dav.accounts = [];
+		dav.servers = [googleServer];
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				mcp_call_tool: googleReply([
+					{
+						id: 'd',
+						summary: 'Holiday',
+						start: { date: '2026-11-02' },
+						end: { date: '2026-11-03' }
+					}
+				])
+			})
+		);
+		const [day] = (await fetchMeetings({ hours: 6, accountIds: [] }, now)).events;
+		expect(day.allDay).toBe(true);
+		expect(day.start).toBe(new Date(2026, 10, 2).toISOString());
 	});
 });

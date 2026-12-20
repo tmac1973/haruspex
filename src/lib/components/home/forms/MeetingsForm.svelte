@@ -3,11 +3,19 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import { enabledDavAccounts } from '#lib/stores/settings.ts';
 	import { DEFAULT_MEETING_HOURS } from '#lib/home/meetings.ts';
+	import { GOOGLE_CALENDAR_SOURCE, googleCalendarServer } from '#lib/home/googleCalendar.ts';
 	import type { CardFormProps } from '#lib/home/cardTypes.ts';
 
 	let { open, defaultSchedule, onadd, ondone }: CardFormProps = $props();
 
-	const accounts = enabledDavAccounts().filter((a) => a.hasCalendars !== false);
+	/** CalDAV accounts and links, then Google Calendar's primary calendar from
+	 *  the Google Workspace card. */
+	const accounts = [
+		...enabledDavAccounts()
+			.filter((a) => a.hasCalendars !== false)
+			.map((a) => ({ id: a.id, label: a.label })),
+		...(googleCalendarServer() ? [{ id: GOOGLE_CALENDAR_SOURCE, label: 'Google Calendar' }] : [])
+	];
 	let hours = $state(DEFAULT_MEETING_HOURS);
 	/** Empty means every calendar account, including ones added later. */
 	let accountIds = $state<string[]>([]);
