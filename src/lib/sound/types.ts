@@ -19,3 +19,23 @@ export interface SoundCaps {
 
 /** One sound model on one server, as Settings → Sound effects keeps it. */
 export type SoundModelEntry = GenerationEntry<SoundBackendKind, SoundCaps>;
+
+/** One take a background sound task made, kept in the audio cache. */
+export interface SoundTaskTake {
+	hash: string;
+	title: string;
+	seed: number;
+	seconds: number;
+}
+
+/**
+ * A finished background `generate_sound` task's result, as Rust records it
+ * (`sound::task_result`): the answer its notice carries, and the takes its
+ * card plays.
+ */
+export interface SoundTaskResult {
+	title: string;
+	answer: string;
+	servedBy: string;
+	takes: SoundTaskTake[];
+}

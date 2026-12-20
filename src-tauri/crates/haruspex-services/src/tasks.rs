@@ -307,6 +307,7 @@ impl BackgroundTasks {
             TaskKind::Image => "image",
             TaskKind::Music => "music",
             TaskKind::Video => "video",
+            TaskKind::Sound => "sound",
         };
         let task = BackgroundTask {
             id: format!("{prefix}-{}", uuid::Uuid::new_v4().simple()),

@@ -815,24 +815,114 @@ pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> Tool
             Err(e) => return failed(e),
         }
     }
+    // With fewer takes than asked, one saves at the path itself.
+    let single: Vec<SaveTarget> = if targets.len() > 1 {
+        take_paths(&parsed.path, 1)
+            .iter()
+            .filter_map(|p| prepare_save(ctx, p, parsed.overwrite).ok())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let owner = owner_of(ctx);
+    if super::background::asked(args) {
+        let place = super::background::place(&media.host, (owner.0.as_deref(), owner.1.as_deref()));
+        if let Some((key, tasks)) = place {
+            return start_task(media, parsed, (targets, single), owner, (key, tasks));
+        }
+    }
     let making = make(media, &mut parsed, owner, &ctx.cancel);
     let made = match crate::host_tools::progress::ticking("Making", making).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not make it: {e}")),
     };
-    // With fewer takes than asked, one saves at the path itself.
-    if made.takes.len() == 1 && targets.len() > 1 {
-        targets = take_paths(&parsed.path, 1)
-            .iter()
-            .filter_map(|p| prepare_save(ctx, p, parsed.overwrite).ok())
-            .collect();
-    }
+    let saved = save_takes(media, &made, targets, single).await;
+    ToolOutput::ok(answer(&made, &saved))
+}
+
+/// Save each take at its target: at the path itself when only one was made
+/// of several (`single`). How each save went.
+async fn save_takes(
+    media: &TurnMedia,
+    made: &Made,
+    targets: Vec<SaveTarget>,
+    single: Vec<SaveTarget>,
+) -> Vec<String> {
+    let targets = if made.takes.len() == 1 && targets.len() > 1 {
+        single
+    } else {
+        targets
+    };
     let mut saved = Vec::new();
     for (target, take) in targets.iter().zip(&made.takes) {
         saved.push(save_cached_audio(media, target, &take.hash).await);
     }
-    ToolOutput::ok(answer(&made, &saved))
+    saved
+}
+
+/// What a background sound's start answers.
+pub fn started_text(task_id: &str) -> String {
+    format!(
+        "Started in the background (task {task_id}). You'll get a notification turn here when it \
+         finishes, with the player lines to place — do NOT poll for it; continue with other work \
+         or wrap up."
+    )
+}
+
+/// A finished background sound's result: the answer the blocking path
+/// gives, which its notice carries, and each take, which its card plays.
+fn task_result(made: &Made, saved: &[String]) -> Value {
+    let count = made.takes.len();
+    json!({
+        "title": made.title,
+        "answer": answer(made, saved),
+        "servedBy": made.served_by,
+        "takes": made.takes.iter().enumerate().map(|(i, t)| json!({
+            "hash": t.hash,
+            "title": take_title(&made.title, i + 1, count),
+            "seed": t.seed,
+            "seconds": t.seconds,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Record a `sound` task and make the takes in the background; the start's
+/// answer, with the task's card.
+fn start_task(
+    media: &TurnMedia,
+    mut parsed: SoundArgs,
+    (targets, single): (Vec<SaveTarget>, Vec<SaveTarget>),
+    owner: (Option<String>, Option<String>),
+    (key, tasks): (String, crate::tasks::BackgroundTasks),
+) -> ToolOutput {
+    let spec = json!({
+        "request": {
+            "title": parsed.title,
+            "prompt": parsed.prompt,
+            "durationSec": parsed.seconds,
+            "takes": parsed.takes,
+            "seed": parsed.seed,
+            "model": parsed.model,
+        },
+        "save": targets.iter().map(|t| t.path.clone()).collect::<Vec<_>>(),
+        "conversationId": owner.0,
+        "codeSessionId": owner.1,
+    });
+    let label = format!("Making {}", parsed.title);
+    let media = media.clone();
+    let task = super::background::start(
+        &tasks,
+        crate::tasks::TaskKind::Sound,
+        &key,
+        &label,
+        spec,
+        move |run| async move {
+            let made = make(&media, &mut parsed, owner, &run.cancel).await?;
+            let saved = save_takes(&media, &made, targets, single).await;
+            Ok::<_, String>(task_result(&made, &saved))
+        },
+    );
+    super::background::started_output(&task, started_text(&task.id))
 }
 
 #[cfg(test)]
@@ -1005,6 +1095,20 @@ mod tests {
              ![Door 1](haruspex-audio://localhost/a) ![Door 2](haruspex-audio://localhost/b) in \
              your answer. It is only in the chat: no file was saved."
         );
+        // In the background, the result keeps that answer for the notice and
+        // each take for the card.
+        let saved = vec!["Wrote door-1.wav.".to_string()];
+        let r = task_result(&made, &saved);
+        assert_eq!(r["answer"], answer(&made, &saved));
+        assert_eq!(r["servedBy"], "llama-toolchest");
+        assert_eq!(
+            r["takes"],
+            json!([
+                { "hash": "a", "title": "Door 1", "seed": 11, "seconds": 3.0 },
+                { "hash": "b", "title": "Door 2", "seed": 12, "seconds": 3.0 },
+            ])
+        );
+        assert!(started_text("sound-1").starts_with("Started in the background (task sound-1)."));
     }
 
     #[test]

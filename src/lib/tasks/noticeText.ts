@@ -11,6 +11,7 @@ import type { ImageTaskResult, ImageTaskSpec } from '#lib/agent/tools/_imageJob.
 import { imageSrc } from '#lib/images/url.ts';
 import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicAnswer.ts';
 import { clipUrl, videoAnswerText, type VideoTaskResult } from '#lib/agent/tools/_videoAnswer.ts';
+import type { SoundTaskResult } from '#lib/sound/types.ts';
 
 function megabytes(bytes: number): string {
 	return bytes >= 1024 ** 3
@@ -107,6 +108,8 @@ const RESULT_TEXT: Partial<Record<BackgroundTask['kind'], (t: BackgroundTask) =>
 		const made = { ...r, url: songUrl(r) };
 		return musicAnswerText({ made, title: r.title, saved: r.saved, notes: r.notes });
 	},
+	// Rust makes sounds and keeps the answer its blocking path gives.
+	sound: (t) => (t.result as SoundTaskResult).answer,
 	video: (t) => {
 		const r = t.result as VideoTaskResult;
 		const made = { ...r, url: clipUrl(r) };
