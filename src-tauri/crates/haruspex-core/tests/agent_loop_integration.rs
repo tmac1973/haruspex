@@ -62,6 +62,7 @@ fn test_descriptor(base_url: String, tier: ModelCapabilityTier) -> BackendDescri
         reasoning_effort: None,
         allow_parallel: true,
         parallel_slots: Some(2),
+        model_reasoning: Default::default(),
         lane_model: None,
     }
 }

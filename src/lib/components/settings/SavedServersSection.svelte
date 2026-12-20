@@ -2,7 +2,7 @@
 	/**
 	 * Settings → Inference → Saved servers: each remote server Haruspex has
 	 * used, with its name and key, and under it each model's saved context
-	 * size and where that size came from. OpenRouter's hidden entry is not
+	 * size, where that size came from, and how the model reasons. OpenRouter's hidden entry is not
 	 * listed. Like the backend form above it, this commits a whole config
 	 * through `onConfigChange`, so the two never overwrite each other's edits.
 	 */
@@ -18,6 +18,8 @@
 		withServerKey,
 		withServerName
 	} from '#lib/stores/savedServers.ts';
+	import { modelEffortLevels } from '#lib/inference/modelEffortLevels.ts';
+	import { choiceOf, choiceOptions, reasoningOfChoice } from '#lib/inference/modelReasoning.ts';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 
@@ -54,6 +56,10 @@
 		const parsed = parseInt(input.value, 10);
 		const size = !Number.isNaN(parsed) && parsed > 0 ? parsed : null;
 		onConfigChange(withFacts(config, s.url, modelId, { contextSize: size }, 'manual'));
+	}
+
+	function onReasoning(s: SavedServer, modelId: string, value: string) {
+		onConfigChange(withFacts(config, s.url, modelId, reasoningOfChoice(value), 'manual'));
 	}
 
 	function onName(s: SavedServer, name: string) {
@@ -132,6 +138,7 @@
 				<div class="models">
 					{#each list as [id, f] (id)}
 						{@const active = serverKey(s.url) === activeKey && id === config.remoteModelId}
+						{@const choice = choiceOf(f)}
 						<div class="model-row">
 							<span class="model-id" title={id}>{id}</span>
 							{#if active}<span class="tag">Active</span>{/if}
@@ -154,6 +161,17 @@
 							>
 								{sourceLabel(f)}
 							</span>
+							<select
+								class="reasoning"
+								aria-label="Reasoning for {id}"
+								title="How this model reasons. Model defaults follows Settings → Inference → Model defaults; a job, Code session or Think toggle can still choose for itself."
+								value={choice}
+								onchange={(e) => onReasoning(s, id, e.currentTarget.value)}
+							>
+								{#each choiceOptions(modelEffortLevels(id, f.reasoningCaps), choice) as o (o.value)}
+									<option value={o.value}>{o.label}</option>
+								{/each}
+							</select>
 							<!-- Hidden, not dropped, on the active model so Forget lines up. -->
 							<button
 								class="btn btn-small"
@@ -283,6 +301,10 @@
 	}
 
 	.model-row input {
+		width: 9em;
+	}
+
+	.model-row .reasoning {
 		width: 9em;
 	}
 </style>

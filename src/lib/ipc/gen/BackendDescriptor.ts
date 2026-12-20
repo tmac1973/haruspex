@@ -2,8 +2,13 @@
 import type { BackendKind } from "./BackendKind";
 import type { EffortCaps } from "./EffortCaps";
 import type { ModelCapabilityTier } from "./ModelCapabilityTier";
+import type { ModelReasoning } from "./ModelReasoning";
 import type { ReasoningMode } from "./ReasoningMode";
 import type { RemoteSamplingCaps } from "./RemoteSamplingCaps";
 import type { SamplingFamily } from "./SamplingFamily";
 
-export type BackendDescriptor = { kind: BackendKind, capabilityTier: ModelCapabilityTier, baseUrl: string, apiKey?: string, apiKeyError?: string, modelId: string, calibrationKey?: string, contextSize: number, vision: boolean, qwenTuning: boolean, samplingFamily: SamplingFamily | null, discoveredSampling: RemoteSamplingCaps | null, reasoningMode: ReasoningMode, reasoningSupported: boolean, reasoningEffort: EffortCaps | null, allowParallel: boolean, parallelSlots: number | null, laneModel: string | null, };
+export type BackendDescriptor = { kind: BackendKind, capabilityTier: ModelCapabilityTier, baseUrl: string, apiKey?: string, apiKeyError?: string, modelId: string, calibrationKey?: string, contextSize: number, vision: boolean, qwenTuning: boolean, samplingFamily: SamplingFamily | null, discoveredSampling: RemoteSamplingCaps | null, reasoningMode: ReasoningMode, reasoningSupported: boolean, reasoningEffort: EffortCaps | null, allowParallel: boolean, parallelSlots: number | null, laneModel: string | null, 
+/**
+ * The resolved model's own reasoning choice; see [`ModelReasoning`].
+ */
+modelReasoning: ModelReasoning, };

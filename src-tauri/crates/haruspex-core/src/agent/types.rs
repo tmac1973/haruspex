@@ -336,6 +336,8 @@ pub struct AgentTurnConfig {
     /// Ends the turn after a tool batch when it says so; see [`EndTurnWhen`].
     pub end_turn_when: Option<EndTurnWhen>,
     pub thinking_enabled: bool,
+    /// The level the turn asked for; empty sends the descriptor's own (see
+    /// `model_call::chosen_effort`). One the model doesn't list is not sent.
     pub reasoning_effort: String,
     /// Where the sampling values come from; a job may choose.
     pub sampling: crate::inference::SamplingSource,
@@ -437,6 +439,14 @@ impl AgentTurnConfig {
         turn_id: impl Into<String>,
         descriptor: BackendDescriptor,
     ) -> Self {
+        // The model's own choice until the turn names one; an empty effort
+        // sends the level the descriptor resolved.
+        let thinking_enabled = descriptor.model_reasoning.thinking.unwrap_or(true);
+        let reasoning_effort = descriptor
+            .model_reasoning
+            .effort
+            .clone()
+            .unwrap_or_default();
         Self {
             session_id: session_id.into(),
             turn_id: turn_id.into(),
@@ -451,8 +461,8 @@ impl AgentTurnConfig {
             expects_file_output: false,
             force_final_tool: None,
             end_turn_when: None,
-            thinking_enabled: true,
-            reasoning_effort: "medium".into(),
+            thinking_enabled,
+            reasoning_effort,
             sampling: crate::inference::SamplingSource::Profile,
             override_tools: None,
             record_only_tools: false,
@@ -629,6 +639,7 @@ mod tests {
                 reasoning_effort: None,
                 allow_parallel: true,
                 parallel_slots: None,
+                model_reasoning: Default::default(),
                 lane_model: None,
             },
         )

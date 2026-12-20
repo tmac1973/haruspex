@@ -43,7 +43,7 @@ import type {
 } from '#lib/agent/turnTypes.ts';
 import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { logDebug } from '#lib/debugLog.ts';
-import { getSettings } from '#lib/stores/settings.ts';
+import { getSettings, turnReasoning } from '#lib/stores/settings.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { remapIndexedRecords } from '#lib/agent/compaction.ts';
@@ -258,9 +258,9 @@ export class ShellSession {
 	 * sidebar header, seeded from Settings → Shell's default.
 	 */
 	fullAccess = $state(getSettings().shellFullAccessDefault);
-	// Per-session reasoning override (the sidebar Think toggle), seeded from
-	// the global Reasoning setting at construction.
-	thinkingEnabled = $state(getSettings().thinkingEnabled);
+	// Per-session reasoning override (the sidebar Think toggle), seeded at
+	// construction from the model's own choice, then Model defaults.
+	thinkingEnabled = $state(turnReasoning(resolveBackendDescriptor()).thinking);
 	private abortController: AbortController | null = null;
 	private activeSession: ActiveShellSession | null = null;
 	private composerFocusFn: (() => void) | null = null;

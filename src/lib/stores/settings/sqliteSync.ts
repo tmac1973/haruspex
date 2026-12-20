@@ -65,6 +65,7 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	maxResponseTokensFileWriteDefaulted: 'inference',
 	keepRecentToolResults: 'inference',
 	activeLocalModelFilename: 'inference',
+	localModelReasoning: 'inference',
 	thinkingEnabled: 'inference',
 	mtpEnabled: 'inference',
 	reasoningEffort: 'inference',

@@ -22,6 +22,7 @@ import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { localServerKey } from '#lib/inference/localServerKey.ts';
 import { anthropicReasoning, isAnthropicUrl } from '#lib/inference/anthropic.ts';
 import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
+import { modelReasoningFor } from '#lib/inference/modelReasoning.ts';
 import {
 	getActiveLocalModelFilename,
 	getApiKeyProblem,
@@ -30,6 +31,7 @@ import {
 	resolveEffort,
 	type AppSettings,
 	type InferenceBackendConfig,
+	type ModelReasoning,
 	type SavedModelFacts,
 	type QwenSamplingFamily,
 	type RemoteReasoningCaps,
@@ -220,6 +222,8 @@ export interface BackendDescriptor {
 	 * for every model on `baseUrl` share one lane.
 	 */
 	laneModel: string | null;
+	/** The model's own reasoning choice (`modelReasoning.ts`); absent when hand-built. */
+	modelReasoning?: ModelReasoning;
 }
 
 /** What a recognized model identity implies. One entry per model shape. */
@@ -274,7 +278,7 @@ const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
  * the ONLY model-name sniffing in the codebase; it feeds the resolver and
  * nothing else.
  */
-function modelTraitsFromId(id: string | null | undefined): ModelTraits | null {
+export function modelTraitsFromId(id: string | null | undefined): ModelTraits | null {
 	if (!id) return null;
 	const normalized = normalizeId(id);
 	return MODEL_TRAITS.find(([pattern]) => normalized.includes(pattern))?.[1] ?? null;
@@ -354,13 +358,19 @@ function globalVision(settings: AppSettings): boolean {
  */
 export function resolveBackendDescriptor(override?: BackendOverride): BackendDescriptor {
 	const settings = getSettings();
+	const modelReasoning = modelReasoningFor(settings, override);
+	const effort = modelReasoning.effort ?? null;
+	let d: BackendDescriptor;
 	if (override && override.baseUrl.trim().length > 0) {
-		return resolveOverrideDescriptor(settings, override);
+		d = resolveOverrideDescriptor(settings, override, effort);
+	} else {
+		const inf = settings.inferenceBackend;
+		const remoteBase = inf.mode === 'remote' ? normalizeBaseUrl(inf.remoteBaseUrl) : '';
+		d = remoteBase
+			? resolveRemoteDescriptor(settings, inf, remoteBase, effort)
+			: resolveLocalDescriptor(settings);
 	}
-	const inf = settings.inferenceBackend;
-	const remoteBase = inf.mode === 'remote' ? normalizeBaseUrl(inf.remoteBaseUrl) : '';
-	if (!remoteBase) return resolveLocalDescriptor(settings);
-	return resolveRemoteDescriptor(settings, inf, remoteBase);
+	return { ...d, modelReasoning };
 }
 
 /** The local llama-server's stream count, clamped to what Rust accepts. */
@@ -466,8 +476,13 @@ function effortFromOpenRouter(model: OpenRouterModel | null): EffortCaps | null 
 function resolveRemoteDescriptor(
 	settings: AppSettings,
 	inf: InferenceBackendConfig,
-	remoteBase: string
+	remoteBase: string,
+	modelEffort: string | null
 ): BackendDescriptor {
+	// The caps saved with the active model come first: `remoteReasoning` is
+	// the last probe's, and may be another model's after Saved servers → Use.
+	const probedCaps =
+		modelFacts(inf, inf.remoteBaseUrl, inf.remoteModelId)?.reasoningCaps ?? inf.remoteReasoning;
 	const anthropic = inf.remoteBackendKind === 'anthropic' || isAnthropicUrl(remoteBase);
 	const openrouter =
 		!anthropic && (inf.remoteBackendKind === 'openrouter' || isOpenRouterUrl(remoteBase));
@@ -482,7 +497,8 @@ function resolveRemoteDescriptor(
 	let reasoningEffort: EffortCaps | null = null;
 	if (anthropic) {
 		({ reasoningMode, reasoningSupported, reasoningEffort } = anthropicReasoning(
-			inf.remoteReasoning
+			probedCaps,
+			modelEffort
 		));
 	} else if (openrouter) {
 		// OpenRouter reasoning is driven by the `reasoning.effort` request
@@ -493,14 +509,14 @@ function resolveRemoteDescriptor(
 			reasoningSupported = true;
 			reasoningMode = {
 				kind: 'openrouter-effort',
-				effort: resolveEffort(reasoningEffort) ?? model.reasoning.default_effort,
+				effort: resolveEffort(reasoningEffort, modelEffort) ?? model.reasoning.default_effort,
 				mandatory: model.reasoning.mandatory
 			};
 		}
-	} else if (toolchest && inf.remoteReasoning) {
+	} else if (toolchest && probedCaps) {
 		// Honor the model's discovered reasoning shape: drive the reported
 		// kwarg, or send nothing when the toggle isn't chat_template_kwargs.
-		const caps = inf.remoteReasoning;
+		const caps = probedCaps;
 		reasoningSupported = caps.supported;
 		if (caps.supported && caps.toggle === 'chat_template_kwargs' && caps.kwarg) {
 			reasoningMode = { kind: 'template-kwarg', kwarg: caps.kwarg };
@@ -620,9 +636,17 @@ function overrideVision(
 
 function resolveOverrideDescriptor(
 	settings: AppSettings,
-	override: BackendOverride
+	override: BackendOverride,
+	modelEffort: string | null
 ): BackendDescriptor {
 	const base = normalizeBaseUrl(override.baseUrl);
+	// What the override leaves blank comes from the saved server: its key, its
+	// model's context size, vision and probed reasoning caps, then Settings as
+	// before. A value the override carries itself always wins.
+	const inf = settings.inferenceBackend;
+	const modelId = override.modelId?.trim() || '';
+	const facts = modelFacts(inf, base, modelId);
+	const discoveredReasoning = override.discovered?.reasoning ?? facts?.reasoningCaps ?? null;
 	const anthropic = isAnthropicUrl(base);
 	const openrouter = isOpenRouterUrl(base);
 	const traits = modelTraitsFromId(override.modelId);
@@ -635,10 +659,9 @@ function resolveOverrideDescriptor(
 	// OpenRouter is excluded from discovered reasoning: its reasoning is driven
 	// by the `reasoning.effort` request param, never chat_template_kwargs, so a
 	// discovered kwarg there would be sent to a server that ignores it.
-	const claude = anthropic ? anthropicReasoning(override.discovered?.reasoning ?? null) : null;
+	const claude = anthropic ? anthropicReasoning(discoveredReasoning, modelEffort) : null;
 	const { reasoningMode, reasoningSupported } =
-		claude ??
-		overrideReasoning(openrouter ? null : (override.discovered?.reasoning ?? null), qwenKwargs);
+		claude ?? overrideReasoning(openrouter ? null : discoveredReasoning, qwenKwargs);
 
 	// A per-job override has no OpenRouter catalog to consult, so an OpenRouter
 	// override gets no effort vocabulary — the model's own default applies,
@@ -648,14 +671,8 @@ function resolveOverrideDescriptor(
 		? claude.reasoningEffort
 		: openrouter
 			? null
-			: effortFromCaps(override.discovered?.reasoning ?? null, traits);
+			: effortFromCaps(discoveredReasoning, traits);
 
-	// What the override leaves blank comes from the saved server: its key, and
-	// its model's context size and vision, then Settings as before. A value
-	// the override carries itself always wins.
-	const inf = settings.inferenceBackend;
-	const modelId = override.modelId?.trim() || '';
-	const facts = modelFacts(inf, base, modelId);
 	const keyId = override.apiKeyId || (override.apiKey?.trim() ? null : serverKeyId(inf, base));
 
 	const kind: BackendKind = anthropic ? 'anthropic' : openrouter ? 'openrouter' : 'remote';

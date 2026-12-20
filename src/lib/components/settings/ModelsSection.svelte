@@ -25,10 +25,14 @@
 	import { restartServerWhenIdle, stopServerNow } from '#lib/stores/llamaServer.svelte.ts';
 	import {
 		getActiveLocalModelFilename,
+		getLiveSettings,
 		getSettings,
 		setActiveLocalModel,
+		setLocalModelReasoning,
 		updateSettings
 	} from '#lib/stores/settings.ts';
+	import { modelEffortLevels } from '#lib/inference/modelEffortLevels.ts';
+	import { choiceOf, choiceOptions, reasoningOfChoice } from '#lib/inference/modelReasoning.ts';
 	import { formatBytes } from '#lib/utils/format.ts';
 	import { loggedFallback } from '#lib/debugLog.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -43,6 +47,7 @@
 	let downloadError = $state<string | null>(null);
 	let modelsDir = $state('');
 	let mtpEnabled = $state(getSettings().mtpEnabled);
+	const reasoningByFile = $derived(getLiveSettings().localModelReasoning ?? {});
 
 	// The backend joins with the OS separator, so a Windows path has backslashes.
 	const activeFilename = $derived(
@@ -158,6 +163,18 @@
 			</div>
 			<div class="model-actions">
 				{#if model.downloaded}
+					{@const choice = choiceOf(reasoningByFile[model.filename])}
+					<select
+						aria-label="Reasoning for {model.id}"
+						title="How this model reasons. Model defaults follows Settings → Inference → Model defaults; a job, Code session or Think toggle can still choose for itself."
+						value={choice}
+						onchange={(e) =>
+							setLocalModelReasoning(model.filename, reasoningOfChoice(e.currentTarget.value))}
+					>
+						{#each choiceOptions(modelEffortLevels(model.filename, null), choice) as o (o.value)}
+							<option value={o.value}>{o.label}</option>
+						{/each}
+					</select>
 					{#if activeModelFilename() !== model.filename}
 						<button class="btn btn-primary" onclick={() => switchModel(model.filename)}>
 							Use

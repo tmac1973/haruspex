@@ -160,6 +160,7 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "maxResponseTokensFileWriteDefaulted"
         | "keepRecentToolResults"
         | "activeLocalModelFilename"
+        | "localModelReasoning"
         | "thinkingEnabled"
         | "mtpEnabled"
         | "reasoningEffort"

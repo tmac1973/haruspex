@@ -188,6 +188,7 @@ export const defaults: AppSettings = {
 	dismissedStartupNotice: false,
 	keepRecentToolResults: true,
 	activeLocalModelFilename: '',
+	localModelReasoning: {},
 	leanMode: false,
 	homeTab: true,
 	notebooksTab: true,

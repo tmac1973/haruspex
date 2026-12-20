@@ -44,8 +44,8 @@ import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
-import { getSettings } from '#lib/stores/settings.ts';
-import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { getSettings, turnReasoning } from '#lib/stores/settings.ts';
+import { resolveBackendDescriptor, type BackendDescriptor } from '#lib/inference/descriptor.ts';
 import { shellProject } from '#lib/skills/project.ts';
 import { ioRoot } from '#lib/code/paths.ts';
 import { sleep } from '#lib/utils/async.ts';
@@ -260,6 +260,7 @@ function usageReporter(hooks: CoreCodeTurnHooks, contextSize: number) {
  */
 function codeTurnRequest(
 	host: CodeSessionHost,
+	descriptor: BackendDescriptor,
 	opening: ChatMessage | undefined,
 	images: string[],
 	earlier: ChatMessage[],
@@ -267,13 +268,15 @@ function codeTurnRequest(
 	checkpointAt: number
 ): CodeSendTurnRequest {
 	const s = getSettings();
+	const reasoning = turnReasoning(descriptor);
 	return {
 		sessionId: host.id,
 		repoRoot: host.root,
 		content: opening ? messageText(opening.content) : '',
 		images: images.length > 0 ? images : null,
-		thinkingEnabled: s.thinkingEnabled ?? null,
-		reasoningEffort: host.effort ?? s.reasoningEffort ?? null,
+		// The session's own effort, then the model's choice, then Model defaults.
+		thinkingEnabled: reasoning.thinking,
+		reasoningEffort: host.effort ?? reasoning.effort,
 		history: toTurnHistory(earlier),
 		readOnly: host.readOnly,
 		customInstructions: instructions || null,
@@ -332,7 +335,15 @@ export async function runLiveCoreCodeTurn(
 	try {
 		return await followCoreTurn(host, signal, hooks, tracking, descriptor.contextSize, async () => {
 			const ack = await rpc.code_send_turn({
-				req: codeTurnRequest(host, opening, images, earlier, instructions, stored.length - 1),
+				req: codeTurnRequest(
+					host,
+					descriptor,
+					opening,
+					images,
+					earlier,
+					instructions,
+					stored.length - 1
+				),
 				desktop: hosted.desktop
 			});
 			return ack.turnId;

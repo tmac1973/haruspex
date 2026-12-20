@@ -117,16 +117,32 @@ fn build_request_body(
     }
     match &config.descriptor.reasoning_mode {
         ReasoningMode::TemplateKwarg { kwarg } => {
-            body.insert(
-                "chat_template_kwargs".into(),
-                json!({ kwarg: config.thinking_enabled }),
-            );
+            let mut kwargs = serde_json::Map::new();
+            kwargs.insert(kwarg.clone(), json!(config.thinking_enabled));
+            // Effort lives inside the template's thinking branch, and is sent
+            // only when chosen (`getChatTemplateKwargs` in settings/inference.ts).
+            if let Some(caps) = config.descriptor.reasoning_effort.as_ref() {
+                let effort_kwarg = caps.kwarg.as_deref().filter(|k| !k.is_empty());
+                if let (true, "template-kwarg", Some(k)) = (
+                    config.thinking_enabled,
+                    caps.transport.as_str(),
+                    effort_kwarg,
+                ) {
+                    if let Some(effort) = listed_effort(caps, &config.reasoning_effort) {
+                        kwargs.insert(k.to_string(), json!(effort));
+                    }
+                }
+            }
+            body.insert("chat_template_kwargs".into(), Value::Object(kwargs));
         }
-        ReasoningMode::OpenrouterEffort { .. } if config.thinking_enabled => {
-            body.insert(
-                "reasoning".into(),
-                json!({ "effort": config.reasoning_effort }),
-            );
+        ReasoningMode::OpenrouterEffort { effort, .. } if config.thinking_enabled => {
+            let chosen = config
+                .descriptor
+                .reasoning_effort
+                .as_ref()
+                .and_then(|caps| listed_effort(caps, &config.reasoning_effort))
+                .unwrap_or(effort);
+            body.insert("reasoning".into(), json!({ "effort": chosen }));
         }
         // Claude can't stop thinking; `none` asks the adapter for the least.
         ReasoningMode::OpenrouterEffort { .. }
@@ -137,6 +153,14 @@ fn build_request_body(
         _ => {}
     }
     Value::Object(body)
+}
+
+/// `effort` when the model lists it, else `None`: a level from another
+/// model's vocabulary (or none at all) falls back to the model's own, as
+/// `resolveEffort` does in settings/inference.ts.
+fn listed_effort<'a>(caps: &crate::inference::EffortCaps, effort: &'a str) -> Option<&'a str> {
+    let effort = effort.trim();
+    (!effort.is_empty() && caps.levels.iter().any(|l| l == effort)).then_some(effort)
 }
 
 #[derive(Default)]
@@ -470,6 +494,7 @@ mod tests {
                 reasoning_effort: None,
                 allow_parallel: true,
                 parallel_slots: None,
+                model_reasoning: Default::default(),
                 lane_model: None,
             },
         );
@@ -523,6 +548,76 @@ mod tests {
         or.descriptor.reasoning_mode = cfg.descriptor.reasoning_mode.clone();
         or.thinking_enabled = false;
         assert!(body(&or).get("reasoning").is_none());
+    }
+
+    #[test]
+    fn a_template_effort_is_sent_only_when_chosen_and_listed() {
+        let mut cfg = config(BackendKind::Local, SamplingSource::Profile);
+        cfg.descriptor.reasoning_mode = ReasoningMode::TemplateKwarg {
+            kwarg: "enable_thinking".into(),
+        };
+        cfg.descriptor.reasoning_effort = Some(crate::inference::EffortCaps {
+            transport: "template-kwarg".into(),
+            kwarg: Some("reasoning_effort".into()),
+            levels: vec!["low".into(), "medium".into(), "xhigh".into()],
+            model_default: Some("xhigh".into()),
+            mandatory: false,
+        });
+        cfg.thinking_enabled = true;
+        cfg.reasoning_effort = "low".into();
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": true, "reasoning_effort": "low" })
+        );
+        // Claude's `max` is not Qwen's: the model's own default stands.
+        cfg.reasoning_effort = "max".into();
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": true })
+        );
+        cfg.reasoning_effort = String::new();
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": true })
+        );
+        cfg.reasoning_effort = "low".into();
+        cfg.thinking_enabled = false;
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": false })
+        );
+    }
+
+    #[test]
+    fn an_effort_the_model_does_not_list_falls_back_to_the_descriptors() {
+        let mut cfg = config(BackendKind::Anthropic, SamplingSource::Profile);
+        cfg.descriptor.reasoning_mode = ReasoningMode::OpenrouterEffort {
+            effort: "medium".into(),
+            mandatory: false,
+        };
+        cfg.descriptor.reasoning_effort = Some(crate::inference::EffortCaps {
+            transport: "openrouter".into(),
+            kwarg: None,
+            levels: vec!["low".into(), "medium".into(), "max".into()],
+            model_default: Some("high".into()),
+            mandatory: false,
+        });
+        cfg.reasoning_effort = "xhigh".into();
+        assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "medium" }));
+        cfg.reasoning_effort = "max".into();
+        assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "max" }));
+    }
+
+    #[test]
+    fn a_turn_starts_from_its_models_own_reasoning() {
+        let mut d = config(BackendKind::Local, SamplingSource::Profile).descriptor;
+        d.model_reasoning = crate::inference::ModelReasoning {
+            thinking: Some(false),
+            effort: Some("low".into()),
+        };
+        let cfg = AgentTurnConfig::new("s", "t", d);
+        assert!(!cfg.thinking_enabled);
+        assert_eq!(cfg.reasoning_effort, "low");
     }
 
     #[test]

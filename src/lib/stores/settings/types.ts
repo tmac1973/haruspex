@@ -20,6 +20,9 @@ import type { ProxyConfig } from '#lib/ipc/gen/ProxyConfig.ts';
 import type { SandboxNetAccess } from '#lib/ipc/gen/SandboxNetAccess.ts';
 import type { TlsMode } from '#lib/ipc/gen/TlsMode.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
+import type { ModelReasoning } from '#lib/ipc/gen/ModelReasoning.ts';
+
+export type { ModelReasoning };
 
 export type ResponseFormat = 'minimal' | 'standard' | 'rich';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -201,6 +204,15 @@ export interface SavedModelFacts {
 	contextSource: 'probe' | 'manual' | null;
 	vision: boolean | null;
 	visionSource: 'probe' | 'manual' | null;
+	/**
+	 * What a probe said about the model's reasoning: its effort levels and
+	 * default. Absent on entries saved before it was kept.
+	 */
+	reasoningCaps?: RemoteReasoningCaps | null;
+	/** The model's own reasoning on/off; null takes Model defaults. */
+	thinking?: boolean | null;
+	/** The model's own effort level; null takes Model defaults. */
+	effort?: string | null;
 	/** Epoch ms of the last change. */
 	updatedAt: number;
 }
@@ -627,6 +639,11 @@ export interface AppSettings {
 	 * whatever `find_any_model` returns from disk.
 	 */
 	activeLocalModelFilename: string;
+	/**
+	 * Each local model's own reasoning choice, by file name, set in Settings →
+	 * Models. A field left null takes Settings → Inference → Model defaults.
+	 */
+	localModelReasoning: Record<string, ModelReasoning>;
 	/**
 	 * Chat and research only, for small models and slow machines: Chat offers
 	 * a small fixed tool set (`_leanProfile.ts`) and its prompt names nothing

@@ -21,10 +21,16 @@ const SETTINGS = 'Click to open Settings → Inference.';
 const LOGS = 'Click to open logs.';
 const CODE = 'Each Code session shows its own model in its header.';
 
+/**
+ * `reasoning` is how the Settings model reasons by default (`reasoningInUse`):
+ * named after the model, so a slow turn at `max` explains itself. A job's own
+ * model is shown without it, since the job may choose its own.
+ */
 export function statusBadge(
 	view: ModelInView,
 	state: ServerState,
-	settings: AppSettings
+	settings: AppSettings,
+	reasoning: string | null = null
 ): StatusBadge {
 	if (view.kind === 'override') {
 		const { label } = overrideModelLabel(view.backend);
@@ -40,13 +46,23 @@ export function statusBadge(
 	// Settings may name another one that is not loaded yet.
 	const loaded = state.localModelPath?.split(/[\\/]/).pop();
 	const name = localModelName(loaded || settings.activeLocalModelFilename);
-	const badge = settingsBadge(name, state);
+	const badge = withReasoning(settingsBadge(name, state), reasoning);
 	if (view.kind !== 'server') return badge;
 	// Code tab: the state alone, since each session names its own model.
 	return {
 		...badge,
 		label: badge.label.split(' · ')[0] + (state.status === 'starting' ? '…' : ''),
 		title: `${badge.title} ${CODE}`
+	};
+}
+
+/** `badge` with the reasoning named, when the model is working. */
+function withReasoning(badge: StatusBadge, reasoning: string | null): StatusBadge {
+	if (!reasoning || (badge.status !== 'ready' && badge.status !== 'remote')) return badge;
+	return {
+		...badge,
+		label: `${badge.label} · think: ${reasoning}`,
+		title: `${badge.title} Reasoning: ${reasoning}, from the model's own setting (Settings → Inference → Saved servers, or Settings → Models) or Settings → Inference → Model defaults.`
 	};
 }
 

@@ -546,7 +546,9 @@ impl ChatTurnService {
         cfg.scope = Some(scope.clone());
         cfg.defer_tools = Some(defer_tools);
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
-        cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
+        if let Some(on) = req.thinking_enabled {
+            cfg.thinking_enabled = on;
+        }
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }

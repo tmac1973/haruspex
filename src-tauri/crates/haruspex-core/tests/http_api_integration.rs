@@ -74,6 +74,7 @@ fn mock_descriptor(base_url: String) -> BackendDescriptor {
         reasoning_effort: None,
         allow_parallel: true,
         parallel_slots: Some(4),
+        model_reasoning: Default::default(),
         lane_model: None,
     }
 }

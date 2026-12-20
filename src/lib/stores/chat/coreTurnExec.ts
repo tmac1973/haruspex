@@ -26,7 +26,7 @@ import type { AgentStopReason } from '#lib/agent/turnTypes.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
-import { chatTurnMaxIterations, getSettings } from '#lib/stores/settings.ts';
+import { chatTurnMaxIterations, getSettings, turnReasoning } from '#lib/stores/settings.ts';
 
 /** What this window decides for the conversation's turn, and its hosted tools' context. */
 function hostChatTurn(
@@ -71,6 +71,7 @@ export async function executeCoreChatTurn(
 ): Promise<void> {
 	const s = getSettings();
 	const descriptor = resolveBackendDescriptor();
+	const reasoning = turnReasoning(descriptor);
 	const ctxSize = descriptor.contextSize;
 	const workdir = getWorkingDirFor(conversation.id) ?? null;
 	const images = lastUserImages(conversation);
@@ -88,8 +89,9 @@ export async function executeCoreChatTurn(
 			images,
 			desktop: hosted.desktop,
 			workdir,
-			thinkingEnabled: s.thinkingEnabled ?? null,
-			reasoningEffort: s.reasoningEffort ?? null,
+			// The model's own choice, then Model defaults (`turnReasoning`).
+			thinkingEnabled: reasoning.thinking,
+			reasoningEffort: reasoning.effort,
 			customInstructions: s.customSystemPrompt?.trim() || null,
 			maxIterations: chatTurnMaxIterations(
 				s.chatMaxIterations,

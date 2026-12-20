@@ -1,6 +1,7 @@
 /**
  * Saved inference servers: for each remote server the user has used, its
- * name, its API key, and per model the context size and vision support
+ * name, its API key, and per model the context size, vision support, the
+ * reasoning caps a probe reported and the user's own reasoning choice
  * (`inferenceBackend.remoteServers`). The one place Settings keeps them, so
  * a value is entered once.
  *
@@ -16,6 +17,7 @@ import type {
 	InferenceBackendConfig,
 	LegacyRemoteFields,
 	RemoteProfile,
+	RemoteReasoningCaps,
 	SavedModelFacts,
 	SavedServer
 } from '#lib/stores/settings.ts';
@@ -27,6 +29,11 @@ export type FactsHow = 'auto-probe' | 'pressed-probe' | 'manual';
 export interface FactsUpdate {
 	contextSize?: number | null;
 	vision?: boolean | null;
+	/** From a probe only; one that reports none leaves the saved caps. */
+	reasoningCaps?: RemoteReasoningCaps | null;
+	/** The user's own choice for the model; only a `'manual'` update sets it. */
+	thinking?: boolean | null;
+	effort?: string | null;
 }
 
 /**
@@ -202,7 +209,10 @@ function sameFacts(a: SavedModelFacts, b: SavedModelFacts): boolean {
 		a.contextSize === b.contextSize &&
 		a.contextSource === b.contextSource &&
 		a.vision === b.vision &&
-		a.visionSource === b.visionSource
+		a.visionSource === b.visionSource &&
+		(a.thinking ?? null) === (b.thinking ?? null) &&
+		(a.effort ?? null) === (b.effort ?? null) &&
+		JSON.stringify(a.reasoningCaps ?? null) === JSON.stringify(b.reasoningCaps ?? null)
 	);
 }
 
@@ -231,6 +241,10 @@ export function withFacts<C extends Pick<InferenceBackendConfig, 'remoteServers'
 	if (context) [after.contextSize, after.contextSource] = context;
 	const vision = nextField(facts.vision, before.vision, before.visionSource, how);
 	if (vision) [after.vision, after.visionSource] = vision;
+	if (how !== 'manual' && facts.reasoningCaps) after.reasoningCaps = facts.reasoningCaps;
+	// Only the user chooses how a model reasons; a probe never resets it.
+	if (how === 'manual' && facts.thinking !== undefined) after.thinking = facts.thinking;
+	if (how === 'manual' && facts.effort !== undefined) after.effort = facts.effort || null;
 	// A model used for the first time is saved even when nothing is known
 	// about it, so the server lists it (some APIs report no size or vision).
 	if (saved && sameFacts(after, before)) return cfg;
