@@ -5,9 +5,12 @@
  * the primary calendar: Google counts every call against the user's own
  * project, so the card doesn't fan out across calendars.
  *
- * `list_events` answers in the Calendar API's `Events.list` shape: `items`,
- * each with `start`/`end` as `dateTime` (with an offset) or `date` (all
- * day). It takes local times with no offset, in `timeZone`.
+ * `list_events` answers much like the Calendar API's `Events.list`, but with
+ * the events under `events` (not `items`), each with `start`/`end` as
+ * `dateTime` (with an offset) or `date` (all day), and a recurring event
+ * already expanded into its occurrences. A Meet link is `conferenceUrl` and
+ * `conferenceData.videoEntryPoint`. It takes local times with no offset, in
+ * `timeZone`. Shapes from the live server, December 2026.
  */
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
@@ -44,8 +47,12 @@ interface ApiEvent {
 	location?: string;
 	start?: When;
 	end?: When;
+	conferenceUrl?: string;
 	hangoutLink?: string;
-	conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
+	conferenceData?: {
+		videoEntryPoint?: { uri?: string };
+		entryPoints?: { entryPointType?: string; uri?: string }[];
+	};
 	organizer?: { email?: string; displayName?: string };
 	attendees?: { email?: string; displayName?: string }[];
 }
@@ -74,9 +81,13 @@ function instant(when: When | undefined): string | null {
 
 /** Google's own call link: Meet's, or a conference add-on's video entry. */
 function callLink(e: ApiEvent): string | null {
-	if (e.hangoutLink?.startsWith('https://')) return e.hangoutLink;
-	const video = e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video');
-	return video?.uri?.startsWith('https://') ? video.uri : null;
+	const links = [
+		e.conferenceUrl,
+		e.conferenceData?.videoEntryPoint?.uri,
+		e.hangoutLink,
+		e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri
+	];
+	return links.find((l) => l?.startsWith('https://')) ?? null;
 }
 
 /** Text that says something, or null. */
@@ -120,9 +131,12 @@ function itemsOf(outcome: McpCallOutcome): ApiEvent[] {
 		: '';
 	if (outcome.isError) throw new Error(text || 'Google Calendar returned an error.');
 	const reply = (outcome.structuredContent ?? (text ? JSON.parse(text) : {})) as {
+		events?: ApiEvent[];
 		items?: ApiEvent[];
 	};
-	return Array.isArray(reply.items) ? reply.items : [];
+	// `events` is what the server sends; `items`, the REST API's name, just in case.
+	const events = reply.events ?? reply.items;
+	return Array.isArray(events) ? events : [];
 }
 
 /** The primary calendar's events between `from` and `to`. */
