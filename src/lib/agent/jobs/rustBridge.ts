@@ -23,7 +23,8 @@ export const RUST_OWNED_JOB_TYPES: ReadonlySet<string> = new Set([
 	'guided_planning',
 	'asset_generation',
 	'model_generation',
-	'video_sequence'
+	'video_sequence',
+	'backup'
 ]);
 
 /** The run statuses after which nothing more happens. */

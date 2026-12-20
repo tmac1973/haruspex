@@ -110,6 +110,7 @@ pub struct HaruspexCore {
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
     subtask_worktrees: Arc<RwLock<Option<Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
+    job_backup: Arc<RwLock<Option<Arc<dyn crate::job_backup::JobBackupHost>>>>,
     job_images: Arc<RwLock<Option<HostFor<dyn crate::job_images::JobImageHost>>>>,
     job_video: Arc<RwLock<Option<HostFor<dyn crate::job_video::JobVideoHost>>>>,
     job_sound: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobSoundHost>>>>,
@@ -248,6 +249,7 @@ impl HaruspexCore {
             job_worktrees: Arc::new(RwLock::new(None)),
             subtask_worktrees: Arc::new(RwLock::new(None)),
             notifier: Arc::new(RwLock::new(None)),
+            job_backup: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
             job_video: Arc::new(RwLock::new(None)),
             job_sound: Arc::new(RwLock::new(None)),
@@ -323,6 +325,18 @@ impl HaruspexCore {
         &self,
     ) -> Option<Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>> {
         self.subtask_worktrees.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's backups, for the backup job.
+    pub fn set_job_backup(&self, host: Arc<dyn crate::job_backup::JobBackupHost>) {
+        if let Ok(mut guard) = self.job_backup.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's backups; `None` in a core with no host for them.
+    pub fn job_backup(&self) -> Option<Arc<dyn crate::job_backup::JobBackupHost>> {
+        self.job_backup.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's desktop notifications.

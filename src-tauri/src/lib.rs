@@ -620,10 +620,18 @@ pub fn run() {
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
                 match crate::app_paths::data_dir(app) {
-                    Ok(data_dir) => core_arc.set_memory_embedder(std::sync::Arc::new(
-                        memory::host::AppMemoryEmbedder::new(&data_dir),
-                    )),
-                    Err(e) => log::warn!("memory is off: {e}"),
+                    Ok(data_dir) => {
+                        core_arc.set_job_backup(std::sync::Arc::new(
+                            haruspex_services::backup::job::OsBackupHost::new(
+                                &data_dir,
+                                app.state::<InstanceDb>().inner().clone(),
+                            ),
+                        ));
+                        core_arc.set_memory_embedder(std::sync::Arc::new(
+                            memory::host::AppMemoryEmbedder::new(&data_dir),
+                        ))
+                    }
+                    Err(e) => log::warn!("memory and backups are off: {e}"),
                 }
                 core_arc.set_python_linter(std::sync::Arc::new(lint::RuffLinter));
                 core_arc.tools.set_command_host(std::sync::Arc::new(

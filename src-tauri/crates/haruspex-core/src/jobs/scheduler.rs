@@ -25,8 +25,9 @@ use crate::tools::HeadlessInteractionDelegate;
 const TICK_INTERVAL: Duration = Duration::from_secs(30);
 const HOUR_MS: i64 = 3_600_000;
 
-/// Lean mode's job types (Settings → General → Lean mode): research alone.
-const LEAN_JOB_TYPES: &[&str] = &["research"];
+/// Lean mode's job types (Settings → General → Lean mode): research, and
+/// backups, which run no model.
+const LEAN_JOB_TYPES: &[&str] = &["research", "backup"];
 
 fn ui_flag(db: &InstanceDb, key: &str, default: bool) -> bool {
     get_section_value(db, SettingsSection::Ui)
