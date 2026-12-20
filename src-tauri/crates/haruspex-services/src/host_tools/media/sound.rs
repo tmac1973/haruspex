@@ -13,9 +13,10 @@
 //! entries of the same shape as the music models': the one a call names, or
 //! else the first, in the user's order, whose server answers.
 
+use std::path::Path;
 use std::time::Duration;
 
-use haruspex_core::db::InstanceDb;
+use haruspex_core::db::{InstanceDb, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
@@ -24,7 +25,7 @@ use super::music::{call_error, served_by, title_from, CallError, Server};
 use super::toolchest_job::{Polled, GONE, MODELS_ROUTE, TOOLCHEST};
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, trimmed,
-    SaveTarget, TurnMedia,
+    MediaHost, SaveTarget, TurnMedia,
 };
 
 /// Where the models are set.
@@ -673,19 +674,33 @@ async fn make(
 ) -> Result<Made, String> {
     let named = Some(args.model.as_str()).filter(|m| !m.is_empty());
     let picked = pick(&media.db, named).await?;
+    let dir = media.host.audio_dir()?;
+    make_on(&dir, &media.user, &picked, args, owner, cancel, POLL).await
+}
+
+/// Make the takes on `picked`, keep them in `user`'s audio cache `dir`, and
+/// delete the job from the server.
+async fn make_on(
+    dir: &Path,
+    user: &UserDb,
+    picked: &Picked,
+    args: &mut SoundArgs,
+    owner: (Option<String>, Option<String>),
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<Made, String> {
     picked.ready.fit(args);
-    let (job, mut notes) = make_job(&picked.server, &picked.ready.id, args, cancel, POLL).await?;
+    let (job, mut notes) = make_job(&picked.server, &picked.ready.id, args, cancel, every).await?;
 
     // Kept here, because toolchest forgets them after a day.
-    let dir = media.host.audio_dir()?;
     let base = picked.server.base_url.trim_end_matches('/').to_string();
     let made: Vec<&Take> = job.takes.iter().filter(|t| t.audio_url.is_some()).collect();
     let mut takes = Vec::new();
     for (i, take) in made.iter().enumerate() {
         let file = take.audio_url.as_deref().unwrap_or_default();
         let stored = crate::audio_cache::store::store_url_in(
-            &media.user,
-            &dir,
+            user,
+            dir,
             &format!("{base}{file}"),
             &picked.server.api_key,
             Some("audio/wav"),
@@ -717,6 +732,67 @@ async fn make(
         served_by: served_by(&picked.server),
         notes: all_notes,
     })
+}
+
+/// What Settings' test asks for.
+const TEST_PROMPT: &str = "A wooden door creaks open slowly, then closes with a soft thud.";
+const TEST_SECONDS: f64 = 3.0;
+
+/// Settings → Sound effects' Make a test sound: one take on the saved entry
+/// `id`, on or not, kept in `user`'s audio cache (linked to nothing, so the
+/// next sweep lets it go). Its hash. Stopped by
+/// `test_runs::stop(&test_runs::sound_key(id))`.
+pub async fn test_sound(
+    host: &MediaHost,
+    (db, user): (&InstanceDb, &UserDb),
+    id: &str,
+) -> Result<String, String> {
+    test_sound_in(&host.audio_dir()?, (db, user), id, POLL).await
+}
+
+/// [`test_sound`], keeping the take in `dir`.
+async fn test_sound_in(
+    dir: &Path,
+    (db, user): (&InstanceDb, &UserDb),
+    id: &str,
+    every: Duration,
+) -> Result<String, String> {
+    let entry = read_entries(setting(db, SETTING).as_ref())
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("That sound model isn't saved in {SECTION}."))?;
+    if entry.backend != TOOLCHEST {
+        return Err(format!("{} isn't on llama-toolchest.", entry.name));
+    }
+    let server = server_of(db, &entry).await;
+    let ready = ready(&server, &entry.model).await?;
+    let mut args = parse_args(&json!({
+        "prompt": TEST_PROMPT,
+        "duration_seconds": TEST_SECONDS,
+        "takes": 1,
+        "title": "Test sound"
+    }))?;
+    let run = super::test_runs::TestRun::start(&super::test_runs::sound_key(id));
+    let picked = Picked {
+        entry,
+        server,
+        ready,
+    };
+    let made = make_on(
+        dir,
+        user,
+        &picked,
+        &mut args,
+        (None, None),
+        run.token(),
+        every,
+    )
+    .await?;
+    made.takes
+        .into_iter()
+        .next()
+        .map(|t| t.hash)
+        .ok_or_else(|| "llama-toolchest gave no audio.".into())
 }
 
 /// `generate_sound`.
@@ -1018,5 +1094,68 @@ mod tests {
             1
         );
         assert_eq!(notes, ["Only 1 of 2 takes were made: out of memory."]);
+    }
+
+    /// A toolchest with one sound instance whose job ends at once with one
+    /// take. What it was sent.
+    async fn serve_one_take() -> (Arc<Mutex<Vec<Value>>>, String) {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new()
+            .route("/v1/models", get(|| async { Json(listed()) }))
+            .route(
+                "/v1/sound/jobs",
+                post(
+                    |State(sent): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                        sent.lock().unwrap().push(body);
+                        Json(json!({ "id": "j1", "status": "queued", "phase": "queued" }))
+                    },
+                ),
+            )
+            .route(
+                "/v1/sound/jobs/{id}",
+                get(|| async {
+                    Json(json!({ "id": "j1", "status": "succeeded", "takes": [{
+                        "index": 0, "seed": 7, "status": "succeeded", "seconds": 3.0,
+                        "audio_url": "/v1/sound/jobs/j1/takes/0/audio" }] }))
+                }),
+            )
+            .route(
+                "/v1/sound/jobs/{id}/takes/{n}/audio",
+                get(|| async { ([("content-type", "audio/wav")], b"RIFF....WAVE".to_vec()) }),
+            )
+            .with_state(sent.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (sent, format!("http://{addr}"))
+    }
+
+    #[tokio::test]
+    async fn a_test_sound_is_one_take_on_the_saved_model_even_when_off() {
+        use haruspex_core::settings::{put_section_value, SettingsSection};
+        let (sent, base) = serve_one_take().await;
+        let db = InstanceDb::open_in_memory();
+        let entry = json!({ "id": "e1", "name": "MOSS", "backend": "llama-toolchest",
+                            "url": base, "model": "moss", "disabled": true });
+        put_section_value(&db, SettingsSection::Media, &json!({ SETTING: [entry] })).unwrap();
+        let user = UserDb::open_in_memory();
+        let dir = tempfile::tempdir().unwrap();
+
+        let hash = test_sound_in(dir.path(), (&db, &user), "e1", Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert!(!hash.is_empty());
+        let body = sent.lock().unwrap()[0].clone();
+        assert_eq!(body["model"], "moss");
+        assert_eq!(body["takes"], 1);
+        assert_eq!(body["duration"], TEST_SECONDS);
+
+        let missing = test_sound_in(dir.path(), (&db, &user), "nope", Duration::from_millis(1))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            missing,
+            "That sound model isn't saved in Settings → Sound effects."
+        );
     }
 }

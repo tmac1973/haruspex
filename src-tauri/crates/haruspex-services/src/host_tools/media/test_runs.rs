@@ -72,6 +72,11 @@ pub fn image_key(id: &str) -> String {
     format!("image:{id}")
 }
 
+/// The key of a sound model's test.
+pub fn sound_key(id: &str) -> String {
+    format!("sound:{id}")
+}
+
 /// The key of the music test (Settings → Music generation has one server).
 pub const MUSIC: &str = "music";
 

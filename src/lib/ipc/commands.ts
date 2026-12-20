@@ -613,6 +613,8 @@ export const IPC = {
 	skills_shipped: 'skills_shipped',
 	skills_user_dir: 'skills_user_dir',
 	slides_preview_pdf: 'slides_preview_pdf',
+	sound_test_generation: 'sound_test_generation',
+	sound_test_stop: 'sound_test_stop',
 	speech_server_models: 'speech_server_models',
 	speech_server_synthesize: 'speech_server_synthesize',
 	start_recording: 'start_recording',

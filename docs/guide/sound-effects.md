@@ -13,6 +13,8 @@ You need a llama-toolchest server with a sound-effect instance, such as MOSS-Sou
 
 Open Settings → Sound effects → **Sound models** and press **Add model**. If your chat model comes from a toolchest, its address and key are filled in; otherwise enter the **Server address** (`http://host:3000`) and an **API key** from Settings → API keys. Press **Probe**, then choose a sound instance as the **Model**. With only one, it is chosen for you. A stopped instance starts on first use.
 
+To check a model, open its row and press **Make a test sound**. It makes one 3-second take of a door and plays it there, even when the model is switched off. **Stop** cancels it.
+
 Each row says how long a sound its model makes and how many takes it makes at once. With two or more models, a sound goes to the first whose server answers; a switched-off model is skipped. The assistant can also name one ("use Stable Audio").
 
 ## Make a sound effect
