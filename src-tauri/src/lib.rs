@@ -15,6 +15,7 @@ mod artifact_frame;
 mod audio;
 mod audio_cache;
 mod background;
+mod backup_restore;
 mod blob_cache;
 mod camera;
 #[cfg(test)]
@@ -198,6 +199,9 @@ pub fn run() {
             let data_dir = crate::app_paths::data_dir(app)?;
             secrets::use_service(&app.config().identifier);
             secrets::init(data_dir.clone());
+            // A restore the window staged (Settings → General → Restore a
+            // backup) runs now, before anything opens the data folder.
+            haruspex_services::backup::staged::run_staged(&data_dir);
             let db_path = data_dir.join("haruspex.db");
             // A database Haruspex can't open (one a newer version wrote, a
             // full disk before an upgrade's backup) ends startup with a
@@ -1082,6 +1086,9 @@ command_groups! {
         app_log::debug_log_append,
         links::open_url,
         links::folder_open,
+        backup_restore::backup_inspect,
+        backup_restore::backup_restore_stage,
+        backup_restore::backup_restore_outcome,
         app_windows::app_window_open,
         print::print_open,
         print::print_document,

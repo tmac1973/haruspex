@@ -35,6 +35,9 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::backup::staged::{
+    Outcome as BackupRestoreOutcome, Summary as BackupSummary,
+};
 use haruspex_services::camera::aim::{CameraAimResult, CameraPosition};
 use haruspex_services::camera::commands::CameraListenResult;
 use haruspex_services::camera::onvif::discovery::DiscoveredCamera;
@@ -519,6 +522,14 @@ pub struct ModelsRamOffloadContextArgs {
     pub mmproj_on_cpu: bool,
     pub parallel: u32,
     pub kv_cache_quant: String,
+}
+
+/// Arguments for `backup_inspect` and `backup_restore_stage`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct BackupPathArgs {
+    pub path: String,
 }
 
 /// Arguments for `folder_open`.
@@ -1108,6 +1119,9 @@ typed_commands! {
     agents_md_draft(AgentsMdDraftArgs) -> AgentsMdDraft;
     agents_md_save(AgentsMdSaveArgs) -> String;
     folder_open(FolderOpenArgs) -> ();
+    backup_inspect(BackupPathArgs) -> BackupSummary;
+    backup_restore_stage(BackupPathArgs) -> ();
+    backup_restore_outcome() -> Option<BackupRestoreOutcome>;
     secret_get(SecretKeyArgs) -> Option<String>;
     image_engine_status() -> ImageEngineStatus;
     image_engine_stop() -> ();

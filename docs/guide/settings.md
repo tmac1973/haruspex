@@ -11,7 +11,7 @@ Click the gear in the header; **← Back** closes.
 
 ## General
 
-Appearance, Home, sleep during jobs, running in the background, replies, lean mode and tool loading.
+Appearance, Home, sleep during jobs, running in the background, replies, lean mode, tool loading and restoring a backup.
 
 - **Show the Home tab**: on. **Show the Notebooks tab**: on (see `notebooks`).
 - **Keep the computer awake** while a job runs: All jobs, Not Home cards (default) or Never (see `jobs`).
@@ -21,6 +21,7 @@ Appearance, Home, sleep during jobs, running in the background, replies, lean mo
 - **Response Format**: Minimal, Standard (default) or Rich.
 - **Lean mode**: Off (default), Lean or Lean + files (see `lean-mode`).
 - **Load tools when needed**: Auto (see `tool-loading`).
+- **Restore a backup**: **Restore…** puts a whole backup back at a restart, in the desktop app (see `backups`).
 
 See the `chat` page.
 

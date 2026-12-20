@@ -1,6 +1,6 @@
 ---
 title: Backups
-description: Back up Haruspex to a folder on a schedule with a Back up job, what a backup holds and leaves out, and how to keep only the newest few.
+description: Back up Haruspex to a folder on a schedule with a Back up job, what a backup holds and leaves out, how to keep only the newest few, and how to restore one.
 ---
 
 # Backups
@@ -32,7 +32,15 @@ A server user's Back up job saves their own data: the same as `haruspex-server e
 
 ## Restore a backup
 
-Haruspex can't restore one of these backups from the window yet. A server's admin restores one with `haruspex-server restore` (the whole instance) or `import-user` (one user's data); see the server documentation.
+1. Go to Settings → General → **Restore a backup** and click **Restore…**.
+2. Pick the backup file. Haruspex checks it and says when it was made, by which version, and how big it is.
+3. Click **Restore and restart**, then confirm.
+
+Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing.
+
+Saved secrets stay as they are here; the ones in a backup aren't restored. A backup from a newer version of Haruspex is refused. The file must be outside Haruspex's data folder.
+
+Restore works in the desktop app only, not from a browser. A server's admin restores with `haruspex-server restore` (the whole instance) or `import-user` (one user's data); see the server documentation. A user's own backup from a server can't be restored in the desktop app.
 
 ## Back up only the notebooks
 

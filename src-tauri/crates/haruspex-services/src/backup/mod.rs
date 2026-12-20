@@ -34,6 +34,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 pub mod job;
+pub mod staged;
 pub mod user;
 
 /// The archive layout this build writes and reads.
@@ -49,7 +50,9 @@ pub const LOCK_FILE: &str = "server.lock";
 /// What a backup leaves out: what can be fetched or rebuilt (models, MCP
 /// installs, speech voices, the engines, logs and caches), the database's
 /// live files (the copy goes in instead), the secrets file and its key
-/// (secrets go in encrypted, or not at all), and earlier backups.
+/// (secrets go in encrypted, or not at all), earlier backups, a staged
+/// restore ([`staged`]), and the desktop webview's own storage, which it holds
+/// open while the app runs.
 const LEFT_OUT: &[&str] = &[
     "haruspex.db",
     "haruspex.db-wal",
@@ -73,6 +76,12 @@ const LEFT_OUT: &[&str] = &[
     "secrets.key",
     "secret-keys.json",
     "backups",
+    "storage",
+    "CacheStorage",
+    "mediakeys",
+    "EBWebView",
+    staged::PENDING,
+    staged::OUTCOME,
     LOCK_FILE,
 ];
 
@@ -412,6 +421,66 @@ pub(crate) fn open_sealed(
     serde_json::from_slice(plain).map_err(|e| format!("{SECRETS} is damaged: {e}"))
 }
 
+/// Whether this build can restore what `manifest` describes: a format and a
+/// database it knows, and top-level names only.
+fn check_manifest(manifest: &Manifest) -> Result<(), String> {
+    if manifest.format > FORMAT {
+        return Err(format!(
+            "This backup was made by a newer Haruspex (format {}). Restore it with that version.",
+            manifest.format
+        ));
+    }
+    if manifest.schema_version > SCHEMA_VERSION {
+        return Err(format!(
+            "This backup's database is from a newer Haruspex (schema {}; this one knows up to \
+             {SCHEMA_VERSION}). Restore it with that version.",
+            manifest.schema_version
+        ));
+    }
+    for name in &manifest.items {
+        if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+            return Err(format!("The backup names an item it shouldn't: {name:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The manifest of the whole-instance backup in `file`, checked as a
+/// restore would check it. Reads only the start of the archive.
+pub fn read_manifest(file: &Path) -> Result<Manifest, String> {
+    let mut archive = open_archive(file)?;
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    if let Some(entry) = entries.into_iter().next() {
+        let mut entry = entry.map_err(|_| not_a_backup(file))?;
+        if entry_name(&entry)? == MANIFEST {
+            let mut bytes = Vec::new();
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|_| not_a_backup(file))?;
+            let value: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("The backup's manifest is damaged: {e}"))?;
+            if value.get("kind").and_then(serde_json::Value::as_str) == Some(user::KIND) {
+                return Err(
+                    "This is one person's data from a server, not a whole backup. \
+                            Import it there with haruspex-server import-user."
+                        .into(),
+                );
+            }
+            let manifest: Manifest = serde_json::from_value(value)
+                .map_err(|e| format!("The backup's manifest is damaged: {e}"))?;
+            check_manifest(&manifest)?;
+            return Ok(manifest);
+        }
+    }
+    Err(not_a_backup(file))
+}
+
+fn not_a_backup(file: &Path) -> String {
+    format!("{} isn't a Haruspex backup.", file.display())
+}
+
 /// Put an archive's instance back in `data`. The server must be stopped.
 ///
 /// With a passphrase the secrets go back into this machine's store; without
@@ -458,26 +527,22 @@ pub fn restore(
             }
         }
     }
-    let manifest = manifest.ok_or("This isn't a haruspex-server backup (no manifest).")?;
-    if manifest.format > FORMAT {
-        return Err(format!(
-            "This backup was made by a newer haruspex-server (format {}). Restore it with that version.",
-            manifest.format
-        ));
-    }
-    if manifest.schema_version > SCHEMA_VERSION {
-        return Err(format!(
-            "This backup's database is from a newer Haruspex (schema {}; this one knows up to \
-             {SCHEMA_VERSION}). Restore it with that version.",
-            manifest.schema_version
-        ));
-    }
-    let items = &manifest.items;
-    for name in items {
-        if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-            return Err(format!("The backup names an item it shouldn't: {name:?}"));
-        }
-    }
+    let manifest = manifest.ok_or("This isn't a Haruspex backup (no manifest).")?;
+    check_manifest(&manifest)?;
+    // An older backup may hold what this build leaves out (the webview's
+    // storage, held open while the app runs): it stays as it is here.
+    let skipped: Vec<String> = manifest
+        .items
+        .iter()
+        .filter(|name| *name != DATABASE && left_out(name, manifest.with_models))
+        .cloned()
+        .collect();
+    let items: &Vec<String> = &manifest
+        .items
+        .iter()
+        .filter(|name| !skipped.contains(name))
+        .cloned()
+        .collect();
 
     // Move aside what the archive replaces.
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -513,6 +578,9 @@ pub fn restore(
                     continue;
                 }
                 let top = name.split('/').next().unwrap_or_default();
+                if skipped.iter().any(|i| i == top) {
+                    continue;
+                }
                 if !items.iter().any(|i| i == top) {
                     return Err(format!(
                         "The backup holds {name:?}, which its manifest doesn't list"
@@ -793,6 +861,6 @@ mod tests {
         }
         let dst = tempfile::tempdir().unwrap();
         let err = restore(dst.path(), &file, None).err().unwrap();
-        assert!(err.contains("newer haruspex-server"), "{err}");
+        assert!(err.contains("newer Haruspex (format"), "{err}");
     }
 }

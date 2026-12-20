@@ -194,3 +194,20 @@ Example output:
 Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup.
 
 Read more: backups, job-types
+
+## Restore a backup
+
+Settings → General → **Restore a backup** puts a whole backup back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.
+
+Tab: Settings
+Required settings: None (a backup a Back up job made)
+
+Prompt:
+
+> Settings → General → Restore… → haruspex-backup-20261220-030000.tar.gz → Restore and restart
+
+Example output:
+
+Restored the backup from 20 Dec 2026, 03:00. What was here is in restore-previous-20261220-121500.
+
+Read more: backups, settings

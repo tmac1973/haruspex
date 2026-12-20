@@ -224,6 +224,8 @@ const TABLE: Record<string, Handler> = {
 	comfy_logs: empty,
 	// Settings → Image generation asks whether to offer the bundled engine.
 	image_engine_status: () => ({ status: { type: 'Stopped' }, model: null, available: true }),
+	// No restore ran at this start (Settings → General → Restore a backup).
+	backup_restore_outcome: none,
 	// Not in a repo: the guided-planning skill picker lists only user skills.
 	skills_project_root: none,
 	secret_get: none,
