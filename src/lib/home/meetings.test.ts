@@ -26,13 +26,16 @@ const googleServer = {
 	}
 };
 
-/** A `list_events` reply, in the Calendar API's `Events.list` shape. */
-const googleReply = (items: unknown[]) => ({
-	type: 'complete',
-	content: [{ type: 'text', text: JSON.stringify({ items }) }],
-	structuredContent: { items },
-	isError: false
-});
+/** A `list_events` reply, as the live server sends it: the events under `events`. */
+const googleReply = (events: unknown[]) => {
+	const reply = { summary: 'me@example.com', timeZone: 'America/Chicago', events };
+	return {
+		type: 'complete',
+		content: [{ type: 'text', text: JSON.stringify(reply) }],
+		structuredContent: reply,
+		isError: false
+	};
+};
 
 import { fetchMeetings, groupOf, joinUrl, type Meeting } from './meetings';
 
@@ -159,7 +162,11 @@ describe('fetchMeetings', () => {
 						summary: 'Standup',
 						start: { dateTime: '2026-11-02T11:00:00Z' },
 						end: { dateTime: '2026-11-02T11:15:00Z' },
-						hangoutLink: 'https://meet.google.com/abc-defg-hij',
+						conferenceUrl: 'https://meet.google.com/abc-defg-hij',
+						conferenceData: {
+							solutionName: 'Google Meet',
+							videoEntryPoint: { uri: 'https://meet.google.com/abc-defg-hij' }
+						},
 						attendees: [{ email: 'pat@example.com' }, { displayName: 'Room' }]
 					},
 					{ id: 'g2', status: 'cancelled', start: { dateTime: '2026-11-02T11:30:00Z' } },
@@ -238,5 +245,33 @@ describe('fetchMeetings', () => {
 		const [day] = (await fetchMeetings({ hours: 6, accountIds: [] }, now)).events;
 		expect(day.allDay).toBe(true);
 		expect(day.start).toBe(new Date(2026, 10, 2).toISOString());
+	});
+
+	it('lists each occurrence of a recurring Google event', async () => {
+		dav.accounts = [];
+		dav.servers = [googleServer];
+		const occurrence = (at: string) => ({
+			id: `4ode_${at}`,
+			status: 'confirmed',
+			summary: 'Daily',
+			start: { dateTime: at, timeZone: 'America/Chicago' },
+			end: { dateTime: at.replace('T10', 'T11'), timeZone: 'America/Chicago' },
+			recurringEventId: '4ode',
+			conferenceData: {}
+		});
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				mcp_call_tool: googleReply([
+					occurrence('2026-11-02T10:00:00-06:00'),
+					occurrence('2026-11-03T10:00:00-06:00')
+				])
+			})
+		);
+		const out = await fetchMeetings({ hours: 48, accountIds: [] }, now);
+		expect(out.events.map((e) => e.uid)).toEqual([
+			'4ode_2026-11-02T10:00:00-06:00',
+			'4ode_2026-11-03T10:00:00-06:00'
+		]);
+		expect(out.events[0].joinUrl).toBeNull();
 	});
 });
