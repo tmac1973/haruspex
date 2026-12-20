@@ -143,6 +143,11 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     s.core.set_memory_embedder(Arc::new(
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),
     ));
+    s.core
+        .set_job_backup(Arc::new(haruspex_services::backup::job::OsBackupHost::new(
+            &s.folders.data,
+            s.db.clone(),
+        )));
     s.core.set_notifier(notifier);
     // A turn's writes of `.py` files carry ruff's findings; the tarball
     // ships ruff beside the program.

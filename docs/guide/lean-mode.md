@@ -40,7 +40,7 @@ If you switch to a bigger model while lean mode is on (one over 9B, or a remote 
 
 ## What it turns off
 
-- Job types other than Research. Other jobs stay in the Jobs list, marked **Paused by lean mode**; they can't be run, and a scheduled run is skipped rather than saved for later.
+- Job types other than Research and Back up. Other jobs stay in the Jobs list, marked **Paused by lean mode**; they can't be run, and a scheduled run is skipped rather than saved for later.
 - The Home, Code and Shell tabs. Ctrl / ⌘ + 1, 4 and 5 do nothing, Chat has no open-in-Shell button, and a Code task in the tasks list says to turn lean mode off. A detached Code or Shell window shows a note instead of the session.
 - Writing files of any kind: text, documents, spreadsheets, slides and PDFs. Chat puts what you asked for in its reply instead. **Lean + files** turns text and documents back on; spreadsheets and slides stay off, since their tools are the largest of all.
 - The Python sandbox.
@@ -54,7 +54,7 @@ Hidden is not closed. Code sessions keep their history, open terminals keep runn
 
 ## From another computer
 
-Remote control follows lean mode too (see `remote-control`). The page shows Chat only, and a script can't start or send to a Code session or make a job other than research. `app.mode` tells a script whether lean mode is on.
+Remote control follows lean mode too (see `remote-control`). The page shows Chat only, and a script can't start or send to a Code session or make a job other than research or a backup. `app.mode` tells a script whether lean mode is on.
 
 ## What it doesn't change
 

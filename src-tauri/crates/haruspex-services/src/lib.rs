@@ -12,6 +12,7 @@ pub mod ace;
 pub mod agent_feedback;
 pub mod app_log;
 pub mod audio_cache;
+pub mod backup;
 pub mod blob_cache;
 pub mod camera;
 pub mod code;

@@ -423,7 +423,10 @@
 	/** Each section's required fields that are still empty, by label. */
 	const missing = $derived<Record<SectionId, string[]>>({
 		basics: name.trim() ? [] : ['Name'],
-		where: typeDef.workingDirPlaceholder && !workingDir.trim() ? ['Working directory'] : [],
+		where:
+			typeDef.workingDirPlaceholder && !workingDir.trim()
+				? [typeDef.workingDirLabel?.label ?? 'Working directory']
+				: [],
 		model: [],
 		type: typeDef.missingRequired?.({ name, workingDir, steps, config: typeConfig }) ?? []
 	});
@@ -593,12 +596,13 @@
 					<div class="collapse-body">
 						<div
 							class="field"
-							title={typeDef.workingDirPlaceholder
-								? 'Required. Absolute path to the project this job reads and greps. Every run operates inside it.'
-								: "Optional. Absolute path to a folder this job operates in. When set, every step sees it as the agent's working directory — file reads, writes, Python sandbox cwd. Leave blank for jobs that don't touch the filesystem (research, summarization, etc.) — the model just won't have fs_* tools available."}
+							title={typeDef.workingDirLabel?.title ??
+								(typeDef.workingDirPlaceholder
+									? 'Required. Absolute path to the project this job reads and greps. Every run operates inside it.'
+									: "Optional. Absolute path to a folder this job operates in. When set, every step sees it as the agent's working directory — file reads, writes, Python sandbox cwd. Leave blank for jobs that don't touch the filesystem (research, summarization, etc.) — the model just won't have fs_* tools available.")}
 						>
 							<span class="label">
-								Working directory
+								{typeDef.workingDirLabel?.label ?? 'Working directory'}
 								{#if typeDef.workingDirPlaceholder}<span class="required">
 										(required)
 									</span>{:else}<span class="optional">(optional)</span>{/if}
@@ -636,18 +640,20 @@
 				{/if}
 			</section>
 
-			<section class="collapse">
-				{@render collapseHead('model', 'Model', modelSummary, true)}
-				{#if openSection === 'model'}
-					<div class="collapse-body">
-						<div class="field">
-							{#key modelFormVersion}
-								<JobModelFields bind:form={modelForm} name="job-model-source" />
-							{/key}
+			{#if typeDef.usesModel !== false}
+				<section class="collapse">
+					{@render collapseHead('model', 'Model', modelSummary, true)}
+					{#if openSection === 'model'}
+						<div class="collapse-body">
+							<div class="field">
+								{#key modelFormVersion}
+									<JobModelFields bind:form={modelForm} name="job-model-source" />
+								{/key}
+							</div>
 						</div>
-					</div>
-				{/if}
-			</section>
+					{/if}
+				</section>
+			{/if}
 
 			<!-- The selected type's own form section. Every editor gets the same
 			     props (JobTypeEditorProps) and declares the subset it uses; the

@@ -25,6 +25,7 @@ pub mod http_api;
 pub mod image_ops;
 pub mod inference;
 pub mod inference_queue;
+pub mod job_backup;
 pub mod job_images;
 pub mod job_media;
 pub mod job_video;

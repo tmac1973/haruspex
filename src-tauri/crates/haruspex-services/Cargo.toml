@@ -20,6 +20,7 @@ rust_xlsxwriter = "0.104"
 unicode-normalization = "0.1"
 zip = "9.0"
 tar = "0.4.46"
+rusqlite = { version = "0.43", features = ["bundled"] }
 flate2 = "1.1.10"
 chrono = "0.4.45"
 chrono-tz = "0.10.4"

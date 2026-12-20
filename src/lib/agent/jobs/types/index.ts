@@ -19,6 +19,7 @@ import { modelGenerationJobType } from '#lib/agent/jobs/types/model-generation/d
 import { videoSequenceJobType } from '#lib/agent/jobs/types/video-sequence/definition.ts';
 import { emailResearchJobType } from '#lib/agent/jobs/types/email-research/definition.ts';
 import { gitHubRequestsJobType } from '#lib/agent/jobs/types/github-requests/definition.ts';
+import { backupJobType } from '#lib/agent/jobs/types/backup/definition.ts';
 
 registerJobType(researchJobType);
 registerJobType(emailDigestJobType);
@@ -33,6 +34,7 @@ registerJobType(videoSequenceJobType);
 registerJobType(modelGenerationJobType);
 registerJobType(emailResearchJobType);
 registerJobType(gitHubRequestsJobType);
+registerJobType(backupJobType);
 
 export { getJobType, listJobTypes } from '#lib/agent/jobs/types/registry.ts';
 export {

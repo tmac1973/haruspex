@@ -26,7 +26,8 @@ export type JobType =
 	| 'model_generation'
 	| 'email_research'
 	| 'github_requests'
-	| 'video_sequence';
+	| 'video_sequence'
+	| 'backup';
 
 export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 

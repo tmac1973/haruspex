@@ -156,6 +156,14 @@ export interface JobTypeDefinition {
 	 * string is the field's placeholder. Absent = optional (research).
 	 */
 	workingDirPlaceholder?: string;
+	/**
+	 * The working directory field's label and tooltip, for a type that uses
+	 * the folder for something else (backups go in it). Absent = "Working
+	 * directory" and the general tooltip.
+	 */
+	workingDirLabel?: { label: string; title: string };
+	/** False for a type that runs no model: the editor hides the Model section. */
+	usesModel?: false;
 	/** Type-specific section of the job editor form (see JobTypeEditorProps). */
 	Editor: JobTypeEditor;
 	/** Fresh editor state for a NEW job of this type. */

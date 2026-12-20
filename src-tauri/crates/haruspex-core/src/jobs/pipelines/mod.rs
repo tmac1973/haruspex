@@ -4,6 +4,7 @@
 pub mod asset_generation;
 pub mod audit;
 pub mod autonomous_coding;
+pub mod backup;
 pub mod camera_digest;
 pub mod card_result;
 pub mod email_digest;
@@ -55,6 +56,7 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "asset_generation",
     "model_generation",
     "video_sequence",
+    "backup",
 ];
 
 pub fn is_rust_owned_job_type(job_type: &str) -> bool {
@@ -82,6 +84,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
         "model_generation" => Ok(model_generation::stages::plan_step_prompts()),
         "autonomous_coding" => Ok(autonomous_coding::plan_step_prompts()),
         "video_sequence" => Ok(video_sequence::stages::plan_step_prompts()),
+        "backup" => Ok(backup::plan_step_prompts()),
         _ if job.steps.is_empty() => Ok(vec![format!("Run {} job", job.job_type)]),
         _ => Ok(job.steps.iter().map(|s| s.prompt.clone()).collect()),
     }
@@ -782,6 +785,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "asset_generation" => asset_generation::run(ctx).await,
         "model_generation" => model_generation::run(ctx).await,
         "video_sequence" => video_sequence::run(ctx).await,
+        "backup" => backup::run(ctx).await,
         other => Err(format!("Unsupported Rust job pipeline: {other}")),
     }
 }
