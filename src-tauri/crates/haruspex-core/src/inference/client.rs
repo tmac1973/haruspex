@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::secrets::SecretRedactor;
 
+use super::anthropic::{self, AnthropicStream};
 use super::errors::{extract_error_message, parse_context_overflow, InferenceError};
 use super::sse::{parse_sse_data, SseLineParser, StreamChunk};
 
@@ -36,6 +37,18 @@ pub enum InferenceTlsMode {
     CustomCa { pem: String },
 }
 
+/// The protocol a request speaks to its server.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Wire {
+    /// OpenAI chat completions: llama-server, OpenRouter, most servers.
+    #[default]
+    OpenAi,
+    /// The Anthropic Messages API. The caller still builds an OpenAI body
+    /// and URL; the client translates both ways (see [`anthropic`]).
+    Anthropic,
+}
+
 /// Wire request passed to [`InferenceClient::chat_completion`] or
 /// [`InferenceClient::chat_completion_stream`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,6 +64,33 @@ pub struct ChatRequest {
     pub tls_mode: Option<InferenceTlsMode>,
     #[serde(default)]
     pub max_retries: Option<u32>,
+    #[serde(default)]
+    pub wire: Wire,
+}
+
+/// What goes on the wire for a [`ChatRequest`]: its own URL, headers and
+/// body, or their Messages API translation.
+struct Outgoing {
+    url: String,
+    headers: HashMap<String, String>,
+    body: Value,
+}
+
+impl Outgoing {
+    fn of(req: &ChatRequest) -> Self {
+        match req.wire {
+            Wire::OpenAi => Self {
+                url: req.url.clone(),
+                headers: req.headers.clone(),
+                body: req.body.clone(),
+            },
+            Wire::Anthropic => Self {
+                url: anthropic::messages_url(&req.url),
+                headers: anthropic::messages_headers(&req.headers),
+                body: anthropic::to_messages_request(&req.body),
+            },
+        }
+    }
 }
 
 /// OpenAI-compatible HTTP/SSE client with secret redaction.
@@ -119,6 +159,7 @@ impl InferenceClient {
         self.register_request_secrets(req);
         let client = self.build_http_client(req.tls_mode.as_ref())?;
         let max_retries = req.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
+        let out = Outgoing::of(req);
 
         for attempt in 0..=max_retries {
             if cancel.is_cancelled() {
@@ -127,8 +168,8 @@ impl InferenceClient {
                 });
             }
 
-            let mut rb = client.post(&req.url).json(&req.body);
-            for (k, v) in &req.headers {
+            let mut rb = client.post(&out.url).json(&out.body);
+            for (k, v) in &out.headers {
                 rb = rb.header(k, v);
             }
 
@@ -216,11 +257,20 @@ impl InferenceClient {
                 message: self.redactor.redact(&format!("Failed reading response body: {e}")),
             })?,
         };
-        serde_json::from_str::<Value>(&text).map_err(|e| InferenceError::InvalidResponse {
-            message: self
-                .redactor
-                .redact(&format!("Invalid JSON in completion response: {e}")),
-        })
+        let value =
+            serde_json::from_str::<Value>(&text).map_err(|e| InferenceError::InvalidResponse {
+                message: self
+                    .redactor
+                    .redact(&format!("Invalid JSON in completion response: {e}")),
+            })?;
+        match req.wire {
+            Wire::OpenAi => Ok(value),
+            Wire::Anthropic => anthropic::to_completion_response(&value).map_err(|message| {
+                InferenceError::InvalidResponse {
+                    message: self.redactor.redact(&message),
+                }
+            }),
+        }
     }
 
     /// Execute a streaming SSE chat completion, invoking `on_chunk` for each parsed [`StreamChunk`].
@@ -237,6 +287,16 @@ impl InferenceClient {
         let mut stream = response.bytes_stream();
         let mut parser = SseLineParser::new();
         let model = req.model.as_deref();
+        let mut messages = (req.wire == Wire::Anthropic).then(|| AnthropicStream::new(model));
+        let mut handle = |data: &str| {
+            let chunk = match messages.as_mut() {
+                Some(m) => m.push(data),
+                None => parse_sse_data(data, model),
+            };
+            if let Some(chunk) = chunk {
+                on_chunk(chunk);
+            }
+        };
 
         while !parser.is_done() {
             let next = tokio::select! {
@@ -253,16 +313,19 @@ impl InferenceClient {
                 message: self.redactor.redact(&format!("Stream read error: {e}")),
             })?;
             for data in parser.push_bytes(&bytes) {
-                if let Some(chunk) = parse_sse_data(&data, model) {
-                    on_chunk(chunk);
-                }
+                handle(&data);
             }
         }
 
         for data in parser.finish() {
-            if let Some(chunk) = parse_sse_data(&data, model) {
-                on_chunk(chunk);
-            }
+            handle(&data);
+        }
+        // A Messages stream reports a failure in-band (an `error` event or a
+        // refusal); what was streamed before it stays with the caller.
+        if let Some(message) = messages.as_mut().and_then(AnthropicStream::take_error) {
+            return Err(InferenceError::InvalidResponse {
+                message: self.redactor.redact(&message),
+            });
         }
         Ok(())
     }
@@ -334,6 +397,7 @@ mod tests {
             model: Some("test-model".into()),
             tls_mode: None,
             max_retries: Some(0),
+            wire: Default::default(),
         };
         let mut chunks = Vec::new();
         client
@@ -380,6 +444,7 @@ mod tests {
             model: None,
             tls_mode: None,
             max_retries: Some(0),
+            wire: Default::default(),
         };
         let mut chunks = Vec::new();
         client
@@ -411,6 +476,7 @@ mod tests {
             model: None,
             tls_mode: None,
             max_retries: Some(0),
+            wire: Default::default(),
         };
         let err = client
             .chat_completion(&req, CancellationToken::new())
@@ -466,6 +532,7 @@ mod tests {
             model: None,
             tls_mode: None,
             max_retries: Some(2),
+            wire: Default::default(),
         };
         let err = client
             .chat_completion(&req, CancellationToken::new())
@@ -507,6 +574,7 @@ mod tests {
             model: None,
             tls_mode: None,
             max_retries: Some(2),
+            wire: Default::default(),
         };
         let err = client.chat_completion(&req, cancel).await.unwrap_err();
         assert!(matches!(err, InferenceError::Cancelled { .. }));

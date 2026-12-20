@@ -92,6 +92,7 @@ pub async fn inference_complete(
         model,
         tls_mode,
         max_retries,
+        wire: Default::default(),
     };
     let result = state.client.chat_completion(&req, token).await;
     if let Some(id) = request_id.as_deref() {
@@ -122,6 +123,7 @@ pub async fn inference_stream_start(
         model,
         tls_mode,
         max_retries,
+        wire: Default::default(),
     };
     let result = state
         .client
