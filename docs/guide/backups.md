@@ -11,7 +11,7 @@ A **Back up** job saves Haruspex to a folder on a schedule. It runs no model, so
 
 1. In the Jobs tab, click **+ New** and pick **Back up**.
 2. Under **Where & when**, set **Backup folder** to where backups should go, and set **Schedule** (Daily, say).
-3. Under **Back up**, set **Keep**: how many backups stay in the folder. The default is 7.
+3. Under **Back up**, set **Keep**: how many backups stay in the folder. The default is 7. To take your saved secrets along, type a **Passphrase** (see below).
 4. Click **Save**. **Run now** makes one straight away.
 
 Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there.
@@ -24,7 +24,11 @@ On the desktop, a backup holds all of Haruspex: conversations, notebooks and the
 
 It leaves out what can be fetched again: models, MCP server installs, speech voices, the engines, logs and caches. **Include models** puts the models in too, which can make a backup many gigabytes.
 
-Saved secrets, such as API keys, account passwords and MCP sign-ins, aren't included. Enter them again after a restore.
+## Saved secrets and the passphrase
+
+Saved secrets, such as API keys, account passwords and MCP sign-ins, go in only when the job has a **Passphrase**. They're sealed with it inside the backup, and a restore needs it to put them back. Without a passphrase they're left out, and you enter them again after a restore.
+
+The passphrase is kept in the system keychain (or Haruspex's encrypted file), never in the job's settings. Keep a copy somewhere safe: nobody can open the sealed secrets without it. **Remove** stops putting secrets in. A server user's backup holds only their own secrets.
 
 ## On a server
 
@@ -34,11 +38,12 @@ A server user's Back up job saves their own data: the same as `haruspex-server e
 
 1. Go to Settings → General → **Restore a backup** and click **Restore…**.
 2. Pick the backup file. Haruspex checks it and says when it was made, by which version, and how big it is.
-3. Click **Restore and restart**, then confirm.
+3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are.
+4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.
 
 Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing.
 
-Saved secrets stay as they are here; the ones in a backup aren't restored. A backup from a newer version of Haruspex is refused. The file must be outside Haruspex's data folder.
+Restored secrets replace any here with the same name; the others here stay. A backup from a newer version of Haruspex is refused. The file must be outside Haruspex's data folder.
 
 Restore works in the desktop app only, not from a browser. A server's admin restores with `haruspex-server restore` (the whole instance) or `import-user` (one user's data); see the server documentation. A user's own backup from a server can't be restored in the desktop app.
 

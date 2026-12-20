@@ -17,6 +17,20 @@ pub struct BackupRequest {
     pub keep: u32,
     /// Put the downloaded models in too (whole-instance backups only).
     pub with_models: bool,
+    /// Seal the saved secrets in with this; `None` leaves them out.
+    pub passphrase: Option<String>,
+}
+
+/// The secret a backup job's passphrase is kept under, before
+/// `secrets::owned_key` puts it under its server user: `backup:<ref>`, the
+/// `passphraseRef` in the job's settings.
+pub fn passphrase_key(reference: &str) -> Option<String> {
+    let ok = !reference.is_empty()
+        && reference.len() <= 64
+        && reference
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then(|| format!("backup:{reference}"))
 }
 
 /// What a backup made and removed.
@@ -24,6 +38,8 @@ pub struct BackupRequest {
 pub struct BackupDone {
     pub file: PathBuf,
     pub bytes: u64,
+    /// How many saved secrets went in, sealed; `None` when none did.
+    pub secrets: Option<usize>,
     /// The older backups removed to keep `keep`, by file name.
     pub removed: Vec<String>,
 }

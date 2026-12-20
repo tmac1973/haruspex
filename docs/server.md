@@ -364,8 +364,8 @@ sudo systemctl start haruspex-server
 
 Each user can also back up their own data on a schedule, from the browser,
 with a **Back up** job (the guide's `backups` page). It writes what
-`export-user` writes, without saved secrets, into a folder of theirs, and
-keeps the newest few. On a server with no users the same job backs up the
+`export-user` writes into a folder of theirs, with their saved secrets
+sealed in when the job has a passphrase, and keeps the newest few. On a server with no users the same job backs up the
 whole instance, as `backup` does. Restore those with `import-user` or
 `restore`.
 

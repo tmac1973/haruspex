@@ -994,11 +994,11 @@
     },
     {
       "name": "backup_restore_stage",
-      "args": "BackupPathArgs",
+      "args": "BackupRestoreStageArgs",
       "channel": null,
       "ret": "void",
       "imports": [
-        "BackupPathArgs"
+        "BackupRestoreStageArgs"
       ]
     },
     {

@@ -987,6 +987,7 @@ const NAMESPACES: &[&str] = &[
     "remote:",
     "camera:",
     "peer:",
+    "backup:",
 ];
 
 /// The namespaces the webview may read back, because it is what uses them:

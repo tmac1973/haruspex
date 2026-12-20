@@ -180,18 +180,18 @@ Read more: notebook-agents, job-types
 
 ## Back up Haruspex every night
 
-A Back up job saves all of Haruspex to a folder on a schedule and keeps only the newest few. It runs no model, so it works in lean mode too.
+A Back up job saves all of Haruspex to a folder on a schedule and keeps only the newest few. Give it a passphrase and your saved API keys and passwords go in too, sealed. It runs no model, so it works in lean mode too.
 
 Tab: Jobs
 Required settings: None (a folder outside Haruspex's data, such as a mounted drive)
 
 Prompt:
 
-> Jobs → + New → Back up → Backup folder: /mnt/nas/haruspex, Schedule: Daily at 03:00, Keep: 7
+> Jobs → + New → Back up → Backup folder: /mnt/nas/haruspex, Schedule: Daily at 03:00, Keep: 7, Passphrase: (one you keep somewhere safe)
 
 Example output:
 
-Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup.
+Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed in. Removed 1 older backup.
 
 Read more: backups, job-types
 

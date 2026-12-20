@@ -29,9 +29,12 @@ export async function pickBackupToRestore(): Promise<BackupSummary | null> {
 	return rpc.backup_inspect({ path });
 }
 
-/** Restore `backup` at a restart, which starts now. */
-export async function restoreAndRestart(backup: BackupSummary): Promise<void> {
-	await rpc.backup_restore_stage({ path: backup.file });
+/**
+ * Restore `backup` at a restart, which starts now. With `passphrase`, its
+ * saved secrets come back too; Rust checks the passphrase first.
+ */
+export async function restoreAndRestart(backup: BackupSummary, passphrase = ''): Promise<void> {
+	await rpc.backup_restore_stage({ path: backup.file, passphrase: passphrase || null });
 }
 
 /** "20 Dec 2026, 03:00" for an RFC 3339 time; the text itself when it isn't one. */
@@ -53,7 +56,10 @@ export function describeOutcome(o: BackupRestoreOutcome): { text: string; ok: bo
 	if (o.error) return { text: `The backup wasn't restored: ${o.error}`, ok: false };
 	const made = o.createdAt ? ` from ${madeAt(o.createdAt)}` : '';
 	const kept = o.previous ? ` What was here is in ${o.previous}.` : '';
-	return { text: `Restored the backup${made}.${kept}`, ok: true };
+	const n = o.secrets ?? 0;
+	const secrets =
+		n === 1 ? ' 1 saved secret came back.' : n > 1 ? ` ${n} saved secrets came back.` : '';
+	return { text: `Restored the backup${made}.${secrets}${kept}`, ok: true };
 }
 
 /** Say how a restore at this start went, if one ran. */

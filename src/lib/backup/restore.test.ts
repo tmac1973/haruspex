@@ -21,14 +21,30 @@ describe('restore wording', () => {
 				file: '/b/x.tar.gz',
 				error: null,
 				createdAt: null,
-				previous: '/data/restore-previous-20261220-120000'
+				previous: '/data/restore-previous-20261220-120000',
+				secrets: null
 			})
 		).toEqual({
 			text: 'Restored the backup. What was here is in /data/restore-previous-20261220-120000.',
 			ok: true
 		});
 		expect(
-			describeOutcome({ file: '/b/x.tar.gz', error: 'Damaged.', createdAt: null, previous: null })
+			describeOutcome({
+				file: '/b/x.tar.gz',
+				error: 'Damaged.',
+				createdAt: null,
+				previous: null,
+				secrets: null
+			})
 		).toEqual({ text: "The backup wasn't restored: Damaged.", ok: false });
+		expect(
+			describeOutcome({
+				file: '/b/x.tar.gz',
+				error: null,
+				createdAt: null,
+				previous: null,
+				secrets: 3
+			}).text
+		).toBe('Restored the backup. 3 saved secrets came back.');
 	});
 });
