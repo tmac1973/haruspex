@@ -227,7 +227,8 @@ async function routeCommandApproval(
 			reasons,
 			requester: requesterOf(sessionId, payload),
 			sessionId,
-			signal
+			signal,
+			sessionAllowed: !alwaysAsk
 		})
 	);
 	if (choice === 'deny') return { denied: { reason: 'User denied' } };

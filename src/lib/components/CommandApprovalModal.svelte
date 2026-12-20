@@ -42,10 +42,12 @@
 		</p>
 		<pre class="code-preview"><code>{pending.command}</code></pre>
 		<div class="button-row">
-			<ModalButton onclick={() => resolveCommandApproval('allow_session')}>
-				{#snippet title()}Allow for this session{/snippet}
-				{#snippet subtitle()}Don't ask again until I restart or switch projects{/snippet}
-			</ModalButton>
+			{#if pending.sessionAllowed}
+				<ModalButton onclick={() => resolveCommandApproval('allow_session')}>
+					{#snippet title()}Allow for this session{/snippet}
+					{#snippet subtitle()}Don't ask again until I restart or switch projects{/snippet}
+				</ModalButton>
+			{/if}
 			<ModalButton onclick={() => resolveCommandApproval('allow_once')}>
 				{#snippet title()}Allow once{/snippet}
 				{#snippet subtitle()}Run this command, ask again next time{/snippet}

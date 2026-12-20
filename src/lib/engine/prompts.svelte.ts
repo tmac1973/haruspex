@@ -68,7 +68,8 @@ export function currentPrompts(label: string): Prompt[] {
 			detail: {
 				command: command.command,
 				reasons: command.reasons.map((r) => r.label),
-				queued: getQueuedCommandApprovals()
+				queued: getQueuedCommandApprovals(),
+				sessionAllowed: command.sessionAllowed
 			}
 		});
 	}

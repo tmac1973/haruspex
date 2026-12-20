@@ -925,7 +925,8 @@ describe('run_command boundary', () => {
 			expect.objectContaining({
 				reasons: [
 					{ label: 'outside the project', description: "calls Haruspex's image engine (port 8767)" }
-				]
+				],
+				sessionAllowed: false
 			})
 		);
 		expect(mocks.approveSession).not.toHaveBeenCalled();
@@ -1105,7 +1106,11 @@ describe('run_command approval prompt', () => {
 			{ ...codeCtx, codeSessionId: 's1', requester: () => 'Code · Fix login', signal: stop.signal }
 		);
 		expect(mocks.askCommandApproval).toHaveBeenCalledWith(
-			expect.objectContaining({ requester: 'Code · Fix login', signal: stop.signal })
+			expect.objectContaining({
+				requester: 'Code · Fix login',
+				signal: stop.signal,
+				sessionAllowed: true
+			})
 		);
 	});
 });
@@ -1120,7 +1125,8 @@ describe('run_command in a read-only session', () => {
 		expect(mocks.askCommandApproval).toHaveBeenCalledWith(
 			expect.objectContaining({
 				command: 'ls',
-				reasons: [expect.objectContaining({ label: 'read-only session' })]
+				reasons: [expect.objectContaining({ label: 'read-only session' })],
+				sessionAllowed: false
 			})
 		);
 		// "For this session" is not remembered for a read-only session.

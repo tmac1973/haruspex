@@ -35,7 +35,7 @@ The lock in the sidebar header reads **Read-only**. The assistant can read confi
 
 Click the lock (**Read-only**) in the sidebar header to switch that tab to **Full access**, and again to go back. Each tab has its own. New tabs start Read-only unless you turn on Settings → Shell → Start new shells with Full access. A tab moved to its own window keeps its setting.
 
-With Full access the assistant runs commands in your live terminal, so they share your folder, environment and venv and show in your scrollback. It can edit and write files, search the project, drive a program waiting for input, and start servers or long builds in the background. Commands that look safe run on their own. A risky one opens **Run this command?** with **Allow for this session**, **Allow once** or **Deny**. A command that reaches outside the project always asks. In a detached window the question shows in that window.
+With Full access the assistant runs commands in your live terminal, so they share your folder, environment and venv and show in your scrollback. It can edit and write files, search the project, drive a program waiting for input, and start servers or long builds in the background. Commands that look safe run on their own. A risky one opens **Run this command?** with **Allow for this session**, **Allow once** or **Deny**. One that reaches outside the project asks every time. In a detached window the question shows in that window.
 
 When its command asks for a password or passphrase (`sudo`, `su`, `ssh`), **🔑 Type your password in the terminal** shows and the terminal takes the keyboard; type it there. The command waits up to 10 minutes, and the assistant never sees what you type.
 

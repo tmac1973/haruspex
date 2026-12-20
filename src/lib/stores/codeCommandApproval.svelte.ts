@@ -7,7 +7,8 @@
  * Choices:
  *   - allow_once:    run this command, prompt again next time
  *   - allow_session: run it and stop prompting for the rest of the session
- *                    (flips `approveSession` below)
+ *                    (flips `approveSession` below); not offered when the
+ *                    prompt says `sessionAllowed: false`
  *   - deny:          don't run; the tool returns a denial the model can act on
  *
  * Prompts queue (`approvalQueue.svelte.ts`): two sessions asking at once each
@@ -30,6 +31,12 @@ export interface CommandApprovalRequest {
 	sessionId: string | null;
 	/** Another computer's prompt, asked here (plan/archive/instance-sync/). */
 	origin?: PromptOrigin;
+	/**
+	 * False when "Allow for this session" would not be remembered: a command
+	 * that reaches outside the project, or any command of a read-only session,
+	 * is asked about every time, so the modal leaves that button out.
+	 */
+	sessionAllowed: boolean;
 }
 
 const queue = createApprovalQueue<CommandApprovalRequest, CommandApprovalChoice>();
@@ -45,6 +52,8 @@ export function askCommandApproval(args: {
 	sessionId?: string | null;
 	signal?: AbortSignal;
 	origin?: PromptOrigin;
+	/** See `CommandApprovalRequest.sessionAllowed`; true when left out. */
+	sessionAllowed?: boolean;
 }): Promise<CommandApprovalChoice> {
 	return queue.ask(
 		{
@@ -52,6 +61,7 @@ export function askCommandApproval(args: {
 			reasons: args.reasons,
 			requester: args.requester ?? null,
 			sessionId: args.sessionId ?? null,
+			sessionAllowed: args.sessionAllowed ?? true,
 			...(args.origin ? { origin: args.origin } : {})
 		},
 		{ signal: args.signal, abortResult: 'deny' }

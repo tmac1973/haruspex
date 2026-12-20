@@ -123,7 +123,9 @@ const HANDLERS: Partial<Record<Prompt['kind'], (a: Ask) => Promise<void>>> = {
 			reasons,
 			requester: p.requester,
 			signal,
-			origin
+			origin,
+			// That computer would ask again anyway, whatever is answered here.
+			sessionAllowed: d.sessionAllowed !== false
 		});
 		await reply({ kind: 'command', choice });
 	},

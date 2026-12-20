@@ -94,6 +94,20 @@ describe('routeCoreApproval, for a command', () => {
 		expect(await answer(reading, 'deny')).toEqual({ denied: { reason: 'User denied' } });
 	});
 
+	it('leaves "Allow for this session" off a prompt it would not remember', async () => {
+		const reply = routeCoreApproval(intoTheApp('s1'));
+		await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+		expect(getPendingCommandApproval()?.sessionAllowed).toBe(false);
+		resolveCommandApproval('allow_once');
+		await reply;
+
+		const asked = routeCoreApproval(risky('s1'));
+		await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+		expect(getPendingCommandApproval()?.sessionAllowed).toBe(true);
+		resolveCommandApproval('deny');
+		await asked;
+	});
+
 	it('tells the turn this window started that it waits on the user, then that it no longer does', async () => {
 		const waits: boolean[] = [];
 		const end = beginHostedTurn('s2', {

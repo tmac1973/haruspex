@@ -44,6 +44,9 @@ fn main() {
     // nothing else may start first (a new user namespace needs a single
     // thread).
     haruspex_services::command_sandbox::run_helper_if_asked();
+    // Started from an npm script, it would hand that script's PATH and npm
+    // config to every command it runs (see `drop_npm_launch_env`).
+    haruspex_services::env_util::drop_npm_launch_env();
     let options = match Options::load(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
