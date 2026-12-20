@@ -37,6 +37,15 @@
       ]
     },
     {
+      "name": "email_pictures",
+      "args": "EmailPicturesArgs",
+      "channel": null,
+      "ret": "{ [key in string]: string }",
+      "imports": [
+        "EmailPicturesArgs"
+      ]
+    },
+    {
       "name": "dav_discover_collections",
       "args": "DavAccountArgs",
       "channel": null,

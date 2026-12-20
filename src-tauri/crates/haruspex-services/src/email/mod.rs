@@ -29,6 +29,7 @@ pub mod imap_client;
 pub mod notices;
 pub mod parser;
 pub mod parts;
+pub mod pictures;
 pub mod provider;
 pub mod reader;
 pub mod request_reply;

@@ -270,6 +270,7 @@ export const IPC = {
 	email_open: 'email_open',
 	email_part_drop: 'email_part_drop',
 	email_part_stage: 'email_part_stage',
+	email_pictures: 'email_pictures',
 	email_prepare_summary: 'email_prepare_summary',
 	email_read_full: 'email_read_full',
 	email_reply_context: 'email_reply_context',

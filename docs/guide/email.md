@@ -19,7 +19,7 @@ For Gmail there is also Google's own Gmail MCP server, signed in to with Google 
 
 On Home, an Important emails card's **⋯ → Inbox** lists every message in the inbox, newest first, with unread ones in bold. **Show more** loads older mail, and with more than one account on the card you pick which one to read. Each message's **⋯** has the card's **Open**, **Ask about this**, **Draft reply** and **Delete**.
 
-Mail sent as HTML opens formatted, as it was written. Pictures sent inside the message show; pictures on the web don't load, since loading them tells the sender you opened it. Links open in your browser. **Show as text** shows the plain version.
+Mail sent as HTML opens formatted, as it was written. Pictures sent inside the message show; pictures on the web don't load, since loading them can tell the sender you opened it. **Show pictures** loads them for that message only, through the proxy in Settings → Network. Links open in your browser. **Show as text** shows the plain version.
 
 It is a light reader, not a mail app: it can't search, move mail to folders, show attachments or mark mail as read. Opening a message leaves it unread.
 

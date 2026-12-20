@@ -94,6 +94,7 @@ import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMess
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { EditorCheckFilesArgs } from '#lib/ipc/gen/EditorCheckFilesArgs.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
+import type { EmailPicturesArgs } from '#lib/ipc/gen/EmailPicturesArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
 import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
@@ -432,6 +433,9 @@ export const rpc = {
 	},
 	email_list_providers(): Promise<Array<EmailProviderPreset>> {
 		return callRpc<Array<EmailProviderPreset>>(IPC.email_list_providers);
+	},
+	email_pictures(args: EmailPicturesArgs): Promise<{ [key in string]: string }> {
+		return callRpc<{ [key in string]: string }>(IPC.email_pictures, { ...args });
 	},
 	email_test_connection(args: EmailAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.email_test_connection, { ...args });

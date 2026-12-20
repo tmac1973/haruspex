@@ -2,14 +2,15 @@
 	/**
 	 * An email's HTML in a sandboxed frame: no script runs, nothing loads from
 	 * the web (see `emailHtml.ts`), and a click on a link opens it in the
-	 * user's browser. The frame grows to its content; its box scrolls.
+	 * user's browser. `pictures` holds the web pictures Rust fetched for
+	 * "Show pictures". The frame grows to its content; its box scrolls.
 	 */
 	import { linkTarget, prepareEmailHtml } from '#lib/home/emailHtml.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 
-	let { html }: { html: string } = $props();
+	let { html, pictures }: { html: string; pictures?: Record<string, string> } = $props();
 
-	const doc = $derived(prepareEmailHtml(html));
+	const doc = $derived(prepareEmailHtml(html, pictures));
 	let frame = $state<HTMLIFrameElement>();
 	let height = $state(200);
 
