@@ -15,6 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 import { getDebugLogs, setVerbosePayloads } from '#lib/debugLog.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { currentPrompts } from '#lib/engine/prompts.svelte.ts';
 import { sessionState } from '#lib/engine/state.ts';
 import { emptyMirror, reduce, type Mirror } from '#lib/engine/reduce.ts';
@@ -313,5 +314,8 @@ export function installDriveHooks(): void {
 		updateSettings,
 		probeRemote
 	};
-	void listen<EngineEvent[]>('engine://event', ({ payload }) => logEvents(payload));
+	// The same build serves the web client, where there is no Tauri to listen to.
+	if (isTauriRuntime()) {
+		void listen<EngineEvent[]>('engine://event', ({ payload }) => logEvents(payload));
+	}
 }

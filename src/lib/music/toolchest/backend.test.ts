@@ -145,6 +145,9 @@ describe('llama-toolchest music backend', () => {
 		use(
 			jobRoutes({
 				[`GET ${JOB}`]: () => {
+					// Once stopped it reads as cancelled, so dropJob ends here rather
+					// than asking after it into the next test (they run shuffled).
+					if (controller.signal.aborted) return { id: '3f9a1c0d7e2b4a61', status: 'cancelled' };
 					controller.abort();
 					return { id: '3f9a1c0d7e2b4a61', status: 'running', phase: 'composing' };
 				},

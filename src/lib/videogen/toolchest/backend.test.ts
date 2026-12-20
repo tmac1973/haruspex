@@ -389,13 +389,23 @@ describe('making a clip', () => {
 
 	it('cancels the job on the server', async () => {
 		const controller = new AbortController();
+		const routes = jobRoutes();
+		const follow = routes[`GET ${JOB}`] as () => unknown;
+		// Once stopped it reads as cancelled, so dropJob ends here rather than
+		// asking after it into the next test (they run shuffled).
+		routes[`GET ${JOB}`] = () =>
+			controller.signal.aborted ? { id: ID, status: 'cancelled' } : follow();
+		use(routes);
 		await expect(
 			generateVideo(request, {
 				signal: controller.signal,
 				onProgress: (p) => p.phase === 'starting' && controller.abort()
 			})
 		).rejects.toMatchObject({ kind: 'cancelled' });
-		expect(calls('toolchest_json').some((a) => a.call.method === 'DELETE')).toBe(true);
+		// Cancelled, then deleted once it has ended.
+		await vi.waitFor(() =>
+			expect(calls('toolchest_json').filter((a) => a.call.method === 'DELETE')).toHaveLength(2)
+		);
 	});
 
 	it('says why a job failed', async () => {
