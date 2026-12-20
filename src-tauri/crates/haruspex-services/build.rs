@@ -30,7 +30,10 @@ fn shipped_skills() {
     let mut files = Vec::new();
     walk(root, &mut files);
     files.sort();
-    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    // Name each file through `env!("CARGO_MANIFEST_DIR")`, never an absolute
+    // path. Checkouts that share one target folder get the same `OUT_DIR`, and
+    // this script reruns only when the skills change, so a path written by one
+    // checkout would send the others to files that may no longer exist.
     let mut code = String::from("pub const SHIPPED: &[(&str, &[u8])] = &[\n");
     for file in &files {
         let rel = file
@@ -38,10 +41,9 @@ fn shipped_skills() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        let abs = Path::new(&manifest).join(file);
+        let include = format!("/../../resources/skills/{rel}");
         code.push_str(&format!(
-            "    ({rel:?}, include_bytes!({:?})),\n",
-            abs.to_string_lossy()
+            "    ({rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {include:?}))),\n"
         ));
     }
     code.push_str("];\n");
