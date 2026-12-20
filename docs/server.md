@@ -5,6 +5,10 @@ services as the desktop app (`src-tauri/crates/haruspex-server/`) and serves
 the browser client over HTTPS, as Remote control does. Each release has a
 Linux x86_64 tarball of it.
 
+It can run the model itself, on its own GPU, or hand every request to an
+inference server you already run (llama.cpp, vLLM, Ollama, LM Studio,
+Lemonade) or a hosted one. See "Use your own inference server".
+
 ## Install from a release
 
 The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
@@ -169,7 +173,8 @@ passes the GPU in, and the two `--group-add` flags let the `haruspex` user
 open it. Give the groups as the host's numbers, as above: the image's group
 numbers aren't the host's. With rootless Podman, use
 `--group-add keep-groups` in their place. Without the GPU everything runs on
-the CPU, much more slowly.
+the CPU, much more slowly. With your own inference server (see "Use your
+own inference server") the GPU flags can go.
 
 For an NVIDIA GPU, install the NVIDIA Container Toolkit, and pass
 `--gpus all -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute,utility` (Docker)
@@ -293,6 +298,38 @@ To build the image yourself from a tarball:
 ```bash
 scripts/server-image.sh dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz
 ```
+
+## Use your own inference server
+
+The server doesn't have to run the model. If you already have an inference
+server, point Haruspex at it and the server never starts llama-server: it
+needs no GPU and no model download, and a small VM or a container with no
+`--device` flags will do.
+
+The first browser to open the server gets the setup wizard. Choose
+**Connect to an existing server** there, or later pick **Remote server
+(advanced)** in Settings → Inference → Inference backend. Give it the
+server's URL and an API key if it wants one, and press **Probe connection**.
+Anything that speaks the OpenAI API works; Amazon Bedrock, Anthropic and
+OpenRouter are there too (see the guide's `models` and `saved-servers`
+pages). Keys go in the server's secret store, described under "What it
+runs".
+
+Settings → Inference is the server's, so only an admin changes it, and
+every user's chats, Code sessions and jobs use the model it names. A job
+can still name a model of its own (see the guide's `jobs` page). If the
+inference server handles parallel requests, turn on **Allow parallel
+inference** so users don't queue behind each other.
+
+In a container, `localhost` is the container itself. To reach an inference
+server on the same host, use `host.docker.internal` (add
+`--add-host=host.docker.internal:host-gateway` on Linux) or, with Podman,
+`host.containers.internal`.
+
+Whisper and koko still run in the server for voice input and reading
+aloud, on the CPU when there is no GPU. Image generation is off until Settings → Image generation picks a
+backend, and ComfyUI, Lemonade and llama-toolchest are all servers of your
+own too.
 
 ## Use your own certificate, or a reverse proxy
 
