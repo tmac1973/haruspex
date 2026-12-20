@@ -1,0 +1,63 @@
+// install-container.sh writes its own compose.yaml and AppArmor profile, so
+// a curl'd script needs nothing else. These keep its copies the same as the
+// ones in the repository that docs/server.md points people at.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const packaging = 'src-tauri/crates/haruspex-server/packaging';
+const script = join(packaging, 'install-container.sh');
+
+/** The lines that mean something: no comments, no blank lines. */
+const body = (text) =>
+	text
+		.split('\n')
+		.filter((l) => l.trim() !== '' && !l.trim().startsWith('#'))
+		.join('\n');
+
+function written(...args) {
+	const dir = mkdtempSync(join(tmpdir(), 'haruspex-install-container-'));
+	try {
+		execFileSync(
+			'bash',
+			[script, '--files-only', '--yes', '--dir', dir, '--hostname', 'x', ...args],
+			{ stdio: ['ignore', 'ignore', 'pipe'] }
+		);
+		return {
+			compose: readFileSync(join(dir, 'compose.yaml'), 'utf8'),
+			env: readFileSync(join(dir, '.env'), 'utf8')
+		};
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("Docker with an AMD or Intel GPU writes the repository's compose.yaml", () => {
+	const { compose } = written('--engine', 'docker', '--gpu', 'dri');
+	// An AppArmor or SELinux host adds a line; CI's runner may be either.
+	const trimmed = compose
+		.replace(/^\s+- apparmor=haruspex-container\n/m, '')
+		.replaceAll(':/var/lib/haruspex-server:z', ':/var/lib/haruspex-server')
+		.replaceAll(':/srv/haruspex:z', ':/srv/haruspex');
+	assert.equal(body(trimmed), body(readFileSync(join(packaging, 'compose.yaml'), 'utf8')));
+});
+
+test('Podman swaps the sandbox options, and no GPU drops the devices', () => {
+	const { compose, env } = written('--engine', 'podman', '--gpu', 'none');
+	assert.match(compose, /- unmask=ALL/);
+	assert.doesNotMatch(compose, /seccomp=unconfined|devices:|group_add:/);
+	assert.doesNotMatch(env, /RENDER_GID/);
+});
+
+test('its AppArmor profile is the repository one', () => {
+	const text = readFileSync(script, 'utf8');
+	const inline = text.match(/haruspex-container >\/dev\/null <<'EOF'\n([\s\S]*?)\nEOF\n/);
+	assert.ok(inline, 'the profile heredoc is in the script');
+	assert.equal(
+		body(inline[1]),
+		body(readFileSync(join(packaging, 'apparmor-haruspex-container'), 'utf8'))
+	);
+});

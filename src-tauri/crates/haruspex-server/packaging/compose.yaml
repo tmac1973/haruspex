@@ -1,5 +1,6 @@
 # haruspex-server under Docker Compose or Podman Compose. See docs/server.md
-# ("Run it with Compose").
+# ("Run it with Compose"). install-container.sh writes this file for you, fitted
+# to the computer; scripts/install-container.test.mjs keeps the two the same.
 #
 # Put this file in a folder with a .env file beside it:
 #
@@ -31,6 +32,8 @@ services:
       - ${HARUSPEX_DATA:-./data}:/var/lib/haruspex-server
       # Each user's own folder, where Code sessions and the file tools work.
       - ${HARUSPEX_WORK:-./work}:/srv/haruspex
+    # On an SELinux host (Fedora, RHEL), add :z to both, as in
+    # ./data:/var/lib/haruspex-server:z, or the container can't read them.
     # The GPU (AMD or Intel, through Vulkan). Remove these two blocks to run
     # on the CPU. For NVIDIA, see docs/server.md ("The GPU").
     devices:

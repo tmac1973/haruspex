@@ -94,4 +94,8 @@ tarball="$out/$name.tar.gz"
 tar -C "$out" -czf "$tarball" "$name"
 (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 rm -rf "$stage"
+# The container's setup script and compose file go beside the tarball, as
+# release assets of their own: they need none of what's in it.
+install -m 755 "$packaging/install-container.sh" "$out/install-container.sh"
+cp "$packaging/compose.yaml" "$out/compose.yaml"
 echo "$tarball"
