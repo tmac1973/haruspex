@@ -1,0 +1,50 @@
+# haruspex-server under Docker Compose or Podman Compose. See docs/server.md
+# ("Run it with Compose").
+#
+# Put this file in a folder with a .env file beside it:
+#
+#   HARUSPEX_HOSTNAME=myserver        # this computer's name, for the certificate
+#   RENDER_GID=992                    # getent group render | cut -d: -f3
+#   VIDEO_GID=39                      # getent group video | cut -d: -f3
+#   HARUSPEX_DATA=/srv/haruspex-data  # optional; ./data by default
+#   HARUSPEX_WORK=/srv/haruspex-work  # optional; ./work by default
+#
+# Make both folders and give them to uid 10001 before the first start:
+#
+#   mkdir -p data work && sudo chown -R 10001:10001 data work
+#
+# Everything the server keeps is in those two folders, so a new container
+# (an upgrade) starts where the old one stopped.
+
+services:
+  haruspex:
+    image: ghcr.io/tmac1973/haruspex-server:${HARUSPEX_TAG:-latest}
+    container_name: haruspex
+    restart: unless-stopped
+    # The certificate covers this name. Keep it the same, or each new
+    # container makes a new certificate and browsers warn again.
+    hostname: ${HARUSPEX_HOSTNAME:?set HARUSPEX_HOSTNAME in .env to this computer's name}
+    ports:
+      - '${HARUSPEX_PORT:-8788}:8788'
+    volumes:
+      # The data folder: database, settings, models, caches, certificate.
+      - ${HARUSPEX_DATA:-./data}:/var/lib/haruspex-server
+      # Each user's own folder, where Code sessions and the file tools work.
+      - ${HARUSPEX_WORK:-./work}:/srv/haruspex
+    # The GPU (AMD or Intel, through Vulkan). Remove these two blocks to run
+    # on the CPU. For NVIDIA, see docs/server.md ("The GPU").
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - '${RENDER_GID:?set RENDER_GID in .env (getent group render)}'
+      - '${VIDEO_GID:?set VIDEO_GID in .env (getent group video)}'
+    # The sandbox for run_python and run_command. Under Podman, replace both
+    # lines with `unmask=ALL`. On an AppArmor host, add
+    # `apparmor=haruspex-container` (see docs/server.md, "The sandbox").
+    security_opt:
+      - seccomp=unconfined
+      - systempaths=unconfined
+    # Settings → Shell → Memory limit does nothing in a container.
+    # mem_limit: 32g
+    # Arguments for haruspex-server, such as --trusted-proxy.
+    # command: ['--trusted-proxy', '10.0.0.1']
