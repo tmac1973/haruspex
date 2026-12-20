@@ -15,12 +15,14 @@
 	interface Props {
 		account: EmailAccount;
 		messageId: string;
+		/** The message has been read from IMAP. */
+		onloaded?: () => void;
 		/** Open Draft reply for this message; absent when the account can't send. */
 		ondraft?: () => void;
 		onclose: () => void;
 	}
 
-	let { account, messageId, ondraft, onclose }: Props = $props();
+	let { account, messageId, onloaded, ondraft, onclose }: Props = $props();
 
 	let message = $state<ReaderEmailMessage | null>(null);
 	let error = $state<string | null>(null);
@@ -54,7 +56,10 @@
 		pictures = null;
 		picturesNote = null;
 		void emailCall<ReaderEmailMessage>('email_open', { account, messageId }, abort.signal)
-			.then((m) => (message = m))
+			.then((m) => {
+				message = m;
+				onloaded?.();
+			})
 			.catch((e) => {
 				if (!abort.signal.aborted) error = `Couldn't read it: ${errMessage(e)}`;
 			});

@@ -2,8 +2,8 @@
 	/**
 	 * Inbox, from an Important emails card's menu: every message in the
 	 * account's INBOX, newest first, a page at a time. Open, Ask about this,
-	 * Draft reply and Delete work as they do on the card. Listing and opening
-	 * leave messages unread.
+	 * Draft reply and Delete work as they do on the card. Listing leaves
+	 * messages unread; opening one marks it read on the server.
 	 */
 	import { untrack } from 'svelte';
 	import Modal from '#lib/components/Modal.svelte';
@@ -15,6 +15,7 @@
 	import { trashEmail } from '#lib/home/trashedEmails.svelte.ts';
 	import { askAbout } from '#lib/home/askAbout.ts';
 	import { lastActive } from '#lib/code/sessionList.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { getSettings, type EmailAccount } from '#lib/stores/settings.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -41,6 +42,16 @@
 	let drafting = $state<string | null>(null);
 	let deleting = $state<string | null>(null);
 	let abort: AbortController | null = null;
+
+	/** Opened in the reader: bold off at once, and `\Seen` on the server. */
+	function markRead(acct: EmailAccount, m: EmailListing) {
+		if (m.seen) return;
+		m.seen = true;
+		void rpc.email_mark_read({ account: acct, messageId: m.messageId }).catch((e) => {
+			m.seen = false;
+			console.warn(`Couldn't mark the message read: ${errMessage(e)}`);
+		});
+	}
 
 	async function load(before?: string) {
 		const acct = account;
@@ -147,6 +158,7 @@
 	<EmailReader
 		{account}
 		messageId={m.messageId}
+		onloaded={() => markRead(account, m)}
 		ondraft={account.sendEnabled
 			? () => {
 					reading = null;

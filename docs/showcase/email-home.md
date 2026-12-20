@@ -34,7 +34,7 @@ Prompt:
 
 Example output:
 
-The Inbox lists every message newest first, unread ones in bold, with **Show more** for older mail. Click one to read it as it was sent; its **⋯** drafts a reply or moves it to Trash. Nothing is marked as read.
+The Inbox lists every message newest first, unread ones in bold, with **Show more** for older mail. Click one to read it as it was sent; its **⋯** drafts a reply or moves it to Trash. Opening a message marks it read.
 <!-- media: Inbox dialog over Home, and a formatted newsletter open in the reader -->
 
 Read more: email, home

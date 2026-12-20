@@ -990,6 +990,46 @@ async fn trash_in(
     move_selected(session, host, t, &set, &trash).await
 }
 
+/// Flag one INBOX message (by handle) `\Seen`: Home's Inbox opened it.
+pub async fn mark_read(account: &EmailAccount, message_id: &str) -> Result<(), String> {
+    let t = TIMEOUTS;
+    let account = &auth::resolve(account).await?;
+    let mut session = checkout(account, &t).await?;
+    let out = mark_read_in(&mut session, account, message_id, &t).await;
+    if out.is_ok() {
+        checkin(account, session);
+    }
+    out
+}
+
+async fn mark_read_in(
+    session: &mut ImapSession,
+    account: &EmailAccount,
+    message_id: &str,
+    t: &Timeouts,
+) -> Result<(), String> {
+    use futures_util::TryStreamExt;
+    let host = account.imap_host.as_str();
+    let (folder, rest) = split_handle(message_id);
+    if folder != MailFolder::Inbox {
+        return Err(format!(
+            "Only an Inbox message can be marked read, not one in {}",
+            folder.label()
+        ));
+    }
+    let validity = select_inbox(session, host, t).await?;
+    let set = uid_from_handle(rest, validity)?.to_string();
+    let store = async {
+        session
+            .uid_store(&set, "+FLAGS.SILENT (\\Seen)")
+            .await?
+            .try_collect::<Vec<_>>()
+            .await
+    };
+    within(t.command, host, "STORE", store).await?;
+    Ok(())
+}
+
 /// Move messages of the selected mailbox to `dest`: UID MOVE where the
 /// server has it, else copy, flag `\Deleted` and, with UIDPLUS, expunge
 /// just those. Without UIDPLUS they stay flagged where they were, which mail

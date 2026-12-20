@@ -301,6 +301,12 @@ pub async fn email_trash(account: EmailAccount, message_id: String) -> Result<()
     imap_client::trash_message(&account, &message_id).await
 }
 
+/// Mark one Inbox message read: Home's Inbox opened it.
+#[tauri::command]
+pub async fn email_mark_read(account: EmailAccount, message_id: String) -> Result<(), String> {
+    imap_client::mark_read(&account, &message_id).await
+}
+
 /// Log in to the account's SMTP server without sending: Settings' check
 /// when Allow sending is on.
 #[tauri::command]

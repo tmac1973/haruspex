@@ -1,7 +1,7 @@
 /**
  * One email account's INBOX, in memory, for the UI end-to-end tests: enough
  * of the email commands for Home's Inbox to list, page and open messages, and
- * to show a message's web pictures.
+ * to show a message's web pictures and mark it read.
  */
 import type { EmailListing, ReaderEmailMessage } from '#lib/agent/tools/email.ts';
 
@@ -9,6 +9,9 @@ type Args = Record<string, unknown> | undefined;
 
 const VALIDITY = 7;
 /** Newest first: UID 60 down to 1, so a page of 50 leaves 10 for Show more. */
+/** Messages the Inbox has marked read. */
+const READ = new Set<number>();
+
 const UIDS = Array.from({ length: 60 }, (_, i) => 60 - i);
 
 function listing(uid: number): EmailListing {
@@ -23,7 +26,7 @@ function listing(uid: number): EmailListing {
 		date: new Date(Date.UTC(2026, 11, 19, 12) - (60 - uid) * 3_600_000).toISOString(),
 		snippet: `The start of message ${uid}.`,
 		hasAttachments: false,
-		seen: uid < 55
+		seen: uid < 55 || READ.has(uid)
 	};
 }
 
@@ -66,6 +69,10 @@ export const EMAIL_DB: Record<string, (args: Args) => unknown> = {
 		};
 	},
 	email_trash: () => null,
+	email_mark_read: (a) => {
+		READ.add(uidOf(a?.messageId));
+		return null;
+	},
 	// A 1×1 orange PNG for every web picture, as if each one fetched.
 	email_pictures: (a): Record<string, string> =>
 		Object.fromEntries(
