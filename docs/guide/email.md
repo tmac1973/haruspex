@@ -21,7 +21,7 @@ On Home, an Important emails card's **⋯ → Inbox** lists every message in the
 
 Mail sent as HTML opens formatted, as it was written. Pictures sent inside the message show; pictures on the web don't load, since loading them can tell the sender you opened it. **Show pictures** loads them for that message only, through the proxy in Settings → Network. Links open in your browser. **Show as text** shows the plain version.
 
-It is a light reader, not a mail app: it can't search, move mail to folders, show attachments or mark mail as read. Opening a message leaves it unread.
+Opening a message from the Inbox marks it read on your mail server; opening one from the card itself leaves it unread. It is a light reader, not a mail app: it can't search, move mail to folders, show attachments or mark mail unread again.
 
 ## Find mail you sent
 

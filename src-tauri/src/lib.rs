@@ -1576,6 +1576,7 @@ command_groups! {
         integrations::email::commands::email_list_recent,
         integrations::email::commands::email_read_full,
         integrations::email::commands::email_open,
+        integrations::email::commands::email_mark_read,
         integrations::email::commands::email_pictures,
         integrations::email::commands::email_prepare_summary,
         integrations::email::commands::email_cancel,

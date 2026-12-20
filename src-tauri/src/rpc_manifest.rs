@@ -970,6 +970,16 @@ pub struct EmailPicturesArgs {
     pub proxy: Option<crate::proxy::ProxyConfig>,
 }
 
+/// Arguments for `email_mark_read`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EmailMessageArgs {
+    pub account: haruspex_services::email::auth::EmailAccount,
+    pub message_id: String,
+}
+
 /// Arguments for `email_forget_session`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -996,6 +1006,7 @@ typed_commands! {
     email_forget_session(AccountIdArgs) -> ();
     email_test_connection(EmailAccountArgs) -> ();
     email_test_smtp(EmailAccountArgs) -> ();
+    email_mark_read(EmailMessageArgs) -> ();
     email_pictures(EmailPicturesArgs) -> HashMap<String, String>;
     dav_discover_collections(DavAccountArgs) -> haruspex_services::dav::commands::DavCollections;
     google_sign_out(DavAccountArgs) -> ();

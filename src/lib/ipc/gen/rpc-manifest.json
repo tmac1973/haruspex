@@ -37,6 +37,15 @@
       ]
     },
     {
+      "name": "email_mark_read",
+      "args": "EmailMessageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailMessageArgs"
+      ]
+    },
+    {
       "name": "email_pictures",
       "args": "EmailPicturesArgs",
       "channel": null,
