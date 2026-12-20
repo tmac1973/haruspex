@@ -2,11 +2,14 @@
 	/**
 	 * Open, on an Important emails or Inbox row: the whole message, read from
 	 * IMAP. A message with an HTML part shows it formatted, or as text on request.
+	 * Its web pictures stay blank until Show pictures has Rust fetch them.
 	 */
 	import Modal from '#lib/components/Modal.svelte';
 	import HtmlEmail from '#lib/components/home/HtmlEmail.svelte';
 	import { emailCall, type ReaderEmailMessage } from '#lib/agent/tools/email.ts';
-	import type { EmailAccount } from '#lib/stores/settings.ts';
+	import { remotePictures } from '#lib/home/emailHtml.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import { getSettings, type EmailAccount } from '#lib/stores/settings.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
 	interface Props {
@@ -24,9 +27,32 @@
 	/** Show the text part even when there is HTML. */
 	let asText = $state(false);
 	const html = $derived(asText ? undefined : message?.html);
+	const webPictures = $derived(message?.html ? remotePictures(message.html) : []);
+	/** The web pictures Rust fetched, by address; null until asked for. */
+	let pictures = $state<Record<string, string> | null>(null);
+	let fetchingPictures = $state(false);
+	let picturesNote = $state<string | null>(null);
+
+	async function showPictures() {
+		const forId = messageId;
+		fetchingPictures = true;
+		picturesNote = null;
+		try {
+			const got = await rpc.email_pictures({ urls: webPictures, proxy: getSettings().proxy });
+			if (forId !== messageId) return;
+			pictures = got;
+			if (Object.keys(got).length === 0) picturesNote = 'None of the pictures could be loaded.';
+		} catch (e) {
+			if (forId === messageId) picturesNote = `Couldn't load the pictures: ${errMessage(e)}`;
+		} finally {
+			fetchingPictures = false;
+		}
+	}
 
 	$effect(() => {
 		const abort = new AbortController();
+		pictures = null;
+		picturesNote = null;
 		void emailCall<ReaderEmailMessage>('email_open', { account, messageId }, abort.signal)
 			.then((m) => (message = m))
 			.catch((e) => {
@@ -61,9 +87,12 @@
 			<dd>{new Date(message.date).toLocaleString()}</dd>
 		</dl>
 		{#if html}
-			<HtmlEmail {html} />
+			<HtmlEmail {html} pictures={pictures ?? undefined} />
 		{:else}
 			<pre class="body">{message.body}</pre>
+		{/if}
+		{#if picturesNote && html}
+			<p class="muted">{picturesNote}</p>
 		{/if}
 		{#if message.hasAttachments}
 			<p class="muted">It has attachments; open it in your mail app to see them.</p>
@@ -73,6 +102,17 @@
 		{#if message?.html}
 			<button type="button" class="btn toggle" onclick={() => (asText = !asText)}>
 				{asText ? 'Show formatted' : 'Show as text'}
+			</button>
+		{/if}
+		{#if html && webPictures.length && !pictures}
+			<button
+				type="button"
+				class="btn"
+				onclick={showPictures}
+				disabled={fetchingPictures}
+				title="Haruspex fetches them through Settings → Network's proxy. The sender may see that the message was opened."
+			>
+				{fetchingPictures ? 'Loading pictures…' : 'Show pictures'}
 			</button>
 		{/if}
 		{#if ondraft}

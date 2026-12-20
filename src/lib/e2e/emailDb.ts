@@ -1,6 +1,7 @@
 /**
  * One email account's INBOX, in memory, for the UI end-to-end tests: enough
- * of the email commands for Home's Inbox to list, page and open messages.
+ * of the email commands for Home's Inbox to list, page and open messages, and
+ * to show a message's web pictures.
  */
 import type { EmailListing, ReaderEmailMessage } from '#lib/agent/tools/email.ts';
 
@@ -60,9 +61,17 @@ export const EMAIL_DB: Record<string, (args: Args) => unknown> = {
 			references: [],
 			html:
 				uid % 2
-					? `<html><body><h1 style="color:#c40">Issue ${uid}</h1><p>Read <a href="https://example.com/a">the article</a>.</p><img src="https://track.example.com/p.gif" alt="tracker"><img alt="inline" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs="></body></html>`
+					? `<html><body><h1 style="color:#c40">Issue ${uid}</h1><p>Read <a href="https://example.com/a">the article</a>.</p><img src="https://images.example.com/banner.png" alt="Banner" width="120" height="30"><img src="https://track.example.com/p.gif" alt="tracker"><img alt="inline" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs="></body></html>`
 					: undefined
 		};
 	},
-	email_trash: () => null
+	email_trash: () => null,
+	// A 1×1 orange PNG for every web picture, as if each one fetched.
+	email_pictures: (a): Record<string, string> =>
+		Object.fromEntries(
+			((a?.urls as string[] | undefined) ?? []).map((url) => [
+				url,
+				'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP438AAAAQBAYDFKhhdAAAAAElFTkSuQmCC'
+			])
+		)
 };

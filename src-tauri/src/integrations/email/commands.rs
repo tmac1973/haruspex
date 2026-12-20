@@ -188,6 +188,17 @@ pub async fn email_open(
     .await
 }
 
+/// "Show pictures" in Home's email reader: the message's web pictures as
+/// `data:` addresses, by address, fetched through Settings → Network's proxy.
+/// A picture that can't be fetched is left out.
+#[tauri::command]
+pub async fn email_pictures(
+    urls: Vec<String>,
+    proxy: Option<crate::proxy::ProxyConfig>,
+) -> HashMap<String, String> {
+    haruspex_services::email::pictures::fetch_pictures(urls, proxy).await
+}
+
 /// Fetch a message and return the prepared `SummarizerInput` (body
 /// stripped of quotes and truncated to the summarizer cap). The
 /// actual LLM call lives in TypeScript so it reuses the existing

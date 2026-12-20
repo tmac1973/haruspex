@@ -959,6 +959,17 @@ pub struct EmailAccountArgs {
     pub account: haruspex_services::email::auth::EmailAccount,
 }
 
+/// Arguments for `email_pictures`.
+// No Serialize: `ProxyConfig` has none, and only its TypeScript is needed.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EmailPicturesArgs {
+    pub urls: Vec<String>,
+    #[ts(optional = nullable)]
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
 /// Arguments for `email_forget_session`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -985,6 +996,7 @@ typed_commands! {
     email_forget_session(AccountIdArgs) -> ();
     email_test_connection(EmailAccountArgs) -> ();
     email_test_smtp(EmailAccountArgs) -> ();
+    email_pictures(EmailPicturesArgs) -> HashMap<String, String>;
     dav_discover_collections(DavAccountArgs) -> haruspex_services::dav::commands::DavCollections;
     google_sign_out(DavAccountArgs) -> ();
     inference_acquire(InferenceAcquireArgs) -> TicketDto;

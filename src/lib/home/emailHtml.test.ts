@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { linkTarget, prepareEmailHtml } from './emailHtml.ts';
+import { linkTarget, prepareEmailHtml, remotePictures } from './emailHtml.ts';
 
-function parse(html: string): Document {
-	return new DOMParser().parseFromString(prepareEmailHtml(html), 'text/html');
+function parse(html: string, pictures?: Record<string, string>): Document {
+	return new DOMParser().parseFromString(prepareEmailHtml(html, pictures), 'text/html');
 }
 
 describe('prepareEmailHtml', () => {
@@ -42,6 +42,38 @@ describe('prepareEmailHtml', () => {
 		expect(b?.getAttribute('srcset')).toBeNull();
 		expect(b?.getAttribute('alt')).toBe('Logo');
 		expect(doc.querySelector('[background]')).toBeNull();
+	});
+
+	it('shows a web picture Rust fetched, and blanks the rest', () => {
+		const doc = parse(
+			'<img id="a" src=" https://x.test/a.png "><img id="b" src="//x.test/b.png"><img id="c" src="https://x.test/c.png">' +
+				'<table><tr><td id="d" background="https://x.test/bg.png"></td></tr></table>',
+			{
+				'https://x.test/a.png': 'data:image/png;base64,QQ==',
+				'https://x.test/b.png': 'data:image/png;base64,Qg==',
+				'https://x.test/bg.png': 'data:image/png;base64,Rw=='
+			}
+		);
+		expect(doc.getElementById('a')?.getAttribute('src')).toBe('data:image/png;base64,QQ==');
+		expect(doc.getElementById('b')?.getAttribute('src')).toBe('data:image/png;base64,Qg==');
+		expect(doc.getElementById('c')?.getAttribute('src')).toBeNull();
+		expect(doc.getElementById('d')?.getAttribute('background')).toBe('data:image/png;base64,Rw==');
+	});
+});
+
+describe('remotePictures', () => {
+	it('lists each web picture once, and nothing sent in the message', () => {
+		expect(
+			remotePictures(
+				'<img src="https://x.test/a.png"><img src="data:image/png;base64,AA"><img src="https://x.test/a.png">' +
+					'<picture><source src="//x.test/b.webp"></picture><img src="cid:logo"><img src="/relative.png">' +
+					'<table><tr><td background="http://x.test/bg.gif"></td></tr></table>'
+			)
+		).toEqual(['https://x.test/a.png', 'https://x.test/b.webp', 'http://x.test/bg.gif']);
+	});
+
+	it('finds none in a message without them', () => {
+		expect(remotePictures('<p>Hi</p>')).toEqual([]);
 	});
 });
 

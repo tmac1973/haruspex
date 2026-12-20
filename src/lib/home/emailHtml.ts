@@ -6,7 +6,8 @@
  * request leaves for a picture, a style sheet or a font on the web (they
  * tell the sender the mail was opened), and nothing refreshes the frame to
  * another page. Pictures sent inside the message come as `data:` addresses
- * from Rust and still show.
+ * from Rust and still show, and so do web pictures once the user asks for
+ * them and Rust has fetched them.
  */
 
 /** Elements that load, embed or run something; none of them is content. */
@@ -26,21 +27,66 @@ function isRemote(url: string | null): boolean {
 	return !!url && !url.trim().toLowerCase().startsWith('data:');
 }
 
-/** The document to put in the frame's `srcdoc`. */
-export function prepareEmailHtml(html: string): string {
+/** A picture's web address as written in the message, or null if it isn't one. */
+function webAddress(raw: string | null): string | null {
+	const url = raw?.trim() ?? '';
+	const full = url.startsWith('//') ? `https:${url}` : url;
+	return /^https?:\/\//i.test(full) ? full : null;
+}
+
+/** Elements whose `src` is a picture. */
+const PICTURES = 'img, source';
+
+/**
+ * The web pictures in a message, for "Show pictures": each address once, in
+ * the order they appear.
+ */
+export function remotePictures(html: string): string[] {
+	const doc = new DOMParser().parseFromString(html, 'text/html');
+	const urls = new Set<string>();
+	for (const el of doc.querySelectorAll(PICTURES)) {
+		const url = webAddress(el.getAttribute('src'));
+		if (url) urls.add(url);
+	}
+	for (const el of doc.querySelectorAll('[background]')) {
+		const url = webAddress(el.getAttribute('background'));
+		if (url) urls.add(url);
+	}
+	return [...urls];
+}
+
+/**
+ * The document to put in the frame's `srcdoc`. `pictures` maps a web picture's
+ * address to the `data:` address Rust fetched it as ("Show pictures"); a web
+ * picture without one is blanked.
+ */
+export function prepareEmailHtml(html: string, pictures: Record<string, string> = {}): string {
 	const doc = new DOMParser().parseFromString(html, 'text/html');
 	for (const el of doc.querySelectorAll(DROPPED)) el.remove();
+	const fetched = (raw: string | null) => {
+		const url = webAddress(raw);
+		return url ? pictures[url] : undefined;
+	};
 
 	for (const el of doc.querySelectorAll('*')) {
 		for (const attr of [...el.attributes]) {
 			if (attr.name.toLowerCase().startsWith('on')) el.removeAttribute(attr.name);
 		}
 		// Old-style backgrounds on tables and cells load like pictures.
-		if (isRemote(el.getAttribute('background'))) el.removeAttribute('background');
+		const background = el.getAttribute('background');
+		if (isRemote(background)) {
+			const data = fetched(background);
+			if (data) el.setAttribute('background', data);
+			else el.removeAttribute('background');
+		}
 	}
-	for (const img of doc.querySelectorAll('img, source')) {
+	for (const img of doc.querySelectorAll(PICTURES)) {
 		img.removeAttribute('srcset');
-		if (isRemote(img.getAttribute('src'))) img.removeAttribute('src');
+		const src = img.getAttribute('src');
+		if (!isRemote(src)) continue;
+		const data = fetched(src);
+		if (data) img.setAttribute('src', data);
+		else img.removeAttribute('src');
 	}
 
 	const policy = doc.createElement('meta');

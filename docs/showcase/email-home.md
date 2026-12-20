@@ -23,7 +23,7 @@ Read more: home, integrations
 
 ## Glance at your whole inbox
 
-When the important ones aren't enough, open the full inbox from the card without switching to your mail app. Newsletters and other HTML mail show formatted, with pictures from the web left out so senders can't tell you looked.
+When the important ones aren't enough, open the full inbox from the card without switching to your mail app. Newsletters and other HTML mail show formatted, with pictures from the web left out until you choose Show pictures, so senders can't tell you looked.
 
 Tab: Home
 Required settings: Settings → Integrations → Email → add an account; Home → Add card → Important emails…
