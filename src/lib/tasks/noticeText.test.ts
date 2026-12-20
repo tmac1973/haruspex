@@ -264,3 +264,23 @@ describe('a background song’s notice', () => {
 		);
 	});
 });
+
+describe('a background sound effect’s notice', () => {
+	it('is the answer Rust recorded, as core gives it word for word', () => {
+		const answer =
+			'Made 2 takes of "Door" (3 s, seeds 5, 6). Put ![Door 1](u1) ![Door 2](u2) in your answer.';
+		const sound: BackgroundTask = {
+			...base,
+			id: 'sound-1',
+			kind: 'sound',
+			label: 'Making Door',
+			state: 'done',
+			follower: 'rust',
+			result: { title: 'Door', answer, servedBy: '', takes: [] }
+		};
+		const { text, images } = noticeFor(sound);
+		expect(text).toBe(`Background task "Making Door" finished: ${answer}`);
+		expect(isTaskNotice(text)).toBe(true);
+		expect(images).toEqual([]);
+	});
+});

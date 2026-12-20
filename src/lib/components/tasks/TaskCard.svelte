@@ -11,6 +11,7 @@
 	import VideoTaskResult from '#lib/components/video/VideoTaskResult.svelte';
 	import ImageTaskResult from '#lib/components/tasks/ImageTaskResult.svelte';
 	import MusicTaskResult from '#lib/components/tasks/MusicTaskResult.svelte';
+	import SoundTaskResult from '#lib/components/tasks/SoundTaskResult.svelte';
 	import VideoGenResult from '#lib/components/tasks/VideoGenResult.svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { cancelTask, getTask, refreshTasks } from '#lib/tasks/store.svelte.ts';
@@ -24,7 +25,7 @@
 	}: { taskId: string; label: string; folded?: boolean } = $props();
 
 	/** Kinds whose finished result the answer shows as well. */
-	const SHOWN_IN_ANSWER = new Set(['image', 'music', 'video']);
+	const SHOWN_IN_ANSWER = new Set(['image', 'music', 'video', 'sound']);
 
 	const task = $derived(getTask(taskId));
 	const hidden = $derived(
@@ -78,6 +79,8 @@
 				<ImageTaskResult {task} />
 			{:else if task.kind === 'music' && task.result}
 				<MusicTaskResult {task} />
+			{:else if task.kind === 'sound' && task.result}
+				<SoundTaskResult {task} />
 			{:else if task.kind === 'video' && task.result}
 				<VideoGenResult {task} />
 			{:else}

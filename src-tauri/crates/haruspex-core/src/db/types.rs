@@ -75,6 +75,7 @@ pub enum TaskKind {
     Image,
     Music,
     Video,
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

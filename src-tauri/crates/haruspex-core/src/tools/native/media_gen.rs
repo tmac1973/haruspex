@@ -179,7 +179,8 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "title": { "type": "string", "description": "A short title for the player and the file." },
                     "path": { "type": "string", "description": "Also save it here, in the working folder, ending .wav. Several takes save as name-1.wav, name-2.wav, …" },
                     "overwrite": { "type": "boolean", "description": "Replace existing files. Default false." },
-                    "model": { "type": "string", "description": "The sound model to use, by name. Leave out to use the first in Settings." }
+                    "model": { "type": "string", "description": "The sound model to use, by name. Leave out to use the first in Settings." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for many takes on a slow model. The answer says it started, and the sounds arrive later as a notification. Default false." }
                 },
                 "required": ["prompt"]
             }),

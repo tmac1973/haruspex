@@ -314,6 +314,16 @@ pub fn notice_for(t: &BackgroundTask) -> Notice {
                 images: Vec::new(),
             }
         }
+        // A sound's result carries the answer its tool's blocking path gives.
+        (TaskKind::Sound, Some(r)) => {
+            return Notice {
+                text: format!(
+                    "{name} finished: {}",
+                    r.get("answer").and_then(Value::as_str).unwrap_or_default()
+                ),
+                images: Vec::new(),
+            }
+        }
         (TaskKind::Video, Some(r)) => {
             return Notice {
                 text: format!("{name} finished: {}", video_text(r)),
@@ -1031,6 +1041,22 @@ mod tests {
                  no sound). Put ![Waves]({url}) in your answer. It is only in the chat: no file \
                  was saved."
             )
+        );
+    }
+
+    #[test]
+    fn a_sound_notice_is_its_tools_answer() {
+        let sound = task(
+            TaskKind::Sound,
+            TaskState::Done,
+            json!({ "title": "Door", "answer": "Made \"Door\" (3 s, seed 5). Put ![Door](u) in \
+                    your answer.", "servedBy": "", "takes": [] }),
+            json!({}),
+        );
+        assert_eq!(
+            notice_for(&sound).text,
+            "Background task \"Thing\" finished: Made \"Door\" (3 s, seed 5). Put ![Door](u) in \
+             your answer."
         );
     }
 

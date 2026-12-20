@@ -30,6 +30,10 @@ You can ask for:
 - **What to leave out**: "no music, no voices".
 - **The same again with one change**: the seed is noted, so "the same, but with more echo" keeps the rest.
 
+## Make sound effects in the background
+
+Ask for sounds "in the background" (handy for many takes on a slow model) and the assistant carries on. They get a card with progress and **Cancel**, and are in the **Tasks** list (see the `chat-conversations` page). Then they play in the answer. If Haruspex closes first, the task fails; ask again.
+
 ## Save sound effects in a project
 
 With a working folder set in Chat, or in the Code tab, ask to save it: "save it as sfx/door.wav". Several takes are saved as `door-1.wav`, `door-2.wav` and so on. An existing file is kept unless you ask to replace it. Sounds are 16-bit WAV files; the player's **Save as…** button (the arrow) saves one where you choose.
