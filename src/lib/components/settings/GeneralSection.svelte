@@ -14,6 +14,8 @@
 	import DeferToolsSetting from '#lib/components/settings/DeferToolsSetting.svelte';
 	import BackgroundSetting from '#lib/components/settings/BackgroundSetting.svelte';
 	import KeepAwakeSetting from '#lib/components/settings/KeepAwakeSetting.svelte';
+	import RestoreBackupSetting from '#lib/components/settings/RestoreBackupSetting.svelte';
+	import { canRestoreHere } from '#lib/backup/restore.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 	let responseFormat = $state<ResponseFormat>(getSettings().responseFormat);
@@ -149,6 +151,12 @@
 		]}
 	/>
 </section>
+
+{#if canRestoreHere()}
+	<InstanceOnly>
+		<RestoreBackupSetting />
+	</InstanceOnly>
+{/if}
 
 <style>
 	.accent-hint {

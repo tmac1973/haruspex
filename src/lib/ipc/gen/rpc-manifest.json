@@ -983,6 +983,34 @@
       ]
     },
     {
+      "name": "backup_inspect",
+      "args": "BackupPathArgs",
+      "channel": null,
+      "ret": "BackupSummary",
+      "imports": [
+        "BackupPathArgs",
+        "BackupSummary"
+      ]
+    },
+    {
+      "name": "backup_restore_stage",
+      "args": "BackupPathArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "BackupPathArgs"
+      ]
+    },
+    {
+      "name": "backup_restore_outcome",
+      "args": null,
+      "channel": null,
+      "ret": "BackupRestoreOutcome | null",
+      "imports": [
+        "BackupRestoreOutcome"
+      ]
+    },
+    {
       "name": "secret_get",
       "args": "SecretKeyArgs",
       "channel": null,

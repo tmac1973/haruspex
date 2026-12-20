@@ -39,7 +39,7 @@ use crate::backup::{
 const FORMAT: u32 = 1;
 
 /// What a manifest says the archive is: one user, not a whole instance.
-const KIND: &str = "user";
+pub(crate) const KIND: &str = "user";
 
 /// The folder in the archive their `users/<id>/` goes in.
 const USER: &str = "user";

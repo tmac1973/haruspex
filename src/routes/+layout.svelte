@@ -61,6 +61,7 @@
 	import { startCardWatch } from '#lib/home/cardWatch.svelte.ts';
 	import { notifyCorePrEvents, watchCorePrRows } from '#lib/code/prWatch.ts';
 	import { startNotebookIndexer } from '#lib/notebooks/indexer.svelte.ts';
+	import { showRestoreOutcome } from '#lib/backup/restore.ts';
 	import NotebookPickerHost from '#lib/components/notebooks/NotebookPickerHost.svelte';
 	import RowMenuHost from '#lib/components/RowMenuHost.svelte';
 	import SelectionMenu from '#lib/components/notebooks/SelectionMenu.svelte';
@@ -612,6 +613,8 @@
 		startFetchedCards();
 		// Notebook semantic search's index, when Settings → Notebooks has it on.
 		startNotebookIndexer();
+		// How a restore staged in Settings → General went, once, after the restart.
+		void showRestoreOutcome().catch((e) => console.warn('restore outcome:', e));
 		// Guest chat, if Settings has it on. Rust starts it too, from the saved
 		// settings, so this usually finds it running; it mints the link's
 		// token the first time, and starts listening for what guests do.
