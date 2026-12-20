@@ -38,7 +38,8 @@ pub enum InferenceTlsMode {
 }
 
 /// The protocol a request speaks to its server.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum Wire {
     /// OpenAI chat completions: llama-server, OpenRouter, most servers.

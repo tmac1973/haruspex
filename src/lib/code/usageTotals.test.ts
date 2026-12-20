@@ -82,8 +82,8 @@ describe('callCostUsd', () => {
 
 describe('addSessionCall', () => {
 	const prices = { prompt: 0.001, completion: 0.002 };
-	const openrouter = { openrouter: true, prices: () => prices };
-	const local = { openrouter: false, prices: () => null };
+	const openrouter = { paid: true, prices: () => prices };
+	const local = { paid: false, prices: () => null };
 
 	it('prices the session’s own calls, and a sub-agent on its model, by the session', () => {
 		expect(addSessionCall(emptyUsage(), call(100, 10), openrouter).costUsd).toBeCloseTo(0.12);

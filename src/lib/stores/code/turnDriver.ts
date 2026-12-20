@@ -58,7 +58,7 @@ export function countSessionCall(
 ): void {
 	const descriptor = resolveBackendDescriptor(host.backend ?? undefined);
 	const session = {
-		openrouter: descriptor.kind === 'openrouter',
+		paid: descriptor.kind === 'openrouter' || descriptor.kind === 'anthropic',
 		prices: () => catalogPrices(getOpenRouterCatalog(), descriptor.modelId)
 	};
 	host.totals = addSessionCall(host.totals, usage, session, { subagent, ownModel });

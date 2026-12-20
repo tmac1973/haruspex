@@ -38,3 +38,21 @@ After **Probe connection** on `https://bedrock-runtime.us-west-2.amazonaws.com`,
 <!-- media: Settings → Inference after probing Amazon Bedrock, with the Model list open -->
 
 Read more: saved-servers, models
+
+## Run the assistant on Claude
+
+Connect the Anthropic API with a key from the Claude Console and pick a Claude model. Tool calls, pictures and reasoning effort all work, and Code sessions and jobs count what each call costs.
+
+Tab: Settings → Inference
+Required settings: Settings → Inference → Inference backend → Remote server (advanced)
+
+Prompt:
+
+> Read the failing test in this folder and fix the bug it points at.
+
+Example output:
+
+After **Probe connection** on `https://api.anthropic.com`, Settings → Inference shows **Detected: Anthropic** and **Model** lists IDs such as `claude-opus-5-5` and `claude-sonnet-5-5`, each with its 1M-token context. Settings → Inference → Model defaults → **Reasoning effort** offers the model's own levels, up to `max`.
+<!-- media: Settings → Inference after probing the Anthropic API, with the Model list open -->
+
+Read more: saved-servers, models

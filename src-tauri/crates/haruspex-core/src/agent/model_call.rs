@@ -128,6 +128,12 @@ fn build_request_body(
                 json!({ "effort": config.reasoning_effort }),
             );
         }
+        // Claude can't stop thinking; `none` asks the adapter for the least.
+        ReasoningMode::OpenrouterEffort { .. }
+            if config.descriptor.kind == BackendKind::Anthropic =>
+        {
+            body.insert("reasoning".into(), json!({ "effort": "none" }));
+        }
         _ => {}
     }
     Value::Object(body)
@@ -336,7 +342,7 @@ pub async fn call_model_with_overflow_retry(
             model: Some(config.descriptor.model_id.clone()),
             tls_mode: None,
             max_retries: Some(2),
-            wire: Default::default(),
+            wire: config.descriptor.kind.wire(),
         };
 
         // Acquire an InferenceQueue slot ONLY for the duration of the model HTTP call;
@@ -496,6 +502,27 @@ mod tests {
             let local = body(&config(BackendKind::Remote, sampling));
             assert!(local.get("top_k").is_some(), "{local}");
         }
+    }
+
+    /// Claude can't stop thinking: with thinking off it is sent `none`,
+    /// which the Messages adapter makes the lowest effort.
+    #[test]
+    fn anthropic_is_sent_its_effort_and_none_when_thinking_is_off() {
+        let mut cfg = config(BackendKind::Anthropic, SamplingSource::Profile);
+        cfg.descriptor.reasoning_mode = ReasoningMode::OpenrouterEffort {
+            effort: "high".into(),
+            mandatory: false,
+        };
+        cfg.reasoning_effort = "high".into();
+        cfg.thinking_enabled = true;
+        assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "high" }));
+        cfg.thinking_enabled = false;
+        assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "none" }));
+
+        let mut or = config(BackendKind::Openrouter, SamplingSource::Profile);
+        or.descriptor.reasoning_mode = cfg.descriptor.reasoning_mode.clone();
+        or.thinking_enabled = false;
+        assert!(body(&or).get("reasoning").is_none());
     }
 
     #[test]
