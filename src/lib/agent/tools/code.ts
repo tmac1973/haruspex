@@ -172,7 +172,8 @@ async function askAboutCommand(
 				reasons,
 				requester,
 				sessionId: opts.ctx.codeSessionId ?? null,
-				signal: opts.ctx.signal
+				signal: opts.ctx.signal,
+				sessionAllowed: opts.sessionKey != null
 			})
 		);
 	} catch (e) {

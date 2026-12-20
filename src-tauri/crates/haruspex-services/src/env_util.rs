@@ -90,6 +90,71 @@ fn validate_browser_path_override(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+/// Undo what an npm script put into Haruspex's own environment, so no
+/// child process inherits it. `main` calls it first, before any thread
+/// starts (`set_var` is not thread-safe).
+///
+/// `npm run tauri dev` starts the app as an npm script, and npm hands it
+/// a `PATH` led by `node_modules/.bin` of Haruspex's checkout and every
+/// folder above it, plus npm's `node-gyp-bin`, and exports `npm_*`
+/// variables and `INIT_CWD`. Every command a Code session ran then found
+/// Haruspex's own eslint, prettier and vitest through `which` and ran
+/// them, and the boundary check stopped each one as reaching outside the
+/// project; `npm_config_local_prefix` and `npm_config_engine_strict` from
+/// Haruspex's `.npmrc` reached the user's own `npm install` too.
+///
+/// Does nothing unless `npm_lifecycle_event` says an npm script started
+/// the app, so an installed app keeps the environment it was given.
+pub fn drop_npm_launch_env() {
+    let Some(fix) = npm_launch_fix(std::env::vars_os()) else {
+        return;
+    };
+    for var in fix.remove {
+        std::env::remove_var(var);
+    }
+    if let Some((var, value)) = fix.path {
+        std::env::set_var(var, value);
+    }
+}
+
+/// What [`drop_npm_launch_env`] changes, worked out from the variables.
+#[derive(Debug, Default, PartialEq)]
+struct NpmLaunchFix {
+    remove: Vec<std::ffi::OsString>,
+    /// `PATH` (by the name it has, `Path` on Windows) without npm's entries.
+    path: Option<(std::ffi::OsString, std::ffi::OsString)>,
+}
+
+fn npm_launch_fix(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Option<NpmLaunchFix> {
+    let vars: Vec<_> = vars.collect();
+    let get = |name: &str| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    get("npm_lifecycle_event")?;
+    let node = get("npm_node_execpath");
+    let mut fix = NpmLaunchFix::default();
+    for (key, value) in &vars {
+        let name = key.to_string_lossy();
+        let npm_node = name == "NODE" && node == Some(value);
+        if name.starts_with("npm_") || name == "INIT_CWD" || npm_node {
+            fix.remove.push(key.clone());
+        }
+    }
+    if let Some((key, value)) = vars.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH")) {
+        // npm puts its entries in front; the user's own come after, and a
+        // `node_modules/.bin` the user put on PATH themself is kept.
+        let kept: Vec<_> = std::env::split_paths(value)
+            .skip_while(|p| p.ends_with("node_modules/.bin") || p.ends_with("node-gyp-bin"))
+            .collect();
+        if let Ok(joined) = std::env::join_paths(kept) {
+            if &joined != value {
+                fix.path = Some((key.clone(), joined));
+            }
+        }
+    }
+    Some(fix)
+}
+
 /// One correction to apply to a child process's environment.
 ///
 /// Returned by [`appimage_env_fixes`]. The receiver types differ per
@@ -310,5 +375,82 @@ mod common_tests {
         assert_eq!(parse_log_level(" WARN "), Some(log::LevelFilter::Warn));
         assert_eq!(parse_log_level("warning"), Some(log::LevelFilter::Warn));
         assert_eq!(parse_log_level("invalid"), None);
+    }
+
+    fn os_vars(vars: &[(&str, String)]) -> impl Iterator<Item = (OsString, OsString)> {
+        vars.iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    fn path_of(dirs: &[&str]) -> String {
+        std::env::join_paths(dirs).unwrap().into_string().unwrap()
+    }
+
+    use std::ffi::OsString;
+
+    /// What `npm run tauri dev` hands the app, trimmed.
+    #[test]
+    fn an_npm_launch_loses_npms_path_entries_and_variables() {
+        let path = path_of(&[
+            "/src/haruspex/node_modules/.bin",
+            "/src/node_modules/.bin",
+            "/node_modules/.bin",
+            "/usr/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin",
+            "/home/me/.local/bin",
+            "/home/me/tool/node_modules/.bin",
+            "/usr/bin",
+        ]);
+        let vars = [
+            ("PATH", path),
+            ("npm_lifecycle_event", "tauri".to_string()),
+            ("npm_config_local_prefix", "/src/haruspex".to_string()),
+            ("npm_node_execpath", "/usr/bin/node".to_string()),
+            ("NODE", "/usr/bin/node".to_string()),
+            ("INIT_CWD", "/src/haruspex".to_string()),
+            ("HOME", "/home/me".to_string()),
+            ("EDITOR", "vi".to_string()),
+        ];
+        let fix = npm_launch_fix(os_vars(&vars)).unwrap();
+        let removed: Vec<_> = fix.remove.iter().map(|k| k.to_str().unwrap()).collect();
+        assert_eq!(
+            removed,
+            [
+                "npm_lifecycle_event",
+                "npm_config_local_prefix",
+                "npm_node_execpath",
+                "NODE",
+                "INIT_CWD"
+            ]
+        );
+        let kept = path_of(&[
+            "/home/me/.local/bin",
+            "/home/me/tool/node_modules/.bin",
+            "/usr/bin",
+        ]);
+        assert_eq!(fix.path, Some(("PATH".into(), kept.into())));
+    }
+
+    #[test]
+    fn without_an_npm_script_nothing_changes() {
+        let vars = [
+            ("PATH", path_of(&["/x/node_modules/.bin", "/usr/bin"])),
+            ("npm_config_prefix", "/home/me/.npm-global".to_string()),
+        ];
+        assert_eq!(npm_launch_fix(os_vars(&vars)), None);
+    }
+
+    #[test]
+    fn a_node_the_user_set_is_kept() {
+        let vars = [
+            ("npm_lifecycle_event", "tauri".to_string()),
+            ("npm_node_execpath", "/usr/bin/node".to_string()),
+            ("NODE", "/opt/node/bin/node".to_string()),
+            ("PATH", path_of(&["/usr/bin"])),
+        ];
+        let fix = npm_launch_fix(os_vars(&vars)).unwrap();
+        assert!(!fix.remove.iter().any(|k| k == "NODE"));
+        assert_eq!(fix.path, None);
     }
 }

@@ -41,4 +41,22 @@ describe('CommandApprovalModal', () => {
 		await fireEvent.click(screen.getByText('Deny'));
 		await there;
 	});
+
+	it('offers "Allow for this session" only where it would be remembered', async () => {
+		render(CommandApprovalModal);
+		const outside = askCommandApproval({
+			command: '/elsewhere/eslint src',
+			reasons: [{ label: 'outside the project', description: 'elsewhere' }],
+			sessionAllowed: false
+		});
+		await screen.findByText('/elsewhere/eslint src');
+		expect(screen.queryByText('Allow for this session')).toBeNull();
+		await fireEvent.click(screen.getByText('Allow once'));
+		expect(await outside).toBe('allow_once');
+
+		const risky = askCommandApproval({ command: 'rm -rf build', reasons: [] });
+		await screen.findByText('rm -rf build');
+		await fireEvent.click(screen.getByText('Allow for this session'));
+		expect(await risky).toBe('allow_session');
+	});
 });

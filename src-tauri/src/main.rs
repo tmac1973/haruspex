@@ -7,6 +7,11 @@ fn main() {
     // Windows it starts Python in its AppContainer).
     app_lib::command_sandbox_helper_if_asked();
 
+    // `npm run tauri dev` leaves Haruspex's node_modules/.bin on PATH and
+    // its npm config in the environment; no command the app runs gets them.
+    // Still on one thread, as `set_var` needs.
+    haruspex_services::env_util::drop_npm_launch_env();
+
     // Work around WebKitGTK DMA-BUF rendering bugs (blank/corrupted window)
     // on certain GPU/driver combinations. Safe to set unconditionally on Linux.
     #[cfg(target_os = "linux")]
