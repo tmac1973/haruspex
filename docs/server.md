@@ -242,6 +242,37 @@ docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
   ghcr.io/tmac1973/haruspex-server:latest backup /backups/haruspex.tar.gz
 ```
 
+### Run it with Compose
+
+The repository's
+`src-tauri/crates/haruspex-server/packaging/compose.yaml` holds the same
+`docker run` as above, with the data and the workspaces in two folders on
+the host. Put it in a folder of its own, with a `.env` file beside it:
+
+```bash
+HARUSPEX_HOSTNAME=myserver   # this computer's name
+RENDER_GID=992               # getent group render | cut -d: -f3
+VIDEO_GID=39                 # getent group video | cut -d: -f3
+# HARUSPEX_DATA=/srv/haruspex-data   (./data when unset)
+# HARUSPEX_WORK=/srv/haruspex-work   (./work when unset)
+```
+
+Make the two folders and hand them to uid 10001 before the first start,
+since a folder Docker makes for a mount belongs to root:
+
+```bash
+mkdir -p data work && sudo chown -R 10001:10001 data work
+docker compose run --rm --service-ports haruspex --pair laptop --admin
+docker compose up -d
+```
+
+For a server several people sign in to, run `docker compose run --rm
+haruspex add-user ann --admin` in place of `--pair`. Those commands need the
+server stopped (`docker compose stop`). To upgrade, `docker compose pull`
+and then `docker compose up -d`. Under Podman, follow the file's comments:
+`unmask=ALL` in place of the two `security_opt` lines and, rootless,
+`keep-groups` in place of the two group numbers.
+
 ### Upgrade
 
 Pull the new image and start a new container on the same volumes:
