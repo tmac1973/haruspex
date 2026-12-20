@@ -29,6 +29,8 @@ export const SECRET_FIELDS = new Set([
 	'remoteApiKey',
 	'remoteAccessToken',
 	'password',
+	// A backup's passphrase, handed to a restore.
+	'passphrase',
 	// A ComfyUI call's key.
 	'api_key',
 	// A backend descriptor or per-request override's Bearer API key.
