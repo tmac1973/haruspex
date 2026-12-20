@@ -109,6 +109,7 @@ fn descriptor(base_url: String, context_size: u32) -> BackendDescriptor {
         reasoning_effort: None,
         allow_parallel: true,
         parallel_slots: Some(4),
+        model_reasoning: Default::default(),
         lane_model: None,
     }
 }

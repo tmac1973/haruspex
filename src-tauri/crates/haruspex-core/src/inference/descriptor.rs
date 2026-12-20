@@ -123,6 +123,19 @@ pub struct BackendOverride {
     pub discovered: Option<DiscoveredCaps>,
 }
 
+/// A model's own reasoning choice, saved with it in Settings (a saved
+/// server's model, or a local model by file name). A `None` takes Settings →
+/// Inference → Model defaults; a turn's own choice outranks both.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelReasoning {
+    #[ts(optional = nullable)]
+    pub thinking: Option<bool>,
+    #[ts(optional = nullable)]
+    pub effort: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +164,9 @@ pub struct BackendDescriptor {
     pub allow_parallel: bool,
     pub parallel_slots: Option<u32>,
     pub lane_model: Option<String>,
+    /// The resolved model's own reasoning choice; see [`ModelReasoning`].
+    #[serde(default)]
+    pub model_reasoning: ModelReasoning,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -210,6 +226,10 @@ pub struct ResolveDescriptorInput {
     pub openrouter_reasoning: Option<OpenRouterReasoningInfo>,
     #[serde(default)]
     pub r#override: Option<BackendOverride>,
+    /// The resolved model's own reasoning choice, carried onto the descriptor.
+    /// `desired_reasoning_effort` should already prefer its effort.
+    #[serde(default)]
+    pub model_reasoning: ModelReasoning,
 }
 
 impl Default for ResolveDescriptorInput {
@@ -235,6 +255,7 @@ impl Default for ResolveDescriptorInput {
             desired_reasoning_effort: None,
             openrouter_reasoning: None,
             r#override: None,
+            model_reasoning: ModelReasoning::default(),
         }
     }
 }
@@ -524,23 +545,26 @@ pub fn resolve_backend_descriptor(
     input: &ResolveDescriptorInput,
     secrets: Option<&dyn SecretStore>,
 ) -> BackendDescriptor {
-    if let Some(ov) = input
+    let mut d = if let Some(ov) = input
         .r#override
         .as_ref()
         .filter(|o| !o.base_url.trim().is_empty())
     {
-        return resolve_override_descriptor(input, ov, secrets);
-    }
-    let remote_base = if input.mode == "remote" {
-        normalize_base_url(&input.remote_base_url)
+        resolve_override_descriptor(input, ov, secrets)
     } else {
-        String::new()
+        let remote_base = if input.mode == "remote" {
+            normalize_base_url(&input.remote_base_url)
+        } else {
+            String::new()
+        };
+        if remote_base.is_empty() {
+            resolve_local_descriptor(input)
+        } else {
+            resolve_remote_descriptor(input, &remote_base, secrets)
+        }
     };
-    if remote_base.is_empty() {
-        resolve_local_descriptor(input)
-    } else {
-        resolve_remote_descriptor(input, &remote_base, secrets)
-    }
+    d.model_reasoning = input.model_reasoning.clone();
+    d
 }
 
 fn resolve_local_descriptor(input: &ResolveDescriptorInput) -> BackendDescriptor {
@@ -589,6 +613,7 @@ fn resolve_local_descriptor(input: &ResolveDescriptorInput) -> BackendDescriptor
         reasoning_effort: traits.and_then(|t| t.effort),
         allow_parallel: slots > 1,
         parallel_slots: Some(slots),
+        model_reasoning: Default::default(),
         lane_model: None,
     }
 }
@@ -693,6 +718,7 @@ fn resolve_remote_descriptor(
         reasoning_effort,
         allow_parallel: input.allow_parallel_inference,
         parallel_slots,
+        model_reasoning: Default::default(),
         lane_model: if parallel_slots.is_some() {
             Some(model_id)
         } else {
@@ -805,6 +831,7 @@ fn resolve_override_descriptor(
             .map(|p| p > 1)
             .unwrap_or(input.allow_parallel_inference),
         parallel_slots: parallel,
+        model_reasoning: Default::default(),
         lane_model: parallel.map(|_| model_id),
     }
 }
@@ -814,10 +841,14 @@ fn resolve_override_descriptor(
 /// What Settings saved about one model on one server (`remoteServers`, kept
 /// by `src/lib/stores/savedServers.ts`): its probed or typed vision and
 /// context size. Both `None` when the server or model isn't saved.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedModelFacts {
     pub vision: Option<bool>,
     pub context_size: Option<u32>,
+    /// What a probe said about the model's reasoning (`reasoningCaps`).
+    pub reasoning_caps: Option<RemoteReasoningCaps>,
+    /// The user's own choice for the model (`thinking`, `effort`).
+    pub reasoning: ModelReasoning,
 }
 
 /// A saved server's key, as `serverKey` in `savedServers.ts` makes it: no
@@ -863,7 +894,43 @@ pub fn saved_model_facts(
             .and_then(|v| v.as_u64())
             .filter(|&n| n > 0)
             .map(|n| n.min(u32::MAX as u64) as u32),
+        reasoning_caps: facts
+            .and_then(|f| f.get("reasoningCaps"))
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        reasoning: model_reasoning_of(facts),
     }
+}
+
+/// The `thinking` and `effort` an entry saved (a saved server's model, or a
+/// local model in `localModelReasoning`); a blank effort is none.
+fn model_reasoning_of(entry: Option<&serde_json::Value>) -> ModelReasoning {
+    ModelReasoning {
+        thinking: entry
+            .and_then(|f| f.get("thinking"))
+            .and_then(|v| v.as_bool()),
+        effort: entry
+            .and_then(|f| f.get("effort"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from),
+    }
+}
+
+/// The reasoning choice Settings saved for the local model `filename`
+/// (`localModelReasoning` in the inference section).
+pub fn local_model_reasoning(
+    inference: Option<&serde_json::Value>,
+    filename: &str,
+) -> ModelReasoning {
+    let filename = filename.trim();
+    if filename.is_empty() {
+        return ModelReasoning::default();
+    }
+    model_reasoning_of(
+        inference
+            .and_then(|v| v.get("localModelReasoning"))
+            .and_then(|m| m.get(filename)),
+    )
 }
 
 /// The Settings backend, from the settings in `db`.
@@ -927,7 +994,7 @@ pub fn resolve_override_from_db(
             (!id.is_empty()).then(|| id.to_string())
         });
 
-    let remote_reasoning = backend
+    let probed_reasoning = backend
         .and_then(|v| v.get("remoteReasoning"))
         .and_then(|v| serde_json::from_value::<RemoteReasoningCaps>(v.clone()).ok());
     let remote_sampling = backend
@@ -950,6 +1017,9 @@ pub fn resolve_override_from_db(
     } else {
         SavedModelFacts::default()
     };
+    // What the probe saved for the active model, ahead of the last probe's
+    // caps: those may be another model's after Saved servers → Use.
+    let remote_reasoning = active_facts.reasoning_caps.clone().or(probed_reasoning);
     let vision = active_facts.vision != Some(false);
     let context_size = active_facts
         .context_size
@@ -975,8 +1045,22 @@ pub fn resolve_override_from_db(
         .and_then(|v| v.as_u64())
         .map(|n| n as u32)
         .unwrap_or(1);
-    let desired_reasoning_effort =
-        get_str(inf_section.as_ref(), "reasoningEffort").filter(|s| !s.is_empty());
+    // The model a turn will run on, and so whose saved reasoning choice
+    // applies: the override's, else the Settings model (`modelReasoningFor`
+    // in descriptor.ts).
+    let ov = ov.filter(|o| !o.base_url.trim().is_empty());
+    let ov_facts =
+        ov.map(|o| saved_model_facts(backend, &o.base_url, o.model_id.as_deref().unwrap_or("")));
+    let model_reasoning = match (&ov_facts, remote_mode) {
+        (Some(f), _) => f.reasoning.clone(),
+        // Remote with a blank URL runs the local model, as in descriptor.ts.
+        (None, true) if !remote_base_url.trim().is_empty() => active_facts.reasoning.clone(),
+        (None, _) => local_model_reasoning(inf_section.as_ref(), &active_local_model_filename),
+    };
+    let desired_reasoning_effort = model_reasoning
+        .effort
+        .clone()
+        .or_else(|| get_str(inf_section.as_ref(), "reasoningEffort").filter(|s| !s.is_empty()));
     let lean_mode = ui_section
         .as_ref()
         .and_then(|v| v.get("leanMode"))
@@ -1001,15 +1085,29 @@ pub fn resolve_override_from_db(
         lean_mode,
         desired_reasoning_effort,
         vision,
-        r#override: ov.map(|ov| {
-            let facts =
-                saved_model_facts(backend, &ov.base_url, ov.model_id.as_deref().unwrap_or(""));
+        r#override: ov.zip(ov_facts).map(|(ov, facts)| {
+            // A job saved before its model was probed carries no reasoning
+            // caps; the ones the probe saved for the model stand in.
+            let discovered = match (ov.discovered.clone(), facts.reasoning_caps) {
+                (Some(d), caps) => Some(DiscoveredCaps {
+                    reasoning: d.reasoning.or(caps),
+                    ..d
+                }),
+                (None, Some(caps)) => Some(DiscoveredCaps {
+                    reasoning: Some(caps),
+                    sampling: None,
+                    parallel: None,
+                }),
+                (None, None) => None,
+            };
             BackendOverride {
                 context_size: ov.context_size.filter(|&n| n > 0).or(facts.context_size),
                 vision_supported: ov.vision_supported.or(facts.vision),
+                discovered,
                 ..ov.clone()
             }
         }),
+        model_reasoning,
         ..Default::default()
     };
     resolve_backend_descriptor(&input, Some(secrets))
@@ -1334,6 +1432,106 @@ mod tests {
             model_id: Some("flash".into()),
             ..Default::default()
         }
+    }
+
+    /// Settings where each model carries its own reasoning choice: Claude on a
+    /// saved server, and a local Qwen 3.8 by file name.
+    fn db_with_model_reasoning(mode: &str) -> crate::db::InstanceDb {
+        let db = crate::db::InstanceDb::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({
+                "thinkingEnabled": true,
+                "reasoningEffort": "max",
+                "activeLocalModelFilename": "unsloth-Qwen3.8-27B-IQ4_NL.gguf",
+                "localModelReasoning": {
+                    "unsloth-Qwen3.8-27B-IQ4_NL.gguf": { "thinking": null, "effort": "low" }
+                },
+                "inferenceBackend": {
+                    "mode": mode,
+                    "remoteBaseUrl": "https://api.anthropic.com",
+                    "remoteModelId": "claude-sonnet-5-5",
+                    "remoteBackendKind": "anthropic",
+                    "remoteReasoning": null,
+                    "remoteServers": [{
+                        "url": "https://api.anthropic.com",
+                        "models": {
+                            "claude-sonnet-5-5": {
+                                "contextSize": 1000000,
+                                "thinking": false,
+                                "effort": "medium",
+                                "reasoningCaps": {
+                                    "supported": true,
+                                    "default_enabled": true,
+                                    "toggle": "effort",
+                                    "kwarg": null,
+                                    "effort_levels": ["low", "medium", "high", "xhigh", "max"],
+                                    "default_effort": "high"
+                                }
+                            },
+                            "claude-haiku-5-5": { "effort": "" }
+                        }
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn a_saved_models_own_reasoning_outranks_model_defaults() {
+        let db = db_with_model_reasoning("remote");
+        let d = resolve_descriptor_from_db(&db, &MemorySecretStore::new());
+        assert_eq!(d.kind, BackendKind::Anthropic);
+        assert_eq!(
+            d.model_reasoning,
+            ModelReasoning {
+                thinking: Some(false),
+                effort: Some("medium".into())
+            }
+        );
+        // The caps the probe saved for the model drive its effort, though
+        // the last probe's (`remoteReasoning`) are gone.
+        assert_eq!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                effort: "medium".into(),
+                mandatory: false
+            }
+        );
+        assert_eq!(d.reasoning_effort.map(|c| c.levels.len()), Some(5));
+    }
+
+    #[test]
+    fn a_local_model_takes_its_reasoning_by_file_name() {
+        let db = db_with_model_reasoning("local");
+        let d = resolve_descriptor_from_db(&db, &MemorySecretStore::new());
+        assert_eq!(d.kind, BackendKind::Local);
+        assert_eq!(d.model_reasoning.effort.as_deref(), Some("low"));
+        assert_eq!(d.model_reasoning.thinking, None);
+    }
+
+    #[test]
+    fn an_override_takes_its_models_reasoning_and_saved_caps() {
+        let db = db_with_model_reasoning("local");
+        let ov = BackendOverride {
+            base_url: "https://api.anthropic.com/v1".into(),
+            model_id: Some("claude-sonnet-5-5".into()),
+            ..Default::default()
+        };
+        let d = resolve_override_from_db(&db, &MemorySecretStore::new(), Some(&ov));
+        assert_eq!(d.kind, BackendKind::Anthropic);
+        assert_eq!(d.model_reasoning.thinking, Some(false));
+        assert!(d.reasoning_supported, "the saved caps stand in for a probe");
+        // A blank effort saved for a model is none: Model defaults apply.
+        let haiku = BackendOverride {
+            model_id: Some("claude-haiku-5-5".into()),
+            ..ov
+        };
+        let d = resolve_override_from_db(&db, &MemorySecretStore::new(), Some(&haiku));
+        assert_eq!(d.model_reasoning, ModelReasoning::default());
     }
 
     #[test]

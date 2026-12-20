@@ -108,12 +108,16 @@ describe('probedModelCaps', () => {
 	};
 
 	it('returns positive context sizes and explicit vision flags', () => {
-		expect(probedModelCaps(base)).toEqual({ contextSize: 32768, vision: true });
-		expect(probedModelCaps({ ...base, context_size: 0, vision_supported: false })).toEqual({
+		expect(probedModelCaps(base)).toMatchObject({ contextSize: 32768, vision: true });
+		expect(probedModelCaps({ ...base, context_size: 0, vision_supported: false })).toMatchObject({
 			contextSize: null,
 			vision: false
 		});
-		expect(probedModelCaps(undefined)).toEqual({ contextSize: null, vision: null });
+		expect(probedModelCaps(undefined)).toEqual({
+			contextSize: null,
+			vision: null,
+			reasoningCaps: null
+		});
 	});
 });
 

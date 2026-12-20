@@ -22,25 +22,25 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 
 At 16 GB, Qwen4 (a 26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, Qwen 3.6 35B-A3B (smaller download) and Qwen 3.8 27B are options.
 
-Games run worse while Haruspex uses the GPU.
+Games run worse while it uses the GPU.
 
 ## Download, switch or delete a model
 
-Settings → Inference → Models lists each model's size with **Download**, **Use** or **Delete**; the active one is marked **active**. One download runs at a time.
+Settings → Inference → Models lists each model's size with **Download**, **Use** or **Delete**, and marks the active one. One download runs at a time.
 
 To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**. A model dropped from the list still runs while on disk.
 
-**Multi-token prediction** appears for models that support it: faster replies, same output, more VRAM, applied on restart. The wizard skips it when VRAM is tight. Turn it off if output looks wrong.
+**Multi-token prediction** appears for models that support it: faster replies, same output, more VRAM, applied on restart. The wizard skips it when VRAM is tight. Turn it off if output is wrong.
 
 ## Context size: how long a conversation can be
 
 Settings → Inference → Context Size sets how much of the conversation the model can see at once: 32K (the default), 64K, 128K or 256K. Bigger needs more VRAM; changing it restarts the model after any reply. Sizes your GPU can't hold are greyed out.
 
 - **Let models use system RAM** (off by default) unlocks larger sizes. See below.
-- **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow down.
+- **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow.
 - **KV cache quantization** (`q8_0` default): `q4_0` halves context memory for dense models; `f16` leaves it uncompressed.
 
-Haruspex summarises older parts of long chats and Code sessions to fit. If a new chat says the context is too small for its instructions and tools, raise it.
+Haruspex summarises older parts of long chats and Code sessions. If a new chat says the context is too small for its tools, raise it.
 
 ## Run a model bigger than your VRAM
 
@@ -57,14 +57,16 @@ A reply that hits the limit is reported; a file is never half-written.
 
 ## Reasoning (thinking)
 
-In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code session or a job can override):
+In Settings → Inference → Model defaults:
 
-- **Reasoning mode** (on by default) lets the model think before it answers. It helps with code and multi-step tasks but uses more context.
-- **Reasoning effort** (default medium) sets how long it thinks; models without effort levels ignore it. A high level can make a long coding task run out of room.
+- **Reasoning mode** (on by default) lets the model think before answering. It helps code and multi-step tasks but uses more context.
+- **Reasoning effort** (default medium) sets how long it thinks; a model ignores levels it lacks. High levels can run long coding tasks out of room.
+
+Each model can override both in Settings → Inference → Models or Saved servers; a Think toggle, Code session or job still wins. The badge shows it (**think: max**).
 
 ## Use your own server
 
-If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
+For an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
 Pick a saved **Server URL** or **Another server…**, add an **API Key** if needed, and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support. If it lists no models, type the model ID. Each server keeps its key and what it learned per model; for that, Amazon Bedrock and Anthropic see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles parallel requests.
 
@@ -76,7 +78,7 @@ The built-in model server answers only Haruspex; to share a model, run your own.
 
 ## OpenRouter (cloud)
 
-**OpenRouter (cloud)** gives access to hundreds of large hosted models. **Your prompts and the model's answers leave your device** and are handled by OpenRouter and the model provider under their privacy policies. It is off by default and labelled while in use.
+**OpenRouter (cloud)** runs hundreds of large hosted models. **Your prompts and the model's answers leave your device** and are handled by OpenRouter and the model provider under their privacy policies. It is off by default and labelled while in use.
 
 Add an API key from openrouter.ai/keys, press **Load models**, and pick one. Keep **Only show models that support tool calling** on; the assistant needs tools.
 
@@ -84,7 +86,7 @@ A reasoning model's conversation stays with the provider that wrote its reasonin
 
 ## Different models for different jobs
 
-Each job can use its own model or server, so a heavy job can use a big remote model while Chat stays local. See the `jobs` page.
+Each job can use its own model or server, such as a big remote model while Chat stays local. See the `jobs` page.
 
 ## Features that need a bigger model
 

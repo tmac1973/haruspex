@@ -485,7 +485,11 @@ impl PipelineContext {
         )
         .ok()
         .flatten();
-        let policy = reasoning_policy(self.job.model_advanced.as_deref(), inference.as_ref());
+        let policy = reasoning_policy(
+            self.job.model_advanced.as_deref(),
+            &cfg.descriptor.model_reasoning,
+            inference.as_ref(),
+        );
         if let Some(on) = policy.thinking {
             cfg.thinking_enabled = on;
         }
@@ -634,10 +638,12 @@ pub struct ReasoningPolicy {
     pub effort: Option<String>,
 }
 
-/// Resolve a job's `model_advanced` JSON against Settings → Inference: the
-/// job's own choice where it made one, the global setting where it inherits.
+/// Resolve a job's `model_advanced` JSON against its model and Settings →
+/// Inference: the job's own choice where it made one, then the model's own
+/// (`model`, saved with it in Settings), then Model defaults.
 pub fn reasoning_policy(
     model_advanced: Option<&str>,
+    model: &crate::inference::ModelReasoning,
     inference: Option<&Value>,
 ) -> ReasoningPolicy {
     let advanced: Value = model_advanced
@@ -657,9 +663,12 @@ pub fn reasoning_policy(
         thinking: match mode {
             "on" => Some(true),
             "off" => Some(false),
-            _ => setting("thinkingEnabled").and_then(Value::as_bool),
+            _ => model
+                .thinking
+                .or_else(|| setting("thinkingEnabled").and_then(Value::as_bool)),
         },
         effort: job_effort
+            .or(model.effort.as_deref())
             .or_else(|| {
                 setting("reasoningEffort")
                     .and_then(Value::as_str)
@@ -799,9 +808,33 @@ mod tests {
     fn a_job_that_inherits_takes_the_inference_settings() {
         let settings = json!({ "thinkingEnabled": false, "reasoningEffort": "low" });
         assert_eq!(
-            reasoning_policy(None, Some(&settings)),
+            reasoning_policy(None, &Default::default(), Some(&settings)),
             ReasoningPolicy {
                 thinking: Some(false),
+                effort: Some("low".into())
+            }
+        );
+    }
+
+    #[test]
+    fn a_models_own_reasoning_sits_between_the_job_and_the_settings() {
+        let settings = json!({ "thinkingEnabled": true, "reasoningEffort": "max" });
+        let model = crate::inference::ModelReasoning {
+            thinking: Some(false),
+            effort: Some("medium".into()),
+        };
+        assert_eq!(
+            reasoning_policy(None, &model, Some(&settings)),
+            ReasoningPolicy {
+                thinking: Some(false),
+                effort: Some("medium".into())
+            }
+        );
+        let advanced = json!({ "reasoning": { "mode": "on", "effort": "low" } }).to_string();
+        assert_eq!(
+            reasoning_policy(Some(&advanced), &model, Some(&settings)),
+            ReasoningPolicy {
+                thinking: Some(true),
                 effort: Some("low".into())
             }
         );
@@ -812,7 +845,7 @@ mod tests {
         let settings = json!({ "thinkingEnabled": false, "reasoningEffort": "low" });
         let advanced = json!({ "reasoning": { "mode": "on", "effort": "high" } }).to_string();
         assert_eq!(
-            reasoning_policy(Some(&advanced), Some(&settings)),
+            reasoning_policy(Some(&advanced), &Default::default(), Some(&settings)),
             ReasoningPolicy {
                 thinking: Some(true),
                 effort: Some("high".into())
@@ -820,7 +853,7 @@ mod tests {
         );
         // The older shape: the mode alone, as a string.
         assert_eq!(
-            reasoning_policy(Some(r#"{"reasoning":"off"}"#), None).thinking,
+            reasoning_policy(Some(r#"{"reasoning":"off"}"#), &Default::default(), None).thinking,
             Some(false)
         );
     }
@@ -878,9 +911,12 @@ mod tests {
 
     #[test]
     fn with_nothing_stored_the_turn_keeps_its_defaults() {
-        assert_eq!(reasoning_policy(None, None), ReasoningPolicy::default());
         assert_eq!(
-            reasoning_policy(Some("not json"), None),
+            reasoning_policy(None, &Default::default(), None),
+            ReasoningPolicy::default()
+        );
+        assert_eq!(
+            reasoning_policy(Some("not json"), &Default::default(), None),
             ReasoningPolicy::default()
         );
     }

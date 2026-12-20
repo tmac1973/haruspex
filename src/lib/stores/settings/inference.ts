@@ -77,6 +77,19 @@ export function forgetModel(url: string, modelId: string): void {
 	changeServers((cfg) => withoutModel(cfg, url, modelId));
 }
 
+/** Save how a local model reasons (by file name); both null forgets it. */
+export function setLocalModelReasoning(
+	filename: string,
+	r: { thinking: boolean | null; effort: string | null }
+): void {
+	const name = filename.trim();
+	if (!name) return;
+	const all = { ...(getSettings().localModelReasoning ?? {}) };
+	if (r.thinking === null && !r.effort) delete all[name];
+	else all[name] = { thinking: r.thinking, effort: r.effort || null };
+	commit({ ...getSettings(), localModelReasoning: all });
+}
+
 // --- API key store -------------------------------------------------------
 
 /**
@@ -109,16 +122,55 @@ export function getChatTemplateKwargs(
 ): Record<string, unknown> {
 	const mode = descriptor.reasoningMode;
 	if (mode.kind !== 'template-kwarg') return {};
-	const thinking = thinkingOverride ?? getSettings().thinkingEnabled;
-	const kwargs: Record<string, unknown> = { [mode.kwarg]: thinking };
+	const { thinking, effort: modelEffort } = turnReasoning(descriptor);
+	const on = thinkingOverride ?? thinking;
+	const kwargs: Record<string, unknown> = { [mode.kwarg]: on };
 	// Effort lives inside the template's thinking branch — with reasoning off
 	// there is no block for it to shape, so sending it would be noise.
 	const caps = descriptor.reasoningEffort;
-	if (thinking && caps?.transport === 'template-kwarg' && caps.kwarg) {
-		const effort = resolveEffort(caps, effortOverride);
+	if (on && caps?.transport === 'template-kwarg' && caps.kwarg) {
+		const effort = resolveEffort(caps, effortOverride ?? modelEffort);
 		if (effort !== null) kwargs[caps.kwarg] = effort;
 	}
 	return kwargs;
+}
+
+/**
+ * What a turn on `descriptor` reasons with when the turn names nothing: the
+ * model's own choice (saved in Settings → Inference → Saved servers, or
+ * Settings → Models), then Settings → Inference → Model defaults. A Shell
+ * tab's Think toggle, a Code session's effort or a job's own choice outranks
+ * it.
+ */
+export function turnReasoning(descriptor: Pick<BackendDescriptor, 'modelReasoning'> | null): {
+	thinking: boolean;
+	effort: string | null;
+} {
+	const s = getSettings();
+	const own = descriptor?.modelReasoning;
+	return {
+		thinking: own?.thinking ?? s.thinkingEnabled,
+		effort: own?.effort || s.reasoningEffort
+	};
+}
+
+/**
+ * How a turn on `descriptor` that chooses nothing will reason, for the status
+ * badge: `'off'`, the effort level sent (or the model's own default), or null
+ * when the model doesn't reason or names no level. Claude can't stop thinking,
+ * so off is its lowest level.
+ */
+export function reasoningInUse(descriptor: BackendDescriptor): string | null {
+	const mode = descriptor.reasoningMode;
+	if (mode.kind === 'none') return null;
+	const { thinking, effort } = turnReasoning(descriptor);
+	if (!thinking && !(mode.kind === 'openrouter-effort' && mode.mandatory)) {
+		return descriptor.kind === 'anthropic' ? 'low' : 'off';
+	}
+	const caps = descriptor.reasoningEffort;
+	const level = resolveEffort(caps, effort);
+	if (level) return level;
+	return mode.kind === 'openrouter-effort' ? mode.effort : (caps?.modelDefault ?? null);
 }
 
 /**
@@ -163,13 +215,16 @@ export function getOpenRouterReasoningParam(
 ): { effort: string } | null {
 	const mode = descriptor.reasoningMode;
 	if (mode.kind !== 'openrouter-effort') return null;
-	const thinking = thinkingOverride ?? getSettings().thinkingEnabled;
+	const own = turnReasoning(descriptor);
+	const thinking = thinkingOverride ?? own.thinking;
 	if (!thinking && !mode.mandatory) {
 		return { effort: 'none' };
 	}
-	// A per-turn override (a job's own level) outranks what the descriptor
-	// resolved from the global setting; an unadvertised level falls back to it.
-	return { effort: resolveEffort(descriptor.reasoningEffort, effortOverride) ?? mode.effort };
+	// A per-turn override (a job's own level) outranks the model's own, then
+	// Model defaults; an unadvertised level falls back to the descriptor's.
+	return {
+		effort: resolveEffort(descriptor.reasoningEffort, effortOverride ?? own.effort) ?? mode.effort
+	};
 }
 
 /**

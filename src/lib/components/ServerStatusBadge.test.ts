@@ -5,6 +5,7 @@ import { getServerState, type ServerState } from '#lib/stores/llamaServer.svelte
 import { getModelInView, type ModelInView } from '#lib/stores/modelInView.svelte.ts';
 import { getLiveSettings, getSettings, type AppSettings } from '#lib/stores/settings.ts';
 import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
+import { statusBadge } from '#lib/components/serverStatusBadge.ts';
 
 // The real store module imports Tauri IPC and event listeners; the badge
 // only needs getServerState(), so mock the whole module with just that.
@@ -62,6 +63,33 @@ describe('ServerStatusBadge', () => {
 		});
 		render(ServerStatusBadge);
 		screen.getByText('Ready · qwen3.6-35b-a3b-ud');
+	});
+
+	it('names how the model reasons once it is working', () => {
+		const settings = getLiveSettings();
+		const ready = statusBadge(
+			{ kind: 'settings' },
+			{ port: 8765, status: 'ready' },
+			settings,
+			'max'
+		);
+		expect(ready.label).toBe('Ready · qwen3.5-9b · think: max');
+		expect(ready.title).toContain('Reasoning: max');
+		const starting = statusBadge(
+			{ kind: 'settings' },
+			{ port: 8765, status: 'starting' },
+			settings,
+			'max'
+		);
+		expect(starting.label).toBe('Starting · qwen3.5-9b…');
+		// A job may choose its own, so its model is named without it.
+		const job = statusBadge(
+			{ kind: 'override', backend: gpuBox },
+			{ port: 8765, status: 'ready' },
+			settings,
+			'max'
+		);
+		expect(job.label).not.toContain('think');
 	});
 
 	it('names the local model while starting', () => {

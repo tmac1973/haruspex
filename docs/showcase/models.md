@@ -52,7 +52,7 @@ Prompt:
 
 Example output:
 
-After **Probe connection** on `https://api.anthropic.com`, Settings → Inference shows **Detected: Anthropic** and **Model** lists IDs such as `claude-opus-5-5` and `claude-sonnet-5-5`, each with its 1M-token context. Settings → Inference → Model defaults → **Reasoning effort** offers the model's own levels, up to `max`.
+After **Probe connection** on `https://api.anthropic.com`, Settings → Inference shows **Detected: Anthropic** and **Model** lists IDs such as `claude-opus-5-5` and `claude-sonnet-5-5`, each with its 1M-token context. The **Reasoning** list by each model in Settings → Inference → Saved servers offers its own levels, up to `max`.
 <!-- media: Settings → Inference after probing the Anthropic API, with the Model list open -->
 
 Read more: saved-servers, models

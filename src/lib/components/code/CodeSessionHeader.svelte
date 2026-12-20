@@ -21,7 +21,7 @@
 	import { folderName } from '#lib/code/sessionList.ts';
 	import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
-	import { getLiveSettings } from '#lib/stores/settings.ts';
+	import { getLiveSettings, turnReasoning } from '#lib/stores/settings.ts';
 	import { setRepoTrusted } from '#lib/skills/project.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -34,17 +34,19 @@
 	// Read live so a session following Settings re-resolves when Settings
 	// changes model; the descriptor itself reads settings untracked.
 	const settings = $derived(getLiveSettings());
-	const effortCaps = $derived.by(() => {
+	const descriptor = $derived.by(() => {
 		void settings;
-		return resolveBackendDescriptor(session.backend ?? undefined).reasoningEffort;
+		return resolveBackendDescriptor(session.backend ?? undefined);
 	});
+	const effortCaps = $derived(descriptor.reasoningEffort);
 	const effortLevels = $derived.by(() => {
 		const levels = effortCaps?.levels ?? [];
 		return session.effort && !levels.includes(session.effort)
 			? [...levels, session.effort]
 			: levels;
 	});
-	const globalEffort = $derived(settings.reasoningEffort ?? 'model default');
+	// The model's own effort, else Model defaults (`turnReasoning`).
+	const globalEffort = $derived(turnReasoning(descriptor).effort ?? 'model default');
 
 	async function pickEffort(value: string) {
 		try {
@@ -133,7 +135,7 @@
 		disabled={session.busy || effortLevels.length === 0}
 		onchange={(e) => pickEffort(e.currentTarget.value)}
 	>
-		<option value="">Effort: Settings ({globalEffort})</option>
+		<option value="">Effort: default ({globalEffort})</option>
 		{#each effortLevels as level (level)}
 			<option value={level}>Effort: {level}</option>
 		{/each}

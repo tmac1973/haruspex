@@ -13,7 +13,8 @@ A server is saved the first time **Probe connection** reaches it. For each serve
 
 - its URL, and a name if you give it one (unnamed servers show their host, such as `box:3000`);
 - the API key it uses, chosen by name from Settings → API keys;
-- each model you have used on it, with its context size and whether it takes images when known. A llama.cpp server takes images only when it was started with a projector (`--mmproj`).
+- each model you have used on it, with its context size and whether it takes images when known. A llama.cpp server takes images only when it was started with a projector (`--mmproj`);
+- how each model reasons: **Model defaults**, **Off** or one of its own effort levels, picked in the list by the model. A probe never changes it.
 
 The server and model in use are marked **Active**. A model that takes images is marked **Vision**.
 
@@ -35,7 +36,7 @@ If the key's policy doesn't allow `bedrock:ListFoundationModels`, the server is 
 
 ## Add the Anthropic API
 
-To run Claude models, enter `https://api.anthropic.com` in Settings → Inference → Inference backend → Remote server (advanced), pick an API key from the Claude Console under **API Key**, and press **Probe connection**. **Model** lists the Claude models your key can use, with their context size, image support and effort levels, and Settings → Inference → Model defaults → **Reasoning effort** picks among them.
+To run Claude models, enter `https://api.anthropic.com` in Settings → Inference → Inference backend → Remote server (advanced), pick an API key from the Claude Console under **API Key**, and press **Probe connection**. **Model** lists the Claude models your key can use, with their context size, image support and effort levels, and the **Reasoning** list by each model picks among them (see the `models` page).
 
 Calls are billed to your Console account; Code sessions and job cost caps count them at Anthropic's list prices. A Claude Pro or Max subscription can't be used here, only a Console key. Current Claude models always think a little: turning **Reasoning mode** off sends the lowest effort. Camera frames and sound never go to it.
 

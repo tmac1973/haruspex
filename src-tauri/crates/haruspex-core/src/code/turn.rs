@@ -722,7 +722,9 @@ impl CodeTurnService {
         cfg.defer_tools = Some(defer_tools);
         cfg.read_only = req.read_only;
         cfg.workdir = Some(repo_path.clone());
-        cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
+        if let Some(on) = req.thinking_enabled {
+            cfg.thinking_enabled = on;
+        }
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }

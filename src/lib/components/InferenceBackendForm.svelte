@@ -224,7 +224,8 @@
 				modelId,
 				{
 					contextSize: caps.contextSize ?? result.default_context_size ?? null,
-					vision: caps.vision
+					vision: caps.vision,
+					reasoningCaps: caps.reasoningCaps
 				},
 				'pressed-probe'
 			);

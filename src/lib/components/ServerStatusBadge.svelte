@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
-	import { getLiveSettings } from '#lib/stores/settings.ts';
+	import { getLiveSettings, reasoningInUse } from '#lib/stores/settings.ts';
+	import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 	import { getModelInView } from '#lib/stores/modelInView.svelte.ts';
 	import { statusBadge } from '#lib/components/serverStatusBadge.ts';
 	import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
@@ -13,7 +14,13 @@
 	let { onOpenLogs }: Props = $props();
 
 	const state = $derived(getServerState());
-	const badge = $derived(statusBadge(getModelInView(), state, getLiveSettings()));
+	const settings = $derived(getLiveSettings());
+	// The descriptor reads settings untracked; reading them here re-resolves it.
+	const reasoning = $derived.by(() => {
+		void settings;
+		return reasoningInUse(resolveBackendDescriptor());
+	});
+	const badge = $derived(statusBadge(getModelInView(), state, settings, reasoning));
 	const showLogsLink = $derived(badge.opens === 'logs');
 
 	// A local error is read in the logs; otherwise the badge leads to the model's settings.

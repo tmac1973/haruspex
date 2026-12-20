@@ -21,7 +21,10 @@ export function isAnthropicUrl(baseUrl: string): boolean {
  * which the adapter makes the lowest level: current Claude models can't stop
  * thinking.
  */
-export function anthropicReasoning(caps: RemoteReasoningCaps | null): {
+export function anthropicReasoning(
+	caps: RemoteReasoningCaps | null,
+	modelEffort: string | null = null
+): {
 	reasoningMode: ReasoningMode;
 	reasoningSupported: boolean;
 	reasoningEffort: EffortCaps | null;
@@ -40,7 +43,7 @@ export function anthropicReasoning(caps: RemoteReasoningCaps | null): {
 	return {
 		reasoningMode: {
 			kind: 'openrouter-effort',
-			effort: resolveEffort(reasoningEffort) ?? caps.default_effort ?? 'high',
+			effort: resolveEffort(reasoningEffort, modelEffort) ?? caps.default_effort ?? 'high',
 			mandatory: false
 		},
 		reasoningSupported: true,

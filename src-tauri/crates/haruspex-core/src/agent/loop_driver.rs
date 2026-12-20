@@ -850,6 +850,7 @@ mod tests {
                 reasoning_effort: None,
                 allow_parallel: false,
                 parallel_slots: None,
+                model_reasoning: Default::default(),
                 lane_model: None,
             },
         );

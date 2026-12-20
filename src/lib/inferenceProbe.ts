@@ -141,9 +141,11 @@ export async function probeInferenceServer(
 export function probedModelCaps(m: NormalizedModel | undefined): {
 	contextSize: number | null;
 	vision: boolean | null;
+	reasoningCaps: NormalizedModel['reasoning'];
 } {
 	return {
 		contextSize: typeof m?.context_size === 'number' && m.context_size > 0 ? m.context_size : null,
-		vision: m?.vision_supported ?? null
+		vision: m?.vision_supported ?? null,
+		reasoningCaps: m?.reasoning ?? null
 	};
 }

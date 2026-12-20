@@ -21,7 +21,12 @@
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import Disclosure from '#lib/components/Disclosure.svelte';
-	import { getLiveSettings, getSettings, recordFacts } from '#lib/stores/settings.ts';
+	import {
+		getLiveSettings,
+		getSettings,
+		recordFacts,
+		turnReasoning
+	} from '#lib/stores/settings.ts';
 	import type { SavedModelFacts } from '#lib/stores/settings.ts';
 	import {
 		findServer,
@@ -200,9 +205,6 @@
 		].filter(Boolean)
 	);
 
-	// "Inherit" is only meaningful if you can see what it inherits.
-	const globalThinkingLabel = $derived(getSettings().thinkingEnabled ? 'on' : 'off');
-
 	// Resolved through the same descriptor the runner uses, so the editor can't
 	// promise a tuning or an effort level that won't be applied.
 	const backendOverride = $derived(
@@ -216,6 +218,9 @@
 	);
 	const samplingFamily = $derived(resolveBackendDescriptor(backendOverride).samplingFamily);
 	const effortCaps = $derived(resolveBackendDescriptor(backendOverride).reasoningEffort);
+	// "Inherit" is only meaningful if you can see what it inherits: the model's
+	// own choice, else Settings → Inference → Model defaults.
+	const inherited = $derived(turnReasoning(resolveBackendDescriptor(backendOverride)));
 	const effortOptions = $derived.by(() => {
 		const levels = effortCaps?.levels ?? KNOWN_EFFORT_LEVELS;
 		return form.effort && !levels.includes(form.effort) ? [...levels, form.effort] : levels;
@@ -286,7 +291,12 @@
 		const caps = probedModelCaps(picked);
 		if (picked) {
 			const contextSize = caps.contextSize ?? probedDefaultContext;
-			recordFacts(form.baseUrl, id, { contextSize, vision: caps.vision }, how);
+			recordFacts(
+				form.baseUrl,
+				id,
+				{ contextSize, vision: caps.vision, reasoningCaps: caps.reasoningCaps },
+				how
+			);
 		}
 		// Caps are per model: re-picking replaces them.
 		form.discovered = picked
@@ -580,7 +590,7 @@
 			<label class="model-field">
 				<span class="sublabel">Reasoning</span>
 				<select bind:value={form.reasoning}>
-					<option value="inherit">Inherit global setting (currently {globalThinkingLabel})</option>
+					<option value="inherit">Inherit (currently {inherited.thinking ? 'on' : 'off'})</option>
 					<option value="on">Always on</option>
 					<option value="off">Always off</option>
 				</select>
@@ -598,9 +608,7 @@
 					disabled={form.reasoning === 'off'}
 				>
 					<option value="">
-						Inherit global setting{effortCaps?.modelDefault
-							? ` (model default: ${effortCaps.modelDefault})`
-							: ''}
+						Inherit (currently {inherited.effort ?? effortCaps?.modelDefault ?? 'model default'})
 					</option>
 					{#each effortOptions as level (level)}
 						<option value={level}>{level}</option>
