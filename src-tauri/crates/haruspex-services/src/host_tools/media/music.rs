@@ -553,7 +553,7 @@ fn check_score(ready: &Ready, body: &Value) -> Result<(), String> {
 }
 
 /// A model's `meta.attribution`, kept only with an `https` link.
-fn credit_of(meta: Option<&Value>) -> Option<AudioCredit> {
+pub(super) fn credit_of(meta: Option<&Value>) -> Option<AudioCredit> {
     let a = meta?.get("attribution")?;
     let text = a.get("text")?.as_str()?.trim();
     let url = a.get("url")?.as_str()?.trim();
@@ -1016,7 +1016,7 @@ async fn keep_score_of(db: &crate::db::UserDb, hash: &str, server: &Server, job:
 }
 
 /// Keep a song's credit with it. A song kept without one still plays.
-fn keep_credit(db: &crate::db::UserDb, hash: &str, credit: Option<&AudioCredit>) {
+pub(super) fn keep_credit(db: &crate::db::UserDb, hash: &str, credit: Option<&AudioCredit>) {
     if let Some(credit) = credit {
         if let Err(e) = db.set_audio_credit(hash, credit) {
             log::warn!("{e}");

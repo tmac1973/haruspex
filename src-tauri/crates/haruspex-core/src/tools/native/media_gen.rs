@@ -167,7 +167,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "generate_sound",
-            "Make a short sound effect from a description: footsteps, a door, an explosion, rain, a UI click, a creature. With the sound models in Settings → Sound effects. Not for music or speech. A take can take half a minute or more.",
+            "Make a short sound effect from a description: footsteps, a door, an explosion, rain, a UI click, a creature. With the sound models in Settings → Sound effects. Not for music or speech. A take can take from a second (Stable Audio) to half a minute or more (MOSS).",
             json!({
                 "type": "object",
                 "properties": {

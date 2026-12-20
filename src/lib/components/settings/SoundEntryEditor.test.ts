@@ -101,3 +101,34 @@ describe('SoundEntryEditor: Make a test sound', () => {
 		expect(button.disabled).toBe(true);
 	});
 });
+
+describe('SoundEntryEditor: credit', () => {
+	it('shows the credit its licence asks for, as Stable Audio does', async () => {
+		settings.soundModels = [entry({ model: 'stable-audio' })];
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				toolchest_json: () => ({
+					data: [
+						{
+							id: 'stable-audio',
+							owned_by: 'llama-toolchest',
+							meta: {
+								kind: 'sound',
+								api: ['sound.jobs'],
+								model_set: 'stable-audio-3-small-sfx',
+								attribution: { text: 'Powered by Stability AI', url: 'https://stability.ai/' },
+								duration: { min: 0.1, max: 30 },
+								max_takes: 8,
+								state: 'stopped'
+							}
+						}
+					]
+				})
+			})
+		);
+		render(SoundEntryEditor, { entry: entry({ model: 'stable-audio' }), onChange: () => {} });
+		// The editor probes its server when it opens.
+		const link = await screen.findByRole('link', { name: 'Powered by Stability AI' });
+		expect(link.getAttribute('href')).toBe('https://stability.ai/');
+	});
+});

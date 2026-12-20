@@ -18,6 +18,14 @@ export function validCredit(v: unknown): AudioCredit | null {
 	return text.trim() && url.startsWith('https://') ? { text: text.trim(), url } : null;
 }
 
+/**
+ * The words before a credit's link: "Made with " for a name ("ACE Music"),
+ * none for a credit that is already a phrase ("Powered by Stability AI").
+ */
+export function creditLead(text: string): string {
+	return /^(powered|made|created|generated)\s/i.test(text) ? '' : 'Made with ';
+}
+
 /** The credit for the cached song `hash`; null when its model asked for none. */
 export function songCredit(hash: string): Promise<AudioCredit | null> {
 	let found = known.get(hash);
