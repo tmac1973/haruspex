@@ -26,7 +26,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write # the release notes
   packages: write
 
 concurrency:
@@ -97,3 +97,38 @@ jobs:
           build-args: VERSION=${{ steps.tags.outputs.version }}
           tags: ${{ steps.tags.outputs.tags }}
           push: true
+
+      # The release page lists the tarball but not the image, which lives on
+      # GHCR. Appended once: a rebuild by hand finds the marker and leaves the
+      # notes alone. A draft is skipped, since editing one detaches its tag.
+      - name: Add the image to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          marker='<!-- server-image -->'
+          if [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft)" = true ]; then
+            echo "::notice::$TAG is a draft; its notes are left alone."
+            exit 0
+          fi
+          gh release view "$TAG" --repo "$REPO" --json body -q .body > notes.md
+          if grep -qF "$marker" notes.md; then
+            echo "The notes already name the image."
+            exit 0
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/haruspex-server"
+          cat >> notes.md <<EOF
+
+          $marker
+          ### Server
+
+          To run Haruspex on a server and use it from a browser, pull the [container image](https://github.com/$REPO/pkgs/container/haruspex-server):
+
+          \`\`\`bash
+          docker pull $image:$VERSION
+          \`\`\`
+
+          The \`haruspex-server\` tarball below is the same server with a systemd unit, for a machine without Docker. [docs/server.md](https://github.com/$REPO/blob/$TAG/docs/server.md) covers both.
+          EOF
+          gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
