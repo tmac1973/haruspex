@@ -16,11 +16,12 @@
 
 import type { BackendOverride } from '#lib/api.ts';
 import { parseParamsB } from '#lib/agent/mcpBudget.ts';
-import { isOpenRouterUrl, type OpenRouterModel } from '#lib/openrouter.ts';
+import { isOpenRouterUrl } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { localServerKey } from '#lib/inference/localServerKey.ts';
 import { anthropicReasoning, isAnthropicUrl } from '#lib/inference/anthropic.ts';
+import { openRouterReasoning } from '#lib/inference/openrouterReasoning.ts';
 import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import { modelReasoningFor } from '#lib/inference/modelReasoning.ts';
 import {
@@ -28,7 +29,6 @@ import {
 	getApiKeyProblem,
 	getApiKeyValue,
 	getSettings,
-	resolveEffort,
 	type AppSettings,
 	type InferenceBackendConfig,
 	type ModelReasoning,
@@ -461,18 +461,6 @@ function effortFromCaps(
 	return traits?.effort ?? null;
 }
 
-/** OpenRouter's catalog already carries the whole vocabulary. */
-function effortFromOpenRouter(model: OpenRouterModel | null): EffortCaps | null {
-	if (!model?.reasoning) return null;
-	return {
-		transport: 'openrouter',
-		kwarg: null,
-		levels: model.reasoning.supported_efforts,
-		modelDefault: model.reasoning.default_effort,
-		mandatory: model.reasoning.mandatory
-	};
-}
-
 function resolveRemoteDescriptor(
 	settings: AppSettings,
 	inf: InferenceBackendConfig,
@@ -504,15 +492,8 @@ function resolveRemoteDescriptor(
 		// OpenRouter reasoning is driven by the `reasoning.effort` request
 		// param, never llama.cpp chat_template_kwargs.
 		const model = getOpenRouterCatalog()?.find((m) => m.id === inf.remoteModelId) ?? null;
-		reasoningEffort = effortFromOpenRouter(model);
-		if (model?.reasoning) {
-			reasoningSupported = true;
-			reasoningMode = {
-				kind: 'openrouter-effort',
-				effort: resolveEffort(reasoningEffort, modelEffort) ?? model.reasoning.default_effort,
-				mandatory: model.reasoning.mandatory
-			};
-		}
+		const or = openRouterReasoning(model, probedCaps, modelEffort);
+		if (or) ({ reasoningMode, reasoningSupported, reasoningEffort } = or);
 	} else if (toolchest && probedCaps) {
 		// Honor the model's discovered reasoning shape: drive the reported
 		// kwarg, or send nothing when the toggle isn't chat_template_kwargs.
@@ -659,16 +640,18 @@ function resolveOverrideDescriptor(
 	// OpenRouter is excluded from discovered reasoning: its reasoning is driven
 	// by the `reasoning.effort` request param, never chat_template_kwargs, so a
 	// discovered kwarg there would be sent to a server that ignores it.
-	const claude = anthropic ? anthropicReasoning(discoveredReasoning, modelEffort) : null;
+	// An OpenRouter override has no catalog: the levels saved with its model
+	// drive it, else the model's own default applies.
+	const own = anthropic
+		? anthropicReasoning(discoveredReasoning, modelEffort)
+		: openrouter
+			? openRouterReasoning(null, discoveredReasoning, modelEffort)
+			: null;
 	const { reasoningMode, reasoningSupported } =
-		claude ?? overrideReasoning(openrouter ? null : discoveredReasoning, qwenKwargs);
-
-	// A per-job override has no OpenRouter catalog to consult, so an OpenRouter
-	// override gets no effort vocabulary — the model's own default applies,
-	// exactly as it did before this control existed. Everything else resolves
-	// from its persisted probe caps, then its model id.
-	const reasoningEffort = claude
-		? claude.reasoningEffort
+		own ?? overrideReasoning(openrouter ? null : discoveredReasoning, qwenKwargs);
+	// Everything else resolves from its persisted probe caps, then its model id.
+	const reasoningEffort = own
+		? own.reasoningEffort
 		: openrouter
 			? null
 			: effortFromCaps(discoveredReasoning, traits);

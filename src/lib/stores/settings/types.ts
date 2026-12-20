@@ -121,6 +121,8 @@ export interface RemoteReasoningCaps {
 	effort_levels?: string[] | null;
 	/** What the model does when no effort is sent. */
 	default_effort?: string | null;
+	/** The model refuses to stop reasoning (OpenRouter's `mandatory`). */
+	mandatory?: boolean;
 }
 
 export interface InferenceBackendConfig {

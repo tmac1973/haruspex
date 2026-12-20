@@ -63,16 +63,20 @@ export function reasoningOfChoice(value: string): {
 
 /**
  * The options for a model's reasoning select: Model defaults, then its own
- * levels (or On when it lists none), then Off. A saved level the model no
+ * levels (or On when it lists none), then Off unless the model can't stop
+ * reasoning. Off stands for a `none` level. A saved level the model no
  * longer lists stays, so the select shows what is saved.
  */
 export function choiceOptions(
 	levels: readonly string[],
-	current: string
+	current: string,
+	canTurnOff = true
 ): { value: string; label: string }[] {
-	const on = levels.length > 0 ? levels.map((l) => ({ value: l, label: l })) : [];
+	const own = levels.filter((l) => !(canTurnOff && l === 'none'));
+	const on = own.map((l) => ({ value: l, label: l }));
 	if (on.length === 0) on.push({ value: 'on', label: 'On' });
 	const known = new Set(['', 'off', ...on.map((o) => o.value)]);
 	if (!known.has(current)) on.push({ value: current, label: current });
-	return [{ value: '', label: 'Model defaults' }, ...on, { value: 'off', label: 'Off' }];
+	const off = canTurnOff ? [{ value: 'off', label: 'Off' }] : [];
+	return [{ value: '', label: 'Model defaults' }, ...on, ...off];
 }

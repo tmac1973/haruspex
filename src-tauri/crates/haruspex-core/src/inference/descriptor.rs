@@ -85,6 +85,9 @@ pub struct RemoteReasoningCaps {
     pub effort_levels: Vec<String>,
     #[serde(default)]
     pub default_effort: Option<String>,
+    /// The model refuses to stop reasoning (OpenRouter's `mandatory`).
+    #[serde(default)]
+    pub mandatory: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
@@ -567,6 +570,42 @@ pub fn resolve_backend_descriptor(
     d
 }
 
+/// OpenRouter's reasoning info from the caps saved with a model, when they
+/// list levels (`openRouterModelCaps` saves them from the catalog).
+fn openrouter_info(caps: Option<&RemoteReasoningCaps>) -> Option<OpenRouterReasoningInfo> {
+    let caps = caps.filter(|c| c.supported && !c.effort_levels.is_empty())?;
+    Some(OpenRouterReasoningInfo {
+        supported_efforts: caps.effort_levels.clone(),
+        default_effort: caps
+            .default_effort
+            .clone()
+            .unwrap_or_else(|| caps.effort_levels[0].clone()),
+        mandatory: caps.mandatory,
+    })
+}
+
+/// An OpenRouter model's mode, support and effort caps, at `desired` when it
+/// lists it, else at its own default.
+fn openrouter_reasoning(
+    info: &OpenRouterReasoningInfo,
+    desired: Option<&str>,
+) -> (ReasoningMode, bool, Option<EffortCaps>) {
+    let caps = EffortCaps {
+        transport: "openrouter".into(),
+        kwarg: None,
+        levels: info.supported_efforts.clone(),
+        model_default: Some(info.default_effort.clone()),
+        mandatory: info.mandatory,
+    };
+    let effort =
+        resolve_effort(Some(&caps), desired).unwrap_or_else(|| info.default_effort.clone());
+    let mode = ReasoningMode::OpenrouterEffort {
+        effort,
+        mandatory: info.mandatory,
+    };
+    (mode, true, Some(caps))
+}
+
 fn resolve_local_descriptor(input: &ResolveDescriptorInput) -> BackendDescriptor {
     let active_file = input.active_local_model_filename.trim();
     let traits = model_traits_from_id(active_file);
@@ -640,22 +679,15 @@ fn resolve_remote_descriptor(
             input.desired_reasoning_effort.as_deref(),
         );
     } else if openrouter {
-        if let Some(or_info) = input.openrouter_reasoning.as_ref() {
-            let caps = EffortCaps {
-                transport: "openrouter".into(),
-                kwarg: None,
-                levels: or_info.supported_efforts.clone(),
-                model_default: Some(or_info.default_effort.clone()),
-                mandatory: or_info.mandatory,
-            };
-            let effort = resolve_effort(Some(&caps), input.desired_reasoning_effort.as_deref())
-                .unwrap_or_else(|| or_info.default_effort.clone());
-            reasoning_supported = true;
-            reasoning_mode = ReasoningMode::OpenrouterEffort {
-                effort,
-                mandatory: or_info.mandatory,
-            };
-            reasoning_effort = Some(caps);
+        // Core has no OpenRouter catalog; the levels saved with the model
+        // (`reasoningCaps`, from the catalog when it was picked) stand in.
+        let info = input
+            .openrouter_reasoning
+            .clone()
+            .or_else(|| openrouter_info(input.remote_reasoning.as_ref()));
+        if let Some(info) = info {
+            (reasoning_mode, reasoning_supported, reasoning_effort) =
+                openrouter_reasoning(&info, input.desired_reasoning_effort.as_deref());
         }
     } else if let (true, Some(caps)) = (toolchest, input.remote_reasoning.as_ref()) {
         reasoning_supported = caps.supported;
@@ -740,11 +772,14 @@ fn resolve_override_descriptor(
     let family = traits.as_ref().map(|t| t.family);
     let qwen_kwargs = !openrouter && family.is_some();
 
-    let caps = if openrouter {
-        None
-    } else {
-        ov.discovered.as_ref().and_then(|d| d.reasoning.as_ref())
-    };
+    let discovered = ov.discovered.as_ref().and_then(|d| d.reasoning.as_ref());
+    // OpenRouter's caps say which effort levels it takes, never a template
+    // kwarg: they drive its `reasoning.effort` and nothing else.
+    let caps = if openrouter { None } else { discovered };
+    let or_reasoning = openrouter
+        .then(|| openrouter_info(discovered))
+        .flatten()
+        .map(|info| openrouter_reasoning(&info, input.desired_reasoning_effort.as_deref()));
     let (anthropic_mode, anthropic_supported, anthropic_effort) = if anthropic {
         anthropic_reasoning(caps, input.desired_reasoning_effort.as_deref())
     } else {
@@ -752,6 +787,10 @@ fn resolve_override_descriptor(
     };
     let (reasoning_mode, reasoning_supported) = match caps {
         _ if anthropic => (anthropic_mode, anthropic_supported),
+        _ if or_reasoning.is_some() => or_reasoning
+            .as_ref()
+            .map(|(m, s, _)| (m.clone(), *s))
+            .unwrap_or((ReasoningMode::None, false)),
         None => (
             if qwen_kwargs {
                 ReasoningMode::TemplateKwarg {
@@ -782,7 +821,7 @@ fn resolve_override_descriptor(
     let reasoning_effort = if anthropic {
         anthropic_effort
     } else if openrouter {
-        None
+        or_reasoning.and_then(|(_, _, e)| e)
     } else {
         effort_from_caps(caps, traits.as_ref())
     };
@@ -1240,6 +1279,7 @@ mod tests {
                 "max".into(),
             ],
             default_effort: Some("medium".into()),
+            mandatory: false,
         }
     }
 
@@ -1502,6 +1542,102 @@ mod tests {
             }
         );
         assert_eq!(d.reasoning_effort.map(|c| c.levels.len()), Some(5));
+    }
+
+    /// Settings on OpenRouter, its model saved with the catalog's levels and
+    /// its own effort.
+    fn db_on_openrouter(mandatory: bool) -> crate::db::InstanceDb {
+        let db = crate::db::InstanceDb::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({
+                "reasoningEffort": "minimal",
+                "inferenceBackend": {
+                    "mode": "remote",
+                    "remoteBaseUrl": "https://openrouter.ai/api",
+                    "remoteModelId": "openai/gpt-6",
+                    "remoteBackendKind": "openrouter",
+                    "remoteServers": [{
+                        "url": "https://openrouter.ai/api",
+                        "hidden": true,
+                        "models": {
+                            "openai/gpt-6": {
+                                "effort": "low",
+                                "reasoningCaps": {
+                                    "supported": true,
+                                    "default_enabled": true,
+                                    "toggle": "effort",
+                                    "effort_levels": ["none", "low", "medium", "high"],
+                                    "default_effort": "medium",
+                                    "mandatory": mandatory
+                                }
+                            }
+                        }
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        db
+    }
+
+    /// Core has no OpenRouter catalog, so its turns sent no effort at all.
+    #[test]
+    fn openrouter_takes_its_effort_from_the_caps_saved_with_the_model() {
+        let d = resolve_descriptor_from_db(&db_on_openrouter(false), &MemorySecretStore::new());
+        assert_eq!(d.kind, BackendKind::Openrouter);
+        assert_eq!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                effort: "low".into(),
+                mandatory: false
+            }
+        );
+        assert_eq!(d.reasoning_effort.map(|c| c.levels.len()), Some(4));
+
+        let d = resolve_descriptor_from_db(&db_on_openrouter(true), &MemorySecretStore::new());
+        assert!(matches!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                mandatory: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_openrouter_override_takes_the_caps_saved_with_its_model() {
+        let ov = BackendOverride {
+            base_url: "https://openrouter.ai/api/v1".into(),
+            model_id: Some("openai/gpt-6".into()),
+            ..Default::default()
+        };
+        let d = resolve_override_from_db(
+            &db_on_openrouter(false),
+            &MemorySecretStore::new(),
+            Some(&ov),
+        );
+        assert_eq!(d.kind, BackendKind::Openrouter);
+        assert!(d.reasoning_supported);
+        assert_eq!(
+            d.reasoning_mode,
+            ReasoningMode::OpenrouterEffort {
+                effort: "low".into(),
+                mandatory: false
+            }
+        );
+        // No caps saved: nothing to drive, as before.
+        let bare = BackendOverride {
+            model_id: Some("other/model".into()),
+            ..ov
+        };
+        let d = resolve_override_from_db(
+            &db_on_openrouter(false),
+            &MemorySecretStore::new(),
+            Some(&bare),
+        );
+        assert_eq!(d.reasoning_mode, ReasoningMode::None);
     }
 
     #[test]
