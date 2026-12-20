@@ -194,6 +194,9 @@ describe('llama-toolchest image backend', () => {
 		use(
 			jobRoutes({
 				'GET /v1/images/jobs/j1': () => {
+					// Once stopped it reads as cancelled, so dropJob ends here rather
+					// than asking after it into the next test (they run shuffled).
+					if (controller.signal.aborted) return { id: 'j1', status: 'cancelled' };
 					controller.abort();
 					return { id: 'j1', status: 'running', phase: 'generating' };
 				},
@@ -203,7 +206,10 @@ describe('llama-toolchest image backend', () => {
 		await expect(
 			toolchestBackend.generate(request, { signal: controller.signal })
 		).rejects.toMatchObject({ kind: 'cancelled' });
-		expect(calls()).toContain('DELETE /v1/images/jobs/j1');
+		// Cancelled, then deleted once it has ended.
+		await vi.waitFor(() =>
+			expect(calls().filter((c) => c === 'DELETE /v1/images/jobs/j1')).toHaveLength(2)
+		);
 	});
 
 	it('turns a failed job, a full queue and a stopped instance into errors', async () => {
