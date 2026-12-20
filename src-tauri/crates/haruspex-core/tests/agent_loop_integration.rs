@@ -487,6 +487,90 @@ async fn a_turn_that_stays_empty_ends_with_an_error() {
     assert!(errors[0].contains("empty reply"), "{}", errors[0]);
 }
 
+/// A reply cut off at the output limit with only reasoning in it.
+fn sse_thinking_cut_off() -> String {
+    sse_stream(
+        &[json!({ "reasoning_content": "Let me draft every file first..." })],
+        "length",
+        Some(usage(20, 8192)),
+    )
+}
+
+/// A reply that ran out of room while thinking is asked to act, not sent to
+/// a tool-less synthesis that would only think again.
+#[tokio::test]
+async fn a_reply_cut_off_while_thinking_is_asked_to_act() {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| match idx {
+        0 => (StatusCode::OK, sse_thinking_cut_off()),
+        _ => (StatusCode::OK, sse_text(&["Wrote the first file."])),
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s-cut",
+                "t-cut",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("write the game")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.final_answer, "Wrote the first file.");
+    let second = serde_json::to_string(&recorded.lock().unwrap()[1]["messages"]).unwrap();
+    assert!(second.contains("ran out of room while you were still thinking"));
+    let mut nudged = false;
+    while let Some(ev) = rx.try_recv() {
+        if matches!(ev.event, CoreEvent::Nudge { ref reason, .. } if reason == "thinking_cutoff") {
+            nudged = true;
+        }
+    }
+    assert!(nudged);
+}
+
+/// A model that only ever thinks until the limit ends the turn with an error
+/// that says so.
+#[tokio::test]
+async fn a_turn_that_only_thinks_ends_with_an_error() {
+    let (base_url, _) =
+        spawn_scripted_llm_with_status(|_, _| (StatusCode::OK, sse_thinking_cut_off())).await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s-think",
+                "t-think",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("write the game")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(res.is_err(), "a turn with nothing written fails");
+
+    let mut errors = Vec::new();
+    let mut nudges = 0;
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::TurnError { message, .. } => errors.push(message),
+            CoreEvent::Nudge { reason, .. } if reason == "thinking_cutoff" => nudges += 1,
+            CoreEvent::TurnComplete { .. } => panic!("an empty turn does not complete"),
+            _ => {}
+        }
+    }
+    assert_eq!(nudges, 2);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("thinking"), "{}", errors[0]);
+}
+
 /// Steering waiting when a round starts goes into it, and the window is told
 /// how many messages went in.
 #[tokio::test]
