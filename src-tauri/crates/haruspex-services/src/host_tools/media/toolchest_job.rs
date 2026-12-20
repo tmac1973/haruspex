@@ -24,12 +24,56 @@ pub fn job_route(jobs: &str, id: &str) -> String {
     format!("{jobs}/{}", urlencoding::encode(id))
 }
 
-/// Ask llama-toolchest to drop the job at `path`, without waiting on the answer.
+/// Ask llama-toolchest to drop the ended job at `path`, without waiting on
+/// the answer.
 pub fn remove_job(server: &Server, path: &str) {
     let call = server.request("DELETE", path, None);
     tokio::spawn(async move {
         let _ = crate::toolchest::toolchest_json(call).await;
     });
+}
+
+/// Stop the job at `path`, which may still be in flight, and delete it once
+/// it has stopped ([`drop_job`]), without waiting on it.
+pub fn stop_job(server: &Server, path: &str) {
+    let (server, path) = (server.clone(), path.to_string());
+    tokio::spawn(async move { drop_job(&server, &path, Duration::from_secs(1)).await });
+}
+
+/// How many times a stopped job is asked after before it is left for
+/// toolchest's own daily clean-up.
+const DROP_TRIES: u32 = 60;
+
+/// Delete the job at `path` for good. `DELETE` on a job in flight only
+/// cancels it, and the job stays listed until a second `DELETE` once it has
+/// ended; so it is sent until the job is gone, asking every `every` while
+/// the job is still stopping. A server that keeps an ended job after a
+/// second `DELETE` (a build before hard delete) is left at that.
+pub async fn drop_job(server: &Server, path: &str, every: Duration) {
+    use crate::toolchest::toolchest_json;
+    let mut ended = false;
+    for _ in 0..DROP_TRIES {
+        if toolchest_json(server.request("DELETE", path, None))
+            .await
+            .is_err()
+        {
+            // Gone already, or the server isn't answering: nothing to do.
+            return;
+        }
+        let Ok(job) = toolchest_json(server.request("GET", path, None)).await else {
+            // Gone (404): deleted.
+            return;
+        };
+        let status = job.get("status").and_then(Value::as_str).unwrap_or("");
+        if matches!(status, "queued" | "running") {
+            tokio::time::sleep(every).await;
+        } else if ended {
+            return;
+        } else {
+            ended = true;
+        }
+    }
+    log::warn!("llama-toolchest job {path} was stopped but has not ended");
 }
 
 /// How one poll went.
@@ -194,5 +238,99 @@ mod tests {
         )
         .await;
         assert_eq!(out.unwrap_err(), "Cancelled.");
+    }
+
+    /// A job as toolchest keeps one: `DELETE` cancels it while it runs (it
+    /// takes `stopping` more polls to end), and deletes it once it has ended.
+    /// The calls it got, in order, and its base URL.
+    async fn serve_job(stopping: u32) -> (Arc<Mutex<Vec<String>>>, String) {
+        #[derive(Clone)]
+        struct Job {
+            calls: Arc<Mutex<Vec<String>>>,
+            // "running", "cancelling" with polls left, "cancelled" or gone.
+            state: Arc<Mutex<(String, u32)>>,
+        }
+        let job = Job {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            state: Arc::new(Mutex::new(("running".into(), stopping))),
+        };
+        let app = Router::new()
+            .route(
+                "/v1/test/jobs/{id}",
+                get(|State(j): State<Job>| async move {
+                    j.calls.lock().unwrap().push("GET".into());
+                    let mut s = j.state.lock().unwrap();
+                    if s.0 == "gone" {
+                        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no job" })));
+                    }
+                    if s.0 == "cancelling" {
+                        if s.1 == 0 {
+                            s.0 = "cancelled".into();
+                        } else {
+                            s.1 -= 1;
+                        }
+                    }
+                    let status = if s.0 == "cancelling" { "running" } else { &s.0 };
+                    (
+                        StatusCode::OK,
+                        Json(json!({ "id": "j1", "status": status })),
+                    )
+                })
+                .delete(|State(j): State<Job>| async move {
+                    j.calls.lock().unwrap().push("DELETE".into());
+                    let mut s = j.state.lock().unwrap();
+                    match s.0.as_str() {
+                        "gone" => StatusCode::NOT_FOUND,
+                        "running" => {
+                            s.0 = "cancelling".into();
+                            StatusCode::NO_CONTENT
+                        }
+                        "cancelling" => StatusCode::NO_CONTENT,
+                        _ => {
+                            s.0 = "gone".into();
+                            StatusCode::NO_CONTENT
+                        }
+                    }
+                }),
+            )
+            .with_state(job.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (job.calls, format!("http://{addr}"))
+    }
+
+    fn server(base: String) -> Server {
+        Server {
+            base_url: base,
+            api_key: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_job_is_cancelled_then_deleted_once_it_ends() {
+        let (calls, base) = serve_job(2).await;
+        drop_job(&server(base), "/v1/test/jobs/j1", Duration::from_millis(1)).await;
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "DELETE", "GET", // cancelled, still running
+                "DELETE", "GET", // still running
+                "DELETE", "GET", // ended: cancelled
+                "DELETE", "GET", // deleted: gone
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_that_stops_at_once_is_deleted_without_waiting_and_then_left() {
+        let (calls, base) = serve_job(0).await;
+        let server = server(base);
+        drop_job(&server, "/v1/test/jobs/j1", Duration::from_secs(60)).await;
+        assert_eq!(*calls.lock().unwrap(), ["DELETE", "GET", "DELETE", "GET"]);
+        let n = calls.lock().unwrap().len();
+        drop_job(&server, "/v1/test/jobs/j1", Duration::from_millis(1)).await;
+        // A job already gone is left at its first refused DELETE.
+        assert_eq!(calls.lock().unwrap().len(), n + 1);
     }
 }

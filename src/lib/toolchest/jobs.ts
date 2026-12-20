@@ -9,6 +9,7 @@
  * good: deleted, or pruned.
  */
 
+import { sleep } from '#lib/utils/async.ts';
 import { pollJob } from '#lib/utils/pollJob.ts';
 import { ToolchestError, toolchestJson, type ToolchestConfig } from '#lib/toolchest/client.ts';
 
@@ -41,8 +42,8 @@ function fatalPollError(e: unknown): ToolchestError | null {
 
 /**
  * Poll `path(job.id)` once a second until the job ends, and return it ended.
- * While this runs, aborting `signal` sends `DELETE` for the job and throws a
- * cancelled {@link ToolchestError}.
+ * While this runs, aborting `signal` stops the job and deletes it once it has
+ * stopped ({@link dropJob}), and throws a cancelled {@link ToolchestError}.
  */
 export async function followJob<J extends JobLike>(
 	cfg: ToolchestConfig,
@@ -57,11 +58,44 @@ export async function followJob<J extends JobLike>(
 		poll: async (job) => read(await toolchestJson(cfg, { path: path(job.id) }, opts.signal)) ?? job,
 		onWait: opts.onJob,
 		signal: opts.signal,
-		onAbort: () =>
-			void toolchestJson(cfg, { method: 'DELETE', path: path(created.id) }).catch(() => {}),
+		onAbort: () => void dropJob(cfg, path(created.id)),
 		cancelled: () => new ToolchestError('cancelled', 'Cancelled.'),
 		fatal: fatalPollError
 	});
+}
+
+/** How many times a stopped job is asked after before it is left for toolchest's daily clean-up. */
+const DROP_TRIES = 60;
+
+/**
+ * Delete the job at `path` for good, as Rust's `toolchest_job::drop_job`
+ * does. `DELETE` on a job in flight only cancels it, and the job stays
+ * listed until a second `DELETE` once it has ended; so it is sent until the
+ * job is gone, asking every `everyMs` while the job is still stopping. A
+ * server that keeps an ended job after a second `DELETE` is left at that.
+ * Never rejects.
+ */
+export async function dropJob(cfg: ToolchestConfig, path: string, everyMs = 1000): Promise<void> {
+	let ended = false;
+	for (let i = 0; i < DROP_TRIES; i++) {
+		try {
+			await toolchestJson(cfg, { method: 'DELETE', path });
+		} catch {
+			// Gone already, or the server isn't answering: nothing to do.
+			return;
+		}
+		let job: unknown;
+		try {
+			job = await toolchestJson(cfg, { path });
+		} catch {
+			// Gone (404): deleted.
+			return;
+		}
+		const status = (job as { status?: unknown } | null)?.status;
+		if (status === 'queued' || status === 'running') await sleep(everyMs);
+		else if (ended) return;
+		else ended = true;
+	}
 }
 
 /**

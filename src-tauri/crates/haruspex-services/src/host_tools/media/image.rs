@@ -726,7 +726,7 @@ async fn follow_job(
             Ok(())
         },
         |job| {
-            remove_job(server, &job.id);
+            super::toolchest_job::stop_job(server, &job_route(&job.id));
             Miss::stop("Cancelled.")
         },
     )
