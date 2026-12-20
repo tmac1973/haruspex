@@ -8,6 +8,8 @@
 //! The same pipeline as `src/lib/agent/jobs/types/backup/`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -138,9 +140,19 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
 
     ctx.check_cancelled()?;
     ctx.emit_progress("Writing the backup");
-    let done = tokio::task::spawn_blocking(move || host.back_up(&request))
-        .await
-        .map_err(|e| format!("The backup stopped: {e}"))??;
+    // Cancelling the run sets `stop`, and the host stops writing.
+    let stop = Arc::new(AtomicBool::new(false));
+    let watch = {
+        let (cancel, stop) = (ctx.cancel.clone(), stop.clone());
+        tokio::spawn(async move {
+            cancel.cancelled().await;
+            stop.store(true, Ordering::Relaxed);
+        })
+    };
+    let made = tokio::task::spawn_blocking(move || host.back_up(&request, stop)).await;
+    watch.abort();
+    ctx.check_cancelled()?;
+    let done = made.map_err(|e| format!("The backup stopped: {e}"))??;
 
     let summary = summary(&done.file, done.bytes, done.removed.len(), done.secrets);
     Ok(PipelineOutcome {
