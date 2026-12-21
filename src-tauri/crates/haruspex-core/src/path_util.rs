@@ -114,22 +114,30 @@ pub fn resolve_unconfined(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.is_empty() || raw == "." {
         return Ok(canon_root);
     }
-    // `~` as a shell would take it: the model writes home paths that way.
-    let home_rel = raw
+    if let Some(home) = home_relative(raw)? {
+        return resolve_with_existing_ancestor(&home);
+    }
+    resolve_with_existing_ancestor(&joined_lexically(&canon_root, raw))
+}
+
+/// `raw` under the home folder when it starts with `~`, as a shell would take
+/// it: the model writes home paths that way. None for any other path.
+fn home_relative(raw: &str) -> Result<Option<PathBuf>, String> {
+    let rest = raw
         .strip_prefix("~/")
         .or_else(|| raw.strip_prefix("~\\"))
         .or((raw == "~").then_some(""));
-    if let Some(rest) = home_rel {
-        let home = crate::host_util::home_dir().ok_or("cannot find the home folder")?;
-        return resolve_with_existing_ancestor(&joined_lexically(&home, rest));
-    }
-    resolve_with_existing_ancestor(&joined_lexically(&canon_root, raw))
+    let Some(rest) = rest else {
+        return Ok(None);
+    };
+    let home = crate::host_util::home_dir().ok_or("cannot find the home folder")?;
+    Ok(Some(joined_lexically(&home, rest)))
 }
 
 /// `raw` resolved inside `root`, which it may not leave.
 ///
 /// `raw` is relative to `root`, or absolute and inside it; `""` and `"."` are
-/// `root` itself. A `..` anywhere is refused before anything is resolved,
+/// `root` itself, and `~/…` is in the home folder. A `..` anywhere is refused before anything is resolved,
 /// splitting on both separators: on Windows `canonicalize` gives a verbatim
 /// `\\?\` path, and a forward-slash tail joined to it doesn't normalize, so a
 /// `..` can hide inside what `Path` takes for one component. Links are
@@ -148,8 +156,12 @@ pub fn resolve_within(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.split(['/', '\\']).any(|seg| seg == "..") {
         return Err(ESCAPES_WORKDIR.into());
     }
+    // `~/x` is the home folder's, here as when unconfined, so a path there is
+    // refused as outside the folder rather than missing inside it.
     let candidate = Path::new(raw);
-    let joined = if candidate.is_absolute() {
+    let joined = if let Some(home) = home_relative(raw)? {
+        home
+    } else if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
         canon_root.join(candidate)
@@ -197,6 +209,20 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    #[test]
+    fn a_home_path_is_the_home_folders_and_so_refused_unless_inside() {
+        let (_dir, root) = root();
+        std::fs::create_dir(root.join("~")).unwrap();
+        // A folder named `~` in the root is not where `~/x` leads.
+        assert_eq!(
+            resolve_within(&root, "~/x.txt").unwrap_err(),
+            ESCAPES_WORKDIR
+        );
+        assert_eq!(resolve_within(&root, "~").unwrap_err(), ESCAPES_WORKDIR);
+        // Its name with no separator after it is still a plain name.
+        assert_eq!(resolve_within(&root, "~x").unwrap(), root.join("~x"));
     }
 
     #[cfg(unix)]

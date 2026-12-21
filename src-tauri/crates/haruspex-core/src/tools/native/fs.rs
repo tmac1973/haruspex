@@ -133,7 +133,9 @@ pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf,
     }
     crate::path_util::resolve_within(&canon_base, raw).map_err(|e| {
         if e == crate::path_util::ESCAPES_WORKDIR {
-            format!("Error: {e}: '{raw}' is outside '{}'", canon_base.display())
+            // As the user knows the folder: no `\\?\` from canonicalize.
+            let root = crate::file_util::strip_verbatim(&canon_base);
+            format!("Error: {e}: '{raw}' is outside '{}'", root.display())
         } else {
             format!("Error: {e}")
         }
@@ -706,6 +708,20 @@ pub(crate) mod tests {
         ] {
             let err = resolve_path(outside, wd).unwrap_err();
             assert!(err.contains("outside '/home/tim/proj'"), "{outside}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_the_folder_as_the_user_knows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::file_util::strip_verbatim(&std::fs::canonicalize(dir.path()).unwrap());
+        for outside in ["../x.txt", "~/x.txt"] {
+            let err = resolve_path(outside, Some(dir.path())).unwrap_err();
+            assert!(
+                err.ends_with(&format!("'{outside}' is outside '{}'", root.display())),
+                "{err}"
+            );
+            assert!(!err.contains(r"\\?\"), "{err}");
         }
     }
 
