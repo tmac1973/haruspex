@@ -195,6 +195,15 @@ impl NativeTool for FsReadTextTool {
             let lines: Vec<&str> = text.lines().collect();
             let s = start.unwrap_or(0).min(lines.len());
             let e = end.unwrap_or(lines.len()).min(lines.len());
+            // A model may send the range backwards: say so, don't slice it.
+            if e < s {
+                return ToolOutput::err(format!(
+                    "Error: end_line {} is before start_line {}; the file has {} lines.",
+                    end.unwrap_or(0),
+                    s + 1,
+                    lines.len()
+                ));
+            }
             return ToolOutput::ok(lines[s..e].join("\n"));
         }
         ToolOutput::ok(text)
@@ -520,6 +529,33 @@ pub(crate) mod tests {
             md.content
         );
         assert!(!md.content.contains("<diagnostics"), "{}", md.content);
+    }
+
+    #[tokio::test]
+    async fn a_backwards_line_range_is_refused_not_sliced() {
+        let dir = std::env::temp_dir().join(format!("hsp-fs-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text: String = (1..=120).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(dir.join("long.txt"), text).unwrap();
+        let ctx = ctx_for(&dir);
+        let read = |args: Value| {
+            let ctx = &ctx;
+            async move { FsReadTextTool.execute(args, ctx).await }
+        };
+
+        let backwards =
+            read(json!({ "path": "long.txt", "start_line": 100, "end_line": 60 })).await;
+        assert!(backwards.is_error, "{}", backwards.content);
+        assert!(backwards.content.contains("before start_line 100"));
+
+        let past_end =
+            read(json!({ "path": "long.txt", "start_line": 200, "end_line": 300 })).await;
+        assert!(!past_end.is_error, "{}", past_end.content);
+        assert_eq!(past_end.content, "");
+
+        let window = read(json!({ "path": "long.txt", "start_line": 60, "end_line": 61 })).await;
+        assert_eq!(window.content, "line 60\nline 61");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -1873,3 +1873,74 @@ async fn a_notice_turn_runs_on_the_sessions_own_model() {
     assert_eq!(end, haruspex_core::code::NoticeEnd::Saved);
     assert_eq!(recorded.lock().unwrap()[0]["model"], "session-model");
 }
+
+/// A tool that panics, as `fs_read_text` did on a backwards line range.
+struct PanickingTool;
+
+#[async_trait]
+impl haruspex_core::tools::NativeTool for PanickingTool {
+    fn definition(&self) -> haruspex_core::tools::ToolDefinition {
+        haruspex_core::tools::ToolDefinition::function(
+            "explode",
+            "panics",
+            json!({ "type": "object", "properties": {} }),
+        )
+    }
+
+    fn meta(&self) -> haruspex_core::tools::ToolMeta {
+        haruspex_core::tools::ToolMeta {
+            name: "explode".into(),
+            family: "fs".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(
+        &self,
+        _args: Value,
+        _ctx: &haruspex_core::tools::ToolExecContext,
+    ) -> haruspex_core::tools::ToolOutput {
+        panic!("slice index starts at 99 but ends at 60");
+    }
+}
+
+#[tokio::test]
+async fn a_turn_whose_tool_panics_still_ends_and_says_why() {
+    let (base_url, _) = spawn_scripted_llm(|idx, _| match idx {
+        0 => sse_tool("c1", "explode", json!({})),
+        _ => sse_text("unreachable"),
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&data.path().join("code.db")).unwrap());
+    let mut tools = haruspex_core::tools::native::default_tool_registry();
+    tools.register_native(Arc::new(PanickingTool));
+    let mut config = HaruspexCoreConfig::headless(db, data.path().join("models"));
+    config.tools = Some(tools);
+    let core = Arc::new(HaruspexCore::new(config));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(code_request("boom", repo.path(), "go"), None, None)
+        .unwrap();
+    turn_ended(&mut rx, "boom").await;
+    for _ in 0..100 {
+        if !svc.session_busy("boom") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        !svc.session_busy("boom"),
+        "a panicked turn left its session busy"
+    );
+    let outcome = svc.turn_outcome("boom").unwrap();
+    assert!(outcome.finished);
+    let error = outcome.error.unwrap_or_default();
+    assert!(error.contains("internal error"), "got: {error}");
+    assert!(error.contains("slice index starts at 99"), "got: {error}");
+}

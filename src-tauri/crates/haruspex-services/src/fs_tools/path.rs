@@ -251,7 +251,8 @@ pub fn render_text_read(
     let lines: Vec<&str> = content.lines().collect();
     let total = lines.len();
     let start = offset.map(|o| (o.max(1) as usize) - 1).unwrap_or(0);
-    if total > 0 && start >= total {
+    // An empty file has no line past line 1 either: `lines[start..0]` panics.
+    if start > 0 && start >= total {
         return Err(format!(
             "offset {} is past the end of the file ({} lines).",
             start + 1,
@@ -723,6 +724,16 @@ mod tests {
     fn render_read_offset_past_end_errors() {
         let err = render_text_read(b"a\nb\n".to_vec(), Some(99), None, "bin").unwrap_err();
         assert!(err.contains("past the end"), "got: {err}");
+    }
+
+    #[test]
+    fn render_read_offset_into_an_empty_file_errors() {
+        let err = render_text_read(Vec::new(), Some(5), None, "bin").unwrap_err();
+        assert!(err.contains("past the end"), "got: {err}");
+        assert_eq!(
+            render_text_read(Vec::new(), Some(1), None, "bin").unwrap(),
+            ""
+        );
     }
 
     /// Shared workdir setup for the fs_find_available_path tests — we
