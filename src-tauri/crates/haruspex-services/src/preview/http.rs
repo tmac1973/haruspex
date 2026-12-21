@@ -21,9 +21,9 @@
 //! module scripts and `fetch()` of the page's own files are cross-origin,
 //! those responses allow any origin: the token is what guards them.
 
-use super::console;
 use super::paths::{self, Refusal};
 use super::Shared;
+use super::{console, drive};
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST};
@@ -86,6 +86,12 @@ async fn loopback(
         return plain(StatusCode::MISDIRECTED_REQUEST, "Wrong host.");
     }
     let inject = ctx.shared.keeps_console();
+    if inject {
+        if let Some(mut res) = drive_route(&ctx.shared, &method, uri.path(), &body).await {
+            embeddable(res.headers_mut());
+            return res;
+        }
+    }
     let bridged = if inject {
         bridge(&ctx.shared, &method, uri.path(), &body)
     } else {
@@ -116,6 +122,50 @@ fn embeddable(h: &mut HeaderMap) {
         "cross-origin-embedder-policy",
         HeaderValue::from_static("credentialless"),
     );
+}
+
+/// The agent's actions, for a page to take, and what it did; `None` for
+/// any other path.
+async fn drive_route(
+    shared: &Shared,
+    method: &Method,
+    path: &str,
+    body: &[u8],
+) -> Option<Response> {
+    let path = path.trim_start_matches('/');
+    let (token, rest) = path.split_once('/')?;
+    if rest != drive::NEXT_PATH && rest != drive::REPLY_PATH {
+        return None;
+    }
+    let Some(ch) = shared.channel(token) else {
+        return Some(plain(StatusCode::NOT_FOUND, "Not found."));
+    };
+    if rest == drive::NEXT_PATH {
+        if method != Method::GET {
+            return Some(plain(StatusCode::METHOD_NOT_ALLOWED, "Only GET."));
+        }
+        return Some(match ch.next(drive::POLL).await {
+            Some(json) => {
+                let mut res = Response::new(Body::from(json));
+                let h = res.headers_mut();
+                h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+                h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                res
+            }
+            None => StatusCode::NO_CONTENT.into_response(),
+        });
+    }
+    if method != Method::POST {
+        return Some(plain(StatusCode::METHOD_NOT_ALLOWED, "Only POST."));
+    }
+    if body.len() > drive::MAX_BODY {
+        return Some(plain(StatusCode::PAYLOAD_TOO_LARGE, "Too large."));
+    }
+    Some(if ch.reply(body) {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        plain(StatusCode::BAD_REQUEST, "Not a reply.")
+    })
 }
 
 /// The console bridge's script and the lines it sends, or `None` for any
@@ -387,14 +437,14 @@ mod tests {
             .unwrap();
         let base = url.trim_end_matches("site/index.html").to_string();
         let token = base.trim_end_matches('/').rsplit('/').next().unwrap();
-        let script = format!("/{token}/.haruspex/console.js");
+        let script = format!("/{token}/.haruspex/bridge.js");
 
         let page = reqwest::get(&url).await.unwrap().text().await.unwrap();
         assert_eq!(page, format!("<script src=\"{script}\"></script><p>x</p>"));
         let css = reqwest::get(format!("{base}site/css/a.css")).await.unwrap();
         assert_eq!(css.text().await.unwrap(), "p{}", "only HTML gets the tag");
 
-        let js = reqwest::get(format!("{base}.haruspex/console.js"))
+        let js = reqwest::get(format!("{base}.haruspex/bridge.js"))
             .await
             .unwrap();
         assert_eq!(js.status(), 200);
@@ -432,13 +482,134 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_page_takes_the_agents_action_and_its_reply_comes_back() {
+        use super::super::PageAction;
+        use std::time::Duration;
+        let dir = site();
+        let server = PreviewServer::default().with_console();
+        let url = server
+            .serve("t", &dir.path().to_string_lossy(), "site/index.html")
+            .await
+            .unwrap();
+        let base = url.trim_end_matches("site/index.html").to_string();
+        let token = base
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let client = reqwest::Client::new();
+
+        let acting = tokio::spawn({
+            let server = server.clone();
+            async move {
+                let click = PageAction {
+                    action: "click".into(),
+                    target: Some("e2".into()),
+                    ..Default::default()
+                };
+                server.act("t", &click, Duration::from_secs(5)).await
+            }
+        });
+        // The page: take the action, say it's leaving, then load the next.
+        let next = client
+            .get(format!("{base}.haruspex/next"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(next.status(), 200);
+        let action: serde_json::Value = next.json().await.unwrap();
+        assert_eq!(action["action"], "click");
+        assert_eq!(action["ref"], "e2");
+        let reply = serde_json::json!({
+            "id": action["id"], "ok": true, "text": "Clicked link \"Next\".", "navigating": true
+        });
+        let r = client
+            .post(format!("{base}.haruspex/reply"))
+            .body(reply.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 204);
+        let load = format!(r#"[{{"k":"load","page":"/{token}/site/next.html"}}]"#);
+        let r = client
+            .post(format!("{base}.haruspex/console"))
+            .body(load)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 204);
+
+        let acted = acting.await.unwrap().unwrap();
+        assert!(acted.reply.ok);
+        assert_eq!(acted.reply.text, "Clicked link \"Next\".");
+        assert_eq!(acted.page.as_deref(), Some("site/next.html"));
+
+        // Nobody else's token, and nothing to queue from outside.
+        let other = base.replace(&token, "nope");
+        let r = client
+            .get(format!("{other}.haruspex/next"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404);
+        let r = client
+            .post(format!("{base}.haruspex/next"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 405);
+        let r = client
+            .post(format!("{base}.haruspex/reply"))
+            .body("nonsense")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 400);
+        server.stop("t");
+    }
+
+    #[tokio::test]
+    async fn an_action_no_page_takes_fails_in_time() {
+        use super::super::PageAction;
+        use std::time::Duration;
+        let dir = site();
+        let server = PreviewServer::default().with_console();
+        server
+            .serve("t", &dir.path().to_string_lossy(), "site/index.html")
+            .await
+            .unwrap();
+        let read = PageAction {
+            action: "read".into(),
+            ..Default::default()
+        };
+        let err = server
+            .act("t", &read, Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert!(err.contains("didn't take the action"), "{err}");
+        let err = server
+            .act("nobody", &read, Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert!(err.contains("call show_preview"), "{err}");
+        let plain = PreviewServer::default();
+        let err = plain
+            .act("t", &read, Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert!(err.contains("call show_preview"), "{err}");
+        server.stop("t");
+    }
+
+    #[tokio::test]
     async fn without_the_console_pages_are_served_as_they_are() {
         let (_dir, server, base) = serving().await;
         let page = reqwest::get(format!("{base}site/index.html"))
             .await
             .unwrap();
         assert_eq!(page.text().await.unwrap(), "<p>x</p>");
-        let js = reqwest::get(format!("{base}.haruspex/console.js"))
+        let js = reqwest::get(format!("{base}.haruspex/bridge.js"))
             .await
             .unwrap();
         assert_eq!(js.status(), 403, "a hidden name, as any other");

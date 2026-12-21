@@ -44,11 +44,13 @@ describe('show_preview', () => {
 		const out = await text(executeShowPreview({ path: 'a.html' }, ctx));
 		expect(out).toContain('preview_screenshot');
 		expect(out).toContain('preview_console');
+		expect(out).toContain('preview_act');
 		const blind = await text(
 			executeShowPreview({ path: 'a.html' }, { ...ctx, visionSupported: false })
 		);
 		expect(blind).not.toContain('preview_screenshot');
 		expect(blind).toContain('preview_console');
+		expect(blind).toContain('preview_read');
 	});
 
 	it('says how to click in the page when the browser tools are held back', async () => {

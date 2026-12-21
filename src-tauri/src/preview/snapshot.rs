@@ -111,6 +111,26 @@ pub fn preview_frame(
     Ok(())
 }
 
+/// Where the page is in window `label`, once it has loaded: after
+/// [`RELOAD_GRACE`], so a file written a moment ago has started its reload.
+pub(super) async fn loaded(app: &AppHandle, label: &str) -> Result<PreviewFrame, String> {
+    tokio::time::sleep(RELOAD_GRACE).await;
+    let frames = app.state::<PreviewFrames>();
+    let start = Instant::now();
+    loop {
+        if let Some(f) = frames.ready(label) {
+            return Ok(f);
+        }
+        if app.get_webview_window(label).is_none() {
+            return Err(no_window());
+        }
+        if start.elapsed() > LOAD_WAIT {
+            return Err("The page in the preview window hasn't finished loading.".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// A picture of `session_id`'s preview window, cropped to the page, once
 /// the page has loaded.
 #[tauri::command]
@@ -120,21 +140,7 @@ pub async fn preview_snapshot(app: AppHandle, session_id: String) -> Result<Prev
     if window.is_minimized().unwrap_or(false) {
         let _ = window.unminimize();
     }
-    tokio::time::sleep(RELOAD_GRACE).await;
-    let frames = app.state::<PreviewFrames>();
-    let start = Instant::now();
-    let frame = loop {
-        if let Some(f) = frames.ready(&label) {
-            break f;
-        }
-        if app.get_webview_window(&label).is_none() {
-            return Err(no_window());
-        }
-        if start.elapsed() > LOAD_WAIT {
-            return Err("The page in the preview window hasn't finished loading.".into());
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
+    let frame = loaded(&app, &label).await?;
     let whole = tokio::time::timeout(CAPTURE_WAIT, capture(&window))
         .await
         .map_err(|_| "The preview window didn't return a picture in time.".to_string())??;
@@ -152,7 +158,7 @@ pub async fn preview_snapshot(app: AppHandle, session_id: String) -> Result<Prev
     })
 }
 
-fn no_window() -> String {
+pub(super) fn no_window() -> String {
     "No preview window is open for this session: call show_preview first.".into()
 }
 

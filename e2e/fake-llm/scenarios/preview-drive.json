@@ -1,0 +1,52 @@
+[
+	{
+		"match": { "lastUser": "^Title this coding session" },
+		"reply": { "content": "\"Order a large.\"" }
+	},
+	{
+		"match": { "lastUser": "(?:^|\\n)order a large one" },
+		"reply": {
+			"tool_calls": [{ "name": "show_preview", "arguments": { "path": "site/shop.html" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "Opened site/shop\\.html in the preview window" },
+		"reply": { "tool_calls": [{ "name": "preview_read", "arguments": {} }] }
+	},
+	{
+		"match": { "toolResult": "^Page site/shop\\.html \"Shop\"[\\s\\S]*Nothing ordered\\." },
+		"reply": {
+			"tool_calls": [
+				{ "name": "preview_act", "arguments": { "action": "type", "ref": "e1", "text": "Ada" } }
+			]
+		}
+	},
+	{
+		"match": { "toolResult": "^Typed into textbox \"Name\"" },
+		"reply": {
+			"tool_calls": [
+				{ "name": "preview_act", "arguments": { "action": "select", "ref": "e2", "text": "Large" } }
+			]
+		}
+	},
+	{
+		"match": { "toolResult": "^Picked \"Large\"" },
+		"reply": {
+			"tool_calls": [{ "name": "preview_act", "arguments": { "action": "click", "ref": "e3" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "^Clicked button \"Order\"" },
+		"reply": { "tool_calls": [{ "name": "preview_read", "arguments": {} }] }
+	},
+	{
+		"match": { "toolResult": "^Page site/shop\\.html[\\s\\S]*Ordered Large for Ada\\." },
+		"reply": {
+			"tool_calls": [{ "name": "preview_act", "arguments": { "action": "click", "ref": "e4" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "The preview window is now on site/thanks\\.html" },
+		"reply": { "content": "Ordered one." }
+	}
+]

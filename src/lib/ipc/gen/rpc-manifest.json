@@ -1541,6 +1541,16 @@
         "PreviewConsole",
         "PreviewSessionArgs"
       ]
+    },
+    {
+      "name": "preview_act",
+      "args": "PreviewActArgs",
+      "channel": null,
+      "ret": "PreviewActed",
+      "imports": [
+        "PreviewActArgs",
+        "PreviewActed"
+      ]
     }
   ]
 }

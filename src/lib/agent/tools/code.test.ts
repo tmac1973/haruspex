@@ -846,6 +846,8 @@ describe('Code-mode tool filtering', () => {
 				'show_preview',
 				'preview_screenshot',
 				'preview_console',
+				'preview_read',
+				'preview_act',
 				...NOTEBOOK_TOOLS
 			].sort()
 		);

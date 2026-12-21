@@ -150,6 +150,8 @@ import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
 import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
 import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
+import type { PreviewActArgs } from '#lib/ipc/gen/PreviewActArgs.ts';
+import type { PreviewActed } from '#lib/ipc/gen/PreviewActed.ts';
 import type { PreviewConsole } from '#lib/ipc/gen/PreviewConsole.ts';
 import type { PreviewFrameArgs } from '#lib/ipc/gen/PreviewFrameArgs.ts';
 import type { PreviewSessionArgs } from '#lib/ipc/gen/PreviewSessionArgs.ts';
@@ -625,6 +627,9 @@ export const rpc = {
 	},
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
 		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
+	},
+	preview_act(args: PreviewActArgs): Promise<PreviewActed> {
+		return callRpc<PreviewActed>(IPC.preview_act, { ...args });
 	},
 	preview_console(args: PreviewSessionArgs): Promise<PreviewConsole> {
 		return callRpc<PreviewConsole>(IPC.preview_console, { ...args });

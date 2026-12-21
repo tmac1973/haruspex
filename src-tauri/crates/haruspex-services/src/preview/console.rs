@@ -1,7 +1,7 @@
 //! What a previewed page logged, for the Code tab's `preview_console`.
 //!
 //! A server made [`super::PreviewServer::with_console`] adds one script,
-//! `console.js`, to every HTML page its loopback listener serves. The script
+//! `bridge.js`, to every HTML page its loopback listener serves. The script
 //! sends what the page logs (console calls, uncaught errors, rejected
 //! promises, files that failed to load) back to
 //! `POST /<token>/.haruspex/console`, and each session keeps the lines of the
@@ -13,11 +13,12 @@
 
 use serde::Deserialize;
 
-/// The script, at `<token>/.haruspex/console.js`.
-pub(super) const SCRIPT_PATH: &str = ".haruspex/console.js";
+/// The script, at `<token>/.haruspex/bridge.js`. It also does the agent's
+/// actions: see `drive`.
+pub(super) const SCRIPT_PATH: &str = ".haruspex/bridge.js";
 /// Where it sends lines, at `<token>/.haruspex/console`.
 pub(super) const POST_PATH: &str = ".haruspex/console";
-pub(super) const SCRIPT: &str = include_str!("console.js");
+pub(super) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The most lines a session keeps from one load; later ones are counted.
 const MAX_ENTRIES: usize = 200;
@@ -168,8 +169,8 @@ mod tests {
 
     #[test]
     fn the_script_goes_inside_head_or_as_early_as_it_can() {
-        let tag = "<script src=\"/t/.haruspex/console.js\"></script>";
-        let src = "/t/.haruspex/console.js";
+        let tag = "<script src=\"/t/.haruspex/bridge.js\"></script>";
+        let src = "/t/.haruspex/bridge.js";
         assert_eq!(
             s(inject(
                 b"<!DOCTYPE html><HTML lang=en><Head><title>x</title>",

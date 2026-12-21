@@ -39,6 +39,23 @@ With **Phone** picked in the preview window's toolbar, the agent opens the page 
 
 Read more: web-preview, helpers
 
+## Let the agent try out a form in the preview window
+
+The agent fills in a form it built, clicks through it in the preview window while you watch, and fixes what doesn't work. Nothing to install.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Build a sign-up form in site/signup.html that shows a thank-you message when it's sent. Try it in the preview window with a made-up name and email, and fix whatever breaks.
+
+Example output:
+
+The agent opens the page with `show_preview`, then `preview_read` lists the form's fields as `[e1] textbox "Name"`, `[e2] textbox "Email"` and `[e3] button "Sign up"`. It types into both with `preview_act` and clicks the button. A second `preview_read` still shows the form, and `preview_console` has `Uncaught TypeError: form.reset is not a function`. The agent fixes the script, tries again, and this time the page reads "Thanks, Ada".
+
+Read more: web-preview, helpers
+
 ## Edit a config file outside the project
 
 Let one session's agent read and write files anywhere on your computer, for a task that spans folders, while the rest stay in their own.

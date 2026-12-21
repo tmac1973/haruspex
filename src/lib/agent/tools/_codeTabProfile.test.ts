@@ -59,6 +59,8 @@ describe('tool profiles over (codeMode, shellMode)', () => {
 				'show_preview',
 				'preview_screenshot',
 				'preview_console',
+				'preview_read',
+				'preview_act',
 				...NOTEBOOK_TOOLS
 			].sort()
 		);
@@ -156,6 +158,8 @@ describe('a read-only Code session', () => {
 				'show_preview',
 				'preview_screenshot',
 				'preview_console',
+				'preview_read',
+				'preview_act',
 				...NOTEBOOK_TOOLS
 			]
 				.filter((t) => !isCodeWriteTool(t))

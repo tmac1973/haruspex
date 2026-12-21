@@ -2,14 +2,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const previewSnapshot = vi.fn();
 const previewConsole = vi.fn();
+const previewAct = vi.fn();
 vi.mock('#lib/ipc/rpc.ts', () => ({
 	rpc: {
 		preview_snapshot: (...a: unknown[]) => previewSnapshot(...a),
-		preview_console: (...a: unknown[]) => previewConsole(...a)
+		preview_console: (...a: unknown[]) => previewConsole(...a),
+		preview_act: (...a: unknown[]) => previewAct(...a)
 	}
 }));
 
-import { executePreviewConsole, executePreviewScreenshot, formatConsole } from './preview';
+import {
+	executePreviewAct,
+	executePreviewConsole,
+	executePreviewRead,
+	executePreviewScreenshot,
+	formatConsole,
+	pageAction
+} from './preview';
 import { getToolSchemas } from './index';
 
 const ctx = () => ({
@@ -96,5 +105,51 @@ describe('offering', () => {
 		expect(names(true)).toEqual(expect.arrayContaining(['preview_screenshot', 'preview_console']));
 		expect(names(false)).not.toContain('preview_screenshot');
 		expect(names(false)).toContain('preview_console');
+	});
+});
+
+describe('preview_read and preview_act', () => {
+	it("reads the page's text through the window", async () => {
+		previewAct.mockResolvedValue({ text: 'Page site/index.html\n[e1] button "Buy"', page: null });
+		const out = await executePreviewRead(ctx());
+		expect(previewAct).toHaveBeenCalledWith({ sessionId: 's1', action: { action: 'read' } });
+		expect(out.result).toContain('[e1] button "Buy"');
+	});
+
+	it('sends only the fields the model gave, and names the page it went to', async () => {
+		previewAct.mockResolvedValue({ text: 'Clicked link "Next".', page: 'site/next.html' });
+		const out = await executePreviewAct({ action: 'click', ref: '[e2]', to: 5 }, ctx());
+		expect(previewAct).toHaveBeenCalledWith({
+			sessionId: 's1',
+			action: { action: 'click', ref: 'e2' }
+		});
+		expect(out.result).toBe('Clicked link "Next".\nThe preview window is now on site/next.html.');
+		expect(pageAction({ action: 'type', ref: 'e1', text: 42, submit: true })).toEqual({
+			action: 'type',
+			ref: 'e1',
+			text: '42',
+			submit: true
+		});
+	});
+
+	it("refuses an unknown action, and passes on the page's own refusal", async () => {
+		const bad = await executePreviewAct({ action: 'drag' }, ctx());
+		expect(bad.result).toContain('click, type, press, select, scroll');
+		expect(previewAct).not.toHaveBeenCalled();
+		previewAct.mockRejectedValue(
+			'No element e9 on the page now: call preview_read for fresh refs.'
+		);
+		const gone = await executePreviewAct({ action: 'click', ref: 'e9' }, ctx());
+		expect(gone.result).toContain('No element e9');
+		const wsl = await executePreviewRead({ ...ctx(), wslDistro: 'Ubuntu' });
+		expect(wsl.result).toContain('WSL');
+	});
+
+	it('registers both, with the actions the bridge knows', () => {
+		const schemas = getToolSchemas({ hasWorkingDir: true, codeMode: true, visionSupported: true });
+		const act = schemas.find((s) => s.function.name === 'preview_act');
+		expect(schemas.some((s) => s.function.name === 'preview_read')).toBe(true);
+		const props = act?.function.parameters as { properties: { action: { enum: string[] } } };
+		expect(props.properties.action.enum).toEqual(['click', 'type', 'press', 'select', 'scroll']);
 	});
 });

@@ -1516,6 +1516,7 @@ command_groups! {
         preview::preview_serve,
         preview::preview_stop,
         preview::preview_console,
+        preview::preview_act,
         preview::snapshot::preview_frame,
         preview::snapshot::preview_snapshot,
     ]

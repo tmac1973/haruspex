@@ -42,8 +42,8 @@ export function screenshotHint(
 ): string {
 	const look =
 		ctx.visionSupported === false
-			? '\nCall preview_console to read what the page logged.'
-			: '\nCall preview_screenshot to see the page as the user does, and preview_console to read what it logged.';
+			? '\nCall preview_read to read the page, preview_act to click or type in it, and preview_console to read what it logged.'
+			: '\nCall preview_screenshot to see the page as the user does, preview_read and preview_act to read it and click or type in it, and preview_console to read what it logged.';
 	for (const family of ctx.deferredTools ?? []) {
 		const go = findTool(family.schemas, 'browser_navigate');
 		const click = findTool(family.schemas, 'browser_click');

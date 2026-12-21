@@ -102,6 +102,8 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[
     ("show_preview", "preview"),
     ("preview_screenshot", "preview"),
     ("preview_console", "preview"),
+    ("preview_read", "preview"),
+    ("preview_act", "preview"),
 ];
 
 /// The helpers that are on until switched off (`defaultOn` in their
@@ -255,7 +257,9 @@ mod tests {
                 "delegate_3d",
                 "show_preview",
                 "preview_screenshot",
-                "preview_console"
+                "preview_console",
+                "preview_read",
+                "preview_act"
             ]
         );
     }
