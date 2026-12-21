@@ -36,6 +36,8 @@ The passphrase is kept in the system keychain (or Haruspex's encrypted file), ne
 
 A server user's Back up job saves their own data: the same as `haruspex-server export-user` writes for them. The folder has to be one of their folders (Settings → Users lists them). A server with no users backs up the whole instance, as `haruspex-server backup` does.
 
+An admin can back up the whole server on a schedule instead: set **What** to **The whole server** under **Back up**. It saves every user's data and the server's settings, as `haruspex-server backup` does, with every saved secret sealed in when the job has a passphrase. Restore it on the server with `haruspex-server restore`; for SFTP, S3 or Drive, download the backup first.
+
 ## Restore a backup
 
 1. Go to Settings → General → **Backups**. Each Back up job lists its backups, newest first, whether they're in a folder here, on an SFTP server, in an S3 bucket or in Google Drive.

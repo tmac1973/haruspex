@@ -51,7 +51,15 @@ export interface DriveConfig {
 /** The Drive folder backups go in when the job names none (`DRIVE_FOLDER` in Rust). */
 export const DRIVE_FOLDER = 'Haruspex backups';
 
+/**
+ * What a server user's job backs up: their own data, or (an admin's only)
+ * the whole server. The desktop and a server with no users always back up
+ * everything.
+ */
+export type BackupWhat = 'mine' | 'server';
+
 export interface BackupConfig {
+	what: BackupWhat;
 	target: BackupTargetKind;
 	sftp: SftpConfig;
 	s3: S3Config;
@@ -101,6 +109,7 @@ export function driveDefaults(): DriveConfig {
 
 export function backupDefaults(): BackupConfig {
 	return {
+		what: 'mine',
 		target: 'folder',
 		sftp: sftpDefaults(),
 		s3: s3Defaults(),
@@ -155,6 +164,7 @@ export function parseBackupConfig(typeConfig: string | null): BackupConfig {
 	if (!typeConfig) return out;
 	try {
 		const raw = JSON.parse(typeConfig) as Partial<BackupConfig>;
+		if (raw.what === 'mine' || raw.what === 'server') out.what = raw.what;
 		if (TARGETS.includes(raw.target as BackupTargetKind)) out.target = raw.target!;
 		out.sftp = parseSftp(raw.sftp);
 		out.s3 = parseS3(raw.s3);
@@ -174,6 +184,7 @@ export function backupConfigToJson(c: BackupConfig): string {
 	const s = c.sftp;
 	const b = c.s3;
 	return JSON.stringify({
+		what: c.what,
 		target: c.target,
 		// Both kept whatever the target, so switching back and forth loses nothing.
 		sftp: {

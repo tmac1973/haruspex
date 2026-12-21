@@ -212,6 +212,23 @@ Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to tim@nas.local:22. Remov
 
 Read more: backup-sftp, backups
 
+## Back up the whole server
+
+An admin on a Haruspex server can back up every user's data and the server's settings on a schedule, with no cron: the same archive `haruspex-server backup` writes, sent to a folder on the server, SFTP, an S3 bucket or Google Drive, keeping the newest few.
+
+Tab: Jobs
+Required settings: An admin account on a Haruspex server with users
+
+Prompt:
+
+> Jobs → + New → Back up → What: The whole server, Save to: An SFTP server, Passphrase → Where & when: Every day at 03:00 → Save
+
+Example output:
+
+Saved haruspex-backup-20261222-030000.tar.gz (1.2 GB) to backup@nas.local:22. 14 saved secrets sealed in. Removed 1 older backup.
+
+Read more: backups, backup-sftp
+
 ## Back up to an S3 bucket
 
 A Back up job can send each night's backup to a bucket in S3-compatible storage, such as AWS S3, Backblaze B2, Cloudflare R2 or a MinIO server of your own. It streams the backup up in parts, so it needs no room here, and Settings → General → **Backups** lists the backups in the bucket and restores one.
