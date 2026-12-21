@@ -13,7 +13,7 @@ A Back up job can send its backups to a folder on another computer over SFTP: a 
 2. In the Jobs tab, open the Back up job (or make one with **+ New** → **Back up**).
 3. Under **Back up**, set **Save to** to **An SFTP server**.
 4. Fill in **Host**, **Port** (22 unless the server says otherwise), **User** and **Folder on the server**. A folder that doesn't start with `/` is inside the user's home folder; leave it empty for the home folder itself.
-5. Set **Key file** to the private key on this computer (**Choose…** picks it). If the key has a passphrase, type it in **Key passphrase**. It's kept in the system keychain, not in the job.
+5. Set **Key file** to the private key on this computer (**Choose…** picks it, and opens in `~/.ssh`). If the key has a passphrase, type it in **Key passphrase**. It's kept in the system keychain, not in the job.
 6. Click **Test connection**. Haruspex signs in, checks the folder takes a file, and fills in **Host key**: the server's fingerprint.
 7. Click **Save**.
 

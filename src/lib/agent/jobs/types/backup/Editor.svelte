@@ -2,6 +2,7 @@
 	// The backup job's section of the job editor (see JobTypeEditorProps).
 	// A folder target is the shared section's working directory; an SFTP
 	// server's, an S3 bucket's or a Google Drive folder's settings are here.
+	import { homeDir, join } from '@tauri-apps/api/path';
 	import { open } from '@tauri-apps/plugin-dialog';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import {
@@ -106,8 +107,29 @@
 		if (await saveSecret('secretKeyRef', secretKey.trim(), 'secret key')) secretKey = '';
 	}
 
+	/**
+	 * Where Choose… opens: the set key's folder, else ~/.ssh, which a file
+	 * dialog hides as a dot folder.
+	 */
+	async function keyFolder(): Promise<string | undefined> {
+		const set = cfg.sftp.keyFile.trim();
+		if (set) {
+			const cut = Math.max(set.lastIndexOf('/'), set.lastIndexOf('\\'));
+			return cut > 0 ? set.slice(0, cut) : undefined;
+		}
+		try {
+			return await join(await homeDir(), '.ssh');
+		} catch {
+			return undefined;
+		}
+	}
+
 	async function chooseKey() {
-		const picked = await open({ multiple: false, directory: false });
+		const picked = await open({
+			multiple: false,
+			directory: false,
+			defaultPath: await keyFolder()
+		});
 		if (typeof picked === 'string') cfg.sftp.keyFile = picked;
 	}
 
