@@ -785,13 +785,7 @@ async fn list_with(drive: &Drive) -> Result<Vec<super::staged::Summary>, String>
                 .bytes()
                 .await
                 .map_err(plain)?;
-            let manifest =
-                super::read_manifest_from(std::io::Cursor::new(start), Path::new(&found.name))?;
-            Ok::<_, String>(super::staged::summary(
-                found.name.clone(),
-                manifest,
-                found.size,
-            ))
+            super::staged::summary_of_start(found.name.clone(), start.to_vec(), found.size)
         };
         match read.await {
             Ok(summary) => out.push(summary),

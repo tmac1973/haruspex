@@ -242,7 +242,7 @@ pub fn import(
     let pass = password(&name)?;
     let user = users.add(&name, &pass, admin)?;
     let folder = user_dir(data, &user.id)?;
-    let unpacked = unpack(file, &folder);
+    let unpacked = unpack(file, passphrase, &folder);
     if let Err(e) = unpacked {
         let _ = std::fs::remove_dir_all(&folder);
         let _ = users.remove(&user.id);
@@ -269,7 +269,7 @@ fn read_head(
 ) -> Result<(UserManifest, Option<BTreeMap<String, String>>), String> {
     let mut manifest: Option<UserManifest> = None;
     let mut secrets = None;
-    let mut archive = open_archive(file)?;
+    let mut archive = open_archive(file, passphrase)?;
     for entry in archive
         .entries()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?
@@ -318,13 +318,13 @@ fn read_head(
 }
 
 /// Unpack the archive's `user/` into `folder`, which must not exist yet.
-fn unpack(file: &Path, folder: &Path) -> Result<(), String> {
+fn unpack(file: &Path, passphrase: Option<&str>, folder: &Path) -> Result<(), String> {
     if folder.exists() {
         return Err(format!("{} is there already", folder.display()));
     }
     std::fs::create_dir_all(folder)
         .map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
-    let mut archive = open_archive(file)?;
+    let mut archive = open_archive(file, passphrase)?;
     let mut database = false;
     for entry in archive.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| format!("Can't read {}: {e}", file.display()))?;

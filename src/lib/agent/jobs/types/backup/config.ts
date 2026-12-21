@@ -73,6 +73,11 @@ export interface BackupConfig {
 	 * when it has none. The passphrase itself never goes in the settings.
 	 */
 	passphraseRef: string;
+	/**
+	 * Encrypt the whole archive with the passphrase before it leaves the
+	 * machine (`.tar.gz.enc`). Only with a passphrase: the job fails without one.
+	 */
+	encrypt: boolean;
 }
 
 /** The secret-store key for a job's passphrase reference. */
@@ -116,7 +121,8 @@ export function backupDefaults(): BackupConfig {
 		drive: driveDefaults(),
 		keep: KEEP_DEFAULT,
 		withModels: false,
-		passphraseRef: ''
+		passphraseRef: '',
+		encrypt: false
 	};
 }
 
@@ -174,6 +180,7 @@ export function parseBackupConfig(typeConfig: string | null): BackupConfig {
 		if (typeof raw.passphraseRef === 'string' && REF.test(raw.passphraseRef)) {
 			out.passphraseRef = raw.passphraseRef;
 		}
+		if (typeof raw.encrypt === 'boolean') out.encrypt = raw.encrypt;
 	} catch {
 		// Malformed: the editor shows the defaults.
 	}
@@ -211,7 +218,8 @@ export function backupConfigToJson(c: BackupConfig): string {
 		},
 		keep: c.keep,
 		withModels: c.withModels,
-		passphraseRef: c.passphraseRef
+		passphraseRef: c.passphraseRef,
+		encrypt: c.encrypt
 	});
 }
 

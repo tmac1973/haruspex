@@ -292,6 +292,7 @@ fn summary(
     removed: usize,
     trashed: bool,
     secrets: Option<usize>,
+    encrypted: bool,
 ) -> String {
     let name = file
         .file_name()
@@ -301,6 +302,9 @@ fn summary(
         Some(place) => format!("Saved {name} ({}) to {place}.", size(bytes)),
         None => format!("Saved {name} ({}).", size(bytes)),
     };
+    if encrypted {
+        out.push_str(" Encrypted with the job's passphrase.");
+    }
     match secrets {
         None => {}
         Some(1) => out.push_str(" 1 saved secret sealed in."),
@@ -343,6 +347,21 @@ fn whose(
     Ok(None)
 }
 
+/// Whether the job encrypts the whole archive (`encrypt`). It needs the
+/// passphrase, so a job that asks without one fails rather than sending a
+/// backup out in the clear.
+fn encrypt(cfg: &Value, has_passphrase: bool) -> Result<bool, String> {
+    let wanted = cfg.get("encrypt").and_then(Value::as_bool).unwrap_or(false);
+    if wanted && !has_passphrase {
+        return Err(
+            "Encrypting the whole backup needs a passphrase. Set one in the job's Back up \
+             section."
+                .into(),
+        );
+    }
+    Ok(wanted)
+}
+
 pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let cfg = ctx.type_config();
     // The job's own settings and secrets are its owner's, whatever it backs up.
@@ -350,7 +369,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let target = target(&ctx.core, owner.as_deref(), &cfg, &ctx.job.working_dir)?;
     let host = ctx.core.job_backup().ok_or("Backups can't be made here.")?;
     let user_id = whose(&ctx.core, owner.as_deref(), &cfg)?;
-    let request = BackupRequest {
+    let mut request = BackupRequest {
         target,
         with_models: user_id.is_none()
             && cfg
@@ -358,9 +377,11 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         passphrase: passphrase(&ctx.core, owner.as_deref(), &cfg)?,
+        encrypt: false,
         user_id,
         keep: keep(&cfg),
     };
+    request.encrypt = encrypt(&cfg, request.passphrase.is_some())?;
 
     ctx.check_cancelled()?;
     ctx.emit_progress("Writing the backup");
@@ -375,6 +396,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     };
     // Drive's old backups go to its trash, not away.
     let trashed = matches!(request.target, BackupTarget::Drive(_));
+    let encrypted = request.encrypt;
     let made = tokio::task::spawn_blocking(move || host.back_up(&request, stop)).await;
     watch.abort();
     ctx.check_cancelled()?;
@@ -387,6 +409,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         done.removed.len(),
         trashed,
         done.secrets,
+        encrypted,
     );
     Ok(PipelineOutcome {
         result: Some(json!({
@@ -469,23 +492,31 @@ mod tests {
     fn the_summary_names_the_file_its_size_and_what_went() {
         let file = Path::new("/b/haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            summary(file, None, 3 * 1024 * 1024 / 2, 0, false, None),
+            summary(file, None, 3 * 1024 * 1024 / 2, 0, false, None, false),
             "Saved haruspex-backup-20261220-030000.tar.gz (1.5 MB)."
         );
         assert_eq!(
-            summary(file, None, 412 * 1024 * 1024, 1, false, None),
+            summary(file, None, 412 * 1024 * 1024, 1, false, None, false),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup."
         );
         assert_eq!(
-            summary(file, None, 3 * 1024 * 1024 * 1024, 2, false, None),
+            summary(file, None, 3 * 1024 * 1024 * 1024, 2, false, None, false),
             "Saved haruspex-backup-20261220-030000.tar.gz (3.0 GB). Removed 2 older backups."
         );
         assert_eq!(
-            summary(file, None, 412 * 1024 * 1024, 0, false, Some(12)),
+            summary(file, None, 412 * 1024 * 1024, 0, false, Some(12), false),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed in."
         );
         assert_eq!(
-            summary(file, Some("tim@nas:22"), 412 * 1024 * 1024, 0, false, None),
+            summary(
+                file,
+                Some("tim@nas:22"),
+                412 * 1024 * 1024,
+                0,
+                false,
+                None,
+                false
+            ),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB) to tim@nas:22."
         );
         assert_eq!(
@@ -495,11 +526,28 @@ mod tests {
                 412 * 1024 * 1024,
                 2,
                 true,
-                None
+                None,
+                false
             ),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB) to Haruspex backups in Google \
              Drive. Moved 2 older backups to the Drive trash."
         );
+        let sealed = Path::new("/b/haruspex-backup-20261220-030000.tar.gz.enc");
+        assert_eq!(
+            summary(sealed, None, 412 * 1024 * 1024, 0, false, Some(3), true),
+            "Saved haruspex-backup-20261220-030000.tar.gz.enc (412 MB). Encrypted with the job's \
+             passphrase. 3 saved secrets sealed in."
+        );
+    }
+
+    #[test]
+    fn encrypting_the_whole_backup_needs_its_passphrase() {
+        assert!(!encrypt(&json!({}), false).unwrap());
+        assert!(!encrypt(&json!({ "encrypt": false }), true).unwrap());
+        assert!(encrypt(&json!({ "encrypt": true }), true).unwrap());
+        assert!(encrypt(&json!({ "encrypt": true }), false)
+            .unwrap_err()
+            .contains("needs a passphrase"));
     }
 
     #[test]

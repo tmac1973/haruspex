@@ -263,6 +263,23 @@ Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to Haruspex backups in you
 
 Read more: backup-drive, backups
 
+## Encrypt your backups
+
+A Back up job with a passphrase can encrypt the whole backup with it before it leaves the computer, not only the saved secrets. The bucket, NAS or Drive folder it goes to then holds a file nobody can read without the passphrase, and a restore asks for it.
+
+Tab: Jobs
+Required settings: A Back up job
+
+Prompt:
+
+> Jobs → your Back up job → Passphrase: (a long one you keep safe) → Encrypt the whole backup → Save
+
+Example output:
+
+Saved haruspex-backup-20261221-030000.tar.gz.enc (412 MB) to my-backups/haruspex on s3.eu-west-1.amazonaws.com. Encrypted with the job's passphrase. 12 saved secrets sealed in.
+
+Read more: backups
+
 ## Restore a backup
 
 Settings → General → **Backups** lists the backups in each Back up job's folder and puts one back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.

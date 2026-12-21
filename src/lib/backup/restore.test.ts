@@ -9,9 +9,21 @@ describe('restore wording', () => {
 			appVersion: '0.3.2',
 			withModels: true,
 			secrets: null,
-			bytes: 5 * 1024 * 1024
+			bytes: 5 * 1024 * 1024,
+			encrypted: false
 		});
 		expect(line).toMatch(/^Made .+ by Haruspex 0\.3\.2 · .+ · with models$/);
+		const sealed = describeBackup({
+			file: '/b/haruspex-backup-20261220-030000.tar.gz.enc',
+			createdAt: '2026-12-20T03:00:00+00:00',
+			appVersion: '',
+			withModels: false,
+			secrets: null,
+			bytes: 5 * 1024 * 1024,
+			encrypted: true
+		});
+		expect(sealed).toMatch(/^Made .+ · .+ · encrypted$/);
+		expect(sealed).not.toContain('Haruspex');
 		expect(madeAt('not a time')).toBe('not a time');
 	});
 

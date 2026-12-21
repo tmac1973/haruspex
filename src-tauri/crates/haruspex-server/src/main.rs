@@ -160,7 +160,17 @@ fn run_one_off(options: &Options, data: &std::path::Path) -> Result<(), String> 
             if pass.is_some() {
                 init_secrets(&data);
             }
-            let r = backup::backup(&data, file, options.with_models, pass.as_deref())?;
+            let r = match (options.encrypt, pass.as_deref()) {
+                (true, Some(p)) => backup::backup_encrypted(&data, file, options.with_models, p)?,
+                (true, None) => {
+                    return Err(
+                        "--encrypt needs a passphrase: give one with --passphrase-file, \
+                         HARUSPEX_BACKUP_PASSPHRASE or at the prompt."
+                            .into(),
+                    )
+                }
+                (false, p) => backup::backup(&data, file, options.with_models, p)?,
+            };
             println!(
                 "Backed up {} to {} ({:.1} MB).",
                 data.display(),
@@ -170,6 +180,9 @@ fn run_one_off(options: &Options, data: &std::path::Path) -> Result<(), String> 
             match r.manifest.secrets {
                 Some(n) => println!("{n} saved secrets are in it, encrypted with your passphrase."),
                 None => println!("Saved secrets were left out: no passphrase."),
+            }
+            if options.encrypt {
+                println!("The whole backup is encrypted with it: restore needs it too.");
             }
             println!("Left out: {}", r.manifest.left_out.join(", "));
         }

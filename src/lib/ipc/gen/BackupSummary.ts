@@ -19,4 +19,10 @@ appVersion: string, withModels: boolean,
 /**
  * How many saved secrets it holds sealed; none when it holds none.
  */
-secrets: number | null, bytes: number, };
+secrets: number | null, bytes: number, 
+/**
+ * The whole backup is encrypted. Read without its passphrase, only
+ * `file`, `bytes` and `createdAt` (from its name) are known: the app
+ * version is empty, and it needs the passphrase to restore.
+ */
+encrypted: boolean, };

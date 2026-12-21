@@ -46,6 +46,10 @@ export function madeAt(createdAt: string): string {
 
 /** One line on what a backup is. */
 export function describeBackup(b: BackupSummary): string {
+	if (b.encrypted) {
+		const made = b.createdAt ? `Made ${madeAt(b.createdAt)}` : 'Made at an unknown time';
+		return [made, formatBytes(b.bytes), 'encrypted'].join(' · ');
+	}
 	const parts = [`Made ${madeAt(b.createdAt)} by Haruspex ${b.appVersion}`, formatBytes(b.bytes)];
 	if (b.withModels) parts.push('with models');
 	return parts.join(' · ');

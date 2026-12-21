@@ -555,6 +555,7 @@
 				class="btn"
 				onclick={() => {
 					passphrase = '';
+					cfg.encrypt = false;
 					void removeSecret('passphraseRef');
 				}}
 				disabled={saving}
@@ -564,6 +565,17 @@
 		{/if}
 	</span>
 </label>
+
+{#if cfg.passphraseRef || cfg.encrypt}
+	<label class="check">
+		<input type="checkbox" bind:checked={cfg.encrypt} disabled={!cfg.passphraseRef} />
+		Encrypt the whole backup
+		<Tooltip
+			label="About Encrypt the whole backup"
+			text="Encrypts everything in each backup with the passphrase, not only the saved secrets, before it leaves this computer. Restoring one needs the passphrase. Its name ends in .tar.gz.enc."
+		/>
+	</label>
+{/if}
 
 <label class="field">
 	<span class="label">

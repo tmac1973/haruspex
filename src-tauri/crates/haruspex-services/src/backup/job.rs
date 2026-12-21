@@ -46,6 +46,11 @@ impl OsBackupHost {
         stop: &super::Stop,
     ) -> Result<(u64, Option<usize>), String> {
         let pass = request.passphrase.as_deref();
+        let sink: Box<dyn super::Sink> = match (request.encrypt, pass) {
+            (true, Some(p)) => Box::new(super::crypt::EncryptSink::new(sink, p)?),
+            (true, None) => return Err("Encrypting the whole backup needs a passphrase.".into()),
+            (false, _) => sink,
+        };
         match &request.user_id {
             None => {
                 let (manifest, bytes) =
@@ -82,7 +87,9 @@ impl JobBackupHost for OsBackupHost {
         let now = chrono::Local::now();
         match &request.target {
             BackupTarget::Folder(folder) => {
-                let name = free_name(now, |n| std::fs::symlink_metadata(folder.join(n)).is_ok());
+                let name = free_name(now, request.encrypt, |n| {
+                    std::fs::symlink_metadata(folder.join(n)).is_ok()
+                });
                 let file = folder.join(&name);
                 let sink = Box::new(super::FileSink::create(&file)?);
                 let scratch = super::with_suffix(&file, ".db.partial");
@@ -104,7 +111,7 @@ impl JobBackupHost for OsBackupHost {
             }
             BackupTarget::Sftp(target) => {
                 let run = super::sftp::SftpRun::open(target)?;
-                let name = free_name(now, |n| run.exists(n));
+                let name = free_name(now, request.encrypt, |n| run.exists(n));
                 let sink = Box::new(run.create(&name)?);
                 // The database's copy waits in the data folder, under a name
                 // a backup leaves out.
@@ -125,7 +132,7 @@ impl JobBackupHost for OsBackupHost {
             BackupTarget::S3(target) => {
                 let proxy = crate::proxy::network_proxy(&self.db);
                 let run = super::s3::S3Run::open(target, proxy.as_ref())?;
-                let name = free_name(now, |n| run.exists(n));
+                let name = free_name(now, request.encrypt, |n| run.exists(n));
                 let sink = Box::new(run.create(&name)?);
                 let scratch = self.data.join(format!("{name}.db.partial"));
                 let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
@@ -161,7 +168,7 @@ impl OsBackupHost {
         now: chrono::DateTime<chrono::Local>,
     ) -> Result<BackupDone, String> {
         let run = super::drive::DriveRun::open_with(drive)?;
-        let name = free_name(now, |n| run.exists(n));
+        let name = free_name(now, request.encrypt, |n| run.exists(n));
         let sink = Box::new(run.create(&name)?);
         let scratch = self.data.join(format!("{name}.db.partial"));
         let (bytes, secrets) = self.write(request, sink, &scratch, stop)?;
@@ -200,36 +207,59 @@ impl OsBackupHost {
     }
 }
 
-/// `haruspex-backup-<time>.tar.gz`, with `-2`, `-3`… after the time when
-/// `taken` says one by that name is there already.
-fn free_name(now: chrono::DateTime<chrono::Local>, taken: impl Fn(&str) -> bool) -> String {
+/// `haruspex-backup-<time>.tar.gz`, `.tar.gz.enc` when `encrypted`, with
+/// `-2`, `-3`… after the time when `taken` says one by that name, either
+/// way, is there already.
+fn free_name(
+    now: chrono::DateTime<chrono::Local>,
+    encrypted: bool,
+    taken: impl Fn(&str) -> bool,
+) -> String {
     let stamp = now.format("%Y%m%d-%H%M%S").to_string();
+    let enc = super::crypt::SUFFIX;
     let mut n = 1;
     loop {
-        let name = match n {
+        let plain = match n {
             1 => format!("{PREFIX}{stamp}{SUFFIX}"),
             _ => format!("{PREFIX}{stamp}-{n}{SUFFIX}"),
         };
-        if !taken(&name) {
-            return name;
+        let sealed = format!("{plain}{enc}");
+        if !taken(&plain) && !taken(&sealed) {
+            return if encrypted { sealed } else { plain };
         }
         n += 1;
     }
 }
 
-/// Whether `name` is one the job wrote: the prefix, a time, the suffix.
+/// The time and `-n` in one of the job's names, with or without `.enc`.
+fn stamp_of(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let rest = rest.strip_suffix(super::crypt::SUFFIX).unwrap_or(rest);
+    rest.strip_suffix(SUFFIX)
+}
+
+/// When the backup named `name` was made, from its name (RFC 3339, this
+/// computer's time zone), for one whose manifest can't be read.
+pub(super) fn made_at(name: &str) -> Option<String> {
+    use chrono::TimeZone;
+    let stamp = stamp_of(name)?.get(..15)?;
+    let naive = chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S").ok()?;
+    chrono::Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|t| t.to_rfc3339())
+}
+
+/// Whether `name` is one the job wrote: the prefix, a time, the suffix
+/// (and `.enc` after it for an encrypted one).
 pub(super) fn is_ours(name: &str) -> bool {
-    name.strip_prefix(PREFIX)
-        .and_then(|rest| rest.strip_suffix(SUFFIX))
-        .is_some_and(|stamp| {
-            let mut parts = stamp.splitn(3, '-');
-            let date = parts.next().unwrap_or_default();
-            let time = parts.next().unwrap_or_default();
-            let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
-            digits(date, 8)
-                && digits(time, 6)
-                && parts.next().is_none_or(|n| n.parse::<u32>().is_ok())
-        })
+    stamp_of(name).is_some_and(|stamp| {
+        let mut parts = stamp.splitn(3, '-');
+        let date = parts.next().unwrap_or_default();
+        let time = parts.next().unwrap_or_default();
+        let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
+        digits(date, 8) && digits(time, 6) && parts.next().is_none_or(|n| n.parse::<u32>().is_ok())
+    })
 }
 
 /// Remove the job's backups in `folder` beyond the newest `keep`, oldest
@@ -289,7 +319,7 @@ pub(super) fn oldest_first_of(names: Vec<String>) -> Vec<String> {
 
 /// A backup's time, then its `-n`, for sorting oldest first.
 fn sort_key(name: &str) -> (String, u32) {
-    let stamp = &name[PREFIX.len()..name.len() - SUFFIX.len()];
+    let stamp = stamp_of(name).unwrap_or_default();
     match stamp.get(15..) {
         Some(rest) if rest.starts_with('-') => {
             (stamp[..15].to_string(), rest[1..].parse().unwrap_or(1))
@@ -364,6 +394,63 @@ mod tests {
         assert!(!is_ours("haruspex-backup-2026122-030000.tar.gz"));
         assert!(!is_ours("haruspex-backup-20261220-030000-x.tar.gz"));
         assert!(!is_ours("photos.tar.gz"));
+        assert!(is_ours("haruspex-backup-20261220-030000.tar.gz.enc"));
+        assert!(is_ours("haruspex-backup-20261220-030000-3.tar.gz.enc"));
+        assert!(!is_ours(
+            "haruspex-backup-20261220-030000.tar.gz.enc.partial"
+        ));
+        assert!(!is_ours("haruspex-backup-20261220-030000.enc"));
+    }
+
+    #[test]
+    fn an_encrypted_backup_sorts_and_dates_by_its_name() {
+        assert_eq!(
+            oldest_first_of(vec![
+                "haruspex-backup-20261220-030000.tar.gz.enc".into(),
+                "haruspex-backup-20261219-030000.tar.gz".into(),
+                "haruspex-backup-20261220-030000-2.tar.gz".into(),
+            ]),
+            [
+                "haruspex-backup-20261219-030000.tar.gz",
+                "haruspex-backup-20261220-030000.tar.gz.enc",
+                "haruspex-backup-20261220-030000-2.tar.gz",
+            ]
+        );
+        let made = made_at("haruspex-backup-20261220-030000-2.tar.gz.enc").unwrap();
+        assert!(made.starts_with("2026-12-20T03:00:00"), "{made}");
+        assert_eq!(made_at("photos.tar.gz"), None);
+        // A plain and an encrypted backup never share a time and number.
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 20, 3, 0, 0)
+            .unwrap();
+        let taken = |n: &str| n == "haruspex-backup-20261220-030000.tar.gz";
+        assert_eq!(
+            free_name(now, true, taken),
+            "haruspex-backup-20261220-030000-2.tar.gz.enc"
+        );
+    }
+
+    #[test]
+    fn encrypting_needs_the_passphrase() {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&data.path().join(super::super::DATABASE)).unwrap();
+        let host = OsBackupHost::new(data.path(), db);
+        let err = host
+            .back_up(
+                &BackupRequest {
+                    target: BackupTarget::Folder(out.path().to_path_buf()),
+                    user_id: None,
+                    keep: 1,
+                    with_models: false,
+                    passphrase: None,
+                    encrypt: true,
+                },
+                Arc::default(),
+            )
+            .unwrap_err();
+        assert!(err.contains("needs a passphrase"), "{err}");
+        assert!(names(out.path()).is_empty());
     }
 
     #[test]
@@ -407,12 +494,12 @@ mod tests {
             .unwrap();
         let taken = |n: &str| dir.path().join(n).exists();
         assert_eq!(
-            free_name(now, taken),
+            free_name(now, false, taken),
             "haruspex-backup-20261220-030000.tar.gz"
         );
         touch(dir.path(), "haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            free_name(now, taken),
+            free_name(now, false, taken),
             "haruspex-backup-20261220-030000-2.tar.gz"
         );
     }
@@ -433,6 +520,7 @@ mod tests {
                     keep: 1,
                     with_models: false,
                     passphrase: None,
+                    encrypt: false,
                 },
                 Arc::default(),
             )
@@ -466,6 +554,7 @@ mod tests {
                     keep: 1,
                     with_models: false,
                     passphrase: None,
+                    encrypt: false,
                 },
                 Arc::new(AtomicBool::new(true)),
             )

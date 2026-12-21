@@ -443,14 +443,17 @@ Saved secrets (API keys, account passwords, MCP tokens) go in only
 encrypted, with a passphrase it asks for, or reads from
 `--passphrase-file` or `$HARUSPEX_BACKUP_PASSPHRASE` (for cron). With no
 passphrase they're left out. Keep the passphrase somewhere apart from the
-backup: without it the secrets can't be read back. A secret saved in a
+backup: without it the secrets can't be read back. `--encrypt` encrypts the
+whole archive with the passphrase too, so nothing in it can be read without
+it; name the file `.tar.gz.enc`. A Back up job's **Encrypt the whole
+backup** writes the same kind of file. A secret saved in a
 system keychain before this version is included once the server has used
 it.
 
 `haruspex-server restore FILE` puts a backup back. Stop the service first:
 the running server holds `server.lock` in the data folder and a restore
 won't start without it. The restore checks the backup and the passphrase
-before it changes anything, then moves whatever it replaces into
+before it changes anything (an encrypted one needs the passphrase), then moves whatever it replaces into
 `restore-previous-<time>/` in the data folder; delete that once you're
 happy. What the backup doesn't hold (models, say) is left alone. A backup
 from an older release restores, and the server upgrades its database when

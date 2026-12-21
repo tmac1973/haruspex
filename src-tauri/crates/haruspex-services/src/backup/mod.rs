@@ -35,6 +35,7 @@ use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_L
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
+pub mod crypt;
 pub mod drive;
 pub mod job;
 pub mod s3;
@@ -95,7 +96,7 @@ const LEFT_OUT: &[&str] = &[
 const LEFT_OUT_SUFFIXES: &[&str] = &[".bak", ".tmp", ".partial"];
 
 /// PBKDF2 rounds for the passphrase. OWASP's 2023 figure for SHA-256.
-const KDF_ROUNDS: u32 = 600_000;
+pub(crate) const KDF_ROUNDS: u32 = 600_000;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
@@ -317,6 +318,34 @@ pub fn backup(
     backup_until(data, file, with_models, passphrase, &Stop::never())
 }
 
+/// [`backup`] with the whole archive encrypted with `passphrase` too
+/// ([`crypt`]), which seals the saved secrets in as well.
+pub fn backup_encrypted(
+    data: &Path,
+    file: &Path,
+    with_models: bool,
+    passphrase: &str,
+) -> Result<BackupReport, String> {
+    let sink = Box::new(crypt::EncryptSink::new(
+        Box::new(FileSink::create(file)?),
+        passphrase,
+    )?);
+    let scratch = with_suffix(file, ".db.partial");
+    let (manifest, bytes) = backup_into(
+        data,
+        sink,
+        &scratch,
+        with_models,
+        Some(passphrase),
+        &Stop::never(),
+    )?;
+    Ok(BackupReport {
+        file: file.to_path_buf(),
+        manifest,
+        bytes,
+    })
+}
+
 /// [`backup`], ending early once `stop` stops.
 pub fn backup_until(
     data: &Path,
@@ -535,7 +564,11 @@ pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn derive_key(passphrase: &str, salt: &[u8], rounds: u32) -> Result<LessSafeKey, String> {
+pub(crate) fn derive_key(
+    passphrase: &str,
+    salt: &[u8],
+    rounds: u32,
+) -> Result<LessSafeKey, String> {
     let mut key = [0u8; 32];
     ring::pbkdf2::derive(
         ring::pbkdf2::PBKDF2_HMAC_SHA256,
@@ -622,15 +655,20 @@ fn check_manifest(manifest: &Manifest) -> Result<(), String> {
 
 /// The manifest of the whole-instance backup in `file`, checked as a
 /// restore would check it. Reads only the start of the archive.
-pub fn read_manifest(file: &Path) -> Result<Manifest, String> {
+/// An encrypted one needs `passphrase`.
+pub fn read_manifest(file: &Path, passphrase: Option<&str>) -> Result<Manifest, String> {
     let f = File::open(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
-    read_manifest_from(f, file)
+    read_manifest_from(f, file, passphrase)
 }
 
 /// [`read_manifest`] for a backup read from `reader`: its start is enough.
 /// `file` names it in the errors.
-pub fn read_manifest_from<R: Read>(reader: R, file: &Path) -> Result<Manifest, String> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
+pub fn read_manifest_from<R: Read + Send + 'static>(
+    reader: R,
+    file: &Path,
+    passphrase: Option<&str>,
+) -> Result<Manifest, String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(plain(reader, passphrase)?));
     let entries = archive
         .entries()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
@@ -663,7 +701,7 @@ pub fn read_manifest_from<R: Read>(reader: R, file: &Path) -> Result<Manifest, S
 /// `passphrase`: checks the passphrase before a restore is staged. An empty
 /// map when the backup holds none.
 pub fn read_secrets(file: &Path, passphrase: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut archive = open_archive(file)?;
+    let mut archive = open_archive(file, Some(passphrase))?;
     for entry in archive
         .entries()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?
@@ -705,7 +743,7 @@ pub fn restore(
     let mut manifest: Option<Manifest> = None;
     let mut secrets: Option<BTreeMap<String, String>> = None;
     {
-        let mut archive = open_archive(file)?;
+        let mut archive = open_archive(file, passphrase)?;
         for entry in archive
             .entries()
             .map_err(|e| format!("Can't read {}: {e}", file.display()))?
@@ -775,7 +813,7 @@ pub fn restore(
     // Second pass: unpack.
     if result.is_ok() {
         result = (|| {
-            let mut archive = open_archive(file)?;
+            let mut archive = open_archive(file, passphrase)?;
             for entry in archive.entries().map_err(|e| e.to_string())? {
                 let mut entry = entry.map_err(|e| format!("Can't read {}: {e}", file.display()))?;
                 let name = entry_name(&entry)?;
@@ -838,11 +876,39 @@ pub fn restore(
     })
 }
 
-pub(crate) fn open_archive(
-    file: &Path,
-) -> Result<tar::Archive<flate2::read::GzDecoder<File>>, String> {
+/// A backup's `.tar.gz`, as it is read.
+pub(crate) type Archive = tar::Archive<flate2::read::GzDecoder<Box<dyn Read + Send>>>;
+
+/// The archive in `file`, decrypted as it is read when it is encrypted
+/// (with `passphrase`, which it then needs).
+pub(crate) fn open_archive(file: &Path, passphrase: Option<&str>) -> Result<Archive, String> {
     let f = File::open(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
-    Ok(tar::Archive::new(flate2::read::GzDecoder::new(f)))
+    let reader = plain(std::io::BufReader::new(f), passphrase)?;
+    Ok(tar::Archive::new(flate2::read::GzDecoder::new(reader)))
+}
+
+/// What a backup needs when it is encrypted and no passphrase came.
+pub const NEEDS_PASSPHRASE: &str = "This backup is encrypted. Give its passphrase to read it.";
+
+/// `reader` as the plain `.tar.gz` it holds: decrypted with `passphrase`
+/// when it is an encrypted backup ([`crypt`]), as it is.
+pub(crate) fn plain<R: Read + Send + 'static>(
+    mut reader: R,
+    passphrase: Option<&str>,
+) -> Result<Box<dyn Read + Send>, String> {
+    let mut head = vec![0u8; crypt::MAGIC.len()];
+    let got =
+        crypt::fill(&mut reader, &mut head).map_err(|e| format!("Can't read the backup: {e}"))?;
+    head.truncate(got);
+    let encrypted = crypt::starts_encrypted(&head);
+    let whole = std::io::Cursor::new(head).chain(reader);
+    if !encrypted {
+        return Ok(Box::new(whole));
+    }
+    let passphrase = passphrase
+        .filter(|p| !p.is_empty())
+        .ok_or(NEEDS_PASSPHRASE)?;
+    Ok(Box::new(crypt::DecryptReader::new(whole, passphrase)?))
 }
 
 pub(crate) fn entry_name<R: Read>(entry: &tar::Entry<R>) -> Result<String, String> {
@@ -1016,6 +1082,90 @@ mod tests {
         assert_eq!(open_sealed(&sealed, "correct horse").unwrap(), secrets);
         let err = open_sealed(&sealed, "wrong").err().unwrap();
         assert!(err.contains("Wrong passphrase"), "{err}");
+    }
+
+    #[test]
+    fn an_encrypted_backup_restores_only_with_its_passphrase() {
+        let src = tempfile::tempdir().unwrap();
+        instance(src.path());
+        let out = tempfile::tempdir().unwrap();
+        let file = out
+            .path()
+            .join("haruspex-backup-20261221-030000.tar.gz.enc");
+        let sink = Box::new(
+            crypt::EncryptSink::new(Box::new(FileSink::create(&file).unwrap()), "pw").unwrap(),
+        );
+        let scratch = out.path().join("db.partial");
+        let (_, bytes) =
+            backup_into(src.path(), sink, &scratch, false, None, &Stop::never()).unwrap();
+        assert_eq!(bytes, std::fs::metadata(&file).unwrap().len());
+        // Nothing inside shows.
+        let raw = std::fs::read(&file).unwrap();
+        assert!(crypt::starts_encrypted(&raw));
+        assert!(!raw.windows(8).any(|w| w == b"manifest"));
+        assert_eq!(read_manifest(&file, None).unwrap_err(), NEEDS_PASSPHRASE);
+        assert_eq!(read_manifest(&file, Some("pw")).unwrap().items[0], DATABASE);
+
+        let shown = staged::inspect(&file).unwrap();
+        assert!(shown.encrypted);
+        assert!(shown.app_version.is_empty());
+        assert!(
+            shown.created_at.starts_with("2026-12-21T03:00:00"),
+            "{}",
+            shown.created_at
+        );
+
+        let dst = tempfile::tempdir().unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
+        db.user().create_conversation("x", "Mine").unwrap();
+        drop(db);
+        assert_eq!(
+            restore(dst.path(), &file, None).err().unwrap(),
+            NEEDS_PASSPHRASE
+        );
+        let err = restore(dst.path(), &file, Some("wrong")).err().unwrap();
+        assert!(err.contains("Wrong passphrase"), "{err}");
+        assert_eq!(conversations(dst.path()), vec!["Mine".to_string()]);
+
+        let restored = restore(dst.path(), &file, Some("pw")).unwrap();
+        assert!(restored.previous.is_some());
+        assert_eq!(conversations(dst.path()), vec!["Kept".to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(dst.path().join("notebook_files/nb/page.md")).unwrap(),
+            "hello"
+        );
+    }
+
+    #[test]
+    fn a_cut_short_encrypted_backup_puts_everything_back() {
+        let src = tempfile::tempdir().unwrap();
+        instance(src.path());
+        // Enough that the archive runs to several chunks.
+        let big: Vec<u8> = (0..400_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        std::fs::write(src.path().join("notebook_files/nb/big.bin"), &big).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz.enc");
+        let sink = Box::new(
+            crypt::EncryptSink::new(Box::new(FileSink::create(&file).unwrap()), "pw").unwrap(),
+        );
+        backup_into(
+            src.path(),
+            sink,
+            &out.path().join("db.partial"),
+            false,
+            None,
+            &Stop::never(),
+        )
+        .unwrap();
+        let raw = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &raw[..raw.len() - 100]).unwrap();
+
+        let dst = tempfile::tempdir().unwrap();
+        let db = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
+        db.user().create_conversation("x", "Mine").unwrap();
+        drop(db);
+        assert!(restore(dst.path(), &file, Some("pw")).is_err());
+        assert_eq!(conversations(dst.path()), vec!["Mine".to_string()]);
     }
 
     #[test]

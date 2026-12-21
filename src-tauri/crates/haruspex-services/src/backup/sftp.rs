@@ -261,9 +261,7 @@ pub async fn list(target: &SftpTarget) -> Result<Vec<super::staged::Summary>, St
                 .read_to_end(&mut start)
                 .await
                 .map_err(|e| e.to_string())?;
-            let manifest =
-                super::read_manifest_from(std::io::Cursor::new(start), Path::new(&path))?;
-            Ok::<_, String>(super::staged::summary(path.clone(), manifest, bytes))
+            super::staged::summary_of_start(path.clone(), start, bytes)
         };
         match read.await {
             Ok(summary) => out.push(summary),
@@ -649,6 +647,7 @@ mod tests {
             keep: 1,
             with_models: false,
             passphrase: None,
+            encrypt: false,
         };
         let done = rt.spawn_blocking({
             let (host, request) = (host, request(Some(expected.clone())));
@@ -673,7 +672,11 @@ mod tests {
         assert_eq!(names_in(out.path()), [name.clone(), "notes.txt".into()]);
         let sent = out.path().join(&name);
         assert_eq!(std::fs::metadata(&sent).unwrap().len(), done.bytes);
-        assert!(!super::super::read_manifest(&sent).unwrap().with_models);
+        assert!(
+            !super::super::read_manifest(&sent, None)
+                .unwrap()
+                .with_models
+        );
         // Nothing was left in the data folder on the way.
         assert!(!names_in(data.path())
             .iter()

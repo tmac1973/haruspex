@@ -42,7 +42,8 @@ describe('backup config', () => {
 			drive: driveDefaults(),
 			keep: KEEP_DEFAULT,
 			withModels: false,
-			passphraseRef: ''
+			passphraseRef: '',
+			encrypt: false
 		});
 		expect(sftpDefaults().port).toBe(22);
 		expect(parseBackupConfig(null)).toEqual(backupDefaults());
@@ -54,7 +55,8 @@ describe('backup config', () => {
 			what: 'server',
 			keep: 3,
 			withModels: true,
-			passphraseRef: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'
+			passphraseRef: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+			encrypt: true
 		};
 		expect(parseBackupConfig(backupConfigToJson(c))).toEqual(c);
 		expect(parseBackupConfig('{"passphraseRef":"../etc"}').passphraseRef).toBe('');
@@ -67,7 +69,9 @@ describe('backup config', () => {
 		expect(parseBackupConfig('{"target":"drive"}').target).toBe('drive');
 		expect(parseBackupConfig('{"drive":{"tokenRef":"../etc"}}').drive.tokenRef).toBe('');
 		expect(parseBackupConfig('{"s3":{"secretKeyRef":"../etc"}}').s3.secretKeyRef).toBe('');
-		expect(parseBackupConfig('{"keep":"3","withModels":1}')).toEqual(backupDefaults());
+		expect(parseBackupConfig('{"keep":"3","withModels":1,"encrypt":"yes"}')).toEqual(
+			backupDefaults()
+		);
 		expect(parseBackupConfig('not json')).toEqual(backupDefaults());
 	});
 

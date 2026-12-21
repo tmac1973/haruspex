@@ -43,6 +43,10 @@ pub struct Summary {
     pub secrets: Option<u32>,
     #[ts(type = "number")]
     pub bytes: u64,
+    /// The whole backup is encrypted. Read without its passphrase, only
+    /// `file`, `bytes` and `createdAt` (from its name) are known: the app
+    /// version is empty, and it needs the passphrase to restore.
+    pub encrypted: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,11 +83,26 @@ impl Outcome {
     }
 }
 
-/// Check `file` as a restore would, and say what it holds.
+/// Check `file` as a restore would, and say what it holds. An encrypted
+/// one says only that it is.
 pub fn inspect(file: &Path) -> Result<Summary, String> {
-    let manifest = super::read_manifest(file)?;
+    inspect_with(file, None)
+}
+
+/// [`inspect`], reading inside an encrypted backup with `passphrase`, which
+/// checks it.
+fn inspect_with(file: &Path, passphrase: Option<&str>) -> Result<Summary, String> {
     let bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-    Ok(summary(file.display().to_string(), manifest, bytes))
+    let name = file.display().to_string();
+    let encrypted = super::crypt::is_encrypted(file)?;
+    if encrypted && passphrase.is_none() {
+        return Ok(sealed(name, bytes));
+    }
+    let manifest = super::read_manifest(file, passphrase)?;
+    Ok(Summary {
+        encrypted,
+        ..summary(name, manifest, bytes)
+    })
 }
 
 /// What a backup named `file`, of `bytes`, with `manifest`, holds.
@@ -95,7 +114,34 @@ pub fn summary(file: String, manifest: super::Manifest, bytes: u64) -> Summary {
         with_models: manifest.with_models,
         secrets: manifest.secrets.map(|n| n as u32),
         bytes,
+        encrypted: false,
     }
+}
+
+/// What an encrypted backup named `file`, of `bytes`, shows without its
+/// passphrase: when it was made, from its name.
+fn sealed(file: String, bytes: u64) -> Summary {
+    let base = file.rsplit(['/', '\\']).next().unwrap_or(&file);
+    Summary {
+        created_at: super::job::made_at(base).unwrap_or_default(),
+        file,
+        app_version: String::new(),
+        with_models: false,
+        secrets: None,
+        bytes,
+        encrypted: true,
+    }
+}
+
+/// What the backup named `file`, of `bytes`, holds, from `start`, its
+/// first bytes (as a remote target reads them): checked as a restore would,
+/// or only that it is encrypted.
+pub fn summary_of_start(file: String, start: Vec<u8>, bytes: u64) -> Result<Summary, String> {
+    if super::crypt::starts_encrypted(&start) {
+        return Ok(sealed(file, bytes));
+    }
+    let manifest = super::read_manifest_from(std::io::Cursor::new(start), Path::new(&file), None)?;
+    Ok(summary(file, manifest, bytes))
 }
 
 /// The folder in `data` a backup fetched for a restore goes in.
@@ -118,10 +164,13 @@ pub fn stage(data: &Path, file: &Path, passphrase: Option<&str>) -> Result<Summa
             "The backup is inside Haruspex's own data folder. Copy it somewhere else first.".into(),
         );
     }
-    let summary = inspect(&file)?;
     let passphrase = passphrase.filter(|p| !p.is_empty());
+    if super::crypt::is_encrypted(&file)? && passphrase.is_none() {
+        return Err("This backup is encrypted: give its passphrase to restore it.".into());
+    }
+    let summary = inspect_with(&file, passphrase)?;
     if let Some(p) = passphrase {
-        if summary.secrets.is_none() {
+        if summary.secrets.is_none() && !summary.encrypted {
             return Err("This backup holds no saved secrets: leave the passphrase empty.".into());
         }
         super::read_secrets(&file, p)?;
