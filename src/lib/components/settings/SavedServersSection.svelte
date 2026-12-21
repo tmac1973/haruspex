@@ -140,55 +140,59 @@
 						{@const active = serverKey(s.url) === activeKey && id === config.remoteModelId}
 						{@const choice = choiceOf(f)}
 						<div class="model-row">
-							<span class="model-id" title={id}>{id}</span>
-							{#if active}<span class="tag">Active</span>{/if}
-							{#if f.vision === true}<span class="tag">Vision</span>{/if}
-							<input
-								type="number"
-								min="512"
-								step="512"
-								aria-label="Context size for {id}"
-								placeholder="Context size"
-								value={f.contextSize ?? ''}
-								onchange={(e) => onSize(s, id, e.currentTarget)}
-								onkeydown={(e) => {
-									if (e.key === 'Enter') e.currentTarget.blur();
-								}}
-							/>
-							<span
-								class="source"
-								title="Probed: the server reported it. Typed: you entered it, and only a pressed Probe connection replaces it."
-							>
-								{sourceLabel(f)}
-							</span>
-							<select
-								class="reasoning"
-								aria-label="Reasoning for {id}"
-								title="How this model reasons. Model defaults follows Settings → Inference → Model defaults; a job, Code session or Think toggle can still choose for itself."
-								value={choice}
-								onchange={(e) => onReasoning(s, id, e.currentTarget.value)}
-							>
-								{#each choiceOptions(modelEffortLevels(id, f.reasoningCaps), choice) as o (o.value)}
-									<option value={o.value}>{o.label}</option>
-								{/each}
-							</select>
-							<!-- Hidden, not dropped, on the active model so Forget lines up. -->
-							<button
-								class="btn btn-small"
-								style:visibility={active ? 'hidden' : null}
-								aria-label="Use {id} on {serverLabel(s)}"
-								title="Make this the active server and model."
-								onclick={() => use(s, id)}
-							>
-								Use
-							</button>
-							<button
-								class="btn btn-small"
-								aria-label="Forget {id}"
-								onclick={() => onConfigChange(withoutModel(config, s.url, id))}
-							>
-								Forget
-							</button>
+							<div class="model-head">
+								<span class="model-id" title={id}>{id}</span>
+								{#if active}<span class="tag">Active</span>{/if}
+								{#if f.vision === true}<span class="tag">Vision</span>{/if}
+							</div>
+							<div class="model-controls">
+								<input
+									type="number"
+									min="512"
+									step="512"
+									aria-label="Context size for {id}"
+									placeholder="Context size"
+									value={f.contextSize ?? ''}
+									onchange={(e) => onSize(s, id, e.currentTarget)}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') e.currentTarget.blur();
+									}}
+								/>
+								<span
+									class="source"
+									title="Probed: the server reported it. Typed: you entered it, and only a pressed Probe connection replaces it."
+								>
+									{sourceLabel(f)}
+								</span>
+								<select
+									class="reasoning"
+									aria-label="Reasoning for {id}"
+									title="How this model reasons. Model defaults follows Settings → Inference → Model defaults; a job, Code session or Think toggle can still choose for itself."
+									value={choice}
+									onchange={(e) => onReasoning(s, id, e.currentTarget.value)}
+								>
+									{#each choiceOptions(modelEffortLevels(id, f.reasoningCaps), choice) as o (o.value)}
+										<option value={o.value}>{o.label}</option>
+									{/each}
+								</select>
+								<!-- Hidden, not dropped, on the active model so Forget lines up. -->
+								<button
+									class="btn btn-small use"
+									style:visibility={active ? 'hidden' : null}
+									aria-label="Use {id} on {serverLabel(s)}"
+									title="Make this the active server and model."
+									onclick={() => use(s, id)}
+								>
+									Use
+								</button>
+								<button
+									class="btn btn-small"
+									aria-label="Forget {id}"
+									onclick={() => onConfigChange(withoutModel(config, s.url, id))}
+								>
+									Forget
+								</button>
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -230,7 +234,8 @@
 
 	.server-head,
 	.edit-row,
-	.model-row {
+	.model-head,
+	.model-controls {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -285,27 +290,39 @@
 	.models {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
 		margin-top: 8px;
-		padding-top: 8px;
 		border-top: 1px solid var(--border);
 	}
 
-	/* Room for the ID before the row's controls wrap below it. */
+	/* Name and tags on one line, the controls below in the same columns on
+	   every row, so a long ID never squeezes them. */
+	.model-row {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 8px 0;
+	}
+
+	.model-row + .model-row {
+		border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+	}
+
 	.model-id {
-		flex: 1 1 12em;
 		min-width: 0;
 		font-size: 0.82rem;
+		font-weight: 500;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	.model-row input {
+	.model-controls input,
+	.model-controls .reasoning {
 		width: 9em;
 	}
 
-	.model-row .reasoning {
-		width: 9em;
+	/* Use and Forget sit at the row's end. */
+	.model-controls .use {
+		margin-left: auto;
 	}
 </style>
