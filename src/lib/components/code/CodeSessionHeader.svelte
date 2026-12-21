@@ -21,7 +21,7 @@
 	import { folderName } from '#lib/code/sessionList.ts';
 	import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
-	import { getLiveSettings, turnReasoning } from '#lib/stores/settings.ts';
+	import { defaultEffort, getLiveSettings } from '#lib/stores/settings.ts';
 	import { setRepoTrusted } from '#lib/skills/project.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -45,8 +45,9 @@
 			? [...levels, session.effort]
 			: levels;
 	});
-	// The model's own effort, else Model defaults (`turnReasoning`).
-	const globalEffort = $derived(turnReasoning(descriptor).effort ?? 'model default');
+	// The level a turn sends when the session picks none, else the model's own
+	// default: a Model defaults level this model doesn't publish is never sent.
+	const globalEffort = $derived(defaultEffort(descriptor) ?? 'model default');
 
 	async function pickEffort(value: string) {
 		try {

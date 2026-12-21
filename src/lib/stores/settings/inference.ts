@@ -176,6 +176,21 @@ export function reasoningInUse(descriptor: BackendDescriptor): string | null {
 	if (!thinking && !(mode.kind === 'openrouter-effort' && mode.mandatory)) {
 		return descriptor.kind === 'anthropic' ? 'low' : 'off';
 	}
+	return effortInUse(descriptor, effort);
+}
+
+/**
+ * The effort level a turn on `descriptor` that chooses none reasons at, when
+ * it reasons: the level sent, else the model's own default, else null. A
+ * Model defaults level the model doesn't publish is never sent, so it never
+ * shows here.
+ */
+export function defaultEffort(descriptor: BackendDescriptor): string | null {
+	return effortInUse(descriptor, turnReasoning(descriptor).effort);
+}
+
+function effortInUse(descriptor: BackendDescriptor, effort: string | null): string | null {
+	const mode = descriptor.reasoningMode;
 	const caps = descriptor.reasoningEffort;
 	const level = resolveEffort(caps, effort);
 	if (level) return level;

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+	defaultEffort,
 	getChatTemplateKwargs,
 	getOpenRouterReasoningParam,
 	reasoningInUse,
@@ -202,5 +203,30 @@ describe('an OpenRouter model reasons its own way', () => {
 			'low',
 			'high'
 		]);
+	});
+});
+
+describe('the default effort a Code session shows', () => {
+	it('names the level a turn sends', () => {
+		updateSettings({ reasoningEffort: 'low' });
+		expect(defaultEffort(resolveBackendDescriptor())).toBe('low');
+	});
+
+	it("falls back to the model's own default for a level it lacks", () => {
+		// `max` is not one of Qwen 3.8's levels, so nothing is sent.
+		expect(defaultEffort(resolveBackendDescriptor())).toBe('xhigh');
+	});
+
+	it('names no Model defaults level for a model with no levels', () => {
+		updateSettings({ reasoningEffort: 'medium' });
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: 'http://toolchest.test:3000',
+			remoteModelId: 'mystery-model',
+			remoteBackendKind: 'llama-toolchest'
+		});
+		const d = resolveBackendDescriptor();
+		expect(d.reasoningEffort).toBeNull();
+		expect(defaultEffort(d)).toBeNull();
 	});
 });
