@@ -53,8 +53,15 @@ impl OsBackupHost {
         };
         match &request.user_id {
             None => {
-                let (manifest, bytes) =
-                    super::backup_into(&self.data, sink, scratch, request.with_models, pass, stop)?;
+                let (manifest, bytes) = super::backup_into(
+                    &self.data,
+                    sink,
+                    scratch,
+                    request.with_models,
+                    pass,
+                    request.own_run.as_ref(),
+                    stop,
+                )?;
                 Ok((bytes, manifest.secrets))
             }
             Some(id) => {
@@ -69,6 +76,11 @@ impl OsBackupHost {
                     sink,
                     scratch,
                     theirs.as_ref().zip(pass),
+                    request
+                        .own_run
+                        .as_ref()
+                        .filter(|r| r.owner.as_deref() == Some(id.as_str()))
+                        .map(|r| r.run_id),
                     stop,
                 )?;
                 Ok((bytes, manifest.secrets))
@@ -445,6 +457,7 @@ mod tests {
                     with_models: false,
                     passphrase: None,
                     encrypt: true,
+                    own_run: None,
                 },
                 Arc::default(),
             )
@@ -521,6 +534,7 @@ mod tests {
                     with_models: false,
                     passphrase: None,
                     encrypt: false,
+                    own_run: None,
                 },
                 Arc::default(),
             )
@@ -555,6 +569,7 @@ mod tests {
                     with_models: false,
                     passphrase: None,
                     encrypt: false,
+                    own_run: None,
                 },
                 Arc::new(AtomicBool::new(true)),
             )

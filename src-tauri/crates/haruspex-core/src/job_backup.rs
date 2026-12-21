@@ -24,6 +24,18 @@ pub struct BackupRequest {
     /// Encrypt the whole archive with the passphrase before it leaves the
     /// machine (`.tar.gz.enc`). Only with a passphrase.
     pub encrypt: bool,
+    /// The run making the backup, which the copy of its owner's database
+    /// still shows as running: the copy marks it finished, so a restore
+    /// doesn't call it interrupted (see [`crate::db::settle_copied_run`]).
+    pub own_run: Option<OwnRun>,
+}
+
+/// A run in the database of its owner: a server user's id, or `None` for the
+/// instance's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnRun {
+    pub owner: Option<String>,
+    pub run_id: i64,
 }
 
 /// Where a backup goes.

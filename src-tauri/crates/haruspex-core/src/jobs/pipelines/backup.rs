@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 
 use crate::core::HaruspexCore;
 use crate::job_backup::{
-    BackupRequest, BackupTarget, DriveSignIn, DriveTarget, S3Target, SftpTarget, DRIVE_FOLDER,
+    BackupRequest, BackupTarget, DriveSignIn, DriveTarget, OwnRun, S3Target, SftpTarget,
+    DRIVE_FOLDER,
 };
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome};
 
@@ -378,6 +379,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
                 .unwrap_or(false),
         passphrase: passphrase(&ctx.core, owner.as_deref(), &cfg)?,
         encrypt: false,
+        own_run: Some(OwnRun {
+            owner: owner.clone(),
+            run_id: ctx.run_id,
+        }),
         user_id,
         keep: keep(&cfg),
     };

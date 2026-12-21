@@ -102,7 +102,7 @@ pub fn export_user_until(
 ) -> Result<ExportReport, String> {
     let sink = Box::new(super::FileSink::create(file)?);
     let scratch = with_suffix(file, ".db.partial");
-    let (manifest, bytes) = export_user_into(data, user, sink, &scratch, secrets, stop)?;
+    let (manifest, bytes) = export_user_into(data, user, sink, &scratch, secrets, None, stop)?;
     Ok(ExportReport { manifest, bytes })
 }
 
@@ -114,6 +114,7 @@ pub fn export_user_into(
     sink: Box<dyn super::Sink>,
     scratch: &Path,
     secrets: Option<(&BTreeMap<String, String>, &str)>,
+    own_run: Option<i64>,
     stop: &Stop,
 ) -> Result<(UserManifest, u64), String> {
     let folder = user_dir(data, &user.id)?;
@@ -126,7 +127,7 @@ pub fn export_user_into(
     }
     let result = (|| {
         stop.check()?;
-        let schema_version = snapshot_db(&db_path, scratch)?;
+        let schema_version = snapshot_db(&db_path, scratch, own_run)?;
         stop.check()?;
         let sealed = match secrets {
             Some((all, passphrase)) => {

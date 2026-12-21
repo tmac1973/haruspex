@@ -1723,6 +1723,7 @@ pub mod notebooks;
 mod peer_lists;
 mod prompts;
 mod runs;
+pub use runs::{settle_copied_run, COPIED_RUN_NOTE};
 pub mod schema;
 pub mod settings;
 pub mod split;

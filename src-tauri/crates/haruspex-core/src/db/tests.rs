@@ -4880,3 +4880,36 @@ fn an_older_database_learns_the_chart_card_kind_and_keeps_its_cards() {
         .unwrap();
     assert_eq!(rows, 0, "deleting a card still deletes its rows");
 }
+
+#[test]
+fn a_backups_own_run_is_settled_in_its_copy_and_left_alone_elsewhere() {
+    let db = test_db();
+    let job_id = job_with_steps(&db, "Back up", &["a"]);
+    let own = db
+        .user()
+        .create_job_run(job_id, "manual", &["a".to_string()])
+        .unwrap();
+    db.user().mark_run_started(own, 100).unwrap();
+    db.user().mark_run_step_started(own, 0, 100, "a").unwrap();
+    let done = db
+        .user()
+        .create_job_run(job_id, "manual", &["a".to_string()])
+        .unwrap();
+    db.user()
+        .mark_run_finished(done, "failed", 90, Some("no"))
+        .unwrap();
+
+    settle_copied_run(&db.user().conn(), own).unwrap();
+    settle_copied_run(&db.user().conn(), done).unwrap();
+
+    assert_eq!(db.user().recover_orphan_runs().unwrap(), 0);
+    let run = db.user().get_job_run(own).unwrap();
+    assert_eq!(run.status, "succeeded");
+    assert!(run.result_json.unwrap().contains(COPIED_RUN_NOTE));
+    assert_eq!(run.steps[0].status, "succeeded");
+    assert_eq!(run.steps[0].output.as_deref(), Some(COPIED_RUN_NOTE));
+    // A run that had already ended keeps what it said.
+    let other = db.user().get_job_run(done).unwrap();
+    assert_eq!(other.status, "failed");
+    assert_eq!(other.error.as_deref(), Some("no"));
+}
