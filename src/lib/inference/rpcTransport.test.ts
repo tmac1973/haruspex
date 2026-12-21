@@ -82,6 +82,11 @@ describe('rpcTransport', () => {
 			abort: false,
 			retriable: false
 		});
+		expect(mapInferenceError({ kind: 'internal', message: 'a tool panicked' })).toEqual({
+			abort: false,
+			message: 'a tool panicked',
+			retriable: false
+		});
 	});
 
 	it('completes a non-streaming request via rpc.inference_complete and wires abort', async () => {

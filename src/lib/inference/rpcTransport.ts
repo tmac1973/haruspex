@@ -98,6 +98,7 @@ export function mapInferenceError(err: unknown): MappedInferenceFailure {
 				retriable: false
 			};
 		case 'invalidResponse':
+		case 'internal':
 			return { abort: false, message: structured.message, retriable: false };
 	}
 }

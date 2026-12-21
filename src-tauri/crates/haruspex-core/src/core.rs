@@ -2,6 +2,7 @@
 //! tool registry, inference client/queue, event bus, secret store/redactor,
 //! and pluggable desktop delegate slots.
 
+use futures_util::FutureExt;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -526,7 +527,28 @@ impl HaruspexCore {
         let scope = config.scope.clone().unwrap_or_else(|| self.scopes.local());
         let runtime = self.agent_runtime_for(&scope);
         let config = self.without_switched_off_tools(config);
-        run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
+        let (session_id, turn_id) = (config.session_id.clone(), config.turn_id.clone());
+        // A panic in a tool must still end the turn with an error: else a
+        // Code, chat or shell turn's task dies before it frees its session,
+        // the window never hears the turn end, and its Stop reaches nothing.
+        let turn = run_agent_loop(config, messages, &runtime, interaction, external, cancel);
+        match std::panic::AssertUnwindSafe(turn).catch_unwind().await {
+            Ok(result) => result,
+            Err(panic) => {
+                let what = panic_text(panic.as_ref());
+                log::error!("[agent] turn {turn_id} of {session_id} panicked: {what}");
+                let message = self.redactor.redact(&format!(
+                    "Haruspex hit an internal error, so the turn stopped ({what}). Send \"continue\" to carry on."
+                ));
+                // The loop's own end event never went out.
+                runtime.bus.publish(crate::events::CoreEvent::TurnError {
+                    session_id,
+                    turn_id,
+                    message: message.clone(),
+                });
+                Err(InferenceError::Internal { message })
+            }
+        }
     }
 
     /// `config`, told which of the registry's tools the user has switched
@@ -621,4 +643,13 @@ fn python_folders_in_use(users: &[crate::db::UserDb]) -> Vec<std::path::PathBuf>
         .filter(|p| !p.trim().is_empty())
         .map(std::path::PathBuf::from)
         .collect()
+}
+
+/// What a panic said, for the turn's error and the log.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".into())
 }

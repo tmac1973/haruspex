@@ -6,7 +6,6 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{
@@ -16,7 +15,6 @@ use crate::chat::ActiveChatTurns;
 use crate::code::subtasks::SubtaskManager;
 use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
-use crate::events::CoreEvent;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
 use crate::settings::get_section_value;
@@ -820,36 +818,17 @@ impl CodeTurnService {
         let active = self.active.clone();
         let sid = req.session_id.clone();
         let tid = turn_id.clone();
-        let events = scope.events.clone();
 
         tokio::spawn(async move {
             // What the turn had added when it ended is in its transcript,
             // however it ended.
-            // A panic in a tool must still end the turn: else the session
-            // stays busy for good and its Stop reaches nothing.
-            let result = std::panic::AssertUnwindSafe(
-                core.run_agent_turn(cfg, messages, delegate, external, cancel),
-            )
-            .catch_unwind()
-            .await;
+            let result = core
+                .run_agent_turn(cfg, messages, delegate, external, cancel)
+                .await;
             guard.finish().await;
             let (stop_reason, error) = match result {
-                Ok(Ok(done)) => (done.stop_reason, None),
-                Ok(Err(e)) => (None, Some(e.to_string())),
-                Err(panic) => {
-                    let what = panic_text(panic.as_ref());
-                    log::error!("[code] turn panicked {sid}: {what}");
-                    let message = core.redactor.redact(&format!(
-                        "Haruspex hit an internal error, so the turn stopped ({what}). Send \"continue\" to carry on."
-                    ));
-                    // The loop's own end event never went out.
-                    events.publish(CoreEvent::TurnError {
-                        session_id: sid.clone(),
-                        turn_id: tid.clone(),
-                        message: message.clone(),
-                    });
-                    (None, Some(message))
-                }
+                Ok(done) => (done.stop_reason, None),
+                Err(e) => (None, Some(e.to_string())),
             };
             // However the turn ended: a turn that failed still had a first
             // message, and the call falls back to it.
@@ -876,15 +855,6 @@ impl CodeTurnService {
             turn_id,
         })
     }
-}
-
-/// What a panic said, for the turn's error and the log.
-fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
-    panic
-        .downcast_ref::<&str>()
-        .map(|s| (*s).to_string())
-        .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "a panic with no message".into())
 }
 
 #[cfg(test)]
