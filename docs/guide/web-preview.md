@@ -58,5 +58,6 @@ Switch off Settings → Code → Helpers → Web preview, or untick it in a sess
 - Not viewable from the web page for Settings → Remote control: a turn sent from there opens the window on this computer. On haruspex-server there is no window: the step's **Preview** button opens the page in a new browser tab, and `preview_screenshot` and `preview_console` aren't offered.
 - `preview_screenshot` shows only what fits in the window. It doesn't scroll down to take the whole page.
 - A page with a strict Content-Security-Policy of its own can block the console script, and then `preview_console` sees nothing.
+- On Windows, a frame the page embeds from another site, such as a video or a map, shows only if that site allows embedding in a cross-origin isolated page. Many don't, and the frame stays blank.
 - No `file://` pages in the agent's browser: it opens the preview address instead, so it can't check how a page behaves opened straight from disk.
 - Not in Chat, the Shell or subtasks.
