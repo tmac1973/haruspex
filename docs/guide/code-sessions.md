@@ -37,7 +37,7 @@ What the fork keeps:
 - From an answer, everything up to and including it.
 - From one of your messages, what came before; your message goes back in the input box to change and send again.
 
-Background processes are not copied. You can't fork while the agent is working. In the list, a fork has a branch icon; point at it to see what it was forked from. Deleting the original leaves the fork.
+Background processes are not copied. You can't fork while the agent is working. A fork has a branch icon in the list; point at it to see its source. Deleting the original leaves the fork.
 
 Merging back is ordinary git. PRs: see the `code-prs` page.
 
@@ -45,7 +45,7 @@ Merging back is ordinary git. PRs: see the `code-prs` page.
 
 **Rewind to here** (the arrow icon) cuts the session back to that message, in place. Rewinding to an answer keeps it; rewinding to your message puts it back in the input box.
 
-It offers to put back what the agent's write and edit tools changed since. A file changed after the agent wrote it (by you, another session or a command) is only overwritten if you tick it. Changes made by commands (a build, `git`) aren't tracked and stay, as do folders and files over 16 MB. You can't rewind while the agent works or in a read-only session.
+It offers to put back what the agent's write and edit tools changed since. A file changed after the agent wrote it (by you, another session or a command) is only overwritten if you tick it. Changes made by commands (a build, `git`) aren't tracked and stay, as do folders, files over 16 MB and files outside the folder. You can't rewind while the agent works or in a read-only session.
 
 ## Read-only sessions
 
