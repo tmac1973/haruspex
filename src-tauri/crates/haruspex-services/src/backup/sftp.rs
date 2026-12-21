@@ -648,6 +648,7 @@ mod tests {
             with_models: false,
             passphrase: None,
             encrypt: false,
+            own_run: None,
         };
         let done = rt.spawn_blocking({
             let (host, request) = (host, request(Some(expected.clone())));

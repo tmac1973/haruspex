@@ -49,7 +49,7 @@ An admin can back up the whole server on a schedule instead: set **What** to **T
 3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are. An encrypted backup shows only when it was made and its size, and it needs the passphrase.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.
 
-Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing.
+Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing. In its job's history, the run that made the backup says so; any other run going then shows as interrupted.
 
 Restored secrets replace any here with the same name; the others here stay. A backup from a newer version of Haruspex is refused. The file must be outside Haruspex's data folder.
 

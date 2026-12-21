@@ -773,6 +773,7 @@ mod tests {
             with_models: false,
             passphrase: None,
             encrypt: false,
+            own_run: None,
         };
         let back_up = |target: S3Target, stop: bool| {
             let host = host.clone();

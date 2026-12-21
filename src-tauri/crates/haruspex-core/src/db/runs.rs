@@ -403,3 +403,34 @@ impl UserDb {
         Ok(swept)
     }
 }
+
+/// What a backup's own run says once that backup is restored.
+pub const COPIED_RUN_NOTE: &str = "This run made the backup that was restored.";
+
+/// A backup copies the database while its own run is still going, so in the
+/// copy that run is `running`, and once the copy is restored
+/// [`Database::recover_orphan_runs`] would call it interrupted. Mark it and
+/// its steps succeeded in `conn`, the copy, saying so. Nothing happens when
+/// the copy has no such running run.
+pub fn settle_copied_run(conn: &rusqlite::Connection, run_id: i64) -> Result<(), String> {
+    let now = chrono_now();
+    let result = serde_json::json!({ "summary": COPIED_RUN_NOTE }).to_string();
+    let settled = conn
+        .execute(
+            "UPDATE job_runs
+                SET status = 'succeeded', finished_at = ?1, result_json = ?2
+              WHERE id = ?3 AND status = 'running'",
+            params![now, result, run_id],
+        )
+        .map_err(|e| format!("Can't settle the backup's run in its copy: {e}"))?;
+    if settled > 0 {
+        conn.execute(
+            "UPDATE job_run_steps
+                SET status = 'succeeded', finished_at = ?1, output = ?2
+              WHERE run_id = ?3 AND status IN ('pending', 'running')",
+            params![now, COPIED_RUN_NOTE, run_id],
+        )
+        .map_err(|e| format!("Can't settle the backup's run in its copy: {e}"))?;
+    }
+    Ok(())
+}

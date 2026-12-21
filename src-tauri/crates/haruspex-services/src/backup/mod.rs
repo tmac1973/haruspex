@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use haruspex_core::db::schema::SCHEMA_VERSION;
+use haruspex_core::job_backup::OwnRun;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -337,6 +338,7 @@ pub fn backup_encrypted(
         &scratch,
         with_models,
         Some(passphrase),
+        None,
         &Stop::never(),
     )?;
     Ok(BackupReport {
@@ -356,7 +358,7 @@ pub fn backup_until(
 ) -> Result<BackupReport, String> {
     let sink = Box::new(FileSink::create(file)?);
     let scratch = with_suffix(file, ".db.partial");
-    let (manifest, bytes) = backup_into(data, sink, &scratch, with_models, passphrase, stop)?;
+    let (manifest, bytes) = backup_into(data, sink, &scratch, with_models, passphrase, None, stop)?;
     Ok(BackupReport {
         file: file.to_path_buf(),
         manifest,
@@ -373,6 +375,7 @@ pub fn backup_into(
     scratch: &Path,
     with_models: bool,
     passphrase: Option<&str>,
+    own_run: Option<&OwnRun>,
     stop: &Stop,
 ) -> Result<(Manifest, u64), String> {
     let db_path = data.join(DATABASE);
@@ -381,7 +384,8 @@ pub fn backup_into(
     }
     let result = (|| {
         stop.check()?;
-        let schema_version = snapshot_db(&db_path, scratch)?;
+        let instance_run = own_run.filter(|r| r.owner.is_none()).map(|r| r.run_id);
+        let schema_version = snapshot_db(&db_path, scratch, instance_run)?;
         stop.check()?;
         let secrets = match passphrase {
             Some(p) => {
@@ -433,7 +437,8 @@ pub fn backup_into(
         for name in manifest.items.iter().skip(1) {
             let path = data.join(name);
             if name == haruspex_core::user_files::USERS_DIR && path.is_dir() {
-                append_users(&mut tar, &path, scratch)?;
+                let user_run = own_run.and_then(|r| Some((r.owner.as_deref()?, r.run_id)));
+                append_users(&mut tar, &path, scratch, user_run)?;
                 continue;
             }
             let added = if path.is_dir() {
@@ -469,11 +474,12 @@ pub(crate) fn finish(
 
 /// `users/`: each user's folder as it is, but for their database, which goes
 /// in as a consistent copy (made at `scratch`), and what a backup leaves out
-/// at the top too.
+/// at the top too. `own_run` is the run making the backup, by its owner.
 fn append_users<W: Write>(
     tar: &mut tar::Builder<W>,
     users: &Path,
     scratch: &Path,
+    own_run: Option<(&str, i64)>,
 ) -> Result<(), String> {
     let base = haruspex_core::user_files::USERS_DIR;
     let read = |dir: &Path| -> Result<Vec<std::fs::DirEntry>, String> {
@@ -502,7 +508,10 @@ fn append_users<W: Write>(
             let file_name = item.file_name().to_string_lossy().into_owned();
             let name = format!("{user_name}/{file_name}");
             if file_name == DATABASE {
-                snapshot_db(&item.path(), scratch)?;
+                let theirs = own_run
+                    .filter(|(owner, _)| *owner == user.file_name().to_string_lossy())
+                    .map(|(_, run)| run);
+                snapshot_db(&item.path(), scratch, theirs)?;
                 let added = tar.append_path_with_name(scratch, &name);
                 let _ = std::fs::remove_file(scratch);
                 added.map_err(|e| format!("Can't add {name}: {e}"))?;
@@ -516,8 +525,9 @@ fn append_users<W: Write>(
 
 /// Copy the live database to `dest` without changing it, and say which
 /// schema it is. Refuses one a newer build wrote: its restore would be
-/// refused anyway.
-pub fn snapshot_db(db_path: &Path, dest: &Path) -> Result<i64, String> {
+/// refused anyway. `own_run`, the run making the backup when this database
+/// holds it, is marked finished in the copy.
+pub fn snapshot_db(db_path: &Path, dest: &Path, own_run: Option<i64>) -> Result<i64, String> {
     use rusqlite::{Connection, OpenFlags};
     let _ = std::fs::remove_file(dest);
     let conn = Connection::open_with_flags(
@@ -541,6 +551,10 @@ pub fn snapshot_db(db_path: &Path, dest: &Path) -> Result<i64, String> {
         .ok_or_else(|| format!("{} is not valid UTF-8", dest.display()))?;
     conn.execute("VACUUM INTO ?1", [dest_str])
         .map_err(|e| format!("Can't copy the database: {e}"))?;
+    if let Some(run_id) = own_run {
+        let copy = Connection::open(dest).map_err(|e| format!("Can't open the copy: {e}"))?;
+        haruspex_core::db::settle_copied_run(&copy, run_id)?;
+    }
     Ok(version)
 }
 
@@ -953,6 +967,72 @@ mod tests {
             .collect()
     }
 
+    /// A job in the database at `dir`, with a run that has started.
+    fn running_run(dir: &Path) -> i64 {
+        let db = haruspex_core::db::InstanceDb::open(&dir.join(DATABASE)).unwrap();
+        let input: haruspex_core::db::JobInput = serde_json::from_value(serde_json::json!({
+            "name": "Back up", "working_dir": "", "auto_approve_tools": false,
+            "job_type": "backup", "schedule_kind": "manual"
+        }))
+        .unwrap();
+        let job = db.user().create_job(&input).unwrap();
+        let run = db.user().create_job_run(job, "manual", &[]).unwrap();
+        db.user().mark_run_started(run, 100).unwrap();
+        run
+    }
+
+    #[test]
+    fn a_restored_backup_says_its_own_run_made_it() {
+        let src = tempfile::tempdir().unwrap();
+        instance(src.path());
+        let run = running_run(src.path());
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        let own = OwnRun {
+            owner: None,
+            run_id: run,
+        };
+        backup_into(
+            src.path(),
+            Box::new(FileSink::create(&file).unwrap()),
+            &out.path().join("db.partial"),
+            false,
+            None,
+            Some(&own),
+            &Stop::never(),
+        )
+        .unwrap();
+        // The live run is still going: only the copy changed.
+        let live = haruspex_core::db::InstanceDb::open(&src.path().join(DATABASE)).unwrap();
+        assert_eq!(live.user().get_job_run(run).unwrap().status, "running");
+
+        let dst = tempfile::tempdir().unwrap();
+        restore(dst.path(), &file, None).unwrap();
+        let back = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
+        assert_eq!(back.user().recover_orphan_runs().unwrap(), 0);
+        let restored = back.user().get_job_run(run).unwrap();
+        assert_eq!(restored.status, "succeeded");
+        assert!(restored
+            .result_json
+            .unwrap()
+            .contains(haruspex_core::db::COPIED_RUN_NOTE));
+    }
+
+    #[test]
+    fn a_backup_with_no_run_of_its_own_leaves_running_runs_as_they_were() {
+        let src = tempfile::tempdir().unwrap();
+        instance(src.path());
+        let run = running_run(src.path());
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        backup(src.path(), &file, false, None).unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        restore(dst.path(), &file, None).unwrap();
+        let back = haruspex_core::db::InstanceDb::open(&dst.path().join(DATABASE)).unwrap();
+        assert_eq!(back.user().recover_orphan_runs().unwrap(), 1);
+        assert_eq!(back.user().get_job_run(run).unwrap().status, "interrupted");
+    }
+
     #[test]
     fn a_stop_fails_the_next_write_even_inside_a_file() {
         let flag = Arc::new(AtomicBool::new(false));
@@ -1096,8 +1176,16 @@ mod tests {
             crypt::EncryptSink::new(Box::new(FileSink::create(&file).unwrap()), "pw").unwrap(),
         );
         let scratch = out.path().join("db.partial");
-        let (_, bytes) =
-            backup_into(src.path(), sink, &scratch, false, None, &Stop::never()).unwrap();
+        let (_, bytes) = backup_into(
+            src.path(),
+            sink,
+            &scratch,
+            false,
+            None,
+            None,
+            &Stop::never(),
+        )
+        .unwrap();
         assert_eq!(bytes, std::fs::metadata(&file).unwrap().len());
         // Nothing inside shows.
         let raw = std::fs::read(&file).unwrap();
@@ -1153,6 +1241,7 @@ mod tests {
             sink,
             &out.path().join("db.partial"),
             false,
+            None,
             None,
             &Stop::never(),
         )
