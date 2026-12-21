@@ -197,7 +197,7 @@ Read more: backups, job-types
 
 ## Back up to your NAS over SFTP
 
-A Back up job can send each night's backup to a folder on another computer over SFTP, signing in with an SSH key. Test connection checks the folder and pins the server's host key, so a backup never goes to the wrong machine.
+A Back up job can send each night's backup to a folder on another computer over SFTP, signing in with an SSH key. Test connection checks the folder and pins the server's host key, so a backup never goes to the wrong machine. Settings → General → **Backups** lists the backups on the server and restores one.
 
 Tab: Jobs
 Required settings: An SFTP server you can sign in to with a key

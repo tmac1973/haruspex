@@ -143,7 +143,7 @@ fn free_name(now: chrono::DateTime<chrono::Local>, taken: impl Fn(&str) -> bool)
 }
 
 /// Whether `name` is one the job wrote: the prefix, a time, the suffix.
-fn is_ours(name: &str) -> bool {
+pub(super) fn is_ours(name: &str) -> bool {
     name.strip_prefix(PREFIX)
         .and_then(|rest| rest.strip_suffix(SUFFIX))
         .is_some_and(|stamp| {

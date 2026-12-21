@@ -1013,6 +1013,25 @@
       ]
     },
     {
+      "name": "backup_sftp_list",
+      "args": "BackupSftpListArgs",
+      "channel": null,
+      "ret": "Array<BackupSummary>",
+      "imports": [
+        "BackupSftpListArgs",
+        "BackupSummary"
+      ]
+    },
+    {
+      "name": "backup_sftp_restore_stage",
+      "args": "BackupSftpRestoreStageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "BackupSftpRestoreStageArgs"
+      ]
+    },
+    {
       "name": "backup_restore_stage",
       "args": "BackupRestoreStageArgs",
       "channel": null,

@@ -1,6 +1,6 @@
 ---
 title: Back up to an SFTP server
-description: Send Back up job backups to a folder on another computer over SFTP with an SSH key, check the connection and the server's host key, and what it doesn't do.
+description: Send Back up job backups to a folder on another computer over SFTP with an SSH key, check the connection and the server's host key, restore one from the server, and what it doesn't do.
 ---
 
 # Back up to an SFTP server
@@ -29,8 +29,11 @@ To check the fingerprint by hand, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_
 
 The backup streams straight to the server as `<name>.partial` and is renamed once it's whole, so it needs no room on this computer beyond a copy of the database. A run that fails or is cancelled removes the partial file and keeps every older backup. After a backup, the oldest beyond **Keep** are removed from the server folder; nothing else there is touched.
 
+## Restore from the server
+
+Settings → General → **Backups** lists the backups on the server under the job, newest first. Click **Restore…** beside one, type its **Passphrase** if it holds saved secrets, then **Restore and restart**. Haruspex downloads it into its data folder first, so this computer needs room for it, then restarts and restores it as it would a file here (see the `backups` page). The download is removed once the restore has run.
+
 ## What it doesn't do
 
 - It doesn't use passwords, `~/.ssh/config`, `known_hosts` or an SSH agent: everything it needs is in the job, so it runs on a schedule with nobody there.
-- Settings → General → **Backups** shows the job with **Back up now**, but doesn't list the backups on the server yet. To restore one, copy it to this computer and click **Restore another file…** (see the `backups` page).
 - On a server, a user's key file has to be in one of their folders (Settings → Users lists them).

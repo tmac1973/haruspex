@@ -563,6 +563,41 @@ pub struct BackupSftpProbeArgs {
     pub key_passphrase_ref: Option<String>,
 }
 
+/// Arguments for `backup_sftp_list`: a job's SFTP settings.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupSftpListArgs {
+    pub host: String,
+    pub port: Option<u16>,
+    pub user: String,
+    pub path: String,
+    pub key_file: String,
+    pub key_passphrase_ref: Option<String>,
+    /// The host key fingerprint the job trusts; a server showing another is refused.
+    pub host_key: String,
+}
+
+/// Arguments for `backup_sftp_restore_stage`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupSftpRestoreStageArgs {
+    pub host: String,
+    pub port: Option<u16>,
+    pub user: String,
+    pub path: String,
+    pub key_file: String,
+    pub key_passphrase_ref: Option<String>,
+    pub host_key: String,
+    /// The backup's file name in the folder on the server.
+    pub name: String,
+    /// Opens the backup's saved secrets; none leaves them out.
+    pub passphrase: Option<String>,
+}
+
 /// Arguments for `folder_open`.
 #[derive(ts_rs::TS)]
 #[ts(export)]
@@ -1153,6 +1188,8 @@ typed_commands! {
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;
     backup_sftp_probe(BackupSftpProbeArgs) -> SftpProbe;
+    backup_sftp_list(BackupSftpListArgs) -> Vec<BackupSummary>;
+    backup_sftp_restore_stage(BackupSftpRestoreStageArgs) -> ();
     backup_restore_stage(BackupRestoreStageArgs) -> ();
     backup_restore_outcome() -> Option<BackupRestoreOutcome>;
     secret_get(SecretKeyArgs) -> Option<String>;

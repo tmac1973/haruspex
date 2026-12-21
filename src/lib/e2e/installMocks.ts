@@ -232,6 +232,17 @@ const TABLE: Record<string, Handler> = {
 		dir: `/home/${a?.user as string}/${a?.path as string}`,
 		backups: 0
 	}),
+	// An SFTP job's backups on its server: one.
+	backup_sftp_list: (a) => [
+		{
+			file: `${a?.path as string}/haruspex-backup-20261221-030000.tar.gz`,
+			createdAt: '2026-12-21T03:00:00+00:00',
+			appVersion: '0.3.2',
+			withModels: false,
+			secrets: 2,
+			bytes: 412_000_000
+		}
+	],
 	// Settings → General → Backups: two backups in every Back up job's folder.
 	backup_list: (a) =>
 		['20261220-030000', '20261219-030000'].map((stamp, i) => ({

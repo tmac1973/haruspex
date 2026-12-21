@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { backupJobs, backupPlace, describeRunEnd } from './jobs';
+import { backupJobs, backupName, backupPlace, describeRunEnd, sftpArgs } from './jobs';
+import { sftpDefaults } from '#lib/agent/jobs/types/backup/config.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 
 function job(id: number, job_type: string, archived_at: number | null = null): JobSummary {
@@ -60,13 +61,45 @@ describe('backupPlace', () => {
 
 	it('names the server for an SFTP job', () => {
 		const sftp = (s: object) => backupPlace(JSON.stringify({ target: 'sftp', sftp: s }), '');
-		expect(sftp({ host: 'nas', user: 'tim', path: 'backups' })).toEqual({
+		expect(sftp({ host: 'nas', user: 'tim', path: 'backups' })).toMatchObject({
 			kind: 'sftp',
 			label: 'tim@nas:backups'
 		});
-		expect(sftp({ host: 'nas', port: 2222, user: 'tim', path: '' })).toEqual({
+		expect(sftp({ host: 'nas', port: 2222, user: 'tim', path: '' })).toMatchObject({
 			kind: 'sftp',
-			label: 'tim@nas:2222:~'
+			label: 'tim@nas:2222:~',
+			sftp: { host: 'nas', port: 2222 }
 		});
+	});
+});
+
+describe('sftpArgs', () => {
+	it('passes the settings trimmed, and no key passphrase as null', () => {
+		const s = {
+			...sftpDefaults(),
+			host: ' nas ',
+			user: 'tim ',
+			path: ' b ',
+			keyFile: ' /k ',
+			hostKey: ' SHA256:x '
+		};
+		expect(sftpArgs(s)).toEqual({
+			host: 'nas',
+			port: 22,
+			user: 'tim',
+			path: 'b',
+			keyFile: '/k',
+			keyPassphraseRef: null,
+			hostKey: 'SHA256:x'
+		});
+		expect(sftpArgs({ ...s, keyPassphraseRef: 'ab' }).keyPassphraseRef).toBe('ab');
+	});
+});
+
+describe('backupName', () => {
+	it('is the last part of a path on any machine', () => {
+		expect(backupName('backups/haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
+		expect(backupName('C:\\b\\haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
+		expect(backupName('haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
 	});
 });

@@ -13,6 +13,7 @@
 		backupPlace,
 		describeRunEnd,
 		listBackups,
+		restoreFromServer,
 		type BackupPlace
 	} from '#lib/backup/jobs.ts';
 	import {
@@ -31,6 +32,9 @@
 
 	let busy = $state(false);
 	let picked = $state<BackupSummary | null>(null);
+	/** The SFTP job the picked backup is on; null for a file here. */
+	let pickedFrom = $state<Extract<BackupPlace, { kind: 'sftp' }> | null>(null);
+	let downloading = $state(false);
 	let confirming = $state(false);
 	let passphrase = $state('');
 	/** Each job's backups, newest first, or why they couldn't be listed. */
@@ -64,10 +68,8 @@
 		const full = await getJob(job.id);
 		const place = backupPlace(full?.type_config ?? null, job.working_dir);
 		places[job.id] = place;
-		// Backups on an SFTP server aren't listed here yet.
-		if (place.kind !== 'folder') return;
 		try {
-			lists[job.id] = await listBackups(place.folder);
+			lists[job.id] = await listBackups(place);
 		} catch (e) {
 			lists[job.id] = errMessage(e);
 		}
@@ -99,8 +101,9 @@
 		return job.id in started || getActiveRunForJob(job.id) !== null;
 	}
 
-	function pick(backup: BackupSummary) {
+	function pick(backup: BackupSummary, place: BackupPlace | null = null) {
 		picked = backup;
+		pickedFrom = place?.kind === 'sftp' ? place : null;
 		passphrase = '';
 	}
 
@@ -121,10 +124,16 @@
 		confirming = false;
 		busy = true;
 		try {
-			await restoreAndRestart(picked, passphrase);
+			if (pickedFrom) {
+				downloading = true;
+				await restoreFromServer(pickedFrom.sftp, picked, passphrase);
+			} else {
+				await restoreAndRestart(picked, passphrase);
+			}
 		} catch (e) {
 			showToast(`The restore didn't start: ${errMessage(e)}`, { kind: 'error' });
 			busy = false;
+			downloading = false;
 		}
 	}
 
@@ -155,9 +164,7 @@
 					{running(job) ? 'Backing up…' : 'Back up now'}
 				</button>
 			</div>
-			{#if place?.kind === 'sftp'}
-				<p class="hint">To restore one, copy it here and click Restore another file…</p>
-			{:else if typeof list === 'string'}
+			{#if typeof list === 'string'}
 				<p class="hint error">{list}</p>
 			{:else if list && list.length > 0}
 				<ul class="backups">
@@ -166,7 +173,7 @@
 							<span title={backup.file}>{describeBackup(backup)}</span>
 							<button
 								class="btn btn-small"
-								onclick={() => pick(backup)}
+								onclick={() => pick(backup, place ?? null)}
 								disabled={busy}
 								title={fileName(backup.file)}
 							>
@@ -204,8 +211,13 @@
 				</label>
 			{/if}
 			<div class="actions">
-				<button class="btn btn-danger" onclick={() => (confirming = true)} disabled={busy}>
-					Restore and restart
+				<button
+					class="btn btn-danger"
+					onclick={() => (confirming = true)}
+					disabled={busy}
+					title={pickedFrom ? `Downloads it from ${pickedFrom.label} first.` : undefined}
+				>
+					{downloading ? 'Downloading…' : 'Restore and restart'}
 				</button>
 				<button class="btn" onclick={() => (picked = null)} disabled={busy}>Cancel</button>
 			</div>
