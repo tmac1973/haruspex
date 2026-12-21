@@ -9,6 +9,7 @@
 //! nobody to ask.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -234,6 +235,86 @@ async fn names(conn: &Connection, dir: &str) -> Result<Vec<String>, String> {
     Ok(super::job::oldest_first_of(found))
 }
 
+/// How much of a backup's start is read for its manifest, its first entry.
+const MANIFEST_READ: usize = 256 * 1024;
+
+/// Connect to `target`, trusting only its host key.
+async fn connect_trusted(target: &SftpTarget) -> Result<Connection, String> {
+    let trust = target.host_key.as_deref().ok_or(
+        "Click Test connection in the job's Back up section, so the job knows the server.",
+    )?;
+    connect(target, Some(trust)).await
+}
+
+/// The job's backups on `target`, newest first, each checked as a restore
+/// would check it from its start. One that can't be read is left out and
+/// logged. Each summary's `file` is the path on the server.
+pub async fn list(target: &SftpTarget) -> Result<Vec<super::staged::Summary>, String> {
+    use tokio::io::AsyncReadExt;
+    let conn = connect_trusted(target).await?;
+    let mut out = Vec::new();
+    for name in names(&conn, &target.dir).await?.into_iter().rev() {
+        let path = remote_path(&target.dir, &name);
+        let read = async {
+            let mut file = conn.sftp.open(path.clone()).await.map_err(why)?;
+            let bytes = file.metadata().await.map_err(why)?.len();
+            let mut start = Vec::with_capacity(MANIFEST_READ);
+            (&mut file)
+                .take(MANIFEST_READ as u64)
+                .read_to_end(&mut start)
+                .await
+                .map_err(|e| e.to_string())?;
+            let manifest =
+                super::read_manifest_from(std::io::Cursor::new(start), Path::new(&path))?;
+            Ok::<_, String>(super::staged::summary(path.clone(), manifest, bytes))
+        };
+        match read.await {
+            Ok(summary) => out.push(summary),
+            Err(e) => log::warn!("[backup] {name} on the server isn't listed: {e}"),
+        }
+    }
+    Ok(out)
+}
+
+/// Download the job's backup `name` from `target` into `folder` here, as
+/// `<name>.partial` renamed once it is whole. Anything else in `folder` goes
+/// first: it holds one fetched backup at a time. The file.
+pub async fn fetch(target: &SftpTarget, name: &str, folder: &Path) -> Result<PathBuf, String> {
+    if !super::job::is_ours(name) {
+        return Err(format!("{name} isn't a backup this job made."));
+    }
+    let conn = connect_trusted(target).await?;
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder)
+        .map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
+    let path = remote_path(&target.dir, name);
+    let mut remote = conn
+        .sftp
+        .open(path.clone())
+        .await
+        .map_err(|e| format!("Can't open {path} on the server: {}", why(e)))?;
+    let file = folder.join(name);
+    let partial = super::with_suffix(&file, ".partial");
+    let copied = async {
+        let mut local = tokio::fs::File::create(&partial)
+            .await
+            .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
+        tokio::io::copy(&mut remote, &mut local)
+            .await
+            .map_err(|e| format!("Can't download {path}: {e}"))?;
+        local
+            .sync_all()
+            .await
+            .map_err(|e| format!("Can't write {}: {e}", partial.display()))
+    };
+    if let Err(e) = copied.await {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
+    std::fs::rename(&partial, &file).map_err(|e| format!("Can't write {}: {e}", file.display()))?;
+    Ok(file)
+}
+
 /// A backup on its way to the server.
 pub struct SftpSink {
     rt: Handle,
@@ -332,11 +413,8 @@ pub struct SftpRun {
 impl SftpRun {
     /// Connect to `target`, trusting only its host key.
     pub fn open(target: &SftpTarget) -> Result<Self, String> {
-        let trust = target.host_key.as_deref().ok_or(
-            "Click Test connection in the job's Back up section, so the job knows the server.",
-        )?;
         let rt = Handle::try_current().map_err(|_| "Backups over SFTP need the app's runtime.")?;
-        let conn = rt.block_on(connect(target, Some(trust)))?;
+        let conn = rt.block_on(connect_trusted(target))?;
         Ok(Self {
             rt,
             conn: Arc::new(conn),
@@ -401,7 +479,6 @@ impl SftpRun {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
 
     #[test]
@@ -623,6 +700,43 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(stopped, super::super::STOPPED);
-        assert_eq!(names_in(out.path()), [name, "notes.txt".into()]);
+        assert_eq!(names_in(out.path()), [name.clone(), "notes.txt".into()]);
+
+        // The server's backups are listed from their start, and one comes
+        // back here to restore.
+        let trusted = target(&sshd, out.path(), Some(expected.clone()));
+        let listed = rt.block_on(list(&trusted)).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].file, remote_path(&trusted.dir, &name));
+        assert_eq!(listed[0].bytes, done.bytes);
+        let wrong = SftpTarget {
+            host_key: Some("SHA256:other".into()),
+            ..trusted.clone()
+        };
+        assert!(rt
+            .block_on(list(&wrong))
+            .unwrap_err()
+            .contains("different host key"));
+        assert!(rt
+            .block_on(fetch(&trusted, "../notes.txt", Path::new("/nowhere")))
+            .unwrap_err()
+            .contains("isn't a backup"));
+
+        let here = tempfile::tempdir().unwrap();
+        let db = crate::db::InstanceDb::open(&here.path().join(super::super::DATABASE)).unwrap();
+        db.user().create_conversation("c1", "Here now").unwrap();
+        drop(db);
+        let folder = super::super::staged::downloads(here.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("stale.tar.gz"), b"x").unwrap();
+        let fetched = rt.block_on(fetch(&trusted, &name, &folder)).unwrap();
+        assert_eq!(names_in(&folder), std::slice::from_ref(&name));
+        assert_eq!(std::fs::metadata(&fetched).unwrap().len(), done.bytes);
+        super::super::staged::stage(here.path(), &fetched, None).unwrap();
+        let outcome = super::super::staged::run_staged(here.path()).unwrap();
+        assert_eq!(outcome.error, None);
+        let db = crate::db::InstanceDb::open(&here.path().join(super::super::DATABASE)).unwrap();
+        assert_eq!(db.user().list_conversations().unwrap()[0].title, "Sent");
+        assert!(!folder.exists());
     }
 }

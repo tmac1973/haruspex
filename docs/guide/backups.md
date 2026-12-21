@@ -38,7 +38,7 @@ A server user's Back up job saves their own data: the same as `haruspex-server e
 
 ## Restore a backup
 
-1. Go to Settings → General → **Backups**. Each Back up job lists the backups in its folder, newest first.
+1. Go to Settings → General → **Backups**. Each Back up job lists its backups, newest first, whether they're in a folder here or on an SFTP server.
 2. Click **Restore…** beside one. For a file somewhere else, click **Restore another file…** (or **Restore…** when there's no Back up job) and pick it. Haruspex checks it and says when it was made, by which version, and how big it is.
 3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.

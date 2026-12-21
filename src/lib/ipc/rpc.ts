@@ -19,7 +19,9 @@ import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
 import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
+import type { BackupSftpListArgs } from '#lib/ipc/gen/BackupSftpListArgs.ts';
 import type { BackupSftpProbeArgs } from '#lib/ipc/gen/BackupSftpProbeArgs.ts';
+import type { BackupSftpRestoreStageArgs } from '#lib/ipc/gen/BackupSftpRestoreStageArgs.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { CameraAimArgs } from '#lib/ipc/gen/CameraAimArgs.ts';
@@ -216,8 +218,14 @@ export const rpc = {
 	backup_restore_stage(args: BackupRestoreStageArgs): Promise<void> {
 		return callRpc<void>(IPC.backup_restore_stage, { ...args });
 	},
+	backup_sftp_list(args: BackupSftpListArgs): Promise<Array<BackupSummary>> {
+		return callRpc<Array<BackupSummary>>(IPC.backup_sftp_list, { ...args });
+	},
 	backup_sftp_probe(args: BackupSftpProbeArgs): Promise<SftpProbe> {
 		return callRpc<SftpProbe>(IPC.backup_sftp_probe, { ...args });
+	},
+	backup_sftp_restore_stage(args: BackupSftpRestoreStageArgs): Promise<void> {
+		return callRpc<void>(IPC.backup_sftp_restore_stage, { ...args });
 	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
 		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });

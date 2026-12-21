@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 pub const PENDING: &str = "restore-pending.json";
 /// How the last staged restore went, until the window has shown it.
 pub const OUTCOME: &str = "restore-outcome.json";
+/// Where a backup fetched from another machine waits for its restore (a
+/// folder a backup leaves out, so the restore doesn't move it aside). It is
+/// emptied once the restore has run.
+pub const DOWNLOADS: &str = "restore-download";
 /// The secret the staged restore's passphrase waits in until the restart.
 pub const PASSPHRASE: &str = "backup:restore-pending";
 
@@ -79,24 +83,37 @@ impl Outcome {
 pub fn inspect(file: &Path) -> Result<Summary, String> {
     let manifest = super::read_manifest(file)?;
     let bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-    Ok(Summary {
-        file: file.display().to_string(),
+    Ok(summary(file.display().to_string(), manifest, bytes))
+}
+
+/// What a backup named `file`, of `bytes`, with `manifest`, holds.
+pub fn summary(file: String, manifest: super::Manifest, bytes: u64) -> Summary {
+    Summary {
+        file,
         created_at: manifest.created_at,
         app_version: manifest.app_version,
         with_models: manifest.with_models,
         secrets: manifest.secrets.map(|n| n as u32),
         bytes,
-    })
+    }
+}
+
+/// The folder in `data` a backup fetched for a restore goes in.
+pub fn downloads(data: &Path) -> PathBuf {
+    data.join(DOWNLOADS)
 }
 
 /// Check `file` and have the next start of the app in `data` restore it,
 /// with its saved secrets when `passphrase` opens them. The file has to be
-/// outside `data`: the restore moves parts of it aside.
+/// outside `data`, since the restore moves parts of it aside, or in its
+/// [`DOWNLOADS`] folder, which it doesn't.
 pub fn stage(data: &Path, file: &Path, passphrase: Option<&str>) -> Result<Summary, String> {
     let file =
         std::fs::canonicalize(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
     let canon_data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
-    if file.starts_with(&canon_data) {
+    let fetched =
+        std::fs::canonicalize(downloads(data)).is_ok_and(|d| file.parent() == Some(d.as_path()));
+    if file.starts_with(&canon_data) && !fetched {
         return Err(
             "The backup is inside Haruspex's own data folder. Copy it somewhere else first.".into(),
         );
@@ -173,6 +190,13 @@ pub fn run_staged(data: &Path) -> Option<Outcome> {
             Err(e) => Outcome::failed(file.display().to_string(), e),
         },
     };
+    // A backup fetched for this restore has done its job.
+    let fetched = downloads(data);
+    if fetched.exists() {
+        if let Err(e) = std::fs::remove_dir_all(&fetched) {
+            log::warn!("[restore] can't remove {}: {e}", fetched.display());
+        }
+    }
     match &outcome.error {
         None => log::info!("[restore] restored {}", outcome.file),
         Some(e) => log::error!("[restore] {} not restored: {e}", outcome.file),
@@ -309,6 +333,29 @@ mod tests {
         std::fs::copy(other.path().join("b.tar.gz"), &file).unwrap();
         let err = stage(here.path(), &file, None).unwrap_err();
         assert!(err.contains("inside Haruspex's own data folder"), "{err}");
+    }
+
+    #[test]
+    fn a_fetched_backup_restores_from_its_folder_which_then_goes() {
+        let made = tempfile::tempdir().unwrap();
+        instance(made.path(), "From the backup");
+        let here = tempfile::tempdir().unwrap();
+        instance(here.path(), "Here now");
+        let folder = downloads(here.path());
+        std::fs::create_dir_all(folder.join("deeper")).unwrap();
+        let file = folder.join("b.tar.gz");
+        super::super::backup(made.path(), &file, false, None).unwrap();
+        // Only the folder itself, not one inside it.
+        std::fs::copy(&file, folder.join("deeper/b.tar.gz")).unwrap();
+        assert!(stage(here.path(), &folder.join("deeper/b.tar.gz"), None).is_err());
+
+        stage(here.path(), &file, None).unwrap();
+        let outcome = run_staged(here.path()).unwrap();
+        assert_eq!(outcome.error, None);
+        assert_eq!(title(here.path()), "From the backup");
+        assert!(!folder.exists());
+        // A backup leaves the folder out.
+        assert!(super::super::left_out(DOWNLOADS, false));
     }
 
     #[test]

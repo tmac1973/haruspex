@@ -1090,6 +1090,8 @@ command_groups! {
         backup_restore::backup_inspect,
         backup_restore::backup_list,
         backup_sftp::backup_sftp_probe,
+        backup_sftp::backup_sftp_list,
+        backup_sftp::backup_sftp_restore_stage,
         backup_restore::backup_restore_stage,
         backup_restore::backup_restore_outcome,
         app_windows::app_window_open,

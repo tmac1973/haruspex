@@ -85,6 +85,7 @@ const LEFT_OUT: &[&str] = &[
     "EBWebView",
     staged::PENDING,
     staged::OUTCOME,
+    staged::DOWNLOADS,
     LOCK_FILE,
 ];
 
@@ -616,7 +617,14 @@ fn check_manifest(manifest: &Manifest) -> Result<(), String> {
 /// The manifest of the whole-instance backup in `file`, checked as a
 /// restore would check it. Reads only the start of the archive.
 pub fn read_manifest(file: &Path) -> Result<Manifest, String> {
-    let mut archive = open_archive(file)?;
+    let f = File::open(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?;
+    read_manifest_from(f, file)
+}
+
+/// [`read_manifest`] for a backup read from `reader`: its start is enough.
+/// `file` names it in the errors.
+pub fn read_manifest_from<R: Read>(reader: R, file: &Path) -> Result<Manifest, String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
     let entries = archive
         .entries()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
