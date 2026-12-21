@@ -254,9 +254,17 @@ pub async fn db_set_job_api_key_ref(
 }
 
 #[tauri::command]
-pub async fn db_delete_job(state: tauri::State<'_, UserDb>, id: i64) -> Result<(), String> {
+pub async fn db_delete_job(
+    state: tauri::State<'_, UserDb>,
+    core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
+    id: i64,
+) -> Result<(), String> {
     let db = state.inner().clone();
-    on_pool(db, move |db| db.delete_job(id)).await
+    let secrets = core.secrets.clone();
+    on_pool(db, move |db| {
+        haruspex_core::job_backup::delete_job(&db, secrets.as_ref(), None, id)
+    })
+    .await
 }
 
 #[tauri::command]

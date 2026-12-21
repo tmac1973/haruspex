@@ -357,7 +357,9 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match user_db!(state, role, some).delete_job(a.job_id) {
+            let db = user_db!(state, role, some);
+            let secrets = state.core.secrets.as_ref();
+            match crate::job_backup::delete_job(&db, secrets, role.user_id(), a.job_id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
