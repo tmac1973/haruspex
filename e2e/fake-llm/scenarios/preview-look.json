@@ -1,0 +1,24 @@
+[
+	{
+		"match": { "lastUser": "^Title this coding session" },
+		"reply": { "content": "\"Check the pricing page.\"" }
+	},
+	{
+		"match": { "lastUser": "(?:^|\\n)check the pricing page" },
+		"reply": {
+			"tool_calls": [{ "name": "show_preview", "arguments": { "path": "site/index.html" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "Opened site/index\\.html in the preview window" },
+		"reply": { "tool_calls": [{ "name": "preview_screenshot", "arguments": {} }] }
+	},
+	{
+		"match": { "lastUser": "^\\[Images from your tool calls\\]" },
+		"reply": { "tool_calls": [{ "name": "preview_console", "arguments": {} }] }
+	},
+	{
+		"match": { "toolResult": "Console of site/index\\.html" },
+		"reply": { "content": "Checked the page." }
+	}
+]

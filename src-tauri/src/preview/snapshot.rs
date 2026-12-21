@@ -156,19 +156,21 @@ fn no_window() -> String {
     "No preview window is open for this session: call show_preview first.".into()
 }
 
-/// The page's part of `whole`, a picture of the viewport `frame` was
-/// measured in.
+/// The page's part of `whole`, a picture whose top-left corner is the
+/// viewport's that `frame` was measured in. One scale for both sides, from
+/// the widths: WKWebView's picture can run taller than the viewport (on
+/// macOS a strip below the page, 32 points of a 768-point viewport), and
+/// scaling by the heights would stretch the crop onto it.
 fn crop(whole: &RgbaImage, frame: &PreviewFrame) -> Option<RgbaImage> {
-    if frame.viewport_width <= 0.0 || frame.viewport_height <= 0.0 {
+    if frame.viewport_width <= 0.0 {
         return None;
     }
-    let sx = f64::from(whole.width()) / frame.viewport_width;
-    let sy = f64::from(whole.height()) / frame.viewport_height;
+    let s = f64::from(whole.width()) / frame.viewport_width;
     let clamp = |v: f64, max: u32| v.round().clamp(0.0, f64::from(max)) as u32;
-    let x0 = clamp(frame.x * sx, whole.width());
-    let y0 = clamp(frame.y * sy, whole.height());
-    let x1 = clamp((frame.x + frame.width) * sx, whole.width());
-    let y1 = clamp((frame.y + frame.height) * sy, whole.height());
+    let x0 = clamp(frame.x * s, whole.width());
+    let y0 = clamp(frame.y * s, whole.height());
+    let x1 = clamp((frame.x + frame.width) * s, whole.width());
+    let y1 = clamp((frame.y + frame.height) * s, whole.height());
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
@@ -412,6 +414,14 @@ mod tests {
         let page = crop(&whole, &frame(10.0, 20.0, 80.0, 30.0, 100.0, 50.0)).unwrap();
         assert_eq!((page.width(), page.height()), (160, 60));
         assert_eq!(page.get_pixel(0, 0), &image::Rgba([1, 2, 3, 255]));
+    }
+
+    #[test]
+    fn a_picture_taller_than_the_viewport_keeps_square_pixels() {
+        // macOS: an 800-point picture of a 768-point viewport, at 2×.
+        let whole = RgbaImage::new(2200, 1600);
+        let page = crop(&whole, &frame(0.0, 36.0, 1100.0, 732.0, 1100.0, 768.0)).unwrap();
+        assert_eq!((page.width(), page.height()), (2200, 1464));
     }
 
     #[test]
