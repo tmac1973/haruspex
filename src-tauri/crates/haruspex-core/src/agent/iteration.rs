@@ -466,10 +466,12 @@ pub async fn execute_tool_batch(
                                     config.command_reach.clone(),
                                     crate::path_util::with_folder_unconfined(
                                         config.reaches_outside_folder(),
-                                        with_trace(
+                                        // Boxed: one more scope inline
+                                        // overflows a debug build's stack.
+                                        Box::pin(with_trace(
                                             trace.clone().unwrap_or_default(),
                                             run_tool(config, registry, exec_ctx, &tool_name, args),
-                                        ),
+                                        )),
                                     ),
                                 ),
                             )
@@ -544,10 +546,12 @@ pub async fn execute_tool_batch(
                                     config.command_reach.clone(),
                                     crate::path_util::with_folder_unconfined(
                                         config.reaches_outside_folder(),
-                                        with_trace(
+                                        // Boxed: one more scope inline
+                                        // overflows a debug build's stack.
+                                        Box::pin(with_trace(
                                             trace.unwrap_or_default(),
                                             run_tool(config, registry, exec_ctx, &call.name, args),
-                                        ),
+                                        )),
                                     ),
                                 ),
                             )
