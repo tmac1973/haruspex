@@ -19,6 +19,7 @@ import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BackupDriveArgs } from '#lib/ipc/gen/BackupDriveArgs.ts';
 import type { BackupDriveRestoreStageArgs } from '#lib/ipc/gen/BackupDriveRestoreStageArgs.ts';
 import type { BackupDriveSignInArgs } from '#lib/ipc/gen/BackupDriveSignInArgs.ts';
+import type { BackupDriveSignInCancelArgs } from '#lib/ipc/gen/BackupDriveSignInCancelArgs.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
 import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
@@ -229,6 +230,9 @@ export const rpc = {
 	},
 	backup_drive_sign_in(args: BackupDriveSignInArgs): Promise<DriveAccount> {
 		return callRpc<DriveAccount>(IPC.backup_drive_sign_in, { ...args });
+	},
+	backup_drive_sign_in_cancel(args: BackupDriveSignInCancelArgs): Promise<void> {
+		return callRpc<void>(IPC.backup_drive_sign_in_cancel, { ...args });
 	},
 	backup_inspect(args: BackupPathArgs): Promise<BackupSummary> {
 		return callRpc<BackupSummary>(IPC.backup_inspect, { ...args });

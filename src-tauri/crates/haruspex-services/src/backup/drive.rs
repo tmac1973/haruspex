@@ -20,7 +20,8 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -29,6 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::runtime::Handle;
+use tokio::sync::oneshot;
 
 use crate::loopback::{self, Redirect};
 use crate::proxy::ProxyConfig;
@@ -603,20 +605,49 @@ fn random_text() -> Result<String, String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// Sign-ins waiting for the browser, by the job's sign-in reference, so a
+/// Cancel or a second click ends the first instead of leaving it holding a
+/// port until it times out. Each carries its attempt's number, so an attempt
+/// that ends removes only its own entry.
+type Pending = Mutex<HashMap<String, (u64, oneshot::Sender<()>)>>;
+
+fn pending() -> &'static Pending {
+    static PENDING: OnceLock<Pending> = OnceLock::new();
+    PENDING.get_or_init(Default::default)
+}
+
+static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(0);
+
+/// Stop the sign-in for `key` that is waiting for the browser. Nothing
+/// happens when none is.
+pub fn cancel_sign_in(key: &str) {
+    if let Some((_, stop)) = pending().lock_or_recover().remove(key) {
+        let _ = stop.send(());
+    }
+}
+
 /// Sign in to Google in the browser with the client `client_id`, asking for
-/// [`SCOPE`] only, and come back with a refresh token.
+/// [`SCOPE`] only, and come back with a refresh token. `key` names the
+/// sign-in for [`cancel_sign_in`]; a second sign-in with it ends the first.
 pub async fn sign_in(
+    key: &str,
     client_id: &str,
     client_secret: &str,
     proxy: Option<&ProxyConfig>,
 ) -> Result<SignedIn, String> {
-    sign_in_at(client_id, client_secret, proxy, Google::default(), |url| {
-        crate::links::open_in_browser(url)
-    })
+    sign_in_at(
+        key,
+        client_id,
+        client_secret,
+        proxy,
+        Google::default(),
+        crate::links::open_in_browser,
+    )
     .await
 }
 
 async fn sign_in_at(
+    key: &str,
     client_id: &str,
     client_secret: &str,
     proxy: Option<&ProxyConfig>,
@@ -649,13 +680,30 @@ async fn sign_in_at(
         .append_pair("access_type", "offline")
         // Without it, Google sends a refresh token only the first time.
         .append_pair("prompt", "consent");
-    open(consent.as_str())?;
-    let answer = tokio::time::timeout(
-        CONSENT_TIMEOUT,
-        loopback::receive(&listener, "/callback", Some(&state), "Google"),
-    )
-    .await
-    .map_err(|_| "Sign-in timed out. Try again.".to_string())??;
+    let (stop, stopped) = oneshot::channel();
+    cancel_sign_in(key);
+    let attempt = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+    pending()
+        .lock_or_recover()
+        .insert(key.to_string(), (attempt, stop));
+    let answer = async {
+        open(consent.as_str())?;
+        tokio::select! {
+            answer = tokio::time::timeout(
+                CONSENT_TIMEOUT,
+                loopback::receive(&listener, "/callback", Some(&state), "Google"),
+            ) => answer.map_err(|_| "Sign-in timed out. Try again.".to_string())?,
+            _ = stopped => Err("Sign-in was cancelled.".to_string()),
+        }
+    }
+    .await;
+    {
+        let mut waiting = pending().lock_or_recover();
+        if waiting.get(key).is_some_and(|(a, _)| *a == attempt) {
+            waiting.remove(key);
+        }
+    }
+    let answer = answer?;
     let params = match answer {
         Redirect::Answer(params) => params,
         Redirect::Denied => return Err("Sign-in was cancelled.".into()),

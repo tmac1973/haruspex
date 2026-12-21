@@ -51,6 +51,7 @@ export const IPC = {
 	backup_drive_probe: 'backup_drive_probe',
 	backup_drive_restore_stage: 'backup_drive_restore_stage',
 	backup_drive_sign_in: 'backup_drive_sign_in',
+	backup_drive_sign_in_cancel: 'backup_drive_sign_in_cancel',
 	backup_inspect: 'backup_inspect',
 	backup_list: 'backup_list',
 	backup_restore_outcome: 'backup_restore_outcome',
