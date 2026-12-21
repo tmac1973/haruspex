@@ -16,7 +16,7 @@
 		stepStatsFromWire
 	} from '#lib/agent/jobs/runner.svelte.ts';
 	import { canResumeChain } from '#lib/agent/jobs/chainResume.ts';
-	import { getJobType } from '#lib/agent/jobs/types/index.ts';
+	import { getJobType, runsModel } from '#lib/agent/jobs/types/index.ts';
 
 	interface Props {
 		runId: number;
@@ -248,18 +248,21 @@
 			{/each}
 		</div>
 
-		<JobRunStats
-			rows={statsRows}
-			contextSize={run.context_size}
-			{environment}
-			meta={{
-				jobName: job?.name ?? null,
-				jobType: job?.job_type ?? null,
-				runId,
-				startedAt: run.started_at,
-				finishedAt: run.finished_at
-			}}
-		/>
+		<!-- A type that runs no model (Back up) has no tokens to account for. -->
+		{#if runsModel(job?.job_type)}
+			<JobRunStats
+				rows={statsRows}
+				contextSize={run.context_size}
+				{environment}
+				meta={{
+					jobName: job?.name ?? null,
+					jobType: job?.job_type ?? null,
+					runId,
+					startedAt: run.started_at,
+					finishedAt: run.finished_at
+				}}
+			/>
+		{/if}
 	{/if}
 </div>
 

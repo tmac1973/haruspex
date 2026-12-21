@@ -18,6 +18,14 @@ export function getJobType(id: string): JobTypeDefinition | undefined {
 	return jobTypes.get(id);
 }
 
+/**
+ * Whether runs of `jobType` call a model, so have tokens to show. A type that
+ * runs none (Back up) says `usesModel: false`; an unknown type is taken to.
+ */
+export function runsModel(jobType: string | null | undefined): boolean {
+	return !jobType || getJobType(jobType)?.usesModel !== false;
+}
+
 /** All registered types, in registration order (the picker's display order). */
 export function listJobTypes(): JobTypeDefinition[] {
 	return [...jobTypes.values()];
