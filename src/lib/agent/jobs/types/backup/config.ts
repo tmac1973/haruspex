@@ -1,13 +1,13 @@
 /**
  * A backup job's settings: where backups go (the job's working directory,
- * a folder on an SFTP server, or an S3 bucket), how many to keep there, whether a
+ * a folder on an SFTP server, an S3 bucket or a Google Drive folder), how many to keep there, whether a
  * whole-instance backup takes the models too, and which secret holds the
  * passphrase its saved secrets are sealed with. `haruspex-core`'s
  * `jobs/pipelines/backup.rs` reads the same keys.
  */
 
 /** Where backups go. */
-export type BackupTargetKind = 'folder' | 'sftp' | 's3';
+export type BackupTargetKind = 'folder' | 'sftp' | 's3' | 'drive';
 
 /** A folder on another machine, over SFTP with a key. */
 export interface SftpConfig {
@@ -38,10 +38,24 @@ export interface S3Config {
 	secretKeyRef: string;
 }
 
+/** A folder in the user's Google Drive, signed in with their own Google client. */
+export interface DriveConfig {
+	/** The folder's name at the top of My Drive; empty is {@link DRIVE_FOLDER}. Haruspex makes it. */
+	folder: string;
+	/** The signed-in account, shown in the editor; empty before the sign-in. */
+	account: string;
+	/** The secret the sign-in is kept under, as `backup:<ref>`. */
+	tokenRef: string;
+}
+
+/** The Drive folder backups go in when the job names none (`DRIVE_FOLDER` in Rust). */
+export const DRIVE_FOLDER = 'Haruspex backups';
+
 export interface BackupConfig {
 	target: BackupTargetKind;
 	sftp: SftpConfig;
 	s3: S3Config;
+	drive: DriveConfig;
 	/** Backups kept in the folder, the new one included. */
 	keep: number;
 	/** Put the downloaded models in too. Ignored for a server user's own backup. */
@@ -81,11 +95,16 @@ export function s3Defaults(): S3Config {
 	return { endpoint: '', region: '', bucket: '', prefix: '', accessKey: '', secretKeyRef: '' };
 }
 
+export function driveDefaults(): DriveConfig {
+	return { folder: '', account: '', tokenRef: '' };
+}
+
 export function backupDefaults(): BackupConfig {
 	return {
 		target: 'folder',
 		sftp: sftpDefaults(),
 		s3: s3Defaults(),
+		drive: driveDefaults(),
 		keep: KEEP_DEFAULT,
 		withModels: false,
 		passphraseRef: ''
@@ -119,16 +138,27 @@ function parseS3(raw: unknown): S3Config {
 	return out;
 }
 
+function parseDrive(raw: unknown): DriveConfig {
+	const out = driveDefaults();
+	if (!raw || typeof raw !== 'object') return out;
+	const r = raw as Record<string, unknown>;
+	if (typeof r.folder === 'string') out.folder = r.folder;
+	if (typeof r.account === 'string') out.account = r.account;
+	if (typeof r.tokenRef === 'string' && REF.test(r.tokenRef)) out.tokenRef = r.tokenRef;
+	return out;
+}
+
+const TARGETS: readonly BackupTargetKind[] = ['folder', 'sftp', 's3', 'drive'];
+
 export function parseBackupConfig(typeConfig: string | null): BackupConfig {
 	const out = backupDefaults();
 	if (!typeConfig) return out;
 	try {
 		const raw = JSON.parse(typeConfig) as Partial<BackupConfig>;
-		if (raw.target === 'folder' || raw.target === 'sftp' || raw.target === 's3') {
-			out.target = raw.target;
-		}
+		if (TARGETS.includes(raw.target as BackupTargetKind)) out.target = raw.target!;
 		out.sftp = parseSftp(raw.sftp);
 		out.s3 = parseS3(raw.s3);
+		out.drive = parseDrive(raw.drive);
 		if (typeof raw.keep === 'number' && Number.isInteger(raw.keep)) out.keep = raw.keep;
 		if (typeof raw.withModels === 'boolean') out.withModels = raw.withModels;
 		if (typeof raw.passphraseRef === 'string' && REF.test(raw.passphraseRef)) {
@@ -163,6 +193,11 @@ export function backupConfigToJson(c: BackupConfig): string {
 			accessKey: b.accessKey.trim(),
 			secretKeyRef: b.secretKeyRef
 		},
+		drive: {
+			folder: c.drive.folder.trim(),
+			account: c.drive.account,
+			tokenRef: c.drive.tokenRef
+		},
 		keep: c.keep,
 		withModels: c.withModels,
 		passphraseRef: c.passphraseRef
@@ -189,6 +224,13 @@ export function s3Problem(b: S3Config): string | null {
 	return null;
 }
 
+/** What's wrong with the Drive settings for Test connection, or null. */
+export function driveProblem(d: DriveConfig): string | null {
+	if (/[/\\]/.test(d.folder)) return 'A Drive folder is one name, with no / in it.';
+	if (!d.tokenRef) return 'Sign in to Google.';
+	return null;
+}
+
 /** Whether `s` looks like an OpenSSH SHA-256 fingerprint. */
 export function isHostKey(s: string): boolean {
 	return /^SHA256:[A-Za-z0-9+/]{43}=?$/.test(s.trim());
@@ -206,6 +248,7 @@ export function validateBackup(c: BackupConfig, workingDir = ''): string | null 
 		return workingDir.trim() ? null : 'Set the Backup folder.';
 	}
 	if (c.target === 's3') return s3Problem(c.s3);
+	if (c.target === 'drive') return driveProblem(c.drive);
 	const problem = sftpProblem(c.sftp);
 	if (problem) return problem;
 	if (!isHostKey(c.sftp.hostKey)) {

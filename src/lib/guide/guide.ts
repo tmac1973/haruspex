@@ -52,6 +52,7 @@ const ORDER = [
 	'backups',
 	'backup-sftp',
 	'backup-s3',
+	'backup-drive',
 	'3d-models',
 	'memory',
 	'images',

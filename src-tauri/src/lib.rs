@@ -15,6 +15,7 @@ mod artifact_frame;
 mod audio;
 mod audio_cache;
 mod background;
+mod backup_drive;
 mod backup_restore;
 mod backup_s3;
 mod backup_sftp;
@@ -1091,6 +1092,10 @@ command_groups! {
         links::folder_open,
         backup_restore::backup_inspect,
         backup_restore::backup_list,
+        backup_drive::backup_drive_sign_in,
+        backup_drive::backup_drive_probe,
+        backup_drive::backup_drive_list,
+        backup_drive::backup_drive_restore_stage,
         backup_s3::backup_s3_probe,
         backup_s3::backup_s3_list,
         backup_s3::backup_s3_restore_stage,

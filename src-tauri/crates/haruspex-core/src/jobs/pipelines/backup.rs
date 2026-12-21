@@ -15,7 +15,9 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::core::HaruspexCore;
-use crate::job_backup::{BackupRequest, BackupTarget, S3Target, SftpTarget};
+use crate::job_backup::{
+    BackupRequest, BackupTarget, DriveSignIn, DriveTarget, S3Target, SftpTarget, DRIVE_FOLDER,
+};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome};
 
 /// Backups kept when the job says nothing.
@@ -221,8 +223,43 @@ fn s3_target(core: &HaruspexCore, user_id: Option<&str>, cfg: &Value) -> Result<
     })
 }
 
-/// Where the job's backups go: its working folder, an SFTP server or an S3
-/// bucket.
+/// The Google Drive folder the job's `drive` settings name, with the sign-in
+/// from the secret `tokenRef` names.
+fn drive_target(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+) -> Result<DriveTarget, String> {
+    let drive = cfg.get("drive").cloned().unwrap_or(Value::Null);
+    let text = |name: &str| {
+        drive
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let folder = Some(text("folder"))
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| DRIVE_FOLDER.into());
+    if folder.contains(['/', '\\']) {
+        return Err("A Drive folder is one name, with no / in it.".into());
+    }
+    let saved = named_secret(core, user_id, drive.get("tokenRef"), "Google sign-in")?
+        .ok_or("Sign in to Google in the job's Back up section.")?;
+    let sign_in: DriveSignIn = serde_json::from_str(&saved)
+        .map_err(|_| "The job's Google sign-in is damaged. Sign in to Google again.")?;
+    Ok(DriveTarget {
+        folder,
+        account: text("account"),
+        client_id: sign_in.client_id,
+        client_secret: sign_in.client_secret,
+        refresh_token: sign_in.refresh_token,
+    })
+}
+
+/// Where the job's backups go: its working folder, an SFTP server, an S3
+/// bucket or a Google Drive folder.
 fn target(
     core: &HaruspexCore,
     user_id: Option<&str>,
@@ -241,6 +278,7 @@ fn target(
         )?)),
         "sftp" => Ok(BackupTarget::Sftp(sftp_target(core, user_id, cfg)?)),
         "s3" => Ok(BackupTarget::S3(s3_target(core, user_id, cfg)?)),
+        "drive" => Ok(BackupTarget::Drive(drive_target(core, user_id, cfg)?)),
         other => Err(format!(
             "This version of Haruspex can't back up to {other}. Update it, or pick another target."
         )),
@@ -252,6 +290,7 @@ fn summary(
     place: Option<&str>,
     bytes: u64,
     removed: usize,
+    trashed: bool,
     secrets: Option<usize>,
 ) -> String {
     let name = file
@@ -267,10 +306,12 @@ fn summary(
         Some(1) => out.push_str(" 1 saved secret sealed in."),
         Some(n) => out.push_str(&format!(" {n} saved secrets sealed in.")),
     }
-    match removed {
-        0 => {}
-        1 => out.push_str(" Removed 1 older backup."),
-        n => out.push_str(&format!(" Removed {n} older backups.")),
+    match (removed, trashed) {
+        (0, _) => {}
+        (1, false) => out.push_str(" Removed 1 older backup."),
+        (n, false) => out.push_str(&format!(" Removed {n} older backups.")),
+        (1, true) => out.push_str(" Moved 1 older backup to the Drive trash."),
+        (n, true) => out.push_str(&format!(" Moved {n} older backups to the Drive trash.")),
     }
     out
 }
@@ -303,6 +344,8 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
             stop.store(true, Ordering::Relaxed);
         })
     };
+    // Drive's old backups go to its trash, not away.
+    let trashed = matches!(request.target, BackupTarget::Drive(_));
     let made = tokio::task::spawn_blocking(move || host.back_up(&request, stop)).await;
     watch.abort();
     ctx.check_cancelled()?;
@@ -313,6 +356,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         done.place.as_deref(),
         done.bytes,
         done.removed.len(),
+        trashed,
         done.secrets,
     );
     Ok(PipelineOutcome {
@@ -396,24 +440,36 @@ mod tests {
     fn the_summary_names_the_file_its_size_and_what_went() {
         let file = Path::new("/b/haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            summary(file, None, 3 * 1024 * 1024 / 2, 0, None),
+            summary(file, None, 3 * 1024 * 1024 / 2, 0, false, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (1.5 MB)."
         );
         assert_eq!(
-            summary(file, None, 412 * 1024 * 1024, 1, None),
+            summary(file, None, 412 * 1024 * 1024, 1, false, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup."
         );
         assert_eq!(
-            summary(file, None, 3 * 1024 * 1024 * 1024, 2, None),
+            summary(file, None, 3 * 1024 * 1024 * 1024, 2, false, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (3.0 GB). Removed 2 older backups."
         );
         assert_eq!(
-            summary(file, None, 412 * 1024 * 1024, 0, Some(12)),
+            summary(file, None, 412 * 1024 * 1024, 0, false, Some(12)),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed in."
         );
         assert_eq!(
-            summary(file, Some("tim@nas:22"), 412 * 1024 * 1024, 0, None),
+            summary(file, Some("tim@nas:22"), 412 * 1024 * 1024, 0, false, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB) to tim@nas:22."
+        );
+        assert_eq!(
+            summary(
+                file,
+                Some("Haruspex backups in Google Drive"),
+                412 * 1024 * 1024,
+                2,
+                true,
+                None
+            ),
+            "Saved haruspex-backup-20261220-030000.tar.gz (412 MB) to Haruspex backups in Google \
+             Drive. Moved 2 older backups to the Drive trash."
         );
     }
 
@@ -459,9 +515,9 @@ mod tests {
         assert!(with("keyFile", json!("/gone/key")).starts_with("Can't use"));
         assert!(with("hostKey", json!("")).contains("Test connection"));
         assert!(with("keyPassphraseRef", json!("gone")).contains("key passphrase is gone"));
-        assert!(target(&core, None, &json!({ "target": "drive" }), "")
+        assert!(target(&core, None, &json!({ "target": "dropbox" }), "")
             .unwrap_err()
-            .contains("can't back up to drive"));
+            .contains("can't back up to dropbox"));
     }
 
     #[test]
@@ -505,5 +561,57 @@ mod tests {
             panic!("not s3")
         };
         assert_eq!(t.region, "eu-west-1");
+    }
+
+    #[test]
+    fn a_drive_target_needs_a_sign_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db =
+            std::sync::Arc::new(crate::db::InstanceDb::open(&tmp.path().join("i.db")).unwrap());
+        let mut cfg = crate::HaruspexCoreConfig::headless(db, tmp.path().join("models"));
+        cfg.secrets = std::sync::Arc::new(
+            crate::secrets::MemorySecretStore::new()
+                .with_secret(
+                    "backup:tok",
+                    r#"{"clientId":"id","clientSecret":"shh","refreshToken":"rt"}"#,
+                )
+                .with_secret("backup:bad", "not json"),
+        );
+        let core = HaruspexCore::new(cfg);
+        let drive = |d: Value| target(&core, None, &json!({ "target": "drive", "drive": d }), "");
+        let BackupTarget::Drive(t) =
+            drive(json!({ "tokenRef": "tok", "account": "me@example.com" })).unwrap()
+        else {
+            panic!("not drive")
+        };
+        assert_eq!(t.folder, DRIVE_FOLDER);
+        assert_eq!(
+            (
+                t.client_id.as_str(),
+                t.client_secret.as_str(),
+                t.refresh_token.as_str()
+            ),
+            ("id", "shh", "rt")
+        );
+        assert_eq!(
+            t.place(),
+            "Haruspex backups in me@example.com's Google Drive"
+        );
+        let BackupTarget::Drive(t) =
+            drive(json!({ "tokenRef": "tok", "folder": " Mine " })).unwrap()
+        else {
+            panic!("not drive")
+        };
+        assert_eq!(t.folder, "Mine");
+        assert!(drive(json!({})).unwrap_err().contains("Sign in to Google"));
+        assert!(drive(json!({ "tokenRef": "gone" }))
+            .unwrap_err()
+            .contains("Google sign-in is gone"));
+        assert!(drive(json!({ "tokenRef": "bad" }))
+            .unwrap_err()
+            .contains("damaged"));
+        assert!(drive(json!({ "tokenRef": "tok", "folder": "a/b" }))
+            .unwrap_err()
+            .contains("one name"));
     }
 }

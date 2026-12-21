@@ -1,7 +1,7 @@
 //! The backup job's host: an archive of the instance ([`super::backup_into`])
 //! or of one server user ([`super::user::export_user_into`]) written to the
-//! job's target, a folder here, one over SFTP ([`super::sftp`]) or an S3
-//! bucket ([`super::s3`]), as
+//! job's target, a folder here, one over SFTP ([`super::sftp`]), an S3
+//! bucket ([`super::s3`]) or a Google Drive folder ([`super::drive`]), as
 //! `haruspex-backup-<time>.tar.gz`, then the oldest of those beyond the
 //! job's `keep` removed. Nothing else in the folder is touched.
 //!
@@ -141,7 +141,62 @@ impl JobBackupHost for OsBackupHost {
                     removed,
                 })
             }
+            BackupTarget::Drive(target) => {
+                let proxy = crate::proxy::network_proxy(&self.db);
+                let drive = super::drive::Drive::new(target, proxy.as_ref())?;
+                self.to_drive(request, target, drive, &stop, now)
+            }
         }
+    }
+}
+
+impl OsBackupHost {
+    /// A backup into `drive`'s folder for `target`, then Keep's trashing.
+    fn to_drive(
+        &self,
+        request: &BackupRequest,
+        target: &haruspex_core::job_backup::DriveTarget,
+        drive: super::drive::Drive,
+        stop: &super::Stop,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Result<BackupDone, String> {
+        let run = super::drive::DriveRun::open_with(drive)?;
+        let name = free_name(now, |n| run.exists(n));
+        let sink = Box::new(run.create(&name)?);
+        let scratch = self.data.join(format!("{name}.db.partial"));
+        let (bytes, secrets) = self.write(request, sink, &scratch, stop)?;
+        if stop.stopped() {
+            return Err(super::STOPPED.into());
+        }
+        let removed = run.prune(request.keep)?;
+        Ok(BackupDone {
+            file: PathBuf::from(&name),
+            place: Some(target.place()),
+            bytes,
+            secrets,
+            removed,
+        })
+    }
+
+    /// [`JobBackupHost::back_up`] to a Drive target, with Google at `google`.
+    #[cfg(test)]
+    pub(super) fn back_up_to_drive_at(
+        &self,
+        request: &BackupRequest,
+        stop: Arc<AtomicBool>,
+        google: super::drive::Google,
+    ) -> Result<BackupDone, String> {
+        let BackupTarget::Drive(target) = &request.target else {
+            return Err("not a Drive backup".into());
+        };
+        let drive = super::drive::Drive::at(target, None, google)?;
+        self.to_drive(
+            request,
+            target,
+            drive,
+            &super::Stop::on(stop),
+            chrono::Local::now(),
+        )
     }
 }
 

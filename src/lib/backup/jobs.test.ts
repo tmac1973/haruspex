@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { backupJobs, backupName, backupPlace, describeRunEnd, s3Args, sftpArgs } from './jobs';
-import { s3Defaults, sftpDefaults } from '#lib/agent/jobs/types/backup/config.ts';
+import {
+	backupJobs,
+	backupName,
+	backupPlace,
+	describeRunEnd,
+	driveArgs,
+	s3Args,
+	sftpArgs
+} from './jobs';
+import { driveDefaults, s3Defaults, sftpDefaults } from '#lib/agent/jobs/types/backup/config.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 
 function job(id: number, job_type: string, archived_at: number | null = null): JobSummary {
@@ -135,6 +143,25 @@ describe('S3 places', () => {
 		expect(s3Args({ ...b, region: 'eu-west-1', secretKeyRef: 'sk' })).toMatchObject({
 			region: 'eu-west-1',
 			secretKeyRef: 'sk'
+		});
+	});
+});
+
+describe('Google Drive places', () => {
+	const drive = (over: object) =>
+		backupPlace(JSON.stringify({ target: 'drive', drive: { ...driveDefaults(), ...over } }), '/b');
+
+	it('names the folder, or the default one', () => {
+		expect(drive({ folder: 'Mine' })).toMatchObject({ kind: 'drive', label: 'Google Drive: Mine' });
+		expect(drive({})).toMatchObject({ label: 'Google Drive: Haruspex backups' });
+	});
+
+	it('passes empty settings as null', () => {
+		expect(driveArgs(driveDefaults())).toEqual({ folder: null, account: null, tokenRef: null });
+		expect(driveArgs({ folder: ' Mine ', account: 'me@example.com', tokenRef: 'tok' })).toEqual({
+			folder: 'Mine',
+			account: 'me@example.com',
+			tokenRef: 'tok'
 		});
 	});
 });

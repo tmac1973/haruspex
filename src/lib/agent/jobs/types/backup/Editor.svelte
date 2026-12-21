@@ -1,10 +1,12 @@
 <script lang="ts">
 	// The backup job's section of the job editor (see JobTypeEditorProps).
 	// A folder target is the shared section's working directory; an SFTP
-	// server's or an S3 bucket's settings are here.
+	// server's, an S3 bucket's or a Google Drive folder's settings are here.
 	import { open } from '@tauri-apps/plugin-dialog';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import {
+		DRIVE_FOLDER,
+		driveProblem,
 		isHostKey,
 		KEEP_MAX,
 		passphraseKey,
@@ -12,8 +14,11 @@
 		sftpProblem,
 		type BackupConfig
 	} from '#lib/agent/jobs/types/backup/config.ts';
-	import { s3Args } from '#lib/backup/jobs.ts';
+	import { driveArgs, s3Args } from '#lib/backup/jobs.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
+	import { hasOwnApp, readGoogleClientFile, signsInAtGoogle } from '#lib/stores/mcpOwnApp.ts';
+	import { signInKey } from '#lib/stores/mcpSuites.ts';
+	import { getSettings } from '#lib/stores/settings.ts';
 	import { deleteSecret, setSecret } from '#lib/stores/secrets.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { hasSaveDialog } from '#lib/utils/download.ts';
@@ -30,6 +35,15 @@
 	let saving = $state(false);
 	let testing = $state(false);
 	let tested = $state<string | null>(null);
+	let signingIn = $state(false);
+
+	/** The Google Workspace card's own client, which the Drive sign-in can use. */
+	const workspaceApp: string | null = (() => {
+		const card = getSettings().integrations.mcp.servers.find(
+			(s) => signsInAtGoogle(s) && hasOwnApp(s)
+		);
+		return card ? signInKey(card) : null;
+	})();
 
 	type RefField = 'passphraseRef' | 'keyPassphraseRef' | 'secretKeyRef';
 
@@ -105,6 +119,65 @@
 		}
 	}
 
+	/** Sign in to Google for the job: with the Workspace card's client, or one from a file. */
+	async function signInToGoogle(client: {
+		fromServer?: string;
+		clientId?: string;
+		clientSecret?: string;
+	}) {
+		signingIn = true;
+		tested = null;
+		try {
+			const ref = cfg.drive.tokenRef || crypto.randomUUID();
+			const signed = await rpc.backup_drive_sign_in({
+				tokenRef: ref,
+				clientId: client.clientId ?? null,
+				clientSecret: client.clientSecret ?? null,
+				fromServer: client.fromServer ?? null
+			});
+			cfg.drive.tokenRef = ref;
+			cfg.drive.account = signed.account;
+			tested = signed.account ? `Signed in as ${signed.account}.` : 'Signed in.';
+		} catch (e) {
+			showToast(`Google sign-in failed: ${errMessage(e)}`, { kind: 'error' });
+		} finally {
+			signingIn = false;
+		}
+	}
+
+	async function signInWithFile(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		const read = readGoogleClientFile(await file.text());
+		if ('error' in read) {
+			showToast(read.error, { kind: 'error' });
+			return;
+		}
+		await signInToGoogle(read);
+	}
+
+	async function testDrive() {
+		const problem = driveProblem(cfg.drive);
+		if (problem) {
+			showToast(problem, { kind: 'error' });
+			return;
+		}
+		testing = true;
+		tested = null;
+		try {
+			const found = await rpc.backup_drive_probe(driveArgs(cfg.drive));
+			if (found.account) cfg.drive.account = found.account;
+			const n = found.backups;
+			tested = `Connected. ${found.place} takes files and holds ${n} backup${n === 1 ? '' : 's'}.`;
+		} catch (e) {
+			showToast(`Test connection failed: ${errMessage(e)}`, { kind: 'error' });
+		} finally {
+			testing = false;
+		}
+	}
+
 	// Sign in whatever the host key, and trust the one the server shows.
 	async function testConnection() {
 		const problem = sftpProblem(cfg.sftp);
@@ -143,15 +216,92 @@
 		Save to
 		<Tooltip
 			label="About Save to"
-			text="A folder here (set Backup folder above), a folder on another computer over SFTP, or a bucket in S3-compatible storage such as AWS S3, Backblaze B2, Cloudflare R2 or MinIO."
+			text="A folder here (set Backup folder above), a folder on another computer over SFTP, a bucket in S3-compatible storage such as AWS S3, Backblaze B2, Cloudflare R2 or MinIO, or a folder in your Google Drive."
 		/>
 	</span>
 	<select bind:value={cfg.target} aria-label="Save to">
 		<option value="folder">A folder here</option>
 		<option value="sftp">An SFTP server</option>
 		<option value="s3">An S3 bucket</option>
+		<option value="drive">Google Drive</option>
 	</select>
 </label>
+
+{#if cfg.target === 'drive'}
+	<div class="remote">
+		<label class="field">
+			<span class="label">
+				Folder
+				<Tooltip
+					label="About Folder"
+					text="A folder at the top of My Drive. Haruspex makes it the first time, and sees only the files it made."
+				/>
+			</span>
+			<input
+				type="text"
+				bind:value={cfg.drive.folder}
+				placeholder={DRIVE_FOLDER}
+				aria-label="Drive folder"
+			/>
+		</label>
+		<div class="field">
+			<span class="label">
+				Google account
+				<Tooltip
+					label="About Google account"
+					text="Signs in with your own Google Cloud client: the Google Workspace card's, or a client JSON file. It asks only for the files Haruspex makes, and the Google Drive API has to be on in that project. The sign-in is kept in the system keychain."
+				/>
+			</span>
+			<span class="row">
+				<span class="account">
+					{cfg.drive.account || (cfg.drive.tokenRef ? 'Signed in' : 'Not signed in')}
+				</span>
+				{#if desktop}
+					{#if workspaceApp}
+						<button
+							type="button"
+							class="btn"
+							onclick={() => void signInToGoogle({ fromServer: workspaceApp })}
+							disabled={signingIn || testing}
+						>
+							{signingIn ? 'Waiting for Google…' : cfg.drive.tokenRef ? 'Sign in again' : 'Sign in'}
+						</button>
+					{/if}
+					<label
+						class="btn"
+						class:disabled={signingIn || testing}
+						title="A Desktop app client's JSON file, from your Google Cloud project's Clients page."
+					>
+						{workspaceApp
+							? 'Use a client file…'
+							: signingIn
+								? 'Waiting for Google…'
+								: 'Sign in with a client file…'}
+						<input
+							type="file"
+							accept=".json,application/json"
+							class="hidden"
+							onchange={(e) => void signInWithFile(e)}
+							disabled={signingIn || testing}
+						/>
+					</label>
+					<button
+						type="button"
+						class="btn"
+						onclick={() => void testDrive()}
+						disabled={testing || signingIn || !cfg.drive.tokenRef}
+					>
+						{testing ? 'Testing…' : 'Test connection'}
+					</button>
+				{/if}
+			</span>
+			{#if !desktop}
+				<span class="hint">Signing in to Google needs the desktop app.</span>
+			{/if}
+			{#if tested}<span class="hint">{tested}</span>{/if}
+		</div>
+	</div>
+{/if}
 
 {#if cfg.target === 's3'}
 	<div class="remote">
@@ -476,6 +626,23 @@
 		width: 100%;
 		max-width: none;
 		box-sizing: border-box;
+	}
+
+	.account {
+		flex: 1;
+		max-width: 22rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.hidden {
+		display: none;
+	}
+
+	label.btn.disabled {
+		opacity: 0.5;
+		pointer-events: none;
 	}
 
 	.hint {

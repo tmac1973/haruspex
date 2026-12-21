@@ -255,6 +255,23 @@ const TABLE: Record<string, Handler> = {
 			bytes: 398_000_000
 		}
 	],
+	backup_drive_sign_in: () => ({ account: 'you@example.com' }),
+	backup_drive_probe: (a) => ({
+		place: `${(a?.folder as string | null) ?? 'Haruspex backups'} in you@example.com's Google Drive`,
+		account: 'you@example.com',
+		backups: 0
+	}),
+	// A Drive job's backups in its folder: one.
+	backup_drive_list: () => [
+		{
+			file: 'haruspex-backup-20261221-050000.tar.gz',
+			createdAt: '2026-12-21T05:00:00+00:00',
+			appVersion: '0.3.2',
+			withModels: false,
+			secrets: 3,
+			bytes: 405_000_000
+		}
+	],
 	// Settings → General → Backups: two backups in every Back up job's folder.
 	backup_list: (a) =>
 		['20261220-030000', '20261219-030000'].map((stamp, i) => ({

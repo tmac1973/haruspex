@@ -229,6 +229,23 @@ Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to my-backups/haruspex on 
 
 Read more: backup-s3, backups
 
+## Back up to Google Drive
+
+A Back up job can send each night's backup to a folder in your Google Drive, signed in with your own Google client. It sees only the files it made there, sends older backups past Keep to the Drive trash, and Settings → General → **Backups** restores one from Drive.
+
+Tab: Jobs
+Required settings: A Google client of your own, with the Google Drive API turned on
+
+Prompt:
+
+> Jobs → + New → Back up → Save to: Google Drive, Folder: Haruspex backups → Sign in → Test connection → Save
+
+Example output:
+
+Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to Haruspex backups in you@gmail.com's Google Drive. Moved 1 older backup to the Drive trash.
+
+Read more: backup-drive, backups
+
 ## Restore a backup
 
 Settings → General → **Backups** lists the backups in each Back up job's folder and puts one back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.
