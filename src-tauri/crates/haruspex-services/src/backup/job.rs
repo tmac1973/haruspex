@@ -1,6 +1,7 @@
 //! The backup job's host: an archive of the instance ([`super::backup_into`])
 //! or of one server user ([`super::user::export_user_into`]) written to the
-//! job's target, a folder here or one over SFTP ([`super::sftp`]), as
+//! job's target, a folder here, one over SFTP ([`super::sftp`]) or an S3
+//! bucket ([`super::s3`]), as
 //! `haruspex-backup-<time>.tar.gz`, then the oldest of those beyond the
 //! job's `keep` removed. Nothing else in the folder is touched.
 //!
@@ -115,6 +116,25 @@ impl JobBackupHost for OsBackupHost {
                 let removed = run.prune(request.keep)?;
                 Ok(BackupDone {
                     file: PathBuf::from(run.path(&name)),
+                    place: Some(target.place()),
+                    bytes,
+                    secrets,
+                    removed,
+                })
+            }
+            BackupTarget::S3(target) => {
+                let proxy = crate::proxy::network_proxy(&self.db);
+                let run = super::s3::S3Run::open(target, proxy.as_ref())?;
+                let name = free_name(now, |n| run.exists(n));
+                let sink = Box::new(run.create(&name)?);
+                let scratch = self.data.join(format!("{name}.db.partial"));
+                let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
+                if stop.stopped() {
+                    return Err(super::STOPPED.into());
+                }
+                let removed = run.prune(request.keep)?;
+                Ok(BackupDone {
+                    file: PathBuf::from(run.key(&name)),
                     place: Some(target.place()),
                     bytes,
                     secrets,

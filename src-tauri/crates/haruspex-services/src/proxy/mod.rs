@@ -439,6 +439,19 @@ impl ProxyWebResearchService {
     }
 }
 
+/// Settings → Network's proxy, read from `db`: what Haruspex's own
+/// requests to the internet go through.
+pub fn network_proxy(db: &crate::db::InstanceDb) -> Option<ProxyConfig> {
+    haruspex_core::settings::get_section_value(
+        db,
+        haruspex_core::settings::SettingsSection::Integrations,
+    )
+    .ok()
+    .flatten()
+    .and_then(|v| v.get("proxy").cloned())
+    .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok())
+}
+
 /// The search proxy, as `getSearchProxy` in `stores/settings/integrations.ts`
 /// decides it: `searchProxy.mode` "network" means "the same as the network
 /// proxy", and anything else is the search proxy's own setting. Read as a
@@ -544,14 +557,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
     async fn fetch_document(&self, url: &str) -> Result<String, String> {
         // The network proxy, as the window's `proxy_fetch` callers pass it
         // for a feed: never the search proxy.
-        let proxy_cfg = haruspex_core::settings::get_section_value(
-            &self.db,
-            haruspex_core::settings::SettingsSection::Integrations,
-        )
-        .ok()
-        .flatten()
-        .and_then(|v| v.get("proxy").cloned())
-        .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
+        let proxy_cfg = network_proxy(&self.db);
 
         let page = fetch_page(
             &self.web.state,

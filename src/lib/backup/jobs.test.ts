@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { backupJobs, backupName, backupPlace, describeRunEnd, sftpArgs } from './jobs';
-import { sftpDefaults } from '#lib/agent/jobs/types/backup/config.ts';
+import { backupJobs, backupName, backupPlace, describeRunEnd, s3Args, sftpArgs } from './jobs';
+import { s3Defaults, sftpDefaults } from '#lib/agent/jobs/types/backup/config.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 
 function job(id: number, job_type: string, archived_at: number | null = null): JobSummary {
@@ -101,5 +101,40 @@ describe('backupName', () => {
 		expect(backupName('backups/haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
 		expect(backupName('C:\\b\\haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
 		expect(backupName('haruspex-backup-1.tar.gz')).toBe('haruspex-backup-1.tar.gz');
+	});
+});
+
+describe('S3 places', () => {
+	const s3 = (over: object) =>
+		backupPlace(JSON.stringify({ target: 's3', s3: { ...s3Defaults(), ...over } }), '/b');
+
+	it('names the bucket and its folder', () => {
+		expect(s3({ bucket: 'b', prefix: '/haruspex/' })).toMatchObject({
+			kind: 's3',
+			label: 'b/haruspex'
+		});
+		expect(s3({ bucket: 'b' })).toMatchObject({ kind: 's3', label: 'b' });
+	});
+
+	it('passes the settings trimmed, and no region or secret as null', () => {
+		const b = {
+			...s3Defaults(),
+			endpoint: ' https://s3.example.com ',
+			bucket: ' b ',
+			prefix: ' haruspex ',
+			accessKey: ' AK '
+		};
+		expect(s3Args(b)).toEqual({
+			endpoint: 'https://s3.example.com',
+			region: null,
+			bucket: 'b',
+			prefix: 'haruspex',
+			accessKey: 'AK',
+			secretKeyRef: null
+		});
+		expect(s3Args({ ...b, region: 'eu-west-1', secretKeyRef: 'sk' })).toMatchObject({
+			region: 'eu-west-1',
+			secretKeyRef: 'sk'
+		});
 	});
 });

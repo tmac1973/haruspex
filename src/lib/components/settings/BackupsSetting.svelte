@@ -13,8 +13,9 @@
 		backupPlace,
 		describeRunEnd,
 		listBackups,
-		restoreFromServer,
-		type BackupPlace
+		restoreFromRemote,
+		type BackupPlace,
+		type RemotePlace
 	} from '#lib/backup/jobs.ts';
 	import {
 		describeBackup,
@@ -32,8 +33,8 @@
 
 	let busy = $state(false);
 	let picked = $state<BackupSummary | null>(null);
-	/** The SFTP job the picked backup is on; null for a file here. */
-	let pickedFrom = $state<Extract<BackupPlace, { kind: 'sftp' }> | null>(null);
+	/** Where the picked backup is, when it isn't a file here. */
+	let pickedFrom = $state<RemotePlace | null>(null);
 	let downloading = $state(false);
 	let confirming = $state(false);
 	let passphrase = $state('');
@@ -103,7 +104,7 @@
 
 	function pick(backup: BackupSummary, place: BackupPlace | null = null) {
 		picked = backup;
-		pickedFrom = place?.kind === 'sftp' ? place : null;
+		pickedFrom = place && place.kind !== 'folder' ? place : null;
 		passphrase = '';
 	}
 
@@ -126,7 +127,7 @@
 		try {
 			if (pickedFrom) {
 				downloading = true;
-				await restoreFromServer(pickedFrom.sftp, picked, passphrase);
+				await restoreFromRemote(pickedFrom, picked, passphrase);
 			} else {
 				await restoreAndRestart(picked, passphrase);
 			}
@@ -148,7 +149,7 @@
 	{#each jobs as job (job.id)}
 		{@const list = lists[job.id]}
 		{@const place = places[job.id]}
-		{@const where = place?.kind === 'sftp' ? place.label : job.working_dir}
+		{@const where = place && place.kind !== 'folder' ? place.label : job.working_dir}
 		<div class="job">
 			<div class="job-head">
 				<div class="job-name">

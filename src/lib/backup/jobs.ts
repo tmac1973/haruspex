@@ -1,9 +1,14 @@
 /**
  * The Back up jobs Settings → General → Backups lists: where each one saves
- * (a folder here, or one on an SFTP server) is where Back up now sends a
+ * (a folder here, one on an SFTP server, or an S3 bucket) is where Back up now sends a
  * backup and where its backups are listed to restore from.
  */
-import { parseBackupConfig, type SftpConfig } from '#lib/agent/jobs/types/backup/config.ts';
+import {
+	parseBackupConfig,
+	type S3Config,
+	type SftpConfig
+} from '#lib/agent/jobs/types/backup/config.ts';
+import type { BackupS3Args } from '#lib/ipc/gen/BackupS3Args.ts';
 import type { BackupSftpListArgs } from '#lib/ipc/gen/BackupSftpListArgs.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -15,13 +20,22 @@ export function backupJobs(jobs: JobSummary[]): JobSummary[] {
 	return jobs.filter((j) => j.job_type === 'backup' && j.archived_at === null);
 }
 
-/** Where a Back up job's backups go: its folder here, or a folder on an SFTP server. */
+/** Where a Back up job's backups go: its folder here, a folder on an SFTP server, or a bucket. */
 export type BackupPlace =
-	{ kind: 'folder'; folder: string } | { kind: 'sftp'; label: string; sftp: SftpConfig };
+	| { kind: 'folder'; folder: string }
+	| { kind: 'sftp'; label: string; sftp: SftpConfig }
+	| { kind: 's3'; label: string; s3: S3Config };
+
+/** A place on another machine, which a restore downloads from first. */
+export type RemotePlace = Exclude<BackupPlace, { kind: 'folder' }>;
 
 /** Where the job with this config and working folder backs up to. */
 export function backupPlace(typeConfig: string | null, workingDir: string): BackupPlace {
 	const c = parseBackupConfig(typeConfig);
+	if (c.target === 's3') {
+		const prefix = c.s3.prefix.trim().replace(/^\/+|\/+$/g, '');
+		return { kind: 's3', label: [c.s3.bucket.trim(), prefix].filter(Boolean).join('/'), s3: c.s3 };
+	}
 	if (c.target !== 'sftp') return { kind: 'folder', folder: workingDir };
 	const { user, host, port, path } = c.sftp;
 	const at = port === 22 ? host : `${host}:${port}`;
@@ -41,9 +55,22 @@ export function sftpArgs(s: SftpConfig): BackupSftpListArgs {
 	};
 }
 
+/** What the S3 commands need of a job's settings. */
+export function s3Args(b: S3Config): BackupS3Args {
+	return {
+		endpoint: b.endpoint.trim(),
+		region: b.region.trim() || null,
+		bucket: b.bucket.trim(),
+		prefix: b.prefix.trim(),
+		accessKey: b.accessKey.trim(),
+		secretKeyRef: b.secretKeyRef || null
+	};
+}
+
 /** The backups where a Back up job saves them, newest first. */
 export function listBackups(place: BackupPlace): Promise<BackupSummary[]> {
 	if (place.kind === 'sftp') return rpc.backup_sftp_list(sftpArgs(place.sftp));
+	if (place.kind === 's3') return rpc.backup_s3_list(s3Args(place.s3));
 	return rpc.backup_list({ path: place.folder });
 }
 
@@ -53,20 +80,18 @@ export function backupName(file: string): string {
 }
 
 /**
- * Restore a backup on a job's SFTP server at a restart, which starts now.
- * Rust downloads it into Haruspex's data folder first, then checks it and
- * the passphrase as for a file here.
+ * Restore a backup on a job's SFTP server or in its bucket at a restart,
+ * which starts now. Rust downloads it into Haruspex's data folder first,
+ * then checks it and the passphrase as for a file here.
  */
-export function restoreFromServer(
-	sftp: SftpConfig,
+export function restoreFromRemote(
+	place: RemotePlace,
 	backup: BackupSummary,
 	passphrase = ''
 ): Promise<void> {
-	return rpc.backup_sftp_restore_stage({
-		...sftpArgs(sftp),
-		name: backupName(backup.file),
-		passphrase: passphrase || null
-	});
+	const rest = { name: backupName(backup.file), passphrase: passphrase || null };
+	if (place.kind === 's3') return rpc.backup_s3_restore_stage({ ...s3Args(place.s3), ...rest });
+	return rpc.backup_sftp_restore_stage({ ...sftpArgs(place.sftp), ...rest });
 }
 
 /** What to say when a Back up now run has ended; null while it hasn't. */

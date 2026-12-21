@@ -15,7 +15,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::core::HaruspexCore;
-use crate::job_backup::{BackupRequest, BackupTarget, SftpTarget};
+use crate::job_backup::{BackupRequest, BackupTarget, S3Target, SftpTarget};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome};
 
 /// Backups kept when the job says nothing.
@@ -182,7 +182,47 @@ fn sftp_target(
     })
 }
 
-/// Where the job's backups go: its working folder, or the SFTP server.
+/// The bucket the job's `s3` settings name, with its secret key from the
+/// secret `secretKeyRef` names.
+fn s3_target(core: &HaruspexCore, user_id: Option<&str>, cfg: &Value) -> Result<S3Target, String> {
+    let s3 = cfg.get("s3").cloned().unwrap_or(Value::Null);
+    let text = |name: &str| {
+        s3.get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let endpoint = text("endpoint");
+    let scheme_ok = endpoint.starts_with("https://") || endpoint.starts_with("http://");
+    if !scheme_ok || endpoint.contains(char::is_whitespace) {
+        return Err("Set the S3 Endpoint, starting https://, in the job's Back up section.".into());
+    }
+    let bucket = text("bucket");
+    if bucket.is_empty() {
+        return Err("Set the S3 Bucket in the job's Back up section.".into());
+    }
+    let access_key = text("accessKey");
+    if access_key.is_empty() {
+        return Err("Set the S3 Access key in the job's Back up section.".into());
+    }
+    let secret_key = named_secret(core, user_id, s3.get("secretKeyRef"), "secret key")?
+        .ok_or("Set the S3 Secret key in the job's Back up section.")?;
+    let region = Some(text("region"))
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| "us-east-1".into());
+    Ok(S3Target {
+        endpoint,
+        region,
+        bucket,
+        prefix: text("prefix"),
+        access_key,
+        secret_key,
+    })
+}
+
+/// Where the job's backups go: its working folder, an SFTP server or an S3
+/// bucket.
 fn target(
     core: &HaruspexCore,
     user_id: Option<&str>,
@@ -200,6 +240,7 @@ fn target(
             working_dir,
         )?)),
         "sftp" => Ok(BackupTarget::Sftp(sftp_target(core, user_id, cfg)?)),
+        "s3" => Ok(BackupTarget::S3(s3_target(core, user_id, cfg)?)),
         other => Err(format!(
             "This version of Haruspex can't back up to {other}. Update it, or pick another target."
         )),
@@ -418,8 +459,51 @@ mod tests {
         assert!(with("keyFile", json!("/gone/key")).starts_with("Can't use"));
         assert!(with("hostKey", json!("")).contains("Test connection"));
         assert!(with("keyPassphraseRef", json!("gone")).contains("key passphrase is gone"));
-        assert!(target(&core, None, &json!({ "target": "s3" }), "")
+        assert!(target(&core, None, &json!({ "target": "drive" }), "")
             .unwrap_err()
-            .contains("can't back up to s3"));
+            .contains("can't back up to drive"));
+    }
+
+    #[test]
+    fn an_s3_target_needs_an_endpoint_bucket_and_both_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db =
+            std::sync::Arc::new(crate::db::InstanceDb::open(&tmp.path().join("i.db")).unwrap());
+        let mut cfg = crate::HaruspexCoreConfig::headless(db, tmp.path().join("models"));
+        cfg.secrets = std::sync::Arc::new(
+            crate::secrets::MemorySecretStore::new().with_secret("backup:sk", "shh"),
+        );
+        let core = HaruspexCore::new(cfg);
+        let s3 = |s: Value| target(&core, None, &json!({ "target": "s3", "s3": s }), "");
+        let good = json!({
+            "endpoint": " https://s3.example.com ", "bucket": "b", "prefix": "haruspex/",
+            "accessKey": "AK", "secretKeyRef": "sk"
+        });
+        let BackupTarget::S3(t) = s3(good.clone()).unwrap() else {
+            panic!("not s3")
+        };
+        assert_eq!(t.endpoint, "https://s3.example.com");
+        assert_eq!(t.region, "us-east-1");
+        assert_eq!(t.prefix, "haruspex/");
+        assert_eq!(t.secret_key, "shh");
+        assert_eq!(t.place(), "b/haruspex on s3.example.com");
+
+        let with = |k: &str, v: Value| {
+            let mut c = good.clone();
+            c[k] = v;
+            s3(c).unwrap_err()
+        };
+        assert!(with("endpoint", json!("")).contains("Endpoint"));
+        assert!(with("endpoint", json!("s3.example.com")).contains("Endpoint"));
+        assert!(with("bucket", json!("")).contains("Bucket"));
+        assert!(with("accessKey", json!("")).contains("Access key"));
+        assert!(with("secretKeyRef", json!("")).contains("Secret key"));
+        assert!(with("secretKeyRef", json!("gone")).contains("secret key is gone"));
+        let mut eu = good.clone();
+        eu["region"] = json!("eu-west-1");
+        let BackupTarget::S3(t) = s3(eu).unwrap() else {
+            panic!("not s3")
+        };
+        assert_eq!(t.region, "eu-west-1");
     }
 }

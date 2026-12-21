@@ -1,16 +1,18 @@
 <script lang="ts">
 	// The backup job's section of the job editor (see JobTypeEditorProps).
 	// A folder target is the shared section's working directory; an SFTP
-	// target's settings are here.
+	// server's or an S3 bucket's settings are here.
 	import { open } from '@tauri-apps/plugin-dialog';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import {
 		isHostKey,
 		KEEP_MAX,
 		passphraseKey,
+		s3Problem,
 		sftpProblem,
 		type BackupConfig
 	} from '#lib/agent/jobs/types/backup/config.ts';
+	import { s3Args } from '#lib/backup/jobs.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { deleteSecret, setSecret } from '#lib/stores/secrets.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -24,18 +26,22 @@
 	const desktop = hasSaveDialog();
 	let passphrase = $state('');
 	let keyPassphrase = $state('');
+	let secretKey = $state('');
 	let saving = $state(false);
 	let testing = $state(false);
 	let tested = $state<string | null>(null);
 
-	type RefField = 'passphraseRef' | 'keyPassphraseRef';
+	type RefField = 'passphraseRef' | 'keyPassphraseRef' | 'secretKeyRef';
 
 	function getRef(field: RefField): string {
-		return field === 'passphraseRef' ? cfg.passphraseRef : cfg.sftp.keyPassphraseRef;
+		if (field === 'passphraseRef') return cfg.passphraseRef;
+		if (field === 'secretKeyRef') return cfg.s3.secretKeyRef;
+		return cfg.sftp.keyPassphraseRef;
 	}
 
 	function setRef(field: RefField, ref: string) {
 		if (field === 'passphraseRef') cfg.passphraseRef = ref;
+		else if (field === 'secretKeyRef') cfg.s3.secretKeyRef = ref;
 		else cfg.sftp.keyPassphraseRef = ref;
 	}
 
@@ -71,9 +77,32 @@
 		if (await saveSecret('keyPassphraseRef', keyPassphrase, 'key passphrase')) keyPassphrase = '';
 	}
 
+	async function saveSecretKey() {
+		if (await saveSecret('secretKeyRef', secretKey.trim(), 'secret key')) secretKey = '';
+	}
+
 	async function chooseKey() {
 		const picked = await open({ multiple: false, directory: false });
 		if (typeof picked === 'string') cfg.sftp.keyFile = picked;
+	}
+
+	async function testBucket() {
+		const problem = s3Problem(cfg.s3);
+		if (problem) {
+			showToast(problem, { kind: 'error' });
+			return;
+		}
+		testing = true;
+		tested = null;
+		try {
+			const found = await rpc.backup_s3_probe(s3Args(cfg.s3));
+			const n = found.backups;
+			tested = `Connected. ${found.place} takes files and holds ${n} backup${n === 1 ? '' : 's'}.`;
+		} catch (e) {
+			showToast(`Test connection failed: ${errMessage(e)}`, { kind: 'error' });
+		} finally {
+			testing = false;
+		}
 	}
 
 	// Sign in whatever the host key, and trust the one the server shows.
@@ -114,17 +143,110 @@
 		Save to
 		<Tooltip
 			label="About Save to"
-			text="A folder here (set Backup folder above), or a folder on another computer over SFTP."
+			text="A folder here (set Backup folder above), a folder on another computer over SFTP, or a bucket in S3-compatible storage such as AWS S3, Backblaze B2, Cloudflare R2 or MinIO."
 		/>
 	</span>
 	<select bind:value={cfg.target} aria-label="Save to">
 		<option value="folder">A folder here</option>
 		<option value="sftp">An SFTP server</option>
+		<option value="s3">An S3 bucket</option>
 	</select>
 </label>
 
+{#if cfg.target === 's3'}
+	<div class="remote">
+		<label class="field">
+			<span class="label">
+				Endpoint
+				<Tooltip
+					label="About Endpoint"
+					text="The storage service's address. For AWS, https://s3.<region>.amazonaws.com; for others, the S3 endpoint their console shows."
+				/>
+			</span>
+			<input
+				type="text"
+				bind:value={cfg.s3.endpoint}
+				placeholder="https://s3.us-east-1.amazonaws.com"
+				aria-label="Endpoint"
+			/>
+		</label>
+		<div class="grid s3">
+			<label class="field">
+				<span class="label">Bucket</span>
+				<input type="text" bind:value={cfg.s3.bucket} aria-label="Bucket" />
+			</label>
+			<label class="field">
+				<span class="label">
+					Region
+					<Tooltip
+						label="About Region"
+						text="The bucket's region, such as eu-west-1. Empty is us-east-1, which most services other than AWS accept."
+					/>
+				</span>
+				<input type="text" bind:value={cfg.s3.region} placeholder="us-east-1" aria-label="Region" />
+			</label>
+		</div>
+		<label class="field">
+			<span class="label">
+				Folder in the bucket
+				<Tooltip
+					label="About Folder in the bucket"
+					text="What each backup's name starts with, such as haruspex. Empty keeps them at the top of the bucket."
+				/>
+			</span>
+			<input
+				type="text"
+				bind:value={cfg.s3.prefix}
+				placeholder="haruspex"
+				aria-label="Folder in the bucket"
+			/>
+		</label>
+		<label class="field">
+			<span class="label">
+				Access key
+				<Tooltip
+					label="About Access key"
+					text="An access key allowed to list, read, write and delete objects in the bucket. Give Haruspex its own key, limited to this bucket."
+				/>
+			</span>
+			<input type="text" bind:value={cfg.s3.accessKey} aria-label="Access key" />
+		</label>
+		<label class="field">
+			<span class="label">
+				Secret key
+				<Tooltip
+					label="About Secret key"
+					text="The access key's secret. It's kept in the system keychain, like the backup passphrase."
+				/>
+			</span>
+			<span class="row">
+				<input
+					type="password"
+					autocomplete="new-password"
+					bind:value={secretKey}
+					onchange={() => void saveSecretKey()}
+					disabled={saving}
+					placeholder={cfg.s3.secretKeyRef ? 'Set. Type to change it' : 'Not set'}
+					aria-label="Secret key"
+				/>
+				{#if desktop}
+					<button
+						type="button"
+						class="btn"
+						onclick={() => void testBucket()}
+						disabled={testing || saving}
+					>
+						{testing ? 'Testing…' : 'Test connection'}
+					</button>
+				{/if}
+			</span>
+			{#if tested}<span class="hint">{tested}</span>{/if}
+		</label>
+	</div>
+{/if}
+
 {#if cfg.target === 'sftp'}
-	<div class="sftp">
+	<div class="remote">
 		<div class="grid">
 			<label class="field">
 				<span class="label">Host</span>
@@ -332,7 +454,7 @@
 		align-self: flex-start;
 	}
 
-	.sftp {
+	.remote {
 		margin: 0 0 12px;
 		padding: 10px 12px 0;
 		border: 1px solid var(--border);
@@ -343,6 +465,10 @@
 		display: grid;
 		grid-template-columns: 2fr 5.5rem 1.5fr;
 		gap: 8px;
+	}
+
+	.grid.s3 {
+		grid-template-columns: 2fr 1fr;
 	}
 
 	.grid input[type='text'],

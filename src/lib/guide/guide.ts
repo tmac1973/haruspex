@@ -51,6 +51,7 @@ const ORDER = [
 	'github-requests',
 	'backups',
 	'backup-sftp',
+	'backup-s3',
 	'3d-models',
 	'memory',
 	'images',

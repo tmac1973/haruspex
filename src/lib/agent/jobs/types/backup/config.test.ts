@@ -5,6 +5,8 @@ import {
 	isHostKey,
 	KEEP_DEFAULT,
 	parseBackupConfig,
+	s3Defaults,
+	s3Problem,
 	sftpDefaults,
 	validateBackup,
 	type BackupConfig
@@ -32,6 +34,7 @@ describe('backup config', () => {
 		expect(backupDefaults()).toEqual({
 			target: 'folder',
 			sftp: sftpDefaults(),
+			s3: s3Defaults(),
 			keep: KEEP_DEFAULT,
 			withModels: false,
 			passphraseRef: ''
@@ -52,7 +55,8 @@ describe('backup config', () => {
 		expect(parseBackupConfig('{"sftp":{"keyPassphraseRef":"../etc"}}').sftp.keyPassphraseRef).toBe(
 			''
 		);
-		expect(parseBackupConfig('{"target":"s3"}').target).toBe('folder');
+		expect(parseBackupConfig('{"target":"drive"}').target).toBe('folder');
+		expect(parseBackupConfig('{"s3":{"secretKeyRef":"../etc"}}').s3.secretKeyRef).toBe('');
 		expect(parseBackupConfig('{"keep":"3","withModels":1}')).toEqual(backupDefaults());
 		expect(parseBackupConfig('not json')).toEqual(backupDefaults());
 	});
@@ -92,5 +96,39 @@ describe('backup config', () => {
 		expect(isHostKey(` ${HOST_KEY} `)).toBe(true);
 		expect(isHostKey('MD5:aa:bb')).toBe(false);
 		expect(isHostKey('SHA256:abc')).toBe(false);
+	});
+});
+
+function s3Job(over: Partial<BackupConfig['s3']> = {}): BackupConfig {
+	return {
+		...backupDefaults(),
+		target: 's3',
+		s3: {
+			...s3Defaults(),
+			endpoint: 'https://s3.example.com',
+			bucket: 'b',
+			accessKey: 'AK',
+			secretKeyRef: 'sk',
+			...over
+		}
+	};
+}
+
+describe('S3 settings', () => {
+	it('reads back what it writes, trimmed', () => {
+		const c = s3Job({ region: 'eu-west-1', prefix: 'haruspex' });
+		expect(parseBackupConfig(backupConfigToJson(c))).toEqual(c);
+		const spaced = s3Job({ endpoint: ' https://s3.example.com ', bucket: ' b ' });
+		expect(parseBackupConfig(backupConfigToJson(spaced)).s3).toEqual(s3Job().s3);
+	});
+
+	it('needs an endpoint, a bucket and both keys', () => {
+		expect(validateBackup(s3Job())).toBeNull();
+		expect(s3Problem(s3Job({ endpoint: 's3.example.com' }).s3)).toContain('Endpoint');
+		expect(s3Problem(s3Job({ endpoint: 'https://a b' }).s3)).toContain('Endpoint');
+		expect(s3Problem(s3Job({ endpoint: 'http://minio.lan:9000' }).s3)).toBeNull();
+		expect(validateBackup(s3Job({ bucket: '' }))).toContain('Bucket');
+		expect(validateBackup(s3Job({ accessKey: ' ' }))).toContain('Access key');
+		expect(validateBackup(s3Job({ secretKeyRef: '' }))).toContain('Secret key');
 	});
 });

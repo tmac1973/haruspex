@@ -19,6 +19,8 @@ import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
 import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
+import type { BackupS3Args } from '#lib/ipc/gen/BackupS3Args.ts';
+import type { BackupS3RestoreStageArgs } from '#lib/ipc/gen/BackupS3RestoreStageArgs.ts';
 import type { BackupSftpListArgs } from '#lib/ipc/gen/BackupSftpListArgs.ts';
 import type { BackupSftpProbeArgs } from '#lib/ipc/gen/BackupSftpProbeArgs.ts';
 import type { BackupSftpRestoreStageArgs } from '#lib/ipc/gen/BackupSftpRestoreStageArgs.ts';
@@ -147,6 +149,7 @@ import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.t
 import type { References } from '#lib/ipc/gen/References.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
+import type { S3Probe } from '#lib/ipc/gen/S3Probe.ts';
 import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 import type { SecretKeyArgs } from '#lib/ipc/gen/SecretKeyArgs.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
@@ -217,6 +220,15 @@ export const rpc = {
 	},
 	backup_restore_stage(args: BackupRestoreStageArgs): Promise<void> {
 		return callRpc<void>(IPC.backup_restore_stage, { ...args });
+	},
+	backup_s3_list(args: BackupS3Args): Promise<Array<BackupSummary>> {
+		return callRpc<Array<BackupSummary>>(IPC.backup_s3_list, { ...args });
+	},
+	backup_s3_probe(args: BackupS3Args): Promise<S3Probe> {
+		return callRpc<S3Probe>(IPC.backup_s3_probe, { ...args });
+	},
+	backup_s3_restore_stage(args: BackupS3RestoreStageArgs): Promise<void> {
+		return callRpc<void>(IPC.backup_s3_restore_stage, { ...args });
 	},
 	backup_sftp_list(args: BackupSftpListArgs): Promise<Array<BackupSummary>> {
 		return callRpc<Array<BackupSummary>>(IPC.backup_sftp_list, { ...args });
