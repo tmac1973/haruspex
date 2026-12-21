@@ -11,7 +11,8 @@ import {
 export const backupJobType: JobTypeDefinition = {
 	id: 'backup',
 	label: 'Back up',
-	description: 'Saves a backup of Haruspex to a folder or an SFTP server, on a schedule.',
+	description:
+		'Saves a backup of Haruspex to a folder, an SFTP server or an S3 bucket, on a schedule.',
 	badgeLabel: 'backup',
 	hasPlannedSteps: false,
 	supportsSchedule: true,

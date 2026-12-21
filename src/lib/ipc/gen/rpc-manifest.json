@@ -1003,6 +1003,35 @@
       ]
     },
     {
+      "name": "backup_s3_probe",
+      "args": "BackupS3Args",
+      "channel": null,
+      "ret": "S3Probe",
+      "imports": [
+        "BackupS3Args",
+        "S3Probe"
+      ]
+    },
+    {
+      "name": "backup_s3_list",
+      "args": "BackupS3Args",
+      "channel": null,
+      "ret": "Array<BackupSummary>",
+      "imports": [
+        "BackupS3Args",
+        "BackupSummary"
+      ]
+    },
+    {
+      "name": "backup_s3_restore_stage",
+      "args": "BackupS3RestoreStageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "BackupS3RestoreStageArgs"
+      ]
+    },
+    {
       "name": "backup_sftp_probe",
       "args": "BackupSftpProbeArgs",
       "channel": null,

@@ -212,6 +212,23 @@ Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to tim@nas.local:22. Remov
 
 Read more: backup-sftp, backups
 
+## Back up to an S3 bucket
+
+A Back up job can send each night's backup to a bucket in S3-compatible storage, such as AWS S3, Backblaze B2, Cloudflare R2 or a MinIO server of your own. It streams the backup up in parts, so it needs no room here, and Settings → General → **Backups** lists the backups in the bucket and restores one.
+
+Tab: Jobs
+Required settings: A bucket and an access key for it
+
+Prompt:
+
+> Jobs → + New → Back up → Save to: An S3 bucket, Endpoint: https://s3.eu-west-1.amazonaws.com, Bucket: my-backups, Region: eu-west-1, Folder in the bucket: haruspex, Access key, Secret key → Test connection → Save
+
+Example output:
+
+Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to my-backups/haruspex on s3.eu-west-1.amazonaws.com. Removed 1 older backup.
+
+Read more: backup-s3, backups
+
 ## Restore a backup
 
 Settings → General → **Backups** lists the backups in each Back up job's folder and puts one back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.

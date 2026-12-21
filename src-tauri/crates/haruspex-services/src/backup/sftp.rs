@@ -235,9 +235,6 @@ async fn names(conn: &Connection, dir: &str) -> Result<Vec<String>, String> {
     Ok(super::job::oldest_first_of(found))
 }
 
-/// How much of a backup's start is read for its manifest, its first entry.
-const MANIFEST_READ: usize = 256 * 1024;
-
 /// Connect to `target`, trusting only its host key.
 async fn connect_trusted(target: &SftpTarget) -> Result<Connection, String> {
     let trust = target.host_key.as_deref().ok_or(
@@ -258,9 +255,9 @@ pub async fn list(target: &SftpTarget) -> Result<Vec<super::staged::Summary>, St
         let read = async {
             let mut file = conn.sftp.open(path.clone()).await.map_err(why)?;
             let bytes = file.metadata().await.map_err(why)?.len();
-            let mut start = Vec::with_capacity(MANIFEST_READ);
+            let mut start = Vec::with_capacity(super::MANIFEST_READ);
             (&mut file)
-                .take(MANIFEST_READ as u64)
+                .take(super::MANIFEST_READ as u64)
                 .read_to_end(&mut start)
                 .await
                 .map_err(|e| e.to_string())?;

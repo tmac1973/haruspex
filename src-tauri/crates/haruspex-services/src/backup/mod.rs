@@ -36,6 +36,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 pub mod job;
+pub mod s3;
 pub mod sftp;
 pub mod staged;
 pub mod user;
@@ -235,8 +236,12 @@ impl<W: Write> Write for Stoppable<W> {
     }
 }
 
+/// How much of a backup's start a remote target reads for its manifest, the
+/// archive's first entry.
+pub(crate) const MANIFEST_READ: usize = 256 * 1024;
+
 /// Where an archive goes as it is written: a file here ([`FileSink`]), or
-/// one on another machine ([`sftp`]). Dropping one that wasn't committed
+/// one on another machine ([`sftp`], [`s3`]). Dropping one that wasn't committed
 /// takes away what it wrote, so a failed or stopped backup leaves nothing.
 pub trait Sink: Write + Send {
     /// Everything is written: make the archive whole where it goes, under

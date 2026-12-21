@@ -16,6 +16,7 @@ mod audio;
 mod audio_cache;
 mod background;
 mod backup_restore;
+mod backup_s3;
 mod backup_sftp;
 mod blob_cache;
 mod camera;
@@ -1090,6 +1091,9 @@ command_groups! {
         links::folder_open,
         backup_restore::backup_inspect,
         backup_restore::backup_list,
+        backup_s3::backup_s3_probe,
+        backup_s3::backup_s3_list,
+        backup_s3::backup_s3_restore_stage,
         backup_sftp::backup_sftp_probe,
         backup_sftp::backup_sftp_list,
         backup_sftp::backup_sftp_restore_stage,

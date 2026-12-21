@@ -1,13 +1,13 @@
 /**
  * A backup job's settings: where backups go (the job's working directory,
- * or a folder on an SFTP server), how many to keep there, whether a
+ * a folder on an SFTP server, or an S3 bucket), how many to keep there, whether a
  * whole-instance backup takes the models too, and which secret holds the
  * passphrase its saved secrets are sealed with. `haruspex-core`'s
  * `jobs/pipelines/backup.rs` reads the same keys.
  */
 
 /** Where backups go. */
-export type BackupTargetKind = 'folder' | 'sftp';
+export type BackupTargetKind = 'folder' | 'sftp' | 's3';
 
 /** A folder on another machine, over SFTP with a key. */
 export interface SftpConfig {
@@ -24,9 +24,24 @@ export interface SftpConfig {
 	keyPassphraseRef: string;
 }
 
+/** A bucket in S3-compatible object storage, with an access key. */
+export interface S3Config {
+	/** The service's address, `https://…`. */
+	endpoint: string;
+	/** The region requests are signed for; empty is `us-east-1`. */
+	region: string;
+	bucket: string;
+	/** What each backup's key starts with, such as `haruspex/`; may be empty. */
+	prefix: string;
+	accessKey: string;
+	/** The secret the secret key is kept under, as `backup:<ref>`. */
+	secretKeyRef: string;
+}
+
 export interface BackupConfig {
 	target: BackupTargetKind;
 	sftp: SftpConfig;
+	s3: S3Config;
 	/** Backups kept in the folder, the new one included. */
 	keep: number;
 	/** Put the downloaded models in too. Ignored for a server user's own backup. */
@@ -62,10 +77,15 @@ export function sftpDefaults(): SftpConfig {
 	};
 }
 
+export function s3Defaults(): S3Config {
+	return { endpoint: '', region: '', bucket: '', prefix: '', accessKey: '', secretKeyRef: '' };
+}
+
 export function backupDefaults(): BackupConfig {
 	return {
 		target: 'folder',
 		sftp: sftpDefaults(),
+		s3: s3Defaults(),
 		keep: KEEP_DEFAULT,
 		withModels: false,
 		passphraseRef: ''
@@ -86,13 +106,29 @@ function parseSftp(raw: unknown): SftpConfig {
 	return out;
 }
 
+function parseS3(raw: unknown): S3Config {
+	const out = s3Defaults();
+	if (!raw || typeof raw !== 'object') return out;
+	const r = raw as Record<string, unknown>;
+	for (const k of ['endpoint', 'region', 'bucket', 'prefix', 'accessKey'] as const) {
+		if (typeof r[k] === 'string') out[k] = r[k];
+	}
+	if (typeof r.secretKeyRef === 'string' && REF.test(r.secretKeyRef)) {
+		out.secretKeyRef = r.secretKeyRef;
+	}
+	return out;
+}
+
 export function parseBackupConfig(typeConfig: string | null): BackupConfig {
 	const out = backupDefaults();
 	if (!typeConfig) return out;
 	try {
 		const raw = JSON.parse(typeConfig) as Partial<BackupConfig>;
-		if (raw.target === 'folder' || raw.target === 'sftp') out.target = raw.target;
+		if (raw.target === 'folder' || raw.target === 'sftp' || raw.target === 's3') {
+			out.target = raw.target;
+		}
 		out.sftp = parseSftp(raw.sftp);
+		out.s3 = parseS3(raw.s3);
 		if (typeof raw.keep === 'number' && Number.isInteger(raw.keep)) out.keep = raw.keep;
 		if (typeof raw.withModels === 'boolean') out.withModels = raw.withModels;
 		if (typeof raw.passphraseRef === 'string' && REF.test(raw.passphraseRef)) {
@@ -106,9 +142,10 @@ export function parseBackupConfig(typeConfig: string | null): BackupConfig {
 
 export function backupConfigToJson(c: BackupConfig): string {
 	const s = c.sftp;
+	const b = c.s3;
 	return JSON.stringify({
 		target: c.target,
-		// Kept for a folder job too, so switching back and forth loses nothing.
+		// Both kept whatever the target, so switching back and forth loses nothing.
 		sftp: {
 			host: s.host.trim(),
 			port: s.port,
@@ -117,6 +154,14 @@ export function backupConfigToJson(c: BackupConfig): string {
 			keyFile: s.keyFile.trim(),
 			hostKey: s.hostKey.trim(),
 			keyPassphraseRef: s.keyPassphraseRef
+		},
+		s3: {
+			endpoint: b.endpoint.trim(),
+			region: b.region.trim(),
+			bucket: b.bucket.trim(),
+			prefix: b.prefix.trim(),
+			accessKey: b.accessKey.trim(),
+			secretKeyRef: b.secretKeyRef
 		},
 		keep: c.keep,
 		withModels: c.withModels,
@@ -131,6 +176,16 @@ export function sftpProblem(s: SftpConfig): string | null {
 		return 'Set a Port from 1 to 65535.';
 	if (!s.user.trim()) return 'Set the User.';
 	if (!s.keyFile.trim()) return 'Pick the Key file.';
+	return null;
+}
+
+/** What's wrong with the S3 settings for Test connection, or null. */
+export function s3Problem(b: S3Config): string | null {
+	const endpoint = b.endpoint.trim();
+	if (!/^https?:\/\/\S+$/.test(endpoint)) return 'Set the Endpoint, starting https://.';
+	if (!b.bucket.trim()) return 'Set the Bucket.';
+	if (!b.accessKey.trim()) return 'Set the Access key.';
+	if (!b.secretKeyRef) return 'Type the Secret key.';
 	return null;
 }
 
@@ -150,6 +205,7 @@ export function validateBackup(c: BackupConfig, workingDir = ''): string | null 
 	if (c.target === 'folder') {
 		return workingDir.trim() ? null : 'Set the Backup folder.';
 	}
+	if (c.target === 's3') return s3Problem(c.s3);
 	const problem = sftpProblem(c.sftp);
 	if (problem) return problem;
 	if (!isHostKey(c.sftp.hostKey)) {

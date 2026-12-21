@@ -30,6 +30,53 @@ pub enum BackupTarget {
     Folder(PathBuf),
     /// A folder on another machine, over SFTP.
     Sftp(SftpTarget),
+    /// A bucket in S3-compatible object storage.
+    S3(S3Target),
+}
+
+/// A bucket in S3-compatible object storage, reached with an access key.
+#[derive(Clone, PartialEq)]
+pub struct S3Target {
+    /// The service's address, `https://…`. For AWS, `https://s3.<region>.amazonaws.com`.
+    pub endpoint: String,
+    /// The region requests are signed for. Most other services take any.
+    pub region: String,
+    pub bucket: String,
+    /// What each backup's key starts with, such as `haruspex/`; may be empty.
+    pub prefix: String,
+    pub access_key: String,
+    pub secret_key: String,
+}
+
+impl std::fmt::Debug for S3Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3Target")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("access_key", &self.access_key)
+            .field("secret_key", &"…")
+            .finish()
+    }
+}
+
+impl S3Target {
+    /// `bucket/prefix on host`, for messages.
+    pub fn place(&self) -> String {
+        let host = self
+            .endpoint
+            .split("://")
+            .nth(1)
+            .unwrap_or(&self.endpoint)
+            .trim_end_matches('/');
+        let prefix = self.prefix.trim().trim_matches('/');
+        if prefix.is_empty() {
+            format!("{} on {host}", self.bucket)
+        } else {
+            format!("{}/{prefix} on {host}", self.bucket)
+        }
+    }
 }
 
 /// A folder on another machine, reached over SFTP with a key.
@@ -84,7 +131,8 @@ pub fn passphrase_key(reference: &str) -> Option<String> {
 }
 
 /// The secrets a job keeps, before `secrets::owned_key` puts them under its
-/// server user: a Back up job's passphrase and its SFTP key's passphrase.
+/// server user: a Back up job's passphrase, its SFTP key's passphrase and
+/// its S3 secret key.
 /// None for any other job.
 pub fn job_secrets(job_type: &str, type_config: Option<&str>) -> Vec<String> {
     if job_type != "backup" {
@@ -99,6 +147,7 @@ pub fn job_secrets(job_type: &str, type_config: Option<&str>) -> Vec<String> {
     [
         reference(cfg.get("passphraseRef")),
         reference(cfg.pointer("/sftp/keyPassphraseRef")),
+        reference(cfg.pointer("/s3/secretKeyRef")),
     ]
     .into_iter()
     .flatten()
@@ -195,6 +244,32 @@ mod tests {
         assert_eq!(job_secrets("backup", None), none);
         let both = Some(r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"}}"#);
         assert_eq!(job_secrets("backup", both), ["backup:aa", "backup:bb"]);
+        let all = Some(
+            r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"},"s3":{"secretKeyRef":"cc"}}"#,
+        );
+        assert_eq!(
+            job_secrets("backup", all),
+            ["backup:aa", "backup:bb", "backup:cc"]
+        );
+    }
+
+    #[test]
+    fn an_s3_place_names_the_bucket_folder_and_host() {
+        let t = S3Target {
+            endpoint: "https://s3.eu-west-1.amazonaws.com/".into(),
+            region: "eu-west-1".into(),
+            bucket: "b".into(),
+            prefix: "haruspex/".into(),
+            access_key: "AK".into(),
+            secret_key: "shh".into(),
+        };
+        assert_eq!(t.place(), "b/haruspex on s3.eu-west-1.amazonaws.com");
+        let bare = S3Target {
+            prefix: String::new(),
+            ..t.clone()
+        };
+        assert_eq!(bare.place(), "b on s3.eu-west-1.amazonaws.com");
+        assert!(!format!("{t:?}").contains("shh"));
     }
 
     #[test]

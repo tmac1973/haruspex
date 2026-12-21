@@ -35,6 +35,7 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::backup::s3::Probe as S3Probe;
 use haruspex_services::backup::sftp::Probe as SftpProbe;
 use haruspex_services::backup::staged::{
     Outcome as BackupRestoreOutcome, Summary as BackupSummary,
@@ -543,6 +544,41 @@ pub struct BackupPathArgs {
 #[allow(dead_code)]
 pub struct BackupRestoreStageArgs {
     pub path: String,
+    /// Opens the backup's saved secrets; none leaves them out.
+    pub passphrase: Option<String>,
+}
+
+/// Arguments for `backup_s3_probe` and `backup_s3_list`: a job's S3 settings.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupS3Args {
+    pub endpoint: String,
+    /// The region requests are signed for; none is `us-east-1`.
+    pub region: Option<String>,
+    pub bucket: String,
+    /// What each backup's key starts with; may be empty.
+    pub prefix: String,
+    pub access_key: String,
+    /// The secret reference the secret key is under.
+    pub secret_key_ref: Option<String>,
+}
+
+/// Arguments for `backup_s3_restore_stage`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupS3RestoreStageArgs {
+    pub endpoint: String,
+    pub region: Option<String>,
+    pub bucket: String,
+    pub prefix: String,
+    pub access_key: String,
+    pub secret_key_ref: Option<String>,
+    /// The backup's file name, without the prefix.
+    pub name: String,
     /// Opens the backup's saved secrets; none leaves them out.
     pub passphrase: Option<String>,
 }
@@ -1187,6 +1223,9 @@ typed_commands! {
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;
+    backup_s3_probe(BackupS3Args) -> S3Probe;
+    backup_s3_list(BackupS3Args) -> Vec<BackupSummary>;
+    backup_s3_restore_stage(BackupS3RestoreStageArgs) -> ();
     backup_sftp_probe(BackupSftpProbeArgs) -> SftpProbe;
     backup_sftp_list(BackupSftpListArgs) -> Vec<BackupSummary>;
     backup_sftp_restore_stage(BackupSftpRestoreStageArgs) -> ();
