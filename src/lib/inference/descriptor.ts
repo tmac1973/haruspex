@@ -440,6 +440,11 @@ function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
  * when that misses too the answer is null — never a guessed list. Sending a
  * level the template doesn't recognize is not a degraded response, it is a
  * raised exception and a 500.
+ *
+ * llama-toolchest sends `kwarg: ""` with toggle `reasoning_effort` (its
+ * contract fills `kwarg` only for chat_template_kwargs), so an empty name
+ * counts as none: sent as `chat_template_kwargs[""]`, the level would do
+ * nothing.
  */
 function effortFromCaps(
 	caps: RemoteReasoningCaps | null,
@@ -451,7 +456,7 @@ function effortFromCaps(
 			transport: 'template-kwarg',
 			kwarg:
 				caps.toggle === 'reasoning_effort'
-					? (caps.kwarg ?? 'reasoning_effort')
+					? caps.kwarg?.trim() || 'reasoning_effort'
 					: 'reasoning_effort',
 			levels,
 			modelDefault: caps.default_effort ?? null,

@@ -1020,9 +1020,13 @@ fn parse_capabilities(v: Option<&serde_json::Value>) -> CapabilitiesParsed {
                 .and_then(|x| x.as_bool())
                 .unwrap_or(false),
             toggle,
+            // llama-toolchest sends "" when the toggle is not
+            // chat_template_kwargs: no kwarg, not a kwarg named "".
             kwarg: r
                 .get("kwarg")
                 .and_then(|x| x.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(|s| s.to_string()),
             effort_levels,
             default_effort: r
@@ -1393,6 +1397,25 @@ mod tests {
         let models = parse_toolchest_model_list(&json);
         assert!(models[0].loaded);
         assert!(!models[1].loaded);
+    }
+
+    #[test]
+    fn parse_capabilities_empty_kwarg_is_none() {
+        // llama-toolchest sends "" when the toggle is not chat_template_kwargs.
+        let json = serde_json::json!({
+            "reasoning": {
+                "supported": true,
+                "default_enabled": true,
+                "toggle": "reasoning_effort",
+                "kwarg": "",
+                "effort_levels": ["low", "high"]
+            }
+        });
+        let r = parse_capabilities(Some(&json))
+            .reasoning
+            .expect("reasoning present");
+        assert_eq!(r.kwarg, None);
+        assert_eq!(r.toggle, "reasoning_effort");
     }
 
     #[test]
