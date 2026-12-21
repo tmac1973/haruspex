@@ -36,6 +36,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 pub mod job;
+pub mod sftp;
 pub mod staged;
 pub mod user;
 
@@ -233,6 +234,72 @@ impl<W: Write> Write for Stoppable<W> {
     }
 }
 
+/// Where an archive goes as it is written: a file here ([`FileSink`]), or
+/// one on another machine ([`sftp`]). Dropping one that wasn't committed
+/// takes away what it wrote, so a failed or stopped backup leaves nothing.
+pub trait Sink: Write + Send {
+    /// Everything is written: make the archive whole where it goes, under
+    /// its own name. Its size.
+    fn commit(self: Box<Self>) -> Result<u64, String>;
+}
+
+/// An archive written to `<file>.partial`, renamed to `file` when it is
+/// committed.
+pub struct FileSink {
+    out: Option<File>,
+    partial: PathBuf,
+    file: PathBuf,
+}
+
+impl FileSink {
+    pub fn create(file: &Path) -> Result<Self, String> {
+        let partial = with_suffix(file, ".partial");
+        let out = File::create(&partial)
+            .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
+        Ok(Self {
+            out: Some(out),
+            partial,
+            file: file.to_path_buf(),
+        })
+    }
+
+    fn out(&mut self) -> std::io::Result<&mut File> {
+        self.out
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("The backup file is closed."))
+    }
+}
+
+impl Write for FileSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.out()?.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out()?.flush()
+    }
+}
+
+impl Sink for FileSink {
+    fn commit(mut self: Box<Self>) -> Result<u64, String> {
+        let out = self.out.take().ok_or("The backup file is closed.")?;
+        out.sync_all()
+            .map_err(|e| format!("Can't write {}: {e}", self.partial.display()))?;
+        drop(out);
+        std::fs::rename(&self.partial, &self.file)
+            .map_err(|e| format!("Can't write {}: {e}", self.file.display()))?;
+        Ok(std::fs::metadata(&self.file).map(|m| m.len()).unwrap_or(0))
+    }
+}
+
+impl Drop for FileSink {
+    fn drop(&mut self) {
+        if self.out.take().is_some() {
+            let _ = std::fs::remove_file(&self.partial);
+        }
+    }
+}
+
 /// Write the whole instance to `file`. Works while the server runs.
 pub fn backup(
     data: &Path,
@@ -251,15 +318,34 @@ pub fn backup_until(
     passphrase: Option<&str>,
     stop: &Stop,
 ) -> Result<BackupReport, String> {
+    let sink = Box::new(FileSink::create(file)?);
+    let scratch = with_suffix(file, ".db.partial");
+    let (manifest, bytes) = backup_into(data, sink, &scratch, with_models, passphrase, stop)?;
+    Ok(BackupReport {
+        file: file.to_path_buf(),
+        manifest,
+        bytes,
+    })
+}
+
+/// The whole instance written into `sink`, committed when it is whole. The
+/// database's copy is made at `scratch` on the way and removed. Its manifest
+/// and size.
+pub fn backup_into(
+    data: &Path,
+    sink: Box<dyn Sink>,
+    scratch: &Path,
+    with_models: bool,
+    passphrase: Option<&str>,
+    stop: &Stop,
+) -> Result<(Manifest, u64), String> {
     let db_path = data.join(DATABASE);
     if !db_path.is_file() {
         return Err(format!("No database at {}", db_path.display()));
     }
-    let partial = with_suffix(file, ".partial");
-    let snapshot = with_suffix(file, ".db.partial");
     let result = (|| {
         stop.check()?;
-        let schema_version = snapshot_db(&db_path, &snapshot)?;
+        let schema_version = snapshot_db(&db_path, scratch)?;
         stop.check()?;
         let secrets = match passphrase {
             Some(p) => {
@@ -298,9 +384,7 @@ pub fn backup_until(
             left_out: left,
         };
 
-        let out = File::create(&partial)
-            .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
-        let gz = flate2::write::GzEncoder::new(stop.guard(out), flate2::Compression::default());
+        let gz = flate2::write::GzEncoder::new(stop.guard(sink), flate2::Compression::default());
         let mut tar = tar::Builder::new(gz);
         tar.follow_symlinks(false);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -308,12 +392,12 @@ pub fn backup_until(
         if let Some((sealed, _)) = &secrets {
             append_bytes(&mut tar, SECRETS, sealed)?;
         }
-        tar.append_path_with_name(&snapshot, DATABASE)
+        tar.append_path_with_name(scratch, DATABASE)
             .map_err(|e| format!("Can't add the database: {e}"))?;
         for name in manifest.items.iter().skip(1) {
             let path = data.join(name);
             if name == haruspex_core::user_files::USERS_DIR && path.is_dir() {
-                append_users(&mut tar, &path, &snapshot)?;
+                append_users(&mut tar, &path, scratch)?;
                 continue;
             }
             let added = if path.is_dir() {
@@ -323,36 +407,28 @@ pub fn backup_until(
             };
             added.map_err(|e| format!("Can't add {}: {e}", path.display()))?;
         }
-        let gz = tar
-            .into_inner()
-            .map_err(|e| format!("Can't finish the archive: {e}"))?;
-        let out = gz
-            .finish()
-            .map_err(|e| format!("Can't finish the archive: {e}"))?
-            .into_inner();
-        out.sync_all()
-            .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+        let sink = finish(tar)?;
         stop.check()?;
-        Ok(manifest)
+        let bytes = sink.commit()?;
+        Ok((manifest, bytes))
     })()
     .map_err(|e| stop.explain(e));
-    let _ = std::fs::remove_file(&snapshot);
-    match result {
-        Ok(manifest) => {
-            std::fs::rename(&partial, file)
-                .map_err(|e| format!("Can't write {}: {e}", file.display()))?;
-            let bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-            Ok(BackupReport {
-                file: file.to_path_buf(),
-                manifest,
-                bytes,
-            })
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            Err(e)
-        }
-    }
+    let _ = std::fs::remove_file(scratch);
+    result
+}
+
+/// The archive's last bytes written, and its sink back to commit.
+pub(crate) fn finish(
+    tar: tar::Builder<flate2::write::GzEncoder<Stoppable<Box<dyn Sink>>>>,
+) -> Result<Box<dyn Sink>, String> {
+    let mut sink = tar
+        .into_inner()
+        .and_then(|gz| gz.finish())
+        .map_err(|e| format!("Can't finish the archive: {e}"))?
+        .into_inner();
+    sink.flush()
+        .map_err(|e| format!("Can't finish the archive: {e}"))?;
+    Ok(sink)
 }
 
 /// `users/`: each user's folder as it is, but for their database, which goes

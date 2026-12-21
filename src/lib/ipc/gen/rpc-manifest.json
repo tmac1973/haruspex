@@ -1003,6 +1003,16 @@
       ]
     },
     {
+      "name": "backup_sftp_probe",
+      "args": "BackupSftpProbeArgs",
+      "channel": null,
+      "ret": "SftpProbe",
+      "imports": [
+        "BackupSftpProbeArgs",
+        "SftpProbe"
+      ]
+    },
+    {
       "name": "backup_restore_stage",
       "args": "BackupRestoreStageArgs",
       "channel": null,

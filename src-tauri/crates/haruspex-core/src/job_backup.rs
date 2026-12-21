@@ -10,17 +10,65 @@ use std::sync::Arc;
 /// One backup the job wants made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackupRequest {
-    /// The folder the archive goes in, canonical and checked.
-    pub folder: PathBuf,
+    /// Where the archive goes.
+    pub target: BackupTarget,
     /// Whose data: a server user's id, or `None` for the whole instance.
     pub user_id: Option<String>,
-    /// How many backups to keep in `folder`, the new one included. Older
-    /// ones the job named are removed; nothing else in the folder is.
+    /// How many backups to keep at the target, the new one included. Older
+    /// ones the job named are removed; nothing else there is.
     pub keep: u32,
     /// Put the downloaded models in too (whole-instance backups only).
     pub with_models: bool,
     /// Seal the saved secrets in with this; `None` leaves them out.
     pub passphrase: Option<String>,
+}
+
+/// Where a backup goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackupTarget {
+    /// A folder here, canonical and checked.
+    Folder(PathBuf),
+    /// A folder on another machine, over SFTP.
+    Sftp(SftpTarget),
+}
+
+/// A folder on another machine, reached over SFTP with a key.
+#[derive(Clone, PartialEq)]
+pub struct SftpTarget {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// The folder on the server. A relative one starts in the user's home.
+    pub dir: String,
+    /// The private key, a file here.
+    pub key_file: PathBuf,
+    /// Opens the key, when it has a passphrase.
+    pub key_passphrase: Option<String>,
+    /// The server's host key fingerprint (`SHA256:…`) the job trusts. A
+    /// server showing any other is refused. `None` before Test connection
+    /// has seen one: the backup is refused then too.
+    pub host_key: Option<String>,
+}
+
+impl std::fmt::Debug for SftpTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpTarget")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("dir", &self.dir)
+            .field("key_file", &self.key_file)
+            .field("key_passphrase", &self.key_passphrase.as_ref().map(|_| "…"))
+            .field("host_key", &self.host_key)
+            .finish()
+    }
+}
+
+impl SftpTarget {
+    /// `user@host:port`, for messages.
+    pub fn place(&self) -> String {
+        format!("{}@{}:{}", self.user, self.host, self.port)
+    }
 }
 
 /// The secret a backup job's passphrase is kept under, before
@@ -35,18 +83,30 @@ pub fn passphrase_key(reference: &str) -> Option<String> {
     ok.then(|| format!("backup:{reference}"))
 }
 
-/// The secret a job keeps, before `secrets::owned_key` puts it under its
-/// server user: a Back up job's passphrase. `None` for any other job.
-pub fn job_secret(job_type: &str, type_config: Option<&str>) -> Option<String> {
+/// The secrets a job keeps, before `secrets::owned_key` puts them under its
+/// server user: a Back up job's passphrase and its SFTP key's passphrase.
+/// None for any other job.
+pub fn job_secrets(job_type: &str, type_config: Option<&str>) -> Vec<String> {
     if job_type != "backup" {
-        return None;
+        return Vec::new();
     }
-    let cfg: serde_json::Value = serde_json::from_str(type_config?).ok()?;
-    passphrase_key(cfg.get("passphraseRef")?.as_str()?)
+    let Some(cfg) = type_config.and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok())
+    else {
+        return Vec::new();
+    };
+    let reference =
+        |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).and_then(passphrase_key);
+    [
+        reference(cfg.get("passphraseRef")),
+        reference(cfg.pointer("/sftp/keyPassphraseRef")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-/// Delete job `id` from `db`, then the secret it keeps ([`job_secret`]) for
-/// server user `user`. The job goes even when the secret can't; that is
+/// Delete job `id` from `db`, then the secrets it keeps ([`job_secrets`])
+/// for server user `user`. The job goes even when a secret can't; that is
 /// logged.
 pub fn delete_job(
     db: &crate::db::UserDb,
@@ -54,12 +114,12 @@ pub fn delete_job(
     user: Option<&str>,
     id: i64,
 ) -> Result<(), String> {
-    let secret = db
+    let kept = db
         .get_job(id)
-        .ok()
-        .and_then(|job| job_secret(&job.job_type, job.type_config.as_deref()));
+        .map(|job| job_secrets(&job.job_type, job.type_config.as_deref()))
+        .unwrap_or_default();
     db.delete_job(id)?;
-    if let Some(key) = secret {
+    for key in kept {
         let gone = crate::secrets::owned_key(user, &key).and_then(|k| secrets.delete_secret(&k));
         if let Err(e) = gone {
             log::warn!("[jobs] job {id}'s passphrase wasn't deleted: {e}");
@@ -71,7 +131,11 @@ pub fn delete_job(
 /// What a backup made and removed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BackupDone {
+    /// The backup, as a path at its target.
     pub file: PathBuf,
+    /// Where the target is, for a target on another machine
+    /// (`user@host:port`); `None` for a folder here.
+    pub place: Option<String>,
     pub bytes: u64,
     /// How many saved secrets went in, sealed; `None` when none did.
     pub secrets: Option<usize>,
@@ -118,16 +182,19 @@ mod tests {
 
     #[test]
     fn only_a_back_up_job_with_a_good_reference_keeps_a_secret() {
+        let none: Vec<String> = Vec::new();
         let cfg = Some(r#"{"keep":7,"passphraseRef":"ab12-cd"}"#);
-        assert_eq!(job_secret("backup", cfg), Some("backup:ab12-cd".into()));
-        assert_eq!(job_secret("research", cfg), None);
-        assert_eq!(job_secret("backup", Some(r#"{"keep":7}"#)), None);
+        assert_eq!(job_secrets("backup", cfg), ["backup:ab12-cd"]);
+        assert_eq!(job_secrets("research", cfg), none);
+        assert_eq!(job_secrets("backup", Some(r#"{"keep":7}"#)), none);
         assert_eq!(
-            job_secret("backup", Some(r#"{"passphraseRef":"../x"}"#)),
-            None
+            job_secrets("backup", Some(r#"{"passphraseRef":"../x"}"#)),
+            none
         );
-        assert_eq!(job_secret("backup", Some("not json")), None);
-        assert_eq!(job_secret("backup", None), None);
+        assert_eq!(job_secrets("backup", Some("not json")), none);
+        assert_eq!(job_secrets("backup", None), none);
+        let both = Some(r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"}}"#);
+        assert_eq!(job_secrets("backup", both), ["backup:aa", "backup:bb"]);
     }
 
     #[test]
@@ -138,15 +205,20 @@ mod tests {
         let secrets = MemorySecretStore::new()
             .with_secret("backup:aa", "horse")
             .with_secret(format!("u:{ANN}:backup:aa"), "battery")
-            .with_secret("backup:bb", "staple");
+            .with_secret("backup:bb", "staple")
+            .with_secret("backup:cc", "key");
         let backup = db
-            .create_job(&job("backup", Some(r#"{"passphraseRef":"aa"}"#)))
+            .create_job(&job(
+                "backup",
+                Some(r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"cc"}}"#),
+            ))
             .unwrap();
         let other = db.create_job(&job("research", None)).unwrap();
 
         delete_job(&db, &secrets, None, backup).unwrap();
         assert!(db.get_job(backup).is_err());
         assert_eq!(secrets.get_secret("backup:aa").unwrap(), None);
+        assert_eq!(secrets.get_secret("backup:cc").unwrap(), None);
         // Another user's secret of the same name, and another job's, stay.
         assert!(secrets
             .get_secret(&format!("u:{ANN}:backup:aa"))

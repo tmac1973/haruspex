@@ -3,6 +3,7 @@
  * where Back up now sends a backup and where its backups are listed to
  * restore from.
  */
+import { parseBackupConfig } from '#lib/agent/jobs/types/backup/config.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
@@ -11,6 +12,18 @@ import type { JobRunSummary } from '#lib/stores/jobRuns.svelte.ts';
 /** The Back up jobs to list: not archived, oldest first as the store has them. */
 export function backupJobs(jobs: JobSummary[]): JobSummary[] {
 	return jobs.filter((j) => j.job_type === 'backup' && j.archived_at === null);
+}
+
+/** Where a Back up job's backups go: its folder here, or a folder on an SFTP server. */
+export type BackupPlace = { kind: 'folder'; folder: string } | { kind: 'sftp'; label: string };
+
+/** Where the job with this config and working folder backs up to. */
+export function backupPlace(typeConfig: string | null, workingDir: string): BackupPlace {
+	const c = parseBackupConfig(typeConfig);
+	if (c.target !== 'sftp') return { kind: 'folder', folder: workingDir };
+	const { user, host, port, path } = c.sftp;
+	const at = port === 22 ? host : `${host}:${port}`;
+	return { kind: 'sftp', label: `${user}@${at}:${path.trim() || '~'}` };
 }
 
 /** The backups in a Back up job's folder, newest first. */

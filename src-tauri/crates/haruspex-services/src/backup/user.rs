@@ -19,7 +19,6 @@
 //! isn't in the archive; copy it over yourself.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -101,6 +100,22 @@ pub fn export_user_until(
     secrets: Option<(&BTreeMap<String, String>, &str)>,
     stop: &Stop,
 ) -> Result<ExportReport, String> {
+    let sink = Box::new(super::FileSink::create(file)?);
+    let scratch = with_suffix(file, ".db.partial");
+    let (manifest, bytes) = export_user_into(data, user, sink, &scratch, secrets, stop)?;
+    Ok(ExportReport { manifest, bytes })
+}
+
+/// User `user`'s data written into `sink`, committed when it is whole, as
+/// [`super::backup_into`] does for the instance. Its manifest and size.
+pub fn export_user_into(
+    data: &Path,
+    user: &crate::db::User,
+    sink: Box<dyn super::Sink>,
+    scratch: &Path,
+    secrets: Option<(&BTreeMap<String, String>, &str)>,
+    stop: &Stop,
+) -> Result<(UserManifest, u64), String> {
     let folder = user_dir(data, &user.id)?;
     let db_path = folder.join(USER_DB);
     if !db_path.is_file() {
@@ -109,11 +124,9 @@ pub fn export_user_until(
             user.name
         ));
     }
-    let partial = with_suffix(file, ".partial");
-    let snapshot = with_suffix(file, ".db.partial");
     let result = (|| {
         stop.check()?;
-        let schema_version = snapshot_db(&db_path, &snapshot)?;
+        let schema_version = snapshot_db(&db_path, scratch)?;
         stop.check()?;
         let sealed = match secrets {
             Some((all, passphrase)) => {
@@ -132,9 +145,7 @@ pub fn export_user_until(
             admin: user.admin,
             secrets: sealed.as_ref().map(|(_, n)| *n),
         };
-        let out = File::create(&partial)
-            .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
-        let gz = flate2::write::GzEncoder::new(stop.guard(out), flate2::Compression::default());
+        let gz = flate2::write::GzEncoder::new(stop.guard(sink), flate2::Compression::default());
         let mut tar = tar::Builder::new(gz);
         tar.follow_symlinks(false);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -142,7 +153,7 @@ pub fn export_user_until(
         if let Some((bytes, _)) = &sealed {
             append_bytes(&mut tar, SECRETS, bytes)?;
         }
-        tar.append_path_with_name(&snapshot, format!("{USER}/{DATABASE}"))
+        tar.append_path_with_name(scratch, format!("{USER}/{DATABASE}"))
             .map_err(|e| format!("Can't add the database: {e}"))?;
         let mut items: Vec<_> = std::fs::read_dir(&folder)
             .map_err(|e| format!("Can't read {}: {e}", folder.display()))?
@@ -163,30 +174,14 @@ pub fn export_user_until(
             };
             added.map_err(|e| format!("Can't add {}: {e}", path.display()))?;
         }
-        let out = tar
-            .into_inner()
-            .and_then(|gz| gz.finish())
-            .map_err(|e| format!("Can't finish the archive: {e}"))?
-            .into_inner();
-        out.sync_all()
-            .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+        let sink = super::finish(tar)?;
         stop.check()?;
-        Ok(manifest)
+        let bytes = sink.commit()?;
+        Ok((manifest, bytes))
     })()
     .map_err(|e| stop.explain(e));
-    let _ = std::fs::remove_file(&snapshot);
-    match result {
-        Ok(manifest) => {
-            std::fs::rename(&partial, file)
-                .map_err(|e| format!("Can't write {}: {e}", file.display()))?;
-            let bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-            Ok(ExportReport { manifest, bytes })
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            Err(e)
-        }
-    }
+    let _ = std::fs::remove_file(scratch);
+    result
 }
 
 /// The id of user `name` in `data`, for reading their secrets before
@@ -496,7 +491,7 @@ mod tests {
     fn a_whole_backup_or_another_file_is_not_a_user() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("x.tar.gz");
-        let out = File::create(&file).unwrap();
+        let out = std::fs::File::create(&file).unwrap();
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             out,
             flate2::Compression::default(),

@@ -35,6 +35,7 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::backup::sftp::Probe as SftpProbe;
 use haruspex_services::backup::staged::{
     Outcome as BackupRestoreOutcome, Summary as BackupSummary,
 };
@@ -544,6 +545,22 @@ pub struct BackupRestoreStageArgs {
     pub path: String,
     /// Opens the backup's saved secrets; none leaves them out.
     pub passphrase: Option<String>,
+}
+
+/// Arguments for `backup_sftp_probe`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupSftpProbeArgs {
+    pub host: String,
+    pub port: Option<u16>,
+    pub user: String,
+    /// The folder on the server; relative ones start in the user's home.
+    pub path: String,
+    pub key_file: String,
+    /// The secret reference the key's passphrase is under, when it has one.
+    pub key_passphrase_ref: Option<String>,
 }
 
 /// Arguments for `folder_open`.
@@ -1135,6 +1152,7 @@ typed_commands! {
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;
+    backup_sftp_probe(BackupSftpProbeArgs) -> SftpProbe;
     backup_restore_stage(BackupRestoreStageArgs) -> ();
     backup_restore_outcome() -> Option<BackupRestoreOutcome>;
     secret_get(SecretKeyArgs) -> Option<String>;

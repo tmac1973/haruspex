@@ -5,7 +5,7 @@ description: Back up Haruspex to a folder on a schedule with a Back up job or st
 
 # Backups
 
-A **Back up** job saves Haruspex to a folder on a schedule. It runs no model, so it works in lean mode too and doesn't wait for one to load.
+A **Back up** job saves Haruspex to a folder on a schedule: one here, or one on another computer over SFTP (see the `backup-sftp` page). It runs no model, so it works in lean mode too and doesn't wait for one to load.
 
 ## Back up on a schedule
 
@@ -18,7 +18,7 @@ To back up outside the schedule, click **Back up now** beside the job in Setting
 
 Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there. Cancelling a run stops the backup straight away: it leaves no partial file and removes no older backup.
 
-Pick a folder outside Haruspex's data folder. A mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
+Pick a folder outside Haruspex's data folder. Another computer over SFTP, a mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
 
 ## What a backup holds
 

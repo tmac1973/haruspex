@@ -16,6 +16,7 @@ mod audio;
 mod audio_cache;
 mod background;
 mod backup_restore;
+mod backup_sftp;
 mod blob_cache;
 mod camera;
 #[cfg(test)]
@@ -1088,6 +1089,7 @@ command_groups! {
         links::folder_open,
         backup_restore::backup_inspect,
         backup_restore::backup_list,
+        backup_sftp::backup_sftp_probe,
         backup_restore::backup_restore_stage,
         backup_restore::backup_restore_outcome,
         app_windows::app_window_open,

@@ -11,21 +11,20 @@ import {
 export const backupJobType: JobTypeDefinition = {
 	id: 'backup',
 	label: 'Back up',
-	description: 'Saves a backup of Haruspex to a folder, on a schedule.',
+	description: 'Saves a backup of Haruspex to a folder or an SFTP server, on a schedule.',
 	badgeLabel: 'backup',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
 	usesModel: false,
-	workingDirPlaceholder: '/path/to/backups',
 	workingDirLabel: {
 		label: 'Backup folder',
 		title:
-			'Required. Each run saves haruspex-backup-<time>.tar.gz here and removes the oldest beyond Keep. Pick a folder outside Haruspex’s data, such as a mounted drive or a synced folder.'
+			'For backups to a folder here. Each run saves haruspex-backup-<time>.tar.gz in it and removes the oldest beyond Keep. Pick a folder outside Haruspex’s data, such as a mounted drive or a synced folder. An SFTP job ignores it.'
 	},
 	Editor,
 	configDefaults: () => ({ ...backupDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseBackupConfig(typeConfig) }),
 	configToJson: (config) => backupConfigToJson(config as unknown as BackupConfig),
-	validate: (input) => validateBackup(input.config as unknown as BackupConfig),
+	validate: (input) => validateBackup(input.config as unknown as BackupConfig, input.workingDir),
 	persistSteps: () => []
 };

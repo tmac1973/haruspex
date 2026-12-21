@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backupJobs, describeRunEnd } from './jobs';
+import { backupJobs, backupPlace, describeRunEnd } from './jobs';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 
 function job(id: number, job_type: string, archived_at: number | null = null): JobSummary {
@@ -49,5 +49,24 @@ describe('describeRunEnd', () => {
 			ok: false
 		});
 		expect(describeRunEnd({ status: 'cancelled', error: null }, 'Nightly')?.ok).toBe(false);
+	});
+});
+
+describe('backupPlace', () => {
+	it('is the working folder for a folder job', () => {
+		expect(backupPlace(null, '/b')).toEqual({ kind: 'folder', folder: '/b' });
+		expect(backupPlace('{"target":"folder"}', '/b')).toEqual({ kind: 'folder', folder: '/b' });
+	});
+
+	it('names the server for an SFTP job', () => {
+		const sftp = (s: object) => backupPlace(JSON.stringify({ target: 'sftp', sftp: s }), '');
+		expect(sftp({ host: 'nas', user: 'tim', path: 'backups' })).toEqual({
+			kind: 'sftp',
+			label: 'tim@nas:backups'
+		});
+		expect(sftp({ host: 'nas', port: 2222, user: 'tim', path: '' })).toEqual({
+			kind: 'sftp',
+			label: 'tim@nas:2222:~'
+		});
 	});
 });
