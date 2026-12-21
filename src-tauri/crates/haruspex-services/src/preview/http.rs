@@ -2,7 +2,9 @@
 //!
 //! Every response says `no-store`, so a reload always shows the file as it
 //! is now, and `no-referrer`, so the token in the address doesn't go to a
-//! site the page links. Only GET and HEAD are answered.
+//! site the page links. Only GET and HEAD are answered, bar the console
+//! bridge's `POST <token>/.haruspex/console` on a loopback listener that
+//! keeps the console (see `console`).
 //!
 //! On the loopback listener, `frame-ancestors` limits which pages may frame
 //! it to the ones the host names (Playwright opens it top-level, which
@@ -19,9 +21,10 @@
 //! module scripts and `fetch()` of the page's own files are cross-origin,
 //! those responses allow any origin: the token is what guards them.
 
+use super::console;
 use super::paths::{self, Refusal};
 use super::Shared;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -73,6 +76,7 @@ async fn loopback(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Response {
     let host = headers
         .get(HOST)
@@ -81,8 +85,59 @@ async fn loopback(
     if host != format!("127.0.0.1:{}", ctx.port) && host != format!("localhost:{}", ctx.port) {
         return plain(StatusCode::MISDIRECTED_REQUEST, "Wrong host.");
     }
+    let inject = ctx.shared.keeps_console();
+    if inject {
+        if let Some(res) = bridge(&ctx.shared, &method, uri.path(), &body) {
+            return res;
+        }
+    }
     let csp = ctx.shared.frame_ancestors;
-    respond(&ctx.shared, &method, uri.path(), csp, false).await
+    respond(&ctx.shared, &method, uri.path(), csp, false, inject).await
+}
+
+/// The console bridge's script and the lines it sends, or `None` for any
+/// other path.
+fn bridge(shared: &Shared, method: &Method, path: &str, body: &[u8]) -> Option<Response> {
+    let path = path.trim_start_matches('/');
+    let (token, rest) = path.split_once('/')?;
+    if rest == console::SCRIPT_PATH {
+        if method != Method::GET && method != Method::HEAD {
+            return Some(plain(StatusCode::METHOD_NOT_ALLOWED, "Only GET."));
+        }
+        if shared.root_for(token).is_none() {
+            return Some(plain(StatusCode::NOT_FOUND, "Not found."));
+        }
+        let mut res = Response::new(if method == Method::HEAD {
+            Body::empty()
+        } else {
+            Body::from(console::SCRIPT)
+        });
+        let h = res.headers_mut();
+        h.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/javascript; charset=utf-8"),
+        );
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        h.insert(
+            "x-content-type-options",
+            HeaderValue::from_static("nosniff"),
+        );
+        return Some(res);
+    }
+    if rest == console::POST_PATH {
+        if method != Method::POST {
+            return Some(plain(StatusCode::METHOD_NOT_ALLOWED, "Only POST."));
+        }
+        if body.len() > console::MAX_BODY {
+            return Some(plain(StatusCode::PAYLOAD_TOO_LARGE, "Too large."));
+        }
+        return Some(if shared.logged(token, body) {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            plain(StatusCode::NOT_FOUND, "Not found.")
+        });
+    }
+    None
 }
 
 async fn web(State(shared): State<Arc<Shared>>, method: Method, uri: Uri) -> Response {
@@ -90,7 +145,7 @@ async fn web(State(shared): State<Arc<Shared>>, method: Method, uri: Uri) -> Res
         .path()
         .strip_prefix(super::WEB_PREFIX)
         .unwrap_or_default();
-    respond(&shared, &method, path, WEB_CSP, true).await
+    respond(&shared, &method, path, WEB_CSP, true, false).await
 }
 
 /// The file `path` (`/<token>/<rest>`, still percent-encoded) names.
@@ -100,6 +155,7 @@ async fn respond(
     path: &str,
     csp: &'static str,
     any_origin: bool,
+    inject: bool,
 ) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return plain(StatusCode::METHOD_NOT_ALLOWED, "Only GET.");
@@ -124,20 +180,22 @@ async fn respond(
         Ok(_) => {}
         Err(_) => return plain(StatusCode::NOT_FOUND, "Not found."),
     }
-    let Ok(bytes) = tokio::fs::read(&file).await else {
+    let Ok(mut bytes) = tokio::fs::read(&file).await else {
         return plain(StatusCode::NOT_FOUND, "Not found.");
     };
     shared.served(token, &file);
+    let content_type = crate::mime::content_type(&file);
+    if inject && content_type.starts_with("text/html") {
+        let src = format!("/{token}/{}", console::SCRIPT_PATH);
+        bytes = console::inject(&bytes, &src);
+    }
     let mut res = Response::new(if method == Method::HEAD {
         Body::empty()
     } else {
         Body::from(bytes)
     });
     let h = res.headers_mut();
-    h.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static(crate::mime::content_type(&file)),
-    );
+    h.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.insert(
         "x-content-type-options",
@@ -256,6 +314,74 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 421);
+        server.stop("t");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_keeps_the_console_injects_the_bridge_and_takes_its_lines() {
+        let dir = site();
+        let server = PreviewServer::default().with_console();
+        let url = server
+            .serve("t", &dir.path().to_string_lossy(), "site/index.html")
+            .await
+            .unwrap();
+        let base = url.trim_end_matches("site/index.html").to_string();
+        let token = base.trim_end_matches('/').rsplit('/').next().unwrap();
+        let script = format!("/{token}/.haruspex/console.js");
+
+        let page = reqwest::get(&url).await.unwrap().text().await.unwrap();
+        assert_eq!(page, format!("<script src=\"{script}\"></script><p>x</p>"));
+        let css = reqwest::get(format!("{base}site/css/a.css")).await.unwrap();
+        assert_eq!(css.text().await.unwrap(), "p{}", "only HTML gets the tag");
+
+        let js = reqwest::get(format!("{base}.haruspex/console.js"))
+            .await
+            .unwrap();
+        assert_eq!(js.status(), 200);
+        assert_eq!(
+            js.headers()["content-type"],
+            "text/javascript; charset=utf-8"
+        );
+        assert!(js.text().await.unwrap().contains("__haruspexConsole"));
+
+        let client = reqwest::Client::new();
+        let post = |body: &'static str| {
+            client
+                .post(format!("{base}.haruspex/console"))
+                .header("content-type", "text/plain;charset=UTF-8")
+                .body(body)
+                .send()
+        };
+        let lines = r#"[{"k":"load","page":"/TOKEN/site/index.html"},{"k":"log","level":"warn","text":"careful"}]"#;
+        let lines: &'static str = Box::leak(lines.replace("TOKEN", token).into_boxed_str());
+        assert_eq!(post(lines).await.unwrap().status(), 204);
+        let log = server.console("t").unwrap();
+        assert_eq!(log.page, "site/index.html");
+        assert_eq!(log.entries[0].text, "careful");
+        assert_eq!(log.entries[0].level, "warn");
+
+        let wrong = client
+            .post(format!("{base}../nope/.haruspex/console"))
+            .body("[]")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), 404);
+        assert!(server.console("other").is_none());
+        server.stop("t");
+    }
+
+    #[tokio::test]
+    async fn without_the_console_pages_are_served_as_they_are() {
+        let (_dir, server, base) = serving().await;
+        let page = reqwest::get(format!("{base}site/index.html"))
+            .await
+            .unwrap();
+        assert_eq!(page.text().await.unwrap(), "<p>x</p>");
+        let js = reqwest::get(format!("{base}.haruspex/console.js"))
+            .await
+            .unwrap();
+        assert_eq!(js.status(), 403, "a hidden name, as any other");
         server.stop("t");
     }
 

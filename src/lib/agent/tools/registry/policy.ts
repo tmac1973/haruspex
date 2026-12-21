@@ -250,7 +250,10 @@ function shouldIncludeCrossMode(reg: ToolRegistration, opts: ToolFilterOpts): bo
 	}
 	const name = reg.schema.function.name;
 	const helper = helperForTool(name);
-	if (helper) return helperToolOffered(name, helper, opts);
+	if (helper) {
+		if (!opts.visionSupported && reg.requiresVision) return false;
+		return helperToolOffered(name, helper, opts);
+	}
 	if (reg.category === 'job-proposal') {
 		const chat = !opts.codeMode && !opts.shellMode;
 		return opts.interactive && !opts.codeRemote && (chat || isCodeTab(opts));

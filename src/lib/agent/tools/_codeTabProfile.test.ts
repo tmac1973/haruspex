@@ -57,6 +57,8 @@ describe('tool profiles over (codeMode, shellMode)', () => {
 				'fs_write_slides',
 				// The Web preview helper's, on by default.
 				'show_preview',
+				'preview_screenshot',
+				'preview_console',
 				...NOTEBOOK_TOOLS
 			].sort()
 		);
@@ -147,7 +149,15 @@ describe('a read-only Code session', () => {
 			.map((s) => s.function.name)
 			.sort();
 		expect(n).toEqual(
-			[...CODE_TOOLS, ...CODE_TAB_ONLY, 'fs_read_image', 'show_preview', ...NOTEBOOK_TOOLS]
+			[
+				...CODE_TOOLS,
+				...CODE_TAB_ONLY,
+				'fs_read_image',
+				'show_preview',
+				'preview_screenshot',
+				'preview_console',
+				...NOTEBOOK_TOOLS
+			]
 				.filter((t) => !isCodeWriteTool(t))
 				.sort()
 		);

@@ -5,6 +5,10 @@
 	 * root layout treats it as detached, so it runs none of the app's
 	 * bootstrap. The page is another origin, so it reaches neither this
 	 * window nor IPC; `allow-same-origin` only lets it keep its own storage.
+	 *
+	 * The window tells Rust where the page is whenever that changes
+	 * (`preview_frame`), so `preview_screenshot` can crop the window's
+	 * picture to it, and whether it has loaded, so the picture waits.
 	 */
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -22,6 +26,8 @@
 	} from '#lib/preview/open.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { followSettingsStorage } from '#lib/stores/settings.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import { visibleFrame } from '#lib/preview/frame.ts';
 
 	const WIDTH_KEY = 'haruspex.previewWidth';
 	const win = getCurrentWebviewWindow();
@@ -32,6 +38,44 @@
 	let width = $state<PreviewWidth>(storedWidth());
 	const src = $derived(reloads === 0 ? url : reloadUrl(url, reloads));
 	const px = $derived(PREVIEW_WIDTHS.find((w) => w.id === width)?.px ?? null);
+	let stage = $state<HTMLDivElement>();
+	let frame = $state<HTMLIFrameElement>();
+	/** The iframe has fired `load` since `src` last changed. */
+	let loaded = $state(false);
+
+	function reportFrame(): void {
+		if (!stage || !frame) return;
+		const rect = visibleFrame(frame.getBoundingClientRect(), stage.getBoundingClientRect());
+		void rpc
+			.preview_frame({
+				frame: {
+					...rect,
+					viewportWidth: window.innerWidth,
+					viewportHeight: window.innerHeight,
+					loaded
+				}
+			})
+			.catch(() => {});
+	}
+
+	$effect(() => {
+		void src;
+		loaded = false;
+	});
+
+	$effect(() => {
+		void loaded;
+		void px;
+		reportFrame();
+	});
+
+	$effect(() => {
+		if (!stage || !frame) return;
+		const watch = new ResizeObserver(() => reportFrame());
+		watch.observe(stage);
+		watch.observe(frame);
+		return () => watch.disconnect();
+	});
 
 	function storedWidth(): PreviewWidth {
 		try {
@@ -73,7 +117,7 @@
 	});
 </script>
 
-<svelte:window onstorage={followSettingsStorage} />
+<svelte:window onstorage={followSettingsStorage} onresize={reportFrame} />
 
 <div class="preview-window">
 	<PreviewToolbar
@@ -84,9 +128,11 @@
 		onWidth={setWidth}
 		onOpenInBrowser={() => void openInBrowser(url)}
 	/>
-	<div class="stage">
+	<div class="stage" bind:this={stage} onscroll={reportFrame}>
 		{#if url}
 			<iframe
+				bind:this={frame}
+				onload={() => (loaded = true)}
 				title={path}
 				{src}
 				style:width={px === null ? '100%' : `${px}px`}

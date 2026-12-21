@@ -1,9 +1,11 @@
 /**
  * `show_preview`: the Web preview helper's tool (Settings → Code → Helpers).
  * Opens an `.html` file from the Code session's folder in that session's
- * preview window and returns its address, which the Playwright server's
- * `browser_navigate` can open without asking. Rust's preview server checks
- * the path (`haruspex-services/src/preview/`); this makes it relative and refuses
+ * preview window and returns its address. The model looks at the window with
+ * `preview_screenshot` and `preview_console` (`#lib/agent/tools/preview.ts`);
+ * the Playwright server's `browser_navigate` can open the same address
+ * without asking, to click and type in it. Rust's preview server checks the
+ * path (`haruspex-services/src/preview/`); this makes it relative and refuses
  * what can't have a window here.
  */
 import { ctxCwd, labelArg } from '#lib/agent/tools/_helpers.ts';
@@ -20,7 +22,7 @@ import { openPreview } from '#lib/preview/open.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export const SHOW_PREVIEW_DESCRIPTION =
-	"Open an .html file from the project in a preview window the user sees. It reloads when the page's files change, so call it once per page. Returns the page's address for browser_navigate.";
+	"Open an .html file from the project in a preview window the user sees. It reloads when the page's files change, so call it once per page. Returns the page's address.";
 
 /** A Playwright tool by its own name, bare or as `mcp__<server>__<name>`. */
 function findTool(schemas: ToolDefinition[], name: string): string | undefined {
@@ -28,31 +30,45 @@ function findTool(schemas: ToolDefinition[], name: string): string | undefined {
 }
 
 /**
- * How to look at the page, when this turn holds the browser tools back.
- * Without it a model that wanted to see its page wrote its own Playwright
- * script, against whatever copy it could find on the machine, and saved a
- * picture it never saw. Nothing when the tools are already loaded (their
- * schemas say it) or not installed.
+ * How to look at the page: the preview window's own tools, and Playwright's
+ * for clicking in it when this turn holds them back. Without the second
+ * part a model that wanted to use the page wrote its own Playwright script,
+ * against whatever copy it could find on the machine. Nothing about
+ * Playwright when its tools are already loaded (their schemas say it) or not
+ * installed.
  */
-export function screenshotHint(ctx: Pick<ToolContext, 'deferredTools'>): string {
+export function screenshotHint(
+	ctx: Pick<ToolContext, 'deferredTools' | 'visionSupported'>
+): string {
+	const look =
+		ctx.visionSupported === false
+			? '\nCall preview_console to read what the page logged.'
+			: '\nCall preview_screenshot to see the page as the user does, and preview_console to read what it logged.';
 	for (const family of ctx.deferredTools ?? []) {
-		const shot = findTool(family.schemas, 'browser_take_screenshot');
 		const go = findTool(family.schemas, 'browser_navigate');
-		if (shot && go) {
+		const click = findTool(family.schemas, 'browser_click');
+		if (go && click) {
 			return (
-				`\nTo see the page yourself, call load_tools with family "${family.id}", then through ` +
-				`use_tool open this address with ${go} and call ${shot}: the picture comes back to you.`
+				look +
+				` To click or type in it, call load_tools with family "${family.id}", then through ` +
+				`use_tool open this address with ${go}.`
 			);
 		}
 	}
-	return '';
+	return look;
 }
 
 export async function executeShowPreview(
 	args: Record<string, unknown>,
 	ctx: Pick<
 		ToolContext,
-		'codeSessionId' | 'wslDistro' | 'shellMode' | 'shellCwd' | 'workingDir' | 'deferredTools'
+		| 'codeSessionId'
+		| 'wslDistro'
+		| 'shellMode'
+		| 'shellCwd'
+		| 'workingDir'
+		| 'deferredTools'
+		| 'visionSupported'
 	>
 ): Promise<ToolExecOutput> {
 	const root = ctxCwd(ctx);

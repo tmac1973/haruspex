@@ -1,6 +1,6 @@
 ---
 title: Web preview
-description: Show a web page the Code tab's agent made in a preview window that reloads as it changes, at phone, tablet or full width, and let the agent screenshot it with the Browser (Playwright) server.
+description: Show a web page the Code tab's agent made in a preview window that reloads as it changes, at phone, tablet or full width, and let the agent look at that window and read the page's console.
 ---
 
 # Web preview
@@ -30,11 +30,18 @@ The window follows the app's zoom (see the `shortcuts` page), so the page is zoo
 
 ## Let the agent see the page
 
-`show_preview` gives the agent the page's address. With **Browser (Playwright)** installed from Settings → MCP servers → Add from the catalog (see the `mcp-servers` page), the agent can open that address without asking you, take screenshots and read the page's console. Without it, the agent can't see the page; only you can.
+The agent can check its own work in the preview window, with nothing to install:
+
+- `preview_screenshot` takes a picture of the page as you see it in the window, at the width you picked, once the page has loaded. It needs a model that can see images. The picture also shows in the step, so you see what the agent saw.
+- `preview_console` reads what the page logged since it last loaded: console messages, uncaught errors, rejected promises and files that failed to load.
+
+To click, type or scroll in the page, the agent still needs **Browser (Playwright)**, installed from Settings → MCP servers → Add from the catalog (see the `mcp-servers` page). It opens the same address without asking you, in a browser of its own, which doesn't follow your Phone or Tablet width.
 
 ## How the page is served
 
 Haruspex serves the session's folder at a private address on this computer only (`http://127.0.0.1:…`), with a random part no other program knows. The page runs apart from the app and can't reach Haruspex itself. It can still load scripts and fonts from the internet, like any web page.
+
+Each HTML page gets one extra `<script>` tag at the top of its head. That script sends what the page logs back to the preview server, for `preview_console`, and does nothing else. Your file on disk doesn't change. **Open in browser** shows the page with the tag too.
 
 The address works while the preview window is open. Closing the window stops serving the folder; the next preview gets a new address.
 
@@ -48,6 +55,8 @@ Switch off Settings → Code → Helpers → Web preview, or untick it in a sess
 - Nothing outside the session's folder, and no hidden files (names starting with a dot, such as `.env`).
 - Only `.html` and `.htm` pages open with `show_preview` or **Preview**; links inside a page can reach the folder's other files.
 - Not for a session on another computer, or one in a WSL folder.
-- Not viewable from the web page for Settings → Remote control: a turn sent from there opens the window on this computer. On haruspex-server there is no window: the step's **Preview** button opens the page in a new browser tab.
+- Not viewable from the web page for Settings → Remote control: a turn sent from there opens the window on this computer. On haruspex-server there is no window: the step's **Preview** button opens the page in a new browser tab, and `preview_screenshot` and `preview_console` aren't offered.
+- `preview_screenshot` shows only what fits in the window. It doesn't scroll down to take the whole page.
+- A page with a strict Content-Security-Policy of its own can block the console script, and then `preview_console` sees nothing.
 - No `file://` pages in the agent's browser: it opens the preview address instead, so it can't check how a page behaves opened straight from disk.
 - Not in Chat, the Shell or subtasks.

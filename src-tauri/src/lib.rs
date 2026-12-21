@@ -839,6 +839,7 @@ pub fn run() {
         .manage(LlamaServer::new())
         .manage(artifact_frame::ArtifactFrames::default())
         .manage(preview::new_server())
+        .manage(preview::snapshot::PreviewFrames::default())
         // Nothing starts here: the image engine spawns on demand only.
         .manage(image_engine::ImageEngine::new())
         .manage(McpInstaller::new())
@@ -1513,6 +1514,9 @@ command_groups! {
         artifact_frame::artifact_register,
         preview::preview_serve,
         preview::preview_stop,
+        preview::preview_console,
+        preview::snapshot::preview_frame,
+        preview::snapshot::preview_snapshot,
     ]
     code_group [
         code_tools::run_command_capture,
