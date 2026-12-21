@@ -18,7 +18,8 @@ import {
 	getSettings,
 	markLeanHinted,
 	setActiveLocalModel,
-	updateSettings
+	updateSettings,
+	type KvCacheQuant
 } from '#lib/stores/settings.ts';
 
 export type SetupStep = 'welcome' | 'hardware' | 'download' | 'test' | 'remote' | 'mode' | 'done';
@@ -48,6 +49,11 @@ export interface HardwareInfo {
 	 *  picking it turns "Let models use system RAM" on
 	 *  (`hardware::spill_recommendation`). */
 	recommended_spill: boolean;
+	/** The context was sized with "Keep the vision projector in system RAM"
+	 *  on and this KV cache (`hardware::COMPACT_MODEL`), so picking the
+	 *  recommended model sets both. */
+	recommended_projector_in_ram: boolean;
+	recommended_kv_cache_quant: KvCacheQuant;
 	/** A bigger MoE model to offer beside the recommendation. `spill`: with
 	 *  its experts in system RAM (`hardware::offload_alternative`); otherwise
 	 *  whole, on integrated graphics, where it runs about as fast as the
@@ -181,6 +187,21 @@ export function isOffloadChosen(): boolean {
 	return offloadChosen;
 }
 
+/** The projector and KV-cache settings the recommendation was sized for,
+ *  or, for any other model, the defaults back. Only touches them when the
+ *  wizard set them, so a choice made before re-running setup stays. */
+function applyCompact(on: boolean): void {
+	if (!hardware?.recommended_projector_in_ram) return;
+	updateSettings(
+		on
+			? {
+					visionProjectorInSystemRam: true,
+					kvCacheQuant: hardware.recommended_kv_cache_quant
+				}
+			: { visionProjectorInSystemRam: false, kvCacheQuant: 'q8_0' }
+	);
+}
+
 /** Pick the hardware step's alternative: the MoE at its context, with "Let
  *  models use system RAM" on when its experts go there (`spill`). The
  *  integrated-graphics one leaves that switch as it was. */
@@ -189,6 +210,7 @@ export function chooseOffloadAlternative(): void {
 	if (!alt) return;
 	selectedModel = alt.model_id;
 	offloadChosen = true;
+	applyCompact(false);
 	updateSettings(
 		alt.spill
 			? { allowSpillToSystemRam: true, contextSize: alt.context_size }
@@ -211,6 +233,17 @@ export async function setSelectedModel(id: string): Promise<void> {
 		} = hardware;
 		updateSettings({ allowSpillToSystemRam: id === rec });
 		if (id === rec) return updateSettings({ contextSize: ctx, mtpEnabled: mtp });
+	}
+	// Sized for the compact settings, which `recommended_context_size` can't redo.
+	if (hardware?.recommended_projector_in_ram) {
+		const rec = hardware.recommended_quant;
+		applyCompact(id === rec);
+		if (id === rec) {
+			return updateSettings({
+				contextSize: hardware.recommended_context_size,
+				mtpEnabled: hardware.recommended_mtp
+			});
+		}
 	}
 	// Re-derive the recommended context for the newly chosen model — picking a
 	// larger model than the hardware recommendation needs a smaller context to
@@ -246,6 +279,7 @@ export async function detectHardware(): Promise<void> {
 			mtpEnabled: hardware.recommended_mtp,
 			...(hardware.recommended_spill ? { allowSpillToSystemRam: true } : {})
 		});
+		applyCompact(true);
 		models = await invoke<ModelInfo[]>('list_models');
 	} catch (e) {
 		console.error('Hardware detection failed:', e);
@@ -349,6 +383,7 @@ export async function runTestQuery(): Promise<void> {
 				mmprojOnCpu: settings.visionProjectorInSystemRam,
 				ramOffload: settings.allowSpillToSystemRam,
 				parallel: settings.localParallelSlots,
+				kvCacheQuant: settings.kvCacheQuant,
 				extraArgs: extraArgsOrNull(settings.llamaServerExtraArgs)
 			});
 		}

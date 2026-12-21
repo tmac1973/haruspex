@@ -197,6 +197,52 @@ describe('a recommendation that runs partly in RAM', () => {
 	});
 });
 
+describe('a recommendation sized with the projector in RAM and a q4_0 cache', () => {
+	beforeEach(async () => {
+		updateSettings({ visionProjectorInSystemRam: false, kvCacheQuant: 'q8_0' });
+		ipc({
+			hardware_detect: () => ({
+				gpu_available: true,
+				gpu_name: 'GPU',
+				gpu_api: 'vulkan',
+				gpu_vram_mb: 8176,
+				gpu_integrated: false,
+				gpu_integrated_slow: false,
+				total_ram_mb: 16000,
+				available_ram_mb: 10000,
+				recommended_quant: 'Qwen3.5-9B-IQ4_NL',
+				recommended_context_size: 131072,
+				recommended_mtp: true,
+				recommended_spill: false,
+				recommended_projector_in_ram: true,
+				recommended_kv_cache_quant: 'q4_0',
+				offload_alternative: null
+			}),
+			list_models: () => [],
+			recommended_context_size: () => 32768,
+			models_wizard_mtp: () => true
+		});
+		await detectHardware();
+	});
+
+	it('sets both with it', () => {
+		expect(getSettings().visionProjectorInSystemRam).toBe(true);
+		expect(getSettings().kvCacheQuant).toBe('q4_0');
+		expect(getSettings().contextSize).toBe(131072);
+	});
+
+	it('puts the defaults back for another model, and both back with the recommendation', async () => {
+		await setSelectedModel('Spark-X2.6-4B-Q4_K_M');
+		expect(getSettings().visionProjectorInSystemRam).toBe(false);
+		expect(getSettings().kvCacheQuant).toBe('q8_0');
+		expect(getSettings().contextSize).toBe(32768);
+		await setSelectedModel('Qwen3.5-9B-IQ4_NL');
+		expect(getSettings().visionProjectorInSystemRam).toBe(true);
+		expect(getSettings().kvCacheQuant).toBe('q4_0');
+		expect(getSettings().contextSize).toBe(131072);
+	});
+});
+
 describe('startDownload', () => {
 	it('moves on to the test step when the download finishes', async () => {
 		mocks.download.mockResolvedValue(undefined);
@@ -272,6 +318,7 @@ describe('runTestQuery', () => {
 			mmprojOnCpu: settings.visionProjectorInSystemRam,
 			ramOffload: settings.allowSpillToSystemRam,
 			parallel: settings.localParallelSlots,
+			kvCacheQuant: settings.kvCacheQuant,
 			extraArgs: null
 		});
 		expect(getTestResult()).toBe('success');

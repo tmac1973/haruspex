@@ -39,6 +39,12 @@ pub struct HardwareInfo {
     /// wizard turns "Let models use system RAM" on with it. See
     /// [`spill_recommendation`].
     pub recommended_spill: bool,
+    /// The wizard turns "Keep the vision projector in system RAM" on, and
+    /// sets the KV cache to `recommended_kv_cache_quant`, to reach a longer
+    /// context. See [`COMPACT_MODEL`].
+    pub recommended_projector_in_ram: bool,
+    /// `"q4_0"` or `"q8_0"`, the KV cache the context was sized for.
+    pub recommended_kv_cache_quant: String,
     /// A bigger MoE model the wizard can offer beside the recommendation,
     /// running with its experts in system RAM. See [`offload_alternative`].
     pub offload_alternative: Option<OffloadAlternative>,
@@ -90,6 +96,17 @@ fn spill_recommendation(
 /// taking longer because it thinks more. It reads no images; Qwen 3.5 4B,
 /// which does, stays in the list.
 const SMALL_MODEL: &str = "Spark-X2.6-4B-Q4_K_M";
+
+/// The model the wizard runs with its projector in system RAM and a q4_0 KV
+/// cache when the usual settings would leave it under [`COMPACT_BELOW`]: an
+/// "8 GB" card, where that takes the 9B from 32k to 128k. Checked on the 9B
+/// against f16 and q8_0 caches (issue #397): perplexity unchanged, mean KLD
+/// 0.006 against q8_0's 0.002, needles at 64k and 128k found within one of
+/// 48 of q8_0, and model-eval level at 31/37. Text-only turns never touch
+/// the projector; image turns encode on the CPU, slower.
+const COMPACT_MODEL: &str = "Qwen3.5-9B-IQ4_NL";
+/// The context under which [`COMPACT_MODEL`] gets the compact settings.
+const COMPACT_BELOW: u32 = 65_536;
 
 /// The MoE the wizard offers with its experts in system RAM.
 const OFFLOAD_CANDIDATE: &str = "Qwen3.6-35B-A3B-UD-IQ4_NL";
@@ -210,6 +227,8 @@ struct Recommendation {
     spill: bool,
     memory_mb: Option<u64>,
     integrated_slow: bool,
+    /// Sized with the projector in system RAM and a q4_0 KV cache.
+    compact: bool,
     alternative: Option<OffloadAlternative>,
 }
 
@@ -249,6 +268,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
             spill: true,
             memory_mb,
             integrated_slow,
+            compact: false,
             alternative: None,
         };
     }
@@ -263,18 +283,34 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
         Some(mb) if integrated_slow => Some(mb.min(available_ram_mb)),
         other => other,
     };
-    let context_size = match context_mb {
-        // First run has no saved preference, so assume the default (on).
-        // Models without an MTP head are unaffected either way.
-        Some(mb) => crate::models::recommended_context_for(
-            quant,
-            mb * 1024 * 1024,
-            crate::models::FitOptions::with_mtp(true),
-        ),
-        None => crate::models::MIN_CONTEXT,
+    // First run has no saved preference, so assume the default (on).
+    // Models without an MTP head are unaffected either way.
+    let default_opts = crate::models::FitOptions::with_mtp(true);
+    let compact_opts = crate::models::FitOptions {
+        mmproj_on_cpu: true,
+        kv_quant: haruspex_core::models::KvCacheQuant::Q4_0,
+        ..default_opts
     };
-    let mtp = context_mb
-        .is_none_or(|mb| crate::models::wizard_mtp_for(quant, mb * 1024 * 1024, context_size));
+    let fit = |mb: u64, opts| crate::models::recommended_context_for(quant, mb * 1024 * 1024, opts);
+    let (context_size, compact) = match context_mb {
+        // A card's own VRAM only: on shared memory the projector "in RAM"
+        // frees nothing.
+        Some(mb) if quant == COMPACT_MODEL && !gpu.integrated && !unified => {
+            let usual = fit(mb, default_opts);
+            let compact = fit(mb, compact_opts);
+            if usual < COMPACT_BELOW && compact > usual {
+                (compact, true)
+            } else {
+                (usual, false)
+            }
+        }
+        Some(mb) => (fit(mb, default_opts), false),
+        None => (crate::models::MIN_CONTEXT, false),
+    };
+    let opts = if compact { compact_opts } else { default_opts };
+    let mtp = context_mb.is_none_or(|mb| {
+        haruspex_core::models::wizard_mtp_with(quant, mb * 1024 * 1024, context_size, opts)
+    });
     let alternative = if integrated_slow {
         integrated_alternative(gpu.vram_mb, total_ram_mb)
     } else {
@@ -289,6 +325,7 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
         spill: false,
         memory_mb,
         integrated_slow,
+        compact,
         alternative,
     }
 }
@@ -325,6 +362,14 @@ fn detect_hardware_with(devices: Option<&[VulkanDevice]>) -> HardwareInfo {
         recommended_context_size: rec.context_size,
         recommended_mtp: rec.mtp,
         recommended_spill: rec.spill,
+        recommended_projector_in_ram: rec.compact,
+        recommended_kv_cache_quant: if rec.compact {
+            haruspex_core::models::KvCacheQuant::Q4_0
+        } else {
+            haruspex_core::models::KvCacheQuant::Q8_0
+        }
+        .as_str()
+        .to_string(),
         offload_alternative: rec.alternative,
     }
 }
@@ -1036,6 +1081,28 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
             vram_mb: Some(vram_mb),
             integrated,
         }
+    }
+
+    /// An "8 GB" card gets the 9B with its projector in RAM and a q4_0
+    /// cache, at 128k instead of 32k. A 10 GB card already reaches 128k the
+    /// usual way and keeps it; so does a fast APU, whose projector "in RAM"
+    /// would free nothing.
+    #[test]
+    fn an_8_gb_card_gets_the_compact_settings() {
+        let rec = recommend(&gpu("AMD Radeon RX 6600", 8_176, false), 16_000, 10_000);
+        assert_eq!(rec.quant, COMPACT_MODEL);
+        assert!(rec.compact);
+        assert_eq!(rec.context_size, 131_072);
+        let rec = recommend(
+            &gpu("NVIDIA GeForce RTX 3080", 10_240, false),
+            16_000,
+            10_000,
+        );
+        assert_eq!(rec.quant, COMPACT_MODEL);
+        assert!(!rec.compact);
+        assert_eq!(rec.context_size, 131_072);
+        let rec = recommend(&gpu("AMD Radeon 8060S", 8_176, true), 16_000, 10_000);
+        assert!(!rec.compact);
     }
 
     /// A 16 GB card with too little RAM for Qwen4 gets Bonsai at 128k with

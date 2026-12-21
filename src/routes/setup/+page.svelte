@@ -321,6 +321,14 @@
 							</option>
 						{/each}
 					</select>
+					{#if hardware.recommended_projector_in_ram && selectedModel === hardware.recommended_quant}
+						<p
+							class="offload-alt"
+							title="Turns on Settings → Inference → Keep the vision projector in system RAM, and sets KV cache quantization to q4_0. Images are read more slowly."
+						>
+							Uses a compact cache for a longer context.
+						</p>
+					{/if}
 					{#if hardware.recommended_spill && selectedModel === hardware.recommended_quant}
 						<p
 							class="offload-alt"
