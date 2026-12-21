@@ -22,6 +22,23 @@ The agent writes `site/index.html` and `site/style.css`, then a preview window o
 
 Read more: web-preview, code, helpers
 
+## Edit a config file outside the project
+
+Let one session's agent read and write files anywhere on your computer, for a task that spans folders, while the rest stay in their own.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Add this project's bin folder to PATH in ~/.config/fish/config.fish.
+
+Example output:
+
+With **Files: anywhere** picked in the session's header, the agent reads `~/.config/fish/config.fish`, adds a `fish_add_path` line and shows the diff. With **Files: folder only** it says the file is outside the folder.
+
+Read more: code, settings-tools
+
 ## Fix a failing test
 
 Point a session at your project and say what's broken. The agent reads the code, edits it and runs the tests; each edit shows as a diff and each command as a card with its output.

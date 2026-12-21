@@ -331,6 +331,32 @@ pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
         .is_some_and(|v| v.as_str() == Some("off"))
 }
 
+/// Settings → Code → Files outside the folder: whether a session that hasn't
+/// chosen for itself lets its file tools reach outside its folder.
+pub(crate) fn outside_folder_default(db: &crate::db::InstanceDb) -> bool {
+    get_section_value(
+        db,
+        crate::settings::section_for_app_key("codeOutsideFolder"),
+    )
+    .ok()
+    .flatten()
+    .and_then(|section| section.get("codeOutsideFolder").cloned())
+    .is_some_and(|v| v.as_bool() == Some(true))
+}
+
+/// Whether a session's file tools may reach outside its folder: its own
+/// choice, else Settings → Code.
+pub(crate) fn outside_folder_for(
+    db: &crate::db::InstanceDb,
+    row: Option<&crate::db::CodeSessionRow>,
+) -> bool {
+    row.and_then(|row| row.outside_folder)
+        .unwrap_or_else(|| outside_folder_default(db))
+}
+
+/// What a turn let out of its folder is told.
+pub(crate) const OUTSIDE_FOLDER_LINE: &str = "Your file tools are not limited to this folder: the user lets you read and write files anywhere on this computer by absolute path. Work in the project unless the task needs a file elsewhere.";
+
 /// What a worktree fork's turn is told about its folder; None for a session
 /// with no worktree of its own.
 fn worktree_note(
@@ -740,6 +766,13 @@ impl CodeTurnService {
         }
         cfg.denied_tools = denied_tools;
         cfg.command_reach = command_reach;
+        // Settings → Code → Files outside the folder, or the session's own
+        // switch. Never for a server user held to their folders.
+        cfg.outside_folder = outside_folder_for(&self.core.db, row.as_ref());
+        if cfg.reaches_outside_folder() {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(OUTSIDE_FOLDER_LINE);
+        }
         cfg.mcp_allowlist = Some(mcp_tools);
         cfg.steering = steering.clone();
 
@@ -875,6 +908,33 @@ mod tests {
             .unwrap();
             assert_eq!(subtasks_off(&db), off, "{value}");
         }
+    }
+
+    #[test]
+    fn a_session_reaches_outside_its_folder_by_its_own_choice_else_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::InstanceDb::open(&tmp.path().join("t.db")).unwrap();
+        let row = db
+            .user()
+            .create_code_session(tmp.path().to_str().unwrap(), None, None)
+            .unwrap();
+        assert!(!outside_folder_for(&db, Some(&row)), "off by default");
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::section_for_app_key("codeOutsideFolder"),
+            &serde_json::json!({ "codeOutsideFolder": true }),
+        )
+        .unwrap();
+        assert!(outside_folder_for(&db, Some(&row)), "Settings → Code");
+        assert!(outside_folder_for(&db, None));
+        let own = crate::db::CodeSessionRow {
+            outside_folder: Some(false),
+            ..row.clone()
+        };
+        assert!(
+            !outside_folder_for(&db, Some(&own)),
+            "the session's own wins"
+        );
     }
 
     #[test]

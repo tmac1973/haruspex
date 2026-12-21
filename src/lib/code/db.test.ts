@@ -189,6 +189,16 @@ describe('code session wrappers', () => {
 			id: 's1',
 			patch: { mcpServers: null }
 		});
+		await updateCodeSessionMeta('s1', { outsideFolder: true });
+		expect(invoke).toHaveBeenLastCalledWith('code_session_update_meta', {
+			id: 's1',
+			patch: { outsideFolder: true }
+		});
+		await updateCodeSessionMeta('s1', { outsideFolder: null });
+		expect(invoke).toHaveBeenLastCalledWith('code_session_update_meta', {
+			id: 's1',
+			patch: { outsideFolder: null }
+		});
 	});
 
 	it('deletes and forks by id', async () => {

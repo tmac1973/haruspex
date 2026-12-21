@@ -68,4 +68,9 @@ helper_config: string | null,
  * JSON array of MCP server ids this session offers; `null` means the
  * servers with Code enabled in Settings → MCP servers.
  */
-mcp_servers: string | null, };
+mcp_servers: string | null, 
+/**
+ * Whether the agent's file tools may reach outside `root`; `null` means
+ * Settings → Code → Files outside the folder.
+ */
+outside_folder: boolean | null, };

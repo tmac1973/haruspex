@@ -99,6 +99,43 @@ pub fn resolve_in_share(distro: &str, root: &str, rel: &str) -> Result<std::path
     resolve_in_share_with(distro, root, rel, probe_share, realpath_lenient)
 }
 
+/// [`resolve_in_share`] with no limit on where the path leads, for a tool
+/// call let out of its folder (`path_util::with_folder_unconfined`): a
+/// relative `rel` is taken from `root`, `..` is worked out by name, and the
+/// result may be anywhere in the distro. A Windows path is still refused.
+pub fn resolve_in_distro(
+    distro: &str,
+    root: &str,
+    rel: &str,
+) -> Result<std::path::PathBuf, String> {
+    let linux = match parse_wsl_unc(rel) {
+        Some((d, p)) if d.eq_ignore_ascii_case(distro) => p,
+        Some(_) => return Err(ESCAPES.to_string()),
+        None if (rel.len() >= 2 && rel.as_bytes()[1] == b':') || rel.starts_with(r"\\") => {
+            return Err(ESCAPES.to_string())
+        }
+        None => {
+            let rel = rel.replace('\\', "/");
+            if rel.starts_with('/') {
+                rel
+            } else {
+                format!("{root}/{rel}")
+            }
+        }
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in linux.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
+    }
+    resolve_in_share(distro, "/", &format!("/{}", parts.join("/")))
+}
+
 /// What a share path is, as [`resolve_in_share`] needs to know it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entry {

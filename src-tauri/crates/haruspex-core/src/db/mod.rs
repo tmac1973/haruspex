@@ -1477,6 +1477,9 @@ impl InstanceDb {
             // → Helpers for all of them.
             "ALTER TABLE code_sessions ADD COLUMN helper_config TEXT",
             "ALTER TABLE code_sessions ADD COLUMN mcp_servers TEXT",
+            // Whether a Code session's file tools may reach outside its
+            // folder (1 or 0); NULL means Settings → Code.
+            "ALTER TABLE code_sessions ADD COLUMN outside_folder INTEGER",
             // Camera alerts (camera_events::): the judgement of an event,
             // 'normal', 'unusual' or 'urgent' (NULL until judged), why, and
             // when the user dismissed it, with their note.

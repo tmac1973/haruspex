@@ -2,7 +2,8 @@
 	import { ioRoot } from '#lib/code/paths.ts';
 	/**
 	 * One session's header: its folder, git branch and pull request, whether it is
-	 * read-only, its model (see CodeModelPicker), reasoning effort, helpers and
+	 * read-only, its model (see CodeModelPicker), reasoning effort, whether its
+	 * file tools reach outside its folder, helpers and
 	 * MCP servers (ExtrasMenu), the repo's AGENTS.md, how full the context is, the
 	 * tokens and cost so far, and its background processes.
 	 */
@@ -54,6 +55,19 @@
 			await session.setEffort(value || null);
 		} catch (e) {
 			showToast(`Couldn't change the effort: ${errMessage(e)}`, { kind: 'error' });
+		}
+	}
+
+	/** Settings → Code → Files outside the folder: what a session that hasn't chosen gets. */
+	const outsideDefault = $derived(settings.codeOutsideFolder ? 'anywhere' : 'folder only');
+
+	async function pickOutside(value: string) {
+		try {
+			await session.setOutsideFolder?.(value === '' ? null : value === 'anywhere');
+		} catch (e) {
+			showToast(`Couldn't change where files can be reached: ${errMessage(e)}`, {
+				kind: 'error'
+			});
 		}
 	}
 
@@ -141,6 +155,20 @@
 			<option value={level}>Effort: {level}</option>
 		{/each}
 	</select>
+
+	{#if session.setOutsideFolder}
+		<select
+			class="pick"
+			aria-label="Files outside the folder"
+			title="Whether the agent's file tools may read and write files outside {session.root}. Applies from the next message. Settings → Code → Files outside the folder sets the default."
+			value={session.outsideFolder == null ? '' : session.outsideFolder ? 'anywhere' : 'folder'}
+			onchange={(e) => pickOutside(e.currentTarget.value)}
+		>
+			<option value="">Files: default ({outsideDefault})</option>
+			<option value="folder">Files: folder only</option>
+			<option value="anywhere">Files: anywhere</option>
+		</select>
+	{/if}
 
 	{#if session.capabilities.helpers}
 		<ExtrasMenu {session} />

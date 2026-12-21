@@ -5,4 +5,4 @@
  * `null` clears it (back to the global setting), a value sets it. `title`
  * cannot be null (the column is NOT NULL), so it is only two-state.
  */
-export type CodeSessionMetaPatch = { title?: string, backend?: string | null | null, effort?: string | null | null, helpers?: string | null | null, helperConfig?: string | null | null, mcpServers?: string | null | null, };
+export type CodeSessionMetaPatch = { title?: string, backend?: string | null | null, effort?: string | null | null, helpers?: string | null | null, helperConfig?: string | null | null, mcpServers?: string | null | null, outsideFolder?: boolean | null | null, };

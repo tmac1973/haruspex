@@ -897,6 +897,12 @@ export interface AppSettings {
 	 */
 	codeAutoApprove: boolean;
 	/**
+	 * Code tab: when true, a session's file tools may read and write files
+	 * outside its folder. A session can choose for itself (its Extras menu);
+	 * this is what one that hasn't gets. Off by default.
+	 */
+	codeOutsideFolder: boolean;
+	/**
 	 * Code: Auto-fix turns for one problem on a session's PR (a failing
 	 * check, a conflict) before Auto-fix gives up. 1–10 (#1391).
 	 */

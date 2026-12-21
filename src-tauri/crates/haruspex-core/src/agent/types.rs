@@ -355,6 +355,10 @@ pub struct AgentTurnConfig {
     /// Where this turn's commands run: as the app's own account, or held to
     /// a server user's folders. A sub-agent it starts gets the same.
     pub command_reach: CommandReach,
+    /// The file tools may reach outside `workdir` (a Code session let out of
+    /// its folder): each tool call runs in `path_util::with_folder_unconfined`.
+    /// Never set for a turn whose `command_reach` is not the app's own.
+    pub outside_folder: bool,
     /// A turn held to `tool_allowlist` still gets the tools its external
     /// delegate hosts under the names on the list. Off for a guest's turn,
     /// whose names must never reach the window's tools; on for the 3D
@@ -434,6 +438,13 @@ impl HostTurnOptions {
 }
 
 impl AgentTurnConfig {
+    /// Whether the turn's file tools may leave `workdir`: asked for, and the
+    /// turn runs as the app's own account. A server user confined to their
+    /// folders never gets it, whatever their session says.
+    pub fn reaches_outside_folder(&self) -> bool {
+        self.outside_folder && matches!(self.command_reach, CommandReach::Own)
+    }
+
     pub fn new(
         session_id: impl Into<String>,
         turn_id: impl Into<String>,
@@ -469,6 +480,7 @@ impl AgentTurnConfig {
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
             command_reach: CommandReach::Own,
+            outside_folder: false,
             allowlist_keeps_hosted: false,
             writable_paths: None,
             max_cost_usd: None,
@@ -616,6 +628,18 @@ mod tests {
         assert!(latest_user_audio(&[]).is_empty());
     }
     use crate::inference::{BackendKind, ModelCapabilityTier, ReasoningMode};
+
+    #[test]
+    fn a_confined_turn_never_reaches_outside_its_folder() {
+        let mut cfg = config();
+        assert!(!cfg.reaches_outside_folder(), "off unless asked");
+        cfg.outside_folder = true;
+        assert!(cfg.reaches_outside_folder());
+        cfg.command_reach = CommandReach::Confined(std::sync::Arc::new(vec![]));
+        assert!(!cfg.reaches_outside_folder());
+        cfg.command_reach = CommandReach::Denied;
+        assert!(!cfg.reaches_outside_folder());
+    }
 
     fn config() -> AgentTurnConfig {
         AgentTurnConfig::new(

@@ -1,6 +1,10 @@
 //! Resolving a path a tool was given inside the folder it may reach: the one
 //! rule core's file tools (`tools/native/fs.rs`) and the app's
 //! (`src/fs_tools/path.rs`) both keep.
+//!
+//! A Code session the user let out of its folder (Settings → Code → Files
+//! outside the folder, or the session's own switch) runs its tool calls in
+//! [`with_folder_unconfined`]: there a path may lead anywhere.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -48,6 +52,80 @@ pub fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+tokio::task_local! {
+    static UNCONFINED: bool;
+}
+
+/// Run `fut` with the folder limit lifted when `on`: a path given to a file
+/// tool may then lead out of its folder. Code turns only, and never a server
+/// user confined to their folders (`code::turn`).
+pub async fn with_folder_unconfined<F: std::future::Future>(on: bool, fut: F) -> F::Output {
+    UNCONFINED.scope(on, fut).await
+}
+
+/// Whether the tool call running now may reach outside its folder. False
+/// outside [`with_folder_unconfined`], and so in a blocking thread a tool
+/// spawned: the limit fails closed.
+pub fn folder_unconfined() -> bool {
+    UNCONFINED.try_with(|on| *on).unwrap_or(false)
+}
+
+/// `raw` taken from `root` when relative, with `.` and `..` worked out by
+/// name, as a shell would. Both separators split a relative path, so it
+/// joins a Windows verbatim root cleanly.
+fn joined_lexically(root: &Path, raw: &str) -> PathBuf {
+    let candidate = Path::new(raw);
+    let mut out = if candidate.is_absolute() {
+        PathBuf::new()
+    } else {
+        root.to_path_buf()
+    };
+    let parts: Vec<Component> = if candidate.is_absolute() {
+        candidate.components().collect()
+    } else {
+        raw.split(['/', '\\'])
+            .map(|seg| match seg {
+                "" | "." => Component::CurDir,
+                ".." => Component::ParentDir,
+                name => Component::Normal(std::ffi::OsStr::new(name)),
+            })
+            .collect()
+    };
+    for part in parts {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // The root stays: `/..` is `/`.
+                if out.parent().is_some() {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `raw` resolved from `root` with no limit on where it leads: what
+/// [`resolve_within`] gives in [`with_folder_unconfined`].
+pub fn resolve_unconfined(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    let canon_root = std::fs::canonicalize(root)
+        .map_err(|e| format!("Failed to canonicalize working directory: {e}"))?;
+    if raw.is_empty() || raw == "." {
+        return Ok(canon_root);
+    }
+    // `~` as a shell would take it: the model writes home paths that way.
+    let home_rel = raw
+        .strip_prefix("~/")
+        .or_else(|| raw.strip_prefix("~\\"))
+        .or((raw == "~").then_some(""));
+    if let Some(rest) = home_rel {
+        let home = crate::host_util::home_dir().ok_or("cannot find the home folder")?;
+        return resolve_with_existing_ancestor(&joined_lexically(&home, rest));
+    }
+    resolve_with_existing_ancestor(&joined_lexically(&canon_root, raw))
+}
+
 /// `raw` resolved inside `root`, which it may not leave.
 ///
 /// `raw` is relative to `root`, or absolute and inside it; `""` and `"."` are
@@ -56,8 +134,12 @@ pub fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
 /// `\\?\` path, and a forward-slash tail joined to it doesn't normalize, so a
 /// `..` can hide inside what `Path` takes for one component. Links are
 /// followed (see [`resolve_with_existing_ancestor`]) before the containment
-/// check, so none leads out.
+/// check, so none leads out. In [`with_folder_unconfined`] it may lead out
+/// ([`resolve_unconfined`]).
 pub fn resolve_within(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    if folder_unconfined() {
+        return resolve_unconfined(root, raw);
+    }
     let canon_root = std::fs::canonicalize(root)
         .map_err(|e| format!("Failed to canonicalize working directory: {e}"))?;
     if raw.is_empty() || raw == "." {
@@ -134,5 +216,34 @@ mod tests {
             .unwrap_err()
             .contains("link to something that does not exist"));
         assert!(resolve_within(&root, "dangling/x.txt").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unconfined_call_reaches_outside_and_a_confined_one_still_does_not() {
+        let (_dir, root) = root();
+        let (_outside_dir, outside) = self::root();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(outside.join("notes.txt"), "x").unwrap();
+        let abs = outside.join("notes.txt");
+        let abs = abs.to_str().unwrap().to_string();
+        let sibling = format!(
+            "sub/../../{}/notes.txt",
+            outside.file_name().unwrap().to_str().unwrap()
+        );
+        let (a, b, inside) = with_folder_unconfined(true, async {
+            (
+                resolve_within(&root, &abs),
+                resolve_within(&root, &sibling),
+                resolve_within(&root, "sub/new.txt"),
+            )
+        })
+        .await;
+        assert_eq!(a.unwrap(), outside.join("notes.txt"));
+        assert_eq!(b.unwrap(), outside.join("notes.txt"));
+        assert_eq!(inside.unwrap(), root.join("sub/new.txt"));
+        // Off, and outside the scope, the limit holds.
+        let off = with_folder_unconfined(false, async { resolve_within(&root, &abs) }).await;
+        assert_eq!(off.unwrap_err(), ESCAPES_WORKDIR);
+        assert_eq!(resolve_within(&root, &abs).unwrap_err(), ESCAPES_WORKDIR);
     }
 }
