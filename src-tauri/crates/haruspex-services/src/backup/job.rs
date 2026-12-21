@@ -1,13 +1,14 @@
-//! The backup job's host: an archive of the instance ([`super::backup`]) or
-//! of one server user ([`super::user::export_user`]) written into a folder
-//! as `haruspex-backup-<time>.tar.gz`, then the oldest of those beyond the
+//! The backup job's host: an archive of the instance ([`super::backup_into`])
+//! or of one server user ([`super::user::export_user_into`]) written to the
+//! job's target, a folder here or one over SFTP ([`super::sftp`]), as
+//! `haruspex-backup-<time>.tar.gz`, then the oldest of those beyond the
 //! job's `keep` removed. Nothing else in the folder is touched.
 //!
 //! Saved secrets go in sealed with the job's passphrase, when it has one
 //! (`secrets.enc`, as `haruspex-server backup --passphrase-file` writes);
 //! without one they are left out.
 
-use haruspex_core::job_backup::{BackupDone, BackupRequest, JobBackupHost};
+use haruspex_core::job_backup::{BackupDone, BackupRequest, BackupTarget, JobBackupHost};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -33,20 +34,22 @@ impl OsBackupHost {
     }
 }
 
-impl JobBackupHost for OsBackupHost {
-    fn back_up(
+impl OsBackupHost {
+    /// Write the archive `request` asks for into `sink`, making the
+    /// database's copy at `scratch`. Its size and how many secrets went in.
+    fn write(
         &self,
         request: &BackupRequest,
-        stop: Arc<AtomicBool>,
-    ) -> Result<BackupDone, String> {
-        let stop = super::Stop::on(stop);
-        let file = free_name(&request.folder, chrono::Local::now());
+        sink: Box<dyn super::Sink>,
+        scratch: &Path,
+        stop: &super::Stop,
+    ) -> Result<(u64, Option<usize>), String> {
         let pass = request.passphrase.as_deref();
-        let (bytes, secrets) = match &request.user_id {
+        match &request.user_id {
             None => {
-                let report =
-                    super::backup_until(&self.data, &file, request.with_models, pass, &stop)?;
-                (report.bytes, report.manifest.secrets)
+                let (manifest, bytes) =
+                    super::backup_into(&self.data, sink, scratch, request.with_models, pass, stop)?;
+                Ok((bytes, manifest.secrets))
             }
             Some(id) => {
                 let user = self.db.get_user(id)?.ok_or("This user was removed.")?;
@@ -54,35 +57,77 @@ impl JobBackupHost for OsBackupHost {
                     Some(_) => Some(crate::secrets::export_prefixed(&format!("u:{id}:"))?),
                     None => None,
                 };
-                let report = super::user::export_user_until(
+                let (manifest, bytes) = super::user::export_user_into(
                     &self.data,
                     &user,
-                    &file,
+                    sink,
+                    scratch,
                     theirs.as_ref().zip(pass),
-                    &stop,
+                    stop,
                 )?;
-                (report.bytes, report.manifest.secrets)
+                Ok((bytes, manifest.secrets))
             }
-        };
-        // A stop that came after the archive was finished still leaves the
-        // older backups alone.
-        if stop.stopped() {
-            let _ = std::fs::remove_file(&file);
-            return Err(super::STOPPED.into());
         }
-        let removed = prune(&request.folder, request.keep)?;
-        Ok(BackupDone {
-            file,
-            bytes,
-            secrets,
-            removed,
-        })
     }
 }
 
-/// `haruspex-backup-<time>.tar.gz` in `folder`, with `-2`, `-3`… after the
-/// time when one by that name is there already.
-fn free_name(folder: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
+impl JobBackupHost for OsBackupHost {
+    fn back_up(
+        &self,
+        request: &BackupRequest,
+        stop: Arc<AtomicBool>,
+    ) -> Result<BackupDone, String> {
+        let stop = super::Stop::on(stop);
+        let now = chrono::Local::now();
+        match &request.target {
+            BackupTarget::Folder(folder) => {
+                let name = free_name(now, |n| std::fs::symlink_metadata(folder.join(n)).is_ok());
+                let file = folder.join(&name);
+                let sink = Box::new(super::FileSink::create(&file)?);
+                let scratch = super::with_suffix(&file, ".db.partial");
+                let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
+                // A stop that came after the archive was finished still leaves
+                // the older backups alone.
+                if stop.stopped() {
+                    let _ = std::fs::remove_file(&file);
+                    return Err(super::STOPPED.into());
+                }
+                let removed = prune(folder, request.keep)?;
+                Ok(BackupDone {
+                    file,
+                    place: None,
+                    bytes,
+                    secrets,
+                    removed,
+                })
+            }
+            BackupTarget::Sftp(target) => {
+                let run = super::sftp::SftpRun::open(target)?;
+                let name = free_name(now, |n| run.exists(n));
+                let sink = Box::new(run.create(&name)?);
+                // The database's copy waits in the data folder, under a name
+                // a backup leaves out.
+                let scratch = self.data.join(format!("{name}.db.partial"));
+                let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
+                if stop.stopped() {
+                    return Err(super::STOPPED.into());
+                }
+                let removed = run.prune(request.keep)?;
+                Ok(BackupDone {
+                    file: PathBuf::from(run.path(&name)),
+                    place: Some(target.place()),
+                    bytes,
+                    secrets,
+                    removed,
+                })
+            }
+        }
+    }
+}
+
+/// `haruspex-backup-<time>.tar.gz`, with `-2`, `-3`… after the time when
+/// `taken` says one by that name is there already.
+fn free_name(now: chrono::DateTime<chrono::Local>, taken: impl Fn(&str) -> bool) -> String {
     let stamp = now.format("%Y%m%d-%H%M%S").to_string();
     let mut n = 1;
     loop {
@@ -90,9 +135,8 @@ fn free_name(folder: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
             1 => format!("{PREFIX}{stamp}{SUFFIX}"),
             _ => format!("{PREFIX}{stamp}-{n}{SUFFIX}"),
         };
-        let path = folder.join(name);
-        if std::fs::symlink_metadata(&path).is_err() {
-            return path;
+        if !taken(&name) {
+            return name;
         }
         n += 1;
     }
@@ -143,14 +187,21 @@ pub fn list(folder: &Path) -> Result<Vec<super::staged::Summary>, String> {
         .collect())
 }
 
-/// The names of the job's backups in `folder`, oldest first. Names sort by
-/// time, then by `-n`.
+/// The names of the job's backups in `folder`, oldest first.
 fn oldest_first(folder: &Path) -> Result<Vec<String>, String> {
-    let mut ours: Vec<(String, (String, u32))> = std::fs::read_dir(folder)
+    let names = std::fs::read_dir(folder)
         .map_err(|e| format!("Can't read {}: {e}", folder.display()))?
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    Ok(oldest_first_of(names))
+}
+
+/// The job's backups among `names`, oldest first: by time, then by `-n`.
+pub(super) fn oldest_first_of(names: Vec<String>) -> Vec<String> {
+    let mut ours: Vec<(String, (String, u32))> = names
+        .into_iter()
         .filter(|name| is_ours(name))
         .map(|name| {
             let key = sort_key(&name);
@@ -158,7 +209,7 @@ fn oldest_first(folder: &Path) -> Result<Vec<String>, String> {
         })
         .collect();
     ours.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(ours.into_iter().map(|(name, _)| name).collect())
+    ours.into_iter().map(|(name, _)| name).collect()
 }
 
 /// A backup's time, then its `-n`, for sorting oldest first.
@@ -279,14 +330,14 @@ mod tests {
         let now = chrono::Local
             .with_ymd_and_hms(2026, 12, 20, 3, 0, 0)
             .unwrap();
-        let first = free_name(dir.path(), now);
+        let taken = |n: &str| dir.path().join(n).exists();
         assert_eq!(
-            first.file_name().unwrap(),
+            free_name(now, taken),
             "haruspex-backup-20261220-030000.tar.gz"
         );
         touch(dir.path(), "haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            free_name(dir.path(), now).file_name().unwrap(),
+            free_name(now, taken),
             "haruspex-backup-20261220-030000-2.tar.gz"
         );
     }
@@ -302,7 +353,7 @@ mod tests {
         let done = host
             .back_up(
                 &BackupRequest {
-                    folder: out.path().to_path_buf(),
+                    target: BackupTarget::Folder(out.path().to_path_buf()),
                     user_id: None,
                     keep: 1,
                     with_models: false,
@@ -335,7 +386,7 @@ mod tests {
         let err = host
             .back_up(
                 &BackupRequest {
-                    folder: out.path().to_path_buf(),
+                    target: BackupTarget::Folder(out.path().to_path_buf()),
                     user_id: None,
                     keep: 1,
                     with_models: false,

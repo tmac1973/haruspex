@@ -195,6 +195,23 @@ Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed i
 
 Read more: backups, job-types
 
+## Back up to your NAS over SFTP
+
+A Back up job can send each night's backup to a folder on another computer over SFTP, signing in with an SSH key. Test connection checks the folder and pins the server's host key, so a backup never goes to the wrong machine.
+
+Tab: Jobs
+Required settings: An SFTP server you can sign in to with a key
+
+Prompt:
+
+> Jobs → + New → Back up → Save to: An SFTP server, Host: nas.local, User: tim, Folder on the server: backups/haruspex, Key file: ~/.ssh/id_ed25519 → Test connection → Save
+
+Example output:
+
+Saved haruspex-backup-20261221-030000.tar.gz (412 MB) to tim@nas.local:22. Removed 1 older backup.
+
+Read more: backup-sftp, backups
+
 ## Restore a backup
 
 Settings → General → **Backups** lists the backups in each Back up job's folder and puts one back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.

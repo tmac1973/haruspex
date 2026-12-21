@@ -74,6 +74,8 @@ serde_json = "1.0"
 # below.
 keyring-core = "1"
 tokio = { version = "1.50.0", features = ["time", "rt", "sync", "macros", "process", "io-util", "net", "fs"] }
+russh = "0.66"
+russh-sftp = "4"
 
 # Lists USB webcams for Settings → Cameras (`camera::usb`): VIDIOC_QUERYCAP
 # tells a capture node from a webcam's metadata node; its controls aim a UVC

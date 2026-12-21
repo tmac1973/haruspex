@@ -50,6 +50,7 @@ const ORDER = [
 	'email-research',
 	'github-requests',
 	'backups',
+	'backup-sftp',
 	'3d-models',
 	'memory',
 	'images',

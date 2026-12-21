@@ -1,5 +1,6 @@
-//! Back up Haruspex: no model, one step. Writes an archive into the job's
-//! working folder and keeps the newest few there. On the desktop, and on a
+//! Back up Haruspex: no model, one step. Writes an archive to the job's
+//! target, its working folder or a folder on another machine over SFTP, and
+//! keeps the newest few there. On the desktop, and on a
 //! server with no users, that is the whole instance (what
 //! `haruspex-server backup` writes); for a server user it is their own data
 //! (what `export-user` writes). The archive comes from the host
@@ -14,7 +15,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::core::HaruspexCore;
-use crate::job_backup::BackupRequest;
+use crate::job_backup::{BackupRequest, BackupTarget, SftpTarget};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome};
 
 /// Backups kept when the job says nothing.
@@ -79,35 +80,147 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// The job's passphrase, from the secret its `passphraseRef` names. `None`
-/// when the job has none; an error when it names one that is gone, since the
-/// user asked for the secrets to go in.
-fn passphrase(
+/// The secret a job setting names (`passphraseRef`, `keyPassphraseRef`).
+/// `None` when it names none; an error when it names one that is gone, since
+/// the user asked for it to be used. `what` says which, for the errors.
+fn named_secret(
     core: &HaruspexCore,
     user_id: Option<&str>,
-    cfg: &Value,
+    reference: Option<&Value>,
+    what: &str,
 ) -> Result<Option<String>, String> {
-    let Some(reference) = cfg.get("passphraseRef").and_then(Value::as_str) else {
+    let Some(reference) = reference.and_then(Value::as_str) else {
         return Ok(None);
     };
     if reference.is_empty() {
         return Ok(None);
     }
-    let key = crate::job_backup::passphrase_key(reference)
-        .ok_or("The job's passphrase setting is damaged. Set the passphrase again.")?;
+    let key = crate::job_backup::passphrase_key(reference).ok_or(format!(
+        "The job's {what} setting is damaged. Set the {what} again."
+    ))?;
     let key = crate::secrets::owned_key(user_id, &key)?;
     match core.secrets.get_secret(&key)? {
         Some(p) if !p.is_empty() => Ok(Some(p)),
-        _ => Err("The job's passphrase is gone. Set it again in the job's Back up section.".into()),
+        _ => Err(format!(
+            "The job's {what} is gone. Set it again in the job's Back up section."
+        )),
     }
 }
 
-fn summary(file: &Path, bytes: u64, removed: usize, secrets: Option<usize>) -> String {
+/// The job's passphrase, from the secret its `passphraseRef` names.
+fn passphrase(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+) -> Result<Option<String>, String> {
+    named_secret(core, user_id, cfg.get("passphraseRef"), "passphrase")
+}
+
+/// The SFTP server the job's `sftp` settings name. The key has to be a file
+/// here, and, for a server user held to some folders, inside one of them.
+fn sftp_target(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+) -> Result<SftpTarget, String> {
+    let sftp = cfg.get("sftp").cloned().unwrap_or(Value::Null);
+    let text = |name: &str| {
+        sftp.get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let host = text("host");
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err("Set the SFTP server's Host in the job's Back up section.".into());
+    }
+    let port = match sftp.get("port").and_then(Value::as_u64) {
+        None => 22,
+        Some(p @ 1..=65535) => p as u16,
+        Some(p) => return Err(format!("{p} isn't a port.")),
+    };
+    let user = text("user");
+    if user.is_empty() {
+        return Err("Set the SFTP User in the job's Back up section.".into());
+    }
+    let key = text("keyFile");
+    if key.is_empty() {
+        return Err("Pick the SSH Key file in the job's Back up section.".into());
+    }
+    if !Path::new(&key).is_absolute() {
+        return Err(format!("{key} isn't a full path."));
+    }
+    let key_file = std::fs::canonicalize(&key).map_err(|e| format!("Can't use {key}: {e}"))?;
+    if let Some(roots) = core.roots_for(user_id)? {
+        if !crate::workspaces::inside(&key_file, &roots) {
+            return Err(format!(
+                "{key} is outside your folders. An admin can add one in Settings → Users."
+            ));
+        }
+    }
+    let host_key = Some(text("hostKey")).filter(|k| k.starts_with("SHA256:"));
+    if host_key.is_none() {
+        return Err(
+            "Click Test connection in the job's Back up section, so the job knows the server."
+                .into(),
+        );
+    }
+    Ok(SftpTarget {
+        host,
+        port,
+        user,
+        dir: text("path"),
+        key_file,
+        key_passphrase: named_secret(
+            core,
+            user_id,
+            sftp.get("keyPassphraseRef"),
+            "key passphrase",
+        )?,
+        host_key,
+    })
+}
+
+/// Where the job's backups go: its working folder, or the SFTP server.
+fn target(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+    working_dir: &str,
+) -> Result<BackupTarget, String> {
+    match cfg
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("folder")
+    {
+        "folder" => Ok(BackupTarget::Folder(backup_folder(
+            core,
+            user_id,
+            working_dir,
+        )?)),
+        "sftp" => Ok(BackupTarget::Sftp(sftp_target(core, user_id, cfg)?)),
+        other => Err(format!(
+            "This version of Haruspex can't back up to {other}. Update it, or pick another target."
+        )),
+    }
+}
+
+fn summary(
+    file: &Path,
+    place: Option<&str>,
+    bytes: u64,
+    removed: usize,
+    secrets: Option<usize>,
+) -> String {
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display().to_string());
-    let mut out = format!("Saved {name} ({}).", size(bytes));
+    let mut out = match place {
+        Some(place) => format!("Saved {name} ({}) to {place}.", size(bytes)),
+        None => format!("Saved {name} ({}).", size(bytes)),
+    };
     match secrets {
         None => {}
         Some(1) => out.push_str(" 1 saved secret sealed in."),
@@ -124,10 +237,10 @@ fn summary(file: &Path, bytes: u64, removed: usize, secrets: Option<usize>) -> S
 pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let cfg = ctx.type_config();
     let user_id = ctx.scope.user_id().map(String::from);
-    let folder = backup_folder(&ctx.core, user_id.as_deref(), &ctx.job.working_dir)?;
+    let target = target(&ctx.core, user_id.as_deref(), &cfg, &ctx.job.working_dir)?;
     let host = ctx.core.job_backup().ok_or("Backups can't be made here.")?;
     let request = BackupRequest {
-        folder,
+        target,
         with_models: user_id.is_none()
             && cfg
                 .get("withModels")
@@ -154,10 +267,17 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     ctx.check_cancelled()?;
     let done = made.map_err(|e| format!("The backup stopped: {e}"))??;
 
-    let summary = summary(&done.file, done.bytes, done.removed.len(), done.secrets);
+    let summary = summary(
+        &done.file,
+        done.place.as_deref(),
+        done.bytes,
+        done.removed.len(),
+        done.secrets,
+    );
     Ok(PipelineOutcome {
         result: Some(json!({
             "file": done.file.display().to_string(),
+            "place": done.place,
             "bytes": done.bytes,
             "removed": done.removed,
             "secrets": done.secrets,
@@ -235,20 +355,71 @@ mod tests {
     fn the_summary_names_the_file_its_size_and_what_went() {
         let file = Path::new("/b/haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            summary(file, 3 * 1024 * 1024 / 2, 0, None),
+            summary(file, None, 3 * 1024 * 1024 / 2, 0, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (1.5 MB)."
         );
         assert_eq!(
-            summary(file, 412 * 1024 * 1024, 1, None),
+            summary(file, None, 412 * 1024 * 1024, 1, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). Removed 1 older backup."
         );
         assert_eq!(
-            summary(file, 3 * 1024 * 1024 * 1024, 2, None),
+            summary(file, None, 3 * 1024 * 1024 * 1024, 2, None),
             "Saved haruspex-backup-20261220-030000.tar.gz (3.0 GB). Removed 2 older backups."
         );
         assert_eq!(
-            summary(file, 412 * 1024 * 1024, 0, Some(12)),
+            summary(file, None, 412 * 1024 * 1024, 0, Some(12)),
             "Saved haruspex-backup-20261220-030000.tar.gz (412 MB). 12 saved secrets sealed in."
         );
+        assert_eq!(
+            summary(file, Some("tim@nas:22"), 412 * 1024 * 1024, 0, None),
+            "Saved haruspex-backup-20261220-030000.tar.gz (412 MB) to tim@nas:22."
+        );
+    }
+
+    #[test]
+    fn an_sftp_target_needs_a_host_user_key_and_a_trusted_host_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db =
+            std::sync::Arc::new(crate::db::InstanceDb::open(&tmp.path().join("i.db")).unwrap());
+        let mut cfg = crate::HaruspexCoreConfig::headless(db, tmp.path().join("models"));
+        cfg.secrets = std::sync::Arc::new(
+            crate::secrets::MemorySecretStore::new().with_secret("backup:kk", "open sesame"),
+        );
+        let core = HaruspexCore::new(cfg);
+        let key = tmp.path().join("id_ed25519");
+        std::fs::write(&key, "key").unwrap();
+        let key = key.to_string_lossy().into_owned();
+        let sftp = |s: Value| target(&core, None, &json!({ "target": "sftp", "sftp": s }), "");
+
+        let good = json!({
+            "host": " nas.lan ", "user": "tim", "path": "backups/haruspex", "keyFile": key,
+            "hostKey": "SHA256:abc", "keyPassphraseRef": "kk"
+        });
+        let BackupTarget::Sftp(t) = sftp(good.clone()).unwrap() else {
+            panic!("not sftp")
+        };
+        assert_eq!(t.host, "nas.lan");
+        assert_eq!(t.port, 22);
+        assert_eq!(t.dir, "backups/haruspex");
+        assert_eq!(t.key_passphrase.as_deref(), Some("open sesame"));
+        assert_eq!(t.host_key.as_deref(), Some("SHA256:abc"));
+        assert_eq!(t.place(), "tim@nas.lan:22");
+
+        let with = |k: &str, v: Value| {
+            let mut c = good.clone();
+            c[k] = v;
+            sftp(c).unwrap_err()
+        };
+        assert!(with("host", json!("")).contains("Host"));
+        assert!(with("host", json!("a b")).contains("Host"));
+        assert!(with("port", json!(70000)).contains("isn't a port"));
+        assert!(with("user", json!("")).contains("User"));
+        assert!(with("keyFile", json!("id_ed25519")).contains("isn't a full path"));
+        assert!(with("keyFile", json!("/gone/key")).starts_with("Can't use"));
+        assert!(with("hostKey", json!("")).contains("Test connection"));
+        assert!(with("keyPassphraseRef", json!("gone")).contains("key passphrase is gone"));
+        assert!(target(&core, None, &json!({ "target": "s3" }), "")
+            .unwrap_err()
+            .contains("can't back up to s3"));
     }
 }

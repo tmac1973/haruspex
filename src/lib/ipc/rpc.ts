@@ -19,6 +19,7 @@ import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
 import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
+import type { BackupSftpProbeArgs } from '#lib/ipc/gen/BackupSftpProbeArgs.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { CameraAimArgs } from '#lib/ipc/gen/CameraAimArgs.ts';
@@ -150,6 +151,7 @@ import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
+import type { SftpProbe } from '#lib/ipc/gen/SftpProbe.ts';
 import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
@@ -213,6 +215,9 @@ export const rpc = {
 	},
 	backup_restore_stage(args: BackupRestoreStageArgs): Promise<void> {
 		return callRpc<void>(IPC.backup_restore_stage, { ...args });
+	},
+	backup_sftp_probe(args: BackupSftpProbeArgs): Promise<SftpProbe> {
+		return callRpc<SftpProbe>(IPC.backup_sftp_probe, { ...args });
 	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
 		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });

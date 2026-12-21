@@ -226,6 +226,12 @@ const TABLE: Record<string, Handler> = {
 	image_engine_status: () => ({ status: { type: 'Stopped' }, model: null, available: true }),
 	// No restore ran at this start (Settings → General → Backups).
 	backup_restore_outcome: none,
+	// A Back up job's Test connection: a server that takes files and holds none.
+	backup_sftp_probe: (a) => ({
+		hostKey: 'SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s',
+		dir: `/home/${a?.user as string}/${a?.path as string}`,
+		backups: 0
+	}),
 	// Settings → General → Backups: two backups in every Back up job's folder.
 	backup_list: (a) =>
 		['20261220-030000', '20261219-030000'].map((stamp, i) => ({

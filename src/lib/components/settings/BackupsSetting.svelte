@@ -8,7 +8,13 @@
 	import { onDestroy } from 'svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { enqueue, getActiveRunForJob } from '#lib/agent/jobs/runner.svelte.ts';
-	import { backupJobs, describeRunEnd, listBackups } from '#lib/backup/jobs.ts';
+	import {
+		backupJobs,
+		backupPlace,
+		describeRunEnd,
+		listBackups,
+		type BackupPlace
+	} from '#lib/backup/jobs.ts';
 	import {
 		describeBackup,
 		pickBackupToRestore,
@@ -16,7 +22,7 @@
 		type BackupSummary
 	} from '#lib/backup/restore.ts';
 	import { getJobRun } from '#lib/stores/jobRuns.svelte.ts';
-	import { getJobs, loadJobs, type JobSummary } from '#lib/stores/jobs.svelte.ts';
+	import { getJob, getJobs, loadJobs, type JobSummary } from '#lib/stores/jobs.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -29,6 +35,8 @@
 	let passphrase = $state('');
 	/** Each job's backups, newest first, or why they couldn't be listed. */
 	let lists = $state<Record<number, BackupSummary[] | string>>({});
+	/** Where each job backs up to, once its settings are read. */
+	let places = $state<Record<number, BackupPlace>>({});
 	/** The Back up now run started here for each job, until it ends. */
 	let started = $state<Record<number, number>>({});
 	const timers: Record<number, ReturnType<typeof setInterval>> = {};
@@ -53,8 +61,13 @@
 	});
 
 	async function refresh(job: JobSummary) {
+		const full = await getJob(job.id);
+		const place = backupPlace(full?.type_config ?? null, job.working_dir);
+		places[job.id] = place;
+		// Backups on an SFTP server aren't listed here yet.
+		if (place.kind !== 'folder') return;
 		try {
-			lists[job.id] = await listBackups(job.working_dir);
+			lists[job.id] = await listBackups(place.folder);
 		} catch (e) {
 			lists[job.id] = errMessage(e);
 		}
@@ -122,14 +135,16 @@
 
 <section class="settings-section">
 	<h2>Backups</h2>
-	<p class="lede">Back up now to a Back up job's folder, or put a whole backup back.</p>
+	<p class="lede">Back up now with a Back up job, or put a whole backup back.</p>
 	{#each jobs as job (job.id)}
 		{@const list = lists[job.id]}
+		{@const place = places[job.id]}
+		{@const where = place?.kind === 'sftp' ? place.label : job.working_dir}
 		<div class="job">
 			<div class="job-head">
 				<div class="job-name">
 					<strong>{job.name}</strong>
-					<span class="folder" title={job.working_dir}>{job.working_dir}</span>
+					<span class="folder" title={where}>{where}</span>
 				</div>
 				<button
 					class="btn"
@@ -140,7 +155,9 @@
 					{running(job) ? 'Backing up…' : 'Back up now'}
 				</button>
 			</div>
-			{#if typeof list === 'string'}
+			{#if place?.kind === 'sftp'}
+				<p class="hint">To restore one, copy it here and click Restore another file…</p>
+			{:else if typeof list === 'string'}
 				<p class="hint error">{list}</p>
 			{:else if list && list.length > 0}
 				<ul class="backups">

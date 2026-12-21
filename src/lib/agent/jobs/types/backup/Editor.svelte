@@ -1,47 +1,240 @@
 <script lang="ts">
 	// The backup job's section of the job editor (see JobTypeEditorProps).
-	// The folder is the shared section's working directory.
+	// A folder target is the shared section's working directory; an SFTP
+	// target's settings are here.
+	import { open } from '@tauri-apps/plugin-dialog';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import {
+		isHostKey,
 		KEEP_MAX,
 		passphraseKey,
+		sftpProblem,
 		type BackupConfig
 	} from '#lib/agent/jobs/types/backup/config.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { deleteSecret, setSecret } from '#lib/stores/secrets.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
+	import { hasSaveDialog } from '#lib/utils/download.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
 	let { config = $bindable() }: { config: Record<string, unknown> } = $props();
 
 	const cfg = config as unknown as BackupConfig;
+	/** Picking a key file and Test connection need the desktop app. */
+	const desktop = hasSaveDialog();
 	let passphrase = $state('');
+	let keyPassphrase = $state('');
 	let saving = $state(false);
+	let testing = $state(false);
+	let tested = $state<string | null>(null);
 
-	// The passphrase goes to the secret store as soon as it is entered; the
-	// job keeps only the name it is under.
-	async function savePassphrase() {
-		const value = passphrase;
-		if (!value) return;
+	type RefField = 'passphraseRef' | 'keyPassphraseRef';
+
+	function getRef(field: RefField): string {
+		return field === 'passphraseRef' ? cfg.passphraseRef : cfg.sftp.keyPassphraseRef;
+	}
+
+	function setRef(field: RefField, ref: string) {
+		if (field === 'passphraseRef') cfg.passphraseRef = ref;
+		else cfg.sftp.keyPassphraseRef = ref;
+	}
+
+	// A passphrase goes to the secret store as soon as it is entered; the job
+	// keeps only the name it is under.
+	async function saveSecret(field: RefField, value: string, what: string): Promise<boolean> {
+		if (!value) return false;
 		saving = true;
 		try {
-			const ref = cfg.passphraseRef || crypto.randomUUID();
+			const ref = getRef(field) || crypto.randomUUID();
 			await setSecret(passphraseKey(ref), value);
-			cfg.passphraseRef = ref;
-			passphrase = '';
+			setRef(field, ref);
+			return true;
 		} catch (e) {
-			showToast(`The passphrase wasn't saved: ${errMessage(e)}`, { kind: 'error' });
+			showToast(`The ${what} wasn't saved: ${errMessage(e)}`, { kind: 'error' });
+			return false;
 		} finally {
 			saving = false;
 		}
 	}
 
-	async function removePassphrase() {
-		const ref = cfg.passphraseRef;
-		cfg.passphraseRef = '';
-		passphrase = '';
+	async function removeSecret(field: RefField) {
+		const ref = getRef(field);
+		setRef(field, '');
 		if (ref) await deleteSecret(passphraseKey(ref));
 	}
+
+	async function savePassphrase() {
+		if (await saveSecret('passphraseRef', passphrase, 'passphrase')) passphrase = '';
+	}
+
+	async function saveKeyPassphrase() {
+		if (await saveSecret('keyPassphraseRef', keyPassphrase, 'key passphrase')) keyPassphrase = '';
+	}
+
+	async function chooseKey() {
+		const picked = await open({ multiple: false, directory: false });
+		if (typeof picked === 'string') cfg.sftp.keyFile = picked;
+	}
+
+	// Sign in whatever the host key, and trust the one the server shows.
+	async function testConnection() {
+		const problem = sftpProblem(cfg.sftp);
+		if (problem) {
+			showToast(problem, { kind: 'error' });
+			return;
+		}
+		testing = true;
+		tested = null;
+		try {
+			const s = cfg.sftp;
+			const found = await rpc.backup_sftp_probe({
+				host: s.host.trim(),
+				port: s.port,
+				user: s.user.trim(),
+				path: s.path.trim(),
+				keyFile: s.keyFile.trim(),
+				keyPassphraseRef: s.keyPassphraseRef || null
+			});
+			const changed = s.hostKey.trim() !== '' && s.hostKey.trim() !== found.hostKey;
+			s.hostKey = found.hostKey;
+			const n = found.backups;
+			tested =
+				`Connected. ${found.dir} takes files and holds ${n} backup${n === 1 ? '' : 's'}.` +
+				(changed ? ' The host key changed, and the job now trusts the new one.' : '');
+		} catch (e) {
+			showToast(`Test connection failed: ${errMessage(e)}`, { kind: 'error' });
+		} finally {
+			testing = false;
+		}
+	}
 </script>
+
+<label class="field">
+	<span class="label">
+		Save to
+		<Tooltip
+			label="About Save to"
+			text="A folder here (set Backup folder above), or a folder on another computer over SFTP."
+		/>
+	</span>
+	<select bind:value={cfg.target} aria-label="Save to">
+		<option value="folder">A folder here</option>
+		<option value="sftp">An SFTP server</option>
+	</select>
+</label>
+
+{#if cfg.target === 'sftp'}
+	<div class="sftp">
+		<div class="grid">
+			<label class="field">
+				<span class="label">Host</span>
+				<input type="text" bind:value={cfg.sftp.host} placeholder="nas.local" aria-label="Host" />
+			</label>
+			<label class="field port">
+				<span class="label">Port</span>
+				<input type="number" min="1" max="65535" bind:value={cfg.sftp.port} aria-label="Port" />
+			</label>
+			<label class="field">
+				<span class="label">User</span>
+				<input type="text" bind:value={cfg.sftp.user} aria-label="User" />
+			</label>
+		</div>
+		<label class="field">
+			<span class="label">
+				Folder on the server
+				<Tooltip
+					label="About Folder on the server"
+					text="It has to be there already. A path that doesn't start with / starts in the user's home folder; empty is the home folder itself."
+				/>
+			</span>
+			<input
+				type="text"
+				bind:value={cfg.sftp.path}
+				placeholder="backups/haruspex"
+				aria-label="Folder on the server"
+			/>
+		</label>
+		<label class="field">
+			<span class="label">
+				Key file
+				<Tooltip
+					label="About Key file"
+					text="The private key Haruspex signs in with, such as ~/.ssh/id_ed25519, as a full path. Its public half goes in the server's authorized_keys. Passwords aren't used."
+				/>
+			</span>
+			<span class="row">
+				<input
+					type="text"
+					bind:value={cfg.sftp.keyFile}
+					placeholder="/home/you/.ssh/id_ed25519"
+					aria-label="Key file"
+				/>
+				{#if desktop}
+					<button type="button" class="btn" onclick={() => void chooseKey()}>Choose…</button>
+				{/if}
+			</span>
+		</label>
+		<label class="field">
+			<span class="label">
+				Key passphrase
+				<Tooltip
+					label="About Key passphrase"
+					text="Only for a key that has one. It's kept in the system keychain, like the backup passphrase."
+				/>
+			</span>
+			<span class="row">
+				<input
+					type="password"
+					autocomplete="new-password"
+					bind:value={keyPassphrase}
+					onchange={() => void saveKeyPassphrase()}
+					disabled={saving}
+					placeholder={cfg.sftp.keyPassphraseRef ? 'Set. Type to change it' : 'None'}
+					aria-label="Key passphrase"
+				/>
+				{#if cfg.sftp.keyPassphraseRef}
+					<button
+						type="button"
+						class="btn"
+						onclick={() => void removeSecret('keyPassphraseRef')}
+						disabled={saving}
+					>
+						Remove
+					</button>
+				{/if}
+			</span>
+		</label>
+		<label class="field">
+			<span class="label">
+				Host key
+				<Tooltip
+					label="About Host key"
+					text="The server's fingerprint the job trusts. A server showing any other is refused. Test connection fills it in; on the server, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub shows it."
+				/>
+			</span>
+			<span class="row">
+				<input
+					type="text"
+					bind:value={cfg.sftp.hostKey}
+					placeholder="SHA256:…"
+					aria-label="Host key"
+					class:bad={cfg.sftp.hostKey.trim() !== '' && !isHostKey(cfg.sftp.hostKey)}
+				/>
+				{#if desktop}
+					<button
+						type="button"
+						class="btn"
+						onclick={() => void testConnection()}
+						disabled={testing || saving}
+					>
+						{testing ? 'Testing…' : 'Test connection'}
+					</button>
+				{/if}
+			</span>
+			{#if tested}<span class="hint">{tested}</span>{/if}
+		</label>
+	</div>
+{/if}
 
 <label class="field">
 	<span class="label">
@@ -62,7 +255,15 @@
 			aria-label="Passphrase"
 		/>
 		{#if cfg.passphraseRef}
-			<button type="button" class="btn" onclick={() => void removePassphrase()} disabled={saving}>
+			<button
+				type="button"
+				class="btn"
+				onclick={() => {
+					passphrase = '';
+					void removeSecret('passphraseRef');
+				}}
+				disabled={saving}
+			>
 				Remove
 			</button>
 		{/if}
@@ -74,7 +275,7 @@
 		Keep
 		<Tooltip
 			label="About Keep"
-			text="How many backups to keep in the folder. Each run removes the oldest beyond this, and only files it named."
+			text="How many backups to keep where they go. Each run removes the oldest beyond this, and only files it named."
 		/>
 	</span>
 	<input type="number" min="1" max={KEEP_MAX} step="1" bind:value={cfg.keep} aria-label="Keep" />
@@ -115,14 +316,59 @@
 		align-items: center;
 	}
 
-	input[type='password'] {
+	input[type='password'],
+	input[type='text'] {
 		flex: 1;
 		max-width: 22rem;
 	}
 
+	/* A field's own input, not in a row with a button: as wide as the row ones. */
+	.field > input[type='text'] {
+		width: 100%;
+		box-sizing: border-box;
+	}
+
+	select {
+		align-self: flex-start;
+	}
+
+	.sftp {
+		margin: 0 0 12px;
+		padding: 10px 12px 0;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.grid {
+		display: grid;
+		grid-template-columns: 2fr 5.5rem 1.5fr;
+		gap: 8px;
+	}
+
+	.grid input[type='text'],
+	.grid input[type='number'] {
+		width: 100%;
+		max-width: none;
+		box-sizing: border-box;
+	}
+
+	.hint {
+		color: var(--text-secondary);
+		font-size: 0.85rem;
+	}
+
+	input.bad {
+		border-color: var(--danger, #c0392b);
+	}
+
+	input[type='number'] {
+		width: 6rem;
+	}
+
+	select,
+	input[type='text'],
 	input[type='number'],
 	input[type='password'] {
-		width: 6rem;
 		padding: 6px 8px;
 		border: 1px solid var(--border);
 		border-radius: 6px;
