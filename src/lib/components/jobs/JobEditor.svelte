@@ -420,11 +420,13 @@
 	let attempted = $state(false);
 	let scrollEl = $state<HTMLDivElement | undefined>();
 
+	/** Whether this job's settings use the folder; a backup to a remote target doesn't. */
+	const usesWorkingDir = $derived(typeDef.usesWorkingDir?.(typeConfig) ?? true);
 	/** Each section's required fields that are still empty, by label. */
 	const missing = $derived<Record<SectionId, string[]>>({
 		basics: name.trim() ? [] : ['Name'],
 		where:
-			typeDef.workingDirPlaceholder && !workingDir.trim()
+			typeDef.workingDirPlaceholder && usesWorkingDir && !workingDir.trim()
 				? [typeDef.workingDirLabel?.label ?? 'Working directory']
 				: [],
 		model: [],
@@ -446,9 +448,13 @@
 	const basicsSummary = $derived(`${name.trim() || 'Untitled'} · ${typeDef.label}`);
 	const whereSummary = $derived(
 		[
-			workingDir.trim()
-				? (workingDir.trim().split('/').filter(Boolean).pop() ?? workingDir.trim())
-				: 'No folder',
+			...(usesWorkingDir
+				? [
+						workingDir.trim()
+							? (workingDir.trim().split('/').filter(Boolean).pop() ?? workingDir.trim())
+							: 'No folder'
+					]
+				: []),
 			...(schedulable ? [scheduleLabel(schedule)] : [])
 		].join(' · ')
 	);
@@ -594,38 +600,40 @@
 				{@render collapseHead('where', 'Where & when', whereSummary)}
 				{#if openSection === 'where'}
 					<div class="collapse-body">
-						<div
-							class="field"
-							title={typeDef.workingDirLabel?.title ??
-								(typeDef.workingDirPlaceholder
-									? 'Required. Absolute path to the project this job reads and greps. Every run operates inside it.'
-									: "Optional. Absolute path to a folder this job operates in. When set, every step sees it as the agent's working directory — file reads, writes, Python sandbox cwd. Leave blank for jobs that don't touch the filesystem (research, summarization, etc.) — the model just won't have fs_* tools available.")}
-						>
-							<span class="label">
-								{typeDef.workingDirLabel?.label ?? 'Working directory'}
-								{#if typeDef.workingDirPlaceholder}<span class="required">
-										(required)
-									</span>{:else}<span class="optional">(optional)</span>{/if}
-							</span>
-							<div class="workdir-row">
-								<input
-									type="text"
-									bind:value={workingDir}
-									required={!!typeDef.workingDirPlaceholder}
-									placeholder={typeDef.workingDirPlaceholder ??
-										"Leave blank if the job doesn't touch files"}
-									class="workdir-input"
-								/>
-								<button
-									type="button"
-									class="btn"
-									onclick={pickWorkingDir}
-									title="Pick a folder using the system file dialog"
-								>
-									Browse…
-								</button>
+						{#if usesWorkingDir}
+							<div
+								class="field"
+								title={typeDef.workingDirLabel?.title ??
+									(typeDef.workingDirPlaceholder
+										? 'Required. Absolute path to the project this job reads and greps. Every run operates inside it.'
+										: "Optional. Absolute path to a folder this job operates in. When set, every step sees it as the agent's working directory — file reads, writes, Python sandbox cwd. Leave blank for jobs that don't touch the filesystem (research, summarization, etc.) — the model just won't have fs_* tools available.")}
+							>
+								<span class="label">
+									{typeDef.workingDirLabel?.label ?? 'Working directory'}
+									{#if typeDef.workingDirPlaceholder}<span class="required">
+											(required)
+										</span>{:else}<span class="optional">(optional)</span>{/if}
+								</span>
+								<div class="workdir-row">
+									<input
+										type="text"
+										bind:value={workingDir}
+										required={!!typeDef.workingDirPlaceholder}
+										placeholder={typeDef.workingDirPlaceholder ??
+											"Leave blank if the job doesn't touch files"}
+										class="workdir-input"
+									/>
+									<button
+										type="button"
+										class="btn"
+										onclick={pickWorkingDir}
+										title="Pick a folder using the system file dialog"
+									>
+										Browse…
+									</button>
+								</div>
 							</div>
-						</div>
+						{/if}
 
 						{#if schedulable}
 							<div class="field">

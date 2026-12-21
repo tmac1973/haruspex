@@ -162,6 +162,12 @@ export interface JobTypeDefinition {
 	 * directory" and the general tooltip.
 	 */
 	workingDirLabel?: { label: string; title: string };
+	/**
+	 * Whether this config uses the working directory. False hides the field
+	 * under Where & when and leaves the folder out of its summary; the value
+	 * is kept, so switching back restores it. Absent = always used.
+	 */
+	usesWorkingDir?: (config: Record<string, unknown>) => boolean;
 	/** False for a type that runs no model: the editor hides the Model section. */
 	usesModel?: false;
 	/** Type-specific section of the job editor form (see JobTypeEditorProps). */

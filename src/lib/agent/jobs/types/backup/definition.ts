@@ -20,8 +20,9 @@ export const backupJobType: JobTypeDefinition = {
 	workingDirLabel: {
 		label: 'Backup folder',
 		title:
-			'For backups to a folder here. Each run saves haruspex-backup-<time>.tar.gz in it and removes the oldest beyond Keep. Pick a folder outside Haruspex’s data, such as a mounted drive or a synced folder. An SFTP job ignores it.'
+			'For backups to a folder here. Each run saves haruspex-backup-<time>.tar.gz in it and removes the oldest beyond Keep. Pick a folder outside Haruspex’s data, such as a mounted drive or a synced folder.'
 	},
+	usesWorkingDir: (config) => (config as unknown as BackupConfig).target === 'folder',
 	Editor,
 	configDefaults: () => ({ ...backupDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseBackupConfig(typeConfig) }),
