@@ -643,8 +643,10 @@
 		font-weight: 600;
 	}
 
+	/* At narrow widths a row's button goes under its input, inside the card. */
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 		align-items: center;
 	}
@@ -652,6 +654,7 @@
 	input[type='password'],
 	input[type='text'] {
 		flex: 1;
+		min-width: 8rem;
 		max-width: 22rem;
 	}
 
@@ -674,23 +677,25 @@
 
 	.grid {
 		display: grid;
-		grid-template-columns: 2fr 5.5rem 1.5fr;
+		grid-template-columns: minmax(0, 2fr) 5.5rem minmax(0, 1.5fr);
 		gap: 8px;
 	}
 
 	.grid.s3 {
-		grid-template-columns: 2fr 1fr;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 	}
 
 	.grid input[type='text'],
 	.grid input[type='number'] {
 		width: 100%;
+		min-width: 0;
 		max-width: none;
 		box-sizing: border-box;
 	}
 
 	.account {
 		flex: 1;
+		min-width: 8rem;
 		max-width: 22rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
