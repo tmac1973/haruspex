@@ -1105,6 +1105,12 @@ const WIZARD_DESKTOP_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// or no room either way, since then MTP isn't what decides it. Models
 /// without a head say yes: the setting is inert for them.
 pub fn wizard_mtp_for(model_id: &str, vram_bytes: u64, context: u32) -> bool {
+    wizard_mtp_with(model_id, vram_bytes, context, FitOptions::with_mtp(true))
+}
+
+/// [`wizard_mtp_for`] with the projector placement and KV-cache type the
+/// wizard chose (`base`; its `mtp_enabled` is ignored).
+pub fn wizard_mtp_with(model_id: &str, vram_bytes: u64, context: u32, base: FitOptions) -> bool {
     let registry = model_registry();
     let Some(model) = registry.iter().find(|m| m.id == model_id) else {
         return true;
@@ -1113,7 +1119,10 @@ pub fn wizard_mtp_for(model_id: &str, vram_bytes: u64, context: u32) -> bool {
         return true;
     }
     let need = |mtp: bool| {
-        let opts = FitOptions::with_mtp(mtp);
+        let opts = FitOptions {
+            mtp_enabled: mtp,
+            ..base
+        };
         fixed_vram_bytes(model, opts) - VRAM_RESERVE_BYTES
             + WIZARD_DESKTOP_BYTES
             + context as u64 * opts.kv_bytes_per_context_token(model)
