@@ -14,7 +14,7 @@ A Back up job can send its backups to a folder in your Google Drive. It signs in
 3. In the Jobs tab, open the Back up job (or make one with **+ New** → **Back up**).
 4. Under **Back up**, set **Save to** to **Google Drive**.
 5. **Folder** is the folder's name at the top of My Drive. Empty is `Haruspex backups`. Haruspex makes it the first time.
-6. Click **Sign in** to use the Workspace card's client, or **Sign in with a client file…** (**Use a client file…** when the card has one) to choose a client's JSON file. Google's page opens in your browser: sign in and allow access. The sign-in is kept in the system keychain, not in the job.
+6. Click **Sign in** to use the Workspace card's client, or **Sign in with a client file…** (**Use a client file…** when the card has one) to choose a client's JSON file. Google's page opens in your browser: sign in and allow access. If you close that page instead, click **Cancel** to stop waiting; otherwise the sign-in gives up after 5 minutes. The sign-in is kept in the system keychain, not in the job.
 7. Click **Test connection**. Haruspex finds or makes the folder, checks it takes a file, and says how many backups are there.
 8. Click **Save**.
 

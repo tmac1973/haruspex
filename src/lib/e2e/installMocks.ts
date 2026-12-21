@@ -258,6 +258,7 @@ const TABLE: Record<string, Handler> = {
 		}
 	],
 	backup_drive_sign_in: () => ({ account: 'you@example.com' }),
+	backup_drive_sign_in_cancel: () => null,
 	backup_drive_probe: (a) => ({
 		place: `${(a?.folder as string | null) ?? 'Haruspex backups'} in you@example.com's Google Drive`,
 		account: 'you@example.com',

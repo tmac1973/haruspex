@@ -75,7 +75,13 @@ pub async fn backup_drive_sign_in(
             client_secret.unwrap_or_default(),
         ),
     };
-    let signed = drive::sign_in(&client_id, &client_secret, network_proxy(&db).as_ref()).await?;
+    let signed = drive::sign_in(
+        &token_ref,
+        &client_id,
+        &client_secret,
+        network_proxy(&db).as_ref(),
+    )
+    .await?;
     let saved = serde_json::to_string(&DriveSignIn {
         client_id: client_id.trim().to_string(),
         client_secret: client_secret.trim().to_string(),
@@ -86,6 +92,12 @@ pub async fn backup_drive_sign_in(
     Ok(DriveAccount {
         account: signed.account,
     })
+}
+
+/// Stop the sign-in for `token_ref` that is waiting for the browser.
+#[tauri::command]
+pub fn backup_drive_sign_in_cancel(token_ref: String) {
+    drive::cancel_sign_in(&token_ref);
 }
 
 /// Reach the Drive folder a job's settings name, making it when it isn't

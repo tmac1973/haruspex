@@ -388,23 +388,30 @@ fn signs_in_with_the_browser() {
         .unwrap();
     let (_, google) = fake_google(&rt);
     let signed = rt
-        .block_on(sign_in_at("client", "shh", None, google, |consent| {
-            let url = reqwest::Url::parse(consent).unwrap();
-            let q: HashMap<_, _> = url.query_pairs().into_owned().collect();
-            assert_eq!(q["scope"], SCOPE);
-            assert_eq!(q["code_challenge_method"], "S256");
-            assert_eq!(q["prompt"], "consent");
-            // The browser, coming back.
-            let back = format!(
-                "{}?code=the-code&state={}",
-                q["redirect_uri"],
-                urlencoding::encode(&q["state"])
-            );
-            tokio::spawn(async move {
-                let _ = reqwest::get(back).await;
-            });
-            Ok(())
-        }))
+        .block_on(sign_in_at(
+            "fake-test",
+            "client",
+            "shh",
+            None,
+            google,
+            |consent| {
+                let url = reqwest::Url::parse(consent).unwrap();
+                let q: HashMap<_, _> = url.query_pairs().into_owned().collect();
+                assert_eq!(q["scope"], SCOPE);
+                assert_eq!(q["code_challenge_method"], "S256");
+                assert_eq!(q["prompt"], "consent");
+                // The browser, coming back.
+                let back = format!(
+                    "{}?code=the-code&state={}",
+                    q["redirect_uri"],
+                    urlencoding::encode(&q["state"])
+                );
+                tokio::spawn(async move {
+                    let _ = reqwest::get(back).await;
+                });
+                Ok(())
+            },
+        ))
         .unwrap();
     assert_eq!(signed.refresh_token, REFRESH);
     assert_eq!(signed.account, "me@example.com");
@@ -574,7 +581,9 @@ fn live_google_drive() {
         .as_str()
         .unwrap()
         .to_string();
-    let signed = rt.block_on(sign_in(&id, &secret, None)).unwrap();
+    let signed = rt
+        .block_on(sign_in("live-test", &id, &secret, None))
+        .unwrap();
     eprintln!("signed in as {}", signed.account);
     let target = DriveTarget {
         folder: "Haruspex backups (live test)".into(),
@@ -648,4 +657,59 @@ fn live_google_drive() {
     let db = crate::db::InstanceDb::open(&here.path().join(super::super::DATABASE)).unwrap();
     assert_eq!(db.user().list_conversations().unwrap()[0].title, "Sent");
     eprintln!("restored");
+}
+
+/// A sign-in left waiting for the browser, opened with a page nothing visits.
+fn waiting_sign_in(key: &'static str) -> tokio::task::JoinHandle<Result<SignedIn, String>> {
+    let (opened, is_open) = std::sync::mpsc::channel();
+    let task = tokio::spawn(async move {
+        sign_in_at(key, "client", "", None, Google::default(), move |_| {
+            let _ = opened.send(());
+            Ok(())
+        })
+        .await
+    });
+    is_open
+        .recv_timeout(Duration::from_secs(5))
+        .expect("opened");
+    task
+}
+
+fn error_of(result: Result<SignedIn, String>) -> String {
+    match result {
+        Ok(_) => panic!("signed in"),
+        Err(e) => e,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_ends_a_sign_in_that_is_waiting() {
+    let task = waiting_sign_in("cancel-test");
+    cancel_sign_in("cancel-test");
+    let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+    assert_eq!(
+        error_of(ended.expect("ended").unwrap()),
+        "Sign-in was cancelled."
+    );
+    assert!(!pending().lock_or_recover().contains_key("cancel-test"));
+    // Cancelling with nothing waiting does nothing.
+    cancel_sign_in("cancel-test");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_sign_in_ends_the_first_and_stays_cancellable() {
+    let first = waiting_sign_in("again-test");
+    let second = waiting_sign_in("again-test");
+    let ended = tokio::time::timeout(Duration::from_secs(5), first).await;
+    assert_eq!(
+        error_of(ended.expect("first ended").unwrap()),
+        "Sign-in was cancelled."
+    );
+    assert!(pending().lock_or_recover().contains_key("again-test"));
+    cancel_sign_in("again-test");
+    let ended = tokio::time::timeout(Duration::from_secs(5), second).await;
+    assert_eq!(
+        error_of(ended.expect("second ended").unwrap()),
+        "Sign-in was cancelled."
+    );
 }

@@ -1094,6 +1094,7 @@ command_groups! {
         backup_restore::backup_inspect,
         backup_restore::backup_list,
         backup_drive::backup_drive_sign_in,
+        backup_drive::backup_drive_sign_in_cancel,
         backup_drive::backup_drive_probe,
         backup_drive::backup_drive_list,
         backup_drive::backup_drive_restore_stage,

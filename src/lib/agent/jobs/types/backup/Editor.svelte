@@ -37,6 +37,10 @@
 	let testing = $state(false);
 	let tested = $state<string | null>(null);
 	let signingIn = $state(false);
+	/** The sign-in reference a waiting sign-in goes under, for Cancel. */
+	let signingRef = '';
+	/** Set by Cancel, so the sign-in's "cancelled" error shows no toast. */
+	let cancelledSignIn = false;
 
 	/** An admin on a server with users may back up the whole server, not only their own data. */
 	const serverAdmin = (() => {
@@ -133,9 +137,11 @@
 		clientSecret?: string;
 	}) {
 		signingIn = true;
+		cancelledSignIn = false;
 		tested = null;
 		try {
 			const ref = cfg.drive.tokenRef || crypto.randomUUID();
+			signingRef = ref;
 			const signed = await rpc.backup_drive_sign_in({
 				tokenRef: ref,
 				clientId: client.clientId ?? null,
@@ -146,10 +152,20 @@
 			cfg.drive.account = signed.account;
 			tested = signed.account ? `Signed in as ${signed.account}.` : 'Signed in.';
 		} catch (e) {
-			showToast(`Google sign-in failed: ${errMessage(e)}`, { kind: 'error' });
+			if (!cancelledSignIn) {
+				showToast(`Google sign-in failed: ${errMessage(e)}`, { kind: 'error' });
+			}
 		} finally {
 			signingIn = false;
 		}
+	}
+
+	/** Stop a sign-in that is waiting for the browser. */
+	function cancelSignIn() {
+		cancelledSignIn = true;
+		void rpc.backup_drive_sign_in_cancel({ tokenRef: signingRef }).catch((e: unknown) => {
+			showToast(`Couldn't cancel the sign-in: ${errMessage(e)}`, { kind: 'error' });
+		});
 	}
 
 	async function signInWithFile(event: Event) {
@@ -308,6 +324,16 @@
 							disabled={signingIn || testing}
 						/>
 					</label>
+					{#if signingIn}
+						<button
+							type="button"
+							class="btn"
+							onclick={cancelSignIn}
+							title="Stop waiting for Google's sign-in page."
+						>
+							Cancel
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="btn"

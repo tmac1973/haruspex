@@ -1013,6 +1013,15 @@
       ]
     },
     {
+      "name": "backup_drive_sign_in_cancel",
+      "args": "BackupDriveSignInCancelArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "BackupDriveSignInCancelArgs"
+      ]
+    },
+    {
       "name": "backup_drive_probe",
       "args": "BackupDriveArgs",
       "channel": null,

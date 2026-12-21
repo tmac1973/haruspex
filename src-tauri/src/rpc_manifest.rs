@@ -583,6 +583,16 @@ pub struct BackupDriveSignInArgs {
     pub from_server: Option<String>,
 }
 
+/// Arguments for `backup_drive_sign_in_cancel`: the sign-in to stop.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupDriveSignInCancelArgs {
+    /// The secret reference the waiting sign-in would go under.
+    pub token_ref: String,
+}
+
 /// Arguments for `backup_drive_probe` and `backup_drive_list`: a job's Drive
 /// settings.
 #[derive(Serialize, ts_rs::TS)]
@@ -1289,6 +1299,7 @@ typed_commands! {
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;
     backup_drive_sign_in(BackupDriveSignInArgs) -> DriveAccount;
+    backup_drive_sign_in_cancel(BackupDriveSignInCancelArgs) -> ();
     backup_drive_probe(BackupDriveArgs) -> DriveProbe;
     backup_drive_list(BackupDriveArgs) -> Vec<BackupSummary>;
     backup_drive_restore_stage(BackupDriveRestoreStageArgs) -> ();
