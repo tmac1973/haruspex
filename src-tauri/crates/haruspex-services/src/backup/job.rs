@@ -9,6 +9,8 @@
 
 use haruspex_core::job_backup::{BackupDone, BackupRequest, JobBackupHost};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use crate::db::InstanceDb;
 
@@ -32,12 +34,18 @@ impl OsBackupHost {
 }
 
 impl JobBackupHost for OsBackupHost {
-    fn back_up(&self, request: &BackupRequest) -> Result<BackupDone, String> {
+    fn back_up(
+        &self,
+        request: &BackupRequest,
+        stop: Arc<AtomicBool>,
+    ) -> Result<BackupDone, String> {
+        let stop = super::Stop::on(stop);
         let file = free_name(&request.folder, chrono::Local::now());
         let pass = request.passphrase.as_deref();
         let (bytes, secrets) = match &request.user_id {
             None => {
-                let report = super::backup(&self.data, &file, request.with_models, pass)?;
+                let report =
+                    super::backup_until(&self.data, &file, request.with_models, pass, &stop)?;
                 (report.bytes, report.manifest.secrets)
             }
             Some(id) => {
@@ -46,11 +54,22 @@ impl JobBackupHost for OsBackupHost {
                     Some(_) => Some(crate::secrets::export_prefixed(&format!("u:{id}:"))?),
                     None => None,
                 };
-                let report =
-                    super::user::export_user(&self.data, &user, &file, theirs.as_ref().zip(pass))?;
+                let report = super::user::export_user_until(
+                    &self.data,
+                    &user,
+                    &file,
+                    theirs.as_ref().zip(pass),
+                    &stop,
+                )?;
                 (report.bytes, report.manifest.secrets)
             }
         };
+        // A stop that came after the archive was finished still leaves the
+        // older backups alone.
+        if stop.stopped() {
+            let _ = std::fs::remove_file(&file);
+            return Err(super::STOPPED.into());
+        }
         let removed = prune(&request.folder, request.keep)?;
         Ok(BackupDone {
             file,
@@ -221,13 +240,16 @@ mod tests {
         touch(out.path(), "haruspex-backup-20200101-000000.tar.gz");
         let host = OsBackupHost::new(data.path(), db);
         let done = host
-            .back_up(&BackupRequest {
-                folder: out.path().to_path_buf(),
-                user_id: None,
-                keep: 1,
-                with_models: false,
-                passphrase: None,
-            })
+            .back_up(
+                &BackupRequest {
+                    folder: out.path().to_path_buf(),
+                    user_id: None,
+                    keep: 1,
+                    with_models: false,
+                    passphrase: None,
+                },
+                Arc::default(),
+            )
             .unwrap();
         assert!(done.bytes > 0);
         assert!(done.file.starts_with(out.path()));
@@ -240,6 +262,32 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned()]
+        );
+    }
+
+    #[test]
+    fn a_stopped_backup_leaves_nothing_and_removes_nothing() {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&data.path().join(super::super::DATABASE)).unwrap();
+        touch(out.path(), "haruspex-backup-20200101-000000.tar.gz");
+        let host = OsBackupHost::new(data.path(), db);
+        let err = host
+            .back_up(
+                &BackupRequest {
+                    folder: out.path().to_path_buf(),
+                    user_id: None,
+                    keep: 1,
+                    with_models: false,
+                    passphrase: None,
+                },
+                Arc::new(AtomicBool::new(true)),
+            )
+            .unwrap_err();
+        assert_eq!(err, super::super::STOPPED);
+        assert_eq!(
+            names(out.path()),
+            ["haruspex-backup-20200101-000000.tar.gz"]
         );
     }
 }

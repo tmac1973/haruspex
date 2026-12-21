@@ -26,6 +26,8 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use base64::Engine as _;
 use haruspex_core::db::schema::SCHEMA_VERSION;
@@ -157,12 +159,97 @@ pub fn left_out(name: &str, with_models: bool) -> bool {
         || name.starts_with("restore-previous-")
 }
 
+/// Stops a backup that is being written: the archive's output fails its next
+/// write once the flag is set, so a backup stops even inside a large file,
+/// and the partial file is removed. [`Stop::never`] for one nothing stops.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(Option<Arc<AtomicBool>>);
+
+/// The error a stopped backup returns.
+pub const STOPPED: &str = "The backup was stopped.";
+
+impl Stop {
+    pub fn never() -> Self {
+        Self(None)
+    }
+
+    /// Stops when `flag` is set.
+    pub fn on(flag: Arc<AtomicBool>) -> Self {
+        Self(Some(flag))
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.stopped() {
+            Err(STOPPED.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// `out`, failing every write once this has stopped.
+    pub(crate) fn guard<W: Write>(&self, out: W) -> Stoppable<W> {
+        Stoppable {
+            inner: out,
+            stop: self.clone(),
+        }
+    }
+
+    /// A stopped backup's error in its own words, whatever step it hit.
+    pub(crate) fn explain(&self, err: String) -> String {
+        if self.stopped() {
+            STOPPED.into()
+        } else {
+            err
+        }
+    }
+}
+
+/// A writer that fails once its [`Stop`] has stopped.
+pub(crate) struct Stoppable<W> {
+    inner: W,
+    stop: Stop,
+}
+
+impl<W> Stoppable<W> {
+    pub(crate) fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+impl<W: Write> Write for Stoppable<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.stop.stopped() {
+            return Err(std::io::Error::other(STOPPED));
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Write the whole instance to `file`. Works while the server runs.
 pub fn backup(
     data: &Path,
     file: &Path,
     with_models: bool,
     passphrase: Option<&str>,
+) -> Result<BackupReport, String> {
+    backup_until(data, file, with_models, passphrase, &Stop::never())
+}
+
+/// [`backup`], ending early once `stop` stops.
+pub fn backup_until(
+    data: &Path,
+    file: &Path,
+    with_models: bool,
+    passphrase: Option<&str>,
+    stop: &Stop,
 ) -> Result<BackupReport, String> {
     let db_path = data.join(DATABASE);
     if !db_path.is_file() {
@@ -171,7 +258,9 @@ pub fn backup(
     let partial = with_suffix(file, ".partial");
     let snapshot = with_suffix(file, ".db.partial");
     let result = (|| {
+        stop.check()?;
         let schema_version = snapshot_db(&db_path, &snapshot)?;
+        stop.check()?;
         let secrets = match passphrase {
             Some(p) => {
                 crate::secrets::init(data.to_path_buf());
@@ -211,7 +300,7 @@ pub fn backup(
 
         let out = File::create(&partial)
             .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
-        let gz = flate2::write::GzEncoder::new(out, flate2::Compression::default());
+        let gz = flate2::write::GzEncoder::new(stop.guard(out), flate2::Compression::default());
         let mut tar = tar::Builder::new(gz);
         tar.follow_symlinks(false);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -239,11 +328,14 @@ pub fn backup(
             .map_err(|e| format!("Can't finish the archive: {e}"))?;
         let out = gz
             .finish()
-            .map_err(|e| format!("Can't finish the archive: {e}"))?;
+            .map_err(|e| format!("Can't finish the archive: {e}"))?
+            .into_inner();
         out.sync_all()
             .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+        stop.check()?;
         Ok(manifest)
-    })();
+    })()
+    .map_err(|e| stop.explain(e));
     let _ = std::fs::remove_file(&snapshot);
     match result {
         Ok(manifest) => {
@@ -703,6 +795,19 @@ mod tests {
             .into_iter()
             .map(|c| c.title)
             .collect()
+    }
+
+    #[test]
+    fn a_stop_fails_the_next_write_even_inside_a_file() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let stop = Stop::on(flag.clone());
+        let mut out = stop.guard(Vec::new());
+        out.write_all(b"before").unwrap();
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(out.write_all(b"after").unwrap_err().to_string(), STOPPED);
+        assert_eq!(out.into_inner(), b"before");
+        assert_eq!(stop.explain("Can't add x: whatever".into()), STOPPED);
+        assert!(!Stop::never().stopped());
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //! a core with no host for it can't run the job.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// One backup the job wants made.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,5 +48,8 @@ pub struct BackupDone {
 
 /// Makes backups. Blocking: the job calls it off the async threads.
 pub trait JobBackupHost: Send + Sync {
-    fn back_up(&self, request: &BackupRequest) -> Result<BackupDone, String>;
+    /// Make one. Once `stop` is set (the run was cancelled), give up as soon
+    /// as it can, leave no partial file and remove no older backup.
+    fn back_up(&self, request: &BackupRequest, stop: Arc<AtomicBool>)
+        -> Result<BackupDone, String>;
 }

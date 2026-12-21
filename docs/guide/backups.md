@@ -14,7 +14,7 @@ A **Back up** job saves Haruspex to a folder on a schedule. It runs no model, so
 3. Under **Back up**, set **Keep**: how many backups stay in the folder. The default is 7. To take your saved secrets along, type a **Passphrase** (see below).
 4. Click **Save**. **Run now** makes one straight away.
 
-Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there.
+Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there. Cancelling a run stops the backup straight away: it leaves no partial file and removes no older backup.
 
 Pick a folder outside Haruspex's data folder. A mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
 
@@ -55,4 +55,3 @@ Settings → Notebooks → **Back up…** saves just the notebooks, and **Restor
 
 - It doesn't copy backups anywhere but a folder. Google Drive, SFTP and other places aren't offered yet.
 - It doesn't encrypt the backup. Anyone who can read the file can read your conversations and notebooks.
-- Cancelling a run doesn't stop a backup that has started: it still finishes.

@@ -32,7 +32,7 @@ use crate::owner::users::Users;
 
 use crate::backup::{
     append_bytes, entry_name, left_out, lock, open_archive, open_sealed, seal, snapshot_db,
-    with_suffix, DATABASE, MANIFEST, SECRETS,
+    with_suffix, Stop, DATABASE, MANIFEST, SECRETS,
 };
 
 /// The archive layout this build writes and reads.
@@ -90,6 +90,17 @@ pub fn export_user(
     file: &Path,
     secrets: Option<(&BTreeMap<String, String>, &str)>,
 ) -> Result<ExportReport, String> {
+    export_user_until(data, user, file, secrets, &Stop::never())
+}
+
+/// [`export_user`], ending early once `stop` stops.
+pub fn export_user_until(
+    data: &Path,
+    user: &crate::db::User,
+    file: &Path,
+    secrets: Option<(&BTreeMap<String, String>, &str)>,
+    stop: &Stop,
+) -> Result<ExportReport, String> {
     let folder = user_dir(data, &user.id)?;
     let db_path = folder.join(USER_DB);
     if !db_path.is_file() {
@@ -101,7 +112,9 @@ pub fn export_user(
     let partial = with_suffix(file, ".partial");
     let snapshot = with_suffix(file, ".db.partial");
     let result = (|| {
+        stop.check()?;
         let schema_version = snapshot_db(&db_path, &snapshot)?;
+        stop.check()?;
         let sealed = match secrets {
             Some((all, passphrase)) => {
                 let theirs = unprefixed(all, &user.id);
@@ -121,7 +134,7 @@ pub fn export_user(
         };
         let out = File::create(&partial)
             .map_err(|e| format!("Can't create {}: {e}", partial.display()))?;
-        let gz = flate2::write::GzEncoder::new(out, flate2::Compression::default());
+        let gz = flate2::write::GzEncoder::new(stop.guard(out), flate2::Compression::default());
         let mut tar = tar::Builder::new(gz);
         tar.follow_symlinks(false);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -153,11 +166,14 @@ pub fn export_user(
         let out = tar
             .into_inner()
             .and_then(|gz| gz.finish())
-            .map_err(|e| format!("Can't finish the archive: {e}"))?;
+            .map_err(|e| format!("Can't finish the archive: {e}"))?
+            .into_inner();
         out.sync_all()
             .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+        stop.check()?;
         Ok(manifest)
-    })();
+    })()
+    .map_err(|e| stop.explain(e));
     let _ = std::fs::remove_file(&snapshot);
     match result {
         Ok(manifest) => {
