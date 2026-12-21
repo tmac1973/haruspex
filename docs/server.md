@@ -470,6 +470,15 @@ sealed in when the job has a passphrase, and keeps the newest few. On a server w
 whole instance, as `backup` does. Restore those with `import-user` or
 `restore`.
 
+An admin's Back up job can back up the whole server instead, so a
+scheduled `backup` needs no cron: set **What** to **The whole server** in
+the job's Back up section. It writes what `backup` writes, every user's
+data and every saved secret included (sealed with the job's passphrase),
+to any target the job can use: a folder on the server, SFTP, an S3 bucket
+or Google Drive, keeping the newest **Keep**. Restore one with `restore`
+as above, after downloading it from a remote target. A job whose owner
+stops being an admin fails rather than back up only their own data.
+
 ## Build and run
 
 ```bash

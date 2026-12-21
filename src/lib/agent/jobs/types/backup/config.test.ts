@@ -35,6 +35,7 @@ function sftpJob(over: Partial<BackupConfig['sftp']> = {}): BackupConfig {
 describe('backup config', () => {
 	it('starts with a week of backups to a folder, and no models', () => {
 		expect(backupDefaults()).toEqual({
+			what: 'mine',
 			target: 'folder',
 			sftp: sftpDefaults(),
 			s3: s3Defaults(),
@@ -50,6 +51,7 @@ describe('backup config', () => {
 	it('reads back what it writes, and ignores what it does not know', () => {
 		const c: BackupConfig = {
 			...sftpJob({ path: 'backups', port: 2222, keyPassphraseRef: 'ab-12' }),
+			what: 'server',
 			keep: 3,
 			withModels: true,
 			passphraseRef: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'
@@ -60,6 +62,8 @@ describe('backup config', () => {
 			''
 		);
 		expect(parseBackupConfig('{"target":"dropbox"}').target).toBe('folder');
+		expect(parseBackupConfig('{"what":"server"}').what).toBe('server');
+		expect(parseBackupConfig('{"what":"everyone"}').what).toBe('mine');
 		expect(parseBackupConfig('{"target":"drive"}').target).toBe('drive');
 		expect(parseBackupConfig('{"drive":{"tokenRef":"../etc"}}').drive.tokenRef).toBe('');
 		expect(parseBackupConfig('{"s3":{"secretKeyRef":"../etc"}}').s3.secretKeyRef).toBe('');

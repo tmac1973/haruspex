@@ -316,11 +316,40 @@ fn summary(
     out
 }
 
+/// Whose data the job backs up: `None` for the whole instance, else server
+/// user `user_id`'s own. Their job backs up theirs, unless its `what` is
+/// `server`, which only an admin's may be: the whole server, as
+/// `haruspex-server backup` makes it. The desktop and a server with no users
+/// always back up the whole instance.
+fn whose(
+    core: &HaruspexCore,
+    user_id: Option<&str>,
+    cfg: &Value,
+) -> Result<Option<String>, String> {
+    let Some(id) = user_id else {
+        return Ok(None);
+    };
+    if cfg.get("what").and_then(Value::as_str) != Some("server") {
+        return Ok(Some(id.to_string()));
+    }
+    let user = core.db.get_user(id)?.ok_or("This user was removed.")?;
+    if !user.admin {
+        return Err(
+            "Only an admin can back up the whole server. Set What to My data in the job's Back up \
+             section."
+                .into(),
+        );
+    }
+    Ok(None)
+}
+
 pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let cfg = ctx.type_config();
-    let user_id = ctx.scope.user_id().map(String::from);
-    let target = target(&ctx.core, user_id.as_deref(), &cfg, &ctx.job.working_dir)?;
+    // The job's own settings and secrets are its owner's, whatever it backs up.
+    let owner = ctx.scope.user_id().map(String::from);
+    let target = target(&ctx.core, owner.as_deref(), &cfg, &ctx.job.working_dir)?;
     let host = ctx.core.job_backup().ok_or("Backups can't be made here.")?;
+    let user_id = whose(&ctx.core, owner.as_deref(), &cfg)?;
     let request = BackupRequest {
         target,
         with_models: user_id.is_none()
@@ -328,7 +357,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
                 .get("withModels")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-        passphrase: passphrase(&ctx.core, user_id.as_deref(), &cfg)?,
+        passphrase: passphrase(&ctx.core, owner.as_deref(), &cfg)?,
         user_id,
         keep: keep(&cfg),
     };
@@ -518,6 +547,42 @@ mod tests {
         assert!(target(&core, None, &json!({ "target": "dropbox" }), "")
             .unwrap_err()
             .contains("can't back up to dropbox"));
+    }
+
+    #[test]
+    fn only_an_admin_backs_up_the_whole_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db =
+            std::sync::Arc::new(crate::db::InstanceDb::open(&tmp.path().join("i.db")).unwrap());
+        let admin = db.create_user("ada", "x", true, 0).unwrap();
+        let user = db.create_user("bob", "x", false, 0).unwrap();
+        let core = HaruspexCore::new(crate::HaruspexCoreConfig::headless(
+            db,
+            tmp.path().join("models"),
+        ));
+        let server = json!({ "what": "server" });
+        let mine = json!({ "what": "mine" });
+        assert_eq!(whose(&core, None, &server).unwrap(), None);
+        assert_eq!(whose(&core, None, &json!({})).unwrap(), None);
+        assert_eq!(whose(&core, Some(&admin.id), &server).unwrap(), None);
+        assert_eq!(
+            whose(&core, Some(&admin.id), &mine).unwrap().as_deref(),
+            Some(admin.id.as_str())
+        );
+        assert_eq!(
+            whose(&core, Some(&admin.id), &json!({}))
+                .unwrap()
+                .as_deref(),
+            Some(admin.id.as_str())
+        );
+        assert!(whose(&core, Some(&user.id), &server)
+            .unwrap_err()
+            .contains("Only an admin"));
+        assert_eq!(
+            whose(&core, Some(&user.id), &mine).unwrap().as_deref(),
+            Some(user.id.as_str())
+        );
+        assert!(whose(&core, Some("gone"), &server).is_err());
     }
 
     #[test]

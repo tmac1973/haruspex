@@ -18,6 +18,7 @@
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { hasOwnApp, readGoogleClientFile, signsInAtGoogle } from '#lib/stores/mcpOwnApp.ts';
 	import { signInKey } from '#lib/stores/mcpSuites.ts';
+	import { getSessionRole, isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
 	import { getSettings } from '#lib/stores/settings.ts';
 	import { deleteSecret, setSecret } from '#lib/stores/secrets.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -36,6 +37,12 @@
 	let testing = $state(false);
 	let tested = $state<string | null>(null);
 	let signingIn = $state(false);
+
+	/** An admin on a server with users may back up the whole server, not only their own data. */
+	const serverAdmin = (() => {
+		const role = getSessionRole();
+		return isAdminSession() && role.status === 'owner' && role.userId !== null;
+	})();
 
 	/** The Google Workspace card's own client, which the Drive sign-in can use. */
 	const workspaceApp: string | null = (() => {
@@ -210,6 +217,22 @@
 		}
 	}
 </script>
+
+{#if serverAdmin || cfg.what === 'server'}
+	<label class="field">
+		<span class="label">
+			What
+			<Tooltip
+				label="About What"
+				text="My data is yours alone, as haruspex-server export-user writes it. The whole server is every user's data and the server's settings, as haruspex-server backup writes it; restore it with haruspex-server restore."
+			/>
+		</span>
+		<select bind:value={cfg.what} aria-label="What to back up">
+			<option value="mine">My data</option>
+			<option value="server">The whole server</option>
+		</select>
+	</label>
+{/if}
 
 <label class="field">
 	<span class="label">
