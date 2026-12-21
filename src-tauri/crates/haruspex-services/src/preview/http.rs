@@ -86,13 +86,36 @@ async fn loopback(
         return plain(StatusCode::MISDIRECTED_REQUEST, "Wrong host.");
     }
     let inject = ctx.shared.keeps_console();
-    if inject {
-        if let Some(res) = bridge(&ctx.shared, &method, uri.path(), &body) {
-            return res;
+    let bridged = if inject {
+        bridge(&ctx.shared, &method, uri.path(), &body)
+    } else {
+        None
+    };
+    let mut res = match bridged {
+        Some(res) => res,
+        None => {
+            let csp = ctx.shared.frame_ancestors;
+            respond(&ctx.shared, &method, uri.path(), csp, false, inject).await
         }
-    }
-    let csp = ctx.shared.frame_ancestors;
-    respond(&ctx.shared, &method, uri.path(), csp, false, inject).await
+    };
+    embeddable(res.headers_mut());
+    res
+}
+
+/// Lets the app's window frame a response. The window is cross-origin
+/// isolated (`Cross-Origin-Embedder-Policy: credentialless`), and Chromium
+/// (WebView2) then shows a cross-origin frame only when its response allows
+/// any origin to embed it and opts in to the same isolation. WebKit doesn't
+/// check, which is why the page always showed on Linux and macOS.
+fn embeddable(h: &mut HeaderMap) {
+    h.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("cross-origin"),
+    );
+    h.insert(
+        "cross-origin-embedder-policy",
+        HeaderValue::from_static("credentialless"),
+    );
 }
 
 /// The console bridge's script and the lines it sends, or `None` for any
@@ -251,6 +274,43 @@ mod tests {
         assert_eq!(r.headers()["content-type"], "text/html; charset=utf-8");
         assert_eq!(r.text().await.unwrap(), "<p>x</p>");
         server.stop("t");
+    }
+
+    #[tokio::test]
+    async fn every_answer_may_be_framed_by_a_cross_origin_isolated_window() {
+        let (_dir, server, base) = serving().await;
+        let console = PreviewServer::default().with_console();
+        let dir = site();
+        let url = console
+            .serve("c", &dir.path().to_string_lossy(), "site/index.html")
+            .await
+            .unwrap();
+        let script = format!(
+            "{}{}",
+            url.trim_end_matches("site/index.html"),
+            super::console::SCRIPT_PATH
+        );
+        for url in [
+            format!("{base}site/index.html"),
+            format!("{base}site/css/a.css"),
+            format!("{base}site/nope.html"),
+            format!("{base}.env"),
+            script,
+        ] {
+            let r = reqwest::get(&url).await.unwrap();
+            assert_eq!(
+                r.headers()["cross-origin-resource-policy"],
+                "cross-origin",
+                "{url}"
+            );
+            assert_eq!(
+                r.headers()["cross-origin-embedder-policy"],
+                "credentialless",
+                "{url}"
+            );
+        }
+        server.stop("t");
+        console.stop("c");
     }
 
     #[tokio::test]
@@ -416,6 +476,9 @@ mod tests {
         assert!(!WEB_CSP.contains("allow-same-origin"));
         assert_eq!(r.headers()["access-control-allow-origin"], "*");
         assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+        // A browser's page isn't cross-origin isolated: the site keeps its
+        // own embedding rules.
+        assert!(r.headers().get("cross-origin-embedder-policy").is_none());
         assert_eq!(r.text().await.unwrap(), "<p>x</p>");
 
         let css = page.replace("index.html", "css/a.css");

@@ -98,9 +98,6 @@ describe('the Web preview', function () {
 	let project = '';
 
 	before(function () {
-		// WebView2 blocks the page in the preview window's frame (#2027); the
-		// picture itself works there, of the blocked page.
-		if (process.platform === 'win32') this.skip();
 		base = mkdtempSync(join(tmpdir(), 'haruspex-e2e-preview-'));
 		project = join(base, 'project');
 		mkdirSync(join(project, 'site'), { recursive: true });
