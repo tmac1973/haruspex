@@ -165,7 +165,7 @@
 	import { listenForSendToChat } from '#lib/editor/chatBridge.ts';
 	import { getActiveConversation, sendMessage } from '#lib/stores/chat.svelte.ts';
 	import { getActiveShellSession } from '#lib/stores/shell.svelte.ts';
-	import { isDetachedRoute, rendersAgentModals } from '#lib/windowRoutes.ts';
+	import { isDetachedRoute, isPageOnlyRoute, rendersAgentModals } from '#lib/windowRoutes.ts';
 	import { listenForMcpToolChanges } from '#lib/stores/mcpServers.svelte.ts';
 	import { startMcpAtLaunch } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -201,6 +201,8 @@
 	// routes/editor).
 	const codeWindow = $derived(page.route.id === '/code/[id]');
 	const detached = $derived(isDetachedRoute(page.route.id));
+	/** A preview or print window: none of the start-up below the DOM helpers. */
+	const pageOnly = $derived(isPageOnlyRoute(page.route.id));
 	/**
 	 * The desktop window. A browser (Remote control) gets its data from core;
 	 * this computer's own work (background tasks, MCP servers, watchers,
@@ -225,49 +227,53 @@
 	// Windows: hand Rust Settings → Code's PowerShell choice before any command
 	// runs (a Code turn hands it again as it starts).
 	onMount(() => {
-		if (desktop) void agentPowershell();
+		if (desktop && !pageOnly) void agentPowershell();
 	});
 	onMount(() => {
-		if (desktop) void loadScratchRoot();
+		if (desktop && !pageOnly) void loadScratchRoot();
 	});
 
 	// Whether ffmpeg and melt are here decides whether the video tools are
 	// offered; the registry asks synchronously, so look once now.
-	onMount(
-		() =>
-			void refreshVideoBinaries().catch((e: unknown) =>
-				console.warn('Could not probe video binaries:', errMessage(e))
-			)
-	);
+	onMount(() => {
+		if (pageOnly) return;
+		void refreshVideoBinaries().catch((e: unknown) =>
+			console.warn('Could not probe video binaries:', errMessage(e))
+		);
+	});
 	// The saved voices, so the prompt can name them.
-	onMount(() => void refreshSavedVoices());
+	onMount(() => {
+		if (!pageOnly) void refreshSavedVoices();
+	});
 	// The bundled ffmpeg, ffprobe and melt are on the model's PATH while the
 	// video tools are on, however the switch was changed (Settings, the
 	// remote API, another window).
 	let shimsFor: boolean | null = null;
 	$effect(() => {
 		const on = getLiveSettings().videoEditingEnabled;
-		if (desktop && on !== shimsFor) {
+		if (desktop && !pageOnly && on !== shimsFor) {
 			shimsFor = on;
 			void syncMediaShims();
 		}
 	});
 	// Memory does nothing until it knows the embedding model is on disk.
-	onMount(() => void initMemory());
+	onMount(() => {
+		if (!pageOnly) void initMemory();
+	});
 	// A count shown anywhere follows the memories core saves on its own.
-	onMount(() => watchCoreMemoryChanges());
+	onMount(() => (pageOnly ? undefined : watchCoreMemoryChanges()));
 	// Core names a Code session after its first turn.
-	onMount(() => watchCoreSessionTitles());
+	onMount(() => (pageOnly ? undefined : watchCoreSessionTitles()));
 	// A Code session's PR badge, in every window and in a browser.
-	onMount(() => watchCorePrRows());
-	onMount(() => watchCoreNoticeTurns());
+	onMount(() => (pageOnly ? undefined : watchCorePrRows()));
+	onMount(() => (pageOnly ? undefined : watchCoreNoticeTurns()));
 	// A browser follows background tasks over core's events.
-	onMount(() => watchCoreTaskChanges());
+	onMount(() => (pageOnly ? undefined : watchCoreTaskChanges()));
 	// Background tasks report progress and their end as events; every window
 	// listens, and the one holding the conversation or session that started a
 	// task tells it.
 	onMount(() => {
-		if (!desktop) return;
+		if (!desktop || pageOnly) return;
 		void initTasks().catch((e: unknown) =>
 			console.warn('Could not initialize background tasks:', errMessage(e))
 		);
@@ -275,14 +281,14 @@
 	// The main window does the background tasks the frontend follows (a picture
 	// drawn after its turn), and picks up the ones a restart cut short.
 	onMount(() => {
-		if (!desktop) return;
+		if (!desktop || pageOnly) return;
 		void startTaskRunner().catch((e: unknown) =>
 			console.warn('Could not start background task runner:', errMessage(e))
 		);
 	});
 	// The upscaler lists start from the upscalers the models' servers have, once.
 	onMount(() => {
-		if (desktop) seedAllUpscalers();
+		if (desktop && !pageOnly) seedAllUpscalers();
 	});
 
 	// A model call waiting out a rate limit on the one provider it can use
@@ -324,20 +330,23 @@
 	});
 
 	onMount(() => {
-		if (desktop) void startEngine();
+		if (desktop && !pageOnly) void startEngine();
 	});
-	onMount(() => void initWebviewExecutor());
+	onMount(() => {
+		if (!pageOnly) void initWebviewExecutor();
+	});
 	// Settings another device changed: every window reads them again, and
 	// the main window applies an inference change to the local server.
 	onMount(() => {
-		if (desktop) return followSettingsChangedElsewhere(!detached);
+		// A preview or print window follows its own settings (`followSettingsStorage`).
+		if (desktop && !pageOnly) return followSettingsChangedElsewhere(!detached);
 	});
 	onMount(() => {
 		if (!isTauriRuntime()) {
 			void resolveSessionRole();
 		}
 		// The Playwright mock build has no core to listen to.
-		if (typeof window !== 'undefined' && !('__e2e' in window)) {
+		if (!pageOnly && typeof window !== 'undefined' && !('__e2e' in window)) {
 			void startCoreEventBridge();
 			// The job runs haruspex-core owns.
 			const driver = new CoreJobRunsDriver({
@@ -363,12 +372,7 @@
 		// An editor or preview window has no agent, so no use for the servers,
 		// and a Code session's tools don't include them. They run on this
 		// computer, started by its own window, never a browser's.
-		if (
-			!desktop ||
-			page.route.id === '/editor' ||
-			page.route.id === '/preview' ||
-			page.route.id === '/code/[id]'
-		)
+		if (!desktop || pageOnly || page.route.id === '/editor' || page.route.id === '/code/[id]')
 			return;
 		// Interrupted updates are put right before anything starts.
 		void startMcpAtLaunch();
@@ -534,7 +538,7 @@
 	// maybeFlushPendingRestart reads the queue count + pending state
 	// synchronously, so this effect tracks both as dependencies.
 	$effect(() => {
-		if (desktop) void maybeFlushPendingRestart();
+		if (desktop && !pageOnly) void maybeFlushPendingRestart();
 	});
 
 	// Settings → Cameras' ambient log: the main window keeps Rust's watchers

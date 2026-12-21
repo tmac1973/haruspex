@@ -23,3 +23,13 @@ export function isDetachedRoute(routeId: string | null): boolean {
 export function rendersAgentModals(routeId: string | null): boolean {
 	return routeId === '/shell/[id]' || routeId === '/code/[id]';
 }
+
+/**
+ * Windows that show one page and run no agent: a preview and a print window.
+ * They take the layout's theme, zoom and link handling, and none of its
+ * start-up (memory, voices, the job runner, core's events…), which their
+ * command lists refuse anyway (`src-tauri/acl/`).
+ */
+export function isPageOnlyRoute(routeId: string | null): boolean {
+	return routeId === '/preview' || routeId === '/print';
+}
