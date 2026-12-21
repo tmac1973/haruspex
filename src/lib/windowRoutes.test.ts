@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDetachedRoute, rendersAgentModals } from './windowRoutes';
+import { isDetachedRoute, isPageOnlyRoute, rendersAgentModals } from './windowRoutes';
 
 describe('window routes', () => {
 	it('treats detached Shell, Code and editor windows as detached', () => {
@@ -13,5 +13,12 @@ describe('window routes', () => {
 		expect(rendersAgentModals('/code/[id]')).toBe(true);
 		expect(rendersAgentModals('/editor')).toBe(false);
 		expect(rendersAgentModals('/preview')).toBe(false);
+	});
+
+	it('starts nothing in preview and print windows, which run no agent', () => {
+		expect(isPageOnlyRoute('/preview')).toBe(true);
+		expect(isPageOnlyRoute('/print')).toBe(true);
+		for (const id of ['/', '/editor', '/shell/[id]', '/code/[id]', null])
+			expect(isPageOnlyRoute(id)).toBe(false);
 	});
 });
