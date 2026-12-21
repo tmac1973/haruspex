@@ -2,7 +2,6 @@ import { messageText, type ChatMessage, type Usage } from '#lib/api.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
-import { markStepsStopped } from '#lib/agent/steps.ts';
 import { computeMessageStats } from '#lib/stores/chat.svelte.ts';
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import {
@@ -14,7 +13,7 @@ import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 import { folderExists } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { attachCoreCodeTurn, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
-import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
+import { stepsToKeep, type CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { branchSeen } from '#lib/code/git.ts';
@@ -363,11 +362,8 @@ function unsendTurn(
 }
 
 function keepSteps(host: CodeSessionHost, result: CodeTurnResult, answerIndex: number): void {
-	const stopped = result.outcome === 'aborted';
-	const at = answerIndex >= 0 ? answerIndex : stopped ? host.messages.length - 1 : -1;
-	if (at < 0 || result.added.length === 0 || host.searchSteps.length === 0) return;
-	const steps = stopped ? markStepsStopped(host.searchSteps) : host.searchSteps;
-	host.messageSteps = { ...host.messageSteps, [at]: steps };
+	const kept = stepsToKeep(result, host.searchSteps, answerIndex, host.messages.length - 1);
+	if (kept) host.messageSteps = { ...host.messageSteps, [kept.at]: kept.steps };
 }
 
 function commitTurnResult(

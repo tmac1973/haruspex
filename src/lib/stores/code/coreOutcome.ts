@@ -8,7 +8,9 @@
  * The loop's own prompts to the model are left out.
  */
 import { messageText, type ChatMessage } from '#lib/api.ts';
-import type { AgentStopReason, SteeringMessage } from '#lib/agent/turnTypes.ts';
+import type { AgentStopReason, SearchStep, SteeringMessage } from '#lib/agent/turnTypes.ts';
+import { markStepsStopped } from '#lib/agent/steps.ts';
+import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import { buildWriteDiff, type FileDiff } from '#lib/code/diff.ts';
 import type { CodeFileChange } from '#lib/ipc/gen/CodeFileChange.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
@@ -158,6 +160,30 @@ export function turnResultFromOutcome(
 		stopReason: stopReasonOf(outcome),
 		undeliveredSteering: undelivered(outcome)
 	};
+}
+
+/**
+ * Where a turn's steps stay once it ends, and as what: on its answer, or,
+ * for a turn stopped or failed before it answered, on its last call
+ * (`lastAt`), with any step still running marked as ended. A failed turn
+ * kept nothing before, so the view lost every step since its opening
+ * message (#2007).
+ */
+export function stepsToKeep(
+	result: Pick<CodeTurnResult, 'outcome' | 'added'>,
+	steps: SearchStep[],
+	answerAt: number,
+	lastAt: number
+): { at: number; steps: SearchStep[] } | null {
+	const ended =
+		result.outcome === 'aborted'
+			? STOPPED_STEP_RESULT
+			: result.outcome === 'error'
+				? FAILED_STEP_RESULT
+				: null;
+	const at = answerAt >= 0 ? answerAt : ended ? lastAt : -1;
+	if (at < 0 || result.added.length === 0 || steps.length === 0) return null;
+	return { at, steps: ended ? markStepsStopped(steps, ended) : steps };
 }
 
 /**

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '#lib/api.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
+import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import {
@@ -8,6 +10,7 @@ import {
 	collectTurnMessages,
 	fileDiffOf,
 	STOPPED_CALL_RESULT,
+	stepsToKeep,
 	stopReasonOf,
 	turnResultFromOutcome
 } from '#lib/stores/code/coreOutcome.ts';
@@ -144,6 +147,39 @@ describe('turnResultFromOutcome', () => {
 		const turn = turnResultFromOutcome(null, '', { how: 'error', message: 'no such session' });
 		expect(turn.added).toEqual([]);
 		expect(turn.undeliveredSteering).toEqual([]);
+	});
+});
+
+describe('stepsToKeep', () => {
+	const added: ChatMessage[] = [
+		{ role: 'assistant', content: '', tool_calls: [] },
+		{ role: 'tool', content: 'text', tool_call_id: 'c1' }
+	];
+	const steps: SearchStep[] = [
+		{ id: 'c1', toolName: 'fs_read_text', query: 'a', status: 'done', result: 'text' },
+		{ id: 'c2', toolName: 'run_command', query: 'git status', status: 'running' }
+	];
+
+	it("keeps a failed turn's steps on its last call, the running one ended", () => {
+		const kept = stepsToKeep({ outcome: 'error', added }, steps, -1, 4);
+		expect(kept?.at).toBe(4);
+		expect(kept?.steps[0]).toEqual(steps[0]);
+		expect(kept?.steps[1]).toMatchObject({ status: 'done', result: FAILED_STEP_RESULT });
+	});
+
+	it("keeps a stopped turn's steps on its last call, as stopped by the user", () => {
+		const kept = stepsToKeep({ outcome: 'aborted', added }, steps, -1, 4);
+		expect(kept?.at).toBe(4);
+		expect(kept?.steps[1]).toMatchObject({ status: 'done', result: STOPPED_STEP_RESULT });
+	});
+
+	it("keeps a finished turn's steps on its answer as they are", () => {
+		expect(stepsToKeep({ outcome: 'complete', added }, steps, 5, 5)).toEqual({ at: 5, steps });
+	});
+
+	it('keeps nothing when the turn added nothing or made no calls', () => {
+		expect(stepsToKeep({ outcome: 'error', added: [] }, steps, -1, 4)).toBeNull();
+		expect(stepsToKeep({ outcome: 'error', added }, [], -1, 4)).toBeNull();
 	});
 });
 
