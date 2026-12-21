@@ -7,11 +7,11 @@
 	 */
 	import { onDestroy } from 'svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
-	import { enqueue, getActiveRunForJob } from '#lib/agent/jobs/runner.svelte.ts';
+	import { getActiveRunForJob } from '#lib/agent/jobs/runner.svelte.ts';
+	import { backingUp, backUpNow, onBackUpEnd } from '#lib/backup/backUpNow.svelte.ts';
 	import {
 		backupJobs,
 		backupPlace,
-		describeRunEnd,
 		listBackups,
 		restoreFromRemote,
 		type BackupPlace,
@@ -23,13 +23,9 @@
 		restoreAndRestart,
 		type BackupSummary
 	} from '#lib/backup/restore.ts';
-	import { getJobRun } from '#lib/stores/jobRuns.svelte.ts';
 	import { getJob, getJobs, loadJobs, type JobSummary } from '#lib/stores/jobs.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
-
-	/** How often a Back up now run started here is checked until it ends. */
-	const RUN_POLL_MS = 1500;
 
 	let busy = $state(false);
 	let picked = $state<BackupSummary | null>(null);
@@ -42,9 +38,6 @@
 	let lists = $state<Record<number, BackupSummary[] | string>>({});
 	/** Where each job backs up to, once its settings are read. */
 	let places = $state<Record<number, BackupPlace>>({});
-	/** The Back up now run started here for each job, until it ends. */
-	let started = $state<Record<number, number>>({});
-	const timers: Record<number, ReturnType<typeof setInterval>> = {};
 	/** The jobs whose folder has been listed, or is being. */
 	const listed: Record<number, true> = {};
 
@@ -61,9 +54,12 @@
 		}
 	});
 
-	onDestroy(() => {
-		for (const t of Object.values(timers)) clearInterval(t);
+	// A Back up now run that ends while this is open lists the job's backups again.
+	const stopListening = onBackUpEnd((jobId) => {
+		const job = jobs.find((j) => j.id === jobId);
+		if (job) void refresh(job);
 	});
+	onDestroy(stopListening);
 
 	async function refresh(job: JobSummary) {
 		const full = await getJob(job.id);
@@ -76,30 +72,8 @@
 		}
 	}
 
-	async function backUpNow(job: JobSummary) {
-		const runId = await enqueue(job.id);
-		if (runId === null) {
-			showToast(`${job.name}: the backup didn't start.`, { kind: 'error' });
-			return;
-		}
-		started[job.id] = runId;
-		timers[job.id] = setInterval(() => void check(job, runId), RUN_POLL_MS);
-	}
-
-	async function check(job: JobSummary, runId: number) {
-		const run = await getJobRun(runId);
-		const said = run && describeRunEnd(run, job.name);
-		// A slower check of the same run may land after the one that said it.
-		if (!said || started[job.id] !== runId) return;
-		clearInterval(timers[job.id]);
-		delete timers[job.id];
-		delete started[job.id];
-		showToast(said.text, { kind: said.ok ? 'success' : 'error' });
-		await refresh(job);
-	}
-
 	function running(job: JobSummary): boolean {
-		return job.id in started || getActiveRunForJob(job.id) !== null;
+		return backingUp(job.id) || getActiveRunForJob(job.id) !== null;
 	}
 
 	function pick(backup: BackupSummary, place: BackupPlace | null = null) {
