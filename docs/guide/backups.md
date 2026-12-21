@@ -28,7 +28,7 @@ It leaves out what can be fetched again: models, MCP server installs, speech voi
 
 Saved secrets, such as API keys, account passwords and MCP sign-ins, go in only when the job has a **Passphrase**. They're sealed with it inside the backup, and a restore needs it to put them back. Without a passphrase they're left out, and you enter them again after a restore.
 
-The passphrase is kept in the system keychain (or Haruspex's encrypted file), never in the job's settings. Keep a copy somewhere safe: nobody can open the sealed secrets without it. **Remove** stops putting secrets in. A server user's backup holds only their own secrets.
+The passphrase is kept in the system keychain (or Haruspex's encrypted file), never in the job's settings. Keep a copy somewhere safe: nobody can open the sealed secrets without it. **Remove** stops putting secrets in. Deleting the job deletes its passphrase too. A server user's backup holds only their own secrets.
 
 ## On a server
 
