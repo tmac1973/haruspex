@@ -37,6 +37,22 @@ export function markStepsStopped(
 }
 
 /**
+ * Where the steps of a turn that ended with no answer (it failed, or was
+ * stopped before it wrote anything) stay: on the user message it answered,
+ * the last in the thread, any step still running ended with `result`. None
+ * when there are no steps, or the thread does not end with a user message.
+ */
+export function unansweredSteps(
+	messages: { role: string }[],
+	steps: SearchStep[],
+	result: string
+): { at: number; steps: SearchStep[] } | null {
+	const at = messages.length - 1;
+	if (steps.length === 0 || messages[at]?.role !== 'user') return null;
+	return { at, steps: markStepsStopped(steps, result) };
+}
+
+/**
  * Return a new steps array with `status` as the running step's transient
  * status line ("Drawing… 12 s"), shown until the step is done.
  */

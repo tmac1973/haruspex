@@ -575,6 +575,10 @@
 								? () => void retryAnswer(i)
 								: undefined}
 						/>
+						{#if msg.role === 'user' && activeConversation.messageSteps[i]?.length}
+							<!-- A turn that failed or was stopped before it answered. -->
+							<SearchStepComponent steps={activeConversation.messageSteps[i]} />
+						{/if}
 						{#if activeConversation.messageStops?.[i]}
 							<StopIndicator
 								reason={activeConversation.messageStops[i]}

@@ -10,6 +10,7 @@ import {
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
+import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -59,6 +60,7 @@ import {
 } from '#lib/stores/chat/conversations.ts';
 import {
 	commitPartialOnAbort,
+	keepUnansweredSteps,
 	finalizeUserTurn,
 	resetTurnState,
 	sendableConversation,
@@ -142,8 +144,11 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 		await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
 	} catch (e) {
 		if (isAbortError(e)) {
-			commitPartialOnAbort(conversation, run, turnStats);
+			if (!commitPartialOnAbort(conversation, run, turnStats)) {
+				keepUnansweredSteps(conversation, STOPPED_STEP_RESULT);
+			}
 		} else {
+			keepUnansweredSteps(conversation, FAILED_STEP_RESULT);
 			handleTurnError(run, e);
 		}
 	} finally {
