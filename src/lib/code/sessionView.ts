@@ -115,6 +115,9 @@ export interface CodeSessionView {
 	setSessionHelperConfig?: S['setSessionHelperConfig'];
 	readonly mcpServers?: S['mcpServers'];
 	setSessionMcpServers?: S['setSessionMcpServers'];
+	/** Whether its file tools reach outside its folder; null: Settings → Code. */
+	readonly outsideFolder?: S['outsideFolder'];
+	setOutsideFolder?: S['setOutsideFolder'];
 	readonly agentsMd?: S['agentsMd'];
 	/** Stop reading the project's AGENTS.md (the owner untrusted it). */
 	ignoreProject?: S['ignoreProject'];

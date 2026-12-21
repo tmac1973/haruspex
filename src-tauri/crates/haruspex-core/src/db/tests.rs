@@ -2994,6 +2994,44 @@ fn code_session_mcp_servers_is_patched_apart_and_follows_a_fork() {
 }
 
 #[test]
+fn code_session_outside_folder_is_patched_apart_and_follows_a_fork() {
+    let db = test_db();
+    let dir = TempDir::new("outside-folder");
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
+    // Unset: Settings → Code decides.
+    assert_eq!(s.outside_folder, None);
+
+    let patch: CodeSessionMetaPatch =
+        serde_json::from_value(serde_json::json!({ "outsideFolder": true })).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
+    assert_eq!(row.outside_folder, Some(true));
+    assert_eq!(row.mcp_servers, None);
+
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
+    assert_eq!(fork.outside_folder, Some(true));
+
+    // A patch that names something else leaves it alone.
+    let patch: CodeSessionMetaPatch =
+        serde_json::from_value(serde_json::json!({ "title": "x" })).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(
+        db.user().load_code_session(&s.id).unwrap().outside_folder,
+        Some(true)
+    );
+
+    let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"outsideFolder":null}"#).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(
+        db.user().load_code_session(&s.id).unwrap().outside_folder,
+        None
+    );
+}
+
+#[test]
 fn fork_thread_drops_the_usage_count() {
     let thread = serde_json::json!({
         "version": 1,

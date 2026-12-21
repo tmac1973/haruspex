@@ -29,6 +29,7 @@ import { initTasks } from '#lib/tasks/store.svelte.ts';
 import {
 	decodeAgentBranch,
 	updateCodeSessionMeta,
+	type CodeSessionMetaPatch,
 	type CodeSessionRecord,
 	type SessionHelperConfig
 } from '#lib/code/db.ts';
@@ -80,6 +81,25 @@ export function setOnSessionConstructed(hook: () => void): void {
 	onConstructedHook = hook;
 }
 
+/** The header fields a session saves as they change (`saveMeta`). */
+type MetaField = 'backend' | 'effort' | 'helpers' | 'helperConfig' | 'mcpServers' | 'outsideFolder';
+
+/** Change one header field now, and put it back if saving it fails. */
+async function saveMeta<K extends MetaField>(
+	session: CodeSession,
+	key: K,
+	value: CodeSession[K]
+): Promise<void> {
+	const prev = session[key];
+	session[key] = value;
+	try {
+		await updateCodeSessionMeta(session.id, { [key]: value } as CodeSessionMetaPatch);
+	} catch (e) {
+		session[key] = prev;
+		throw e;
+	}
+}
+
 export class CodeSession implements CodeSessionView, CodeSessionHost {
 	readonly id: string;
 	readonly capabilities = ALL_CAPABILITIES;
@@ -97,6 +117,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	helpers = $state<string[] | null>(null);
 	helperConfig = $state<SessionHelperConfig | null>(null);
 	mcpServers = $state<string[] | null>(null);
+	outsideFolder = $state<boolean | null>(null);
 	messages = $state<ChatMessage[]>([]);
 	messageSteps = $state<Record<number, SearchStep[]>>({});
 	subtaskNotices: string[] = [];
@@ -174,6 +195,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.helpers = record.helpers;
 		this.helperConfig = record.helperConfig;
 		this.mcpServers = record.mcpServers;
+		this.outsideFolder = record.outside_folder ?? null;
 		const thread = decodeCodeSession(record.thread);
 		if (thread) {
 			this.messages = thread.messages;
@@ -327,60 +349,13 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		return p;
 	};
 
-	setBackend = async (backend: BackendOverride | null): Promise<void> => {
-		const prev = this.backend;
-		this.backend = backend;
-		try {
-			await updateCodeSessionMeta(this.id, { backend });
-		} catch (e) {
-			this.backend = prev;
-			throw e;
-		}
-	};
-
-	setEffort = async (effort: string | null): Promise<void> => {
-		const prev = this.effort;
-		this.effort = effort;
-		try {
-			await updateCodeSessionMeta(this.id, { effort });
-		} catch (e) {
-			this.effort = prev;
-			throw e;
-		}
-	};
-
-	setSessionHelpers = async (ids: string[] | null): Promise<void> => {
-		const prev = this.helpers;
-		this.helpers = ids;
-		try {
-			await updateCodeSessionMeta(this.id, { helpers: ids });
-		} catch (e) {
-			this.helpers = prev;
-			throw e;
-		}
-	};
-
-	setSessionHelperConfig = async (config: SessionHelperConfig | null): Promise<void> => {
-		const prev = this.helperConfig;
-		this.helperConfig = config;
-		try {
-			await updateCodeSessionMeta(this.id, { helperConfig: config });
-		} catch (e) {
-			this.helperConfig = prev;
-			throw e;
-		}
-	};
-
-	setSessionMcpServers = async (ids: string[] | null): Promise<void> => {
-		const prev = this.mcpServers;
-		this.mcpServers = ids;
-		try {
-			await updateCodeSessionMeta(this.id, { mcpServers: ids });
-		} catch (e) {
-			this.mcpServers = prev;
-			throw e;
-		}
-	};
+	setBackend = (backend: BackendOverride | null) => saveMeta(this, 'backend', backend);
+	setEffort = (effort: string | null) => saveMeta(this, 'effort', effort);
+	setSessionHelpers = (ids: string[] | null) => saveMeta(this, 'helpers', ids);
+	setSessionHelperConfig = (config: SessionHelperConfig | null) =>
+		saveMeta(this, 'helperConfig', config);
+	setSessionMcpServers = (ids: string[] | null) => saveMeta(this, 'mcpServers', ids);
+	setOutsideFolder = (on: boolean | null) => saveMeta(this, 'outsideFolder', on);
 
 	rename = async (title: string): Promise<void> => {
 		const next = title.trim();

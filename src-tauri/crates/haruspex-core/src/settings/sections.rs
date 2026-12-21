@@ -246,6 +246,7 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         "codeCustomSystemPrompt"
         | "skills"
         | "codeAutoApprove"
+        | "codeOutsideFolder"
         | "codePrFixTries"
         | "codeRunCommandTimeoutSecs"
         | "codeCommandExec"

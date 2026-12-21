@@ -55,6 +55,8 @@ export interface CodeSessionMetaPatch {
 	helperConfig?: SessionHelperConfig | null;
 	/** Null puts the session back on the Code defaults in Settings → MCP servers. */
 	mcpServers?: string[] | null;
+	/** Whether its file tools reach outside its folder; null: Settings → Code. */
+	outsideFolder?: boolean | null;
 }
 
 /** A stored backend that no longer parses falls back to the global one. */
@@ -245,6 +247,7 @@ export function updateCodeSessionMeta(id: string, patch: CodeSessionMetaPatch): 
 	if (patch.mcpServers !== undefined) {
 		wire.mcpServers = patch.mcpServers === null ? null : JSON.stringify(patch.mcpServers);
 	}
+	if (patch.outsideFolder !== undefined) wire.outsideFolder = patch.outsideFolder;
 	return rpc.code_session_update_meta({ id, patch: wire });
 }
 

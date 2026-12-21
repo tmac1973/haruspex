@@ -228,6 +228,7 @@ export const defaults: AppSettings = {
 	shellSidebarWidth: 480,
 	shellFullAccessDefault: false,
 	codeAutoApprove: false,
+	codeOutsideFolder: false,
 	codePrFixTries: 3,
 	codeRunCommandTimeoutSecs: 30,
 	codeCommandExec: 'auto',

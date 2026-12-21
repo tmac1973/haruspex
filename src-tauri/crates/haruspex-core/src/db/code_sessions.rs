@@ -101,6 +101,9 @@ pub struct CodeSessionRow {
     /// JSON array of MCP server ids this session offers; `null` means the
     /// servers with Code enabled in Settings → MCP servers.
     pub mcp_servers: Option<String>,
+    /// Whether the agent's file tools may reach outside `root`; `null` means
+    /// Settings → Code → Files outside the folder.
+    pub outside_folder: Option<bool>,
 }
 
 /// A header edit. Each field is three-state: absent leaves the column alone,
@@ -128,6 +131,9 @@ pub struct CodeSessionMetaPatch {
     #[serde(default, deserialize_with = "present")]
     #[ts(optional = nullable)]
     pub mcp_servers: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
+    pub outside_folder: Option<Option<bool>>,
 }
 
 /// Marks a field that was present in the payload, `null` included, so
@@ -142,7 +148,8 @@ where
 
 const ROW_COLUMNS: &str = "id, title, root, backend, reasoning_effort, thread, \
      forked_from, forked_at, created_at, updated_at, read_only, worktree, \
-     notices_seen_at, agent_branch, wsl_distro, helpers, helper_config, mcp_servers";
+     notices_seen_at, agent_branch, wsl_distro, helpers, helper_config, mcp_servers, \
+     outside_folder";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionRow> {
     Ok(CodeSessionRow {
@@ -164,6 +171,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionRow> {
         helpers: row.get(15)?,
         helper_config: row.get(16)?,
         mcp_servers: row.get(17)?,
+        outside_folder: row.get(18)?,
     })
 }
 
@@ -384,6 +392,7 @@ impl UserDb {
             helpers: None,
             helper_config: None,
             mcp_servers: None,
+            outside_folder: None,
         };
         self.insert_code_session(&row)?;
         Ok(row)
@@ -394,7 +403,7 @@ impl UserDb {
         conn.execute(
             &format!(
                 "INSERT INTO code_sessions ({ROW_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
             ),
             params![
                 row.id,
@@ -414,7 +423,8 @@ impl UserDb {
                 row.wsl_distro,
                 row.helpers,
                 row.helper_config,
-                row.mcp_servers
+                row.mcp_servers,
+                row.outside_folder
             ],
         )
         .map_err(|e| format!("Code session create failed: {e}"))?;
@@ -473,7 +483,8 @@ impl UserDb {
                     reasoning_effort = CASE WHEN ?5 THEN ?6 ELSE reasoning_effort END,
                     helpers = CASE WHEN ?7 THEN ?8 ELSE helpers END,
                     helper_config = CASE WHEN ?9 THEN ?10 ELSE helper_config END,
-                    mcp_servers = CASE WHEN ?11 THEN ?12 ELSE mcp_servers END
+                    mcp_servers = CASE WHEN ?11 THEN ?12 ELSE mcp_servers END,
+                    outside_folder = CASE WHEN ?13 THEN ?14 ELSE outside_folder END
                  WHERE id = ?1",
                 params![
                     id,
@@ -487,7 +498,9 @@ impl UserDb {
                     patch.helper_config.is_some(),
                     patch.helper_config.clone().flatten(),
                     patch.mcp_servers.is_some(),
-                    patch.mcp_servers.clone().flatten()
+                    patch.mcp_servers.clone().flatten(),
+                    patch.outside_folder.is_some(),
+                    patch.outside_folder.flatten()
                 ],
             )
             .map_err(|e| format!("Code session update failed: {e}"))?;
@@ -608,6 +621,7 @@ impl UserDb {
             helpers: source.helpers,
             helper_config: source.helper_config,
             mcp_servers: source.mcp_servers,
+            outside_folder: source.outside_folder,
         };
         self.insert_code_session(&row)?;
         self.copy_code_session_images(id, &row.id)?;

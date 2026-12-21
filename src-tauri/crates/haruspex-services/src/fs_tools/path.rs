@@ -99,7 +99,8 @@ pub struct DirListing {
 }
 
 /// Resolve a path a tool was given within a working directory, which it may
-/// not leave by `..`, an absolute path or a link. The path may name something
+/// not leave by `..`, an absolute path or a link, unless the tool call was let
+/// out of its folder (`path_util::with_folder_unconfined`). The path may name something
 /// that doesn't exist yet, for a write. The rule is core's
 /// (`haruspex_core::path_util::resolve_within`); here it also reaches the
 /// model's scratch folder and a WSL session's share.
@@ -113,6 +114,9 @@ pub fn resolve_in_workdir(workdir: &Path, rel_path: &str) -> Result<PathBuf, Str
     // A WSL Code session's root, as its distro's share: checked as Linux paths.
     #[cfg(windows)]
     if let Some((distro, root)) = wsl::parse_wsl_unc(&workdir.to_string_lossy()) {
+        if haruspex_core::path_util::folder_unconfined() {
+            return wsl::resolve_in_distro(&distro, &root, rel_path);
+        }
         return wsl::resolve_in_share(&distro, &root, rel_path);
     }
     resolve_within(workdir, rel_path)

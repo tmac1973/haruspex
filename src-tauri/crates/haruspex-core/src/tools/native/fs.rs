@@ -113,7 +113,12 @@ pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf,
     // A WSL session's folder, as its distro's share: checked as Linux paths,
     // with links resolved inside the distro.
     if let Some((distro, root)) = crate::wsl_path::parse_wsl_unc(&base.to_string_lossy()) {
-        return crate::wsl_path::resolve_in_share(&distro, &root, raw).map_err(|e| {
+        let resolved = if crate::path_util::folder_unconfined() {
+            crate::wsl_path::resolve_in_distro(&distro, &root, raw)
+        } else {
+            crate::wsl_path::resolve_in_share(&distro, &root, raw)
+        };
+        return resolved.map_err(|e| {
             if e == crate::wsl_path::ESCAPES {
                 format!("Error: {e}: '{raw}' is outside '{root}'")
             } else {
@@ -556,6 +561,34 @@ pub(crate) mod tests {
         let window = read(json!({ "path": "long.txt", "start_line": 60, "end_line": 61 })).await;
         assert_eq!(window.content, "line 60\nline 61");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_turn_let_out_of_its_folder_reads_and_writes_beside_it() {
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("cfg.txt"), "a = 1\n").unwrap();
+        let ctx = ctx_for(project.path());
+        let file = elsewhere.path().join("cfg.txt");
+        let path = file.to_str().unwrap();
+
+        let refused = FsReadTextTool.execute(json!({ "path": path }), &ctx).await;
+        assert!(refused.is_error, "confined by default");
+
+        crate::path_util::with_folder_unconfined(true, async {
+            let r = FsReadTextTool.execute(json!({ "path": path }), &ctx).await;
+            assert!(!r.is_error, "{}", r.content);
+            assert!(r.content.contains("a = 1"));
+            let e = FsEditTextTool::default()
+                .execute(
+                    json!({ "path": path, "old_text": "a = 1", "new_text": "a = 2" }),
+                    &ctx,
+                )
+                .await;
+            assert!(!e.is_error, "{}", e.content);
+        })
+        .await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a = 2\n");
     }
 
     #[tokio::test]

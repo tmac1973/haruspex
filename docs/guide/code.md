@@ -5,7 +5,7 @@ description: Coding sessions in a project folder — starting one, diffs and com
 
 # Code tab
 
-The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there, never outside it (except a scratch folder of its own). It can move files it made in the session, or trash them, unless you've changed them. For Windows (a Windows folder or WSL), see the `code-windows` page.
+The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there. Its file tools stay there (and in a scratch folder) unless you pick **Files: anywhere**. It can move files it made in the session, or trash them, unless you've changed them. For Windows (a Windows folder or WSL), see the `code-windows` page.
 
 ## Start a session
 
@@ -30,13 +30,13 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 
 ## Commands that need a terminal
 
-Commands that need a password (`sudo`) or a terminal can't run here; the agent hands them to you: a Shell tab opens at the folder with the command typed in. Check it, press `Enter`.
+Commands that need a password (`sudo`) or a terminal go to you: a Shell tab opens at the folder with the command typed in. Check it, press `Enter`.
 
-The conversation shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks you.
+The conversation shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks.
 
 ## Edit files
 
-Files open in an editor window, one per folder, a tab per file. **Open** above the sessions opens any file or folder. **⤢** on a tab moves the file to its own window. Keys: see the `shortcuts` page. The agent can open files and see the project's images, but can't see your edits. Models, images and sounds open in viewers (see the `viewers` page).
+Files open in an editor window, one per folder, a tab per file. **Open** above the sessions opens any file or folder. **⤢** on a tab moves the file to its own window. Keys: see the `shortcuts` page. The agent can open files but can't see your edits. Models, images and sounds open in viewers (see the `viewers` page).
 
 An outside edit reloads the file, keeping your place. With unsaved edits it shows **Changed on disk** (**Reload** / **Keep mine**), and saving over a change you haven't seen asks **Overwrite** or **Reload first**. A deleted file shows **Deleted on disk**; saving recreates it. **Live reload unavailable**: outside changes won't show.
 
@@ -52,13 +52,14 @@ The header above the conversation holds:
 
 - the **folder** — click to open it in a file manager;
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
-- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. The local model is only reachable through **Settings model**; picking one never starts it;
+- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. Picking a model never starts it;
 - **Effort** — how hard the model thinks, where it has levels;
+- **Files** — **folder only** or **anywhere** (default: Settings → Code);
 - **Extras** — the session's helpers; see the `helpers` page;
 - the **AGENTS.md** badge when the repo's instructions are in use (see the `skills` page), and how full the context is;
 - tokens used, sub-agents' included, and OpenRouter cost (hover for more).
 
-Model, effort and extras apply from the next message.
+These apply from the next message.
 
 ## Background processes
 
@@ -66,7 +67,7 @@ Servers, watchers and long builds run in the background. **Running: N** in the h
 
 ## Command approval and limits
 
-Safe-looking commands just run. A risky one (`sudo`, `rm -rf`, a pipe to a shell) opens **Run this command?** first; one that reaches outside the folder asks every time. Prompts from several sessions queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see the `settings-tools` page.
+Safe-looking commands just run. A risky one (`sudo`, `rm -rf`, a pipe to a shell) opens **Run this command?** first; one that touches Haruspex's own data asks every time. Prompts from several sessions queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see the `settings-tools` page.
 
 ## What it doesn't do yet
 

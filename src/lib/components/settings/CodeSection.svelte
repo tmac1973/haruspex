@@ -23,6 +23,7 @@
 	let codeMaxIterations = $state(getSettings().codeMaxIterations);
 	let codeMaxIterationsEnabled = $state(getSettings().codeMaxIterationsEnabled);
 	let codeAutoApprove = $state(getSettings().codeAutoApprove);
+	let codeOutsideFolder = $state(getSettings().codeOutsideFolder);
 	let codePrFixTries = $state(getSettings().codePrFixTries);
 	let codeBgLogCapMb = $state(getSettings().codeBgLogCapMb);
 	let codeSubtasks = $state(getSettings().codeSubtasks);
@@ -54,6 +55,9 @@
 	}
 	function persistAutoApprove() {
 		updateSettings({ codeAutoApprove });
+	}
+	function persistOutsideFolder() {
+		updateSettings({ codeOutsideFolder });
 	}
 	async function persistStorePowershell() {
 		updateSettings({ codeStorePowershell });
@@ -264,6 +268,18 @@
 			<span>Run risk-flagged commands without prompting</span>
 		</label>
 		<p class="help">Only turn this on if you fully trust the model on this machine.</p>
+	</section>
+
+	<section class="settings-section danger" class:enabled={codeOutsideFolder}>
+		<h2>Files outside the folder</h2>
+		<label
+			class="toggle-row"
+			title="When off, the agent's file tools only read and write inside the session's folder. When on, they take any path on this computer. A session can choose for itself from its Extras menu. Commands that touch Haruspex's own data still ask first."
+		>
+			<input type="checkbox" bind:checked={codeOutsideFolder} onchange={persistOutsideFolder} />
+			<span>Let sessions read and write files outside their folder</span>
+		</label>
+		<p class="help">The default for new and existing sessions.</p>
 	</section>
 </InstanceOnly>
 

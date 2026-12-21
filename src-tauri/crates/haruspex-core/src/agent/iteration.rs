@@ -464,9 +464,14 @@ pub async fn execute_tool_batch(
                                 },
                                 crate::tools::reach::with_reach(
                                     config.command_reach.clone(),
-                                    with_trace(
-                                        trace.clone().unwrap_or_default(),
-                                        run_tool(config, registry, exec_ctx, &tool_name, args),
+                                    crate::path_util::with_folder_unconfined(
+                                        config.reaches_outside_folder(),
+                                        // Boxed: one more scope inline
+                                        // overflows a debug build's stack.
+                                        Box::pin(with_trace(
+                                            trace.clone().unwrap_or_default(),
+                                            run_tool(config, registry, exec_ctx, &tool_name, args),
+                                        )),
                                     ),
                                 ),
                             )
@@ -539,9 +544,14 @@ pub async fn execute_tool_batch(
                                 },
                                 crate::tools::reach::with_reach(
                                     config.command_reach.clone(),
-                                    with_trace(
-                                        trace.unwrap_or_default(),
-                                        run_tool(config, registry, exec_ctx, &call.name, args),
+                                    crate::path_util::with_folder_unconfined(
+                                        config.reaches_outside_folder(),
+                                        // Boxed: one more scope inline
+                                        // overflows a debug build's stack.
+                                        Box::pin(with_trace(
+                                            trace.unwrap_or_default(),
+                                            run_tool(config, registry, exec_ctx, &call.name, args),
+                                        )),
                                     ),
                                 ),
                             )

@@ -69,8 +69,10 @@ pub fn is_desktop_only_setting_key(key: &str) -> bool {
             | "uvPath"
             | "pythonPath"
             | "ruffPath"
-            // Whether commands run without asking.
+            // Whether commands run without asking, and files outside a
+            // Code session's folder are reached.
             | "codeAutoApprove"
+            | "codeOutsideFolder"
             | "codeCommandExec"
             | "shellFullAccessDefault"
     )
@@ -307,6 +309,7 @@ mod tests {
             "videoMeltPath",
             "llamaServerExtraArgs",
             "codeAutoApprove",
+            "codeOutsideFolder",
             "someToolBinaryPath",
         ] {
             assert!(is_desktop_only_setting_key(key), "{key}");
