@@ -22,6 +22,9 @@ export interface CommandView {
 /** What a step still running when the user stopped its turn keeps as its result. */
 export const STOPPED_STEP_RESULT = 'Stopped by the user before it finished.';
 
+/** What a step still running when its turn failed keeps as its result. */
+export const FAILED_STEP_RESULT = 'The turn failed before it finished.';
+
 /**
  * What `run_command` tells the model when the user denies it at the approval
  * prompt. The first sentence is what the card shows.

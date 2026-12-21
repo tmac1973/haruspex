@@ -23,14 +23,16 @@ export function newRunningStep(call: ResolvedToolCall): SearchStep {
 }
 
 /**
- * The steps of a turn the user stopped: any still running is done, with
- * `STOPPED_STEP_RESULT` as its result, so its card no longer says it runs.
+ * The steps of a turn that ended early: any still running is done, with
+ * `result` (by default `STOPPED_STEP_RESULT`, for a turn the user stopped)
+ * as its result, so its card no longer says it runs.
  */
-export function markStepsStopped(steps: SearchStep[]): SearchStep[] {
+export function markStepsStopped(
+	steps: SearchStep[],
+	result: string = STOPPED_STEP_RESULT
+): SearchStep[] {
 	return steps.map((s) =>
-		s.status === 'running'
-			? { ...s, status: 'done' as const, result: STOPPED_STEP_RESULT, installStatus: undefined }
-			: s
+		s.status === 'running' ? { ...s, status: 'done' as const, result, installStatus: undefined } : s
 	);
 }
 
