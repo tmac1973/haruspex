@@ -17,7 +17,7 @@ A Back up job can send its backups to a folder on another computer over SFTP: a 
 6. Click **Test connection**. Haruspex signs in, checks the folder takes a file, and fills in **Host key**: the server's fingerprint.
 7. Click **Save**.
 
-**Backup folder** under **Where & when** isn't used by an SFTP job.
+An SFTP job needs no folder here, so **Where & when** shows only **Schedule**.
 
 ## The host key
 

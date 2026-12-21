@@ -19,7 +19,7 @@ A Back up job can send its backups to a bucket in object storage that speaks S3:
 8. Click **Test connection**. Haruspex lists the folder, checks it takes a file, and says how many backups are there.
 9. Click **Save**.
 
-**Backup folder** under **Where & when** isn't used by an S3 job. Requests go through the proxy in Settings → Network, when one is set.
+An S3 job needs no folder here, so **Where & when** shows only **Schedule**. Requests go through the proxy in Settings → Network, when one is set.
 
 ## How a backup is sent
 

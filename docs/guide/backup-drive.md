@@ -18,7 +18,7 @@ A Back up job can send its backups to a folder in your Google Drive. It signs in
 7. Click **Test connection**. Haruspex finds or makes the folder, checks it takes a file, and says how many backups are there.
 8. Click **Save**.
 
-**Backup folder** under **Where & when** isn't used by a Drive job. Requests go through the proxy in Settings → Network, when one is set. Signing in needs the desktop app; a job signed in there still runs on its schedule.
+A Drive job needs no folder here, so **Where & when** shows only **Schedule**. Requests go through the proxy in Settings → Network, when one is set. Signing in needs the desktop app; a job signed in there still runs on its schedule.
 
 ## How a backup is sent
 
