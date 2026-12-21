@@ -100,6 +100,8 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[
     ("check_3d", "3d"),
     ("delegate_3d", "3d"),
     ("show_preview", "preview"),
+    ("preview_screenshot", "preview"),
+    ("preview_console", "preview"),
 ];
 
 /// The helpers that are on until switched off (`defaultOn` in their
@@ -248,7 +250,13 @@ mod tests {
         save(&db, "codeHelpers", json!({ "3d": true }));
         assert_eq!(
             code_helpers_switched_off(&db, None, Some(&chose(&[])), code_turn),
-            ["check_3d", "delegate_3d", "show_preview"]
+            [
+                "check_3d",
+                "delegate_3d",
+                "show_preview",
+                "preview_screenshot",
+                "preview_console"
+            ]
         );
     }
 

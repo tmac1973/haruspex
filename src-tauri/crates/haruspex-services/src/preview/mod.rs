@@ -17,12 +17,15 @@
 //!   can't read the API's cookie or storage, script the web client, or make
 //!   a same-origin call to `/api`.
 //!
-//! See `paths` for what a request may name and `http` for what a response
-//! carries.
+//! See `paths` for what a request may name, `http` for what a response
+//! carries, and `console` for what a page logged.
 
+mod console;
 mod http;
 pub mod paths;
 pub mod tool;
+
+pub use console::{ConsoleEntry, ConsoleLog};
 
 use crate::fs_tools::path::strip_verbatim;
 use crate::sync_util::LockExt;
@@ -50,6 +53,8 @@ struct Mapping {
     served: HashSet<PathBuf>,
     /// The last time the session asked for it or a page was served from it.
     used: Instant,
+    /// What its page logged, when the server keeps it.
+    console: ConsoleLog,
 }
 
 struct Running {
@@ -73,6 +78,8 @@ struct Shared {
     frame_ancestors: &'static str,
     /// How long a session's address lasts unused, when nothing stops it.
     idle: OnceLock<Duration>,
+    /// Set when the loopback listener's pages carry the console bridge.
+    console: OnceLock<()>,
 }
 
 impl Shared {
@@ -104,6 +111,21 @@ impl Shared {
         if let Some(hook) = self.on_served.get() {
             hook(&key, file);
         }
+    }
+
+    /// Whether the loopback listener's pages carry the console bridge.
+    fn keeps_console(&self) -> bool {
+        self.console.get().is_some()
+    }
+
+    /// Take a batch of lines `token`'s page logged.
+    fn logged(&self, token: &str, body: &[u8]) -> bool {
+        let mut st = self.lock();
+        let Some(m) = st.mappings.get_mut(token) else {
+            return false;
+        };
+        m.console.take(token, body);
+        true
     }
 }
 
@@ -147,7 +169,22 @@ impl PreviewServer {
             on_served: OnceLock::new(),
             frame_ancestors,
             idle: OnceLock::new(),
+            console: OnceLock::new(),
         }))
+    }
+
+    /// Add the console bridge to every HTML page the loopback listener serves,
+    /// and keep what each session's page logs ([`Self::console`]).
+    pub fn with_console(self) -> Self {
+        let _ = self.0.console.set(());
+        self
+    }
+
+    /// What `key`'s page logged since it last loaded, if `key` is served.
+    pub fn console(&self, key: &str) -> Option<ConsoleLog> {
+        let st = self.0.lock();
+        let token = st.tokens.get(key)?;
+        st.mappings.get(token).map(|m| m.console.clone())
     }
 
     /// Forget a session's address once it has gone `idle` unused: for a host
@@ -212,6 +249,7 @@ impl PreviewServer {
                 root: root.clone(),
                 served: HashSet::new(),
                 used: Instant::now(),
+                console: ConsoleLog::default(),
             });
             m.used = Instant::now();
             // A session whose folder moved (a fork into a worktree reuses

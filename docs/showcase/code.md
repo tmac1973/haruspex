@@ -22,6 +22,23 @@ The agent writes `site/index.html` and `site/style.css`, then a preview window o
 
 Read more: web-preview, code, helpers
 
+## Let the agent check its page in the preview window
+
+The agent looks at the page it built, as you see it, and reads the page's console for errors, then fixes what's wrong. Nothing to install.
+
+Tab: Code
+Required settings: A model that can see images
+
+Prompt:
+
+> Build a pricing page in site/pricing.html with three plans side by side. Check it at Phone width and fix anything that overlaps or throws an error.
+
+Example output:
+
+With **Phone** picked in the preview window's toolbar, the agent opens the page with `show_preview`, then calls `preview_screenshot` and sees the three plans squeezed into one row. `preview_console` reports `Failed to load img: site/img/badge.svg`. The agent stacks the plans below 600 pixels, adds the missing image, and takes a second picture to confirm.
+
+Read more: web-preview, helpers
+
 ## Edit a config file outside the project
 
 Let one session's agent read and write files anywhere on your computer, for a task that spans folders, while the rest stay in their own.

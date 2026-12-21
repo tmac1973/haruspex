@@ -130,6 +130,9 @@ fn windows_that_run_no_turn_keep_only_their_allowlist() {
 
     assert!(may_call(&r, "open_url", "preview-9"));
     assert!(may_call(&r, "preview_serve", "preview-9"));
+    assert!(may_call(&r, "preview_frame", "preview-9"));
+    assert!(!may_call(&r, "preview_snapshot", "preview-9"));
+    assert!(!may_call(&r, "preview_console", "preview-9"));
     assert!(!may_call(&r, "fs_write_text", "preview-9"));
     assert!(!may_call(&r, "fs_delete", "preview-9"));
 

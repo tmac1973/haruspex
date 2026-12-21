@@ -844,6 +844,8 @@ describe('Code-mode tool filtering', () => {
 				'fs_write_slides',
 				// The Web preview helper's, on by default.
 				'show_preview',
+				'preview_screenshot',
+				'preview_console',
 				...NOTEBOOK_TOOLS
 			].sort()
 		);

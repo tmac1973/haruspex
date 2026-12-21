@@ -136,6 +136,24 @@ pub struct InferenceReleaseWindowArgs {
     pub window_label: String,
 }
 
+/// Arguments for `preview_snapshot` and `preview_console`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PreviewSessionArgs {
+    pub session_id: String,
+}
+
+/// Arguments for `preview_frame`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PreviewFrameArgs {
+    pub frame: crate::preview::snapshot::PreviewFrame,
+}
+
 /// Arguments for `inference_heartbeat`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1323,6 +1341,9 @@ typed_commands! {
     code_pr_set_auto_fix(CodePrSwitchArgs) -> CodeSessionPr;
     code_pr_take_fix(CodePrTakeFixArgs) -> FixTake;
     code_pr_poll_now(CodePrSessionArgs) -> ();
+    preview_frame(PreviewFrameArgs) -> ();
+    preview_snapshot(PreviewSessionArgs) -> crate::preview::snapshot::PreviewShot;
+    preview_console(PreviewSessionArgs) -> crate::preview::PreviewConsole;
 }
 
 #[cfg(test)]

@@ -1503,6 +1503,35 @@
       "imports": [
         "CodePrSessionArgs"
       ]
+    },
+    {
+      "name": "preview_frame",
+      "args": "PreviewFrameArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "PreviewFrameArgs"
+      ]
+    },
+    {
+      "name": "preview_snapshot",
+      "args": "PreviewSessionArgs",
+      "channel": null,
+      "ret": "PreviewShot",
+      "imports": [
+        "PreviewSessionArgs",
+        "PreviewShot"
+      ]
+    },
+    {
+      "name": "preview_console",
+      "args": "PreviewSessionArgs",
+      "channel": null,
+      "ret": "PreviewConsole",
+      "imports": [
+        "PreviewConsole",
+        "PreviewSessionArgs"
+      ]
     }
   ]
 }

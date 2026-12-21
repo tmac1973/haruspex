@@ -150,6 +150,9 @@ xcb = "1.7"
 # Already in the tree through wry; named here for WebViewExt::set_cors_allowlist
 # (image_cache::protocol::webview_plugin).
 webkit2gtk = { version = "2.0", features = ["v2_34"] }
+# The preview window's picture (`preview::snapshot`): WebKit hands it over as
+# a cairo surface. The version is webkit2gtk's own.
+cairo-rs = "0.18"
 
 # macOS (CoreGraphics/objc2) and Windows (Win32 GDI) capture goes through xcap
 # rather than hand-written unsafe blocks for each. Deliberately not used on
@@ -158,6 +161,10 @@ webkit2gtk = { version = "2.0", features = ["v2_34"] }
 # Windows: the kill-on-close Job Object that ties sidecars to the app's lifetime
 # (`sidecar_process`).
 [target.'cfg(windows)'.dependencies]
+# The preview window's picture (`preview::snapshot`): WebView2's
+# CapturePreview into a memory stream. The versions are wry's own.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
@@ -170,8 +177,12 @@ xcap = "0.9"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow"] }
 # The print dialog for src/print.rs: wry makes the print operation but never
 # runs it. The versions are wry's own.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
+# NSImage, WKSnapshotConfiguration, block2 and objc2-foundation are for the
+# preview window's picture (`preview::snapshot`).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSImage", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKSnapshotConfiguration", "WKWebView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
+block2 = "0.6"
 
 [features]
 # Devtools are always enabled in debug builds (`tauri dev`); pass

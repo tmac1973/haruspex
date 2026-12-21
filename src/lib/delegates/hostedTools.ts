@@ -41,6 +41,8 @@ export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.
 	'check_3d',
 	'show_preview',
+	'preview_screenshot',
+	'preview_console',
 	'open_in_editor',
 	'open_in_shell',
 	'make_asset',

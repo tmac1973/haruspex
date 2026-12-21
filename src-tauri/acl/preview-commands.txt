@@ -10,3 +10,6 @@ inference_release_window
 # Preview toolbar actions
 preview_serve
 open_url
+
+# Where the page sits in the window, for the agent's picture of it
+preview_frame

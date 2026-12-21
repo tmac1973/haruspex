@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const previewSnapshot = vi.fn();
+const previewConsole = vi.fn();
+vi.mock('#lib/ipc/rpc.ts', () => ({
+	rpc: {
+		preview_snapshot: (...a: unknown[]) => previewSnapshot(...a),
+		preview_console: (...a: unknown[]) => previewConsole(...a)
+	}
+}));
+
+import { executePreviewConsole, executePreviewScreenshot, formatConsole } from './preview';
+import { getToolSchemas } from './index';
+
+const ctx = () => ({
+	codeSessionId: 's1' as string | undefined,
+	wslDistro: null as string | null,
+	pendingImages: [] as { path: string; dataUrl: string }[]
+});
+const PNG = 'data:image/png;base64,AAAA';
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	previewSnapshot.mockResolvedValue({ dataUrl: PNG, width: 390, height: 700 });
+});
+
+describe('preview_screenshot', () => {
+	it("hands the model the session's window picture and shows it", async () => {
+		const c = ctx();
+		const out = await executePreviewScreenshot(c);
+		expect(previewSnapshot).toHaveBeenCalledWith({ sessionId: 's1' });
+		expect(c.pendingImages).toEqual([{ path: 'preview.png', dataUrl: PNG }]);
+		expect(out.thumbDataUrl).toBe(PNG);
+		expect(out.result).toContain('390×700');
+	});
+
+	it('refuses outside a Code session, in WSL, or with too many pictures waiting', async () => {
+		expect(
+			(await executePreviewScreenshot({ ...ctx(), codeSessionId: undefined })).result
+		).toContain('Code sessions only');
+		expect((await executePreviewScreenshot({ ...ctx(), wslDistro: 'Ubuntu' })).result).toContain(
+			'WSL'
+		);
+		const full = ctx();
+		for (let i = 0; i < 6; i++) full.pendingImages.push({ path: `${i}.png`, dataUrl: PNG });
+		expect((await executePreviewScreenshot(full)).result).toContain('Too many images');
+		expect(previewSnapshot).not.toHaveBeenCalled();
+	});
+
+	it("passes on Rust's reason, such as no window", async () => {
+		previewSnapshot.mockRejectedValue('No preview window is open for this session');
+		const c = ctx();
+		expect((await executePreviewScreenshot(c)).result).toContain('No preview window is open');
+		expect(c.pendingImages).toEqual([]);
+	});
+});
+
+describe('preview_console', () => {
+	it('lists what the page logged since it last loaded', async () => {
+		previewConsole.mockResolvedValue({
+			page: 'site/index.html',
+			loads: 2,
+			entries: [
+				{ level: 'error', text: 'Uncaught TypeError: x is undefined' },
+				{ level: 'warn', text: 'careful' }
+			],
+			dropped: 3
+		});
+		const out = (await executePreviewConsole(ctx())).result;
+		expect(previewConsole).toHaveBeenCalledWith({ sessionId: 's1' });
+		expect(out).toBe(
+			'Console of site/index.html since it last loaded (load 2):\n' +
+				'[error] Uncaught TypeError: x is undefined\n' +
+				'[warn] careful\n' +
+				'(3 more lines not kept)'
+		);
+	});
+
+	it('says when nothing was logged, or nothing has loaded', () => {
+		expect(formatConsole({ page: 'a.html', loads: 1, entries: [], dropped: 0 })).toContain(
+			'nothing logged'
+		);
+		expect(formatConsole({ page: '', loads: 0, entries: [], dropped: 0 })).toContain(
+			'No page has loaded'
+		);
+	});
+});
+
+describe('offering', () => {
+	const names = (visionSupported: boolean) =>
+		getToolSchemas({ hasWorkingDir: true, codeMode: true, visionSupported }).map(
+			(t) => t.function.name
+		);
+
+	it('offers the picture only to a model that can see it', () => {
+		expect(names(true)).toEqual(expect.arrayContaining(['preview_screenshot', 'preview_console']));
+		expect(names(false)).not.toContain('preview_screenshot');
+		expect(names(false)).toContain('preview_console');
+	});
+});
