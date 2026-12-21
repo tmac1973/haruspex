@@ -35,6 +35,7 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::backup::drive::{DriveAccount, Probe as DriveProbe};
 use haruspex_services::backup::s3::Probe as S3Probe;
 use haruspex_services::backup::sftp::Probe as SftpProbe;
 use haruspex_services::backup::staged::{
@@ -544,6 +545,52 @@ pub struct BackupPathArgs {
 #[allow(dead_code)]
 pub struct BackupRestoreStageArgs {
     pub path: String,
+    /// Opens the backup's saved secrets; none leaves them out.
+    pub passphrase: Option<String>,
+}
+
+/// Arguments for `backup_drive_sign_in`: where to keep the sign-in, and the
+/// client to sign in with.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupDriveSignInArgs {
+    /// The secret reference the sign-in goes under.
+    pub token_ref: String,
+    /// A client from a client file.
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    /// The Google Workspace card's sign-in, whose own app to use instead.
+    pub from_server: Option<String>,
+}
+
+/// Arguments for `backup_drive_probe` and `backup_drive_list`: a job's Drive
+/// settings.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupDriveArgs {
+    /// The folder's name; none is "Haruspex backups".
+    pub folder: Option<String>,
+    /// The signed-in account, for messages.
+    pub account: Option<String>,
+    /// The secret reference the sign-in is under.
+    pub token_ref: Option<String>,
+}
+
+/// Arguments for `backup_drive_restore_stage`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BackupDriveRestoreStageArgs {
+    pub folder: Option<String>,
+    pub account: Option<String>,
+    pub token_ref: Option<String>,
+    /// The backup's file name.
+    pub name: String,
     /// Opens the backup's saved secrets; none leaves them out.
     pub passphrase: Option<String>,
 }
@@ -1223,6 +1270,10 @@ typed_commands! {
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;
+    backup_drive_sign_in(BackupDriveSignInArgs) -> DriveAccount;
+    backup_drive_probe(BackupDriveArgs) -> DriveProbe;
+    backup_drive_list(BackupDriveArgs) -> Vec<BackupSummary>;
+    backup_drive_restore_stage(BackupDriveRestoreStageArgs) -> ();
     backup_s3_probe(BackupS3Args) -> S3Probe;
     backup_s3_list(BackupS3Args) -> Vec<BackupSummary>;
     backup_s3_restore_stage(BackupS3RestoreStageArgs) -> ();

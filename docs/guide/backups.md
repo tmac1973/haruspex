@@ -5,7 +5,7 @@ description: Back up Haruspex to a folder on a schedule with a Back up job or st
 
 # Backups
 
-A **Back up** job saves Haruspex on a schedule: to a folder here, to one on another computer over SFTP (see the `backup-sftp` page), or to an S3 bucket (see the `backup-s3` page). It runs no model, so it works in lean mode too and doesn't wait for one to load.
+A **Back up** job saves Haruspex on a schedule: to a folder here, to one on another computer over SFTP (see the `backup-sftp` page), to an S3 bucket (see the `backup-s3` page), or to a folder in your Google Drive (see the `backup-drive` page). It runs no model, so it works in lean mode too and doesn't wait for one to load.
 
 ## Back up on a schedule
 
@@ -18,7 +18,7 @@ To back up outside the schedule, click **Back up now** beside the job in Setting
 
 Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there. Cancelling a run stops the backup straight away: it leaves no partial file and removes no older backup.
 
-Pick a folder outside Haruspex's data folder. Another computer over SFTP, an S3 bucket, a mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
+Pick a folder outside Haruspex's data folder. Another computer over SFTP, an S3 bucket, Google Drive, a mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
 
 ## What a backup holds
 
@@ -38,7 +38,7 @@ A server user's Back up job saves their own data: the same as `haruspex-server e
 
 ## Restore a backup
 
-1. Go to Settings → General → **Backups**. Each Back up job lists its backups, newest first, whether they're in a folder here, on an SFTP server or in an S3 bucket.
+1. Go to Settings → General → **Backups**. Each Back up job lists its backups, newest first, whether they're in a folder here, on an SFTP server, in an S3 bucket or in Google Drive.
 2. Click **Restore…** beside one. For a file somewhere else, click **Restore another file…** (or **Restore…** when there's no Back up job) and pick it. Haruspex checks it and says when it was made, by which version, and how big it is.
 3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.

@@ -16,6 +16,9 @@ import type { AudioHashArgs } from '#lib/ipc/gen/AudioHashArgs.ts';
 import type { AudioJob } from '#lib/ipc/gen/AudioJob.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
+import type { BackupDriveArgs } from '#lib/ipc/gen/BackupDriveArgs.ts';
+import type { BackupDriveRestoreStageArgs } from '#lib/ipc/gen/BackupDriveRestoreStageArgs.ts';
+import type { BackupDriveSignInArgs } from '#lib/ipc/gen/BackupDriveSignInArgs.ts';
 import type { BackupPathArgs } from '#lib/ipc/gen/BackupPathArgs.ts';
 import type { BackupRestoreOutcome } from '#lib/ipc/gen/BackupRestoreOutcome.ts';
 import type { BackupRestoreStageArgs } from '#lib/ipc/gen/BackupRestoreStageArgs.ts';
@@ -101,6 +104,8 @@ import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversatio
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
+import type { DriveAccount } from '#lib/ipc/gen/DriveAccount.ts';
+import type { DriveProbe } from '#lib/ipc/gen/DriveProbe.ts';
 import type { EditorCheckFilesArgs } from '#lib/ipc/gen/EditorCheckFilesArgs.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailMessageArgs } from '#lib/ipc/gen/EmailMessageArgs.ts';
@@ -208,6 +213,18 @@ export const rpc = {
 	},
 	audio_score(args: AudioHashArgs): Promise<string | null> {
 		return callRpc<string | null>(IPC.audio_score, { ...args });
+	},
+	backup_drive_list(args: BackupDriveArgs): Promise<Array<BackupSummary>> {
+		return callRpc<Array<BackupSummary>>(IPC.backup_drive_list, { ...args });
+	},
+	backup_drive_probe(args: BackupDriveArgs): Promise<DriveProbe> {
+		return callRpc<DriveProbe>(IPC.backup_drive_probe, { ...args });
+	},
+	backup_drive_restore_stage(args: BackupDriveRestoreStageArgs): Promise<void> {
+		return callRpc<void>(IPC.backup_drive_restore_stage, { ...args });
+	},
+	backup_drive_sign_in(args: BackupDriveSignInArgs): Promise<DriveAccount> {
+		return callRpc<DriveAccount>(IPC.backup_drive_sign_in, { ...args });
 	},
 	backup_inspect(args: BackupPathArgs): Promise<BackupSummary> {
 		return callRpc<BackupSummary>(IPC.backup_inspect, { ...args });

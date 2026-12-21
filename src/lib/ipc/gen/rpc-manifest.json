@@ -1003,6 +1003,45 @@
       ]
     },
     {
+      "name": "backup_drive_sign_in",
+      "args": "BackupDriveSignInArgs",
+      "channel": null,
+      "ret": "DriveAccount",
+      "imports": [
+        "BackupDriveSignInArgs",
+        "DriveAccount"
+      ]
+    },
+    {
+      "name": "backup_drive_probe",
+      "args": "BackupDriveArgs",
+      "channel": null,
+      "ret": "DriveProbe",
+      "imports": [
+        "BackupDriveArgs",
+        "DriveProbe"
+      ]
+    },
+    {
+      "name": "backup_drive_list",
+      "args": "BackupDriveArgs",
+      "channel": null,
+      "ret": "Array<BackupSummary>",
+      "imports": [
+        "BackupDriveArgs",
+        "BackupSummary"
+      ]
+    },
+    {
+      "name": "backup_drive_restore_stage",
+      "args": "BackupDriveRestoreStageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "BackupDriveRestoreStageArgs"
+      ]
+    },
+    {
       "name": "backup_s3_probe",
       "args": "BackupS3Args",
       "channel": null,

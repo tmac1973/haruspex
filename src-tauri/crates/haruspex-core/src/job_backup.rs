@@ -32,6 +32,58 @@ pub enum BackupTarget {
     Sftp(SftpTarget),
     /// A bucket in S3-compatible object storage.
     S3(S3Target),
+    /// A folder in the user's Google Drive.
+    Drive(DriveTarget),
+}
+
+/// The Drive folder backups go in when the job names none.
+pub const DRIVE_FOLDER: &str = "Haruspex backups";
+
+/// A folder in someone's Google Drive, reached with a sign-in that sees only
+/// the files Haruspex made (`drive.file`), through the user's own Google
+/// Cloud client.
+#[derive(Clone, PartialEq)]
+pub struct DriveTarget {
+    /// The folder's name, at the top of My Drive. Haruspex makes it.
+    pub folder: String,
+    /// The Google account signed in, for messages; may be empty.
+    pub account: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub refresh_token: String,
+}
+
+impl std::fmt::Debug for DriveTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriveTarget")
+            .field("folder", &self.folder)
+            .field("account", &self.account)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"…")
+            .field("refresh_token", &"…")
+            .finish()
+    }
+}
+
+impl DriveTarget {
+    /// `folder in account's Google Drive`, for messages.
+    pub fn place(&self) -> String {
+        if self.account.is_empty() {
+            format!("{} in Google Drive", self.folder)
+        } else {
+            format!("{} in {}'s Google Drive", self.folder, self.account)
+        }
+    }
+}
+
+/// A Drive sign-in as the secret a job's `drive.tokenRef` names keeps it:
+/// the client it was made with and its refresh token.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveSignIn {
+    pub client_id: String,
+    pub client_secret: String,
+    pub refresh_token: String,
 }
 
 /// A bucket in S3-compatible object storage, reached with an access key.
@@ -131,8 +183,8 @@ pub fn passphrase_key(reference: &str) -> Option<String> {
 }
 
 /// The secrets a job keeps, before `secrets::owned_key` puts them under its
-/// server user: a Back up job's passphrase, its SFTP key's passphrase and
-/// its S3 secret key.
+/// server user: a Back up job's passphrase, its SFTP key's passphrase, its
+/// S3 secret key and its Google Drive sign-in.
 /// None for any other job.
 pub fn job_secrets(job_type: &str, type_config: Option<&str>) -> Vec<String> {
     if job_type != "backup" {
@@ -148,6 +200,7 @@ pub fn job_secrets(job_type: &str, type_config: Option<&str>) -> Vec<String> {
         reference(cfg.get("passphraseRef")),
         reference(cfg.pointer("/sftp/keyPassphraseRef")),
         reference(cfg.pointer("/s3/secretKeyRef")),
+        reference(cfg.pointer("/drive/tokenRef")),
     ]
     .into_iter()
     .flatten()
@@ -245,12 +298,37 @@ mod tests {
         let both = Some(r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"}}"#);
         assert_eq!(job_secrets("backup", both), ["backup:aa", "backup:bb"]);
         let all = Some(
-            r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"},"s3":{"secretKeyRef":"cc"}}"#,
+            r#"{"passphraseRef":"aa","sftp":{"keyPassphraseRef":"bb"},"s3":{"secretKeyRef":"cc"},"drive":{"tokenRef":"dd"}}"#,
         );
         assert_eq!(
             job_secrets("backup", all),
-            ["backup:aa", "backup:bb", "backup:cc"]
+            ["backup:aa", "backup:bb", "backup:cc", "backup:dd"]
         );
+    }
+
+    #[test]
+    fn a_drive_place_names_the_folder_and_account() {
+        let t = DriveTarget {
+            folder: "Haruspex backups".into(),
+            account: "me@example.com".into(),
+            client_id: "id".into(),
+            client_secret: "s3cr3t-value".into(),
+            refresh_token: "r3fr3sh-value".into(),
+        };
+        assert_eq!(
+            t.place(),
+            "Haruspex backups in me@example.com's Google Drive"
+        );
+        let debug = format!("{t:?}");
+        assert!(
+            !debug.contains("s3cr3t") && !debug.contains("r3fr3sh"),
+            "{debug}"
+        );
+        let anon = DriveTarget {
+            account: String::new(),
+            ..t
+        };
+        assert_eq!(anon.place(), "Haruspex backups in Google Drive");
     }
 
     #[test]

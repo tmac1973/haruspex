@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	backupConfigToJson,
 	backupDefaults,
+	DRIVE_FOLDER,
+	driveDefaults,
+	driveProblem,
 	isHostKey,
 	KEEP_DEFAULT,
 	parseBackupConfig,
@@ -35,6 +38,7 @@ describe('backup config', () => {
 			target: 'folder',
 			sftp: sftpDefaults(),
 			s3: s3Defaults(),
+			drive: driveDefaults(),
 			keep: KEEP_DEFAULT,
 			withModels: false,
 			passphraseRef: ''
@@ -55,7 +59,9 @@ describe('backup config', () => {
 		expect(parseBackupConfig('{"sftp":{"keyPassphraseRef":"../etc"}}').sftp.keyPassphraseRef).toBe(
 			''
 		);
-		expect(parseBackupConfig('{"target":"drive"}').target).toBe('folder');
+		expect(parseBackupConfig('{"target":"dropbox"}').target).toBe('folder');
+		expect(parseBackupConfig('{"target":"drive"}').target).toBe('drive');
+		expect(parseBackupConfig('{"drive":{"tokenRef":"../etc"}}').drive.tokenRef).toBe('');
 		expect(parseBackupConfig('{"s3":{"secretKeyRef":"../etc"}}').s3.secretKeyRef).toBe('');
 		expect(parseBackupConfig('{"keep":"3","withModels":1}')).toEqual(backupDefaults());
 		expect(parseBackupConfig('not json')).toEqual(backupDefaults());
@@ -130,5 +136,30 @@ describe('S3 settings', () => {
 		expect(validateBackup(s3Job({ bucket: '' }))).toContain('Bucket');
 		expect(validateBackup(s3Job({ accessKey: ' ' }))).toContain('Access key');
 		expect(validateBackup(s3Job({ secretKeyRef: '' }))).toContain('Secret key');
+	});
+});
+
+function driveJob(over: Partial<BackupConfig['drive']> = {}): BackupConfig {
+	return {
+		...backupDefaults(),
+		target: 'drive',
+		drive: { ...driveDefaults(), account: 'me@example.com', tokenRef: 'tok', ...over }
+	};
+}
+
+describe('Google Drive settings', () => {
+	it('reads back what it writes, trimmed', () => {
+		const c = driveJob({ folder: 'Backups' });
+		expect(parseBackupConfig(backupConfigToJson(c))).toEqual(c);
+		expect(parseBackupConfig(backupConfigToJson(driveJob({ folder: ' Backups ' }))).drive).toEqual(
+			c.drive
+		);
+	});
+
+	it('needs a sign-in, and a folder that is one name', () => {
+		expect(DRIVE_FOLDER).toBe('Haruspex backups');
+		expect(validateBackup(driveJob())).toBeNull();
+		expect(validateBackup(driveJob({ tokenRef: '' }))).toContain('Sign in to Google');
+		expect(driveProblem(driveJob({ folder: 'a/b' }).drive)).toContain('one name');
 	});
 });
