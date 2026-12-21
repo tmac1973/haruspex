@@ -200,6 +200,7 @@ pub fn run() {
             let data_dir = crate::app_paths::data_dir(app)?;
             secrets::use_service(&app.config().identifier);
             secrets::init(data_dir.clone());
+            app_log::log_panics_in(&data_dir);
             // A restore the window staged (Settings → General → Restore a
             // backup) runs now, before anything opens the data folder.
             haruspex_services::backup::staged::run_staged(&data_dir);

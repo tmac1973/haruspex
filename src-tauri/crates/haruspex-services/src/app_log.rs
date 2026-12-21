@@ -14,8 +14,10 @@
 //! secret value seen this session as it hands the buffer to the webview.
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
+use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once, OnceLock};
 
 use crate::sync_util::LockExt;
 
@@ -83,7 +85,6 @@ impl Log for AppLogger {
             return;
         }
 
-        let ts = timestamp();
         let level_tag = match record.level() {
             Level::Error => "ERROR",
             Level::Warn => "WARN ",
@@ -91,32 +92,55 @@ impl Log for AppLogger {
             Level::Debug => "DEBUG",
             Level::Trace => "TRACE",
         };
-        let target = record.target();
-        let known = crate::secrets::known_values();
-        let message = crate::text_util::redact_secrets(&record.args().to_string(), &known);
-        let line = format!("[{}] [{}] [{}] {}", ts, level_tag, target, message);
-
-        // Mirror to stderr for dev / terminal launches (always — terminal
-        // users want to see everything in one stream)
-        mirror_line(&mut std::io::stderr(), &line);
-
-        // Push into the ring buffer for the App log viewer tab — but skip
-        // sidecar passthrough lines since they're already shown in their
-        // own dedicated tabs. This keeps the App tab focused on what's
-        // actually happening in the Rust app itself.
-        if is_sidecar_passthrough(&message) {
-            return;
-        }
-
-        if let Ok(mut buf) = buffer().lock() {
-            if buf.len() >= RING_CAPACITY {
-                buf.pop_front();
-            }
-            buf.push_back(line);
-        }
+        keep_line(level_tag, record.target(), &record.args().to_string());
     }
 
     fn flush(&self) {}
+}
+
+thread_local! {
+    /// Set while this thread is in [`keep_line`], so a panic there is not
+    /// logged through it again (its buffer lock may be the one held).
+    static LOGGING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Clears [`LOGGING`] when [`keep_line`] ends, by return or by unwinding.
+struct LoggingGuard;
+
+impl Drop for LoggingGuard {
+    fn drop(&mut self) {
+        LOGGING.with(|l| l.set(false));
+    }
+}
+
+/// Blank the credentials in `message`, mirror it to stderr, and keep it for
+/// the App log viewer unless it is a sidecar's own output.
+fn keep_line(level_tag: &str, target: &str, message: &str) {
+    LOGGING.with(|l| l.set(true));
+    let _guard = LoggingGuard;
+    let ts = timestamp();
+    let known = crate::secrets::known_values();
+    let message = crate::text_util::redact_secrets(message, &known);
+    let line = format!("[{}] [{}] [{}] {}", ts, level_tag, target, message);
+
+    // Mirror to stderr for dev / terminal launches (always — terminal
+    // users want to see everything in one stream)
+    mirror_line(&mut std::io::stderr(), &line);
+
+    // Push into the ring buffer for the App log viewer tab — but skip
+    // sidecar passthrough lines since they're already shown in their
+    // own dedicated tabs. This keeps the App tab focused on what's
+    // actually happening in the Rust app itself.
+    if is_sidecar_passthrough(&message) {
+        return;
+    }
+
+    if let Ok(mut buf) = buffer().lock() {
+        if buf.len() >= RING_CAPACITY {
+            buf.pop_front();
+        }
+        buf.push_back(line);
+    }
 }
 
 /// Write `line` to `out`, ignoring a failed write. Not `eprintln!`, which
@@ -142,6 +166,80 @@ pub fn init() {
     // which is fine in tests or if the Tauri log plugin was initialized first.
     let _ = log::set_boxed_logger(logger);
     log::set_max_level(level);
+    install_panic_hook();
+}
+
+/// The data folder whose `agent-debug.log` a panic is written to as well,
+/// once startup knows it ([`log_panics_in`]).
+static PANIC_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Write panics to `data_dir`'s `agent-debug.log` too, with a backtrace,
+/// when that file is on for this build. The first call wins.
+pub fn log_panics_in(data_dir: &Path) {
+    let _ = PANIC_DATA_DIR.set(data_dir.to_path_buf());
+}
+
+/// Keep every panic in the App log, with its thread and where it happened,
+/// and in `agent-debug.log` when that is on; then do what the default hook
+/// does (print to stderr, and a backtrace when `RUST_BACKTRACE` asks).
+/// Without this a panic went only to stderr, which a packaged app's user
+/// never sees, and a turn's own guard (`run_agent_turn`) has the message but
+/// not the place. Installed once, however often [`init`] is called.
+fn install_panic_hook() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !LOGGING.with(Cell::get) {
+                record_panic(info);
+            }
+            default(info);
+        }));
+    });
+}
+
+fn record_panic(info: &std::panic::PanicHookInfo<'_>) {
+    let thread = std::thread::current();
+    let summary = panic_summary(
+        thread.name().unwrap_or("unnamed"),
+        info.location().map(ToString::to_string).as_deref(),
+        info.payload_as_str(),
+    );
+    keep_line("ERROR", "panic", &summary);
+    if !debug_log_file_enabled() {
+        return;
+    }
+    let Some(dir) = PANIC_DATA_DIR.get() else {
+        return;
+    };
+    let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+    let lines = panic_debug_lines(&timestamp(), &summary, &backtrace);
+    if let Ok(path) = debug_log_path_in(dir) {
+        let known = crate::secrets::known_values();
+        let _ = append_debug_lines(&path, &lines, &known, DEBUG_LOG_CAP);
+    }
+}
+
+/// One line for a panic, as the default hook words it.
+fn panic_summary(thread: &str, location: Option<&str>, message: Option<&str>) -> String {
+    format!(
+        "thread '{thread}' panicked at {}: {}",
+        location.unwrap_or("an unknown place"),
+        message.unwrap_or("(no message)")
+    )
+}
+
+/// What `agent-debug.log` gets for a panic: its summary, then the backtrace
+/// indented under it.
+fn panic_debug_lines(ts: &str, summary: &str, backtrace: &str) -> Vec<String> {
+    std::iter::once(format!("[{ts}] [panic] {summary}"))
+        .chain(
+            backtrace
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| format!("    {l}")),
+        )
+        .collect()
 }
 
 /// Return a snapshot of the current log buffer (oldest first).
@@ -265,6 +363,49 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Err(std::io::ErrorKind::BrokenPipe.into())
         }
+    }
+
+    #[test]
+    fn a_panic_is_kept_in_the_app_log_with_its_thread_and_place() {
+        install_panic_hook();
+        let joined = std::thread::Builder::new()
+            .name("panic-hook-test".into())
+            .spawn(|| panic!("slice index starts at 99 but ends at 60"))
+            .unwrap()
+            .join();
+        assert!(joined.is_err());
+        let line = get_logs()
+            .into_iter()
+            .rfind(|l| l.contains("panic-hook-test"))
+            .expect("the panic was not logged");
+        assert!(line.contains("[ERROR] [panic]"), "{line}");
+        assert!(line.contains("app_log.rs:"), "{line}");
+        assert!(line.contains("starts at 99 but ends at 60"), "{line}");
+    }
+
+    #[test]
+    fn a_panic_summary_names_what_it_lacks() {
+        assert_eq!(
+            panic_summary("worker", None, None),
+            "thread 'worker' panicked at an unknown place: (no message)"
+        );
+    }
+
+    #[test]
+    fn the_debug_log_gets_the_backtrace_under_the_summary() {
+        let lines = panic_debug_lines(
+            "t",
+            "thread 'x' panicked at a.rs:1:2: boom",
+            "  0: f\n\n  1: g\n",
+        );
+        assert_eq!(
+            lines,
+            [
+                "[t] [panic] thread 'x' panicked at a.rs:1:2: boom",
+                "      0: f",
+                "      1: g"
+            ]
+        );
     }
 
     #[test]

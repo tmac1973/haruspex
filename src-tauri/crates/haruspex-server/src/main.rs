@@ -441,6 +441,7 @@ fn python_runner(
 /// window.
 async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String> {
     let data = folders.data.clone();
+    haruspex_services::app_log::log_panics_in(&data);
     let moving = data.clone();
     tokio::task::spawn_blocking(move || init_secrets(&moving))
         .await
