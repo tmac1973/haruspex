@@ -197,7 +197,7 @@ Read more: backups, job-types
 
 ## Restore a backup
 
-Settings → General → **Restore a backup** puts a whole backup back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.
+Settings → General → **Backups** lists the backups in each Back up job's folder and puts one back. Haruspex restarts to restore it and keeps what it replaced in a folder of its own.
 
 Tab: Settings
 Required settings: None (a backup a Back up job made)

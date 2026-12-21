@@ -993,6 +993,16 @@
       ]
     },
     {
+      "name": "backup_list",
+      "args": "BackupPathArgs",
+      "channel": null,
+      "ret": "Array<BackupSummary>",
+      "imports": [
+        "BackupPathArgs",
+        "BackupSummary"
+      ]
+    },
+    {
       "name": "backup_restore_stage",
       "args": "BackupRestoreStageArgs",
       "channel": null,

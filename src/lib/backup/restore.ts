@@ -1,6 +1,6 @@
 /**
  * Restore a whole backup from the desktop window (Settings → General →
- * Restore a backup). Rust checks the file, stages it and restarts; the
+ * Backups). Rust checks the file, stages it and restarts; the
  * restore runs at the next start, before the database opens
  * (`haruspex_services::backup::staged`). After that start the window says
  * once how it went.

@@ -224,8 +224,18 @@ const TABLE: Record<string, Handler> = {
 	comfy_logs: empty,
 	// Settings → Image generation asks whether to offer the bundled engine.
 	image_engine_status: () => ({ status: { type: 'Stopped' }, model: null, available: true }),
-	// No restore ran at this start (Settings → General → Restore a backup).
+	// No restore ran at this start (Settings → General → Backups).
 	backup_restore_outcome: none,
+	// Settings → General → Backups: two backups in every Back up job's folder.
+	backup_list: (a) =>
+		['20261220-030000', '20261219-030000'].map((stamp, i) => ({
+			file: `${a?.path as string}/haruspex-backup-${stamp}.tar.gz`,
+			createdAt: `2026-12-${20 - i}T03:00:00+00:00`,
+			appVersion: '0.3.2',
+			withModels: false,
+			secrets: i === 0 ? 2 : null,
+			bytes: 48_000_000
+		})),
 	// Not in a repo: the guided-planning skill picker lists only user skills.
 	skills_project_root: none,
 	secret_get: none,
