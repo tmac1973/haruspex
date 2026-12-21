@@ -30,6 +30,7 @@
 		serverKeyId,
 		serverLabel,
 		withFacts,
+		withListedModels,
 		withServer,
 		withServerKey
 	} from '#lib/stores/savedServers.ts';
@@ -218,6 +219,11 @@
 			// replaces a context or vision typed by hand; nothing it didn't
 			// learn is cleared.
 			let next = saveServer(config, result.base_url);
+			next = withListedModels(
+				next,
+				result.base_url,
+				result.models.map((m) => ({ id: m.id, facts: probedModelCaps(m) }))
+			);
 			next = withFacts(
 				next,
 				result.base_url,

@@ -291,8 +291,9 @@
 		border-top: 1px solid var(--border);
 	}
 
+	/* Room for the ID before the row's controls wrap below it. */
 	.model-id {
-		flex: 1;
+		flex: 1 1 12em;
 		min-width: 0;
 		font-size: 0.82rem;
 		overflow: hidden;

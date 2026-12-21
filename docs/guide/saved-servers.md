@@ -14,7 +14,7 @@ A server is saved the first time **Probe connection** reaches it. For each serve
 - its URL, and a name if you give it one (unnamed servers show their host, such as `box:3000`);
 - the API key it uses, chosen by name from Settings → API keys;
 - each model you have used on it, with its context size and whether it takes images when known. A llama.cpp server takes images only when it was started with a projector (`--mmproj`);
-- how each model reasons: **Model defaults**, **Off** or one of its own effort levels, picked in the list by the model. A probe never changes it.
+- how each model reasons: **Model defaults**, **Off** or one of its own effort levels, picked in the list by the model. A probe never changes it, and **Probe connection** updates the levels of every saved model it lists.
 
 The server and model in use are marked **Active**. A model that takes images is marked **Vision**.
 

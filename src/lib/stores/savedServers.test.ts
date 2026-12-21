@@ -8,6 +8,7 @@ import {
 	serverKeyId,
 	serverLabel,
 	withFacts,
+	withListedModels,
 	withoutModel,
 	withoutServer,
 	withServer,
@@ -180,6 +181,40 @@ describe('lastUsedModel', () => {
 	it('is null for a server with no saved models', () => {
 		expect(lastUsedModel({ url: BOX, name: '', apiKeyId: null, hidden: false, models: {} })).toBe(
 			null
+		);
+	});
+});
+
+describe('withListedModels', () => {
+	const caps = {
+		supported: true,
+		default_enabled: true,
+		toggle: 'effort',
+		kwarg: null,
+		effort_levels: ['low', 'medium', 'max'],
+		default_effort: 'high'
+	};
+
+	it('brings every saved model the probe lists up to date, and saves no other', () => {
+		let cfg = withFacts(empty, BOX, 'opus', {}, 'manual');
+		cfg = withFacts(cfg, BOX, 'fable', { contextSize: 4096 }, 'manual');
+		cfg = withListedModels(cfg, BOX, [
+			{ id: 'opus', facts: { contextSize: 1_000_000, reasoningCaps: caps } },
+			{ id: 'fable', facts: { contextSize: 1_000_000, reasoningCaps: caps } },
+			{ id: 'haiku', facts: { reasoningCaps: caps } }
+		]);
+		const opus = modelFacts(cfg, BOX, 'opus');
+		expect(opus?.reasoningCaps?.effort_levels).toEqual(caps.effort_levels);
+		expect(opus?.contextSize).toBe(1_000_000);
+		// What the user typed stays, as for any automatic probe.
+		expect(modelFacts(cfg, BOX, 'fable')?.contextSize).toBe(4096);
+		expect(modelFacts(cfg, BOX, 'fable')?.reasoningCaps).toEqual(caps);
+		expect(modelFacts(cfg, BOX, 'haiku')).toBeNull();
+	});
+
+	it('leaves an unsaved server alone', () => {
+		expect(withListedModels(empty, BOX, [{ id: 'opus', facts: { reasoningCaps: caps } }])).toBe(
+			empty
 		);
 	});
 });
