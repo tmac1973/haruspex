@@ -1054,3 +1054,51 @@ async fn a_notice_turn_that_failed_is_tried_again_without_saving_it_twice() {
     assert_eq!(notices, 1);
     assert_eq!(messages.last().unwrap().content, "Noted.");
 }
+
+#[tokio::test]
+async fn a_chat_turn_whose_tool_panics_still_ends_and_says_why() {
+    let (base_url, _) = spawn_scripted_llm(|idx, _| match idx {
+        0 => sse_tool("h1", "haruspex_docs", json!({})),
+        _ => sse_text("unreachable"),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = common::core_whose_tool_panics(dir.path());
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(plain_request("conv-boom", false), None, None)
+        .unwrap();
+    let mut error = None;
+    for _ in 0..200 {
+        while let Some(ev) = rx.try_recv() {
+            if let CoreEvent::TurnError {
+                session_id,
+                message,
+                ..
+            } = ev.event
+            {
+                if session_id == "conv-boom" {
+                    error = Some(message);
+                }
+            }
+        }
+        if error.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let error = error.expect("the chat turn never ended");
+    assert!(common::says_it_panicked(&error), "got: {error}");
+    for _ in 0..100 {
+        if !svc.conversation_busy("conv-boom") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        !svc.conversation_busy("conv-boom"),
+        "a panicked turn left its chat busy"
+    );
+}

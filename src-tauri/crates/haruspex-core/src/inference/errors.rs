@@ -31,6 +31,8 @@ pub enum InferenceError {
     InvalidResponse { message: String },
     /// Required API key missing or unreadable from [`crate::secrets::SecretStore`].
     MissingApiKey { message: String },
+    /// Haruspex itself failed mid-turn (a tool panicked): not the backend's doing.
+    Internal { message: String },
 }
 
 impl std::fmt::Display for InferenceError {
@@ -42,7 +44,8 @@ impl std::fmt::Display for InferenceError {
             | Self::HttpStatus { message, .. }
             | Self::Network { message }
             | Self::InvalidResponse { message }
-            | Self::MissingApiKey { message } => write!(f, "{message}"),
+            | Self::MissingApiKey { message }
+            | Self::Internal { message } => write!(f, "{message}"),
         }
     }
 }

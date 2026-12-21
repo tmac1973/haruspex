@@ -336,3 +336,51 @@ pub async fn run_job(h: &Harness, job_id: i64) -> JobRunWithSteps {
 pub fn result_of(run: &JobRunWithSteps) -> Value {
     serde_json::from_str(run.result_json.as_deref().expect("a stored result")).unwrap()
 }
+
+/// `haruspex_docs` that panics, as `fs_read_text` once did on a backwards
+/// line range. Every kind of turn offers that tool.
+pub struct PanickingDocs;
+
+#[async_trait::async_trait]
+impl haruspex_core::tools::NativeTool for PanickingDocs {
+    fn definition(&self) -> haruspex_core::tools::ToolDefinition {
+        haruspex_core::tools::ToolDefinition::function(
+            "haruspex_docs",
+            "panics",
+            json!({ "type": "object", "properties": {} }),
+        )
+    }
+
+    fn meta(&self) -> haruspex_core::tools::ToolMeta {
+        haruspex_core::tools::ToolMeta {
+            name: "haruspex_docs".into(),
+            family: "docs".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(
+        &self,
+        _args: Value,
+        _ctx: &haruspex_core::tools::ToolExecContext,
+    ) -> haruspex_core::tools::ToolOutput {
+        panic!("slice index starts at 99 but ends at 60");
+    }
+}
+
+/// A headless core whose `haruspex_docs` panics.
+pub fn core_whose_tool_panics(dir: &std::path::Path) -> Arc<HaruspexCore> {
+    let db = Arc::new(InstanceDb::open(&dir.join("panic.db")).unwrap());
+    let mut tools = haruspex_core::tools::native::default_tool_registry();
+    tools.register_native(Arc::new(PanickingDocs));
+    let mut config = HaruspexCoreConfig::headless(db, dir.join("models"));
+    config.tools = Some(tools);
+    Arc::new(HaruspexCore::new(config))
+}
+
+/// Whether a turn's error says it was the panic that ended it.
+pub fn says_it_panicked(error: &str) -> bool {
+    error.contains("internal error") && error.contains("slice index starts at 99")
+}
