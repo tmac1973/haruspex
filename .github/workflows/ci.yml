@@ -259,6 +259,7 @@ jobs:
           node --test scripts/gen-ipc-rpc.test.mjs
           node --test scripts/updater-manifest.test.mjs
           node --test scripts/model-eval/prompts.test.mjs
+          node --test scripts/model-eval/log.test.mjs
           node --test scripts/install-container.test.mjs
           node scripts/check-rust-cycles.mjs
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
