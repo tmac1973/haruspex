@@ -344,6 +344,31 @@ describe('resolveBackendDescriptor — reasoning effort', () => {
 		});
 	});
 
+	it('sends the level as reasoning_effort when toolchest names an empty kwarg', () => {
+		// llama-toolchest fills `kwarg` only for chat_template_kwargs and sends
+		// "" otherwise; a kwarg named "" would make the level do nothing.
+		for (const kwarg of ['', '  ']) {
+			updateInferenceBackend({
+				mode: 'remote',
+				remoteBaseUrl: 'http://toolchest:3000',
+				remoteModelId: 'house-model-v2',
+				remoteBackendKind: 'llama-toolchest',
+				remoteReasoning: {
+					supported: true,
+					default_enabled: true,
+					toggle: 'reasoning_effort',
+					kwarg,
+					effort_levels: ['low', 'medium', 'high']
+				}
+			});
+			expect(resolveBackendDescriptor().reasoningEffort, JSON.stringify(kwarg)).toMatchObject({
+				transport: 'template-kwarg',
+				kwarg: 'reasoning_effort',
+				levels: ['low', 'medium', 'high']
+			});
+		}
+	});
+
 	/**
 	 * The state that makes this a capability rather than a constant: the server
 	 * named a mechanism without saying what it accepts. The id table is the only

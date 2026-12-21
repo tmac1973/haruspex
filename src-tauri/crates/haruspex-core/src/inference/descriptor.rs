@@ -524,10 +524,15 @@ fn effort_from_caps(
 ) -> Option<EffortCaps> {
     if let Some(c) = caps {
         if c.supported && !c.effort_levels.is_empty() {
+            // llama-toolchest sends `kwarg: ""` with this toggle: an empty
+            // name is none, or the level goes to `chat_template_kwargs[""]`.
             let kwarg = if c.toggle.as_deref() == Some("reasoning_effort") {
                 c.kwarg
-                    .clone()
-                    .unwrap_or_else(|| "reasoning_effort".to_string())
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty())
+                    .unwrap_or("reasoning_effort")
+                    .to_string()
             } else {
                 "reasoning_effort".to_string()
             };
@@ -1264,6 +1269,38 @@ mod tests {
         // No `off`: that is thinking off, sent as `enable_thinking: false`.
         assert_eq!(effort.levels, vec!["low", "high", "xhigh"]);
         assert_eq!(effort.model_default.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn empty_toolchest_kwarg_sends_reasoning_effort() {
+        // llama-toolchest sends `kwarg: ""` when the toggle is
+        // reasoning_effort; a kwarg named "" would make the level do nothing.
+        for kwarg in [Some(""), Some("  "), None] {
+            let caps = RemoteReasoningCaps {
+                supported: true,
+                toggle: Some("reasoning_effort".into()),
+                kwarg: kwarg.map(Into::into),
+                effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: None,
+                mandatory: false,
+            };
+            let effort = effort_from_caps(Some(&caps), None).expect("effort caps");
+            assert_eq!(
+                effort.kwarg.as_deref(),
+                Some("reasoning_effort"),
+                "kwarg {kwarg:?}"
+            );
+        }
+        let named = RemoteReasoningCaps {
+            supported: true,
+            toggle: Some("reasoning_effort".into()),
+            kwarg: Some("effort".into()),
+            effort_levels: vec!["low".into()],
+            default_effort: None,
+            mandatory: false,
+        };
+        let effort = effort_from_caps(Some(&named), None).expect("effort caps");
+        assert_eq!(effort.kwarg.as_deref(), Some("effort"));
     }
 
     fn claude_caps() -> RemoteReasoningCaps {
