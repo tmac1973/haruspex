@@ -280,3 +280,14 @@ describe('missingRequired', () => {
 		expect(def.validate!({ ...blank, config })).toMatch(/coding run/);
 	});
 });
+
+describe('runsModel', () => {
+	it('is false only for a type that says it runs no model', async () => {
+		const { runsModel } = await import('./index');
+		expect(runsModel('backup')).toBe(false);
+		expect(runsModel('research')).toBe(true);
+		// An unknown or missing type keeps the token card.
+		expect(runsModel('nonsense')).toBe(true);
+		expect(runsModel(null)).toBe(true);
+	});
+});

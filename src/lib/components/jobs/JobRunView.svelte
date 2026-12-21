@@ -10,6 +10,7 @@
 	import ContextGauge from '#lib/components/ContextGauge.svelte';
 	import { hasStreamingAnswer } from '#lib/agent/thinkStream.ts';
 	import JobRunStats from '#lib/components/jobs/JobRunStats.svelte';
+	import { runsModel } from '#lib/agent/jobs/types/index.ts';
 	import ThinkingPanel from '#lib/components/ThinkingPanel.svelte';
 	import { stepReasoning } from '#lib/components/jobs/stepReasoning.ts';
 	import { formatDuration, formatTokens } from '#lib/utils/format.ts';
@@ -279,18 +280,21 @@
 
 		<!-- Supersedes the old header roll-up: same source, but the whole
 		     accounting rather than one percentage, and it updates live. -->
-		<JobRunStats
-			rows={statsRows}
-			contextSize={run.contextSize}
-			environment={run.environment}
-			meta={{
-				jobName: run.jobName,
-				jobType: run.jobType,
-				runId: run.id,
-				startedAt: run.startedAt,
-				finishedAt: run.finishedAt
-			}}
-		/>
+		<!-- A type that runs no model (Back up) has no tokens to account for. -->
+		{#if runsModel(run.jobType)}
+			<JobRunStats
+				rows={statsRows}
+				contextSize={run.contextSize}
+				environment={run.environment}
+				meta={{
+					jobName: run.jobName,
+					jobType: run.jobType,
+					runId: run.id,
+					startedAt: run.startedAt,
+					finishedAt: run.finishedAt
+				}}
+			/>
+		{/if}
 	</div>
 {/if}
 

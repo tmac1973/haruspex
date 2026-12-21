@@ -36,7 +36,7 @@ registerJobType(emailResearchJobType);
 registerJobType(gitHubRequestsJobType);
 registerJobType(backupJobType);
 
-export { getJobType, listJobTypes } from '#lib/agent/jobs/types/registry.ts';
+export { getJobType, listJobTypes, runsModel } from '#lib/agent/jobs/types/registry.ts';
 export {
 	ensureTypeAvailabilityLoaded,
 	isJobTypeAvailable
