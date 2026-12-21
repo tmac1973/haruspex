@@ -11,6 +11,9 @@ Lemonade) or a hosted one. See "Use your own inference server".
 
 ## Install from a release
 
+To run the container image instead, skip the tarball and see "Install the
+container with a script".
+
 The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
 holds the program, its sidecars and libraries, the web client (`build/`),
 a systemd unit, an AppArmor profile and `install.sh`. It runs on Ubuntu
@@ -129,6 +132,36 @@ release, `latest`. It's the same tarball on Ubuntu 26.04, run as the user
 `haruspex` (uid and gid 10001). It serves on port 8788 and always listens
 on every address, since a published port can't reach 127.0.0.1 inside a
 container.
+
+### Install the container with a script
+
+Each release has `install-container.sh` beside the tarball. It sets the
+container up with Docker Compose or Podman Compose and needs nothing else
+from the release:
+
+```bash
+curl -fsSLO https://github.com/tmac1973/haruspex/releases/latest/download/install-container.sh
+bash install-container.sh
+```
+
+Run it as yourself, not with sudo. It asks where to put things, the name
+the certificate should cover, and whether the model runs on this computer's
+GPU or on an inference server of your own (see "Use your own inference
+server"). Then it writes `compose.yaml` and `.env` into a folder of their
+own, makes the data and workspaces folders, pulls the image, pairs your
+first browser or adds the first user, and starts the server.
+
+It fits the file to the computer: Docker or Podman, rootful or rootless, an
+AMD, Intel or NVIDIA GPU or none, and the extra AppArmor or SELinux setup a
+host needs. It uses sudo only to hand the folders to uid 10001 and to load
+the AppArmor profile. `--help` lists the options, and `--yes` takes the
+defaults without asking.
+
+To upgrade, run it again with `--dir` and the same folder. It reads its
+answers back from `.env`, pulls the new image and restarts the container.
+The data and workspaces folders aren't touched.
+
+The rest of this section is the same setup done by hand.
 
 It keeps everything in two folders. Mount both, or the next container
 starts empty:
@@ -249,7 +282,7 @@ docker run --rm -it -v haruspex-data:/var/lib/haruspex-server \
 
 ### Run it with Compose
 
-The repository's
+`install-container.sh` writes this for you. By hand, the repository's
 `src-tauri/crates/haruspex-server/packaging/compose.yaml` holds the same
 `docker run` as above, with the data and the workspaces in two folders on
 the host. Put it in a folder of its own, with a `.env` file beside it:

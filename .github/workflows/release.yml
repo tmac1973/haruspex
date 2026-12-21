@@ -564,6 +564,8 @@ jobs:
             src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
             dist/haruspex-server-*.tar.gz
             dist/haruspex-server-*.tar.gz.sha256
+            dist/install-container.sh
+            dist/compose.yaml
 
   # latest.json, the manifest the app's updater reads, from the signed bundles
   # every platform uploaded. always(): a platform that failed is left out of

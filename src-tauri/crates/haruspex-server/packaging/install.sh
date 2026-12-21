@@ -17,7 +17,8 @@
 #   sudo /opt/haruspex-server/install.sh --add-user ann
 #   sudo /opt/haruspex-server/install.sh --uninstall [--purge]
 #
-# See docs/server.md ("Install from a release").
+# For the container image instead, use install-container.sh, a release asset
+# of its own. See docs/server.md ("Install from a release").
 set -euo pipefail
 
 prefix=/opt/haruspex-server
@@ -55,6 +56,9 @@ usage: sudo ./install.sh [options]
   --purge            with --uninstall: remove the data folder, the config
                      file and the haruspex user too (not the workspaces)
   -h, --help         show this
+
+To run the container image instead, use install-container.sh from the same
+release; it needs nothing from this tarball.
 EOF
 }
 
