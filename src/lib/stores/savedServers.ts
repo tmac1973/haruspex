@@ -258,6 +258,24 @@ export function withFacts<C extends Pick<InferenceBackendConfig, 'remoteServers'
 	};
 }
 
+/**
+ * `cfg` with what a probe of `url` reported for each model already saved
+ * there, not only the one picked: one Probe connection brings every saved
+ * model's effort levels up to date. It counts as an automatic probe, so what
+ * the user typed stays, and it saves no model that wasn't saved.
+ */
+export function withListedModels<C extends Pick<InferenceBackendConfig, 'remoteServers'>>(
+	cfg: C,
+	url: string,
+	listed: readonly { id: string; facts: FactsUpdate }[]
+): C {
+	const saved = findServer(cfg, url)?.models ?? {};
+	return listed.reduce(
+		(next, m) => (m.id in saved ? withFacts(next, url, m.id, m.facts, 'auto-probe') : next),
+		cfg
+	);
+}
+
 export function withoutModel<C extends Pick<InferenceBackendConfig, 'remoteServers'>>(
 	cfg: C,
 	url: string,

@@ -3,6 +3,7 @@
 import type { BackendDescriptor, EffortCaps } from '#lib/inference/descriptor.ts';
 import {
 	withFacts,
+	withListedModels,
 	withoutModel,
 	withoutServer,
 	withServer,
@@ -71,6 +72,14 @@ export function setServerKey(url: string, apiKeyId: string | null): void {
 /** Record a model's context size or vision; see `withFacts` for which wins. */
 export function recordFacts(url: string, modelId: string, facts: FactsUpdate, how: FactsHow): void {
 	changeServers((cfg) => withFacts(cfg, url, modelId, facts, how));
+}
+
+/** Save what a probe of `url` reported for each saved model it lists; see `withListedModels`. */
+export function recordListedModels(
+	url: string,
+	listed: readonly { id: string; facts: FactsUpdate }[]
+): void {
+	changeServers((cfg) => withListedModels(cfg, url, listed));
 }
 
 export function forgetModel(url: string, modelId: string): void {

@@ -25,6 +25,7 @@
 		getLiveSettings,
 		getSettings,
 		recordFacts,
+		recordListedModels,
 		turnReasoning
 	} from '#lib/stores/settings.ts';
 	import type { SavedModelFacts } from '#lib/stores/settings.ts';
@@ -322,6 +323,10 @@
 			// The probe's spelling of the same URL: not a server change.
 			form.baseUrl = result.base_url;
 			probedModels = result.models;
+			recordListedModels(
+				result.base_url,
+				result.models.map((m) => ({ id: m.id, facts: probedModelCaps(m) }))
+			);
 			probedDefaultContext =
 				typeof result.default_context_size === 'number' && result.default_context_size > 0
 					? result.default_context_size
