@@ -21,6 +21,9 @@ pub struct BackupRequest {
     pub with_models: bool,
     /// Seal the saved secrets in with this; `None` leaves them out.
     pub passphrase: Option<String>,
+    /// Encrypt the whole archive with the passphrase before it leaves the
+    /// machine (`.tar.gz.enc`). Only with a passphrase.
+    pub encrypt: bool,
 }
 
 /// Where a backup goes.

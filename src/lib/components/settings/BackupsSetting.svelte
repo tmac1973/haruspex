@@ -199,7 +199,7 @@
 	{#if picked}
 		<div class="restore">
 			<p>{describeBackup(picked)}</p>
-			{#if picked.secrets}
+			{#if picked.secrets || picked.encrypted}
 				<label class="pass">
 					<span>Passphrase</span>
 					<input
@@ -207,7 +207,9 @@
 						autocomplete="off"
 						bind:value={passphrase}
 						aria-label="Backup passphrase"
-						title="Restores its saved secrets too. Leave it empty to keep the ones here."
+						title={picked.encrypted
+							? 'The backup is encrypted: it needs its passphrase. Its saved secrets come back too.'
+							: 'Restores its saved secrets too. Leave it empty to keep the ones here.'}
 					/>
 				</label>
 			{/if}
@@ -215,7 +217,7 @@
 				<button
 					class="btn btn-danger"
 					onclick={() => (confirming = true)}
-					disabled={busy}
+					disabled={busy || (picked.encrypted && !passphrase)}
 					title={pickedFrom ? `Downloads it from ${pickedFrom.label} first.` : undefined}
 				>
 					{downloading ? 'Downloading…' : 'Restore and restart'}

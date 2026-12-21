@@ -32,6 +32,10 @@ Saved secrets, such as API keys, account passwords and MCP sign-ins, go in only 
 
 The passphrase is kept in the system keychain (or Haruspex's encrypted file), never in the job's settings. Keep a copy somewhere safe: nobody can open the sealed secrets without it. **Remove** stops putting secrets in. Deleting the job deletes its passphrase too. A server user's backup holds only their own secrets.
 
+## Encrypt the whole backup
+
+Turn on **Encrypt the whole backup**, under the passphrase, to encrypt everything in each backup with it before it leaves this computer, not only the saved secrets. The file's name then ends in `.tar.gz.enc`, and nobody can read your conversations or notebooks from it without the passphrase. Restoring it needs the passphrase too, so if you lose it, the backup is lost with it.
+
 ## On a server
 
 A server user's Back up job saves their own data: the same as `haruspex-server export-user` writes for them. The folder has to be one of their folders (Settings → Users lists them). A server with no users backs up the whole instance, as `haruspex-server backup` does.
@@ -42,7 +46,7 @@ An admin can back up the whole server on a schedule instead: set **What** to **T
 
 1. Go to Settings → General → **Backups**. Each Back up job lists its backups, newest first, whether they're in a folder here, on an SFTP server, in an S3 bucket or in Google Drive.
 2. Click **Restore…** beside one. For a file somewhere else, click **Restore another file…** (or **Restore…** when there's no Back up job) and pick it. Haruspex checks it and says when it was made, by which version, and how big it is.
-3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are.
+3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are. An encrypted backup shows only when it was made and its size, and it needs the passphrase.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.
 
 Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing.
@@ -57,5 +61,4 @@ Settings → Notebooks → **Back up…** saves just the notebooks, and **Restor
 
 ## What it doesn't do
 
-- It doesn't send backups to Google Drive yet.
-- It doesn't encrypt the backup. Anyone who can read the file can read your conversations and notebooks.
+- Without **Encrypt the whole backup**, the backup isn't encrypted. Anyone who can read the file can read your conversations and notebooks.

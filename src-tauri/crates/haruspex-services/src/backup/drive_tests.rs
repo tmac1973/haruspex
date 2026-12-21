@@ -482,6 +482,7 @@ fn backs_up_to_google_drive() {
                 keep: 1,
                 with_models: false,
                 passphrase: None,
+                encrypt: false,
             };
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(stop));
             host.back_up_to_drive_at(&request, stop, google)
@@ -602,6 +603,7 @@ fn live_google_drive() {
                 keep: 1,
                 with_models: false,
                 passphrase: None,
+                encrypt: false,
             };
             host.back_up(&request, Arc::new(std::sync::atomic::AtomicBool::new(stop)))
         }))

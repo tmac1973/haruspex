@@ -13,7 +13,8 @@ use crate::host::Folders;
 
 pub const USAGE: &str = "\
 usage: haruspex-server [options]
-       haruspex-server backup FILE [--with-models] [--passphrase-file F] [--data-dir DIR]
+       haruspex-server backup FILE [--with-models] [--encrypt] [--passphrase-file F]
+                       [--data-dir DIR]
        haruspex-server restore FILE [--passphrase-file F] [--data-dir DIR]
        haruspex-server add-user NAME [--admin] [--password-file F] [--data-dir DIR]
        haruspex-server reset-password NAME [--password-file F] [--data-dir DIR]
@@ -74,7 +75,8 @@ skills, devices) to FILE, a .tar.gz, while the server runs. Models, MCP
 installs and caches are left out; --with-models adds the models. Saved
 secrets go in encrypted with a passphrase from --passphrase-file,
 $HARUSPEX_BACKUP_PASSPHRASE or a prompt; with none they're left out.
-restore puts FILE back. Stop the server first. What it replaces is moved
+--encrypt encrypts the whole archive with it too (name FILE .tar.gz.enc).
+restore puts FILE back, asking for the passphrase when FILE is encrypted. Stop the server first. What it replaces is moved
 to restore-previous-<time>/ in the data folder.
 
 add-user gives the server a user, who signs in with a name and password.
@@ -128,6 +130,8 @@ pub struct Options {
     pub command: Command,
     /// `backup`: the models folder too.
     pub with_models: bool,
+    /// `backup`: encrypt the whole archive with the passphrase.
+    pub encrypt: bool,
     /// `backup` and `restore`: where the passphrase for saved secrets is.
     pub passphrase_file: Option<PathBuf>,
     /// `add-user`, `reset-password` and `import-user`: where the password is.
@@ -220,6 +224,7 @@ impl Options {
                 "--pair" => o.pair = Some(value("--pair")?),
                 "--admin" => o.admin = true,
                 "--with-models" => o.with_models = true,
+                "--encrypt" => o.encrypt = true,
                 "--passphrase-file" => o.passphrase_file = Some(value("--passphrase-file")?.into()),
                 "--password-file" => o.password_file = Some(value("--password-file")?.into()),
                 "--name" => o.name = Some(value("--name")?),
@@ -320,6 +325,9 @@ impl Options {
         }
         if o.with_models && !matches!(o.command, Command::Backup(_)) {
             return Err("--with-models goes with backup".into());
+        }
+        if o.encrypt && !matches!(o.command, Command::Backup(_)) {
+            return Err("--encrypt goes with backup".into());
         }
         if o.password_file.is_some()
             && !importing
@@ -673,6 +681,12 @@ mod tests {
         assert!(Options::parse(args(&["backup", "b", "--pair", "x"])).is_err());
         assert!(Options::parse(args(&["restore", "b", "--with-models"])).is_err());
         assert!(Options::parse(args(&["--with-models"])).is_err());
+        assert!(
+            Options::parse(args(&["backup", "b", "--encrypt"]))
+                .unwrap()
+                .encrypt
+        );
+        assert!(Options::parse(args(&["restore", "b", "--encrypt"])).is_err());
     }
 
     #[test]

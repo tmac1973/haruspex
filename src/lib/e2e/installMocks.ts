@@ -240,7 +240,8 @@ const TABLE: Record<string, Handler> = {
 			appVersion: '0.3.2',
 			withModels: false,
 			secrets: 2,
-			bytes: 412_000_000
+			bytes: 412_000_000,
+			encrypted: false
 		}
 	],
 	backup_s3_probe: (a) => ({ place: `${a?.bucket as string} on s3.example.com`, backups: 0 }),
@@ -252,7 +253,8 @@ const TABLE: Record<string, Handler> = {
 			appVersion: '0.3.2',
 			withModels: false,
 			secrets: null,
-			bytes: 398_000_000
+			bytes: 398_000_000,
+			encrypted: false
 		}
 	],
 	backup_drive_sign_in: () => ({ account: 'you@example.com' }),
@@ -261,15 +263,16 @@ const TABLE: Record<string, Handler> = {
 		account: 'you@example.com',
 		backups: 0
 	}),
-	// A Drive job's backups in its folder: one.
+	// A Drive job's backups in its folder: one, encrypted.
 	backup_drive_list: () => [
 		{
-			file: 'haruspex-backup-20261221-050000.tar.gz',
+			file: 'haruspex-backup-20261221-050000.tar.gz.enc',
 			createdAt: '2026-12-21T05:00:00+00:00',
-			appVersion: '0.3.2',
+			appVersion: '',
 			withModels: false,
-			secrets: 3,
-			bytes: 405_000_000
+			secrets: null,
+			bytes: 405_000_000,
+			encrypted: true
 		}
 	],
 	// Settings → General → Backups: two backups in every Back up job's folder.
@@ -280,7 +283,8 @@ const TABLE: Record<string, Handler> = {
 			appVersion: '0.3.2',
 			withModels: false,
 			secrets: i === 0 ? 2 : null,
-			bytes: 48_000_000
+			bytes: 48_000_000,
+			encrypted: false
 		})),
 	// Not in a repo: the guided-planning skill picker lists only user skills.
 	skills_project_root: none,

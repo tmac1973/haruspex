@@ -387,8 +387,7 @@ pub async fn list(
                 .bytes()
                 .await
                 .map_err(plain)?;
-            let manifest = super::read_manifest_from(std::io::Cursor::new(start), Path::new(&key))?;
-            Ok::<_, String>(super::staged::summary(key.clone(), manifest, bytes))
+            super::staged::summary_of_start(key.clone(), start.to_vec(), bytes)
         };
         match read.await {
             Ok(summary) => out.push(summary),
@@ -773,6 +772,7 @@ mod tests {
             keep: 1,
             with_models: false,
             passphrase: None,
+            encrypt: false,
         };
         let back_up = |target: S3Target, stop: bool| {
             let host = host.clone();
