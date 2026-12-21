@@ -205,6 +205,9 @@ export const rpc = {
 	backup_inspect(args: BackupPathArgs): Promise<BackupSummary> {
 		return callRpc<BackupSummary>(IPC.backup_inspect, { ...args });
 	},
+	backup_list(args: BackupPathArgs): Promise<Array<BackupSummary>> {
+		return callRpc<Array<BackupSummary>>(IPC.backup_list, { ...args });
+	},
 	backup_restore_outcome(): Promise<BackupRestoreOutcome | null> {
 		return callRpc<BackupRestoreOutcome | null>(IPC.backup_restore_outcome);
 	},

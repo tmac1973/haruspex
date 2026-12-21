@@ -1,6 +1,6 @@
 ---
 title: Backups
-description: Back up Haruspex to a folder on a schedule with a Back up job, what a backup holds and leaves out, how to keep only the newest few, and how to restore one.
+description: Back up Haruspex to a folder on a schedule with a Back up job or straight away with Back up now, what a backup holds and leaves out, how to keep only the newest few, and how to restore one.
 ---
 
 # Backups
@@ -13,6 +13,8 @@ A **Back up** job saves Haruspex to a folder on a schedule. It runs no model, so
 2. Under **Where & when**, set **Backup folder** to where backups should go, and set **Schedule** (Daily, say).
 3. Under **Back up**, set **Keep**: how many backups stay in the folder. The default is 7. To take your saved secrets along, type a **Passphrase** (see below).
 4. Click **Save**. **Run now** makes one straight away.
+
+To back up outside the schedule, click **Back up now** beside the job in Settings → General → **Backups**. It runs the job, so the backup goes to the same folder and counts toward **Keep**. A message says when it's done or why it failed.
 
 Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there. Cancelling a run stops the backup straight away: it leaves no partial file and removes no older backup.
 
@@ -36,8 +38,8 @@ A server user's Back up job saves their own data: the same as `haruspex-server e
 
 ## Restore a backup
 
-1. Go to Settings → General → **Restore a backup** and click **Restore…**.
-2. Pick the backup file. Haruspex checks it and says when it was made, by which version, and how big it is.
+1. Go to Settings → General → **Backups**. Each Back up job lists the backups in its folder, newest first.
+2. Click **Restore…** beside one. For a file somewhere else, click **Restore another file…** (or **Restore…** when there's no Back up job) and pick it. Haruspex checks it and says when it was made, by which version, and how big it is.
 3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.
 

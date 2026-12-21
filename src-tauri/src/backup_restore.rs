@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use haruspex_services::backup::job;
 use haruspex_services::backup::staged::{self, Outcome, Summary};
 use tauri::AppHandle;
 
@@ -12,6 +13,14 @@ use tauri::AppHandle;
 #[tauri::command]
 pub async fn backup_inspect(path: String) -> Result<Summary, String> {
     tauri::async_runtime::spawn_blocking(move || staged::inspect(&PathBuf::from(path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The Back up job's backups in the folder at `path`, newest first.
+#[tauri::command]
+pub async fn backup_list(path: String) -> Result<Vec<Summary>, String> {
+    tauri::async_runtime::spawn_blocking(move || job::list(&PathBuf::from(path)))
         .await
         .map_err(|e| e.to_string())?
 }

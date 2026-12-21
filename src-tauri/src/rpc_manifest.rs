@@ -528,7 +528,7 @@ pub struct ModelsRamOffloadContextArgs {
     pub kv_cache_quant: String,
 }
 
-/// Arguments for `backup_inspect`.
+/// Arguments for `backup_inspect` and `backup_list`.
 #[derive(ts_rs::TS)]
 #[ts(export)]
 #[allow(dead_code)]
@@ -1134,6 +1134,7 @@ typed_commands! {
     agents_md_save(AgentsMdSaveArgs) -> String;
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
+    backup_list(BackupPathArgs) -> Vec<BackupSummary>;
     backup_restore_stage(BackupRestoreStageArgs) -> ();
     backup_restore_outcome() -> Option<BackupRestoreOutcome>;
     secret_get(SecretKeyArgs) -> Option<String>;

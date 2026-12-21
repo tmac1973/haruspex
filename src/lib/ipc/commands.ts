@@ -48,6 +48,7 @@ export const IPC = {
 	background_set_start_at_login: 'background_set_start_at_login',
 	background_set_tray: 'background_set_tray',
 	backup_inspect: 'backup_inspect',
+	backup_list: 'backup_list',
 	backup_restore_outcome: 'backup_restore_outcome',
 	backup_restore_stage: 'backup_restore_stage',
 	camera_aim: 'camera_aim',

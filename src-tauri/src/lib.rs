@@ -1087,6 +1087,7 @@ command_groups! {
         links::open_url,
         links::folder_open,
         backup_restore::backup_inspect,
+        backup_restore::backup_list,
         backup_restore::backup_restore_stage,
         backup_restore::backup_restore_outcome,
         app_windows::app_window_open,

@@ -116,6 +116,36 @@ fn is_ours(name: &str) -> bool {
 /// Remove the job's backups in `folder` beyond the newest `keep`, oldest
 /// first, and name them. Names sort by time, so the newest sort last.
 fn prune(folder: &Path, keep: u32) -> Result<Vec<String>, String> {
+    let ours = oldest_first(folder)?;
+    let extra = ours.len().saturating_sub(keep.max(1) as usize);
+    let mut removed = Vec::new();
+    for name in ours.into_iter().take(extra) {
+        match std::fs::remove_file(folder.join(&name)) {
+            Ok(()) => removed.push(name),
+            Err(e) => log::warn!("[backup] couldn't remove the old backup {name}: {e}"),
+        }
+    }
+    Ok(removed)
+}
+
+/// The job's backups in `folder`, newest first, each checked as a restore
+/// would check it. One that can't be read (a whole backup it isn't, or a
+/// damaged one) is left out and logged; nothing else in the folder is read.
+pub fn list(folder: &Path) -> Result<Vec<super::staged::Summary>, String> {
+    Ok(oldest_first(folder)?
+        .into_iter()
+        .rev()
+        .filter_map(|name| {
+            super::staged::inspect(&folder.join(&name))
+                .map_err(|e| log::warn!("[backup] {name} isn't listed: {e}"))
+                .ok()
+        })
+        .collect())
+}
+
+/// The names of the job's backups in `folder`, oldest first. Names sort by
+/// time, then by `-n`.
+fn oldest_first(folder: &Path) -> Result<Vec<String>, String> {
     let mut ours: Vec<(String, (String, u32))> = std::fs::read_dir(folder)
         .map_err(|e| format!("Can't read {}: {e}", folder.display()))?
         .flatten()
@@ -128,15 +158,7 @@ fn prune(folder: &Path, keep: u32) -> Result<Vec<String>, String> {
         })
         .collect();
     ours.sort_by(|a, b| a.1.cmp(&b.1));
-    let extra = ours.len().saturating_sub(keep.max(1) as usize);
-    let mut removed = Vec::new();
-    for (name, _) in ours.into_iter().take(extra) {
-        match std::fs::remove_file(folder.join(&name)) {
-            Ok(()) => removed.push(name),
-            Err(e) => log::warn!("[backup] couldn't remove the old backup {name}: {e}"),
-        }
-    }
-    Ok(removed)
+    Ok(ours.into_iter().map(|(name, _)| name).collect())
 }
 
 /// A backup's time, then its `-n`, for sorting oldest first.
@@ -167,6 +189,44 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    #[test]
+    fn lists_its_own_readable_backups_newest_first() {
+        let made = tempfile::tempdir().unwrap();
+        crate::db::InstanceDb::open(&made.path().join(super::super::DATABASE)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "haruspex-backup-20261219-030000.tar.gz",
+            "haruspex-backup-20261220-030000.tar.gz",
+            "haruspex-backup-20261220-030000-2.tar.gz",
+            "other.tar.gz",
+        ] {
+            super::super::backup(made.path(), &dir.path().join(name), false, None).unwrap();
+        }
+        // Named like one, but not a backup.
+        touch(dir.path(), "haruspex-backup-20261221-030000.tar.gz");
+
+        let listed: Vec<String> = list(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|s| {
+                Path::new(&s.file)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "haruspex-backup-20261220-030000-2.tar.gz",
+                "haruspex-backup-20261220-030000.tar.gz",
+                "haruspex-backup-20261219-030000.tar.gz",
+            ]
+        );
+        assert!(list(&dir.path().join("gone")).is_err());
     }
 
     #[test]
