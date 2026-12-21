@@ -8,7 +8,8 @@ import { isFetchFailureResult } from '#lib/agent/tools/_helpers.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
-import { dbRenameConversation, dbSaveMessage } from '#lib/stores/db.ts';
+import { dbRenameConversation, dbSaveMessage, dbUpdateLastMessageSteps } from '#lib/stores/db.ts';
+import { unansweredSteps } from '#lib/agent/steps.ts';
 import {
 	computeMessageStats,
 	getConversations,
@@ -125,17 +126,34 @@ export function commitMessage(
 	conversation.searchSteps = [];
 }
 
-/** Persist whatever content streamed before an AbortError. */
+/** Persist whatever content streamed before an AbortError; false when none had. */
 export function commitPartialOnAbort(
 	conversation: Conversation,
 	run: ChatRun,
 	stats: TurnStats
-): void {
-	if (!run.streamingContent) return;
+): boolean {
+	if (!run.streamingContent) return false;
 	const fetched = extractUrlsFromSteps(conversation.searchSteps);
 	const { content, citedUrls } = processCitations(run.streamingContent, fetched);
 	commitMessage(conversation, content, stats);
 	conversation.sourceUrls = citedUrls;
+	return true;
+}
+
+/**
+ * Keep the steps of a turn that ended with no answer on the user message it
+ * answered, in the database too, so the chat still shows the work it did
+ * after a reload. Core saves a turn's steps only with its answer. `result`
+ * is what a step still running says it ended with.
+ */
+export function keepUnansweredSteps(conversation: Conversation, result: string): void {
+	const kept = unansweredSteps(conversation.messages, conversation.searchSteps, result);
+	if (!kept) return;
+	conversation.messageSteps[kept.at] = kept.steps;
+	conversation.searchSteps = [];
+	// The user's message is the last saved: core saves nothing for a turn
+	// that did not answer.
+	void dbUpdateLastMessageSteps(conversation.id, JSON.stringify(kept.steps));
 }
 
 /** Text of the most recent user message — the turn being (re)run. */

@@ -494,6 +494,10 @@
 							/>
 						{/if}
 					{/if}
+					{#if msg.role === 'user' && messageSteps[i]?.length}
+						<!-- A turn that failed or was stopped before it answered. -->
+						<SearchStepComponent steps={messageSteps[i]} />
+					{/if}
 				{/if}
 			{/each}
 			{#if searchSteps.length > 0}

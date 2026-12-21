@@ -43,6 +43,8 @@ import type {
 } from '#lib/agent/turnTypes.ts';
 import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { logDebug } from '#lib/debugLog.ts';
+import { unansweredSteps } from '#lib/agent/steps.ts';
+import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import { getSettings, turnReasoning } from '#lib/stores/settings.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -1066,7 +1068,15 @@ export class ShellSession {
 			await this.runCoreTurn(payload, turnMessages, abort.signal);
 		} catch (e) {
 			const msg = errMessage(e);
-			if (abort.signal.aborted || msg.includes('Aborted')) {
+			const stopped = abort.signal.aborted || msg.includes('Aborted');
+			// The turn's steps stay on the message it answered, not lost below.
+			const kept = unansweredSteps(
+				this.messages,
+				this.searchSteps,
+				stopped ? STOPPED_STEP_RESULT : FAILED_STEP_RESULT
+			);
+			if (kept) this.messageSteps = { ...this.messageSteps, [kept.at]: kept.steps };
+			if (stopped) {
 				this.lastError = 'Cancelled.';
 			} else {
 				this.lastError = msg;
