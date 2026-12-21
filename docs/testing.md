@@ -419,7 +419,10 @@ npm run model-eval -- summary                   # pass rates, requests, first pr
   denied. A question from the model (`ask_user_question`) ends the run as a miss.
 - **Records** go to `results.jsonl` in `--dir` (default the system temp folder),
   one line per run: the answer, steps, tools run, files, requests, prompt sizes
-  and errors. `summary` reads them; `--label` keeps models apart.
+  and errors. `summary` reads them; `--label` keeps models apart. Requests,
+  prompt sizes and tools come from the `[core] model call` and `[core] tool
+start:` lines the window logs for each core turn (`awaitCoreTurn`);
+  `scripts/model-eval/log.mjs` parses them, and a run warns when it finds none.
 - **One at a time:** the script reads the app's debug log by position, so don't
   run two at once against the same app, or chat in it while it runs.
 - **The conversation** is 12 turns in one chat across every tool group, for how

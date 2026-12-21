@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { apiClient } from './model-eval/api.mjs';
+import { readLog } from './model-eval/log.mjs';
 import { CONVERSATION, PROMPTS, SEARCH_COMMIT } from './model-eval/prompts.mjs';
 
 const USAGE = `Usage: npm run model-eval -- <command> [options]
@@ -163,37 +164,16 @@ async function answerPrompts(log) {
 	return null;
 }
 
-/** What the app's debug log says about one turn: its requests and the tools that ran. */
-function readLog(lines) {
-	const stats = { requests: 0, promptTokens: [], systemChars: new Set(), toolLists: new Set() };
-	const ran = [];
-	let loads = 0;
-	for (const { line } of lines) {
-		if (line.includes('request #') && line.includes('→')) {
-			stats.requests++;
-			const sys = /"role":"system","chars":(\d+)/.exec(line);
-			if (sys) stats.systemChars.add(Number(sys[1]));
-			const at = line.indexOf('"tools":[');
-			if (at >= 0) stats.toolLists.add(line.slice(at, line.indexOf(']', at)));
-		}
-		const tokens = /"prompt_tokens":(\d+)/.exec(line);
-		if (tokens && (line.includes('response') || line.includes('ended'))) {
-			stats.promptTokens.push(Number(tokens[1]));
-		}
-		const start = /tool start: (\S+)/.exec(line);
-		if (start) {
-			ran.push(start[1]);
-			if (start[1] === 'load_tools') loads++;
-		}
+/** The turn's counters, with a warning when an answered turn has no model calls in the log. */
+function countTurn(lines, id, reply) {
+	const counted = readLog(lines, id);
+	if (counted.requests === 0 && reply) {
+		console.warn(
+			`    no model calls in the debug log for ${id}: its lines may have changed ` +
+				'(scripts/model-eval/log.mjs), so requests and prompt sizes are missing'
+		);
 	}
-	return {
-		ran,
-		loads,
-		requests: stats.requests,
-		promptTokens: stats.promptTokens,
-		systemChars: [...stats.systemChars],
-		toolLists: stats.toolLists.size
-	};
+	return counted;
 }
 
 const stripThinking = (s) => s.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
@@ -223,7 +203,13 @@ async function turn(kind, id, text) {
 		await sleep(3000);
 		v = await get();
 	}
-	const { lines } = await op({ type: 'debug.tail', since: tail.next, lines: 5000 });
+	const { lines } = await op({
+		type: 'debug.tail',
+		since: tail.next,
+		lines: 2000,
+		// Only the turn's lines: the window's own (camera judging, retries) can fill the tail.
+		contains: '[core] '
+	});
 	const answer = [...(v.messages ?? [])]
 		.reverse()
 		.find((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.trim());
@@ -231,6 +217,7 @@ async function turn(kind, id, text) {
 		.flat()
 		.map((s) => ({ tool: s.toolName, args: s.args, result: String(s.result ?? '').slice(0, 300) }));
 	const reply = stripThinking(answer?.content ?? '');
+	const counted = countTurn(lines, id, reply);
 	return {
 		secs: Math.round((Date.now() - started) / 100) / 10,
 		askedUser: asked,
@@ -241,7 +228,7 @@ async function turn(kind, id, text) {
 		answerTail: reply.slice(-1500),
 		steps,
 		prompts: log,
-		...readLog(lines)
+		...counted
 	};
 }
 
@@ -465,6 +452,9 @@ function summary() {
 				`${none.filter((r) => r.pass).length}/${none.length} where none is; ` +
 				`${none.filter((r) => r.loads > 0).length} needless loads`
 		);
+		if (rs.every((r) => !r.requests)) {
+			console.log('(no requests counted: these runs had no model calls in the debug log)');
+		}
 		console.log('prompt\tright\trequests\tfirst prompt\tsecs\terrors\tasked');
 		for (const pid of [...new Set(rs.map((r) => r.prompt))]) {
 			const p = rs.filter((r) => r.prompt === pid);

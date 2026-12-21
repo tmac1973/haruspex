@@ -12,6 +12,7 @@ import {
 } from '#lib/stores/coreEventBridge.svelte.ts';
 
 import type { StepTask } from '#lib/ipc/gen/StepTask.ts';
+import { logDebug } from '#lib/debugLog.ts';
 
 export interface CoreToolStepUpdate {
 	stepId: string;
@@ -160,11 +161,31 @@ function applyStreamEvent(
 }
 
 /**
+ * The debug log's line for each model call core reports usage for, and for
+ * each tool that starts: core logs neither to the window's log. `npm run
+ * model-eval` counts a turn's requests, prompt sizes and tools from these
+ * (`scripts/model-eval/log.mjs`); change the two together.
+ */
+export function logCoreTurnEvent(event: CoreEvent, sessionId: string, calls: { n: number }): void {
+	if (event.type === 'usageUpdate') {
+		calls.n++;
+		logDebug('core', `model call #${calls.n}`, {
+			session: sessionId,
+			prompt_tokens: event.prompt_tokens,
+			completion_tokens: event.completion_tokens
+		});
+	} else if (event.type === 'toolStep' && event.status === 'running') {
+		logDebug('core', `tool start: ${event.tool_name}`, { session: sessionId });
+	}
+}
+
+/**
  * Execute a single Rust-core turn and resolve when `turnComplete` or
  * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
  */
 export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
 	const acc = new CoreTurnStream();
+	const calls = { n: 0 };
 
 	return new Promise<string>((resolve, reject) => {
 		let settled = false;
@@ -210,6 +231,7 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 		});
 		const unsub = registerCoreEventListener((event) => {
 			if (settled || !('session_id' in event) || event.session_id !== opts.sessionId) return;
+			logCoreTurnEvent(event, opts.sessionId, calls);
 			const outcome = applyStreamEvent(event, opts, acc);
 			if (outcome === 'done') {
 				settled = true;
