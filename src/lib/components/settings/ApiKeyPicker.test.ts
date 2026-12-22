@@ -43,8 +43,8 @@ describe('ApiKeyPicker', () => {
 	it('opens the dialog on "New key…" and keeps the selection meanwhile', async () => {
 		const { select, onSelect } = picker();
 		await chooseNew(select);
-		expect(await screen.findByRole('dialog')).toBeTruthy();
-		expect(screen.getByText('New API key')).toBeTruthy();
+		await screen.findByRole('dialog');
+		screen.getByText('New API key');
 		expect(select.value).toBe('');
 		expect(onSelect).not.toHaveBeenCalled();
 	});
@@ -127,7 +127,7 @@ describe('ApiKeyPicker', () => {
 		const dialog = document.body.appendChild(document.createElement('div'));
 		dialog.setAttribute('role', 'dialog');
 		render(ApiKeyPicker, { target: dialog, props: { selectedId: null, onSelect: () => {} } });
-		await vi.waitFor(() => expect(screen.getByRole('combobox')).toBeTruthy());
+		await vi.waitFor(() => screen.getByRole('combobox'));
 		expect(screen.queryByRole('button', { name: /Manage in Settings/ })).toBeNull();
 	});
 });

@@ -58,7 +58,7 @@ describe('a guest chat in a browser', () => {
 	it('shows what each side said, as markdown, and opens its own event stream', async () => {
 		serve({ '/api/v1/rpc/db_get_conversation': json(conversation) });
 		render(RemoteGuestShell, { conversationId: CONV, guestChat: true, name: 'Ana' });
-		expect(await screen.findByText('what is a beetle')).toBeTruthy();
+		await screen.findByText('what is a beetle');
 		const strong = await screen.findByText('beetle', { selector: 'strong' });
 		expect(strong).toBeTruthy();
 		expect(document.body.textContent).not.toContain('results');
@@ -106,7 +106,9 @@ describe('a guest chat in a browser', () => {
 		);
 		expect((box as HTMLTextAreaElement).value).toBe('hello');
 		// Not stuck answering: Send is back.
-		expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+		expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+			false
+		);
 	});
 
 	it('starts the next chat', async () => {
@@ -152,6 +154,6 @@ describe('a guest chat in a browser', () => {
 		expect(sent.text).not.toContain('**');
 		await fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
 		expect(played.pause).toHaveBeenCalled();
-		expect(screen.getByRole('button', { name: 'Listen' })).toBeTruthy();
+		screen.getByRole('button', { name: 'Listen' });
 	});
 });

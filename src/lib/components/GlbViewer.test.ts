@@ -51,13 +51,13 @@ describe('GlbViewer', () => {
 	it('names the rig in the bar', async () => {
 		view.stats.rig = { rig: 'skinned', bones: 42 };
 		render(GlbViewer, { workdir: '/proj', relPath: 'imp.glb' });
-		expect(await screen.findByText(/· skinned, 42 bones$/)).toBeTruthy();
+		await screen.findByText(/· skinned, 42 bones$/);
 	});
 
 	it('says rigid without a count when clips move only meshes', async () => {
 		view.stats.rig = { rig: 'rigid', bones: 0 };
 		render(GlbViewer, { workdir: '/proj', relPath: 'crate.glb' });
-		expect(await screen.findByText(/units · rigid$/)).toBeTruthy();
+		await screen.findByText(/units · rigid$/);
 	});
 
 	it('names no rig for a still model', async () => {

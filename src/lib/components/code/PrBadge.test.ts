@@ -276,7 +276,7 @@ describe('PrBadge', () => {
 		};
 		render(PrBadge, { pr: pr(held) });
 		await fireEvent.click(screen.getByTestId('pr-badge'));
-		expect(screen.getByText('Waiting')).toBeTruthy();
+		screen.getByText('Waiting');
 		await fireEvent.click(screen.getByText('Merge conflict'));
 		expect(mocks.openInBrowser).toHaveBeenCalledWith(held.url);
 		await tick();

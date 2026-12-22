@@ -91,7 +91,7 @@ describe('SoundEntryEditor: Make a test sound', () => {
 		);
 		render(SoundEntryEditor, { entry: entry(), onChange: () => {} });
 		await fireEvent.click(screen.getByRole('button', { name: 'Make a test sound' }));
-		expect(await screen.findByText('llama-toolchest is not answering')).toBeTruthy();
+		await screen.findByText('llama-toolchest is not answering');
 	});
 
 	it('waits for a model to be chosen', () => {

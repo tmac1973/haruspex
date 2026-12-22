@@ -100,7 +100,7 @@ describe('the list of video models', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Move s2v up' }));
 		expect(settings.videoModels.map((e) => e.id)).toEqual(['b', 'a']);
 		const rows = screen.getAllByRole('listitem');
-		expect(within(rows[0]).getByText('s2v')).toBeTruthy();
+		within(rows[0]).getByText('s2v');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove ltx' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove s2v' }));
 		expect(settings.videoModels).toEqual([]);

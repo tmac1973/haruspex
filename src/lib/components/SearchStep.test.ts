@@ -93,7 +93,7 @@ describe('SearchStep artifacts', () => {
 				makeStep([{ kind: 'html', html: '<p>before</p><script>window.__pwned = true</script>' }])
 			]
 		});
-		expect(screen.getByText('before')).toBeTruthy();
+		screen.getByText('before');
 		expect(container.querySelector('script')).toBeNull();
 		expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
 	});
@@ -135,9 +135,9 @@ describe('SearchStep artifacts', () => {
 		render(SearchStep, {
 			steps: [makeStep([{ kind: 'html', html: tableHtml, truncated: { shown: 1, total: 100 } }])]
 		});
-		expect(screen.getByRole('table')).toBeTruthy();
-		expect(screen.getByRole('columnheader', { name: 'col' })).toBeTruthy();
-		expect(screen.getByRole('cell', { name: '42' })).toBeTruthy();
+		screen.getByRole('table');
+		screen.getByRole('columnheader', { name: 'col' });
+		screen.getByRole('cell', { name: '42' });
 		// Truncation note renders alongside the table
 		screen.getByText('Showing 1 of 100 rows');
 	});

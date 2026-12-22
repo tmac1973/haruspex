@@ -105,7 +105,7 @@ describe('the Upscalers list', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Move seedvr2-3b up' }));
 		expect(settings.videoUpscalers.map((e) => e.id)).toEqual(['b', 'a']);
 		const rows = screen.getAllByRole('listitem');
-		expect(within(rows[0]).getByText('seedvr2-3b')).toBeTruthy();
+		within(rows[0]).getByText('seedvr2-3b');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove relayvsr-x2' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove seedvr2-3b' }));
 		expect(settings.videoUpscalers).toEqual([]);

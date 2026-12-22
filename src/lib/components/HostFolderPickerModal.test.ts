@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
 
 const rpcMock = vi.hoisted(() => ({ host_folder_list: vi.fn(), host_folder_create: vi.fn() }));
@@ -59,9 +59,9 @@ describe('HostFolderPickerModal', () => {
 
 	it('starts at home, walks into a folder and chooses it', async () => {
 		const picked = openPicker({ title: 'Choose a project' });
-		expect(await screen.findByRole('heading', { name: 'Choose a project' })).toBeTruthy();
+		await screen.findByRole('heading', { name: 'Choose a project' });
 		await fireEvent.click(await screen.findByRole('button', { name: 'code' }));
-		expect(await screen.findByRole('button', { name: 'app' })).toBeTruthy();
+		await screen.findByRole('button', { name: 'app' });
 		expect(rpcMock.host_folder_list).toHaveBeenLastCalledWith({
 			path: '/home/me/code',
 			showHidden: false
@@ -89,7 +89,7 @@ describe('HostFolderPickerModal', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Up one folder' }));
 		await screen.findByRole('button', { name: 'notes' });
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Hidden folders' }));
-		expect(await screen.findByRole('button', { name: '.config' })).toBeTruthy();
+		await screen.findByRole('button', { name: '.config' });
 		expect(rpcMock.host_folder_list).toHaveBeenLastCalledWith({
 			path: '/home/me',
 			showHidden: true
@@ -114,7 +114,7 @@ describe('HostFolderPickerModal', () => {
 			parent: '/home/me',
 			name: 'fresh'
 		});
-		expect(await screen.findByText('No folders here.')).toBeTruthy();
+		await screen.findByText('No folders here.');
 		expect(screen.queryByRole('textbox', { name: 'New folder name' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /Choose this folder/ }));
 		await expect(picked).resolves.toBe('/home/me/fresh');
@@ -127,7 +127,8 @@ describe('HostFolderPickerModal', () => {
 		const name = await screen.findByRole('textbox', { name: 'New folder name' });
 		await fireEvent.keyDown(name, { key: 'Escape' });
 		expect(screen.queryByRole('textbox', { name: 'New folder name' })).toBeNull();
-		expect(screen.getByRole('dialog')).toBeTruthy();
+		// Still open, on the same folder.
+		within(screen.getByRole('dialog')).getByRole('button', { name: 'code' });
 		expect(rpcMock.host_folder_create).not.toHaveBeenCalled();
 	});
 

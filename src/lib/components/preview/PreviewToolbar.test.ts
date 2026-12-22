@@ -18,7 +18,7 @@ function setup(width: 'phone' | 'tablet' | 'full' = 'full') {
 describe('PreviewToolbar', () => {
 	it('shows the file and marks the current width', () => {
 		setup('tablet');
-		expect(screen.getByText('mockup/index.html')).toBeTruthy();
+		screen.getByText('mockup/index.html');
 		expect(screen.getByRole('button', { name: 'Tablet' }).getAttribute('aria-pressed')).toBe(
 			'true'
 		);

@@ -89,7 +89,7 @@ describe('ApiKeysSection', () => {
 		it('says under each key what uses it', async () => {
 			render(ApiKeysSection);
 			await screen.findByText('Used by: Music generation: acestep, Server: Box, 1 job');
-			expect(screen.getByText('Not used')).toBeTruthy();
+			screen.getByText('Not used');
 		});
 
 		it('lists the uses before deleting a used key', async () => {
@@ -100,7 +100,7 @@ describe('ApiKeysSection', () => {
 			expect(
 				within(dialog).getByText(/will stop working until another key is picked/)
 			).toBeTruthy();
-			expect(within(dialog).getByText('1 job')).toBeTruthy();
+			within(dialog).getByText('1 job');
 		});
 
 		it('asks plainly before deleting an unused key', async () => {
@@ -108,7 +108,7 @@ describe('ApiKeysSection', () => {
 			await screen.findByText('Not used');
 			await fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1]);
 			const dialog = await screen.findByRole('dialog');
-			expect(within(dialog).getByText(/The Spare key will be removed/)).toBeTruthy();
+			within(dialog).getByText(/The Spare key will be removed/);
 		});
 	});
 });

@@ -90,7 +90,7 @@ function form(start: InferenceBackendConfig) {
 
 async function pressProbe() {
 	await fireEvent.click(screen.getByRole('button', { name: 'Probe connection' }));
-	await vi.waitFor(() => expect(screen.getByLabelText('Context size (tokens)')).toBeTruthy());
+	await vi.waitFor(() => screen.getByLabelText('Context size (tokens)'));
 }
 
 beforeEach(() => {
