@@ -905,6 +905,34 @@ fn saved_server_key(url: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The saved server at `url` in `backend` (the `inferenceBackend` settings
+/// object); `findServer` in `savedServers.ts`.
+fn saved_server<'a>(
+    backend: Option<&'a serde_json::Value>,
+    url: &str,
+) -> Option<&'a serde_json::Value> {
+    let key = saved_server_key(url);
+    if key.is_empty() {
+        return None;
+    }
+    backend?
+        .get("remoteServers")?
+        .as_array()?
+        .iter()
+        .find(|srv| {
+            srv.get("url")
+                .and_then(|u| u.as_str())
+                .is_some_and(|u| saved_server_key(u) == key)
+        })
+}
+
+/// The id of the API key kept on the saved server at `url`; `serverKeyId` in
+/// `savedServers.ts`.
+fn saved_server_key_id(backend: Option<&serde_json::Value>, url: &str) -> Option<String> {
+    let id = saved_server(backend, url)?.get("apiKeyId")?.as_str()?;
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 /// The facts `backend` (the `inferenceBackend` settings object) saved for
 /// `model_id` on the server at `url`; `modelFacts` in `savedServers.ts`.
 pub fn saved_model_facts(
@@ -912,21 +940,11 @@ pub fn saved_model_facts(
     url: &str,
     model_id: &str,
 ) -> SavedModelFacts {
-    let key = saved_server_key(url);
     let model_id = model_id.trim();
-    if key.is_empty() || model_id.is_empty() {
+    if model_id.is_empty() {
         return SavedModelFacts::default();
     }
-    let facts = backend
-        .and_then(|b| b.get("remoteServers"))
-        .and_then(|v| v.as_array())
-        .and_then(|servers| {
-            servers.iter().find(|srv| {
-                srv.get("url")
-                    .and_then(|u| u.as_str())
-                    .is_some_and(|u| saved_server_key(u) == key)
-            })
-        })
+    let facts = saved_server(backend, url)
         .and_then(|srv| srv.get("models"))
         .and_then(|models| models.get(model_id));
     SavedModelFacts {
@@ -987,8 +1005,9 @@ pub fn resolve_descriptor_from_db(
 
 /// `ov` when it names a server, else the Settings backend; what `ov` leaves
 /// blank comes from Settings as `resolveBackendDescriptor` in
-/// `src/lib/inference/descriptor.ts` takes it: the vision and context size
-/// saved for its server and model, then the Settings backend's own.
+/// `src/lib/inference/descriptor.ts` takes it: its saved server's API key, and
+/// the vision and context size saved for its server and model, then the
+/// Settings backend's own.
 ///
 /// The window resolves a Code session's or a job's model this way, so core
 /// must too: it is what decides whether the pictures a tool returns reach the
@@ -1022,21 +1041,10 @@ pub fn resolve_override_from_db(
     let remote_backend_kind = get_str(backend, "remoteBackendKind").unwrap_or_default();
     let remote_api_key = get_str(backend, "remoteApiKey").filter(|s| !s.is_empty());
 
-    // The key is kept on the saved server (`remoteServers`), matched as
-    // `serverKeyId` in `savedServers.ts` matches it.
-    let server_key = saved_server_key(&remote_base_url);
+    // The key is kept on the saved server (`remoteServers`).
     let remote_api_key_id = get_str(backend, "remoteApiKeyId")
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let servers = backend?.get("remoteServers")?.as_array()?;
-            let saved = servers.iter().find(|srv| {
-                srv.get("url")
-                    .and_then(|u| u.as_str())
-                    .is_some_and(|u| !server_key.is_empty() && saved_server_key(u) == server_key)
-            })?;
-            let id = saved.get("apiKeyId")?.as_str()?;
-            (!id.is_empty()).then(|| id.to_string())
-        });
+        .or_else(|| saved_server_key_id(backend, &remote_base_url));
 
     let probed_reasoning = backend
         .and_then(|v| v.get("remoteReasoning"))
@@ -1144,7 +1152,16 @@ pub fn resolve_override_from_db(
                 }),
                 (None, None) => None,
             };
+            // A session's model names only its server; the key is the saved
+            // server's, unless the override brings its own.
+            let has = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let api_key_id = if has(&ov.api_key_id) || has(&ov.api_key) {
+                ov.api_key_id.clone()
+            } else {
+                saved_server_key_id(backend, &ov.base_url)
+            };
             BackendOverride {
+                api_key_id,
                 context_size: ov.context_size.filter(|&n| n > 0).or(facts.context_size),
                 vision_supported: ov.vision_supported.or(facts.vision),
                 discovered,
@@ -1748,6 +1765,68 @@ mod tests {
         let d = resolve_descriptor_from_db(&db, &secrets);
         assert_eq!(d.api_key.as_deref(), Some("bedrock-secret"));
         assert_eq!(d.api_key_error, None);
+    }
+
+    /// A Code session on Claude failed with "x-api-key header is required"
+    /// while Settings was on another server: a session saves only its server
+    /// and model, and the server's saved key was never looked up.
+    #[test]
+    fn a_session_model_takes_its_key_from_its_saved_server() {
+        let db = crate::db::InstanceDb::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({
+                "inferenceBackend": {
+                    "mode": "remote",
+                    "remoteBaseUrl": "http://compute:3000",
+                    "remoteModelId": "flash",
+                    "remoteServers": [
+                        { "url": "http://compute:3000", "apiKeyId": "key_box", "models": {} },
+                        {
+                            "url": "https://api.anthropic.com",
+                            "apiKeyId": "key_claude",
+                            "models": {}
+                        }
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+        let secrets = crate::secrets::MemorySecretStore::new()
+            .with_secret("apikey:key_box", "box-secret")
+            .with_secret("apikey:key_claude", "claude-secret")
+            .with_secret("apikey:key_own", "own-secret");
+        let session = BackendOverride {
+            base_url: "https://api.anthropic.com/v1/".into(),
+            model_id: Some("claude-sonnet-5-6".into()),
+            ..Default::default()
+        };
+        let key = |ov: &BackendOverride| {
+            let d = resolve_override_from_db(&db, &secrets, Some(ov));
+            assert_eq!(d.api_key_error, None);
+            d.api_key
+        };
+        assert_eq!(key(&session).as_deref(), Some("claude-secret"));
+
+        // A key the override brings itself wins, by id or inline.
+        let by_id = BackendOverride {
+            api_key_id: Some("key_own".into()),
+            ..session.clone()
+        };
+        assert_eq!(key(&by_id).as_deref(), Some("own-secret"));
+        let inline = BackendOverride {
+            api_key: Some("inline-secret".into()),
+            ..session.clone()
+        };
+        assert_eq!(key(&inline).as_deref(), Some("inline-secret"));
+
+        // A server that isn't saved gets no other server's key.
+        let unsaved = BackendOverride {
+            base_url: "https://api.anthropic.com.example.net".into(),
+            ..session
+        };
+        assert_eq!(key(&unsaved), None);
     }
 
     #[test]
