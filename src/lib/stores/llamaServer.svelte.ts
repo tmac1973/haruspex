@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { ContextBackoffState } from '#lib/ipc/gen/ContextBackoffState.ts';
 import { PORTS } from '#lib/ports.ts';
@@ -38,10 +38,6 @@ export type ServerStatusType = 'stopped' | 'starting' | 'ready' | 'error' | 'rem
 /** What the startup check found wrong with the remote model. */
 export type RemoteProblem =
 	{ kind: 'missing'; modelId: string } | { kind: 'unreachable'; error: string };
-
-// ts-rs-generated mirror of the Rust `SidecarStatus` enum
-// (#[serde(tag = "type", content = "message")]).
-type RustServerStatus = SidecarStatus;
 
 export interface ServerState {
 	status: ServerStatusType;
@@ -98,7 +94,7 @@ let serverState = $state<ServerState>({
 	port: PORTS.llama
 });
 
-function parseStatusEvent(payload: RustServerStatus): void {
+function parseStatusEvent(payload: SidecarStatus): void {
 	const status = payload.type.toLowerCase() as ServerStatusType;
 	serverState.localStatus = status;
 	// In remote mode the sidecar's events never move the badge: chat goes to
@@ -131,7 +127,7 @@ let browserPoll: ReturnType<typeof setInterval> | null = null;
 async function followServerFromBrowser(): Promise<void> {
 	const read = async () => {
 		try {
-			parseStatusEvent(await callRpc<RustServerStatus>('get_server_status'));
+			parseStatusEvent(await rpc.get_server_status());
 		} catch {
 			// The host may be restarting; the next poll tries again.
 		}
@@ -154,8 +150,7 @@ export async function initServerStore(): Promise<void> {
 
 	// Sync initial state
 	try {
-		const status = await invoke<RustServerStatus>('get_server_status');
-		parseStatusEvent(status);
+		parseStatusEvent(await rpc.get_server_status());
 	} catch {
 		// Server command may not be available yet
 	}
@@ -165,14 +160,14 @@ export async function initServerStore(): Promise<void> {
 	// flipped to fallback during startup — the live event would have
 	// fired before this listener was attached, so we need to ask.
 	try {
-		const fallback = await invoke<{ reason: string } | null>('get_cpu_fallback_state');
+		const fallback = await rpc.get_cpu_fallback_state();
 		serverState.cpuFallback = fallback ?? undefined;
 	} catch {
 		// Command may not be available on older Rust builds
 	}
 
 	// Listen for status changes
-	await listen<RustServerStatus>('server-status-changed', (event) => {
+	await listen<SidecarStatus>('server-status-changed', (event) => {
 		parseStatusEvent(event.payload);
 	});
 
@@ -255,7 +250,7 @@ export async function startServer(
 	serverState.cpuFallback = undefined;
 	serverState.ctxBackoff = undefined;
 	try {
-		await invoke('start_server', {
+		await rpc.start_server({
 			modelPath,
 			ctxSize: ctxSize ?? DEFAULT_CONTEXT_SIZE,
 			extraArgs: args.length > 0 ? args : null,
@@ -279,7 +274,7 @@ export async function stopServer(): Promise<void> {
 	// In a browser the window stops it when the settings say so.
 	if (!isTauriRuntime()) return;
 	try {
-		await invoke('stop_server');
+		await rpc.stop_server();
 		setLocalStatus('stopped');
 	} catch (e) {
 		serverState.errorMessage = errMessage(e);
@@ -297,7 +292,7 @@ export async function stopServer(): Promise<void> {
  * downloaded), set as the active model; null when there is none.
  */
 export async function resolveActiveModelPath(): Promise<string | null> {
-	const modelPath = await callRpc<string | null>('get_active_model_path', {
+	const modelPath = await rpc.get_active_model_path({
 		preferredFilename: getActiveLocalModelFilename() || null
 	});
 	if (modelPath) setActiveLocalModel(modelPath);
@@ -317,7 +312,7 @@ export async function startActiveModel(): Promise<string | null> {
 	void (async () => {
 		await stopServer();
 		await startServer(modelPath, getSettings().contextSize);
-		void invoke('tts_initialize').catch(() => {});
+		void rpc.tts_initialize().catch(() => {});
 	})();
 	return modelPath;
 }

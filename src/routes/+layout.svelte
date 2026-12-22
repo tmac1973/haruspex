@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { agentPowershell } from '#lib/code/powershell.ts';
@@ -674,7 +675,7 @@
 					// model the user last activated (persisted in settings);
 					// the Rust side falls back to find_any_model when the
 					// preference is empty or no longer on disk.
-					const modelPath = await invoke<string | null>('get_active_model_path', {
+					const modelPath = await rpc.get_active_model_path({
 						preferredFilename: getActiveLocalModelFilename() || null
 					});
 					if (modelPath) {

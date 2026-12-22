@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import { mayUseShell } from '#lib/stores/sessionRole.svelte.ts';
 	import ConversationSidebar from '#lib/components/ConversationSidebar.svelte';
@@ -54,7 +55,6 @@
 	import { canEmail, emailMarkdown } from '#lib/share/email.ts';
 	import { prepareChatMail } from '#lib/share/mailParts.ts';
 	import { printHtml } from '#lib/share/print.ts';
-	import { invoke } from '@tauri-apps/api/core';
 	import { onMount, tick, untrack } from 'svelte';
 
 	/** The conversation shown: this computer's, unless another's is passed. */
@@ -437,7 +437,7 @@
 		if (restartingOnGpu || isGenerating) return;
 		restartingOnGpu = true;
 		try {
-			const modelPath = await invoke<string | null>('get_active_model_path', {
+			const modelPath = await rpc.get_active_model_path({
 				preferredFilename: getActiveLocalModelFilename() || null
 			});
 			if (!modelPath) {

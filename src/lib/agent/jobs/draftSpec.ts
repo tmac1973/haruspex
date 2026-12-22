@@ -3,6 +3,7 @@
  * at the path is never replaced: the same text counts as written (a save that
  * failed after writing it), and any other text stops the save.
  */
+import { rpc } from '#lib/ipc/rpc.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -13,9 +14,9 @@ export async function writeDraftSpec(
 	text: string
 ): Promise<string | null> {
 	try {
-		const exists = await invoke<boolean>('fs_path_exists', { workdir: workingDir, relPath });
+		const exists = await rpc.fs_path_exists({ workdir: workingDir, relPath });
 		if (exists) {
-			const current = await invoke<string>('fs_read_text_full', { workdir: workingDir, relPath });
+			const current = await rpc.fs_read_text_full({ workdir: workingDir, relPath });
 			if (current === text) return null;
 			return `${relPath} already exists. Change the spec path, or move that file, to save this job.`;
 		}

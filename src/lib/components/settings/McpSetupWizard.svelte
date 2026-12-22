@@ -8,6 +8,7 @@
 	 * Google's OAuth detour takes long enough that people close the app in the
 	 * middle of it, and restarting from step one is where they give up.
 	 */
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { untrack } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
@@ -132,7 +133,7 @@
 		commandOutput = '';
 		try {
 			commandOutput = isTauriRuntime()
-				? await invoke<string>('mcp_run_setup_command', {
+				? await rpc.mcp_run_setup_command({
 						config,
 						args,
 						// A setup command is usually a sign-in that talks to the service.

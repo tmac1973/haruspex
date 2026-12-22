@@ -5,6 +5,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { callRpc } from '#lib/ipc/transport.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { NotebookSummary } from '#lib/ipc/gen/NotebookSummary.ts';
 import type { NotebookDetail } from '#lib/ipc/gen/NotebookDetail.ts';
 import type { NotebookCard } from '#lib/ipc/gen/NotebookCard.ts';
@@ -239,12 +240,12 @@ export function trashList(): Promise<NotebookTrash> {
 
 /** Keep a copy of a file the user picked or dropped. */
 export function storeFilePath(path: string): Promise<NotebookFile> {
-	return invoke<NotebookFile>('notebook_file_store_path', { path });
+	return rpc.notebook_file_store_path({ path });
 }
 
 /** Keep a file an agent names: in its working folder, or a full path in Shell. */
 export function storeFileForAgent(workdir: string | null, path: string): Promise<NotebookFile> {
-	return invoke<NotebookFile>('notebook_file_store_agent', { workdir, path });
+	return rpc.notebook_file_store_agent({ workdir, path });
 }
 
 /** Keep bytes made in the app (a pasted picture, a plot). */
@@ -253,27 +254,28 @@ export function storeFileBytes(
 	name: string,
 	mime: string
 ): Promise<NotebookFile> {
+	// Raw bytes as the body, which the typed wrappers don't carry.
 	return invoke<NotebookFile>('notebook_file_store', bytes, {
 		headers: { 'x-name': encodeURIComponent(name), 'x-mime': encodeURIComponent(mime) }
 	});
 }
 
 export function filePath(hash: string): Promise<string> {
-	return invoke<string>('notebook_file_path', { hash });
+	return rpc.notebook_file_path({ hash });
 }
 
 /** Open a kept file with the app the system uses for its type. */
 export function openFile(hash: string, name: string): Promise<void> {
-	return invoke<void>('notebook_file_open', { hash, name });
+	return rpc.notebook_file_open({ hash, name });
 }
 
 /** Keep a picture from the image cache as a notebook file. */
 export function fileFromImage(hash: string): Promise<NotebookFile> {
-	return invoke<NotebookFile>('notebook_file_from_image', { hash });
+	return rpc.notebook_file_from_image({ hash });
 }
 
 export function saveFileAs(hash: string, path: string): Promise<void> {
-	return invoke<void>('notebook_file_save_as', { hash, path });
+	return rpc.notebook_file_save_as({ hash, path });
 }
 
 /**

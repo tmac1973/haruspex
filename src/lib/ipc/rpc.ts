@@ -6,6 +6,7 @@ import { IPC } from '#lib/ipc/commands.ts';
 import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
 import type { AccountIdArgs } from '#lib/ipc/gen/AccountIdArgs.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
+import type { ActiveModelPathArgs } from '#lib/ipc/gen/ActiveModelPathArgs.ts';
 import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
 import type { AgentsMdDraftArgs } from '#lib/ipc/gen/AgentsMdDraftArgs.ts';
 import type { AgentsMdSaveArgs } from '#lib/ipc/gen/AgentsMdSaveArgs.ts';
@@ -52,6 +53,8 @@ import type { CameraReferenceClearArgs } from '#lib/ipc/gen/CameraReferenceClear
 import type { CameraReferenceSetArgs } from '#lib/ipc/gen/CameraReferenceSetArgs.ts';
 import type { CameraSnapshotArgs } from '#lib/ipc/gen/CameraSnapshotArgs.ts';
 import type { CameraWatchStatus } from '#lib/ipc/gen/CameraWatchStatus.ts';
+import type { CapturedRegion } from '#lib/ipc/gen/CapturedRegion.ts';
+import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs.ts';
 import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
 import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
@@ -85,6 +88,9 @@ import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
 import type { CodeSubtaskIdsArgs } from '#lib/ipc/gen/CodeSubtaskIdsArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
+import type { CodeWriteOverflowArgs } from '#lib/ipc/gen/CodeWriteOverflowArgs.ts';
+import type { CombinedSearchStats } from '#lib/ipc/gen/CombinedSearchStats.ts';
+import type { CompanionStatus } from '#lib/ipc/gen/CompanionStatus.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { CoreEphemeralCancelArgs } from '#lib/ipc/gen/CoreEphemeralCancelArgs.ts';
@@ -107,6 +113,7 @@ import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMess
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { DriveAccount } from '#lib/ipc/gen/DriveAccount.ts';
 import type { DriveProbe } from '#lib/ipc/gen/DriveProbe.ts';
+import type { EditResult } from '#lib/ipc/gen/EditResult.ts';
 import type { EditorCheckFilesArgs } from '#lib/ipc/gen/EditorCheckFilesArgs.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
 import type { EmailMessageArgs } from '#lib/ipc/gen/EmailMessageArgs.ts';
@@ -114,9 +121,16 @@ import type { EmailPicturesArgs } from '#lib/ipc/gen/EmailPicturesArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
 import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
 import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
+import type { FsDownloadUrlArgs } from '#lib/ipc/gen/FsDownloadUrlArgs.ts';
+import type { FsEditTextAbsoluteArgs } from '#lib/ipc/gen/FsEditTextAbsoluteArgs.ts';
+import type { FsEditTextArgs } from '#lib/ipc/gen/FsEditTextArgs.ts';
+import type { FsWorkdirPathArgs } from '#lib/ipc/gen/FsWorkdirPathArgs.ts';
+import type { FsWriteTextAbsoluteArgs } from '#lib/ipc/gen/FsWriteTextAbsoluteArgs.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
+import type { GpuFallbackState } from '#lib/ipc/gen/GpuFallbackState.ts';
+import type { HardwareInfo } from '#lib/ipc/gen/HardwareInfo.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderCreateArgs } from '#lib/ipc/gen/HostFolderCreateArgs.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
@@ -129,6 +143,7 @@ import type { ImageExtractPaletteArgs } from '#lib/ipc/gen/ImageExtractPaletteAr
 import type { ImageNormalizeArgs } from '#lib/ipc/gen/ImageNormalizeArgs.ts';
 import type { ImageRehydrateLocalArgs } from '#lib/ipc/gen/ImageRehydrateLocalArgs.ts';
 import type { ImageRow } from '#lib/ipc/gen/ImageRow.ts';
+import type { ImportModelArgs } from '#lib/ipc/gen/ImportModelArgs.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
 import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceCompleteArgs } from '#lib/ipc/gen/InferenceCompleteArgs.ts';
@@ -142,22 +157,43 @@ import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStart
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { Light } from '#lib/ipc/gen/Light.ts';
+import type { McpConfigProxyArgs } from '#lib/ipc/gen/McpConfigProxyArgs.ts';
+import type { McpExistingDirsArgs } from '#lib/ipc/gen/McpExistingDirsArgs.ts';
+import type { McpIdArgs } from '#lib/ipc/gen/McpIdArgs.ts';
+import type { McpInstallAddonArgs } from '#lib/ipc/gen/McpInstallAddonArgs.ts';
+import type { McpListToolsArgs } from '#lib/ipc/gen/McpListToolsArgs.ts';
+import type { McpProbeCompanionArgs } from '#lib/ipc/gen/McpProbeCompanionArgs.ts';
+import type { McpRunSetupCommandArgs } from '#lib/ipc/gen/McpRunSetupCommandArgs.ts';
+import type { McpServerIdArgs } from '#lib/ipc/gen/McpServerIdArgs.ts';
+import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
+import type { McpUpdateStageArgs } from '#lib/ipc/gen/McpUpdateStageArgs.ts';
+import type { McpUpdateSwapArgs } from '#lib/ipc/gen/McpUpdateSwapArgs.ts';
+import type { ModelInfo } from '#lib/ipc/gen/ModelInfo.ts';
 import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
 import type { ModelsRamOffloadContextArgs } from '#lib/ipc/gen/ModelsRamOffloadContextArgs.ts';
 import type { ModelsWizardMtpArgs } from '#lib/ipc/gen/ModelsWizardMtpArgs.ts';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
+import type { NotebookFile } from '#lib/ipc/gen/NotebookFile.ts';
+import type { NotebookFileHashArgs } from '#lib/ipc/gen/NotebookFileHashArgs.ts';
+import type { NotebookFileOpenArgs } from '#lib/ipc/gen/NotebookFileOpenArgs.ts';
+import type { NotebookFileSaveAsArgs } from '#lib/ipc/gen/NotebookFileSaveAsArgs.ts';
+import type { NotebookFileStoreAgentArgs } from '#lib/ipc/gen/NotebookFileStoreAgentArgs.ts';
+import type { NotebookFileStorePathArgs } from '#lib/ipc/gen/NotebookFileStorePathArgs.ts';
 import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
 import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
+import type { OpenUrlArgs } from '#lib/ipc/gen/OpenUrlArgs.ts';
 import type { PreviewActArgs } from '#lib/ipc/gen/PreviewActArgs.ts';
 import type { PreviewActed } from '#lib/ipc/gen/PreviewActed.ts';
 import type { PreviewConsole } from '#lib/ipc/gen/PreviewConsole.ts';
 import type { PreviewFrameArgs } from '#lib/ipc/gen/PreviewFrameArgs.ts';
 import type { PreviewSessionArgs } from '#lib/ipc/gen/PreviewSessionArgs.ts';
 import type { PreviewShot } from '#lib/ipc/gen/PreviewShot.ts';
+import type { PtySessionArgs } from '#lib/ipc/gen/PtySessionArgs.ts';
 import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
+import type { RecommendedContextSizeArgs } from '#lib/ipc/gen/RecommendedContextSizeArgs.ts';
 import type { References } from '#lib/ipc/gen/References.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
@@ -169,12 +205,18 @@ import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
 import type { SftpProbe } from '#lib/ipc/gen/SftpProbe.ts';
+import type { ShellContextResponse } from '#lib/ipc/gen/ShellContextResponse.ts';
+import type { ShellIntegrationHookArgs } from '#lib/ipc/gen/ShellIntegrationHookArgs.ts';
+import type { ShellOutputSinceArgs } from '#lib/ipc/gen/ShellOutputSinceArgs.ts';
+import type { ShellRecentCommandsArgs } from '#lib/ipc/gen/ShellRecentCommandsArgs.ts';
 import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts';
+import type { ShellWriteArgs } from '#lib/ipc/gen/ShellWriteArgs.ts';
 import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
+import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
 import type { SkillDraftArgs } from '#lib/ipc/gen/SkillDraftArgs.ts';
@@ -185,11 +227,16 @@ import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
 import type { SkillSaveArgs } from '#lib/ipc/gen/SkillSaveArgs.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
+import type { StartServerArgs } from '#lib/ipc/gen/StartServerArgs.ts';
+import type { StartWhisperArgs } from '#lib/ipc/gen/StartWhisperArgs.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
+import type { TranscribeAudioArgs } from '#lib/ipc/gen/TranscribeAudioArgs.ts';
 import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
+import type { VoiceDeviceArgs } from '#lib/ipc/gen/VoiceDeviceArgs.ts';
+import type { VoiceListenHoldArgs } from '#lib/ipc/gen/VoiceListenHoldArgs.ts';
 
 export const rpc = {
 	agents_md_draft(args: AgentsMdDraftArgs): Promise<AgentsMdDraft> {
@@ -329,6 +376,9 @@ export const rpc = {
 	camera_watch_status(): Promise<CameraWatchStatus> {
 		return callRpc<CameraWatchStatus>(IPC.camera_watch_status);
 	},
+	cancel_download(): Promise<void> {
+		return callRpc<void>(IPC.cancel_download);
+	},
 	chat_cancel_turn(args: ChatConversationIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_cancel_turn, { ...args });
 	},
@@ -343,6 +393,21 @@ export const rpc = {
 	},
 	chat_turn_running(args: ChatTurnRunningArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_turn_running, { ...args });
+	},
+	clear_app_logs(): Promise<void> {
+		return callRpc<void>(IPC.clear_app_logs);
+	},
+	clear_llama_crash_log(): Promise<void> {
+		return callRpc<void>(IPC.clear_llama_crash_log);
+	},
+	clear_server_logs(): Promise<void> {
+		return callRpc<void>(IPC.clear_server_logs);
+	},
+	clear_tts_logs(): Promise<void> {
+		return callRpc<void>(IPC.clear_tts_logs);
+	},
+	clear_whisper_logs(): Promise<void> {
+		return callRpc<void>(IPC.clear_whisper_logs);
 	},
 	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
 		return callRpc<Array<BgProcess>>(IPC.code_bg_status, { ...args });
@@ -434,6 +499,15 @@ export const rpc = {
 	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
 		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
 	},
+	code_write_overflow(args: CodeWriteOverflowArgs): Promise<string> {
+		return callRpc<string>(IPC.code_write_overflow, { ...args });
+	},
+	comfy_clear_logs(): Promise<void> {
+		return callRpc<void>(IPC.comfy_clear_logs);
+	},
+	comfy_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.comfy_logs);
+	},
 	command_sandbox_grant_toolchains(): Promise<SandboxProbe> {
 		return callRpc<SandboxProbe>(IPC.command_sandbox_grant_toolchains);
 	},
@@ -494,6 +568,9 @@ export const rpc = {
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
 	},
+	download_whisper_model(): Promise<string> {
+		return callRpc<string>(IPC.download_whisper_model);
+	},
 	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
 		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });
 	},
@@ -518,6 +595,30 @@ export const rpc = {
 	folder_open(args: FolderOpenArgs): Promise<void> {
 		return callRpc<void>(IPC.folder_open, { ...args });
 	},
+	fs_download_url(args: FsDownloadUrlArgs): Promise<string> {
+		return callRpc<string>(IPC.fs_download_url, { ...args });
+	},
+	fs_edit_text(args: FsEditTextArgs): Promise<EditResult> {
+		return callRpc<EditResult>(IPC.fs_edit_text, { ...args });
+	},
+	fs_edit_text_absolute(args: FsEditTextAbsoluteArgs): Promise<EditResult> {
+		return callRpc<EditResult>(IPC.fs_edit_text_absolute, { ...args });
+	},
+	fs_find_available_path(args: FsWorkdirPathArgs): Promise<string> {
+		return callRpc<string>(IPC.fs_find_available_path, { ...args });
+	},
+	fs_path_exists(args: FsWorkdirPathArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.fs_path_exists, { ...args });
+	},
+	fs_read_image(args: FsWorkdirPathArgs): Promise<string> {
+		return callRpc<string>(IPC.fs_read_image, { ...args });
+	},
+	fs_read_text_full(args: FsWorkdirPathArgs): Promise<string> {
+		return callRpc<string>(IPC.fs_read_text_full, { ...args });
+	},
+	fs_write_text_absolute(args: FsWriteTextAbsoluteArgs): Promise<void> {
+		return callRpc<void>(IPC.fs_write_text_absolute, { ...args });
+	},
 	generation_spend_adopt(args: GenerationSpendAdoptArgs): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_adopt, { ...args });
 	},
@@ -530,8 +631,44 @@ export const rpc = {
 	generation_spend_reset(): Promise<GenerationSpend> {
 		return callRpc<GenerationSpend>(IPC.generation_spend_reset);
 	},
+	get_active_model_path(args: ActiveModelPathArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.get_active_model_path, { ...args });
+	},
+	get_app_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.get_app_logs);
+	},
+	get_cpu_fallback_state(): Promise<GpuFallbackState | null> {
+		return callRpc<GpuFallbackState | null>(IPC.get_cpu_fallback_state);
+	},
+	get_llama_crash_log(): Promise<string> {
+		return callRpc<string>(IPC.get_llama_crash_log);
+	},
+	get_search_stats(): Promise<CombinedSearchStats> {
+		return callRpc<CombinedSearchStats>(IPC.get_search_stats);
+	},
+	get_server_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.get_server_logs);
+	},
+	get_server_status(): Promise<SidecarStatus> {
+		return callRpc<SidecarStatus>(IPC.get_server_status);
+	},
+	get_tts_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.get_tts_logs);
+	},
+	get_whisper_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.get_whisper_logs);
+	},
+	get_whisper_model_path(): Promise<string | null> {
+		return callRpc<string | null>(IPC.get_whisper_model_path);
+	},
+	get_whisper_status(): Promise<SidecarStatus> {
+		return callRpc<SidecarStatus>(IPC.get_whisper_status);
+	},
 	google_sign_out(args: DavAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.google_sign_out, { ...args });
+	},
+	hardware_detect(): Promise<HardwareInfo> {
+		return callRpc<HardwareInfo>(IPC.hardware_detect);
 	},
 	home_snapshot(): Promise<HomeDashboardSnapshot> {
 		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);
@@ -554,6 +691,12 @@ export const rpc = {
 	image_effective_profile(args: ImageEffectiveProfileArgs): Promise<NormalizeProfile> {
 		return callRpc<NormalizeProfile>(IPC.image_effective_profile, { ...args });
 	},
+	image_engine_clear_logs(): Promise<void> {
+		return callRpc<void>(IPC.image_engine_clear_logs);
+	},
+	image_engine_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.image_engine_logs);
+	},
 	image_engine_status(): Promise<ImageEngineStatus> {
 		return callRpc<ImageEngineStatus>(IPC.image_engine_status);
 	},
@@ -568,6 +711,9 @@ export const rpc = {
 	},
 	image_rehydrate_local(args: ImageRehydrateLocalArgs): Promise<Array<ImageRow>> {
 		return callRpc<Array<ImageRow>>(IPC.image_rehydrate_local, { ...args });
+	},
+	import_model(args: ImportModelArgs): Promise<ModelInfo> {
+		return callRpc<ModelInfo>(IPC.import_model, { ...args });
 	},
 	inference_acquire(args: InferenceAcquireArgs): Promise<TicketDto> {
 		return callRpc<TicketDto>(IPC.inference_acquire, { ...args });
@@ -616,6 +762,63 @@ export const rpc = {
 	jobs_scheduler_sync(): Promise<void> {
 		return callRpc<void>(IPC.jobs_scheduler_sync);
 	},
+	list_models(): Promise<Array<ModelInfo>> {
+		return callRpc<Array<ModelInfo>>(IPC.list_models);
+	},
+	mcp_calls_in_flight(args: McpServerIdArgs): Promise<number> {
+		return callRpc<number>(IPC.mcp_calls_in_flight, { ...args });
+	},
+	mcp_catalog(): Promise<Array<CatalogEntry>> {
+		return callRpc<Array<CatalogEntry>>(IPC.mcp_catalog);
+	},
+	mcp_clear_server_logs(args: McpIdArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_clear_server_logs, { ...args });
+	},
+	mcp_connect_remote_server(args: McpConfigProxyArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_connect_remote_server, { ...args });
+	},
+	mcp_existing_dirs(args: McpExistingDirsArgs): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.mcp_existing_dirs, { ...args });
+	},
+	mcp_install_addon(args: McpInstallAddonArgs): Promise<string> {
+		return callRpc<string>(IPC.mcp_install_addon, { ...args });
+	},
+	mcp_list_tools(args: McpListToolsArgs): Promise<Array<McpToolDescriptor>> {
+		return callRpc<Array<McpToolDescriptor>>(IPC.mcp_list_tools, { ...args });
+	},
+	mcp_probe_companion(args: McpProbeCompanionArgs): Promise<CompanionStatus> {
+		return callRpc<CompanionStatus>(IPC.mcp_probe_companion, { ...args });
+	},
+	mcp_remote_sign_in(args: McpConfigProxyArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_remote_sign_in, { ...args });
+	},
+	mcp_remote_sign_out(args: McpConfigProxyArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.mcp_remote_sign_out, { ...args });
+	},
+	mcp_run_setup_command(args: McpRunSetupCommandArgs): Promise<string> {
+		return callRpc<string>(IPC.mcp_run_setup_command, { ...args });
+	},
+	mcp_server_logs(args: McpIdArgs): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.mcp_server_logs, { ...args });
+	},
+	mcp_start_server(args: McpConfigProxyArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_start_server, { ...args });
+	},
+	mcp_update_commit(args: McpServerIdArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_update_commit, { ...args });
+	},
+	mcp_update_recover(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.mcp_update_recover);
+	},
+	mcp_update_rollback(args: McpServerIdArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_update_rollback, { ...args });
+	},
+	mcp_update_stage(args: McpUpdateStageArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_update_stage, { ...args });
+	},
+	mcp_update_swap(args: McpUpdateSwapArgs): Promise<void> {
+		return callRpc<void>(IPC.mcp_update_swap, { ...args });
+	},
 	model_judge_reply(args: ModelJudgeReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.model_judge_reply, { ...args });
 	},
@@ -628,6 +831,27 @@ export const rpc = {
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
 		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
 	},
+	notebook_file_from_image(args: NotebookFileHashArgs): Promise<NotebookFile> {
+		return callRpc<NotebookFile>(IPC.notebook_file_from_image, { ...args });
+	},
+	notebook_file_open(args: NotebookFileOpenArgs): Promise<void> {
+		return callRpc<void>(IPC.notebook_file_open, { ...args });
+	},
+	notebook_file_path(args: NotebookFileHashArgs): Promise<string> {
+		return callRpc<string>(IPC.notebook_file_path, { ...args });
+	},
+	notebook_file_save_as(args: NotebookFileSaveAsArgs): Promise<void> {
+		return callRpc<void>(IPC.notebook_file_save_as, { ...args });
+	},
+	notebook_file_store_agent(args: NotebookFileStoreAgentArgs): Promise<NotebookFile> {
+		return callRpc<NotebookFile>(IPC.notebook_file_store_agent, { ...args });
+	},
+	notebook_file_store_path(args: NotebookFileStorePathArgs): Promise<NotebookFile> {
+		return callRpc<NotebookFile>(IPC.notebook_file_store_path, { ...args });
+	},
+	open_url(args: OpenUrlArgs): Promise<void> {
+		return callRpc<void>(IPC.open_url, { ...args });
+	},
 	preview_act(args: PreviewActArgs): Promise<PreviewActed> {
 		return callRpc<PreviewActed>(IPC.preview_act, { ...args });
 	},
@@ -639,6 +863,12 @@ export const rpc = {
 	},
 	preview_snapshot(args: PreviewSessionArgs): Promise<PreviewShot> {
 		return callRpc<PreviewShot>(IPC.preview_snapshot, { ...args });
+	},
+	recommended_context_size(args: RecommendedContextSizeArgs): Promise<number> {
+		return callRpc<number>(IPC.recommended_context_size, { ...args });
+	},
+	reset_lifetime_search_stats(): Promise<void> {
+		return callRpc<void>(IPC.reset_lifetime_search_stats);
 	},
 	secret_get(args: SecretKeyArgs): Promise<string | null> {
 		return callRpc<string | null>(IPC.secret_get, { ...args });
@@ -658,6 +888,24 @@ export const rpc = {
 	shell_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_cancel_turn, { ...args });
 	},
+	shell_get_context(args: PtySessionArgs): Promise<ShellContextResponse> {
+		return callRpc<ShellContextResponse>(IPC.shell_get_context, { ...args });
+	},
+	shell_get_recent_commands(args: ShellRecentCommandsArgs): Promise<Array<CapturedRegion>> {
+		return callRpc<Array<CapturedRegion>>(IPC.shell_get_recent_commands, { ...args });
+	},
+	shell_integration_hook(args: ShellIntegrationHookArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.shell_integration_hook, { ...args });
+	},
+	shell_output_since(args: ShellOutputSinceArgs): Promise<string> {
+		return callRpc<string>(IPC.shell_output_since, { ...args });
+	},
+	shell_pending_command(args: PtySessionArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.shell_pending_command, { ...args });
+	},
+	shell_platform_supported(): Promise<boolean> {
+		return callRpc<boolean>(IPC.shell_platform_supported);
+	},
 	shell_send_turn(args: ShellSendTurnArgs): Promise<ShellTurnAck> {
 		return callRpc<ShellTurnAck>(IPC.shell_send_turn, { ...args });
 	},
@@ -666,6 +914,9 @@ export const rpc = {
 	},
 	shell_turn_running(args: ShellTurnRunningArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_turn_running, { ...args });
+	},
+	shell_write(args: ShellWriteArgs): Promise<void> {
+		return callRpc<void>(IPC.shell_write, { ...args });
 	},
 	skill_delete_user(args: SkillNameArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_delete_user, { ...args });
@@ -694,10 +945,58 @@ export const rpc = {
 	skills_user_dir(): Promise<string> {
 		return callRpc<string>(IPC.skills_user_dir);
 	},
+	start_recording(args: VoiceDeviceArgs): Promise<void> {
+		return callRpc<void>(IPC.start_recording, { ...args });
+	},
+	start_server(args: StartServerArgs): Promise<void> {
+		return callRpc<void>(IPC.start_server, { ...args });
+	},
+	start_whisper(args: StartWhisperArgs): Promise<void> {
+		return callRpc<void>(IPC.start_whisper, { ...args });
+	},
+	stop_recording(): Promise<Array<number>> {
+		return callRpc<Array<number>>(IPC.stop_recording);
+	},
+	stop_server(): Promise<void> {
+		return callRpc<void>(IPC.stop_server);
+	},
 	task_cancel(args: TaskIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.task_cancel, { ...args });
 	},
 	task_list(args: TaskListArgs): Promise<Array<BackgroundTask>> {
 		return callRpc<Array<BackgroundTask>>(IPC.task_list, { ...args });
+	},
+	transcribe_audio(args: TranscribeAudioArgs): Promise<string> {
+		return callRpc<string>(IPC.transcribe_audio, { ...args });
+	},
+	tts_initialize(): Promise<void> {
+		return callRpc<void>(IPC.tts_initialize);
+	},
+	voice_listen_hold(args: VoiceListenHoldArgs): Promise<void> {
+		return callRpc<void>(IPC.voice_listen_hold, { ...args });
+	},
+	voice_listen_start(args: VoiceDeviceArgs): Promise<number> {
+		return callRpc<number>(IPC.voice_listen_start, { ...args });
+	},
+	voice_listen_stop(): Promise<void> {
+		return callRpc<void>(IPC.voice_listen_stop);
+	},
+	whisper_vad_model_download(): Promise<string> {
+		return callRpc<string>(IPC.whisper_vad_model_download);
+	},
+	whisper_vad_model_path(): Promise<string | null> {
+		return callRpc<string | null>(IPC.whisper_vad_model_path);
+	},
+	whisper_video_clear_logs(): Promise<void> {
+		return callRpc<void>(IPC.whisper_video_clear_logs);
+	},
+	whisper_video_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.whisper_video_logs);
+	},
+	whisper_video_model_download(): Promise<string> {
+		return callRpc<string>(IPC.whisper_video_model_download);
+	},
+	whisper_video_model_path(): Promise<string | null> {
+		return callRpc<string | null>(IPC.whisper_video_model_path);
 	},
 } as const;

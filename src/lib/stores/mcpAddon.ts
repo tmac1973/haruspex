@@ -7,7 +7,7 @@
  * entry points have to behave identically when they do.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
@@ -59,7 +59,7 @@ export async function pickAndInstallAddon(
 	const picked = await openFileDialog({ multiple: false, directory: true });
 	if (typeof picked !== 'string') return null;
 
-	const installedAt = await invoke<string>('mcp_install_addon', {
+	const installedAt = await rpc.mcp_install_addon({
 		entryId: config.source.entryId,
 		stepIndex,
 		targetDir: picked,

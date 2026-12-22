@@ -11,7 +11,7 @@
  * The job-type registry is loaded when the tool runs, not imported here: the
  * job pipelines import the agent loop, which imports every tool module.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { ctxHostCwd } from '#lib/agent/tools/_helpers.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import {
@@ -164,7 +164,7 @@ async function proposeJob(
 	if (specPath) {
 		let exists: boolean;
 		try {
-			exists = await invoke<boolean>('fs_path_exists', {
+			exists = await rpc.fs_path_exists({
 				workdir: draft.workingDir,
 				relPath: specPath
 			});

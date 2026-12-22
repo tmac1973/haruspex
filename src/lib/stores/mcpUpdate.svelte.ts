@@ -9,7 +9,6 @@
  * — already run from the frontend.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
@@ -32,6 +31,7 @@ import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { callRpc } from '#lib/ipc/transport.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { plural } from '#lib/utils/format.ts';
 
 const INSTALL_PROGRESS_EVENT = 'mcp-install-progress';
@@ -87,7 +87,7 @@ export async function refreshUpdateStatuses(servers: McpServerConfig[]): Promise
  */
 export async function recoverInterruptedUpdates(): Promise<void> {
 	try {
-		const restored = await invoke<string[]>('mcp_update_recover');
+		const restored = await rpc.mcp_update_recover();
 		if (restored?.length) {
 			showToast('An MCP server update was interrupted and has been undone.', { kind: 'error' });
 		}
@@ -179,7 +179,7 @@ export async function existingAddonProjects(config: McpServerConfig): Promise<st
 	const projects = config.addonProjects ?? [];
 	if (projects.length === 0) return [];
 	try {
-		return await invoke<string[]>('mcp_existing_dirs', { paths: projects });
+		return await rpc.mcp_existing_dirs({ paths: projects });
 	} catch {
 		// Better to try them all and report a failure than to drop one that
 		// is there.
@@ -255,10 +255,10 @@ function failed(a: Attempt, e: unknown): UpdateResult {
  */
 async function quiesce(a: Attempt): Promise<boolean> {
 	unregisterMcpServer(a.id);
-	const inFlight = await invoke<number>('mcp_calls_in_flight', { serverId: a.id });
+	const inFlight = await rpc.mcp_calls_in_flight({ serverId: a.id });
 	if (inFlight === 0) return true;
 	if (a.wasRunning) await refreshMcpTools(a.id);
-	await invoke('mcp_update_rollback', { serverId: a.id });
+	await rpc.mcp_update_rollback({ serverId: a.id });
 	results[a.id] = {
 		ok: false,
 		text: 'A tool from this server is running. Try again when it finishes.',
@@ -273,13 +273,13 @@ async function rerunSetup(a: Attempt): Promise<void> {
 		if (step.kind !== 'command' || !step.onUpdate) continue;
 		setStage(a.id, `${step.label}…`);
 		a.setupStarted = true;
-		await invoke('mcp_run_setup_command', { config: a.config, args: step.args, proxy: a.proxy });
+		await rpc.mcp_run_setup_command({ config: a.config, args: step.args, proxy: a.proxy });
 	}
 	for (const [stepIndex, step] of a.entry.setup.entries()) {
 		if (step.kind !== 'addon') continue;
 		for (const targetDir of a.config.addonProjects ?? []) {
 			setStage(a.id, 'Updating the addon…');
-			await invoke('mcp_install_addon', {
+			await rpc.mcp_install_addon({
 				entryId: a.entryId,
 				stepIndex,
 				targetDir,
@@ -312,11 +312,11 @@ async function checkItStarts(a: Attempt): Promise<string[] | null> {
 async function swapIn(a: Attempt): Promise<void> {
 	try {
 		await stopMcpServer(a.id);
-		await invoke('mcp_update_swap', { entryId: a.entryId, serverId: a.id });
+		await rpc.mcp_update_swap({ entryId: a.entryId, serverId: a.id });
 		await loadInstalledManifests([a.config]);
 		await rerunSetup(a);
 		const toolsAfter = await checkItStarts(a);
-		await invoke('mcp_update_commit', { serverId: a.id });
+		await rpc.mcp_update_commit({ serverId: a.id });
 		forgetServerApprovals(a.id);
 		// Only an installed entry is ever updated; a hosted one has no version.
 		const acq = a.entry.acquisition;
@@ -339,7 +339,7 @@ async function redoSetup(a: Attempt): Promise<string | null> {
 		if (step.kind !== 'command' || !step.onUpdate) continue;
 		setStage(a.id, `${step.label}…`);
 		try {
-			await invoke('mcp_run_setup_command', { config: a.config, args: step.args, proxy: a.proxy });
+			await rpc.mcp_run_setup_command({ config: a.config, args: step.args, proxy: a.proxy });
 		} catch (e) {
 			return errMessage(e);
 		}
@@ -350,7 +350,7 @@ async function redoSetup(a: Attempt): Promise<string | null> {
 async function putBack(a: Attempt, cause: unknown): Promise<void> {
 	try {
 		await stopMcpServer(a.id);
-		await invoke('mcp_update_rollback', { serverId: a.id });
+		await rpc.mcp_update_rollback({ serverId: a.id });
 		await loadInstalledManifests([a.config]);
 		const redoFailed = a.setupStarted ? await redoSetup(a) : null;
 		if (redoFailed !== null) {
@@ -401,7 +401,7 @@ export async function updateMcpServer(config: McpServerConfig, entry: CatalogEnt
 	});
 	try {
 		try {
-			await invoke('mcp_update_stage', { entryId: a.entryId, serverId: a.id, proxy: a.proxy });
+			await rpc.mcp_update_stage({ entryId: a.entryId, serverId: a.id, proxy: a.proxy });
 		} catch (e) {
 			// Nothing was stopped or moved yet.
 			results[a.id] = failed(a, e);

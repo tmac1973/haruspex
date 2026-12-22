@@ -8,7 +8,8 @@ use serde::Serialize;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
 pub struct HardwareInfo {
     pub gpu_available: bool,
     pub gpu_name: Option<String>,
@@ -16,10 +17,12 @@ pub struct HardwareInfo {
     /// What the GPU can hold. For one that shares system memory, what Vulkan
     /// says it may use of it (often more than the BIOS carve-out); on a Mac,
     /// what Metal lets it keep resident ([`metal_working_set_mb`]).
+    #[ts(type = "number | null")]
     pub gpu_vram_mb: Option<u64>,
     /// The memory the recommendation was sized for: the VRAM, or on a Mac
     /// the smaller of Metal's share and the RAM free now, since the OS and
     /// every other app draw on the same memory. `None` when unknown.
+    #[ts(type = "number | null")]
     pub model_memory_mb: Option<u64>,
     /// The GPU shares system memory (integrated graphics, an APU): its
     /// "VRAM" is RAM, so the wizard doesn't call it VRAM.
@@ -27,7 +30,9 @@ pub struct HardwareInfo {
     /// Integrated graphics too slow for a large model, so a small one is
     /// recommended. False for the fast APUs (Strix Halo) that run big models.
     pub gpu_integrated_slow: bool,
+    #[ts(type = "number")]
     pub total_ram_mb: u64,
+    #[ts(type = "number")]
     pub available_ram_mb: u64,
     pub recommended_quant: String,
     pub recommended_context_size: u32,
@@ -50,7 +55,8 @@ pub struct HardwareInfo {
     pub offload_alternative: Option<OffloadAlternative>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
 pub struct OffloadAlternative {
     pub model_id: String,
     pub context_size: u32,

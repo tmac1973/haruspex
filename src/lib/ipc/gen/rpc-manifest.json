@@ -1551,6 +1551,712 @@
         "PreviewActArgs",
         "PreviewActed"
       ]
+    },
+    {
+      "name": "open_url",
+      "args": "OpenUrlArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "OpenUrlArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_store_path",
+      "args": "NotebookFileStorePathArgs",
+      "channel": null,
+      "ret": "NotebookFile",
+      "imports": [
+        "NotebookFile",
+        "NotebookFileStorePathArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_store_agent",
+      "args": "NotebookFileStoreAgentArgs",
+      "channel": null,
+      "ret": "NotebookFile",
+      "imports": [
+        "NotebookFile",
+        "NotebookFileStoreAgentArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_path",
+      "args": "NotebookFileHashArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "NotebookFileHashArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_open",
+      "args": "NotebookFileOpenArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "NotebookFileOpenArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_from_image",
+      "args": "NotebookFileHashArgs",
+      "channel": null,
+      "ret": "NotebookFile",
+      "imports": [
+        "NotebookFile",
+        "NotebookFileHashArgs"
+      ]
+    },
+    {
+      "name": "notebook_file_save_as",
+      "args": "NotebookFileSaveAsArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "NotebookFileSaveAsArgs"
+      ]
+    },
+    {
+      "name": "get_server_status",
+      "args": null,
+      "channel": null,
+      "ret": "SidecarStatus",
+      "imports": [
+        "SidecarStatus"
+      ]
+    },
+    {
+      "name": "get_cpu_fallback_state",
+      "args": null,
+      "channel": null,
+      "ret": "GpuFallbackState | null",
+      "imports": [
+        "GpuFallbackState"
+      ]
+    },
+    {
+      "name": "start_server",
+      "args": "StartServerArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "StartServerArgs"
+      ]
+    },
+    {
+      "name": "stop_server",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "tts_initialize",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "recommended_context_size",
+      "args": "RecommendedContextSizeArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "RecommendedContextSizeArgs"
+      ]
+    },
+    {
+      "name": "hardware_detect",
+      "args": null,
+      "channel": null,
+      "ret": "HardwareInfo",
+      "imports": [
+        "HardwareInfo"
+      ]
+    },
+    {
+      "name": "list_models",
+      "args": null,
+      "channel": null,
+      "ret": "Array<ModelInfo>",
+      "imports": [
+        "ModelInfo"
+      ]
+    },
+    {
+      "name": "get_active_model_path",
+      "args": "ActiveModelPathArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "ActiveModelPathArgs"
+      ]
+    },
+    {
+      "name": "cancel_download",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "import_model",
+      "args": "ImportModelArgs",
+      "channel": null,
+      "ret": "ModelInfo",
+      "imports": [
+        "ImportModelArgs",
+        "ModelInfo"
+      ]
+    },
+    {
+      "name": "mcp_remote_sign_in",
+      "args": "McpConfigProxyArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpConfigProxyArgs"
+      ]
+    },
+    {
+      "name": "mcp_remote_sign_out",
+      "args": "McpConfigProxyArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "McpConfigProxyArgs"
+      ]
+    },
+    {
+      "name": "mcp_connect_remote_server",
+      "args": "McpConfigProxyArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpConfigProxyArgs"
+      ]
+    },
+    {
+      "name": "mcp_start_server",
+      "args": "McpConfigProxyArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpConfigProxyArgs"
+      ]
+    },
+    {
+      "name": "mcp_probe_companion",
+      "args": "McpProbeCompanionArgs",
+      "channel": null,
+      "ret": "CompanionStatus",
+      "imports": [
+        "CompanionStatus",
+        "McpProbeCompanionArgs"
+      ]
+    },
+    {
+      "name": "mcp_list_tools",
+      "args": "McpListToolsArgs",
+      "channel": null,
+      "ret": "Array<McpToolDescriptor>",
+      "imports": [
+        "McpListToolsArgs",
+        "McpToolDescriptor"
+      ]
+    },
+    {
+      "name": "mcp_catalog",
+      "args": null,
+      "channel": null,
+      "ret": "Array<CatalogEntry>",
+      "imports": [
+        "CatalogEntry"
+      ]
+    },
+    {
+      "name": "mcp_server_logs",
+      "args": "McpIdArgs",
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": [
+        "McpIdArgs"
+      ]
+    },
+    {
+      "name": "mcp_clear_server_logs",
+      "args": "McpIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpIdArgs"
+      ]
+    },
+    {
+      "name": "mcp_update_recover",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "mcp_existing_dirs",
+      "args": "McpExistingDirsArgs",
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": [
+        "McpExistingDirsArgs"
+      ]
+    },
+    {
+      "name": "mcp_calls_in_flight",
+      "args": "McpServerIdArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "McpServerIdArgs"
+      ]
+    },
+    {
+      "name": "mcp_update_rollback",
+      "args": "McpServerIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpServerIdArgs"
+      ]
+    },
+    {
+      "name": "mcp_update_commit",
+      "args": "McpServerIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpServerIdArgs"
+      ]
+    },
+    {
+      "name": "mcp_run_setup_command",
+      "args": "McpRunSetupCommandArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "McpRunSetupCommandArgs"
+      ]
+    },
+    {
+      "name": "mcp_install_addon",
+      "args": "McpInstallAddonArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "McpInstallAddonArgs"
+      ]
+    },
+    {
+      "name": "mcp_update_swap",
+      "args": "McpUpdateSwapArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpUpdateSwapArgs"
+      ]
+    },
+    {
+      "name": "mcp_update_stage",
+      "args": "McpUpdateStageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "McpUpdateStageArgs"
+      ]
+    },
+    {
+      "name": "shell_pending_command",
+      "args": "PtySessionArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "PtySessionArgs"
+      ]
+    },
+    {
+      "name": "shell_platform_supported",
+      "args": null,
+      "channel": null,
+      "ret": "boolean",
+      "imports": []
+    },
+    {
+      "name": "shell_get_context",
+      "args": "PtySessionArgs",
+      "channel": null,
+      "ret": "ShellContextResponse",
+      "imports": [
+        "PtySessionArgs",
+        "ShellContextResponse"
+      ]
+    },
+    {
+      "name": "shell_integration_hook",
+      "args": "ShellIntegrationHookArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "ShellIntegrationHookArgs"
+      ]
+    },
+    {
+      "name": "shell_write",
+      "args": "ShellWriteArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "ShellWriteArgs"
+      ]
+    },
+    {
+      "name": "shell_get_recent_commands",
+      "args": "ShellRecentCommandsArgs",
+      "channel": null,
+      "ret": "Array<CapturedRegion>",
+      "imports": [
+        "CapturedRegion",
+        "ShellRecentCommandsArgs"
+      ]
+    },
+    {
+      "name": "shell_output_since",
+      "args": "ShellOutputSinceArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "ShellOutputSinceArgs"
+      ]
+    },
+    {
+      "name": "code_write_overflow",
+      "args": "CodeWriteOverflowArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "CodeWriteOverflowArgs"
+      ]
+    },
+    {
+      "name": "fs_path_exists",
+      "args": "FsWorkdirPathArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_find_available_path",
+      "args": "FsWorkdirPathArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_read_text_full",
+      "args": "FsWorkdirPathArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_read_image",
+      "args": "FsWorkdirPathArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_write_text_absolute",
+      "args": "FsWriteTextAbsoluteArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "FsWriteTextAbsoluteArgs"
+      ]
+    },
+    {
+      "name": "fs_edit_text_absolute",
+      "args": "FsEditTextAbsoluteArgs",
+      "channel": null,
+      "ret": "EditResult",
+      "imports": [
+        "EditResult",
+        "FsEditTextAbsoluteArgs"
+      ]
+    },
+    {
+      "name": "fs_edit_text",
+      "args": "FsEditTextArgs",
+      "channel": null,
+      "ret": "EditResult",
+      "imports": [
+        "EditResult",
+        "FsEditTextArgs"
+      ]
+    },
+    {
+      "name": "fs_download_url",
+      "args": "FsDownloadUrlArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "FsDownloadUrlArgs"
+      ]
+    },
+    {
+      "name": "voice_listen_start",
+      "args": "VoiceDeviceArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "VoiceDeviceArgs"
+      ]
+    },
+    {
+      "name": "voice_listen_stop",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "voice_listen_hold",
+      "args": "VoiceListenHoldArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "VoiceListenHoldArgs"
+      ]
+    },
+    {
+      "name": "start_recording",
+      "args": "VoiceDeviceArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "VoiceDeviceArgs"
+      ]
+    },
+    {
+      "name": "stop_recording",
+      "args": null,
+      "channel": null,
+      "ret": "Array<number>",
+      "imports": []
+    },
+    {
+      "name": "transcribe_audio",
+      "args": "TranscribeAudioArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "TranscribeAudioArgs"
+      ]
+    },
+    {
+      "name": "get_whisper_model_path",
+      "args": null,
+      "channel": null,
+      "ret": "string | null",
+      "imports": []
+    },
+    {
+      "name": "download_whisper_model",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
+      "name": "whisper_video_model_path",
+      "args": null,
+      "channel": null,
+      "ret": "string | null",
+      "imports": []
+    },
+    {
+      "name": "whisper_video_model_download",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
+      "name": "whisper_vad_model_path",
+      "args": null,
+      "channel": null,
+      "ret": "string | null",
+      "imports": []
+    },
+    {
+      "name": "whisper_vad_model_download",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
+      "name": "start_whisper",
+      "args": "StartWhisperArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "StartWhisperArgs"
+      ]
+    },
+    {
+      "name": "get_whisper_status",
+      "args": null,
+      "channel": null,
+      "ret": "SidecarStatus",
+      "imports": [
+        "SidecarStatus"
+      ]
+    },
+    {
+      "name": "get_app_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "get_server_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "get_tts_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "get_whisper_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "whisper_video_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "image_engine_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "comfy_logs",
+      "args": null,
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": []
+    },
+    {
+      "name": "clear_app_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "clear_server_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "clear_tts_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "clear_whisper_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "whisper_video_clear_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "image_engine_clear_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "comfy_clear_logs",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "get_search_stats",
+      "args": null,
+      "channel": null,
+      "ret": "CombinedSearchStats",
+      "imports": [
+        "CombinedSearchStats"
+      ]
+    },
+    {
+      "name": "reset_lifetime_search_stats",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "get_llama_crash_log",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
+      "name": "clear_llama_crash_log",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
     }
   ]
 }

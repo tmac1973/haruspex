@@ -9,7 +9,7 @@
  * are refused outright rather than dropping a surprise file on the local box.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import {
 	classifyNestedSession,
 	nestedReadNote,
@@ -26,7 +26,7 @@ import type { ToolContext } from '#lib/agent/tools/types.ts';
 export async function nestedSessionFor(ctx: ToolContext): Promise<NestedSession | null> {
 	if (!ctx.shellMode || ctx.shellSessionId == null) return null;
 	try {
-		const pending = await invoke<string | null>('shell_pending_command', {
+		const pending = await rpc.shell_pending_command({
 			sessionId: ctx.shellSessionId
 		});
 		return classifyNestedSession(pending);

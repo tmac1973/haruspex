@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { untrack } from 'svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { invoke } from '@tauri-apps/api/core';
@@ -81,7 +82,7 @@
 		tiles = [];
 		sets = [];
 		try {
-			const text = await invoke<string>('fs_read_text_full', {
+			const text = await rpc.fs_read_text_full({
 				workdir: workingDir,
 				relPath: specPath
 			});
@@ -133,7 +134,7 @@
 		const chosen: ReviewMark[] = Object.entries(marks).map(([id, note]) => ({ id, note }));
 		try {
 			await regenerateMarked(spec, chosen, {
-				exists: (relPath) => invoke<boolean>('fs_path_exists', { workdir: workingDir, relPath }),
+				exists: (relPath) => rpc.fs_path_exists({ workdir: workingDir, relPath }),
 				move: (fromRel, toRel) =>
 					invoke('fs_move_in_workdir', { workdir: workingDir, fromRel, toRel }),
 				writeSpec: (s) =>

@@ -18,7 +18,7 @@ import type { AgentFeedbackExport } from '#lib/ipc/gen/AgentFeedbackExport.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { downloadUrl } from '#lib/utils/download.ts';
-import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+import { openInBrowser, openUrl } from '#lib/utils/openInBrowser.ts';
 
 /** A report as it is stored: the entry plus what Rust stamped on it. */
 export interface StoredReport extends FeedbackEntry {
@@ -172,7 +172,7 @@ export async function shareReports(reports: readonly StoredReport[]): Promise<Sh
 	const zipName = saved.path.slice(folder.length + 1);
 	await rpc.folder_open({ path: folder });
 	const body = await redact(issueSummary(reports, zipName));
-	await invoke('open_url', { url: issueUrl(reports, body, reports[0]?.os ?? '') });
+	await openUrl(issueUrl(reports, body, reports[0]?.os ?? ''));
 	return saved;
 }
 

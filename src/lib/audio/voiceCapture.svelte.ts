@@ -8,13 +8,11 @@
  * when capture starts / stops.
  */
 
-import { invoke } from '@tauri-apps/api/core';
-import type { IpcCommand } from '#lib/ipc/commands.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { listen } from '@tauri-apps/api/event';
 import { sleep } from '#lib/utils/async.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
-import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { ListenEvent } from '#lib/ipc/gen/ListenEvent.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { appendPhrase, parseDictation, removeAppended } from '#lib/audio/dictation.ts';
@@ -129,7 +127,7 @@ export async function startListening(
 	}
 	try {
 		const deviceName = getSettings().audioInputDevice || undefined;
-		session = await invoke<number>('voice_listen_start', { deviceName });
+		session = await rpc.voice_listen_start({ deviceName });
 		owner = ownerToken;
 		target = dictationTarget;
 		lastSuffix = null;
@@ -147,7 +145,7 @@ export async function stopListening(): Promise<void> {
 	if (session === null) return;
 	resetListening();
 	try {
-		await invoke('voice_listen_stop');
+		await rpc.voice_listen_stop();
 	} catch (e) {
 		console.warn('Stopping constant listening failed:', e);
 	}
@@ -205,7 +203,7 @@ const playingMedia = new Set<HTMLMediaElement>();
 
 function sendHold(hold: boolean): void {
 	if (session === null) return;
-	void invoke('voice_listen_hold', { hold }).catch((e: unknown) => {
+	void rpc.voice_listen_hold({ hold }).catch((e: unknown) => {
 		console.warn('Holding constant listening failed:', e);
 	});
 }
@@ -300,7 +298,7 @@ export async function startVoiceCapture(): Promise<void> {
 	}
 	try {
 		const deviceName = getSettings().audioInputDevice || undefined;
-		await invoke('start_recording', { deviceName });
+		await rpc.start_recording({ deviceName });
 		status = 'recording';
 	} catch (e) {
 		toastError(`Mic error: ${errMessage(e)}`);
@@ -320,7 +318,7 @@ export async function cancelVoiceCapture(): Promise<void> {
 		return;
 	}
 	try {
-		await invoke('stop_recording');
+		await rpc.stop_recording();
 	} catch {
 		// Best-effort abort — the recording singleton resets either way.
 	}
@@ -337,14 +335,14 @@ export async function stopAndTranscribe(): Promise<string | null> {
 	status = 'processing';
 	if (!isTauriRuntime()) return finishBrowserCapture();
 	try {
-		const audioData = await invoke<number[]>('stop_recording');
+		const audioData = await rpc.stop_recording();
 		const ready = await ensureWhisperReady();
 		if (!ready) {
 			toastError('Speech recognition not available. Download whisper model first.');
 			status = 'idle';
 			return null;
 		}
-		const text = await invoke<string>('transcribe_audio', { audio: audioData });
+		const text = await rpc.transcribe_audio({ audio: audioData });
 		status = 'idle';
 		const trimmed = text?.trim() ?? '';
 		if (!trimmed) {
@@ -392,16 +390,12 @@ function micMessage(e: unknown): string {
  */
 async function speechModelPath(): Promise<string> {
 	const turbo = getSettings().speechModel === 'large-v3-turbo';
-	const pathCommand: IpcCommand = turbo ? 'whisper_video_model_path' : 'get_whisper_model_path';
-	const downloadCommand: IpcCommand = turbo
-		? 'whisper_video_model_download'
-		: 'download_whisper_model';
-	const existing = await invoke<string | null>(pathCommand);
+	const existing = await (turbo ? rpc.whisper_video_model_path() : rpc.get_whisper_model_path());
 	if (existing) return existing;
 	const before = status;
 	status = 'downloading';
 	try {
-		return await invoke<string>(downloadCommand);
+		return await (turbo ? rpc.whisper_video_model_download() : rpc.download_whisper_model());
 	} finally {
 		status = before;
 	}
@@ -413,12 +407,12 @@ async function speechModelPath(): Promise<string> {
  */
 async function vadModelPath(): Promise<string | null> {
 	try {
-		const existing = await invoke<string | null>('whisper_vad_model_path');
+		const existing = await rpc.whisper_vad_model_path();
 		if (existing) return existing;
 		const before = status;
 		status = 'downloading';
 		try {
-			return await invoke<string>('whisper_vad_model_download');
+			return await rpc.whisper_vad_model_download();
 		} finally {
 			status = before;
 		}
@@ -443,9 +437,9 @@ export async function ensureWhisperReady(): Promise<boolean> {
 	}
 	try {
 		const vadPath = await vadModelPath();
-		await invoke('start_whisper', { modelPath, vadModelPath: vadPath });
+		await rpc.start_whisper({ modelPath, vadModelPath: vadPath });
 		for (let i = 0; i < 30; i++) {
-			const next = await invoke<SidecarStatus>('get_whisper_status');
+			const next = await rpc.get_whisper_status();
 			if (next.type === 'Ready') return true;
 			if (next.type === 'Error') return false;
 			await sleep(500);

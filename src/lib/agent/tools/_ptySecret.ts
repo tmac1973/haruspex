@@ -6,7 +6,7 @@
  * `SECRET_WAIT_MAX_MS` at one prompt, run_command gives up and says why.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { notify } from '#lib/notify.ts';
 import { secretPrompt } from '#lib/shell/secretPrompt.ts';
 import { setSecretWait } from '#lib/stores/shellPtyBusy.svelte.ts';
@@ -94,7 +94,7 @@ function promptWatch(
 
 async function readPrompt(sessionId: number, from: number): Promise<string | null> {
 	try {
-		return secretPrompt(await invoke<string>('shell_output_since', { sessionId, from }));
+		return secretPrompt(await rpc.shell_output_since({ sessionId, from }));
 	} catch {
 		return null;
 	}

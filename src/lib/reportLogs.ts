@@ -4,7 +4,7 @@
  * these pick the one worth putting in the issue's text.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { callRpc } from '#lib/ipc/transport.ts';
 import { getDebugLogs } from '#lib/debugLog.ts';
 
@@ -25,7 +25,7 @@ export function debugLog(...categories: string[]): LogSource {
 export const serverLog: LogSource = async () => {
 	const [log, crashes] = await Promise.all([
 		callRpc<string[]>('get_server_logs').catch(() => [] as string[]),
-		invoke<string>('get_llama_crash_log').catch(() => '')
+		rpc.get_llama_crash_log().catch(() => '')
 	]);
 	return crashes.trim() ? [...log, '--- crash log ---', ...crashes.trim().split('\n')] : log;
 };
@@ -33,10 +33,10 @@ export const serverLog: LogSource = async () => {
 export const imageEngineLog: LogSource = () =>
 	callRpc<string[]>('image_engine_logs').catch(() => [] as string[]);
 
-export const appLog: LogSource = () => invoke<string[]>('get_app_logs').catch(() => [] as string[]);
+export const appLog: LogSource = () => rpc.get_app_logs().catch(() => [] as string[]);
 
 export function mcpLog(id: string): LogSource {
-	return () => invoke<string[]>('mcp_server_logs', { id }).catch(() => [] as string[]);
+	return () => rpc.mcp_server_logs({ id }).catch(() => [] as string[]);
 }
 
 /**

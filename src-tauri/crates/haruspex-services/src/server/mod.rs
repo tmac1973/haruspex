@@ -63,7 +63,8 @@ pub type ServerStatus = SidecarStatus;
 /// in the chat header reads `reason` so the user can see *why* their
 /// 5080 isn't being used (typically VRAM exhaustion at mmproj load), and
 /// the "Restart on GPU" action calls stop+start to retry.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
 pub struct GpuFallbackState {
     /// First GPU-related error line captured from llama-server stderr —
     /// usually the most informative root-cause line (e.g. the

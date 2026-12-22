@@ -15,6 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { buildFeedbackUrl, buildFullBundle, gatherDiagnostics } from '#lib/feedback.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
+import { openUrl } from '#lib/utils/openInBrowser.ts';
 
 export interface IssueReport {
 	/** Where it failed, as the user knows it: "Chat", "Code tab", "Job run". */
@@ -97,6 +98,6 @@ export async function reportIssue(r: IssueReport): Promise<string> {
 		title: issueTitle(report),
 		whatHappened: issueText(report, path.slice(folder.length + 1))
 	});
-	await invoke('open_url', { url });
+	await openUrl(url);
 	return path;
 }

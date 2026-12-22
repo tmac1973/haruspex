@@ -10,6 +10,7 @@
  * it itself.
  */
 
+import { rpc } from '#lib/ipc/rpc.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getSettings, DEFAULT_TTS_VOICE } from '#lib/stores/settings.ts';
@@ -56,7 +57,7 @@ export async function toggleTts(text: string): Promise<void> {
 	if (!initialized) {
 		initializing = true;
 		try {
-			await invoke('tts_initialize');
+			await rpc.tts_initialize();
 		} catch (e) {
 			console.error('TTS init failed:', e);
 			initializing = false;
