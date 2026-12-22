@@ -958,3 +958,89 @@ fn recall_step(
         artifacts: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::ImageUrlPart;
+
+    const NOTE: &str = "\n\n## Memories\n- likes tea";
+
+    fn image(url: &str) -> MessageContentPart {
+        MessageContentPart::ImageUrl {
+            image_url: ImageUrlPart { url: url.into() },
+        }
+    }
+
+    fn text(t: &str) -> MessageContentPart {
+        MessageContentPart::Text { text: t.into() }
+    }
+
+    #[test]
+    fn it_adds_to_the_latest_user_message_only() {
+        let mut messages = vec![
+            ChatMessage::system("sys"),
+            ChatMessage::user("first"),
+            ChatMessage::assistant("reply"),
+            ChatMessage::user("second"),
+            ChatMessage::assistant("partial"),
+        ];
+        append_to_latest_user_message(&mut messages, NOTE);
+        assert_eq!(messages[1].content, MessageContent::Text("first".into()));
+        assert_eq!(
+            messages[3].content,
+            MessageContent::Text(format!("second{NOTE}"))
+        );
+        assert_eq!(messages[4].content, MessageContent::Text("partial".into()));
+    }
+
+    #[test]
+    fn with_parts_it_adds_to_the_last_text_part() {
+        let mut messages = vec![ChatMessage::user(MessageContent::Parts(vec![
+            text("look"),
+            image("data:a"),
+            text("and this"),
+            image("data:b"),
+        ]))];
+        append_to_latest_user_message(&mut messages, NOTE);
+        assert_eq!(
+            messages[0].content,
+            MessageContent::Parts(vec![
+                text("look"),
+                image("data:a"),
+                text(&format!("and this{NOTE}")),
+                image("data:b"),
+            ])
+        );
+    }
+
+    #[test]
+    fn with_only_images_it_adds_a_text_part_without_the_leading_gap() {
+        let mut messages = vec![ChatMessage::user(MessageContent::from_user_input(
+            "",
+            &["data:a".to_string()],
+        ))];
+        append_to_latest_user_message(&mut messages, NOTE);
+        assert_eq!(
+            messages[0].content,
+            MessageContent::Parts(vec![image("data:a"), text(NOTE.trim_start())])
+        );
+    }
+
+    #[test]
+    fn it_changes_nothing_without_a_user_message_or_text() {
+        let mut messages = vec![ChatMessage::system("sys"), ChatMessage::assistant("hi")];
+        let before = messages.clone();
+        append_to_latest_user_message(&mut messages, NOTE);
+        assert_eq!(messages, before);
+
+        let mut messages = vec![ChatMessage::user(MessageContent::Parts(vec![image("x")]))];
+        let before = messages.clone();
+        append_to_latest_user_message(&mut messages, "");
+        assert_eq!(messages, before);
+
+        let mut none: Vec<ChatMessage> = Vec::new();
+        append_to_latest_user_message(&mut none, NOTE);
+        assert!(none.is_empty());
+    }
+}

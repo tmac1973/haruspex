@@ -21,7 +21,7 @@ vi.mock('#lib/assets/single.ts', () => ({
 }));
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
-import type { ToolContext } from './types';
+import type { CodeWriteGuard, ToolContext } from './types';
 import { ImageBackendError } from '#lib/image/types.ts';
 import { invokeCalls, invokeRouter } from '#lib/testing/invoke.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
@@ -404,5 +404,48 @@ describe('make_asset textures', () => {
 		// The live run's model offered to draw the coin as a texture instead.
 		expect(out.result).toMatch(/cannot draw an object/);
 		expect(state.make).not.toHaveBeenCalled();
+	});
+});
+
+/** A Code session's checkpoint reads the "Wrote" result (registry/execute.ts). */
+describe("make_asset's checkpoint", () => {
+	function guarded() {
+		const g = {
+			acquire: vi.fn(async () => null),
+			changed: vi.fn<(paths: string[]) => void>()
+		} satisfies CodeWriteGuard;
+		const ctx = context({
+			shellMode: false,
+			shellCwd: null,
+			shellSessionId: null,
+			workingDir: '/home/u/game',
+			codeSessionId: 'sess-1',
+			codeWriteGuard: g
+		});
+		return { g, ctx };
+	}
+	const RECIPE = { base: { ramp: ['#202020', '#808080'] }, layers: [] };
+
+	it('saves the picture it made', async () => {
+		const { g, ctx } = guarded();
+		await executeTool('make_asset', { kind: 'icon', prompt: 'a coin', path: 'coin.png' }, ctx);
+		expect(g.changed).toHaveBeenCalledWith(['coin.png']);
+	});
+
+	it('saves every texture variant it drew', async () => {
+		const { g, ctx } = guarded();
+		await executeTool(
+			'make_asset',
+			{ kind: 'texture', prompt: 'gravel', path: 'g.png', recipe: RECIPE, variants: 2 },
+			ctx
+		);
+		expect(g.changed).toHaveBeenCalledWith(['g.png', 'g_1.png']);
+	});
+
+	it('saves nothing when it could not make the picture', async () => {
+		state.make.mockRejectedValue(new Error('busy'));
+		const { g, ctx } = guarded();
+		await executeTool('make_asset', { kind: 'icon', prompt: 'a coin', path: 'coin.png' }, ctx);
+		expect(g.changed).toHaveBeenCalledWith([]);
 	});
 });
