@@ -227,9 +227,7 @@
 			<span>Work in a new worktree</span>
 		</label>
 	{:else if onWindows}
-		<p class="help">
-			Pick a project folder on this PC or in WSL. The session works in it and can't leave it.
-		</p>
+		<p class="help">Pick a project folder on this PC or in WSL. The session works in it.</p>
 		<div class="folder-row">
 			<select aria-label="Location" title="Where the folder is" bind:value={distro}>
 				<option value="">This PC (Windows)</option>
@@ -255,7 +253,7 @@
 			</p>
 		{/if}
 	{:else}
-		<p class="help">Pick the project folder. The session works in it and can't leave it.</p>
+		<p class="help">Pick the project folder. The session works in it.</p>
 		<div class="folder-row">
 			<WorkingDirButton
 				workingDir={root || null}
