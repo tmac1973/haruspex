@@ -11,12 +11,12 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { ImageBackendError, type ImageInput } from '#lib/image/types.ts';
 import { invokeBackend } from '#lib/utils/backendCall.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 import {
 	HTTP_TIMEOUT_MS,
 	authHeaders,
 	comfyBackend,
 	rejectionMessage,
-	trimUrl,
 	type ClientConfig
 } from '#lib/comfyui/client.ts';
 

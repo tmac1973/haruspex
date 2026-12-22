@@ -5,11 +5,10 @@
  * Video sequence job's music beds.
  */
 import type { MusicRequest } from '#lib/music/types.ts';
+import { roundTenth } from '#lib/music/seconds.ts';
 
 /** The most one extend adds, in seconds. */
 export const MAX_EXTEND_SECONDS = 240;
-
-const round = (s: number) => Math.round(s * 10) / 10;
 
 /** The request fields that add `add` seconds to a song `len` seconds long. */
 export function extendFields(
@@ -17,8 +16,8 @@ export function extendFields(
 	add: number,
 	at: 'start' | 'end' = 'end'
 ): Pick<MusicRequest, 'repaintStart' | 'repaintEnd' | 'durationSec'> {
-	const durationSec = round(len + add);
+	const durationSec = roundTenth(len + add);
 	return at === 'start'
 		? { repaintStart: -add, repaintEnd: -1, durationSec }
-		: { repaintStart: round(len), repaintEnd: durationSec, durationSec };
+		: { repaintStart: roundTenth(len), repaintEnd: durationSec, durationSec };
 }

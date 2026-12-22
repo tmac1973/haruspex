@@ -17,6 +17,7 @@ import {
 } from '#lib/stores/code.svelte.ts';
 import type { SessionOp, SessionModel } from '#lib/engine/types.ts';
 import { assertKeyBound, keyBindings } from '#lib/engine/keyBinding.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 
 function open(id: string): CodeSession | undefined {
 	return getOpenSessions().find((s) => s.id === id);
@@ -41,7 +42,7 @@ function backendOf(model: SessionModel | null): BackendOverride | null {
 			'a session takes its API key from Settings → API keys: send apiKeyId, or none to use the saved server’s key'
 		);
 	}
-	const baseUrl = typeof model.baseUrl === 'string' ? model.baseUrl.trim().replace(/\/+$/, '') : '';
+	const baseUrl = typeof model.baseUrl === 'string' ? trimUrl(model.baseUrl) : '';
 	if (!/^https?:\/\//i.test(baseUrl))
 		throw new Error('model.baseUrl is a server address (http://…)');
 	return {

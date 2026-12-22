@@ -8,7 +8,7 @@
 import { BACKEND_UPLOAD_TIMEOUT_MS, invokeBackend, type Backend } from '#lib/utils/backendCall.ts';
 import type { UploadFile } from '#lib/ipc/gen/UploadFile.ts';
 import { toolchestCall } from '#lib/toolchest/models.ts';
-import { errorBody, urlHost } from '#lib/utils/http.ts';
+import { errorBody } from '#lib/utils/http.ts';
 
 /** The `/v1/models` route every toolchest build serves. */
 export const MODELS_ROUTE = '/v1/models';
@@ -164,9 +164,4 @@ export async function toolchestBytes(
 ): Promise<Uint8Array> {
 	const buf = await call<ArrayBuffer | number[]>('toolchest_bytes', cfg, { path }, signal);
 	return buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf);
-}
-
-/** The host a base URL names, for a sentence; the URL itself when it names none. */
-export function hostOf(baseUrl: string): string {
-	return urlHost(baseUrl) ?? baseUrl;
 }

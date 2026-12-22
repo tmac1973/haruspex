@@ -7,6 +7,7 @@
 import { INSTRUMENTAL } from '#lib/music/toolchest/adapter.ts';
 import { MUSIC_TASKS, type MusicRequest, type MusicTask } from '#lib/music/types.ts';
 import { taskFields } from '#lib/music/tasks.ts';
+import { finiteOrUndefined as num, nonEmptyOrUndefined as text } from '#lib/utils/coerce.ts';
 
 export const ROUTES = {
 	props: '/props',
@@ -20,8 +21,6 @@ export const ROUTES = {
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json =>
 	(v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Json;
-const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
-const text = (x: unknown) => (typeof x === 'string' && x ? x : undefined);
 const names = (x: unknown) => (Array.isArray(x) ? x.filter((n) => typeof n === 'string' && n) : []);
 
 /** What `/props` says about the server. */

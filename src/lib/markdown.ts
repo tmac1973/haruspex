@@ -19,6 +19,7 @@ import sql from 'highlight.js/lib/languages/sql';
 import yaml from 'highlight.js/lib/languages/yaml';
 import powershell from 'highlight.js/lib/languages/powershell';
 import { escapeHtml } from '#lib/utils/escapeHtml.ts';
+import { siteName } from '#lib/utils/http.ts';
 
 hljs.registerLanguage('javascript', javascript);
 hljs.registerLanguage('js', javascript);
@@ -754,14 +755,6 @@ function stripReferenceStubs(text: string): string {
 // A line holding only one numbered citation link (optionally a list item).
 const BARE_CITATION_LINE_RE = /^[ \t]*(?:[-*][ \t]+)?\[\\\[\d+\\\]\]\(([^)\s]+)\)[ \t]*$/gm;
 
-function hostnameOf(url: string): string | null {
-	try {
-		return new URL(url).hostname.replace(/^www\./, '') || null;
-	} catch {
-		return null;
-	}
-}
-
 function isCitationLink(anchor: string, url: string, fetchedUrls: readonly string[]): boolean {
 	return fetchedUrls.includes(url) || CITATION_ANCHOR_RE.test(anchor);
 }
@@ -803,7 +796,7 @@ export function processCitations(text: string, fetchedUrls: readonly string[]): 
 	// source list of `[source](url)` entries — gets the site's hostname so
 	// it doesn't read as a bare `[2]`.
 	content = content.replace(BARE_CITATION_LINE_RE, (line, url: string) => {
-		const host = hostnameOf(url);
+		const host = siteName(url);
 		return host ? `${line.trimEnd()} ${host}` : line;
 	});
 

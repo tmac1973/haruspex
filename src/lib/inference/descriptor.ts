@@ -18,6 +18,7 @@ import type { BackendOverride } from '#lib/api.ts';
 import { parseParamsB } from '#lib/agent/mcpBudget.ts';
 import { isOpenRouterUrl } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { localServerKey } from '#lib/inference/localServerKey.ts';
 import { anthropicReasoning, isAnthropicUrl } from '#lib/inference/anthropic.ts';
@@ -290,7 +291,7 @@ const LOCAL_DEFAULT_FAMILY: QwenSamplingFamily = 'qwen3.5';
 
 /** Trim whitespace and trailing slashes off a configured base URL. */
 function normalizeBaseUrl(url: string | null | undefined): string {
-	return (url ?? '').trim().replace(/\/+$/, '');
+	return trimUrl(url ?? '');
 }
 
 /** Resolve key material: key-store reference wins over the inline legacy key. */

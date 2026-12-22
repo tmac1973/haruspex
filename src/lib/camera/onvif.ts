@@ -26,7 +26,7 @@ export function withHost(url: string, from: string, to: string): string {
 	return `${m[1]}${m[2] ?? ''}${to}${m[4]}`;
 }
 
-/** The host of `url`, or '' when it has none. */
-export function hostOf(url: string): string {
+/** The host name of `url` (no port), parsed as {@link withHost} does; '' when it has none. */
+export function hostnameOf(url: string): string {
 	return /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^:/?#]+)/i.exec(url)?.[1] ?? '';
 }

@@ -36,6 +36,7 @@ import { MAX_TRIM_SECONDS, trimSong } from '#lib/agent/tools/_musicTrim.ts';
 import { parseRetakeArgs } from '#lib/agent/tools/_musicRetake.ts';
 import { finiteOrUndefined, trimmed } from '#lib/utils/coerce.ts';
 import { MAX_EXTEND_SECONDS, extendFields } from '#lib/music/extend.ts';
+import { roundTenth } from '#lib/music/seconds.ts';
 
 export const ACTIONS = {
 	restyle: 'cover',
@@ -55,8 +56,6 @@ export type EditAction = keyof typeof ACTIONS;
 const ALL_ACTIONS = [...Object.keys(ACTIONS), 'retake', 'trim'];
 
 const DEFAULT_EXTEND_SECONDS = 30;
-
-const round = (s: number) => Math.round(s * 10) / 10;
 
 /** The instruments named, as a list: an array, or one string split at commas. */
 function instruments(v: unknown): string[] {
@@ -88,7 +87,7 @@ function redo(args: Record<string, unknown>, len: number): Partial<Req> | string
 	const start = finiteOrUndefined(args.start_seconds) ?? 0;
 	const end = finiteOrUndefined(args.end_seconds) ?? len;
 	if (start < 0 || end > len + 0.5) {
-		return `start_seconds and end_seconds must be within the song (0–${round(len)} s).`;
+		return `start_seconds and end_seconds must be within the song (0–${roundTenth(len)} s).`;
 	}
 	if (end - start < 1) return 'end_seconds must be at least a second after start_seconds.';
 	return { repaintStart: start, repaintEnd: end >= len ? -1 : end };
@@ -150,7 +149,7 @@ export function parseEditArgs(
 		...base.req,
 		task,
 		source: source.input,
-		durationSec: round(source.seconds),
+		durationSec: roundTenth(source.seconds),
 		...fields
 	};
 	// A stem task has no lyrics unless it was given some; "[Instrumental]" is

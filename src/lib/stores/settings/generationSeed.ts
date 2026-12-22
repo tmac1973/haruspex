@@ -8,9 +8,10 @@ import type { LegacyImageFields } from '#lib/image/fields.ts';
 import type { LegacyMusicFields } from '#lib/music/fields.ts';
 import type { LegacyVideoFields } from '#lib/videogen/fields.ts';
 import type { AppSettings, GenerationServer } from '#lib/stores/settings/types.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 
 export function normalizeServerUrl(url: string): string {
-	return url.trim().replace(/\/+$/, '');
+	return trimUrl(url);
 }
 
 export function seedGenerationServers(

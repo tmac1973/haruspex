@@ -12,6 +12,8 @@ import type { AudioJob } from '#lib/ipc/gen/AudioJob.ts';
 import { parseMusicArgs, type MusicArgs } from '#lib/agent/tools/music-gen.ts';
 import type { MusicSource } from '#lib/agent/tools/_musicSource.ts';
 import { finiteOrUndefined } from '#lib/utils/coerce.ts';
+import { roundTenth } from '#lib/music/seconds.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 
 /** How long after a song is made its job can still be retaken: llama-toolchest keeps it a day. */
 export const RETAKE_WITHIN_MS = 23.5 * 60 * 60 * 1000;
@@ -19,8 +21,7 @@ export const RETAKE_WITHIN_MS = 23.5 * 60 * 60 * 1000;
 export const NO_JOB =
 	'Only a song an ACE Music model made in the last day can be retaken. To change this one, use redo.';
 
-const round = (s: number) => Math.round(s * 10) / 10;
-const serverOf = (url: string) => url.trim().replace(/\/+$/, '').toLowerCase();
+const serverOf = (url: string) => trimUrl(url).toLowerCase();
 
 /** The music model on the server that made the song: the same instance, else one that retakes. */
 function entryFor(job: AudioJob): MusicModelEntry | null {
@@ -62,7 +63,7 @@ export async function parseRetakeArgs(
 	const keep = finiteOrUndefined(args.start_seconds);
 	if (keep === undefined) return 'retake needs start_seconds: how much of the song to keep.';
 	if (keep <= 0 || keep > len - 1) {
-		return `start_seconds must be more than 0 and at least a second before the end (${round(len)} s).`;
+		return `start_seconds must be more than 0 and at least a second before the end (${roundTenth(len)} s).`;
 	}
 	// A retake keeps the source's caption, lyrics and length; the caption is only a placeholder.
 	const base = parseMusicArgs(
@@ -78,7 +79,7 @@ export async function parseRetakeArgs(
 			task: 'retake',
 			sourceJob: job.id,
 			retakeFrom: keep,
-			durationSec: round(len)
+			durationSec: roundTenth(len)
 		}
 	};
 }

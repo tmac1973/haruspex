@@ -18,6 +18,7 @@ import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import type { SkillWriteRequest } from '#lib/ipc/gen/SkillWriteRequest.ts';
 import { getSettings } from '#lib/stores/settings.ts';
+import { cleanPath } from '#lib/utils/cleanPath.ts';
 import { needsNotes, unmetFor, unmetNeed } from '#lib/skills/needs.ts';
 
 /** A WSL distro's share: `\\wsl.localhost\<distro>\…`, `\\wsl$\…` or `\\?\UNC\…`. */
@@ -32,7 +33,7 @@ const WSL_SHARE = /^(?:\\\\\?\\UNC\\|\\\\)(?:wsl\.localhost|wsl\$)\\([^\\]+)(.*)
 export function repoKey(root: string): string {
 	const m = WSL_SHARE.exec(root);
 	if (!m) return root;
-	const linux = m[2].replace(/\\/g, '/').replace(/\/+$/, '');
+	const linux = cleanPath(m[2]);
 	return `wsl:${m[1]}:${linux || '/'}`;
 }
 

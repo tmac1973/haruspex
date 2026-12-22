@@ -10,6 +10,7 @@
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { shownPath } from '#lib/code/paths.ts';
+import { cleanPath } from '#lib/utils/cleanPath.ts';
 
 /** Editor → main: put this in a conversation's box. */
 export const SEND_TO_CHAT_EVENT = 'editor://send-to-chat';
@@ -27,12 +28,10 @@ export async function sendToChat(p: SendToChatPayload): Promise<void> {
 	await emitTo('main', SEND_TO_CHAT_EVENT, p);
 }
 
-const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
-
 /** Whether `folder` is `dir` or inside it. */
 export function holds(dir: string, folder: string): boolean {
-	const d = norm(dir);
-	const f = norm(folder);
+	const d = cleanPath(dir);
+	const f = cleanPath(folder);
 	return d !== '' && (f === d || f.startsWith(`${d}/`));
 }
 

@@ -12,7 +12,7 @@ import {
 	withEnabled,
 	type GenerationEntry
 } from '#lib/generation/entry.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 
 export interface GenerationEntryStoreConfig<B extends string, C> {
 	read: () => GenerationEntry<B, C>[] | unknown;

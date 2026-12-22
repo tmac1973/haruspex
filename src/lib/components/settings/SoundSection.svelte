@@ -18,45 +18,27 @@
 		soundCapabilityLine
 	} from '#lib/sound/entries.ts';
 	import type { SoundModelEntry } from '#lib/sound/types.ts';
-	import type { ProbeLike } from '#lib/generation/checkAll.ts';
-	import { hostOf } from '#lib/toolchest/client.ts';
-	import { inferenceToolchest, toolchestHint } from '#lib/toolchest/detect.ts';
+	import { toolchestHint } from '#lib/toolchest/detect.ts';
+	import { ModelList } from '#lib/components/settings/modelList.svelte.ts';
 
-	let entries = $state<SoundModelEntry[]>(allSoundEntries());
-	const refresh = () => (entries = allSoundEntries());
-	let openId = $state<string | null>(null);
+	const list = new ModelList<SoundModelEntry>({
+		all: allSoundEntries,
+		label: (e) => SOUND_BACKEND_LABEL[e.backend],
+		// The inference server, when it is a toolchest, usually has the sound models too.
+		add: (found) =>
+			found ? addSoundModel({ url: found.baseUrl, keyId: found.apiKeyId }) : addSoundModel(),
+		probe: async (e) => {
+			const probed = await probeSoundEntry(e);
+			if (probed.caps) saveSoundCaps(e.id, probed.caps);
+			return probed.result;
+		},
+		remove: (e) => removeSoundModel(e.id)
+	});
+	const { refresh, place, add, check, remove } = list;
 
 	/** "llama-toolchest on host has sound models", while there are none here. */
 	let hint = $state<{ host: string; count: number } | null>(null);
 	void toolchestHint('sound').then((h) => (hint = h));
-
-	function place(e: SoundModelEntry): string {
-		const host = e.url.trim() ? hostOf(e.url) : 'no address';
-		return `${SOUND_BACKEND_LABEL[e.backend]} on ${host}`;
-	}
-
-	function add() {
-		// The inference server, when it is a toolchest, usually has the sound models too.
-		const found = inferenceToolchest();
-		openId = found ? addSoundModel({ url: found.baseUrl, keyId: found.apiKeyId }) : addSoundModel();
-		refresh();
-	}
-
-	/** One row for Check all: probe it, and keep what it makes when it answers. */
-	async function check(e: SoundModelEntry): Promise<ProbeLike> {
-		const probed = await probeSoundEntry(e);
-		if (probed.caps) {
-			saveSoundCaps(e.id, probed.caps);
-			refresh();
-		}
-		return probed.result;
-	}
-
-	function remove(e: SoundModelEntry) {
-		removeSoundModel(e.id);
-		refresh();
-		if (openId === e.id) openId = null;
-	}
 
 	function capsLine(e: SoundModelEntry) {
 		const text = e.caps ? soundCapabilityLine(e.caps) : null;
@@ -72,7 +54,7 @@
 	>
 		Sound effects use the first model in this list that answers.
 	</p>
-	{#if entries.length === 0}
+	{#if list.entries.length === 0}
 		<p class="help">None yet; sound effects are off until you add one.</p>
 		{#if hint}
 			<p class="help">llama-toolchest on {hint.host} has sound models.</p>
@@ -80,14 +62,14 @@
 	{/if}
 
 	<GenerationModelList
-		{entries}
+		entries={list.entries}
 		{place}
 		{capsLine}
 		onMove={(id, delta) => (moveSoundModel(id, delta), refresh())}
 		onEnable={(e, on) => (setSoundModelEnabled(e.id, on), refresh())}
 		onRemove={remove}
 		{check}
-		bind:openId
+		bind:openId={list.openId}
 	>
 		{#snippet editor(e: SoundModelEntry)}
 			<SoundEntryEditor entry={e} onChange={refresh} />

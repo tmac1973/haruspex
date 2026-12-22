@@ -8,8 +8,8 @@
 	import GenerationModelList from '#lib/components/settings/GenerationModelList.svelte';
 	import GenerationSpendLine from '#lib/components/settings/GenerationSpendLine.svelte';
 	import UpscalerSection from '#lib/components/settings/UpscalerSection.svelte';
-	import { toolchestHint, inferenceToolchest } from '#lib/toolchest/detect.ts';
-	import { hostOf } from '#lib/toolchest/client.ts';
+	import { toolchestHint } from '#lib/toolchest/detect.ts';
+	import { ModelList, probeAndSave } from '#lib/components/settings/modelList.svelte.ts';
 	import {
 		IMAGE_BACKEND_LABEL,
 		addImageModel,
@@ -21,15 +21,31 @@
 		setImageModelEnabled
 	} from '#lib/image/entries.ts';
 	import { backendForEntry } from '#lib/image/index.ts';
-	import type { ProbeResult } from '#lib/image/backend.ts';
 	import { capabilityLine } from '#lib/image/capabilityLine.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
 	import type { ImageModelEntry } from '#lib/image/types.ts';
 
-	/** The list as saved, read again after every change made here or in the editor. */
-	let entries = $state<ImageModelEntry[]>(allImageEntries());
-	const refresh = () => (entries = allImageEntries());
-	let openId = $state<string | null>(null);
+	const list = new ModelList<ImageModelEntry>({
+		all: allImageEntries,
+		label: (e) => IMAGE_BACKEND_LABEL[e.backend],
+		onServer: (e) => e.backend !== 'local' && e.backend !== 'openrouter',
+		// The inference server, when it is a toolchest, is usually where the
+		// image models are too.
+		add: (found) =>
+			found
+				? addImageModel('llama-toolchest', { url: found.baseUrl, keyId: found.apiKeyId })
+				: addImageModel('comfyui'),
+		probe: (e) =>
+			probeAndSave(backendForEntry(e), IMAGE_BACKEND_LABEL[e.backend], (caps) =>
+				saveImageCaps(e.id, caps)
+			),
+		remove: (e) => {
+			releaseEngine(e);
+			removeImageModel(e.id);
+		},
+		jobTypes: true
+	});
+	const { refresh, place, add, check, remove } = list;
 
 	/** "llama-toolchest on host has image models", while there are none here. */
 	let hint = $state<{ host: string; count: number } | null>(null);
@@ -41,24 +57,6 @@
 		.image_engine_status()
 		.then((st) => (engineAvailable = st.available))
 		.catch(() => (engineAvailable = null));
-
-	/** Where an entry runs, for its row. */
-	function place(e: ImageModelEntry): string {
-		if (e.backend === 'local' || e.backend === 'openrouter') return IMAGE_BACKEND_LABEL[e.backend];
-		const host = e.url.trim() ? hostOf(e.url) : 'no address';
-		return `${IMAGE_BACKEND_LABEL[e.backend]} on ${host}`;
-	}
-
-	function add() {
-		// The inference server, when it is a toolchest, is usually where the
-		// image models are too.
-		const found = inferenceToolchest();
-		openId = found
-			? addImageModel('llama-toolchest', { url: found.baseUrl, keyId: found.apiKeyId })
-			: addImageModel('comfyui');
-		refresh();
-		invalidateTypeAvailability();
-	}
 
 	/** The engine holds ~7 GB of VRAM; let it go when no other model that is on uses it. */
 	function releaseEngine(e: ImageModelEntry) {
@@ -95,26 +93,6 @@
 			console.warn(`Could not ask ${e.name} what it can do:`, err)
 		);
 	}
-
-	/** One row for Check all: probe it, and keep what it can do when it answers. */
-	async function check(e: ImageModelEntry): Promise<ProbeResult> {
-		const b = backendForEntry(e);
-		if (!b) return { ok: false, detail: `${IMAGE_BACKEND_LABEL[e.backend]} isn't in this build.` };
-		const result = await b.probe();
-		if (result.ok) {
-			saveImageCaps(e.id, await b.capabilities());
-			refresh();
-		}
-		return result;
-	}
-
-	function remove(e: ImageModelEntry) {
-		releaseEngine(e);
-		removeImageModel(e.id);
-		refresh();
-		if (openId === e.id) openId = null;
-		invalidateTypeAvailability();
-	}
 </script>
 
 <section class="settings-section">
@@ -125,7 +103,7 @@
 	>
 		Image tools use the first model in this list that can do the job.
 	</p>
-	{#if entries.length === 0}
+	{#if list.entries.length === 0}
 		<p class="help">None yet; nothing is downloaded or started before you add one.</p>
 		{#if hint}
 			<p class="help">llama-toolchest on {hint.host} has image models.</p>
@@ -133,7 +111,7 @@
 	{/if}
 
 	<GenerationModelList
-		{entries}
+		entries={list.entries}
 		{place}
 		capsLine={(e) => {
 			if (!e.caps) return null;
@@ -144,7 +122,7 @@
 		onEnable={enable}
 		onRemove={remove}
 		{check}
-		bind:openId
+		bind:openId={list.openId}
 	>
 		{#snippet editor(e: ImageModelEntry)}
 			<ImageEntryEditor entry={e} {engineAvailable} onChange={refresh} />
@@ -154,7 +132,7 @@
 	<div class="actions">
 		<button onclick={add}>Add model</button>
 	</div>
-	<GenerationSpendLine paid={entries.some((e) => e.backend === 'openrouter')} />
+	<GenerationSpendLine paid={list.entries.some((e) => e.backend === 'openrouter')} />
 </section>
 
 <UpscalerSection kind="image" />

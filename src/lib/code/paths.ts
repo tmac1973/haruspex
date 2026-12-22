@@ -8,6 +8,8 @@
  * `fs_read_text_full`, which applies the working directory's own checks.
  */
 
+import { cleanPath } from '#lib/utils/cleanPath.ts';
+
 /**
  * A Linux path inside a WSL distro as Windows reaches it, through the
  * distro's share: `/home/tim/proj` in `Ubuntu` is
@@ -28,18 +30,13 @@ export function ioRoot(root: string, wslDistro?: string | null): string {
 	return wslDistro ? wslShare(wslDistro, root) : root;
 }
 
-/** Forward slashes, no trailing slash. */
-function clean(path: string): string {
-	return path.replace(/\\/g, '/').replace(/\/+$/, '');
-}
-
 /**
  * `path` relative to `root`, or null when it is outside it (or is the folder
  * itself). Relative paths are taken from the folder; `.` and `..` are
  * resolved first, so `src/../../etc/passwd` is outside.
  */
 export function relativeToRoot(root: string, path: string): string | null {
-	const base = clean(root);
+	const base = cleanPath(root);
 	const p = path.trim().replace(/\\/g, '/');
 	if (!base || !p || p.startsWith('~')) return null;
 	const absolute = p.startsWith('/') || /^[a-z]:\//i.test(p);

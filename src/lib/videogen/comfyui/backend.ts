@@ -13,6 +13,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import * as api from '#lib/comfyui/client.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 import { resumeForFiles, runForFiles, type Follow, type RunOptions } from '#lib/comfyui/run.ts';
 import { uploadCachedAudio, uploadImage } from '#lib/comfyui/upload.ts';
 import { ImageBackendError, type ImageProgress } from '#lib/image/types.ts';
@@ -116,7 +117,7 @@ async function keep(
 ): Promise<VideoResult> {
 	opts.onProgress?.({ phase: 'saving' });
 	const stored = await invoke<StoredAudio>('audio_store_url', {
-		url: `${api.trimUrl(cfg.baseUrl)}${api.viewPath(file)}`,
+		url: `${trimUrl(cfg.baseUrl)}${api.viewPath(file)}`,
 		apiKey: cfg.apiKey || null,
 		mimeHint: /\.mp4$/i.test(file.filename) ? 'video/mp4' : 'video/webm',
 		title: req.title || null,
