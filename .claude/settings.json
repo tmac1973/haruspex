@@ -11,5 +11,16 @@
 				]
 			}
 		]
+	},
+	"enabledPlugins": {
+		"qa-bug-hunter@qa-bug-hunter": true
+	},
+	"extraKnownMarketplaces": {
+		"qa-bug-hunter": {
+			"source": {
+				"source": "github",
+				"repo": "MartinHar/qa-bug-hunter"
+			}
+		}
 	}
 }
