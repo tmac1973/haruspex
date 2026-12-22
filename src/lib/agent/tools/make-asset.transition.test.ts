@@ -21,7 +21,7 @@ vi.mock('#lib/assets/single.ts', () => ({
 }));
 
 import { executeTool } from '#lib/agent/tools/index.ts';
-import type { ToolContext } from './types';
+import type { CodeWriteGuard, ToolContext } from './types';
 import { invokeCalls, invokeRouter } from '#lib/testing/invoke.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 
@@ -105,6 +105,24 @@ describe('make_asset transitions', () => {
 		expect(out.result).toMatch(/Wrote .*grass_dirt\.png and .*grass_dirt\.json/);
 		expect(ctx.pendingImages).toHaveLength(1);
 		expect(state.make).not.toHaveBeenCalled();
+	});
+
+	it("saves the sheet and its map in a Code session's checkpoint", async () => {
+		state.backend = 'none';
+		const g = {
+			acquire: vi.fn(async () => null),
+			changed: vi.fn<(paths: string[]) => void>()
+		} satisfies CodeWriteGuard;
+		const ctx = context({
+			shellMode: false,
+			shellCwd: null,
+			shellSessionId: null,
+			workingDir: '/home/u/game',
+			codeSessionId: 'sess-1',
+			codeWriteGuard: g
+		});
+		await executeTool('make_asset', top(), ctx);
+		expect(g.changed).toHaveBeenCalledWith(['tiles/grass_dirt.png', 'tiles/grass_dirt.json']);
 	});
 
 	it('draws a side set with a cap, or without one', async () => {

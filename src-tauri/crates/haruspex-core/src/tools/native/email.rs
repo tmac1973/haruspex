@@ -448,3 +448,98 @@ impl NativeTool for EmailReadFullTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::InstanceDb;
+    use crate::settings::{put_section_value, SettingsSection};
+    use crate::tools::native::fs::tests::ctx_for;
+    use serde_json::json;
+
+    fn ctx_with(accounts: Value) -> ToolExecContext {
+        let db = Arc::new(InstanceDb::open_in_memory());
+        put_section_value(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "integrations": { "email": { "accounts": accounts } } }),
+        )
+        .unwrap();
+        let mut ctx = ctx_for(std::path::Path::new("."));
+        ctx.db = Some(db);
+        ctx
+    }
+
+    fn accounts() -> Value {
+        json!([
+            { "id": "a-off", "label": "Old Work", "emailAddress": "old@work.example", "enabled": false },
+            { "id": "a-home", "label": "Home", "emailAddress": "me@home.example" },
+            { "id": "a-work", "label": "Work", "emailAddress": "me@work.example", "enabled": true }
+        ])
+    }
+
+    fn found(ctx: &ToolExecContext, hint: Option<&str>) -> String {
+        let account = find_email_account(ctx, hint).unwrap();
+        account["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn with_no_hint_it_takes_the_first_enabled_account() {
+        let ctx = ctx_with(accounts());
+        // `enabled` left out counts as on; the disabled one is never picked.
+        assert_eq!(found(&ctx, None), "a-home");
+        assert_eq!(found(&ctx, Some("   ")), "a-home");
+    }
+
+    #[test]
+    fn a_hint_matches_an_id_exactly_or_a_label_or_address_in_part() {
+        let ctx = ctx_with(accounts());
+        assert_eq!(found(&ctx, Some("A-WORK")), "a-work");
+        assert_eq!(found(&ctx, Some("wor")), "a-work");
+        assert_eq!(found(&ctx, Some("ME@WORK")), "a-work");
+        assert_eq!(found(&ctx, Some(" home ")), "a-home");
+        // Part of an id is not a match: "a-w" falls back to the first.
+        assert_eq!(found(&ctx, Some("a-w")), "a-home");
+    }
+
+    #[test]
+    fn a_hint_never_picks_a_disabled_account() {
+        let ctx = ctx_with(accounts());
+        assert_eq!(found(&ctx, Some("a-off")), "a-home");
+        assert_eq!(found(&ctx, Some("old@work")), "a-home");
+        // Only the disabled one is called "Old Work", so nothing matches.
+        assert_eq!(found(&ctx, Some("Old Work")), "a-home");
+    }
+
+    #[test]
+    fn a_hint_that_matches_nothing_falls_back_to_the_first_enabled_account() {
+        // The model named a mailbox that isn't there and is still answered,
+        // from another one. Pinned as it is; see the PR that added this.
+        let ctx = ctx_with(accounts());
+        assert_eq!(found(&ctx, Some("nobody@else.example")), "a-home");
+    }
+
+    #[test]
+    fn it_marks_the_account_as_the_turn_users() {
+        let ctx = ctx_with(accounts());
+        let account = find_email_account(&ctx, None).unwrap();
+        assert!(account.get(SECRET_OWNER).is_none(), "{account}");
+    }
+
+    #[test]
+    fn it_refuses_when_no_account_is_enabled() {
+        for accounts in [json!([]), json!([{ "id": "x", "enabled": false }])] {
+            let err = find_email_account(&ctx_with(accounts), None).unwrap_err();
+            assert!(err.contains("Settings → Integrations → Email"), "{err}");
+        }
+    }
+
+    #[test]
+    fn it_refuses_without_a_database() {
+        let ctx = ctx_for(std::path::Path::new("."));
+        assert_eq!(
+            find_email_account(&ctx, None).unwrap_err(),
+            "Database unavailable"
+        );
+    }
+}
