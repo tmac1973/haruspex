@@ -25,6 +25,7 @@
 	import type { SessionHelperConfig } from '#lib/code/db.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import { getLiveSettings, startableMcpServers } from '#lib/stores/settings.ts';
+	import { isRemoteBrowser } from '#lib/ipc/transport.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -38,12 +39,14 @@
 		void settings;
 		return new Set(sessionHelpers(session.helpers ?? null).map((h) => h.id));
 	});
-	/** The helpers that can't work yet, each with what it needs. */
+	/** The helpers that can't work yet, or not from a browser, each with why. */
 	const helpersMissing = $derived.by(() => {
 		void settings;
 		return new Map(
 			helperList.flatMap((h) => {
-				const missing = h.missing?.();
+				const missing =
+					h.missing?.() ??
+					(h.needsWindow && isRemoteBrowser() ? 'Works only in the desktop app.' : null);
 				return missing ? [[h.id, missing] as const] : [];
 			})
 		);
@@ -145,9 +148,13 @@
 	function closeOutside(e: MouseEvent) {
 		if (open && wrap && !wrap.contains(e.target as Node)) open = false;
 	}
+
+	function onKey(e: KeyboardEvent) {
+		if (open && e.key === 'Escape') open = false;
+	}
 </script>
 
-<svelte:window onclick={closeOutside} />
+<svelte:window onclick={closeOutside} onkeydown={onKey} />
 
 {#if helperList.length > 0 || mcpList.length > 0}
 	<span class="wrap" bind:this={wrap}>

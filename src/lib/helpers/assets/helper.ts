@@ -12,6 +12,7 @@ registerHelper({
 	writes: true,
 	defaultOn: true,
 	followsSettings: true,
+	needsWindow: true,
 	missing: () =>
 		imageEntries().length === 0 ? 'Needs an image model (Settings → Image generation).' : null,
 	prompt: '- make_asset — make a sprite, icon or picture file for the project.'

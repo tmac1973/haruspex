@@ -53,6 +53,8 @@ export interface HelperDef {
 	followsSettings?: boolean;
 	/** What it can't work without, when that isn't set up yet; else null. */
 	missing?: () => string | null;
+	/** Its tools run in the app's own window, so a turn a browser starts has none of them. */
+	needsWindow?: boolean;
 }
 
 const registered = new Map<string, HelperDef>();
