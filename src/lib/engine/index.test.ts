@@ -1,17 +1,19 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { listen } from '@tauri-apps/api/event';
 import { nextTask as settle } from '#lib/testing/flush.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
 const mocks = vi.hoisted(() => ({
-	listen: vi.fn(),
 	unlisten: vi.fn(),
 	watchPrompts: vi.fn(),
 	stopSessions: vi.fn(),
 	enabled: false
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'code-1' }) }));
 vi.mock('#lib/engine/dispatch.ts', () => ({
 	dispatch: vi.fn(),
@@ -47,7 +49,9 @@ beforeEach(() => {
 	vi.mocked(invoke)
 		.mockReset()
 		.mockImplementation(invokeRouter({ engine_enabled: () => mocks.enabled }));
-	mocks.listen.mockReset().mockImplementation(async () => mocks.unlisten);
+	vi.mocked(listen)
+		.mockReset()
+		.mockImplementation(async () => mocks.unlisten);
 });
 
 describe('startEngine', () => {
@@ -60,7 +64,7 @@ describe('startEngine', () => {
 
 	it('starts when switched on later, then stops listening', async () => {
 		let handler: Handler | null = null;
-		mocks.listen.mockImplementation(async (event: string, h: Handler) => {
+		vi.mocked(listen).mockImplementation(async (event: string, h: Handler) => {
 			if (event === 'engine://enabled') handler = h;
 			return mocks.unlisten;
 		});
@@ -78,7 +82,7 @@ describe('startEngine', () => {
 		const stopPrompts = vi.fn();
 		mocks.watchPrompts.mockReturnValue(stopPrompts);
 		const unlistenOps = vi.fn();
-		mocks.listen.mockImplementation(async (event: string) =>
+		vi.mocked(listen).mockImplementation(async (event: string) =>
 			event === 'engine://op' ? unlistenOps : mocks.unlisten
 		);
 		vi.resetModules();
@@ -90,7 +94,7 @@ describe('startEngine', () => {
 		expect(mocks.stopSessions).toHaveBeenCalledTimes(1);
 		// Started again, it listens again, once.
 		await engine.startEngine();
-		const opListens = mocks.listen.mock.calls.filter(([e]) => e === 'engine://op');
+		const opListens = vi.mocked(listen).mock.calls.filter(([e]) => e === 'engine://op');
 		expect(opListens).toHaveLength(2);
 		engine.stopEngine();
 		expect(unlistenOps).toHaveBeenCalledTimes(2);
@@ -107,7 +111,7 @@ describe('startEngine', () => {
 
 	it('handles a switch-on that arrives before listen resolves', async () => {
 		// Tauri can deliver the event while `listen` is still on its way back.
-		mocks.listen.mockImplementation(async (event: string, h: Handler) => {
+		vi.mocked(listen).mockImplementation(async (event: string, h: Handler) => {
 			if (event === 'engine://enabled') h({ payload: true });
 			return mocks.unlisten;
 		});

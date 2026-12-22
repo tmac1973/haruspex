@@ -49,8 +49,10 @@ export function mockTauriEvent() {
 	return {
 		listen: vi.fn(add(false)),
 		once: vi.fn(add(true)),
-		emit: vi.fn(async (_event: string, _payload?: unknown) => {}),
-		emitTo: vi.fn(async (_target: unknown, _event: string, _payload?: unknown) => {})
+		emit: vi.fn<(event: string, payload?: unknown) => Promise<void>>(async () => {}),
+		emitTo: vi.fn<(target: unknown, event: string, payload?: unknown) => Promise<void>>(
+			async () => {}
+		)
 	};
 }
 

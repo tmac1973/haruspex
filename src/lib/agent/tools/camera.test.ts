@@ -589,7 +589,9 @@ describe('camera_look', () => {
 				homePulses: 5,
 				tilt: { viewsPerPulse: 0.4, rangePulses: 4, homePulses: 2 }
 			})
-		).toMatch(/5 picture widths.*home is 2\.8 from the left end.*1\.6 picture heights.*0\.8 from the bottom/);
+		).toMatch(
+			/5 picture widths.*home is 2\.8 from the left end.*1\.6 picture heights.*0\.8 from the bottom/
+		);
 		expect(
 			describeRange({
 				pulseMs: 400,
