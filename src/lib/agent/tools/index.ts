@@ -53,7 +53,7 @@ import '#lib/agent/tools/save-generated.ts';
 import '#lib/agent/tools/skills.ts';
 import '#lib/agent/tools/create-skill.ts';
 import '#lib/agent/tools/propose-job.ts';
-import '#lib/agent/tools/guide.ts';
+import '#lib/agent/tools/haruspex-docs.ts';
 import '#lib/agent/tools/recall-result.ts';
 import '#lib/agent/tools/haruspex-feedback.ts';
 

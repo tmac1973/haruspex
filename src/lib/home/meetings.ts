@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { CalendarEvent } from '#lib/ipc/gen/CalendarEvent.ts';
 import type { CalendarQueryResult } from '#lib/ipc/gen/CalendarQueryResult.ts';
 import { enabledDavAccounts, getSettings } from '#lib/stores/settings.ts';
+import { errMessage } from '#lib/utils/error.ts';
 import {
 	GOOGLE_CALENDAR_SOURCE,
 	fetchGoogleMeetings,
@@ -129,7 +130,7 @@ export async function fetchMeetings(
 					(events) => ({ events, problem: null }),
 					(e: unknown) => ({
 						events: [] as Meeting[],
-						problem: `Google Calendar: ${e instanceof Error ? e.message : String(e)}`
+						problem: `Google Calendar: ${errMessage(e)}`
 					})
 				)
 			: Promise.resolve({ events: [] as Meeting[], problem: null })

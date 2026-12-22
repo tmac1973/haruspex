@@ -121,7 +121,9 @@ export function createWriteGuard(opts: {
 /** Give back a session's lease outside a turn (closing it). */
 export async function releaseFolder(sessionId: string): Promise<void> {
 	if (!isTauriRuntime()) return;
-	await invoke('code_lease_release', { sessionId }).catch(() => {});
+	await invoke('code_lease_release', { sessionId }).catch((e: unknown) =>
+		logDebug('code', 'releasing the folder failed', { error: errMessage(e) })
+	);
 }
 
 /**
@@ -223,7 +225,8 @@ export async function openSessionsSharing(
 			listCodeSessions()
 		]);
 		return sharingFolder(selfId, folder, [...(ids ?? []), ...localIds], list ?? [], wslDistro);
-	} catch {
+	} catch (e) {
+		logDebug('code', 'listing sessions sharing the folder failed', { error: errMessage(e) });
 		return [];
 	}
 }

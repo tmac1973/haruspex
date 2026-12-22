@@ -83,6 +83,8 @@
 		getActiveLocalModelFilename,
 		getLiveSettings,
 		getSettings,
+		hydrateSettingsFromSqlite,
+		reloadSettingsFromStorage,
 		resetUiScale,
 		setActiveLocalModel,
 		stepUiScale,
@@ -107,8 +109,6 @@
 		resolveSessionRole,
 		sessionUserId
 	} from '#lib/stores/sessionRole.svelte.ts';
-	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
-	import { reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
 	import RemoteAuthGate from '#lib/components/RemoteAuthGate.svelte';
 	import RemoteGuestShell from '#lib/components/RemoteGuestShell.svelte';
 	import { syncRemoteServer } from '#lib/remote/service.ts';

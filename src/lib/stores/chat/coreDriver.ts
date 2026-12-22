@@ -12,6 +12,7 @@ import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMess
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { errMessage } from '#lib/utils/error.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
 import { takeExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
 import {
@@ -120,7 +121,7 @@ export class CoreChatDriver {
 			// will end it, so it ends here.
 			this.update(args.conversationId, {
 				...blankCoreTurnState(),
-				error: e instanceof Error ? e.message : String(e)
+				error: errMessage(e)
 			});
 			throw e;
 		}

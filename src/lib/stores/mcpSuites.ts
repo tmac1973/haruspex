@@ -12,7 +12,7 @@
  */
 import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
-import { DEFAULT_MCP_ACCESS } from '#lib/stores/settings/defaults.ts';
+import { DEFAULT_MCP_ACCESS } from '#lib/stores/settings.ts';
 
 /** What the sign-in asks for: the members' reading scopes, or their edit ones. */
 export type SuiteAccess = 'read' | 'edit';

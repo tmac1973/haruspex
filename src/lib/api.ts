@@ -414,6 +414,27 @@ export interface ChatCompletionResponse {
 	served_by?: ServedBy;
 }
 
+/**
+ * The parts of a non-streamed chat completion body that `chatCompletionOnce`
+ * reads. Every field is optional: a provider may leave any of them out, or
+ * send an error object in their place.
+ */
+interface ChatCompletionBody {
+	choices?: {
+		message?: {
+			content?: string | null;
+			reasoning_content?: string;
+			reasoning?: string;
+			reasoning_details?: unknown[];
+			tool_calls?: ToolCall[];
+		};
+		finish_reason?: string;
+		error?: unknown;
+	}[];
+	usage?: Usage;
+	error?: unknown;
+}
+
 export class ApiError extends Error {
 	constructor(
 		message: string,
@@ -1166,31 +1187,32 @@ async function chatCompletionOnce(
 		summarizeRequestBody(body)
 	);
 
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const data: any = shouldUseRustInference()
-		? await sendChatJsonRpc(
-				endpoint.url,
-				endpoint.headers,
-				body,
-				endpoint.isOpenRouter || endpoint.wire === 'anthropic' ? endpoint.model : undefined,
-				signal,
-				reqId,
-				imageLimitKey(endpoint.url, endpoint.model),
-				pin?.name,
-				endpoint.wire
-			)
-		: await (
-				await sendChatRequest(
+	const data = (
+		shouldUseRustInference()
+			? await sendChatJsonRpc(
 					endpoint.url,
 					endpoint.headers,
 					body,
+					endpoint.isOpenRouter || endpoint.wire === 'anthropic' ? endpoint.model : undefined,
 					signal,
 					reqId,
-					'non-stream',
 					imageLimitKey(endpoint.url, endpoint.model),
-					pin?.name
+					pin?.name,
+					endpoint.wire
 				)
-			).json();
+			: await (
+					await sendChatRequest(
+						endpoint.url,
+						endpoint.headers,
+						body,
+						signal,
+						reqId,
+						'non-stream',
+						imageLimitKey(endpoint.url, endpoint.model),
+						pin?.name
+					)
+				).json()
+	) as ChatCompletionBody;
 	const choice = data.choices?.[0];
 
 	if (!choice) {
