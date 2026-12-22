@@ -14,8 +14,8 @@
  * captured. Memory cost is bounded (5000-entry ring buffer, large
  * payloads truncated below); CPU cost is dwarfed by the inference round
  * trips it's logging. The buffer lives in memory, except when
- * `startDebugLogFile` mirrors it to disk (dev builds, or
- * `HARUSPEX_DEBUG_LOG_FILE` set) — and it is copied into the diagnostics
+ * `startDebugLogFile` mirrors it to disk (dev builds only) — and it is
+ * copied into the diagnostics
  * bundle — so user content (prompts, model output) goes through
  * `previewPayload` and stays clipped unless verbose payloads are on, and tool
  * arguments and results, which carry email bodies and files, are reduced to
@@ -208,7 +208,7 @@ export function setInlineSecretsSource(source: () => string[]): void {
 
 /**
  * Mirror the buffer to `<app data>/logs/agent-debug.log` when the build allows
- * it (dev builds, or `HARUSPEX_DEBUG_LOG_FILE` set), so a session can be read
+ * it (dev builds only), so a session can be read
  * after the app closes. Lines are batched and flushed once a second. Returns
  * the file's path, or null when mirroring is off.
  */

@@ -149,16 +149,18 @@ fn schema_has(info: &McpToolInfo, property: &str) -> bool {
         .is_some()
 }
 
-/// `localhost`, a `.localhost` name, 127.0.0.0/8 or `[::1]`
+/// `localhost` or a name under it, in any case, or a loopback address (an
+/// IPv6 one with or without its URL brackets, in any spelling). The same test
+/// as services' `net_util::is_loopback_host`, which core cannot reach
 /// (`isLoopbackHost` in the window).
 fn is_loopback_host(host: &str) -> bool {
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host == "[::1]"
-        || host == "::1"
-        || host
-            .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|ip| ip.octets()[0] == 127)
+    if host.eq_ignore_ascii_case("localhost") || host.to_lowercase().ends_with(".localhost") {
+        return true;
+    }
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Playwright opening an http(s) page on this computer, which runs without

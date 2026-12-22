@@ -501,6 +501,13 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             };
             #[cfg(not(any(unix, windows)))]
             let started = PythonNetProxy::start_tcp(net_mode).await;
+            #[cfg(test)]
+            let started = if tests::FAIL_PROXY_START.with(std::cell::Cell::get) {
+                drop(started);
+                Err("refused by the test".to_string())
+            } else {
+                started
+            };
 
             match started {
                 Ok(proxy) => {
@@ -567,8 +574,16 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                     }
                     _proxy_guard = Some(proxy);
                 }
+                // Never run without the proxy. The OS sandbox would leave
+                // Python with no network at all (Linux's network namespace,
+                // macOS's profile with no proxy port, Windows' isolated
+                // AppContainer), but a runner with no `command_wrapper` would
+                // run it with the open network its mode was meant to limit.
                 Err(e) => {
-                    log::warn!("[python-sandbox] failed to start policy proxy: {e}");
+                    log::error!("[python-sandbox] failed to start policy proxy: {e}");
+                    return Err(format!(
+                        "Python didn't run: its network policy proxy failed to start ({e})"
+                    ));
                 }
             }
         }
@@ -1286,6 +1301,44 @@ impl NativeTool for InstallPackageTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Makes this thread's next policy proxy fail to start.
+        pub(super) static FAIL_PROXY_START: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_policy_proxy_fails_to_start_does_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = PythonSandboxConfig::in_dir(dir.path());
+        cfg.uv_path = None;
+        // An interpreter that must never be started.
+        let python = UvPythonSandboxRunner::venv_python_path(&cfg.venv_dir);
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, b"").unwrap();
+        let runner = UvPythonSandboxRunner::new(cfg);
+
+        FAIL_PROXY_START.with(|fail| fail.set(true));
+        let refused = runner
+            .run(
+                PythonExecutionRequest {
+                    session_id: "chat-proxy".into(),
+                    code: "print('ran')".into(),
+                    workdir: None,
+                    timeout_secs: None,
+                    allow_network: true,
+                    net_mode: Some("internet".into()),
+                },
+                &SecretRedactor::default(),
+                CancellationToken::new(),
+            )
+            .await;
+        FAIL_PROXY_START.with(|fail| fail.set(false));
+
+        let message = refused.unwrap_err();
+        assert!(message.contains("network policy proxy"), "{message}");
+    }
 
     /// Records what it's asked to give back.
     #[derive(Default)]

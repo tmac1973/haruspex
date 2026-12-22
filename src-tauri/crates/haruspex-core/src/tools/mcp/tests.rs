@@ -239,6 +239,36 @@ async fn a_tool_the_user_always_allows_runs_without_asking() {
 }
 
 #[test]
+fn a_loopback_host_is_known_in_any_case_and_any_ipv6_spelling() {
+    for host in [
+        "localhost",
+        "LocalHost",
+        "app.localhost",
+        "APP.LOCALHOST",
+        "127.0.0.1",
+        "127.8.9.10",
+        "::1",
+        "[::1]",
+        "0:0:0:0:0:0:0:1",
+        "[0000::0001]",
+    ] {
+        assert!(is_loopback_host(host), "{host}");
+    }
+    for host in [
+        "localhost.example.com",
+        "notlocalhost",
+        "128.0.0.1",
+        "10.0.0.1",
+        "::2",
+        "[::ffff:10.0.0.1]",
+        "example.com",
+        "",
+    ] {
+        assert!(!is_loopback_host(host), "{host}");
+    }
+}
+
+#[test]
 fn playwright_opening_a_local_page_runs_without_asking_and_a_file_is_refused() {
     let nav = navigate();
     let local = |url: &str| is_local_navigation(&nav, &json!({ "url": url }));
