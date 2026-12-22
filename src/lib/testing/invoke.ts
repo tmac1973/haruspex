@@ -9,13 +9,15 @@
  *     (await import('#lib/testing/invoke.ts')).mockTauriCore({ secret_available: true })
  *   );
  *
- * or, with the mock in a hoisted object the test drives:
+ * or, with no `vi.mock` of its own, by driving the one setup gives it:
  *
- *   const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
- *   vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
- *   tauri.invoke.mockImplementation(
+ *   import { invoke } from '@tauri-apps/api/core';
+ *   vi.mocked(invoke).mockImplementation(
  *     invokeRouter({ secret_available: true, secret_set: () => { throw 'locked'; } })
  *   );
+ *
+ * Code that makes a `Channel` gets a `FakeChannel`, which a test reads back
+ * from `FakeChannel.made`.
  */
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import { vi, type Mock } from 'vitest';
