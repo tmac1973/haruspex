@@ -13,12 +13,12 @@ const m = vi.hoisted(() => ({
 	grant: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
-	invoke: vi.fn(async (cmd: string, a: { roots: string[] }) => {
-		if (cmd === 'command_sandbox_probe') return m.probe;
-		return cmd === 'code_checkout_find' && m.origin ? a.roots[0] : null;
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore({
+		command_sandbox_probe: () => m.probe,
+		code_checkout_find: (a) => (m.origin ? (a as { roots: string[] }).roots[0] : null)
 	})
-}));
+);
 vi.mock('#lib/home/github.ts', async (orig) => ({
 	...(await orig<object>()),
 	serverNotice: () => m.notice
@@ -48,7 +48,7 @@ function setup(config: GitHubRequestsConfig = gitHubRequestsDefaults()) {
 describe('GitHub requests editor', () => {
 	it('says how to start a request', () => {
 		setup();
-		expect(screen.getByText('/haruspex investigate or /haruspex fix')).toBeTruthy();
+		screen.getByText('/haruspex investigate or /haruspex fix');
 	});
 
 	it("says when fix can't run on this computer, and why", async () => {
@@ -67,7 +67,7 @@ describe('GitHub requests editor', () => {
 	it("says what to do while GitHub isn't running", () => {
 		m.notice = 'Start GitHub in Settings → MCP servers.';
 		setup();
-		expect(screen.getByText('Start GitHub in Settings → MCP servers.')).toBeTruthy();
+		screen.getByText('Start GitHub in Settings → MCP servers.');
 	});
 
 	it('fills the checkout from a Code session in a clone of the repo', async () => {
@@ -81,7 +81,7 @@ describe('GitHub requests editor', () => {
 	it('warns when a checkout is a clone of another repo', async () => {
 		m.origin = false;
 		setup({ repos: [{ repo: 'o/r', checkout: '/home/me/other' }], dailyLimit: 5 });
-		expect(await screen.findByText(/Not a checkout of o\/r/)).toBeTruthy();
+		await screen.findByText(/Not a checkout of o\/r/);
 	});
 
 	it('turns the daily limit off with No limit', async () => {
@@ -99,7 +99,7 @@ describe("folders fix's sandbox can't reach", () => {
 		setup();
 		const line = await screen.findByText(/can't reach a folder it needs/);
 		expect(line.getAttribute('title')).toBe(nodejs);
-		expect(screen.getByRole('button', { name: 'Let it read them' })).toBeTruthy();
+		screen.getByRole('button', { name: 'Let it read them' });
 	});
 
 	it('says nothing when the sandbox reads them all', async () => {
@@ -121,7 +121,7 @@ describe("folders fix's sandbox can't reach", () => {
 		m.grant.mockRejectedValue('Nothing changed: the administrator prompt was declined.');
 		setup();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Let it read them' }));
-		expect(await screen.findByText(/administrator prompt was declined/)).toBeTruthy();
-		expect(screen.getByText(/can't reach a folder it needs/)).toBeTruthy();
+		await screen.findByText(/administrator prompt was declined/);
+		screen.getByText(/can't reach a folder it needs/);
 	});
 });

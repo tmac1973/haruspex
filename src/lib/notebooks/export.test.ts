@@ -4,7 +4,11 @@ import type { NotebookCard, NotebookDetail } from '#lib/notebooks/api.ts';
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 vi.mock('#lib/sandbox/sandbox.ts', () => ({ runPython: vi.fn() }));
 vi.mock('#lib/sandbox/availability.ts', () => ({ pythonRuntimeMissing: () => false }));
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => ({}) }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({})
+	})
+);
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: vi.fn() }));
 
 import { build, htmlPage, safeFileName, tableCells, toIpynb } from './export';

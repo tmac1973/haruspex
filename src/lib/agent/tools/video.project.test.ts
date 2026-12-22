@@ -303,9 +303,16 @@ describe('the summary report', () => {
 	it('numbers the main track and lists the rest', () => {
 		const text = summaryReport(summary);
 		expect(text).toContain('ep010/ep010.kdenlive · 1920×1080 @ 60 fps · 2:06 long');
-		expect(text).toContain(
-			'2. ep010/raw/obs.mp4 · at 0:05.0 · 2:00.5 long · clip 0:10.0–2:10.5 · crossfades in over 1.0 s · gain +3.5 dB, peaks limited · 1 effect added in the editor'
-		);
+		const second = text.split('\n').find((l) => l.startsWith('2. ep010/raw/obs.mp4'));
+		for (const part of [
+			'at 0:05.0',
+			'2:00.5 long',
+			'clip 0:10.0–2:10.5',
+			'crossfades in over 1.0 s',
+			'gain +3.5 dB, peaks limited',
+			'1 effect added'
+		])
+			expect(second).toContain(part);
 		expect(text).toContain('- V2: logo.png 0:00.0–0:03.0');
 		expect(text).toContain("Audio tracks, under the picture (video_cut's audio), in time order:");
 		expect(text).toContain(

@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { ComfyModelSet } from '#lib/ipc/gen/ComfyModelSet.ts';
 
-const invoke = vi.hoisted(() => vi.fn());
-vi.mock('@tauri-apps/api/core', async (orig) => ({
-	...(await orig<typeof import('@tauri-apps/api/core')>()),
-	isTauri: () => false,
-	invoke
+vi.mock('@tauri-apps/api/core', async () => ({
+	...(await import('#lib/testing/invoke.ts')).mockTauriCore(),
+	isTauri: () => false
 }));
 
 import {
@@ -87,7 +86,7 @@ function server(
 	return fetchMock;
 }
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => vi.mocked(invoke).mockReset());
 afterEach(() => vi.unstubAllGlobals());
 
 const UPSCALER: ComfyModelSet = {
@@ -198,7 +197,7 @@ describe('missingFiles', () => {
 describe('route', () => {
 	it('prefers a direct download when Rust can write the folders', async () => {
 		server({}, (url) => (url.endsWith('/v2/manager/version') ? 'V4.2.2' : undefined));
-		invoke.mockResolvedValue(true);
+		vi.mocked(invoke).mockResolvedValue(true);
 		expect(await chooseRoute(cfg)).toEqual({ route: 'direct', manager: 'v2' });
 	});
 
@@ -206,13 +205,13 @@ describe('route', () => {
 		server({}, (url) =>
 			url.endsWith('/manager/version') && !url.includes('/v2/') ? 'V3.30' : undefined
 		);
-		invoke.mockResolvedValue(false);
+		vi.mocked(invoke).mockResolvedValue(false);
 		expect(await chooseRoute(cfg)).toEqual({ route: 'manager', manager: 'legacy' });
 	});
 
 	it('falls back to a list to copy when neither is available', async () => {
 		server({});
-		invoke.mockResolvedValue(false);
+		vi.mocked(invoke).mockResolvedValue(false);
 		expect(await managerApi(cfg)).toBeNull();
 		expect((await chooseRoute(cfg)).route).toBe('manual');
 	});

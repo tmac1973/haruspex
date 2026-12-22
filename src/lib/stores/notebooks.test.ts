@@ -27,7 +27,11 @@ vi.mock('#lib/notebooks/windowSync.ts', () => ({
 }));
 
 const settings = vi.hoisted(() => ({ proxy: null as unknown }));
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => settings }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => settings
+	})
+);
 
 type Store = typeof import('./notebooks.svelte.ts');
 type Toasts = typeof import('#lib/stores/toasts.svelte.ts');

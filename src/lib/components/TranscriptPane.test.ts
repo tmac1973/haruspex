@@ -4,7 +4,9 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({ voices_list: [] })
 );
-vi.mock('@tauri-apps/api/event', () => ({ emitTo: vi.fn(), listen: vi.fn() }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import TranscriptPane from './TranscriptPane.svelte';
 import type { TranscriptIO } from '#lib/video/transcriptModel.svelte.ts';

@@ -98,17 +98,17 @@ describe('SavedServersSection', () => {
 		section();
 		expect(document.querySelectorAll('[data-url]')).toHaveLength(2);
 		const b = within(card(BOX));
-		expect(b.getByText('Box')).toBeTruthy();
+		b.getByText('Box');
 		expect(b.getAllByText('Active')).toHaveLength(2);
-		expect(b.getByText('MiniMax')).toBeTruthy();
+		b.getByText('MiniMax');
 		expect((b.getByLabelText(`Context size for ${M}`) as HTMLInputElement).value).toBe('196608');
-		expect(b.getByText('Typed')).toBeTruthy();
-		expect(b.getByText('Probed')).toBeTruthy();
-		expect(b.getByText('Not set')).toBeTruthy();
+		b.getByText('Typed');
+		b.getByText('Probed');
+		b.getByText('Not set');
 		expect(b.getAllByText('Vision')).toHaveLength(1);
 		const o = within(card(OTHER));
-		expect(o.getByText('other:8080')).toBeTruthy();
-		expect(o.getByText('No key')).toBeTruthy();
+		o.getByText('other:8080');
+		o.getByText('No key');
 		expect(screen.queryByText('https://openrouter.ai/api')).toBeNull();
 	});
 
@@ -169,7 +169,7 @@ describe('SavedServersSection', () => {
 		section();
 		expect(screen.queryByRole('button', { name: `Use ${M} on Box` })).toBeNull();
 		expect(within(card(BOX)).getAllByText('Active')).toHaveLength(2);
-		expect(screen.getByRole('button', { name: 'Use qwen3.8-27b on Box' })).toBeTruthy();
+		screen.getByRole('button', { name: 'Use qwen3.8-27b on Box' });
 	});
 
 	it('makes a model active, with its server', async () => {
@@ -181,6 +181,6 @@ describe('SavedServersSection', () => {
 	it('has no server-level Use, and says how to list a server’s models', () => {
 		section();
 		expect(screen.queryByRole('button', { name: `Use ${new URL(OTHER).host}` })).toBeNull();
-		expect(within(card(OTHER)).getByText(/press Probe connection/)).toBeTruthy();
+		within(card(OTHER)).getByText(/press Probe connection/);
 	});
 });

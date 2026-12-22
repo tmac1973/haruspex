@@ -11,12 +11,15 @@ const m = vi.hoisted(() => ({
 	calls: [] as { name: string; arguments: Record<string, unknown> }[],
 	answer: (() => null) as (name: string, args: Record<string, unknown>) => unknown
 }));
-vi.mock('@tauri-apps/api/core', () => ({
-	invoke: async (_cmd: string, a: { name: string; arguments: Record<string, unknown> }) => {
-		m.calls.push({ name: a.name, arguments: a.arguments });
-		return m.answer(a.name, a.arguments);
-	}
-}));
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore(
+		{},
+		(_cmd: string, a: { name: string; arguments: Record<string, unknown> }) => {
+			m.calls.push({ name: a.name, arguments: a.arguments });
+			return m.answer(a.name, a.arguments);
+		}
+	)
+);
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		settings: () => ({ integrations: { mcp: { servers: m.servers } } })

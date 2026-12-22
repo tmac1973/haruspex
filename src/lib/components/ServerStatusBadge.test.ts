@@ -18,10 +18,11 @@ vi.mock('#lib/stores/modelInView.svelte.ts', () => ({
 vi.mock('#lib/stores/settingsNav.svelte.ts', () => ({
 	openSettings: vi.fn()
 }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getLiveSettings: vi.fn()
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: vi.fn()
+	})
+);
 
 function mockState(state: Partial<ServerState> & Pick<ServerState, 'status'>) {
 	vi.mocked(getServerState).mockReturnValue({ port: 8765, ...state });

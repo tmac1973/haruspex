@@ -1,15 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const tauri = vi.hoisted(() => ({
-	handler: null as ((e: { payload: unknown }) => void) | null
-}));
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (_name: string, h: (e: { payload: unknown }) => void) => {
-		tauri.handler = h;
-		return () => {};
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import {
 	_resetDownloads,
@@ -19,6 +13,7 @@ import {
 	syncDownloads
 } from './downloads.svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { fireTauriEvent, resetTauriEvents } from '#lib/testing/event.ts';
 
 const progress = (stage: string, downloaded: number) => ({
 	stage,
@@ -30,7 +25,7 @@ const progress = (stage: string, downloaded: number) => ({
 beforeEach(() => {
 	_resetDownloads();
 	vi.mocked(invoke).mockReset();
-	tauri.handler = null;
+	resetTauriEvents();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -41,7 +36,7 @@ describe('runDownload', () => {
 		// Shown before anything has started.
 		expect(isDownloading('image:ming')).toBe(true);
 		await vi.waitFor(() => expect(finish).not.toBeNull());
-		tauri.handler!({ payload: progress('Downloading 2 of 4: encoder.gguf', 40) });
+		fireTauriEvent('download-progress', progress('Downloading 2 of 4: encoder.gguf', 40));
 		expect(getActiveDownload()?.progress).toMatchObject({
 			stage: 'Downloading 2 of 4: encoder.gguf'
 		});
@@ -69,7 +64,7 @@ describe('syncDownloads', () => {
 		);
 		await syncDownloads();
 		expect(getActiveDownload()).toEqual({ key: 'image:ming', progress: null });
-		tauri.handler!({ payload: progress('Verifying 4 of 4: tokenizer.json', 100) });
+		fireTauriEvent('download-progress', progress('Verifying 4 of 4: tokenizer.json', 100));
 		expect(getActiveDownload()?.progress?.stage).toBe('Verifying 4 of 4: tokenizer.json');
 		running = null;
 		await vi.advanceTimersByTimeAsync(2100);

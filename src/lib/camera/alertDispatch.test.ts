@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { invokeHandler } from '#lib/testing/invoke.ts';
+import { invoke } from '@tauri-apps/api/core';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), notify: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+const mocks = vi.hoisted(() => ({ notify: vi.fn() }));
 vi.mock('#lib/notify.ts', () => ({ notify: mocks.notify }));
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
@@ -72,11 +73,15 @@ beforeEach(() => {
 	_resetAlertEventsForTests();
 	sent = [];
 	mocks.notify.mockReset().mockResolvedValue(undefined);
-	mocks.invoke.mockReset().mockImplementation(async (cmd: string, args: Sent) => {
-		if (cmd !== 'camera_alert_send') throw new Error(`unexpected ${cmd}`);
-		sent.push(args);
-		return `msg-${sent.length}@example.com`;
-	});
+	vi.mocked(invoke)
+		.mockReset()
+		.mockImplementation(
+			invokeHandler<Sent>(async (cmd, args) => {
+				if (cmd !== 'camera_alert_send') throw new Error(`unexpected ${cmd}`);
+				sent.push(args);
+				return `msg-${sent.length}@example.com`;
+			})
+		);
 	updateSettings({
 		cameras: [camera],
 		integrations: { email: { accounts: [account] } } as never
@@ -104,7 +109,7 @@ describe('where alerts go', () => {
 			"Email not sent: the account can't send (Settings → Integrations → Email)"
 		);
 		await handleJudged(event(1), camera);
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('is not steered by anything in an event', async () => {
@@ -167,7 +172,7 @@ describe('urgent emails', () => {
 	});
 
 	it('retries a failed send once, a minute later', async () => {
-		mocks.invoke.mockRejectedValueOnce(new Error('smtp down'));
+		vi.mocked(invoke).mockRejectedValueOnce(new Error('smtp down'));
 		const run = handleJudged(event(1), camera);
 		await vi.advanceTimersByTimeAsync(60_000);
 		await run;
@@ -193,7 +198,7 @@ describe('pause and resume', () => {
 	});
 
 	it('drops a paused email whose retry comes after a judgement', async () => {
-		mocks.invoke.mockRejectedValueOnce(new Error('smtp down'));
+		vi.mocked(invoke).mockRejectedValueOnce(new Error('smtp down'));
 		const run = handleCannotJudge();
 		await vi.advanceTimersByTimeAsync(10);
 		await handleJudged(event(1, { alertLevel: 'normal' }), camera);
@@ -209,11 +214,13 @@ describe('pause and resume', () => {
 
 	it('follows a paused email with resumed when a judgement came while it was sending', async () => {
 		let release!: () => void;
-		mocks.invoke.mockImplementationOnce(async (_cmd: string, args: Sent) => {
-			await new Promise<void>((r) => (release = r));
-			sent.push(args);
-			return 'msg-paused@example.com';
-		});
+		vi.mocked(invoke).mockImplementationOnce(
+			invokeHandler<Sent>(async (_cmd, args) => {
+				await new Promise<void>((r) => (release = r));
+				sent.push(args);
+				return 'msg-paused@example.com';
+			})
+		);
 		const run = handleCannotJudge();
 		await vi.advanceTimersByTimeAsync(10);
 		await handleJudged(event(1, { alertLevel: 'normal' }), camera);

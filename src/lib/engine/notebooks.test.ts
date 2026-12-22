@@ -32,7 +32,11 @@ const m = vi.hoisted(() => ({
 	}
 }));
 
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => m.settings }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => m.settings
+	})
+);
 vi.mock('#lib/stores/notebooks.svelte.ts', () => ({ emitNotebookChanged: m.changed }));
 vi.mock('#lib/notebooks/api.ts', () => m.api);
 vi.mock('#lib/notebooks/notebookChat.svelte.ts', () => m.chat);

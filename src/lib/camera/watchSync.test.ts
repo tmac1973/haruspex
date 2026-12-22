@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
 	captionPending: vi.fn(),
 	descriptor: { kind: 'local', baseUrl: 'http://127.0.0.1:8765' }
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('#lib/camera/captioner.ts', () => ({ captionPending: mocks.captionPending }));
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => mocks.descriptor
@@ -33,7 +32,9 @@ const cam: CameraConfig = {
 beforeEach(() => {
 	_resetWatchSyncForTests();
 	mocks.descriptor = { kind: 'local', baseUrl: 'http://127.0.0.1:8765' };
-	mocks.invoke.mockReset().mockResolvedValue({ running: ['k1'], errors: {} });
+	vi.mocked(invoke)
+		.mockReset()
+		.mockResolvedValue({ running: ['k1'], errors: {} });
 	mocks.captionPending.mockReset().mockResolvedValue(undefined);
 	updateSettings({ cameras: [], cameraEventRetentionDays: 7, cameraTrustedServers: [] });
 });
@@ -41,15 +42,15 @@ beforeEach(() => {
 describe('syncCameraWatchers', () => {
 	it('starts nothing while there are no cameras', () => {
 		syncCameraWatchers(getSettings());
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('pushes the cameras and retention once per change', async () => {
 		updateSettings({ cameras: [cam] });
 		syncCameraWatchers(getSettings());
 		syncCameraWatchers(getSettings());
-		expect(mocks.invoke).toHaveBeenCalledTimes(1);
-		expect(mocks.invoke).toHaveBeenCalledWith('camera_watch_set', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('camera_watch_set', {
 			configs: [cam],
 			retentionDays: 7,
 			overrides: expect.any(Object)
@@ -60,11 +61,11 @@ describe('syncCameraWatchers', () => {
 
 		updateSettings({ cameraEventRetentionDays: 3 });
 		syncCameraWatchers(getSettings());
-		expect(mocks.invoke).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
 		// Removing the last camera still has to stop its watcher.
 		updateSettings({ cameras: [] });
 		syncCameraWatchers(getSettings());
-		expect(mocks.invoke).toHaveBeenLastCalledWith('camera_watch_set', {
+		expect(vi.mocked(invoke)).toHaveBeenLastCalledWith('camera_watch_set', {
 			configs: [],
 			retentionDays: 3,
 			overrides: expect.any(Object)
@@ -73,12 +74,12 @@ describe('syncCameraWatchers', () => {
 
 	it('pushes again after a failed push', async () => {
 		updateSettings({ cameras: [cam] });
-		mocks.invoke.mockRejectedValueOnce('boom');
+		vi.mocked(invoke).mockRejectedValueOnce('boom');
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		syncCameraWatchers(getSettings());
 		await vi.waitFor(() => expect(warn).toHaveBeenCalled());
 		syncCameraWatchers(getSettings());
-		expect(mocks.invoke).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
 		warn.mockRestore();
 	});
 

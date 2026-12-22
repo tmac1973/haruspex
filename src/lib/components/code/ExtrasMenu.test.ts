@@ -223,8 +223,9 @@ describe('the Extras menu’s 3D delegate', () => {
 				'3d': { backend: expect.objectContaining(own) }
 			})
 		);
+		// Plain data, not a $state proxy, so it can be cloned into the settings.
 		const saved = s.setSessionHelperConfig.mock.calls[0][0];
-		expect(() => structuredClone(saved)).not.toThrow();
+		expect(structuredClone(saved)).toEqual({ '3d': { backend: own } });
 	});
 });
 

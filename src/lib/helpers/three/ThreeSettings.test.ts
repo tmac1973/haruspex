@@ -66,8 +66,8 @@ describe('ThreeSettings', () => {
 		// Following Settings means nothing in Settings itself.
 		expect(screen.queryByRole('radio', { name: /Settings/ })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		expect(saved()).toEqual({ backend: remote, maxRounds: 80, maxCostUsd: null });
-		expect(() => structuredClone(saved())).not.toThrow();
+		// Plain data, not a $state proxy, so it can be cloned into the settings.
+		expect(structuredClone(saved())).toEqual({ backend: remote, maxRounds: 80, maxCostUsd: null });
 
 		await fireEvent.click(screen.getByRole('button', { name: /Delegate to:/ }));
 		await fireEvent.click(screen.getByRole('radio', { name: 'None' }));
@@ -120,7 +120,6 @@ describe('ThreeSettings', () => {
 		await fireEvent.change(cost);
 		expect(saved().maxCostUsd).toBe(2.5);
 		await fireEvent.click(screen.getByLabelText('Unlimited'));
-		expect(saved().maxCostUsd).toBeNull();
-		expect(() => structuredClone(saved())).not.toThrow();
+		expect(structuredClone(saved())).toEqual({ backend: null, maxRounds: 80, maxCostUsd: null });
 	});
 });

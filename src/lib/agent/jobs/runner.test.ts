@@ -13,10 +13,12 @@ vi.mock('#lib/stores/jobRuns.svelte.ts', () => ({
 	loadRunsForJob: mocks.loadRunsForJob
 }));
 const settings = vi.hoisted(() => ({ jobsOneAtATime: false, updateSettings: vi.fn() }));
-vi.mock('#lib/stores/settings.ts', () => ({
-	getLiveSettings: () => ({ jobsOneAtATime: settings.jobsOneAtATime }),
-	updateSettings: settings.updateSettings
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: () => ({ jobsOneAtATime: settings.jobsOneAtATime }),
+		updateSettings: settings.updateSettings
+	})
+);
 
 // `desktop` is whether this is the desktop window or a browser.
 const runtime = vi.hoisted(() => ({ desktop: true }));

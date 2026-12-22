@@ -4,8 +4,7 @@ import { flushSync } from 'svelte';
 // That computer: what each operation answers, and every one asked for.
 const desk = vi.hoisted(() => ({
 	ops: [] as Record<string, unknown>[],
-	answers: {} as Record<string, unknown>,
-	listeners: [] as { name: string; handler: (e: { payload: unknown }) => void }[]
+	answers: {} as Record<string, unknown>
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -22,14 +21,12 @@ vi.mock('@tauri-apps/api/core', async () =>
 		}
 	})
 );
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (name: string, handler: (e: { payload: unknown }) => void) => {
-		desk.listeners.push({ name, handler });
-		return () => {};
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import type { ChatState } from '#lib/engine/types.ts';
+import { fireTauriEvent, resetTauriEvents } from '#lib/testing/event.ts';
 import { getActiveChatSource } from '#lib/stores/activeChatSource.svelte.ts';
 import { localChatSource } from '#lib/stores/chat.svelte.ts';
 import { peerView, reconcilePeerViews } from './store.svelte.ts';
@@ -71,8 +68,7 @@ const chat = (over: Partial<ChatState> = {}): ChatState => ({
 });
 
 function push(event: unknown): void {
-	for (const l of desk.listeners)
-		if (l.name === 'peer://event') l.handler({ payload: { peerId: 'desk', event } });
+	fireTauriEvent('peer://event', { peerId: 'desk', event });
 }
 
 const of = (type: string) => desk.ops.filter((o) => o.type === type);
@@ -85,7 +81,7 @@ async function open(): Promise<RemoteChatSource> {
 
 beforeEach(() => {
 	desk.ops = [];
-	desk.listeners = [];
+	resetTauriEvents();
 	desk.answers = { 'chat.get': chat() };
 });
 
@@ -165,9 +161,7 @@ describe("another computer's chat", () => {
 
 	it('says when that computer is offline', async () => {
 		const s = await open();
-		for (const l of desk.listeners)
-			if (l.name === 'peer://status')
-				l.handler({ payload: { peerId: 'desk', connection: 'offline', lastSeen: 1 } });
+		fireTauriEvent('peer://status', { peerId: 'desk', connection: 'offline', lastSeen: 1 });
 		expect(s.errorMessage).toBe('desk-pc is offline.');
 	});
 

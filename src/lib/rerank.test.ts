@@ -5,7 +5,11 @@ const { getApiKeyValueMock, apiKeysReadyMock } = vi.hoisted(() => ({
 	getApiKeyValueMock: vi.fn<(id: string | null | undefined) => string | undefined>(),
 	apiKeysReadyMock: vi.fn(() => Promise.resolve())
 }));
-vi.mock('#lib/stores/settings.ts', () => ({ getApiKeyValue: getApiKeyValueMock }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getApiKeyValue: getApiKeyValueMock
+	})
+);
 vi.mock('#lib/stores/apiKeySecrets.ts', () => ({ apiKeysReady: apiKeysReadyMock }));
 
 import { listServerModels, rerankDocuments } from './rerank.ts';

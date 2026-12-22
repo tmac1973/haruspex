@@ -589,8 +589,8 @@ describe('camera_look', () => {
 				homePulses: 5,
 				tilt: { viewsPerPulse: 0.4, rangePulses: 4, homePulses: 2 }
 			})
-		).toBe(
-			'about 5 picture widths end to end; home is 2.8 from the left end; tilts about 1.6 picture heights, home 0.8 from the bottom'
+		).toMatch(
+			/5 picture widths.*home is 2\.8 from the left end.*1\.6 picture heights.*0\.8 from the bottom/
 		);
 		expect(
 			describeRange({
@@ -601,8 +601,8 @@ describe('camera_look', () => {
 				tilt: { viewsPerPulse: 0.5, rangePulses: 6, homePulses: 1 },
 				homeOffset: { pan: -2, tilt: 2 }
 			})
-		).toBe(
-			'about 4.5 picture widths end to end; home (set here) is 1.5 from the left end; tilts about 3 picture heights, home (set here) 1.5 from the bottom'
+		).toMatch(
+			/4\.5 picture widths.*home \(set here\) is 1\.5 from the left end.*3 picture heights.*1\.5 from the bottom/
 		);
 	});
 

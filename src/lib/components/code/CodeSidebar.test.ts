@@ -2,22 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 const ipc = vi.hoisted(() => ({
-	openIds: [] as string[],
-	claimsChanged: null as (() => void) | null
+	openIds: [] as string[]
 }));
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({}, async (cmd: string) =>
 		cmd === 'code_session_open_ids' ? ipc.openIds : undefined
 	)
 );
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (event: string, cb: () => void) => {
-		if (event === 'code://claims') ipc.claimsChanged = cb;
-		return () => {
-			if (ipc.claimsChanged === cb) ipc.claimsChanged = null;
-		};
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/code/db.ts', () => ({
 	listCodeSessions: vi.fn(async () => [
 		{ id: 'a1', title: 'Fix lint', root: '/p/haruspex', updated_at: 2, forked_from: null },
@@ -60,6 +54,7 @@ vi.mock('#lib/peers/store.svelte.ts', async (importOriginal) => ({
 
 import CodeSidebar from './CodeSidebar.svelte';
 import RowMenuHost from '#lib/components/RowMenuHost.svelte';
+import { fireTauriEvent, resetTauriEvents } from '#lib/testing/event.ts';
 
 const remote = vi.hoisted(() => ({
 	deleteRemoteSession: vi.fn(async () => {}),
@@ -99,7 +94,7 @@ beforeEach(() => {
 	peers.list = [];
 	store.getOpenSessions.mockReturnValue([]);
 	ipc.openIds = [];
-	ipc.claimsChanged = null;
+	resetTauriEvents();
 });
 
 describe('CodeSidebar', () => {
@@ -248,12 +243,12 @@ describe('deleting a session', () => {
 
 		// Re-attached: Rust announces the change, and the mark goes.
 		ipc.openIds = [];
-		ipc.claimsChanged?.();
+		fireTauriEvent('code://claims');
 		await waitFor(() => expect(post.querySelector('[data-testid="window-mark"]')).toBeNull());
 
 		// Detached again.
 		ipc.openIds = ['b1'];
-		ipc.claimsChanged?.();
+		fireTauriEvent('code://claims');
 		await waitFor(() => expect(post.querySelector('[data-testid="window-mark"]')).not.toBeNull());
 	});
 

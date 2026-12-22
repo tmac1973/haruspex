@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
-const state = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: state.invoke, Channel: class {} }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		settings: { videoEditingEnabled: true },
@@ -65,7 +64,7 @@ async function listOf(over: Partial<SpeechEdits> = {}): Promise<SpeechEdits> {
 function backend(list: SpeechEdits, takeSecs = 1.1) {
 	const written: string[] = [];
 	const ops: unknown[] = [];
-	state.invoke.mockImplementation(
+	vi.mocked(invoke).mockImplementation(
 		invokeRouter(
 			{
 				fs_read_bytes: () => [...new TextEncoder().encode(JSON.stringify(list))],
@@ -91,7 +90,7 @@ const ctx = () => makeToolContext({ interactive: true, workingDir: '/w' });
 const errorOf = (o: { result: string }) => (JSON.parse(o.result) as { error: string }).error;
 
 beforeEach(() => {
-	state.invoke.mockReset();
+	vi.mocked(invoke).mockReset();
 	_setVideoBinariesForTests({ ffmpeg: found, ffprobe: found, melt: found, hints: [] });
 });
 
@@ -137,7 +136,7 @@ describe('video_speech_edits', () => {
 			ctx()
 		);
 		expect(out.result).toContain('fitted to the 1.00 s gap');
-		expect(state.invoke).toHaveBeenCalledWith(
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith(
 			'audio_stretch_file',
 			expect.objectContaining({ from: 'ep/speech/r1.wav', to: 'ep/speech/r1-fit.wav' })
 		);

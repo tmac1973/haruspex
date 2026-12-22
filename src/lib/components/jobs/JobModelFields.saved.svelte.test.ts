@@ -103,7 +103,7 @@ describe('JobModelFields and saved servers', () => {
 		expect(within(list).getAllByRole('listitem')).toHaveLength(1);
 		await fireEvent.click(within(list).getByRole('button', { name: `Use ${M} on Box` }));
 		expect(f.form).toMatchObject({ baseUrl: BOX, modelId: M });
-		expect(within(list).getByText('In use')).toBeTruthy();
+		within(list).getByText('In use');
 		expect(probe).not.toHaveBeenCalled();
 	});
 
@@ -125,7 +125,7 @@ describe('JobModelFields and saved servers', () => {
 		expect(f.context().value).toBe('196608');
 		const tag = screen.getByText('Saved');
 		expect(tag.getAttribute('title')).toMatch(/^Typed by you on .*Saved servers\.$/);
-		expect(within(f.vision()).getByText('Saved: yes')).toBeTruthy();
+		within(f.vision()).getByText('Saved: yes');
 		expect(f.form.contextSize).toBe('');
 		expect(modelColumnsFromForm(f.form)).toMatchObject({
 			model_remote_api_key_id: null,

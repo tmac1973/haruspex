@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const state = vi.hoisted(() => ({ invoke: vi.fn() }));
-
-vi.mock('@tauri-apps/api/core', () => ({ invoke: state.invoke, Channel: class {} }));
+import { invoke } from '@tauri-apps/api/core';
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
@@ -44,8 +41,10 @@ const found = { path: '/usr/bin/x', version: 'x', source: 'path' as const };
 
 beforeEach(() => {
 	_setVideoBinariesForTests({ ffmpeg: found, ffprobe: found, melt: found, hints: [] });
-	state.invoke.mockReset();
-	state.invoke.mockImplementation(invokeRouter({ voice_add_clip: saved, voices_list: [] }, true));
+	vi.mocked(invoke).mockReset();
+	vi.mocked(invoke).mockImplementation(
+		invokeRouter({ voice_add_clip: saved, voices_list: [] }, true)
+	);
 });
 
 describe('voice_from_clip', () => {
@@ -57,13 +56,13 @@ describe('voice_from_clip', () => {
 		expect(q.question).toContain(VOICE_CONSENT_WARNING);
 		expect(q.options.map((o) => o.label)).toEqual([VOICE_CONSENT_YES, 'Cancel']);
 		expect(out.result).toContain('Not saved');
-		expect(state.invoke).not.toHaveBeenCalledWith('voice_add_clip', expect.anything());
+		expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('voice_add_clip', expect.anything());
 	});
 
 	it('saves it on the first answer, with consent', async () => {
 		const { ctx } = ctxAnswering(VOICE_CONSENT_YES);
 		const out = await executeTool('voice_from_clip', args, ctx);
-		expect(state.invoke).toHaveBeenCalledWith(
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith(
 			'voice_add_clip',
 			expect.objectContaining({
 				workingDir: '/videos',

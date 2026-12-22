@@ -124,8 +124,8 @@ describe('settings navigation', () => {
 
 		rail('API keys').click();
 		await shows('Saved keys');
-		expect(screen.getByRole('button', { name: 'Add key' })).toBeTruthy();
-		expect(screen.getByPlaceholderText('Name (e.g. OpenRouter)')).toBeTruthy();
+		screen.getByRole('button', { name: 'Add key' });
+		screen.getByPlaceholderText('Name (e.g. OpenRouter)');
 	});
 
 	it('keeps MCP servers out of Integrations', async () => {

@@ -1,16 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-	listener: null as ((e: { payload: unknown }) => void) | null
-}));
-
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: async (_name: string, fn: (e: { payload: unknown }) => void) => {
-		mocks.listener = fn;
-		return () => (mocks.listener = null);
-	}
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 const settings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
@@ -23,6 +16,7 @@ import { clearDebugLogs, logDebug } from '#lib/debugLog.ts';
 import { dispatchObserve, MAX_TAIL, watchTasks } from './observe.ts';
 import type { TaskEvent } from './types.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { fireTauriEvent, tauriListeners } from '#lib/testing/event.ts';
 
 const task = (id: string, owner: string, spec: unknown = {}) => ({
 	id,
@@ -150,15 +144,15 @@ describe('the queue and the tasks', () => {
 	it('sends a task event for each change, with its own seq, until stopped', async () => {
 		const events: TaskEvent[] = [];
 		const watcher = watchTasks((e) => events.push(e));
-		await vi.waitFor(() => expect(mocks.listener).not.toBeNull());
-		mocks.listener!({ payload: task('a', 'chat:1', { token: 'abc123secret' }) });
-		mocks.listener!({ payload: { ...task('a', 'chat:1'), state: 'done' } });
+		await vi.waitFor(() => expect(tauriListeners()).toHaveLength(1));
+		fireTauriEvent(tauriListeners()[0].event, task('a', 'chat:1', { token: 'abc123secret' }));
+		fireTauriEvent(tauriListeners()[0].event, { ...task('a', 'chat:1'), state: 'done' });
 		expect(events.map((e) => [e.seq, e.task.state])).toEqual([
 			[1, 'running'],
 			[2, 'done']
 		]);
 		expect((events[0].task.spec as { token: string }).token).toBe('');
 		watcher.stop();
-		expect(mocks.listener).toBeNull();
+		expect(tauriListeners()).toEqual([]);
 	});
 });

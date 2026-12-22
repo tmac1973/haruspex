@@ -3,14 +3,16 @@ import { invoke } from '@tauri-apps/api/core';
 
 const mocks = vi.hoisted(() => ({ memoryEnabled: true }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
-vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ memoryEnabled: mocks.memoryEnabled })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({ memoryEnabled: mocks.memoryEnabled })
+	})
+);
 
+import { logDebug } from '#lib/debugLog.ts';
 import { cancelAllExtraction, noteConversationLeft } from './scheduler';
 
 beforeEach(() => {
@@ -38,7 +40,11 @@ describe('noteConversationLeft', () => {
 	it('swallows a failure: the next trigger picks the turns up', async () => {
 		vi.mocked(invoke).mockRejectedValueOnce(new Error('no core'));
 		expect(() => noteConversationLeft('conv-1')).not.toThrow();
-		await Promise.resolve();
+		await vi.waitFor(() =>
+			expect(logDebug).toHaveBeenCalledWith('memory', 'asking for an extraction pass failed', {
+				error: 'no core'
+			})
+		);
 	});
 });
 

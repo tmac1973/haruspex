@@ -7,9 +7,9 @@ const tags = Array.from({ length: 30 }, (_, i) => ({ tag: `tag${i}`, count: 30 -
 describe('NotebookTags', () => {
 	it('shows the most used tags and the rest behind +N more', () => {
 		render(NotebookTags, { tags, active: null, onpick: vi.fn() });
-		expect(screen.getByRole('button', { name: 'tag0' })).toBeTruthy();
+		screen.getByRole('button', { name: 'tag0' });
 		expect(screen.queryByRole('button', { name: 'tag20' })).toBeNull();
-		expect(screen.getByRole('button', { name: '+22 more' })).toBeTruthy();
+		screen.getByRole('button', { name: '+22 more' });
 	});
 
 	it('keeps the active tag in the row, and a click clears it', async () => {

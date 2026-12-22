@@ -1,13 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 vi.mock('#lib/stores/shell.svelte.ts', () => ({
 	detachShellSession: vi.fn(),
 	reattachShellSession: vi.fn()
 }));
 vi.mock('#lib/appWindow.ts', () => ({ openAppWindow: vi.fn(async () => {}) }));
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => ({ shellSidebarWidth: 340.4 }) }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({ shellSidebarWidth: 340.4 })
+	})
+);
 
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';

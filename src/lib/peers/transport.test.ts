@@ -1,32 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { nextTask as settle } from '#lib/testing/flush.ts';
 
-const events = vi.hoisted(() => ({
-	handlers: new Map<string, (e: { payload: unknown }) => void>(),
-	unlistened: [] as string[]
-}));
-
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (name: string, handler: (e: { payload: unknown }) => void) => {
-		events.handlers.set(name, handler);
-		return () => events.unlistened.push(name);
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import { invoke } from '@tauri-apps/api/core';
 import { ApiError, type Connection, type StreamEvent } from '#lib/engine/transport.ts';
 import { invokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
+import { allTauriListeners, fireTauriEvent as emit, resetTauriEvents } from '#lib/testing/event.ts';
 import { peerTransport } from './transport.ts';
 
 const DESK = 'desk';
 
-function emit(name: string, payload: unknown): void {
-	events.handlers.get(name)!({ payload });
-}
-
 beforeEach(() => {
-	events.handlers.clear();
-	events.unlistened = [];
+	resetTauriEvents();
 	vi.mocked(invoke).mockReset();
 	vi.mocked(invoke).mockImplementation(invokeRouter({ peers_status: [] }));
 });
@@ -43,7 +31,12 @@ describe('peer transport', () => {
 		emit('peer://event', { peerId: DESK, event: { type: 'resync-all' } });
 		expect(got).toEqual([{ type: 'resync-all' }]);
 		stop();
-		expect(events.unlistened.sort()).toEqual(['peer://event', 'peer://status']);
+		expect(
+			allTauriListeners()
+				.filter((l) => !l.live)
+				.map((l) => l.event)
+				.sort()
+		).toEqual(['peer://event', 'peer://status']);
 	});
 
 	it('maps each status onto a connection, and passes the status on', async () => {

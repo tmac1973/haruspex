@@ -1,7 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-
-const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
+import { invoke } from '@tauri-apps/api/core';
 
 import { editUploads, imagesFrom, upscaleVia } from './openaiImages';
 
@@ -66,7 +64,7 @@ describe('upscaleVia', () => {
 	});
 
 	it('sends a cached picture flattened to RGB, since sd.cpp refuses alpha (#1352)', async () => {
-		tauri.invoke.mockImplementation(async (cmd: string) => {
+		vi.mocked(invoke).mockImplementation(async (cmd: string) => {
 			if (cmd === 'image_read_rgb') return new Uint8Array([4, 5, 6]).buffer;
 			throw new Error(`unexpected invoke: ${cmd}`);
 		});
@@ -76,12 +74,12 @@ describe('upscaleVia', () => {
 			return { images: [{ b64_json: 'BwgJ' }] };
 		};
 		await upscaleVia(post, 'esrgan', { name: 'a.png', hash: 'abc' }, 'images', 'S');
-		expect(tauri.invoke).toHaveBeenCalledWith('image_read_rgb', { hash: 'abc' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('image_read_rgb', { hash: 'abc' });
 		expect(sent).toEqual([{ model: 'esrgan', image: 'BAUG' }]);
 	});
 
 	it('says a picture gone from the cache is gone', async () => {
-		tauri.invoke.mockRejectedValue('Image not found');
+		vi.mocked(invoke).mockRejectedValue('Image not found');
 		await expect(
 			upscaleVia(async () => null, 'm', { name: 'a.png', hash: 'abc' }, 'images', 'S')
 		).rejects.toThrow('That picture is no longer in the image cache.');

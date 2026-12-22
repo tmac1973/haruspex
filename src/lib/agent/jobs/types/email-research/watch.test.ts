@@ -1,16 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 import type { EmailResearchConfig } from './config';
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
-	listen: vi.fn(),
 	getJob: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/stores/jobs.svelte.ts', () => ({
 	getJob: mocks.getJob,
 	isJobsLoaded: () => true,
@@ -45,7 +45,7 @@ function summary(id: number, updatedAt = 1): JobSummary {
 
 beforeEach(() => {
 	_resetEmailWatchForTests();
-	mocks.invoke.mockReset().mockResolvedValue([]);
+	vi.mocked(invoke).mockReset().mockResolvedValue([]);
 	mocks.getJob.mockReset();
 });
 
@@ -72,11 +72,11 @@ describe('watchEntries', () => {
 describe('syncEmailWatch', () => {
 	it('pushes only a change, and reads a job again only after it is saved', async () => {
 		mocks.getJob.mockResolvedValue({ id: 1, type_config: JSON.stringify(config()) });
-		mocks.invoke.mockResolvedValue([{ jobId: 1, state: { state: 'idle' } }]);
+		vi.mocked(invoke).mockResolvedValue([{ jobId: 1, state: { state: 'idle' } }]);
 		await syncEmailWatch([summary(1)], [account()]);
 		await syncEmailWatch([summary(1)], [account()]);
-		expect(mocks.invoke).toHaveBeenCalledTimes(1);
-		expect(mocks.invoke).toHaveBeenCalledWith('email_watch_set', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('email_watch_set', {
 			entries: [{ jobId: 1, account: account(), phrase: 'ask haruspex' }]
 		});
 		expect(mocks.getJob).toHaveBeenCalledTimes(1);
@@ -87,24 +87,24 @@ describe('syncEmailWatch', () => {
 			id: 1,
 			type_config: JSON.stringify(config({ pickup: 'schedule' }))
 		});
-		mocks.invoke.mockResolvedValue([]);
+		vi.mocked(invoke).mockResolvedValue([]);
 		await syncEmailWatch([summary(1, 2)], [account()]);
-		expect(mocks.invoke).toHaveBeenLastCalledWith('email_watch_set', { entries: [] });
+		expect(vi.mocked(invoke)).toHaveBeenLastCalledWith('email_watch_set', { entries: [] });
 		expect(emailWatchState(1)).toBeNull();
 	});
 
 	it('pushes nothing while there was never anything to watch', async () => {
 		await syncEmailWatch([], [account()]);
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('tries again on the next change after a failed push', async () => {
 		mocks.getJob.mockResolvedValue({ id: 1, type_config: JSON.stringify(config()) });
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		mocks.invoke.mockRejectedValueOnce(new Error('no'));
+		vi.mocked(invoke).mockRejectedValueOnce(new Error('no'));
 		await syncEmailWatch([summary(1)], [account()]);
 		await syncEmailWatch([summary(1)], [account()]);
-		expect(mocks.invoke).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
 		warn.mockRestore();
 	});
 });

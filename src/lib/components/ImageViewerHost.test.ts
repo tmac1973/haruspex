@@ -35,13 +35,13 @@ describe('ImageViewerHost', () => {
 	it('starts at the clicked picture of a set and steps with the arrows, wrapping', async () => {
 		render(ImageViewerHost);
 		await view({ ...stills[1], gallery: stills });
-		expect(screen.getByText('2 of 3 · forest')).toBeTruthy();
+		screen.getByText('2 of 3 · forest');
 		await fireEvent.keyDown(window, { key: 'ArrowRight' });
 		expect(shown()?.getAttribute('src')).toBe(url('c3'));
 		await fireEvent.keyDown(window, { key: 'ArrowRight' });
 		expect(shown()?.getAttribute('src')).toBe(url('a1'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Previous picture' }));
 		expect(shown()?.getAttribute('src')).toBe(url('c3'));
-		expect(screen.getByText('3 of 3 · ending')).toBeTruthy();
+		screen.getByText('3 of 3 · ending');
 	});
 });

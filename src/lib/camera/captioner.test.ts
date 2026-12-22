@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invokeHandler } from '#lib/testing/invoke.ts';
+import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
-	listen: vi.fn(),
 	chatCompletion: vi.fn(),
 	withInferenceSlot: vi.fn(),
 	notify: vi.fn(),
@@ -14,8 +15,9 @@ const mocks = vi.hoisted(() => ({
 	}
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/api.ts', () => ({
 	chatCompletion: mocks.chatCompletion,
 	ApiError: class ApiError extends Error {
@@ -35,12 +37,15 @@ vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => mocks.descriptor
 }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getChatTemplateKwargs: (_d: unknown, thinking: boolean) => ({ enable_thinking: thinking }),
-	getOpenRouterReasoningParam: () => null,
-	getSamplingParams: () => ({ temperature: 0.7 })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getChatTemplateKwargs: (_d: unknown, thinking?: boolean | null) => ({
+			enable_thinking: thinking
+		}),
+		getOpenRouterReasoningParam: () => null,
+		getSamplingParams: () => ({ temperature: 0.7 })
+	})
+);
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
@@ -96,35 +101,41 @@ beforeEach(() => {
 	mocks.descriptor = { kind: 'local', baseUrl: 'http://127.0.0.1:8765', vision: true };
 	pending = [event(1), event(2)];
 	saved = [];
-	mocks.invoke.mockReset().mockImplementation(async (cmd: string, args?: Record<string, never>) => {
-		if (cmd === 'camera_events_pending') return [...pending];
-		if (cmd === 'camera_event_thumb') return THUMB;
-		if (cmd === 'camera_event_hour_counts') {
-			return {
-				weekday: Array(24).fill(0),
-				weekend: Array(24).fill(0),
-				daysWeekday: 0,
-				daysWeekend: 0
-			};
-		}
-		if (cmd === 'camera_event_set_judgement') {
-			judgements.push({
-				id: args!.id,
-				caption: args!.caption,
-				level: args!.level,
-				reason: args!.reason
-			});
-			pending = pending.filter((e) => e.id !== args!.id);
-			return null;
-		}
-		if (cmd === 'camera_event_set_caption') {
-			saved.push({ id: args!.id, caption: args!.caption });
-			pending = pending.filter((e) => e.id !== args!.id);
-			return null;
-		}
-		throw new Error(`unexpected invoke: ${cmd}`);
-	});
-	mocks.listen.mockReset().mockResolvedValue(() => {});
+	vi.mocked(invoke)
+		.mockReset()
+		.mockImplementation(
+			invokeHandler<Record<string, never>>(async (cmd, args) => {
+				if (cmd === 'camera_events_pending') return [...pending];
+				if (cmd === 'camera_event_thumb') return THUMB;
+				if (cmd === 'camera_event_hour_counts') {
+					return {
+						weekday: Array(24).fill(0),
+						weekend: Array(24).fill(0),
+						daysWeekday: 0,
+						daysWeekend: 0
+					};
+				}
+				if (cmd === 'camera_event_set_judgement') {
+					judgements.push({
+						id: args!.id,
+						caption: args!.caption,
+						level: args!.level,
+						reason: args!.reason
+					});
+					pending = pending.filter((e) => e.id !== args!.id);
+					return null;
+				}
+				if (cmd === 'camera_event_set_caption') {
+					saved.push({ id: args!.id, caption: args!.caption });
+					pending = pending.filter((e) => e.id !== args!.id);
+					return null;
+				}
+				throw new Error(`unexpected invoke: ${cmd}`);
+			})
+		);
+	vi.mocked(listen)
+		.mockReset()
+		.mockResolvedValue(() => {});
 	mocks.chatCompletion.mockReset().mockResolvedValue({ content: 'A cat walks past.' });
 	mocks.withInferenceSlot
 		.mockReset()
@@ -200,7 +211,7 @@ describe('captionPending', () => {
 	it('leaves events pending on a model that may not have camera frames', async () => {
 		mocks.descriptor = { kind: 'remote', baseUrl: 'https://openrouter.ai/api', vision: true };
 		await captionPending();
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 		expect(mocks.chatCompletion).not.toHaveBeenCalled();
 	});
 
@@ -254,9 +265,9 @@ describe('startCaptioner', () => {
 	it('captions what is pending at startup and each event as it is logged', async () => {
 		await startCaptioner();
 		expect(saved).toHaveLength(2);
-		expect(mocks.listen).toHaveBeenCalledWith('camera://event', expect.any(Function));
+		expect(vi.mocked(listen)).toHaveBeenCalledWith('camera://event', expect.any(Function));
 		pending = [event(3)];
-		const onEvent = mocks.listen.mock.calls[0][1] as () => void;
+		const onEvent = vi.mocked(listen).mock.calls[0][1] as () => void;
 		onEvent();
 		await vi.waitFor(() => expect(saved).toHaveLength(3));
 	});

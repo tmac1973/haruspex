@@ -1,19 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const state = vi.hoisted(() => ({
-	invoke: vi.fn(),
-	channels: [] as { onmessage?: (m: unknown) => void }[]
-}));
-
-vi.mock('@tauri-apps/api/core', () => ({
-	invoke: state.invoke,
-	Channel: class {
-		onmessage?: (m: unknown) => void;
-		constructor() {
-			state.channels.push(this);
-		}
-	}
-}));
+import { invoke } from '@tauri-apps/api/core';
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
@@ -29,7 +15,7 @@ import { parseChapters, parseOp, parseTime } from '#lib/video/args.ts';
 import { _setVideoBinariesForTests } from '#lib/video/binaries.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import type { Transcript } from '#lib/ipc/gen/Transcript.ts';
-import { invokeRouter } from '#lib/testing/invoke.ts';
+import { FakeChannel, allInvokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
 
 const found = { path: '/usr/bin/x', version: 'x', source: 'path' as const };
 const transcript: Transcript = {
@@ -55,8 +41,8 @@ const transcript: Transcript = {
 };
 
 beforeEach(() => {
-	state.invoke.mockReset();
-	state.channels.length = 0;
+	vi.mocked(invoke).mockReset();
+	FakeChannel.made.length = 0;
 	_setVideoBinariesForTests({ ffmpeg: found, ffprobe: found, melt: found, hints: [] });
 });
 
@@ -140,7 +126,7 @@ describe('video_transcribe', () => {
 		const controller = new AbortController();
 		const progress = vi.fn();
 		let finish: (v: unknown) => void = () => {};
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({ video_transcribe: () => new Promise((r) => (finish = r)) }, true)
 		);
 		const ctx = makeToolContext({
@@ -150,8 +136,8 @@ describe('video_transcribe', () => {
 			onProgress: progress
 		});
 		const running = executeTool('video_transcribe', { episode: 'ep010' }, ctx);
-		await vi.waitFor(() => expect(state.channels.length).toBe(1));
-		state.channels[0].onmessage?.({
+		await vi.waitFor(() => expect(FakeChannel.made.length).toBe(1));
+		FakeChannel.made[0].onmessage({
 			clip: 'ep010/raw/obs.mp4',
 			doneSecs: 300,
 			totalSecs: 1943,
@@ -160,8 +146,8 @@ describe('video_transcribe', () => {
 		});
 		expect(progress).toHaveBeenCalledWith('Transcribing ep010/raw/obs.mp4, 5:00 of 32:23');
 		controller.abort();
-		const job = state.invoke.mock.calls[0][1].job;
-		expect(state.invoke).toHaveBeenCalledWith('video_transcribe_cancel', { job });
+		const job = allInvokeArgs<{ job: string }>(vi.mocked(invoke))[0].job;
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('video_transcribe_cancel', { job });
 		finish([transcript]);
 		await running;
 	});
@@ -171,7 +157,7 @@ describe('when Rust refuses', () => {
 	const ctx = () => makeToolContext({ interactive: true, workingDir: '/videos' });
 	const errorOf = (out: { result: string }) => (JSON.parse(out.result) as { error: string }).error;
 	const refuse = (cmd: string, why: string) =>
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
 				[cmd]: () => {
 					throw why;
@@ -188,7 +174,7 @@ describe('when Rust refuses', () => {
 
 	it('video_transcribe passes a stop through instead of reporting it', async () => {
 		const controller = new AbortController();
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
 				video_transcribe: () => {
 					controller.abort();
@@ -216,11 +202,13 @@ describe('when Rust refuses', () => {
 	});
 
 	it('video_silences lists what it found, in the clip’s time', async () => {
-		state.invoke.mockImplementation(invokeRouter({ video_silences: [{ start: 65, end: 70 }] }));
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ video_silences: [{ start: 65, end: 70 }] })
+		);
 		expect((await executeTool('video_silences', { path: 'a.mp4' }, ctx())).result).toBe(
 			"1 silences in a.mp4, 0:05 in all, in the clip's own time:\n1:05–1:10 (5.0 s)"
 		);
-		state.invoke.mockImplementation(invokeRouter({ video_silences: [] }));
+		vi.mocked(invoke).mockImplementation(invokeRouter({ video_silences: [] }));
 		expect((await executeTool('video_silences', { path: 'a.mp4' }, ctx())).result).toBe(
 			'No silences of 1.5 s or more in a.mp4.'
 		);
@@ -250,7 +238,7 @@ describe('word times', () => {
 	const ctx = () => makeToolContext({ interactive: true, workingDir: '/videos' });
 
 	it('video_transcribe lists only the words in the stretch asked for', async () => {
-		state.invoke.mockImplementation(invokeRouter({ video_transcribe: [transcript] }, true));
+		vi.mocked(invoke).mockImplementation(invokeRouter({ video_transcribe: [transcript] }, true));
 		const out = await executeTool(
 			'video_transcribe',
 			{ episode: 'ep010', words: { from: '1:05.8', to: '1:06.5' } },
@@ -275,11 +263,11 @@ describe('word times', () => {
 		expect((JSON.parse(out.result) as { error: string }).error).toContain(
 			'"words" needs "to" after "from"'
 		);
-		expect(state.invoke).not.toHaveBeenCalledWith('audio_transcribe', expect.anything());
+		expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('audio_transcribe', expect.anything());
 	});
 
 	it('transcribe_audio sends the file and language, and reports the transcript', async () => {
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({ audio_transcribe: { ...transcript, path: 'vo/take1.wav' } }, true)
 		);
 		const out = await executeTool(
@@ -287,7 +275,7 @@ describe('word times', () => {
 			{ path: ' vo/take1.wav ', language: 'en' },
 			ctx()
 		);
-		expect(state.invoke).toHaveBeenCalledWith(
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith(
 			'audio_transcribe',
 			expect.objectContaining({ workingDir: '/videos', path: 'vo/take1.wav', language: 'en' })
 		);
@@ -297,7 +285,7 @@ describe('word times', () => {
 	it('transcribe_audio needs a path, and reports a path outside the working folder', async () => {
 		const errorOf = (o: { result: string }) => (JSON.parse(o.result) as { error: string }).error;
 		expect(errorOf(await executeTool('transcribe_audio', {}, ctx()))).toContain('needs "path"');
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
 				audio_transcribe: () => {
 					throw 'That path is outside the working folder.';

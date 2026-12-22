@@ -224,9 +224,7 @@ const mocks = vi.hoisted(() => ({
 	consumeWatches: vi.fn(),
 	clearCodeWatches: vi.fn(),
 	registerCodeBgWatch: vi.fn(),
-	notify: vi.fn(async () => {}),
-	/** Tauri event handlers by name, as `listen` registered them. */
-	events: new Map<string, (e: { payload: unknown }) => void>()
+	notify: vi.fn(async () => {})
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -245,12 +243,9 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 		})
 	}
 }));
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: async (name: string, fn: (e: { payload: unknown }) => void) => {
-		mocks.events.set(name, fn);
-		return () => {};
-	}
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/notify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/notify.ts')>()),
 	notify: mocks.notify
@@ -340,6 +335,7 @@ import {
 	isSessionApproved
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import { fireTauriEvent, resetTauriEvents } from '#lib/testing/event.ts';
 import { noteSessionRenamed } from '#lib/stores/code/titleWatch.ts';
 import { STOPPED_CALL_RESULT } from '#lib/stores/code/coreOutcome.ts';
 import {
@@ -396,6 +392,7 @@ beforeEach(async () => {
 	mocks.adoptCodeWatches.mockReset();
 	mocks.raised = [];
 	mocks.notify.mockReset();
+	resetTauriEvents();
 	resetPrPendingListener();
 });
 
@@ -1043,7 +1040,7 @@ describe('Auto-fix', () => {
 	}
 
 	function pending(sessionId: string): void {
-		mocks.events.get('code-pr-pending')!({ payload: { sessionId } });
+		expect(fireTauriEvent('code-pr-pending', { sessionId })).toBeGreaterThan(0);
 	}
 
 	it('waits for a running turn, then starts one turn with everything held', async () => {
@@ -1178,7 +1175,6 @@ describe('Auto-fix', () => {
 describe('a watched background command a core turn started', () => {
 	it('is followed by the window that holds its session, and no other', async () => {
 		const s = await newSession('/proj');
-		const watched = mocks.events.get('code://bg-watch')!;
 		const event = {
 			owner: s.id,
 			processId: 'bg-1',
@@ -1186,8 +1182,8 @@ describe('a watched background command a core turn started', () => {
 			logPath: '/logs/bg-1.log',
 			startedAtMs: 1
 		};
-		watched({ payload: event });
-		watched({ payload: { ...event, owner: 'held-elsewhere' } });
+		expect(fireTauriEvent('code://bg-watch', event)).toBeGreaterThan(0);
+		fireTauriEvent('code://bg-watch', { ...event, owner: 'held-elsewhere' });
 		expect(mocks.registerCodeBgWatch).toHaveBeenCalledTimes(1);
 		expect(mocks.registerCodeBgWatch).toHaveBeenCalledWith(event);
 	});

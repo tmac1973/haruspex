@@ -6,8 +6,9 @@ const mocks = vi.hoisted(() => ({
 	openInBrowser: vi.fn(async () => {}),
 	showToast: vi.fn()
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/home/github.ts', () => ({ githubServer: () => null }));
 vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser: mocks.openInBrowser }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: mocks.showToast }));
@@ -275,7 +276,7 @@ describe('PrBadge', () => {
 		};
 		render(PrBadge, { pr: pr(held) });
 		await fireEvent.click(screen.getByTestId('pr-badge'));
-		expect(screen.getByText('Waiting')).toBeTruthy();
+		screen.getByText('Waiting');
 		await fireEvent.click(screen.getByText('Merge conflict'));
 		expect(mocks.openInBrowser).toHaveBeenCalledWith(held.url);
 		await tick();

@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const state = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: state.invoke }));
+import { invoke } from '@tauri-apps/api/core';
 
 import { keptSpeech, speechRefusal, speechTooLong } from './_videoSpeech';
 import { fitClip } from '#lib/videogen/fit.ts';
@@ -27,7 +25,7 @@ const s2v = {
 const ti2v = { name: 'ti2v', caps: videoCaps({ limits: S2V }) };
 const HASH = 'a'.repeat(64);
 
-beforeEach(() => state.invoke.mockReset());
+beforeEach(() => vi.mocked(invoke).mockReset());
 
 describe('speaking clips', () => {
 	it('needs a picture and speech on a speaking model, and refuses speech elsewhere', () => {
@@ -72,7 +70,7 @@ describe('speaking clips', () => {
 	});
 
 	it('keeps a file from the working folder in the audio cache, with its length', async () => {
-		state.invoke.mockImplementation(
+		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
 				audio_cache_import: { hash: HASH, mime: 'audio/wav', bytes: 1 },
 				video_probe_cached: { durationSecs: 3.2, audio: [{ index: 0 }] }
@@ -84,13 +82,13 @@ describe('speaking clips', () => {
 			name: 'hello.wav',
 			secs: 3.2
 		});
-		expect(state.invoke).toHaveBeenCalledWith(
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith(
 			'audio_cache_import',
 			expect.objectContaining({ workingDir: '/w', path: 'vo/hello.wav', conversationId: 'c1' })
 		);
-		state.invoke.mockClear();
+		vi.mocked(invoke).mockClear();
 		const url = `haruspex-audio://localhost/${HASH}`;
 		expect(await keptSpeech({ audio: url }, ctx)).toMatchObject({ hash: HASH, secs: 3.2 });
-		expect(state.invoke).not.toHaveBeenCalledWith('audio_cache_import', expect.anything());
+		expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('audio_cache_import', expect.anything());
 	});
 });

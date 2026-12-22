@@ -4,9 +4,11 @@ import type { NotebookCard } from '#lib/notebooks/api.ts';
 const py = vi.hoisted(() => ({ runPython: vi.fn() }));
 vi.mock('#lib/sandbox/sandbox.ts', () => py);
 vi.mock('#lib/sandbox/availability.ts', () => ({ pythonRuntimeMissing: () => false }));
-vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ sandboxEnabled: true, sandboxTimeoutSeconds: 60 })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({ sandboxEnabled: true, sandboxTimeoutSeconds: 60 })
+	})
+);
 vi.mock('#lib/notebooks/api.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/notebooks/api.ts')>()),
 	getRows: vi.fn()

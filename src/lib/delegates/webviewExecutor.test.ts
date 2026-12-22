@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { ToolContext, ToolExecOutput } from '#lib/agent/tools/index.ts';
 
 type Handler = (event: { payload: unknown }) => void;
@@ -6,7 +7,6 @@ type Handler = (event: { payload: unknown }) => void;
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (event: { payload: unknown }) => void>(),
 	order: [] as string[],
-	invoke: vi.fn(),
 	reply: vi.fn(),
 	progress: vi.fn(),
 	interactionReply: vi.fn(),
@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 	recordArtifacts: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	getCurrentWebviewWindow: () => ({
 		listen: (event: string, handler: Handler) => {
@@ -71,10 +70,12 @@ function ran(): { name: string; args: Record<string, unknown>; ctx: ToolContext 
 }
 
 beforeEach(async () => {
-	mocks.invoke.mockReset().mockImplementation((command: string) => {
-		mocks.order.push(`invoke ${command}`);
-		return Promise.resolve();
-	});
+	vi.mocked(invoke)
+		.mockReset()
+		.mockImplementation((command: string) => {
+			mocks.order.push(`invoke ${command}`);
+			return Promise.resolve();
+		});
 	mocks.reply.mockReset().mockResolvedValue(true);
 	mocks.progress.mockReset().mockResolvedValue(true);
 	mocks.interactionReply.mockReset().mockResolvedValue(true);

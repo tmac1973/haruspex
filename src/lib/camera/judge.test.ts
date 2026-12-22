@@ -1,10 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
-
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-
 import { ApiError } from '#lib/api.ts';
 import { defaultAlertConfig } from '#lib/camera/alertConfig.ts';
 import { defaultWatcherConfig } from '#lib/stores/settings.ts';
@@ -62,7 +59,7 @@ const normal: Judgement = { caption: 'x', people: 1, level: 'normal', reason: ''
 
 beforeEach(() => {
 	_resetJudgeForTests();
-	mocks.invoke.mockReset();
+	vi.mocked(invoke).mockReset();
 });
 
 describe('judgeMessages', () => {
@@ -164,24 +161,24 @@ describe('quiet hours', () => {
 	});
 
 	it('learns from 14 days of the log and reuses the answer for six hours', async () => {
-		mocks.invoke.mockResolvedValue(counts(10, 10));
+		vi.mocked(invoke).mockResolvedValue(counts(10, 10));
 		const now = 100 * 86_400_000;
 		await learnQuietHours('cam-1', now);
 		await learnQuietHours('cam-1', now + 3_600_000);
-		expect(mocks.invoke).toHaveBeenCalledTimes(1);
-		expect(mocks.invoke).toHaveBeenCalledWith('camera_event_hour_counts', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('camera_event_hour_counts', {
 			cameraId: 'cam-1',
 			since: now - 14 * 86_400_000
 		});
 		await learnQuietHours('cam-1', now + 7 * 3_600_000);
-		expect(mocks.invoke).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
 	});
 
 	it("uses the user's hours over the learned ones", async () => {
 		const mine = { weekday: Array(24).fill(true), weekend: Array(24).fill(false) };
 		const q = await quietHoursFor({ ...camera, alerts: { ...camera.alerts, quietHours: mine } });
 		expect(q).toBe(mine);
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('picks the weekday or weekend row by local day', () => {

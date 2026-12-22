@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { flushSync } from 'svelte';
 
-// The other computers' streams: every listener by event name, to emit to.
-const events = vi.hoisted(() => ({
-	handlers: [] as { name: string; handler: (e: { payload: unknown }) => void; live: boolean }[]
-}));
 // What each computer answers.
 const remote = vi.hoisted(() => ({ lean: false, kept: null as unknown }));
 
@@ -47,16 +43,14 @@ vi.mock('@tauri-apps/api/core', async () =>
 		}
 	})
 );
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (name: string, handler: (e: { payload: unknown }) => void) => {
-		const entry = { name, handler, live: true };
-		events.handlers.push(entry);
-		return () => (entry.live = false);
-	})
-}));
+// The other computers' streams, to emit to.
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import { invoke } from '@tauri-apps/api/core';
 import { invokeArgs, invokeCalls } from '#lib/testing/invoke.ts';
+import { fireTauriEvent as emit, resetTauriEvents, tauriListeners } from '#lib/testing/event.ts';
 import { updateSettings } from '#lib/stores/settings.ts';
 import {
 	SAVE_LISTS_MS,
@@ -78,10 +72,6 @@ function config(id: string) {
 	};
 }
 
-function emit(name: string, payload: unknown): void {
-	for (const h of events.handlers) if (h.live && h.name === name) h.handler({ payload });
-}
-
 /** The computer connects: its status, then the server's own `ready`. */
 function connect(id: string): void {
 	emit('peer://status', { peerId: id, connection: 'open', lastSeen: 1 });
@@ -92,7 +82,7 @@ let stop: () => void = () => {};
 
 beforeEach(async () => {
 	vi.useFakeTimers();
-	events.handlers = [];
+	resetTauriEvents();
 	remote.lean = false;
 	remote.kept = null;
 	vi.mocked(invoke).mockClear();
@@ -121,13 +111,13 @@ describe('the other computers', () => {
 		expect(desk?.client.connection).toBeDefined();
 		// The removed one stopped listening; the other still does.
 		await vi.advanceTimersByTimeAsync(0);
-		const live = events.handlers.filter((h) => h.live);
+		const live = tauriListeners();
 		expect(live).toHaveLength(2);
 
 		updateSettings({ peersEnabled: false });
 		flushSync();
 		expect(peerViews()).toEqual([]);
-		expect(events.handlers.filter((h) => h.live)).toHaveLength(0);
+		expect(tauriListeners()).toHaveLength(0);
 	});
 
 	it('keeps its lists once they settle, with only what a list shows', async () => {

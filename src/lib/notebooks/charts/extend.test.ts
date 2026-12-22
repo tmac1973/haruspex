@@ -73,7 +73,7 @@ describe('a new chart type', () => {
 		render(ChartSettings, { spec, tables: [table], onchange });
 		const types = [...(screen.getByLabelText('Type') as HTMLSelectElement).options];
 		expect(types.map((o) => o.text)).toContain('Dots');
-		expect(screen.getByLabelText('Position')).toBeTruthy();
+		screen.getByLabelText('Position');
 	});
 
 	it('is offered to agents', () => {

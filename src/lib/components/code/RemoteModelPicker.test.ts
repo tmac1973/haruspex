@@ -55,9 +55,9 @@ describe('RemoteModelPicker', () => {
 				{ url: 'http://rig:8080', name: 'Rig', apiKeyId: null, models: [{ id: 'gemma' }] }
 			]
 		});
-		expect(screen.getByText('MiniMax-M3.1-Flash')).toBeTruthy();
-		expect(screen.getByText('Rig · rig:8080')).toBeTruthy();
-		expect(screen.getByText('x/y')).toBeTruthy();
+		screen.getByText('MiniMax-M3.1-Flash');
+		screen.getByText('Rig · rig:8080');
+		screen.getByText('x/y');
 		await fireEvent.click(screen.getByText('MiniMax-M3.1-Flash'));
 		expect(s.setModel).toHaveBeenCalledWith({
 			baseUrl: 'http://box:3000',

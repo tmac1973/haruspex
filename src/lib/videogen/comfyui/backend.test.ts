@@ -4,10 +4,7 @@ const server = vi.hoisted(() => ({
 	answer: (() => null) as (path: string, body: unknown) => unknown
 }));
 vi.mock('@tauri-apps/api/core', async () => ({
-	// The progress socket's channel; it never hears anything here, so the run polls.
-	Channel: class {
-		onmessage: unknown = null;
-	},
+	// Its Channel is the progress socket's; it never hears anything here, so the run polls.
 	...(await import('#lib/testing/invoke.ts')).mockTauriCore({
 		audio_store_url: { hash: 'f'.repeat(64), mime: 'video/webm', bytes: 1000 },
 		video_probe_cached: { audio: [], durationSecs: 5 },

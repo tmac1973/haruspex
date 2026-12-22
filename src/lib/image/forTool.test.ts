@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { ImageBackendKind } from '#lib/image/types.ts';
 import { ImageBackendError, type ImageBackendCapabilities, type ImageRequest } from './types';
 
@@ -17,9 +18,6 @@ const state = vi.hoisted(() => ({
 	upscalers: [] as { id: string; name: string; backend?: string; url?: string }[],
 	upscaleWithEntry: vi.fn()
 }));
-
-const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
 
 vi.mock('./registry', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./registry')>()),
@@ -85,7 +83,7 @@ beforeEach(() => {
 	state.probe = { ok: true, detail: 'ok' };
 	state.caps = { transparency: true, seamlessTiling: true, loras: false, maxLoras: 0 };
 	state.generate.mockReset().mockResolvedValue(drawn());
-	tauri.invoke.mockReset().mockResolvedValue({ transparent: 0.4, blank: false });
+	vi.mocked(invoke).mockReset().mockResolvedValue({ transparent: 0.4, blank: false });
 });
 
 describe('generateForTool', () => {
@@ -163,7 +161,7 @@ describe('generateForTool notes', () => {
 			...result,
 			meta: { ...result.meta, transparencyFailed: 'It came back solid.' }
 		});
-		tauri.invoke.mockResolvedValue({ transparent: 0, blank: false });
+		vi.mocked(invoke).mockResolvedValue({ transparent: 0, blank: false });
 		const out = await generateForTool(req({ transparent: true }));
 		expect(out.notes).toContain('It came back solid.');
 		expect(out.notes).not.toContain(NO_ALPHA_NOTE);
@@ -171,24 +169,24 @@ describe('generateForTool notes', () => {
 
 	it('says first when the picture came out one flat colour', async () => {
 		// #1032: an edit reported as made was a near-black frame.
-		tauri.invoke.mockResolvedValue({ transparent: 0, blank: true });
+		vi.mocked(invoke).mockResolvedValue({ transparent: 0, blank: true });
 		const out = await generateForTool(req());
-		expect(tauri.invoke).toHaveBeenCalledWith('image_result_check', { bytes: [1, 2, 3] });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('image_result_check', { bytes: [1, 2, 3] });
 		expect(out.notes[0]).toBe(BLANK_NOTE);
 	});
 
 	it('says when a transparent request came back with no alpha at all', async () => {
 		// #1032: a cutout came back RGB with a painted checkerboard.
-		tauri.invoke.mockResolvedValue({ transparent: 0, blank: false });
+		vi.mocked(invoke).mockResolvedValue({ transparent: 0, blank: false });
 		expect((await generateForTool(req({ transparent: true }))).notes).toContain(NO_ALPHA_NOTE);
 		// Not asked for, or there: nothing to say.
 		expect((await generateForTool(req())).notes).not.toContain(NO_ALPHA_NOTE);
-		tauri.invoke.mockResolvedValue({ transparent: 0.3, blank: false });
+		vi.mocked(invoke).mockResolvedValue({ transparent: 0.3, blank: false });
 		expect((await generateForTool(req({ transparent: true }))).notes).toEqual([]);
 	});
 
 	it('says nothing when the check cannot run', async () => {
-		tauri.invoke.mockRejectedValue('Could not read the picture');
+		vi.mocked(invoke).mockRejectedValue('Could not read the picture');
 		expect((await generateForTool(req({ transparent: true }))).notes).toEqual([]);
 	});
 });

@@ -19,8 +19,7 @@ const mocks = vi.hoisted(() => ({
 	remoteParallel: null as number | null,
 	remoteModelId: '',
 	// reqId -> resolver for the pending inference_acquire promise
-	acquire: new Map<string, { resolve: () => void; reject: (e: unknown) => void }>(),
-	eventHandler: undefined as ((e: { payload: unknown }) => void) | undefined
+	acquire: new Map<string, { resolve: () => void; reject: (e: unknown) => void }>()
 }));
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
@@ -46,14 +45,9 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	getCurrentWebviewWindow: () => ({ label: 'main' })
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (_name: string, handler: (e: { payload: unknown }) => void) => {
-		mocks.eventHandler = handler;
-		return () => {
-			mocks.eventHandler = undefined;
-		};
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore(
@@ -77,6 +71,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 
 import { invoke } from '@tauri-apps/api/core';
+import { fireTauriEvent, resetTauriEvents, tauriListeners } from '#lib/testing/event.ts';
 import {
 	withInferenceSlot,
 	getQueueSnapshot,
@@ -114,7 +109,7 @@ beforeEach(() => {
 	mocks.remoteParallel = null;
 	mocks.remoteModelId = '';
 	mocks.acquire.clear();
-	mocks.eventHandler = undefined;
+	resetTauriEvents();
 	vi.mocked(invoke).mockClear();
 });
 
@@ -277,20 +272,18 @@ describe('inferenceQueue client — snapshot mirror', () => {
 		const p = withInferenceSlot({ consumer: 'chat' }, async () => 'x');
 		await tick();
 
-		expect(mocks.eventHandler).toBeDefined();
-		mocks.eventHandler!({
-			payload: [
-				{ id: 'main:1', lane: 'local', consumer: 'chat', state: 'running', enqueuedAt: 1 },
-				{
-					id: 'main:2',
-					lane: 'remote:https://openrouter.ai/api',
-					consumer: { kind: 'job', jobName: 'audit' },
-					state: 'running',
-					enqueuedAt: 2
-				},
-				{ id: 'win-2:1', lane: 'local', consumer: 'shell', state: 'waiting', enqueuedAt: 3 }
-			]
-		});
+		expect(tauriListeners()).toHaveLength(1);
+		fireTauriEvent(tauriListeners()[0].event, [
+			{ id: 'main:1', lane: 'local', consumer: 'chat', state: 'running', enqueuedAt: 1 },
+			{
+				id: 'main:2',
+				lane: 'remote:https://openrouter.ai/api',
+				consumer: { kind: 'job', jobName: 'audit' },
+				state: 'running',
+				enqueuedAt: 2
+			},
+			{ id: 'win-2:1', lane: 'local', consumer: 'shell', state: 'waiting', enqueuedAt: 3 }
+		]);
 
 		expect(getQueueSnapshot()).toHaveLength(3);
 		expect(getRunningCount()).toBe(2);

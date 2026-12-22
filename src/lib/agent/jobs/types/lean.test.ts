@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const lean = vi.hoisted(() => ({ on: false }));
 
-vi.mock('#lib/stores/settings.ts', () => ({
-	getLiveSettings: () => ({ leanMode: lean.on })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: () => ({ leanMode: lean.on })
+	})
+);
 
 import { pausedByLean } from './lean';
 

@@ -132,7 +132,7 @@ describe('TasksChip', () => {
 
 		vi.advanceTimersByTime(9 * 60 * 1000);
 		flushSync();
-		expect(screen.queryByRole('button', { name: 'Tasks' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Tasks' })).not.toBeNull();
 		vi.advanceTimersByTime(2 * 60 * 1000);
 		flushSync();
 		expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
