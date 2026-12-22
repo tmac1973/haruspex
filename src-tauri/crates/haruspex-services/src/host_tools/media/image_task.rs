@@ -19,11 +19,7 @@ use crate::tasks::{BackgroundTasks, TaskKind};
 
 /// What a start answers (`startImageTask`).
 pub fn started_text(task_id: &str) -> String {
-    format!(
-        "Started in the background (task {task_id}). You'll get a notification turn here when it \
-         finishes, with the picture to place — do NOT poll for it; continue with other work or \
-         wrap up."
-    )
+    super::background::started_text(task_id, ".", None, "the picture")
 }
 
 /// A picture made, before it is kept: what the result says about it.

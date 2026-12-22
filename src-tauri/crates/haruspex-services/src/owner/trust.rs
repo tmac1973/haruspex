@@ -126,6 +126,30 @@ pub fn system_hostname() -> Option<String> {
     }
 }
 
+/// The host in a link address from Settings (Remote control's or Guest
+/// chat's), however it was typed: `box.lan`, `box.lan:8788` and
+/// `https://box.lan:8788/x` all give `box.lan`. A missing scheme reads as
+/// `https://`. The host comes lowercase, with no port, no trailing dot, no
+/// IPv6 brackets, and a non-ASCII name in its `xn--` form, which is what a
+/// certificate and a `Host` header hold. `None` when there is no host.
+pub fn link_host(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let with_scheme = if text.contains("://") {
+        text.to_string()
+    } else {
+        format!("https://{text}")
+    };
+    let host = match url::Url::parse(&with_scheme).ok()?.host()? {
+        url::Host::Domain(name) => name.trim_end_matches('.').to_string(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    };
+    (!host.is_empty()).then_some(host)
+}
+
 /// The host part of a `Host` header: no port, no IPv6 brackets.
 fn host_name(host: &str) -> &str {
     let host = host.trim();
@@ -276,6 +300,28 @@ impl Trust {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_address_gives_its_host_however_it_was_typed() {
+        let host = |raw: &str| link_host(raw);
+        for raw in [
+            "box.lan",
+            "box.lan:8788",
+            "box.lan.",
+            "BOX.lan",
+            " https://box.lan:8788/x ",
+            "https://box.lan:443",
+            "http://box.lan.:80/",
+        ] {
+            assert_eq!(host(raw).as_deref(), Some("box.lan"), "{raw:?}");
+        }
+        assert_eq!(host("192.168.1.9:8788").as_deref(), Some("192.168.1.9"));
+        assert_eq!(host("https://[fe80::1]:8788/").as_deref(), Some("fe80::1"));
+        assert_eq!(host("bücher.lan").as_deref(), Some("xn--bcher-kva.lan"));
+        for raw in ["", "  ", "not a host", "https://", "."] {
+            assert_eq!(host(raw), None, "{raw:?}");
+        }
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()

@@ -19,8 +19,8 @@ use serde_json::{json, Map, Value};
 
 use super::MediaHost;
 use super::{
-    cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, SaveTarget,
-    TurnMedia,
+    cache_url, failed, owner_of, prepare_save, random_seed, save_cached_audio, setting, trimmed,
+    SaveTarget, TurnMedia,
 };
 use crate::comfy::{ComfyCall, ComfyError};
 use haruspex_core::db::{AudioCredit, InstanceDb, UserDb};
@@ -28,7 +28,7 @@ use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
 pub use super::toolchest_job::TOOLCHEST;
-use super::toolchest_job::{Polled, GONE, MODELS_ROUTE};
+use super::toolchest_job::{job_id, JobStatus, Polled, GONE, MODELS_ROUTE};
 
 const MIN_SECONDS: i64 = 5;
 /// The longest any model makes; each model's own limit is applied once it
@@ -289,8 +289,7 @@ pub fn job_body(args: &MusicArgs, seed: u64, model: &str) -> Value {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub id: String,
-    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
-    pub status: String,
+    pub status: JobStatus,
     /// What a job in flight is doing: `queued`, `starting` (a stopped
     /// instance starting, a minute or more), `composing`, `synthesizing`,
     /// `saving`; empty from a build before phases.
@@ -316,7 +315,7 @@ pub struct Job {
 
 impl Job {
     fn ended(&self) -> bool {
-        self.status != "queued" && self.status != "running"
+        self.status.ended()
     }
 }
 
@@ -328,10 +327,8 @@ pub fn read_job(v: &Value) -> Option<Job> {
             .map(str::to_string)
     };
     let number = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite());
-    let id = text(v.get("id"))?;
-    let status = text(v.get("status"))
-        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(&s.as_str()))
-        .unwrap_or_else(|| "queued".to_string());
+    let id = job_id(v)?;
+    let status = JobStatus::of(v);
     let result = v.get("result");
     let field = |key: &str| result.and_then(|r| r.get(key));
     Some(Job {
@@ -354,7 +351,7 @@ pub fn read_job(v: &Value) -> Option<Job> {
 /// What a job in flight is doing, for its step's progress line
 /// (`describeMusicProgress`).
 fn phase_line(job: &Job) -> String {
-    if job.status == "queued" || job.phase == "queued" {
+    if job.status == JobStatus::Queued || job.phase == "queued" {
         return if job.ahead > 0 {
             format!("Queued ({} ahead)", job.ahead)
         } else {
@@ -735,9 +732,9 @@ pub async fn make_song(
     };
     let created = read_job(&created).ok_or_else(|| "llama-toolchest made no job.".to_string())?;
     let job = follow_job(server, created, cancel, every).await?;
-    match job.status.as_str() {
-        "cancelled" => Err("Cancelled.".into()),
-        "failed" => Err(format!(
+    match job.status {
+        JobStatus::Cancelled => Err("Cancelled.".into()),
+        JobStatus::Failed => Err(format!(
             "llama-toolchest: {}",
             job.error.as_deref().unwrap_or("the job failed")
         )),
@@ -816,9 +813,9 @@ pub async fn make_job_song(
     };
     let created = read_job(&created).ok_or_else(|| "llama-toolchest made no job.".to_string())?;
     let job = follow_job(server, created, cancel, every).await?;
-    match job.status.as_str() {
-        "cancelled" => return Err("Cancelled.".into()),
-        "failed" => {
+    match job.status {
+        JobStatus::Cancelled => return Err("Cancelled.".into()),
+        JobStatus::Failed => {
             return Err(format!(
                 "llama-toolchest: {}",
                 job.error.as_deref().unwrap_or("the job failed")
@@ -957,11 +954,6 @@ fn short_note(seconds: f64, asked: i64) -> Option<String> {
             "It came out {seconds} s long, shorter than the {asked} s asked for: tell the user."
         )
     })
-}
-
-/// A seed for a song that asked for none.
-fn random_seed() -> u64 {
-    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
 /// Download a finished job's file into the audio cache in `dir`, for the chat
@@ -1308,11 +1300,7 @@ async fn make_on_ace(
 
 /// What a background song's start answers (`startMusicTask`).
 pub fn started_text(task_id: &str) -> String {
-    format!(
-        "Started in the background (task {task_id}). You'll get a notification turn here when it \
-         finishes, with the player line to place — do NOT poll for it; continue with other work \
-         or wrap up."
-    )
+    super::background::started_text(task_id, ".", None, "the player line")
 }
 
 /// Record a `music` task and make the song in the background
@@ -1653,7 +1641,7 @@ mod tests {
         // not a path on the server is no file.
         let odd = read_job(&json!({ "id": "j2", "status": "warming", "audio_url": "http://x/y" }))
             .unwrap();
-        assert_eq!(odd.status, "queued");
+        assert_eq!(odd.status, JobStatus::Queued);
         assert_eq!(odd.audio_url, None);
     }
 

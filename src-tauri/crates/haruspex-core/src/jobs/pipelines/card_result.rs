@@ -12,9 +12,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::agent::parser::strip_think_blocks;
 use crate::db::StepStats;
 use crate::jobs::pipelines::{
-    add_step_stats, step_stats_from_turn, strip_think_blocks, toolless_spec, PipelineContext,
+    add_step_stats, step_stats_from_turn, toolless_spec, PipelineContext,
 };
 use crate::time_util::now_ms;
 

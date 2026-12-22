@@ -43,16 +43,9 @@ pub fn place(host: &MediaHost, owner: &Owner) -> Option<(String, BackgroundTasks
 
 /// What a clip's start answers (`startVideoTask`).
 pub fn started_text(task_id: &str, notes: &[String]) -> String {
-    let changed = if notes.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", notes.join(" "))
-    };
-    format!(
-        "Started in the background (task {task_id}).{changed} A clip takes minutes; you'll get a \
-         notification turn here when it finishes, with the player line to place — do NOT poll \
-         for it; continue with other work or wrap up."
-    )
+    let changed = notes.iter().map(|n| format!(" {n}")).collect::<String>();
+    let said = format!(".{changed}");
+    super::background::started_text(task_id, &said, Some("A clip"), "the player line")
 }
 
 /// What an upscale's start answers (`startVideoUpscaleTask`).
@@ -62,13 +55,12 @@ pub fn upscale_started_text(
     scale: u32,
     upscaler: &str,
 ) -> String {
-    format!(
-        "Started in the background (task {task_id}): {width}×{height} to {}×{} with {upscaler}. \
-         An upscale takes minutes; you'll get a notification turn here when it finishes, with \
-         the player line to place — do NOT poll for it; continue with other work or wrap up.",
+    let said = format!(
+        ": {width}×{height} to {}×{} with {upscaler}.",
         width * scale,
         height * scale
-    )
+    );
+    super::background::started_text(task_id, &said, Some("An upscale"), "the player line")
 }
 
 /// A clip's progress as the task's (`videoEnv` in `followers.ts`).

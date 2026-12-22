@@ -556,7 +556,7 @@ fn config_from(saved: &Value, options: CliOwner) -> OwnerApiConfig {
         "extraHost": saved
             .get("ownerApiLinkBase")
             .and_then(Value::as_str)
-            .and_then(link_host),
+            .and_then(haruspex_services::owner::trust::link_host),
         "trustedSettings": saved
             .get("ownerApiTrustedSettings")
             .and_then(Value::as_bool)
@@ -568,23 +568,6 @@ fn config_from(saved: &Value, options: CliOwner) -> OwnerApiConfig {
         bind_all,
         access: serde_json::from_value::<OwnerAccess>(access).unwrap_or_default(),
     }
-}
-
-/// The host of Settings' link address (`https://box.lan:8788` → `box.lan`).
-fn link_host(base: &str) -> Option<String> {
-    let base = base.trim();
-    if base.is_empty() {
-        return None;
-    }
-    let with_scheme = if base.contains("://") {
-        base.to_string()
-    } else {
-        format!("https://{base}")
-    };
-    url::Url::parse(&with_scheme)
-        .ok()?
-        .host_str()
-        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -1025,12 +1008,5 @@ mod tests {
         let c = config_from(&saved, o.cli_owner());
         assert_eq!(c.port, 9200);
         assert!(c.bind_all);
-    }
-
-    #[test]
-    fn the_link_host_comes_with_or_without_a_scheme() {
-        assert_eq!(link_host("box.lan:8788").as_deref(), Some("box.lan"));
-        assert_eq!(link_host("https://box.lan/").as_deref(), Some("box.lan"));
-        assert_eq!(link_host("  "), None);
     }
 }

@@ -142,6 +142,24 @@ where
     task
 }
 
+/// What a start answers (`startImageTask`, `startMusicTask`, …): the task
+/// started, `said` straight after its id (from its own punctuation on), how
+/// long it `takes` when that is minutes (`"A clip"`), and what the notice
+/// brings to `place` (`"the picture"`).
+pub fn started_text(task_id: &str, said: &str, takes: Option<&str>, place: &str) -> String {
+    let notice = format!(
+        "notification turn here when it finishes, with {place} to place — do NOT poll for it; \
+         continue with other work or wrap up."
+    );
+    match takes {
+        Some(what) => format!(
+            "Started in the background (task {task_id}){said} {what} takes minutes; you'll get a \
+             {notice}"
+        ),
+        None => format!("Started in the background (task {task_id}){said} You'll get a {notice}"),
+    }
+}
+
 /// The start's answer, with the task's card on the step.
 pub fn started_output(task: &BackgroundTask, text: String) -> ToolOutput {
     ToolOutput {

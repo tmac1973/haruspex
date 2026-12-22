@@ -28,7 +28,7 @@ use crate::comfy::{ComfyCall, ComfyError, FormShape, UploadCache, UploadFile};
 
 /// The video backend this module speaks to.
 pub use super::toolchest_job::TOOLCHEST;
-use super::toolchest_job::{Polled, GONE, MODELS_ROUTE};
+use super::toolchest_job::{job_id, server_at, JobStatus, Polled, GONE, MODELS_ROUTE};
 
 const JOBS_ROUTE: &str = "/v1/videos/jobs";
 /// What a clip is downloaded as when the server doesn't say.
@@ -310,47 +310,38 @@ pub fn caps_from_instance(i: &Instance) -> Option<VideoCaps> {
     })
 }
 
-fn server_of(entry: &Entry) -> Server {
-    Server {
-        base_url: entry.url.clone(),
-        api_key: entry.api_key.clone(),
-    }
-}
-
-fn unconfigured(message: String) -> VideoError {
-    VideoError::new(VideoErrorKind::Unconfigured, message)
-}
-
 /// The instance `entry` names, running or startable, or why it can't make
 /// anything now (`readyInstance`).
 async fn ready_instance(entry: &Entry, cancel: &CancellationToken) -> Result<Instance, VideoError> {
-    let server = server_of(entry);
+    let server = server_at(&entry.url, &entry.api_key);
     if server.base_url.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "No llama-toolchest server is set — {SECTION}."
         )));
     }
     let chosen = entry.model.trim();
     if chosen.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "No video model is chosen — {SECTION}."
         )));
     }
     let listed = json_call(server.request("GET", MODELS_ROUTE, None), cancel).await?;
     let Some(instance) = read_instances(&listed).into_iter().find(|i| i.id == chosen) else {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{chosen} is not on {} any more — {SECTION}.",
             server.host()
         )));
     };
     if UNUSABLE.contains(&instance.state.as_str()) {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{chosen} is {} — check it in llama-toolchest.",
             instance.state
         )));
     }
     if instance.limits.is_none() {
-        return Err(unconfigured(format!("{chosen} is not a video model.")));
+        return Err(VideoError::unconfigured(format!(
+            "{chosen} is not a video model."
+        )));
     }
     Ok(instance)
 }
@@ -362,14 +353,14 @@ pub async fn capabilities(
 ) -> Result<VideoCaps, VideoError> {
     let instance = ready_instance(entry, cancel).await?;
     caps_from_instance(&instance)
-        .ok_or_else(|| unconfigured(format!("{} is not a video model.", instance.id)))
+        .ok_or_else(|| VideoError::unconfigured(format!("{} is not a video model.", instance.id)))
 }
 
 /// A video job, as Haruspex reads it (`VideoJob`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub id: String,
-    pub status: String,
+    pub status: JobStatus,
     pub phase: String,
     pub ahead: u32,
     pub step: u32,
@@ -391,26 +382,19 @@ pub struct Job {
 
 impl Job {
     fn ended(&self) -> bool {
-        self.status != "queued" && self.status != "running"
+        self.status.ended()
     }
 }
 
 /// A job from the server's JSON, or `None` when it has no id (`readVideoJob`).
 pub fn read_job(v: &Value) -> Option<Job> {
-    let id = v
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
+    let id = job_id(v)?;
     let count = |v: Option<&Value>| {
         v.and_then(Value::as_f64)
             .filter(|n| n.is_finite() && *n >= 0.0)
             .map_or(0, |n| n.min(f64::from(u32::MAX)) as u32)
     };
-    let status = v
-        .get("status")
-        .and_then(Value::as_str)
-        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(s))
-        .unwrap_or("queued");
+    let status = JobStatus::of(v);
     let progress = v.get("progress");
     let video = v.get("video");
     let at = |key: &str| video.and_then(|video| video.get(key));
@@ -421,8 +405,8 @@ pub fn read_job(v: &Value) -> Option<Job> {
         .or_else(|| Some(text(error.and_then(|e| e.get("message")))).filter(|s| !s.is_empty()));
     let mime = text(at("mime_type"));
     Some(Job {
-        id: id.to_string(),
-        status: status.to_string(),
+        id,
+        status,
         phase: text(v.get("phase")),
         ahead: count(v.get("queue_position")),
         step: count(progress.and_then(|p| p.get("step"))),
@@ -485,9 +469,9 @@ pub fn read_upscale_job(v: &Value) -> Option<Job> {
 
 /// A job that ended without a clip, as an error (`settleJob`).
 fn settle(job: &Job) -> Result<(), VideoError> {
-    match job.status.as_str() {
-        "cancelled" => Err(VideoError::cancelled()),
-        "failed" => Err(VideoError::new(
+    match job.status {
+        JobStatus::Cancelled => Err(VideoError::cancelled()),
+        JobStatus::Failed => Err(VideoError::new(
             VideoErrorKind::Rejected,
             format!(
                 "llama-toolchest: {}",
@@ -500,7 +484,7 @@ fn settle(job: &Job) -> Result<(), VideoError> {
 
 /// How a job is doing, as the window shows it (`videoProgressOf`).
 pub fn progress_of(job: &Job) -> VideoProgress {
-    if job.status == "queued" || job.phase == "queued" {
+    if job.status == JobStatus::Queued || job.phase == "queued" {
         return VideoProgress {
             ahead: (job.ahead > 0).then_some(job.ahead),
             ..VideoProgress::phase(VideoPhase::Queued)
@@ -741,12 +725,12 @@ pub async fn generate(
     run: Run<'_>,
 ) -> Result<(VideoResult, Option<VideoJobHandle>), VideoError> {
     let (cancel, env) = (run.cancel, run.env);
-    let server = server_of(entry);
+    let server = server_at(&entry.url, &entry.api_key);
     let instance = ready_instance(entry, cancel).await?;
     let body = job_body(req, &instance.id);
     let files = job_files(req);
     if req.audio.is_some() && !instance.has("audio") {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{} can't make someone speak.",
             instance.id
         )));
@@ -892,7 +876,7 @@ pub async fn resume(
         .map_or(handle.model.as_str(), |e| e.name.as_str());
     let started = Job {
         id: handle.id.clone(),
-        status: "queued".to_string(),
+        status: JobStatus::Queued,
         ..Job::default()
     };
     finish(&server, started, name, req, run).await

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::api::{self, GuestWanted, OwnerApi};
-use super::trust::OwnerAccess;
+use super::trust::{link_host, OwnerAccess};
 use crate::sync_util::LockExt;
 
 /// Where the link's token is kept in the secret store
@@ -124,23 +124,6 @@ pub fn disconnect(guests: &Guests, chat: &ChatTurnService, session_id: &str) {
     }
 }
 
-/// The name in Settings → Guest chat → Link address, however it was typed
-/// (`box.lan`, `https://box.lan:8788/`), or `None` when there is none.
-pub fn link_host_name(raw: &str) -> Option<String> {
-    let text = raw.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let with_scheme = if text.contains("://") {
-        text.to_string()
-    } else {
-        format!("https://{text}")
-    };
-    let host = url::Url::parse(&with_scheme).ok()?.host_str()?.to_string();
-    let host = host.trim_end_matches('.');
-    (!host.is_empty()).then(|| host.to_string())
-}
-
 /// What Settings → Guest chat asks for, read from the saved settings, with
 /// `token` as the link's secret. `None` when guest chat is off.
 pub fn config_from_settings(remote: &Value, token: String) -> Option<RemoteConfig> {
@@ -161,7 +144,7 @@ pub fn config_from_settings(remote: &Value, token: String) -> Option<RemoteConfi
         extra_host: remote
             .get("remoteAccessLinkHost")
             .and_then(Value::as_str)
-            .and_then(link_host_name),
+            .and_then(link_host),
         // Guests have no settings to change.
         trusted_settings: false,
     };
@@ -265,18 +248,6 @@ mod tests {
     use super::*;
     use crate::owner::trust::AccessMode;
     use serde_json::json;
-
-    #[test]
-    fn a_link_address_is_read_however_it_was_typed() {
-        assert_eq!(link_host_name("box.lan").as_deref(), Some("box.lan"));
-        assert_eq!(
-            link_host_name(" https://box.lan:8788/ ").as_deref(),
-            Some("box.lan")
-        );
-        assert_eq!(link_host_name("box.lan.").as_deref(), Some("box.lan"));
-        assert_eq!(link_host_name(""), None);
-        assert_eq!(link_host_name("not a host"), None);
-    }
 
     #[test]
     fn guest_chat_starts_from_the_saved_settings_only_when_it_is_on() {

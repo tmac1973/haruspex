@@ -56,18 +56,6 @@ pub(crate) fn advertise(app: &AppHandle, status: Option<&OwnerApiStatus>, owner_
     }
 }
 
-/// The host in Settings → Remote control → Link address, with its port when
-/// it names one: what `new URL(base).host` gives the page (`linkHost` in
-/// `src/lib/owner/service.ts`). `None` for an empty or unreadable address.
-fn link_host(base: &str) -> Option<String> {
-    let url = url::Url::parse(base.trim()).ok()?;
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
-    })
-}
-
 /// What Settings → Remote control asks for, read from the saved settings as
 /// the page reads them (`applyOwnerApi`). `None` while Remote control is off.
 fn owner_config_from_settings(remote: &Value) -> Option<OwnerApiConfig> {
@@ -94,7 +82,7 @@ fn owner_config_from_settings(remote: &Value) -> Option<OwnerApiConfig> {
             extra_host: remote
                 .get("ownerApiLinkBase")
                 .and_then(Value::as_str)
-                .and_then(link_host),
+                .and_then(haruspex_services::owner::trust::link_host),
             trusted_settings: parsed("ownerApiTrustedSettings")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -160,22 +148,9 @@ mod tests {
             OwnerAccess {
                 mode: AccessMode::Trusted,
                 trusted_hosts: vec!["laptop.lan".into(), "10.0.0.7".into()],
-                extra_host: Some("box.lan:9443".into()),
+                extra_host: Some("box.lan".into()),
                 trusted_settings: true,
             }
         );
-    }
-
-    #[test]
-    fn the_link_address_gives_its_host_and_any_port_it_names() {
-        assert_eq!(link_host("https://box.lan").as_deref(), Some("box.lan"));
-        assert_eq!(
-            link_host(" https://box.lan:8788/x ").as_deref(),
-            Some("box.lan:8788")
-        );
-        // The scheme's own port is not part of the host, as in a browser.
-        assert_eq!(link_host("https://box.lan:443").as_deref(), Some("box.lan"));
-        assert_eq!(link_host(""), None);
-        assert_eq!(link_host("box.lan"), None);
     }
 }

@@ -759,24 +759,6 @@ pub fn add_step_stats(a: &StepStats, b: &StepStats) -> StepStats {
     }
 }
 
-/// `raw` without the `<think>...</think>` blocks a reasoning model may put in
-/// its content.
-pub(crate) fn strip_think_blocks(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(start) = rest.find("<think>") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + "<think>".len()..];
-        if let Some(end) = after.find("</think>") {
-            rest = &after[end + "</think>".len()..];
-        } else {
-            return out;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Run `ctx.job`'s pipeline. The runner calls this only for a type it owns,
 /// or in a test, one it was told to allow.
 pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {

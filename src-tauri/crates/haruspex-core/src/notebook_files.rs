@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+
+use crate::hash_util::is_valid_hash;
 use sha2::{Digest, Sha256};
 
 /// The largest notebook file another computer or the web client may read.
@@ -36,14 +38,6 @@ pub fn dir(data_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create notebook file cache dir: {e}"))?;
     Ok(dir)
-}
-
-/// Exactly 64 lowercase hex characters: the guard against a path in a hash.
-pub fn is_valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The MIME type for a file name, by extension; generic bytes otherwise.
