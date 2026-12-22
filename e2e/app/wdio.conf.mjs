@@ -13,6 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { rmSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { clearTestBuild } from './leftovers.mjs';
 import { appBinary, E2E_ID, ROOT, STUB_PIDS } from './paths.mjs';
 import { createFakeLlm } from '../fake-llm/server.mjs';
 
@@ -75,6 +76,12 @@ async function webDriverUp(app, ms = 60_000) {
 	throw new Error(`the app's WebDriver never answered on ${PORT}`);
 }
 
+/** Clear a leftover app, and say so: a silent one is how #2058 hid. */
+async function clearLeftovers(when, ms) {
+	for (const { pid, exe } of await clearTestBuild(ms))
+		console.warn(`[e2e] killed a leftover ${exe} (pid ${pid}) ${when}`);
+}
+
 export const config = {
 	runner: 'local',
 	hostname: '127.0.0.1',
@@ -92,6 +99,9 @@ export const config = {
 	framework: 'mocha',
 	mochaOpts: { ui: 'bdd', timeout: 120_000 },
 	waitforTimeout: 15_000,
+	// A session that can't start costs its spec two minutes, not eight.
+	connectionRetryTimeout: 60_000,
+	connectionRetryCount: 1,
 
 	onPrepare: async () => {
 		fakeLlm = createFakeLlm({ scenario: 'chat-hello' });
@@ -101,7 +111,8 @@ export const config = {
 		await fakeLlm?.close();
 	},
 
-	beforeSession: () => {
+	beforeSession: async () => {
+		await clearLeftovers('before the session', 0);
 		for (const dir of e2eDataDirs()) rmSync(dir, { recursive: true, force: true });
 		if (isMac) forgetKeychainEntries();
 		rmSync(STUB_PIDS, { recursive: true, force: true });
@@ -122,6 +133,9 @@ export const config = {
 			stdio: [null, process.stdout, process.stderr],
 			env
 		});
+		// `afterSession` never runs for a session that failed to start, and a
+		// driver left behind keeps the next spec's from its port.
+		process.once('exit', () => driver.kill());
 		// tauri-driver listens on 4444 once it is up.
 		return new Promise((resolve) => setTimeout(resolve, 1500));
 	},
@@ -138,6 +152,7 @@ export const config = {
 	},
 	afterSession: async () => {
 		driver?.kill();
+		await clearLeftovers('after the session', 5_000);
 		if (!isMac || !driver) return;
 		// Nothing closes the app for us here, and the next spec's app needs the
 		// port. Its sidecars outlive it on macOS; the next launch's orphan sweep

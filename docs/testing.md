@@ -163,6 +163,10 @@ npm run e2e:app         # start the driver and run e2e/app/specs/*.e2e.mjs
     (`api-turns`): a chat turn stopped while the model still answers, a long
     conversation compacted, a Code session reading a file, stopped mid-turn
     and deleted, and a research job's two steps run in core.
+- **Leftover apps (Linux).** An app that outlives its spec holds the
+  single-instance lock, and no later session can start. The setup gives each
+  app 5 s to exit, then kills what still runs from `target-e2e` and prints
+  `[e2e] killed a leftover …`.
 - **What you need:**
   - **Linux:** `tauri-driver` (`cargo install tauri-driver --locked`) and
     `WebKitWebDriver`, which comes with webkit2gtk (on Ubuntu, the
