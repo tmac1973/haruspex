@@ -45,6 +45,7 @@ const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
 
 import { helpers } from '#lib/helpers/registry.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import ExtrasMenu from './ExtrasMenu.svelte';
 
 function mcpServer(
@@ -93,6 +94,7 @@ beforeEach(() => {
 	settings.imageModels = [];
 	mcpStatuses.byId = {};
 	toasts.showToast.mockReset();
+	__setTransportRuntimeForTest(null);
 });
 
 describe('the Extras menu', () => {
@@ -150,6 +152,28 @@ describe('the Extras menu', () => {
 		screen.getByRole('button', { name: /Extras: 3/ });
 		await fireEvent.click(box('Sprites and icons'));
 		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', '-assets']);
+	});
+
+	it('greys sprites out in a browser, keeping the choice', async () => {
+		settings.imageModels = imageModelsFor('local');
+		__setTransportRuntimeForTest('browser');
+		const s = session();
+		await open(s);
+		screen.getByRole('button', { name: /Extras: 2/ });
+		expect(box('Sprites and icons').checked).toBe(false);
+		expect(box('Sprites and icons').disabled).toBe(true);
+		expect(box('Sprites and icons').closest('label')?.title).toBe('Works only in the desktop app.');
+		// The desktop app still has it after another helper changes here.
+		await fireEvent.click(box('Textures'));
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', '-textures', 'assets']);
+	});
+
+	it('closes on Escape', async () => {
+		await open(session());
+		await fireEvent.keyDown(window, { key: 'Enter' });
+		screen.getByRole('dialog', { name: 'Extras' });
+		await fireEvent.keyDown(window, { key: 'Escape' });
+		expect(screen.queryByRole('dialog', { name: 'Extras' })).toBeNull();
 	});
 
 	it("counts the session's own choice", async () => {
