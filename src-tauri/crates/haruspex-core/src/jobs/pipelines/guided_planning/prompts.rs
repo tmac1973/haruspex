@@ -325,8 +325,8 @@ pub fn plan_model_spec(out_dir: &str, spec_path: &str) -> String {
         format!("1. Read EVERY file in `{out_dir}` (fs_list_dir, fs_read_text) — the overview"),
         "   and every phase file. Ground yourself in the working directory too, so you".into(),
         "   do not list models the project already has.".into(),
-        "2. Decide one shared style line: polygon level, shading and palette feel,".into(),
-        "   e.g. \"low-poly, flat colours, chunky proportions\". No subject.".into(),
+        "2. Decide one shared style line: polygon level, proportions and palette,".into(),
+        "   e.g. \"low-poly, warm earthy palette, chunky proportions\". No subject.".into(),
         format!(
             "3. List every 3D model the PLAN calls for, and nothing it does not, at most {MAX_ENTRIES}."
         ),

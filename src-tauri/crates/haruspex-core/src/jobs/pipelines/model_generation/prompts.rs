@@ -18,8 +18,8 @@ pub use crate::model_rules::{build_module_rules, ANIM_MODULE_RULES, CLIP_MOTION_
 // ---------------------------------------------------------------------------
 
 /// The spec stage's system prompt: list the models from the user's
-/// description (`modelSpecPrompt`).
-pub fn model_spec_prompt(description: &str, spec_path: &str) -> String {
+/// description (`modelSpecPrompt`). `textures` is the job's Allow textures.
+pub fn model_spec_prompt(description: &str, spec_path: &str, textures: bool) -> String {
     let mut lines: Vec<String> = vec![
         "You are listing the 3D models a project needs, so they can be built in code.".into(),
         String::new(),
@@ -28,11 +28,12 @@ pub fn model_spec_prompt(description: &str, spec_path: &str) -> String {
         "Process:".into(),
         "1. Look at the working directory first. If there is content on disk (a plan,".into(),
         "   data files, source that loads models), read it and let it decide the list.".into(),
-        "2. Decide one shared style line: polygon level, shading and palette feel,".into(),
-        "   e.g. \"low-poly, flat colours, chunky proportions\". No subject.".into(),
+        "2. Decide one shared style line: polygon level, proportions and palette,".into(),
+        "   e.g. \"low-poly, warm earthy palette, chunky proportions\". No subject.".into(),
         format!("3. List one entry per distinct model, at most {MAX_ENTRIES}. Each entry:"),
         "   - title: what it is, two or three words.".into(),
         "   - description: its shape, main parts and colours, in one or two sentences.".into(),
+        "     Keep every material the user named (\"real bark\", \"rusty hoops\").".into(),
         "   - height_m: its overall height in metres, so the set shares one scale".into(),
         "     (a door is about 2, a person 1.8, a crate 0.6).".into(),
         "   - parts and clips only for a model that moves. parts are the pivot names".into(),
@@ -43,6 +44,15 @@ pub fn model_spec_prompt(description: &str, spec_path: &str) -> String {
         "     airborne: true on a clip that leaves the floor on purpose, unless its".into(),
         "     name already says so (Fly, Hover, Jump, Run).".into(),
         "   - A static prop (crate, tree, rock) has no parts and no clips.".into(),
+    ]);
+    if textures {
+        lines.extend([
+            "4. The models can have drawn textures. For each surface that shows a material,".into(),
+            "   name it in the description. Never call the style flat or plain in colour,".into(),
+            "   unless the user asked for that.".into(),
+        ]);
+    }
+    lines.extend([
         String::new(),
         format!("The runner writes the result to {spec_path}, gives each entry its id and"),
         format!("folder, and checks it. Call `{SUBMIT_MODEL_SPEC_TOOL}` once, at the end."),
@@ -94,7 +104,10 @@ fn colour_rule(colour: ColourOptions) -> String {
     }
     [
         base.to_string(),
-        format!("For a surface that needs a pattern, call `{DRAW_TEXTURE_TOOL}` with path"),
+        "A material the description names (bark, planks, brick, rust) is a texture, not a plain"
+            .into(),
+        "colour, whatever the style line says.".into(),
+        format!("For each surface like that, call `{DRAW_TEXTURE_TOOL}` with path"),
         "`<folder>textures/<name>.png`, <folder> being the model's folder, then use".into(),
         "`kit.texture('textures/<name>.png')` in the module (a string literal). Start it from"
             .into(),
@@ -481,7 +494,7 @@ mod tests {
                 noise_colour: false,
             },
         );
-        assert!(!off.contains("draw_texture"));
+        assert!(!off.contains("draw_texture") && !off.contains("is a texture"));
         assert!(off.contains("plain material colour"));
         assert!(off.contains("Style for every model in this set: low-poly"));
         let on = create_system_prompt(
@@ -493,7 +506,21 @@ mod tests {
         );
         assert!(on.contains("kit.texture('textures/<name>.png')"));
         assert!(on.contains("kit.createNoise for variation"));
+        // The fixture's style says "flat colours".
+        assert!(on.contains("whatever the style line says"));
         assert!(on.contains("each in [-1, 1]), texture(path)."));
+    }
+
+    #[test]
+    fn the_spec_keeps_the_materials_and_hears_of_textures_only_when_allowed() {
+        let ask = |textures| model_spec_prompt("a stump with real bark", "m.json", textures);
+        for prompt in [ask(false), ask(true)] {
+            assert!(prompt.contains("Keep every material the user named"));
+            // A model copies its example word for word.
+            assert!(!prompt.contains("flat colours"));
+        }
+        assert!(ask(true).contains("drawn textures"));
+        assert!(!ask(false).contains("texture"));
     }
 
     #[test]

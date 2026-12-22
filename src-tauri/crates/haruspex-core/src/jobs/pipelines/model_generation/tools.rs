@@ -30,8 +30,8 @@ pub const SPEC_RECORDED: &str = "Spec recorded.";
 fn style_property() -> Value {
     json!({
         "type": "string",
-        "description": "One line every model shares, e.g. \"low-poly, flat colours, chunky \
-            proportions\". No subject, no camera."
+        "description": "One line every model shares, e.g. \"low-poly, warm earthy palette, \
+            chunky proportions\". No subject, no camera."
     })
 }
 
@@ -44,7 +44,8 @@ fn entry_properties() -> Map<String, Value> {
         },
         "description": {
             "type": "string",
-            "description": "What it looks like: shape, parts, colours. One or two sentences."
+            "description": "What it looks like: shape, parts, colours, and the materials asked for \
+                (bark, planks, rust). One or two sentences."
         },
         "height_m": {
             "type": "number",

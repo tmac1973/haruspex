@@ -194,7 +194,7 @@ impl Run<'_> {
     /// A spec from the description, in turns that may read the project but
     /// not change it; one retry with the problems quoted (`deriveModelSpec`).
     async fn derive(&self, description: &str, spec_path: &str) -> Result<ModelSpec, String> {
-        let system = model_spec_prompt(description, spec_path);
+        let system = model_spec_prompt(description, spec_path, self.cfg.allow_textures);
         let mut problems: Vec<String> = Vec::new();
         for attempt in 0..MAX_DERIVE_ATTEMPTS {
             self.ctx.check_cancelled()?;
