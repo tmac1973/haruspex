@@ -88,6 +88,19 @@ As phase 01.
 - By hand on the job model: "a mossy cobble floor", then "make the moss
   darker". The second call should use `from` and `changes`.
 
+## As built
+
+- `prompt` is gone: nothing read it, and the model took it for what is drawn.
+  `path` is the one required argument.
+- A result whose recipe the model didn't write includes that recipe, so it
+  can name what to change. A refused change shows the recipe it was made to.
+- `changes` is for a texture. A transition refuses it: the set's plain tiles
+  would no longer match the texture.
+- Each material in a set keeps its own file's colours, unless the call gives
+  `palette_from`.
+- A PNG without a recipe is told "has no recipe in it", since textures from
+  before this phase have none either.
+
 ## Commit
 
 `feat(textures): presets, small edits, and the recipe guide on request`

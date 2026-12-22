@@ -451,7 +451,8 @@ pub fn texture_validate(recipe: serde_json::Value) -> Result<(), String> {
 
 /// Draw a transition set: one PNG, a 4×4 sheet of 16 corner tiles. `other` is
 /// material B (top, required) or the cap (side, optional). Each material is
-/// seeded as its own texture was, so the uniform tiles match those tiles.
+/// seeded as its own texture was, and snapped to its `own` colours when it had
+/// some, so the uniform tiles match those tiles.
 #[allow(clippy::too_many_arguments)]
 pub fn texture_transition_render(
     view: TransitionView,
@@ -462,6 +463,7 @@ pub fn texture_transition_render(
     seed_a: u32,
     seed_other: u32,
     palette: Vec<u32>,
+    own: [Vec<u32>; 2],
 ) -> Result<Vec<u8>, String> {
     encode(&render_transition(
         view,
@@ -472,6 +474,7 @@ pub fn texture_transition_render(
         seed_a as u64,
         seed_other as u64,
         &palette,
+        [&own[0], &own[1]],
     )?)
 }
 
@@ -907,6 +910,7 @@ mod tests {
             1,
             2,
             vec![],
+            Default::default(),
         )
         .unwrap();
         let img = image::load_from_memory(&sheet).unwrap().to_rgba8();

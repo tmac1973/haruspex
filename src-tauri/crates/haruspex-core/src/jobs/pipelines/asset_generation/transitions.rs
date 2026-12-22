@@ -215,6 +215,7 @@ async fn draw_and_judge(
             seed_a,
             seed_other,
             Vec::new(),
+            Default::default(),
         )?;
         write(deps.workdir, sheet_path, &sheet)?;
         Ok(sheet)
@@ -462,6 +463,7 @@ mod tests {
             seeds.0,
             seeds.1,
             Vec::new(),
+            Default::default(),
         )
         .unwrap()
     }

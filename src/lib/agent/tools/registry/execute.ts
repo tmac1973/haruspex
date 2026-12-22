@@ -252,6 +252,7 @@ export function getDisplayLabel(name: string, args: Record<string, unknown>): st
 	const call = resolveCall(name, args);
 	const reg = getTool(call.name);
 	// A tool only core has (`draw_texture`): the file it names says enough.
+	if (!reg && args.guide === true) return 'recipe format';
 	if (!reg) return typeof args.path === 'string' ? args.path : JSON.stringify(args).slice(0, 60);
 	return reg.displayLabel(call.args);
 }

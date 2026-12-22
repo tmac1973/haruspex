@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::image_ops::ops::{image_contact_sheet, texture_ground_preview, texture_render};
+use crate::image_ops::texture::drawn::stamp;
 use crate::image_ops::texture::TextureRecipe;
 use crate::rpc_args::blocking;
 
@@ -93,10 +94,15 @@ impl CodeTextureDraw for OpsCodeTextureDraw<'_> {
         seed: u32,
         variants: u32,
     ) -> Result<Vec<Vec<u8>>, String> {
+        let written = recipe.clone();
         let recipe: TextureRecipe = serde_json::from_value(recipe.clone())
             .map_err(|e| format!("Not a texture recipe: {e}"))?;
         let size = self.tile_size;
-        blocking(move || texture_render(recipe, size, seed, variants, Vec::new())).await
+        blocking(move || {
+            let tiles = texture_render(recipe, size, seed, variants, Vec::new())?;
+            stamp(tiles, &written, size, seed, &[])
+        })
+        .await
     }
 
     async fn preview(&self, tile: &[u8]) -> Result<Vec<u8>, String> {
@@ -212,6 +218,8 @@ mod tests {
         assert_eq!(tiles.len(), 3);
         let img = decode_rgba(&tiles[0], "test").unwrap();
         assert_eq!((img.width(), img.height()), (16, 16));
+        let drawn = crate::image_ops::texture::drawn::drawn_of(&tiles[2]).unwrap();
+        assert_eq!((drawn.recipe, drawn.seed, drawn.variant), (recipe(), 7, 2));
         let err = draw.render(&json!({ "nope": 1 }), 7, 1).await.unwrap_err();
         assert!(err.starts_with("Not a texture recipe"), "{err}");
     }

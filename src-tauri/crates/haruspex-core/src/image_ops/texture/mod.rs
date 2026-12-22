@@ -9,9 +9,12 @@
 //!
 //! Prototyped in `plan/misc_futures/phase-17-prototype/`.
 
+pub mod drawn;
+pub mod edit;
 pub mod guide;
 pub mod layers;
 pub mod noise;
+pub mod presets;
 pub mod recipe;
 pub mod shade;
 pub mod transition;

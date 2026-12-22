@@ -178,6 +178,25 @@ The assistant checks the tile laid 3×3 and redraws it if a spot repeats, then w
 
 Read more: textures
 
+## Change one thing about a texture
+
+Each texture's PNG remembers how it was drawn, so you can ask for a small change and the rest stays put.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Make the moss in tiles/floor.png darker.
+
+Example output:
+
+The assistant changes the moss colour and draws `tiles/floor.png` again. The stones and the moss are where they were.
+
+<!-- media: the mossy cobble tile before and after -->
+
+Read more: textures
+
 ## Make edge tiles where two textures meet
 
 Ask for a transition set between two textures, for engines that match terrain by corners, such as Godot or Tiled.

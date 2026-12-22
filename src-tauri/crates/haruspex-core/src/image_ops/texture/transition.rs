@@ -132,7 +132,8 @@ fn solid_at(i: u32, n: u32, field: &[f32], wobble: f32, x: i64, y: i64) -> bool 
 /// Draw a set: a `4n × 4n` sheet of 16 tiles, tile `i` at cell
 /// `(i % 4, i / 4)`. `other` is material B (top, required) or the cap (side,
 /// optional). Each material is drawn as `render` draws its first variant
-/// from its own seed, and the sheet is snapped to `palette` when one is given.
+/// from its own seed and snapped to its `own` colours (A's, then the other's),
+/// and the sheet is snapped to `palette` when one is given.
 #[allow(clippy::too_many_arguments)]
 pub fn render_transition(
     view: TransitionView,
@@ -143,6 +144,7 @@ pub fn render_transition(
     seed_a: u64,
     seed_other: u64,
     palette: &[u32],
+    own: [&[u32]; 2],
 ) -> Result<RgbaImage, String> {
     validate(a).map_err(|e| format!("a: {e}"))?;
     if let Some(o) = other {
@@ -158,8 +160,13 @@ pub fn render_transition(
         ));
     }
 
-    let tile_a = layers::draw(a, n, variant_seed(seed_a, 0));
-    let tile_o = other.map(|o| layers::draw(o, n, variant_seed(seed_other, 0)));
+    let tile = |r: &TextureRecipe, seed: u64, own: &[u32]| {
+        let mut img = layers::draw(r, n, variant_seed(seed, 0));
+        quantize_to(&mut img, own);
+        img
+    };
+    let tile_a = tile(a, seed_a, own[0]);
+    let tile_o = other.map(|o| tile(o, seed_other, own[1]));
     // Finer than the materials' broad patches: a border of small irregular
     // bays, not a few big lumps that every copy of the edge repeats.
     let field = border_field(seed_a, n);
@@ -316,6 +323,21 @@ mod tests {
     use super::super::render;
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
+    fn set(
+        view: TransitionView,
+        a: &TextureRecipe,
+        other: Option<&TextureRecipe>,
+        edge: &TransitionEdge,
+        n: u32,
+        seed_a: u64,
+        seed_other: u64,
+        palette: &[u32],
+    ) -> Result<RgbaImage, String> {
+        let own: [&[u32]; 2] = [&[], &[]];
+        render_transition(view, a, other, edge, n, seed_a, seed_other, palette, own)
+    }
+
     fn recipe(json: &str) -> TextureRecipe {
         serde_json::from_str(json).unwrap()
     }
@@ -348,8 +370,7 @@ mod tests {
     fn uniform_tiles_equal_the_materials() {
         for n in [16, 32, 64] {
             let (a, b) = (grass(), dirt());
-            let s = render_transition(TransitionView::Top, &a, Some(&b), &edge(), n, 7, 9, &[])
-                .unwrap();
+            let s = set(TransitionView::Top, &a, Some(&b), &edge(), n, 7, 9, &[]).unwrap();
             assert_eq!(
                 tile(&s, 15, n).as_raw(),
                 render(&a, n, 7, 1, &[]).unwrap()[0].as_raw()
@@ -378,7 +399,7 @@ mod tests {
                 } else {
                     cap
                 };
-                let s = render_transition(
+                let s = set(
                     view,
                     &grass(),
                     Some(&other),
@@ -460,8 +481,7 @@ mod tests {
             rim: None,
             cap_height: Some(4.0),
         };
-        let s =
-            render_transition(TransitionView::Side, &dirt(), Some(&cap), &e, n, 1, 2, &[]).unwrap();
+        let s = set(TransitionView::Side, &dirt(), Some(&cap), &e, n, 1, 2, &[]).unwrap();
         let magenta = |t: &RgbaImage| t.pixels().filter(|p| p.0 == [255, 0, 255, 255]).count();
         // Ground below, air above: a top face.
         assert!(magenta(&tile(&s, 12, n)) > 0);
@@ -472,8 +492,7 @@ mod tests {
     #[test]
     fn air_is_transparent() {
         let n = 16;
-        let s =
-            render_transition(TransitionView::Side, &dirt(), None, &edge(), n, 1, 2, &[]).unwrap();
+        let s = set(TransitionView::Side, &dirt(), None, &edge(), n, 1, 2, &[]).unwrap();
         assert!(tile(&s, 0, n).pixels().all(|p| p[3] == 0));
         assert!(tile(&s, 15, n).pixels().all(|p| p[3] == 255));
     }
@@ -504,9 +523,7 @@ mod tests {
 
     #[test]
     fn a_top_set_needs_both_materials() {
-        assert!(
-            render_transition(TransitionView::Top, &grass(), None, &edge(), 32, 1, 2, &[]).is_err()
-        );
+        assert!(set(TransitionView::Top, &grass(), None, &edge(), 32, 1, 2, &[]).is_err());
     }
 
     #[test]
@@ -521,7 +538,7 @@ mod tests {
     #[test]
     fn preview_scales_by_a_whole_number() {
         let n = 32;
-        let s = render_transition(
+        let s = set(
             TransitionView::Top,
             &grass(),
             Some(&dirt()),
@@ -552,7 +569,7 @@ mod tests {
             rim: Some("#2a2018".into()),
             cap_height: Some(4.0),
         };
-        let top = render_transition(
+        let top = set(
             TransitionView::Top,
             &grass(),
             Some(&dirt()),
@@ -563,7 +580,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let side = render_transition(
+        let side = set(
             TransitionView::Side,
             &dirt(),
             Some(&grass()),

@@ -58,11 +58,15 @@ against them.
 ## Ground and walls
 
 - A floor, ground, road, water or wall top is drawn with `draw_texture`, by
-  code from a `recipe`. It needs no image model.
+  code. It needs no image model. Start `from` a preset ("mossy cobbles") and
+  pass `changes` for what should differ. Write a whole `recipe` only when no
+  preset is close, after a call with `guide: true`.
+- To adjust a texture already drawn, pass its path as `from` with only the
+  `changes`. Its size and seed stay, so little else moves.
 - Pass the sprites that will stand on it as `sprites`. The result says
   whether they would be hard to see. If it says so, follow its numbers
-  (lighter or darker, and the grey to aim for), redraw with `overwrite:
-  true`, and check again.
+  (lighter or darker, and the grey to aim for), redraw `from` it with
+  `changes` and `overwrite: true`, and check again.
 - Never pass a sprite as `palette_from` for a texture. Ground drawn in the
   sprites' colours is ground they vanish into. To match another texture,
   pass that texture.
@@ -72,7 +76,7 @@ against them.
   patterns (a floor of flagstones or planks, not the bricks of the wall), and
   make the walls darker or lighter than the floor.
 - Where two textures meet on the map, make a set with `draw_texture` and
-  `kind: "transition"`, from their two recipes. For a side-view platformer, use the `side` view with
+  `kind: "transition"`: `from` the first one's file, `recipe_b` the second's. For a side-view platformer, use the `side` view with
   the ground and a `cap` such as grass.
 - Ask for `variants` (2 to 4) for large areas of one ground, so the repeat
   is harder to see.
