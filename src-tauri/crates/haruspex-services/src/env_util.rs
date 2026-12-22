@@ -8,10 +8,14 @@
 //!
 //! | Variable | Read | Effect |
 //! |---|---|---|
-//! | `HARUSPEX_DEBUG_LOG_FILE` | at startup, any build | Mirror the agent debug log — prompts, tool output, model replies, clipped unless verbose payloads are on — to `agent-debug.log` in the app's log folder ([`debug_log_file_requested`]). Debug builds do this regardless. |
-//! | `HARUSPEX_LOG_LEVEL` | at startup | Minimum Rust log level (`off`, `error`, `warn`, `info`, `debug`, `trace`; falls back to `RUST_LOG` when unset, default `info`, [`log_level_override`]). |
+//! | `HARUSPEX_LOG_LEVEL` | at startup | Minimum Rust log level (`off`, `error`, `warn`, `info`, `debug`, `trace`; default `info`, [`log_level_override`]). A release build warns at startup when it is `debug` or `trace`. Debug builds also take `RUST_LOG` when this is unset; release builds ignore `RUST_LOG`, so a value inherited from a developer's shell can't turn on trace logging. |
 //! | `HARUSPEX_BROWSER_PATH` | per search | Absolute path to an existing browser executable for the "browser" search provider, when Settings names none ([`browser_path_override`]). |
-//! | `HARUSPEX_GOOGLE_CLIENT_ID`, `HARUSPEX_GOOGLE_CLIENT_SECRET` | at build time (`option_env!`, `integrations/dav/google.rs`) | The Google sign-in client; unset means a build without Google sign-in. |
+//! | `HARUSPEX_GITHUB_CLIENT_ID`, `HARUSPEX_GITHUB_CLIENT_SECRET` | at build time (`build.rs`, `option_env!` in `mcp/oauth.rs`) | The GitHub OAuth app MCP sign-in uses; unset means a build without GitHub sign-in. |
+//!
+//! `HARUSPEX_DEBUG_LOG_FILE` is no longer read: debug builds mirror the agent
+//! debug log to disk regardless, and release builds never do, since it holds
+//! the conversation. A release build warns at startup when it, or `RUST_LOG`,
+//! is set ([`ignored_in_release`]).
 //!
 //! The rest of the `HARUSPEX_*` names in the source are test fixtures, read
 //! only inside `#[cfg(test)]` (`HARUSPEX_PDEATH_CHILD`, `HARUSPEX_GOOGLE_TOKEN_FILE`,
@@ -26,30 +30,42 @@ pub fn home_dir_string() -> Option<String> {
     home_dir().map(|p| p.to_string_lossy().into_owned())
 }
 
-/// See the table above.
+/// Read only to say it is ignored (see the module docs).
 pub const DEBUG_LOG_FILE_VAR: &str = "HARUSPEX_DEBUG_LOG_FILE";
-
-/// Whether `HARUSPEX_DEBUG_LOG_FILE` asks for the debug log on disk. Any
-/// value counts, as a release build has no other way to turn it on.
-pub fn debug_log_file_requested() -> bool {
-    std::env::var_os(DEBUG_LOG_FILE_VAR).is_some()
-}
 
 /// See the table above.
 pub const LOG_LEVEL_VAR: &str = "HARUSPEX_LOG_LEVEL";
 
-/// Minimum Rust log level from `HARUSPEX_LOG_LEVEL` (or `RUST_LOG` as a
-/// fallback), if set to a valid `LevelFilter` name.
+/// Minimum Rust log level from `HARUSPEX_LOG_LEVEL` (or, in a debug build,
+/// `RUST_LOG` as a fallback), if set to a valid `LevelFilter` name.
 pub fn log_level_override() -> Option<log::LevelFilter> {
-    let raw = std::env::var(LOG_LEVEL_VAR)
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("RUST_LOG")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })?;
+    log_level_from(
+        std::env::var(LOG_LEVEL_VAR).ok(),
+        std::env::var("RUST_LOG").ok(),
+        cfg!(debug_assertions),
+    )
+}
+
+fn log_level_from(
+    own: Option<String>,
+    rust_log: Option<String>,
+    debug_build: bool,
+) -> Option<log::LevelFilter> {
+    let set = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
+    let raw = set(own).or_else(|| set(rust_log).filter(|_| debug_build))?;
     parse_log_level(&raw)
+}
+
+/// The variables set in this environment that a release build ignores, for
+/// a warning at startup. Empty in a debug build.
+pub fn ignored_in_release() -> Vec<&'static str> {
+    if cfg!(debug_assertions) {
+        return Vec::new();
+    }
+    [DEBUG_LOG_FILE_VAR, "RUST_LOG"]
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .collect()
 }
 
 fn parse_log_level(raw: &str) -> Option<log::LevelFilter> {
@@ -269,6 +285,27 @@ fn path_list_fix(var: String, value: &str, appdir: &str) -> EnvFix {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use log::LevelFilter;
+
+    #[test]
+    fn rust_log_is_a_fallback_in_debug_builds_only() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            log_level_from(None, some("trace"), true),
+            Some(LevelFilter::Trace)
+        );
+        assert_eq!(log_level_from(None, some("trace"), false), None);
+        // Haruspex's own variable wins, and counts in every build.
+        assert_eq!(
+            log_level_from(some("warn"), some("trace"), false),
+            Some(LevelFilter::Warn)
+        );
+        assert_eq!(
+            log_level_from(some(" "), some("debug"), true),
+            Some(LevelFilter::Debug)
+        );
+        assert_eq!(log_level_from(some("loud"), None, true), None);
+    }
 
     const APPDIR: &str = "/tmp/.mount_Haruspx";
 

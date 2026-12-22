@@ -110,6 +110,18 @@ pub struct BuiltInClient {
 
 /// Haruspex's own apps in this build. A build without `github-oauth.json`
 /// has none, and GitHub's hosted server then asks for the user's own app.
+///
+/// The GitHub secret is compiled in, so anyone with the binary can read it.
+/// That is a known trade-off, checked on 2026-12-21: GitHub's web flow wants
+/// `client_secret` at the token exchange even with PKCE (it has no public
+/// clients, for OAuth apps or GitHub Apps), and only the device flow works
+/// with the client ID alone. Moving to the device flow would drop the secret
+/// but change the sign-in: the user types a code on github.com instead of
+/// approving a redirect, a flow that is easier to phish. What the secret
+/// buys an attacker is limited, since every token still needs the user's
+/// own consent in the browser; it lets someone pass their app off as
+/// Haruspex on GitHub's consent page. Rotate it in `github-oauth.json` if it
+/// is abused; a `BuiltIn` client stores only its ID, so no one signs in again.
 fn built_in_clients() -> Vec<BuiltInClient> {
     let mut clients = Vec::new();
     if let (Some(client_id), Some(client_secret)) = (

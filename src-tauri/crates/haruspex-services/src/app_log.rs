@@ -167,6 +167,21 @@ pub fn init() {
     let _ = log::set_boxed_logger(logger);
     log::set_max_level(level);
     install_panic_hook();
+    warn_about_release_environment(level);
+}
+
+/// A release build says at startup what it ignores, and when its log will
+/// hold more than usual.
+fn warn_about_release_environment(level: LevelFilter) {
+    for name in crate::env_util::ignored_in_release() {
+        log::warn!("[env] {name} is set but ignored: this is a release build");
+    }
+    if !cfg!(debug_assertions) && level >= LevelFilter::Debug {
+        log::warn!(
+            "[env] {} = {level}: the log will hold request details",
+            crate::env_util::LOG_LEVEL_VAR
+        );
+    }
 }
 
 /// The data folder whose `agent-debug.log` a panic is written to as well,
@@ -263,16 +278,15 @@ pub fn clear_app_logs() {
 
 /// Where dev builds mirror the webview's agent debug log (`debugLog.ts`),
 /// so a session can be read after the fact instead of being copied out of the
-/// Log Viewer before the app closes. Off in release builds unless
-/// `HARUSPEX_DEBUG_LOG_FILE` is set: a whole agent turn's log is large, and it
-/// holds the conversation.
+/// Log Viewer before the app closes. Never in release builds: a whole agent
+/// turn's log is large, and it holds the conversation.
 const DEBUG_LOG_FILE: &str = "agent-debug.log";
 
 /// Past this the file is rotated to `agent-debug.log.1`, replacing the old one.
 const DEBUG_LOG_CAP: u64 = 20 * 1024 * 1024;
 
 pub fn debug_log_file_enabled() -> bool {
-    cfg!(debug_assertions) || crate::env_util::debug_log_file_requested()
+    cfg!(debug_assertions)
 }
 
 /// The mirror file under `data_dir` (`logs/agent-debug.log`), its folder created.

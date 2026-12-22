@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::db::{JobInput, JobWithSteps};
 
 /// A job's model columns, as `jobs` stores them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ModelColumns {
     pub base_url: Option<String>,
     pub api_key: Option<String>,
@@ -17,6 +17,24 @@ pub struct ModelColumns {
     pub context_size: Option<i64>,
     pub vision_supported: Option<bool>,
     pub advanced: Option<String>,
+}
+
+/// Says whether the API key is set, never what it is.
+impl std::fmt::Debug for ModelColumns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelColumns")
+            .field("base_url", &self.base_url)
+            .field(
+                "api_key",
+                &self.api_key.as_deref().map(crate::text_util::redacted),
+            )
+            .field("api_key_id", &self.api_key_id)
+            .field("model_id", &self.model_id)
+            .field("context_size", &self.context_size)
+            .field("vision_supported", &self.vision_supported)
+            .field("advanced", &self.advanced)
+            .finish()
+    }
 }
 
 impl ModelColumns {
@@ -116,6 +134,20 @@ pub fn stage_model(job: &JobWithSteps, stage_override: Option<&ModelColumns>) ->
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn debug_says_whether_the_api_key_is_set_never_what_it_is() {
+        let columns = ModelColumns {
+            api_key: Some("sk-chain-secret".into()),
+            model_id: Some("qwen".into()),
+            ..Default::default()
+        };
+        let dbg = format!("{columns:?}");
+        assert!(!dbg.contains("sk-chain-secret"), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+        assert!(dbg.contains("qwen"), "{dbg}");
+        assert!(format!("{:?}", ModelColumns::default()).contains("api_key: None"));
+    }
 
     #[test]
     fn an_override_is_whole_the_settings_model_or_nothing() {

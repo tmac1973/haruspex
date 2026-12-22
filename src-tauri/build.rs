@@ -147,6 +147,8 @@ fn write_command_set<'a>(id: &str, description: &str, commands: impl Iterator<It
 /// MCP server, which lets no app register itself (`github-oauth.json`,
 /// gitignored; see `docs/github-sign-in.md`).
 /// Without it, GitHub's hosted server asks the user for their own app.
+/// The secret ends up readable in the binary: GitHub's web flow needs it even
+/// with PKCE (see `built_in_clients` in services' `mcp/oauth.rs`).
 fn github_oauth_client() {
     oauth_client(
         "github-oauth.json",

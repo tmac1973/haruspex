@@ -372,10 +372,20 @@ fn phase_line(job: &Job) -> String {
 }
 
 /// The server a song is made on.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Server {
     pub base_url: String,
     pub api_key: String,
+}
+
+/// Says whether the API key is set, never what it is.
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("base_url", &self.base_url)
+            .field("api_key", &crate::text_util::redacted(&self.api_key))
+            .finish()
+    }
 }
 
 impl Server {
@@ -1369,6 +1379,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const FAST: Duration = Duration::from_millis(5);
+
+    #[test]
+    fn server_debug_says_whether_the_key_is_set_never_what_it_is() {
+        let server = Server {
+            base_url: "http://compute2:8080".into(),
+            api_key: "tc-music-secret".into(),
+        };
+        let dbg = format!("{server:?}");
+        assert!(!dbg.contains("tc-music-secret"), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+        assert!(dbg.contains("compute2"), "{dbg}");
+    }
 
     fn args(extra: Value) -> MusicArgs {
         let mut call = json!({ "caption": "warm lo-fi, slow tempo" });

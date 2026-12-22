@@ -91,10 +91,20 @@ pub struct OwnerApi {
 
 /// What Settings → Guest chat asks of the server: the link's token, and who
 /// gets in without it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GuestWanted {
     pub token: String,
     pub access: trust::OwnerAccess,
+}
+
+/// Says whether the token is set, never what it is: it is the guest link.
+impl std::fmt::Debug for GuestWanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuestWanted")
+            .field("token", &crate::text_util::redacted(&self.token))
+            .field("access", &self.access)
+            .finish()
+    }
 }
 
 /// Guest chat's "These computers" / "My whole network" for core
@@ -641,6 +651,17 @@ mod tests {
     use tokio::sync::broadcast;
 
     const NO_DEVICE_FOLDER: &str = "no app data folder for the device list";
+
+    #[test]
+    fn guest_wanted_debug_hides_the_token() {
+        let wanted = GuestWanted {
+            token: "guest-link-secret".into(),
+            access: trust::OwnerAccess::default(),
+        };
+        let dbg = format!("{wanted:?}");
+        assert!(!dbg.contains("guest-link-secret"), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+    }
 
     struct Nothing;
 
