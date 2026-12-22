@@ -178,6 +178,25 @@ The assistant checks the tile laid 3×3 and redraws it if a spot repeats, then w
 
 Read more: textures
 
+## Cover a map in natural ground
+
+Grass, meadow, forest floor, autumn leaves, mud, snow and rock are drawn evenly, so a map laid with one tile doesn't show a grid.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> A forest floor and a flowery meadow, 32 px, in tiles/. Then cobbles with moss only between the stones.
+
+Example output:
+
+The assistant draws `tiles/forest_floor.png`, `tiles/meadow.png` and `tiles/mossy_cobbles.png`, and looks at each laid 3×3.
+
+<!-- media: the three tiles each laid 6×6 -->
+
+Read more: textures
+
 ## Change one thing about a texture
 
 Each texture's PNG remembers how it was drawn, so you can ask for a small change and the rest stays put.

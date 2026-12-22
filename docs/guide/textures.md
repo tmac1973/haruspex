@@ -11,9 +11,9 @@ A tiling texture is a square tile a game repeats across a map: grass, a dirt pat
 
 In the Code tab, or the Shell assistant with Full access, ask for something like "a 32 px oak plank floor in tiles/". The assistant starts from a preset or writes a recipe: a base colour with noise, then layers over it. Code draws it into a PNG at the size you ask for, 8 to 256 pixels in steps of 4.
 
-The presets are asphalt, cobbles, cracked earth, dark planks, dirt, flagstones, floor tiles, grass, gravel, grey brick, herringbone brick, hex paving, metal plates, mossy cobbles, oak planks, parquet, red brick, sand, subway tiles and water. Any of them can be changed: "red brick, but sootier".
+The presets are asphalt, autumn leaves, cobbles, cracked earth, dark planks, dirt, flagstones, floor tiles, forest floor, grass, gravel, grey brick, herringbone brick, hex paving, lava crust, meadow, metal plates, mossy cobbles, mud, oak planks, parquet, red brick, rock face, sand, snow, subway tiles and water. Any of them can be changed: "red brick, but sootier".
 
-It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in.
+It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, pebbles, fallen leaves, petals and twigs, sand ripples, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in. A layer can be faint, darken or lighten what is under it, bend out of line, or keep to one part of the tile, such as moss only between the stones or gold on a third of the tiles.
 
 It draws flat surfaces only: no objects, signs or doors. Ask for those as sprites, which need an image model; see the `images` page.
 
@@ -33,11 +33,11 @@ Name the sprites that will stand on it, as in "a stone floor for sprites/goblin.
 
 ## Check it repeats well
 
-The assistant is shown the tile laid 3×3, as a map lays it. A line or a spot at the same place in every copy shows up there, and the assistant redraws without it. Road markings and kerbs belong on their own tiles: in a fill tile they would repeat every tile.
+The assistant is shown the tile laid 3×3, as a map lays it. A line or a spot at the same place in every copy shows up there, and the assistant redraws without it. The tile is also measured, and the assistant is told where a lighter or darker spot would show. That is advice: it doesn't refuse the tile, and it isn't done for bricks, boards and other patterns meant to repeat. Road markings and kerbs belong on their own tiles: in a fill tile they would repeat every tile.
 
 ## Get variants
 
-Ask for variants, such as "with 4 variants", to get the same material with its details moved: `grass.png`, `grass_1.png` and so on. A map can pick one per cell so the repeat is harder to see.
+Ask for variants, such as "with 4 variants", to get the same material with its details moved: `grass.png`, `grass_1.png` and so on. Let the map pick one per cell at random: any two join cleanly, and the repeat is much harder to see than with one tile. What crosses a tile's edge, such as a stone or a crack, is the same in every variant, so big shapes in small tiles still show some of it.
 
 ## Make edge tiles where two textures meet
 
@@ -54,6 +54,6 @@ It doesn't make 47-tile ("blob") sets or isometric tiles. Each set has one sheet
 
 ## In an asset generation job
 
-The **Asset generation** job draws its textures the same way when **Draw textures in code** is on. Its textures are drawn to stand apart from its sprites, lighter than dark sprites and darker than light ones, so the sprites show up on them. Each tile is measured against the style anchor's sprites, and the reviewer looks at it laid 3×3 with three of them on it. A texture the sprites would be hard to see on, or one the reviewer rejects, is redrawn up to twice.
+The **Asset generation** job draws its textures the same way when **Draw textures in code** is on. Its textures are drawn to stand apart from its sprites, lighter than dark sprites and darker than light ones, so the sprites show up on them. Each tile is measured against the style anchor's sprites, and the reviewer looks at it laid 3×3 with three of them on it, and is told of a spot that repeats. A texture the sprites would be hard to see on, or one the reviewer rejects, is redrawn up to twice.
 
 Where two of the job's ground textures meet on the map, it also draws a transition set, or a platform set for a side-view game. The reviewer looks at each set laid out as a small map; one it rejects gets one new edge, then is kept and marked. In **Review assets** a set shows as its sheet, and **Make again** with a note draws it again. See the `job-types` page.

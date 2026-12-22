@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::mix::{self, LayerEntry};
+
 /// The tile size positions and sizes are written for.
 pub const DESIGN_SIZE: f32 = 32.0;
 
@@ -16,7 +18,7 @@ pub const DESIGN_SIZE: f32 = 32.0;
 pub struct TextureRecipe {
     pub base: BaseLayer,
     #[serde(default)]
-    pub layers: Vec<Layer>,
+    pub layers: Vec<LayerEntry>,
     /// A darker band along the bottom, for walls drawn with a front face.
     /// Absent for a flat, top-down tile.
     #[serde(default)]
@@ -42,6 +44,52 @@ pub struct BaseLayer {
     #[serde(default = "default_true")]
     #[ts(optional)]
     pub dither: Option<bool>,
+    /// The noise's shape; soft when left out.
+    #[serde(default)]
+    #[ts(optional)]
+    pub noise: Option<BaseNoise>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub stretch: Option<Stretch>,
+    /// 0 to 1: how much of the broad light and dark areas to take out, so no
+    /// spot shows in every copy. Fine detail stays.
+    #[serde(default)]
+    #[ts(optional)]
+    pub even: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum BaseNoise {
+    /// Smooth clouds.
+    Soft,
+    /// Sharp light ridges: rock, veins.
+    Ridged,
+    /// Soft clumps with dark creases between: turf, mud, snow.
+    Billow,
+    /// Rounded lumps, one to a cell: pebbled ground.
+    Cellular,
+}
+
+/// Noise drawn out along one axis: sand ripples, wood, strata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Stretch {
+    pub axis: Axis,
+    /// How many times longer than wide, a whole number so it wraps.
+    pub by: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ScatterShape {
+    Leaf,
+    Petal,
+    Twig,
+    Chip,
 }
 
 fn default_cells() -> Option<u32> {
@@ -217,6 +265,36 @@ pub enum Layer {
         light: String,
         dark: String,
     },
+    /// Separate rounded stones about `size` across with bare ground between,
+    /// `cells` places for one across the tile: pebbled paths, rubble.
+    Pebbles {
+        cells: u32,
+        size: f32,
+        amount: f32,
+        colors: Vec<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        relief: Option<f32>,
+        #[serde(default)]
+        #[ts(optional)]
+        jitter: Option<f32>,
+    },
+    /// Small flat shapes at every angle: fallen leaves, petals, twigs.
+    Scatter {
+        shape: ScatterShape,
+        colors: Vec<String>,
+        amount: f32,
+        size: f32,
+    },
+    /// A full cover of grass. `colors` run from a blade's root to its tip.
+    Blades {
+        colors: Vec<String>,
+        density: f32,
+        height: f32,
+        #[serde(default)]
+        #[ts(optional)]
+        lean: Option<f32>,
+    },
 }
 
 fn default_crack_width() -> Option<f32> {
@@ -250,7 +328,7 @@ fn color(field: &str, s: &str) -> Result<[u8; 3], String> {
     parse_color(s).ok_or_else(|| format!("{field}: \"{s}\" is not a #rrggbb colour."))
 }
 
-fn range(field: &str, v: f32, lo: f32, hi: f32) -> Result<(), String> {
+pub(super) fn range(field: &str, v: f32, lo: f32, hi: f32) -> Result<(), String> {
     if v.is_finite() && v >= lo && v <= hi {
         Ok(())
     } else {
@@ -274,7 +352,7 @@ fn unit(field: &str, v: Option<f32>) -> Result<(), String> {
     v.map_or(Ok(()), |v| range(field, v, 0.0, 1.0))
 }
 
-fn range_u(field: &str, v: u32, lo: u32, hi: u32) -> Result<(), String> {
+pub(super) fn range_u(field: &str, v: u32, lo: u32, hi: u32) -> Result<(), String> {
     range(field, v as f32, lo as f32, hi as f32)
 }
 
@@ -290,12 +368,15 @@ pub fn validate(r: &TextureRecipe) -> Result<(), String> {
     }
     range_u("base.cells", b.cells.unwrap_or(4), 1, 16)?;
     range_u("base.octaves", b.octaves.unwrap_or(3), 1, 4)?;
+    range_u("base.stretch.by", b.stretch.map_or(1, |s| s.by), 1, 8)?;
+    unit("base.even", b.even)?;
     if r.layers.len() > 8 {
         return Err("layers: at most 8.".into());
     }
     for (i, l) in r.layers.iter().enumerate() {
         let p = |f: &str| format!("layers[{i}].{f}");
-        match l {
+        mix::validate(i, &r.layers)?;
+        match &l.layer {
             Layer::Speckle { color: c, amount } => {
                 color(&p("color"), c)?;
                 range(&p("amount"), *amount, 0.0, 0.5)?;
@@ -465,6 +546,48 @@ pub fn validate(r: &TextureRecipe) -> Result<(), String> {
                 color(&p("light"), light)?;
                 color(&p("dark"), dark)?;
             }
+            Layer::Pebbles {
+                cells,
+                size,
+                amount,
+                colors,
+                relief,
+                jitter,
+            } => {
+                range_u(&p("cells"), *cells, 3, 12)?;
+                range(&p("size"), *size, 1.0, 6.0)?;
+                range(&p("amount"), *amount, 0.0, 1.0)?;
+                palette(&p("colors"), colors)?;
+                unit(&p("relief"), *relief)?;
+                unit(&p("jitter"), *jitter)?;
+            }
+            Layer::Scatter {
+                colors,
+                amount,
+                size,
+                ..
+            } => {
+                palette(&p("colors"), colors)?;
+                range(&p("amount"), *amount, 0.0, 1.0)?;
+                range(&p("size"), *size, 1.0, 6.0)?;
+            }
+            Layer::Blades {
+                colors,
+                density,
+                height,
+                lean,
+            } => {
+                palette(&p("colors"), colors)?;
+                if !(2..=4).contains(&colors.len()) {
+                    return Err(format!(
+                        "{}: give 2 to 4 colours, from root to tip.",
+                        p("colors")
+                    ));
+                }
+                range(&p("density"), *density, 0.0, 1.0)?;
+                range(&p("height"), *height, 2.0, 8.0)?;
+                range(&p("lean"), lean.unwrap_or(0.0), -1.0, 1.0)?;
+            }
         }
     }
     if let Some(f) = &r.wall_face {
@@ -485,8 +608,11 @@ mod tests {
                 cells: Some(4),
                 octaves: Some(3),
                 dither: Some(true),
+                noise: None,
+                stretch: None,
+                even: None,
             },
-            layers,
+            layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
         }
     }

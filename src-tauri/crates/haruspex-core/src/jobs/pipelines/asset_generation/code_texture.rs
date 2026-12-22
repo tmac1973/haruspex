@@ -40,6 +40,10 @@ pub trait CodeTextureDraw: Send + Sync {
     /// to measure.
     async fn contrast(&self, tile: &[u8]) -> Result<Option<String>, String>;
 
+    /// `None` when the tile is even, else where a spot shows in every copy and
+    /// how to take it out.
+    async fn repeats(&self, recipe: &Value, tile: &[u8]) -> Result<Option<String>, String>;
+
     /// A new recipe after the judge's no, with what it draws, or `None`.
     /// `preview` is what the judge saw: the tile laid 3×3.
     async fn revise(
@@ -79,6 +83,9 @@ pub const SPRITES_HINT: &str = concat!(
     "them is hard to pick out against the ground."
 );
 
+/// Goes before what the repeat measure found.
+const REPEAT_HINT: &str = "A measure of the tile, to check by eye:";
+
 /// How many times a rejected recipe is rewritten before its tiles are kept
 /// as they are.
 pub const MAX_RECIPE_REVISIONS: u32 = 2;
@@ -108,6 +115,7 @@ async fn for_judge(tile: &[u8], ctx: &CodeTextureContext<'_>) -> Result<Vec<u8>,
 /// The measured check first, then the judge. A tile the sprites vanish into
 /// goes back to the recipe writer with the numbers, without spending a look.
 async fn review(
+    recipe: &Value,
     tile: &[u8],
     shown: &[u8],
     subject: &AssetEntry,
@@ -120,16 +128,24 @@ async fn review(
             reason: blends,
         }));
     }
-    let hint = if ctx.code.with_sprites {
-        format!("{CODE_TEXTURE_HINT} {SPRITES_HINT}")
-    } else {
-        CODE_TEXTURE_HINT.to_string()
-    };
+    let mut hint = CODE_TEXTURE_HINT.to_string();
+    if ctx.code.with_sprites {
+        hint.push_str(&format!(" {SPRITES_HINT}"));
+    }
+    // Only advice: the judge decides whether it shows.
+    let repeats = ctx.code.draw.repeats(recipe, tile).await.map_err(failed)?;
+    if let Some(spot) = &repeats {
+        hint.push_str(&format!(" {REPEAT_HINT} {spot}"));
+    }
     let judged = maybe_judge(subject, shown, &ctx.deps.judge, false, Some(&hint)).await?;
     if let Some(why) = &judged.unavailable {
         degraded.push(judge_unavailable(why));
     }
-    Ok(judged.verdict)
+    let mut verdict = judged.verdict;
+    if let (Some(v), Some(spot)) = (verdict.as_mut().filter(|v| !v.ok), repeats) {
+        v.reason.push_str(&format!(" Measured: {spot}"));
+    }
+    Ok(verdict)
 }
 
 /// Render a recipe's tiles and write them; the base tile.
@@ -207,7 +223,7 @@ pub async fn run_code_texture(index: usize, ctx: &CodeTextureContext<'_>) -> Res
                 None => entry.clone(),
             };
             let shown = for_judge(&first, ctx).await?;
-            let verdict = review(&first, &shown, &subject, ctx, &mut degraded).await?;
+            let verdict = review(&recipe, &first, &shown, &subject, ctx, &mut degraded).await?;
             let base = |status: EntryStatus, reason: Option<String>| {
                 let mut o = outcome(status, attempt, Some(seed as u64), degraded.clone(), reason);
                 o.code_drawn = Some(true);
@@ -283,6 +299,7 @@ mod tests {
     struct FakeDraw {
         contrast: Contrast,
         revise: Revise,
+        repeats: Option<String>,
         renders: Mutex<Vec<(Value, u32)>>,
         previews: Mutex<Vec<Vec<u8>>>,
         contrasts: Mutex<usize>,
@@ -295,6 +312,7 @@ mod tests {
             Self {
                 contrast: Box::new(|_| None),
                 revise: Box::new(|_| None),
+                repeats: None,
                 renders: Mutex::default(),
                 previews: Mutex::default(),
                 contrasts: Mutex::default(),
@@ -331,6 +349,10 @@ mod tests {
                 *c
             };
             Ok((self.contrast)(n))
+        }
+
+        async fn repeats(&self, _: &Value, _: &[u8]) -> Result<Option<String>, String> {
+            Ok(self.repeats.clone())
         }
 
         async fn revise(
@@ -474,6 +496,28 @@ mod tests {
         let renders = draw.renders.lock_or_recover();
         assert_eq!(renders.len(), 2);
         assert_eq!(renders[1].0, revised);
+    }
+
+    #[tokio::test]
+    async fn tells_the_judge_and_the_reviser_of_a_spot_that_repeats() {
+        let turns = FakeTurns::new(true)
+            .call(verdict(false, "a dark patch."))
+            .call(verdict(true, ""));
+        let h = judging(turns);
+        let draw = FakeDraw {
+            repeats: Some("A darker spot near the top left.".into()),
+            revise: revising("", recipe()),
+            ..FakeDraw::default()
+        };
+        let o = &run(&h, &draw, &spec_of(vec![texture(0)])).await[0].outcome;
+        // Advice only: the judge's yes stands, with the spot still there.
+        assert_eq!((o.status, o.attempts), (EntryStatus::Done, 2));
+        let seen = h.turns.seen();
+        assert!(seen[0].prompt.contains("A darker spot near the top left."));
+        assert_eq!(
+            draw.revisions.lock_or_recover()[0].1,
+            "a dark patch. Measured: A darker spot near the top left."
+        );
     }
 
     #[tokio::test]

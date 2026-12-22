@@ -5,17 +5,22 @@
 //! material and layers from a fixed set (`recipe.rs`), each periodic over the
 //! tile (`noise.rs`, `layers.rs`), so the result is flat, top-down, and tiles
 //! by construction. Variants are the same recipe at other seeds: the details
-//! move, the material does not, so any two can sit side by side.
+//! move and the material does not. What crosses an edge is the same in all of
+//! them (`join.rs`), so any two can sit side by side.
 //!
 //! Prototyped in `plan/misc_futures/phase-17-prototype/`.
 
 pub mod drawn;
 pub mod edit;
 pub mod guide;
+pub mod join;
 pub mod layers;
+pub mod mix;
+pub mod natural;
 pub mod noise;
 pub mod presets;
 pub mod recipe;
+pub mod repeat;
 pub mod shade;
 pub mod transition;
 pub mod transition_map;
@@ -78,15 +83,14 @@ pub fn render(
             "Variants must be 1 to {MAX_VARIANTS}, not {variants}."
         ));
     }
-    Ok((0..variants)
-        .map(|k| {
-            let mut img = layers::draw(r, size, noise::variant_seed(seed, k));
-            if !palette.is_empty() {
-                quantize_to(&mut img, palette);
-            }
-            img
-        })
-        .collect())
+    let seeds = (0..variants).map(|k| noise::variant_seed(seed, k));
+    let mut tiles = layers::draw_variants(r, size, seeds);
+    if !palette.is_empty() {
+        tiles
+            .iter_mut()
+            .for_each(|img| _ = quantize_to(img, palette));
+    }
+    Ok(tiles)
 }
 
 #[cfg(test)]
@@ -101,13 +105,16 @@ mod tests {
             cells: Some(4),
             octaves: Some(3),
             dither: Some(true),
+            noise: None,
+            stretch: None,
+            even: None,
         }
     }
 
     fn with(layers: Vec<Layer>) -> TextureRecipe {
         TextureRecipe {
             base: base(),
-            layers,
+            layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
         }
     }
@@ -359,6 +366,104 @@ mod tests {
         }
     }
 
+    /// Parsed from JSON, as a model writes them.
+    fn read_layers(layers: serde_json::Value) -> TextureRecipe {
+        serde_json::from_value(serde_json::json!({
+            "base": { "ramp": ["#2a2a2d", "#34343a", "#3e3e44"] }, "layers": layers
+        }))
+        .unwrap()
+    }
+
+    /// The seam against the interior, over 20 seeds. `patterned` as in
+    /// [`every_layer_tiles_at_every_size`].
+    fn assert_tiles(name: &str, r: &TextureRecipe, n: u32, patterned: bool) {
+        let (mut seams, mut inners) = (0.0, 0.0);
+        for seed in 1..=20 {
+            let img = &render(r, n, seed, 1, &[]).unwrap()[0];
+            for vertical in [false, true] {
+                let (s, i, worst) = seam_and_interior(img, vertical);
+                seams += s;
+                inners += if patterned { worst } else { i };
+            }
+        }
+        assert!(
+            seams <= inners * 1.25 + 1.0,
+            "{name} at {n}px: seam {seams:.0} against {inners:.0}"
+        );
+    }
+
+    #[test]
+    fn natural_ground_tiles_at_every_size() {
+        use serde_json::json;
+        let mut cases = vec![
+            (
+                "pebbles",
+                read_layers(json!([{ "type": "pebbles", "cells": 6, "size": 4,
+                "amount": 0.8, "colors": ["#b89a2e", "#8f7a2a"], "relief": 0.5, "jitter": 1 }])),
+            ),
+            (
+                "blades",
+                read_layers(json!([{ "type": "blades", "density": 0.5, "height": 6,
+                "colors": ["#103010", "#206020", "#40a040"], "lean": 0.5 }])),
+            ),
+        ];
+        for shape in ["leaf", "petal", "twig", "chip"] {
+            cases.push((
+                shape,
+                read_layers(json!([{ "type": "scatter", "shape": shape,
+                "colors": ["#b89a2e", "#8f7a2a"], "amount": 0.6, "size": 5 }])),
+            ));
+        }
+        for noise in ["soft", "ridged", "billow", "cellular"] {
+            for axis in ["x", "y"] {
+                let mut r = read_layers(json!([]));
+                r.base = serde_json::from_value(json!({
+                    "ramp": ["#202020", "#808080", "#e0e0e0"], "noise": noise,
+                    "stretch": { "axis": axis, "by": 3 }, "even": 0.7
+                }))
+                .unwrap();
+                cases.push((noise, r));
+            }
+        }
+        for (name, r) in &cases {
+            for n in [16, 32, 64] {
+                assert_tiles(name, r, n, false);
+            }
+        }
+    }
+
+    #[test]
+    fn every_layer_still_tiles_when_mixed() {
+        use serde_json::json;
+        let stones = json!({ "type": "stones", "cells": 4, "gap": 1, "colors": ["#7a746c"],
+            "mortar": "#3a3632" });
+        let mixes = [
+            json!({ "opacity": 0.5 }),
+            json!({ "blend": "overlay" }),
+            json!({ "warp": 0.7 }),
+            json!({ "mask": { "in": "gaps", "of": 0 } }),
+            json!({ "mask": { "in": "cells", "of": 0, "share": 0.5 } }),
+            json!({ "mask": { "in": "edges", "of": 0, "width": 2 } }),
+            json!({ "mask": { "in": "noise", "cells": 4, "above": 0.5, "soft": 0.2 } }),
+        ];
+        std::thread::scope(|scope| {
+            for (name, layer) in every_layer() {
+                let (stones, mixes) = (&stones, &mixes);
+                scope.spawn(move || {
+                    for mix in mixes {
+                        let mut mixed = serde_json::to_value(&layer).unwrap();
+                        let more = mix.as_object().unwrap().clone();
+                        mixed.as_object_mut().unwrap().extend(more);
+                        let r = read_layers(json!([stones, mixed]));
+                        for n in [16, 32, 64] {
+                            assert_tiles(&format!("{name} with {mix}"), &r, n, true);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     #[test]
     fn a_wall_face_still_tiles_across() {
         // A wall with a front face repeats along a wall, not up it.
@@ -466,7 +571,8 @@ mod tests {
             step: 99.0,
             width: None,
             color: "#000000".into(),
-        }];
+        }
+        .into()];
         assert!(render(&r, 32, 1, 1, &[])
             .unwrap_err()
             .contains("layers[0].step"));
@@ -511,7 +617,8 @@ mod tests {
     fn the_example_recipes_parse_and_render() {
         let shaded = fixture_recipes(include_str!("fixtures/shaded-recipes.json"));
         let new = fixture_recipes(include_str!("fixtures/new-layer-recipes.json"));
-        for (name, r) in shaded.into_iter().chain(new) {
+        let mixed = fixture_recipes(include_str!("fixtures/mixed-recipes.json"));
+        for (name, r) in shaded.into_iter().chain(new).chain(mixed) {
             render(&r, 32, 1, 4, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
@@ -586,6 +693,7 @@ mod tests {
         recipes.extend(fixture_recipes(include_str!(
             "fixtures/new-layer-recipes.json"
         )));
+        recipes.extend(fixture_recipes(include_str!("fixtures/mixed-recipes.json")));
         let (n, scale) = (32u32, 6u32);
         let t = n * scale;
         let cols = 4u32;

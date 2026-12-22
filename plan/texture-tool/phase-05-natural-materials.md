@@ -34,7 +34,7 @@ visible grid. The tool measures repeats and says where they are.
    - `pebbles { cells: 3–12, size: 1–6, amount: 0–1, colors, relief?, jitter? }`
      — separate rounded stones with ground between. Has cells.
    - `scatter { shape: "leaf" | "petal" | "twig" | "chip", colors: 1–6,
-     amount: 0–1, size: 1–6 }` — small shapes at random angles, with a darker
+amount: 0–1, size: 1–6 }` — small shapes at random angles, with a darker
      lower edge.
    - `blades { colors: 2–4, density: 0–1, height: 2–8, lean: -1–1 }` — a full
      cover of grass, drawn back to front, dark at the root.
@@ -75,3 +75,31 @@ As phase 01, plus `prototype-pixels.json` unchanged.
 ## Rollback
 
 Revert the commit. The measure is advice, so nothing depends on it.
+
+## As built
+
+- The three layers are in `natural.rs`. Which squares hold an item follows a
+  low-discrepancy sequence: a random pick still clumped.
+- The repeat measure is the spot's lightness **against the tile's fine
+  contrast** (0.75 of it, and at least 0.045). Lightness alone, as planned,
+  can't tell the phase 05 grass (0.037) from the phase 05 cobbles (0.038).
+- The phase 05 grass is **not** flagged, against step 7. Its repeat is faint,
+  and a line below it flags one in four tiles of the "cobbles" preset, which
+  would send a model redrawing good tiles. The phase 10 dirt and turf are.
+- `cobbles`, `cracked earth` and `water` are flagged at one seed in 20, so the
+  test allows one.
+- Fixtures for both phases are in `fixtures/mixed-recipes.json`.
+- "lava crust" is a 27th preset. Live, the model wrote its own lava, found the
+  cracks too wide or too sparse, and redrew it up to 30 times. The guide now
+  says that a crack is never under a pixel wide and that `coverage` 0 is the
+  usual choice. What repeats is said of a first draw only, and a redraw's
+  result says to keep it after three changes. Then 8 of 8 sessions finished in
+  5 calls or fewer.
+- Added after Tim saw the sheet: any two variants of a texture now join. Each
+  used to wrap onto itself only, so mixed on a map they cut stones and cracks
+  in half. What crosses an edge is now the first variant's in all of them
+  (`join.rs`). First variants draw as before; the others changed, so the
+  prototype pixel record was rewritten for those.
+- A variant spreads its own stones and cracks evenly over what the edges leave
+  free. Placed at random they crowded into knots, and with few cells most fell
+  back to the first variant's places, so lava showed rows of bright junctions.

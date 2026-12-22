@@ -47,8 +47,8 @@ and bent out of its straight lines.
      optionally a random share of them;
    - `{ "in": "edges", "of": 0, "width": 2 }` — a band inside each cell;
    - `{ "in": "noise", "cells": 4, "above": 0.6, "soft": 0.1 }` — patches.
-   `invert: true` works with each. `of` must be an earlier layer that has
-   cells, or the recipe is refused by name.
+     `invert: true` works with each. `of` must be an earlier layer that has
+     cells, or the recipe is refused by name.
 6. **Warp** moves each pixel's sample by a periodic noise field of up to
    `4 × warp` design pixels, wrapping, with nearest sampling. It moves the
    layer's colour, coverage and cell ids together, so a mask still fits.
@@ -78,3 +78,14 @@ As phase 01, plus `prototype-pixels.json` unchanged.
 
 Revert the commit. A recipe saved with mix fields is then refused by name, and
 can be drawn again without them.
+
+## As built
+
+- The mix types, their checks and the drawing are all in `mix.rs`; `layers.rs`
+  only returns each layer's cells.
+- `cracks` can be named by a `gaps` or an `edges` mask, and `grid` by all of
+  them. `of` a layer drawn with no gap is refused too.
+- Coverage is the alpha of the layer's copy. A crack's lit lip isn't covered,
+  so it is mixed in as `normal` whatever the blend.
+- The "mossy cobbles" preset keeps its moss in one layer, so "darker moss" is
+  one change.

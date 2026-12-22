@@ -1,0 +1,9 @@
+{
+  "mossy cobbles": {"base":{"ramp":["#3a3a38","#444441"],"cells":6},"layers":[{"type":"stones","cells":5,"gap":1,"colors":["#7d7d78","#8a8a84"],"mortar":"#3b4030","relief":0.6},{"type":"speckle","color":"#4e6a34","amount":0.5,"mask":{"in":"gaps","of":0}}]},
+  "sooty brick": {"base":{"ramp":["#6e4034","#784638"]},"layers":[{"type":"bricks","w":8,"h":4,"gap":1,"offset":true,"colors":["#9c4a38","#8b4031"],"mortar":"#b0a493"},{"type":"blotches","color":"#4a4440","cells":5,"threshold":0.5,"blend":"multiply","opacity":0.5}]},
+  "gilded tiles": {"base":{"ramp":["#5c5b57","#66655f"]},"layers":[{"type":"hex","size":8,"gap":1,"colors":["#8f8a80"],"mortar":"#4a4640"},{"type":"grid","step":2,"width":4,"color":"#c8a040","mask":{"in":"cells","of":0,"share":0.3}}]},
+  "chipped planks": {"base":{"ramp":["#5a3a22","#6b4529"]},"layers":[{"type":"planks","axis":"x","w":8,"len":32,"gap":1,"colors":["#8a5a34"],"seam":"#3a2414"},{"type":"speckle","color":"#c09060","amount":0.4,"mask":{"in":"edges","of":0,"width":1}}]},
+  "wavy sand": {"base":{"ramp":["#d0b67f","#e0c893"],"noise":"ridged","stretch":{"axis":"x","by":4},"even":0.8},"layers":[{"type":"stripes","axis":"x","pos":12,"width":2,"color":"#c2a76f","warp":0.6,"opacity":0.4,"mask":{"in":"noise","cells":4,"above":0.4,"soft":0.2,"invert":true}}]},
+  "leafy pebbles": {"base":{"ramp":["#5e452e","#74573c"],"noise":"cellular","even":1},"layers":[{"type":"pebbles","cells":6,"size":4,"amount":0.7,"colors":["#8b8780","#99958d"],"relief":0.5,"jitter":0.5},{"type":"scatter","shape":"leaf","colors":["#a35a26","#96682c"],"amount":0.3,"size":5,"mask":{"in":"cells","of":0,"invert":true}}]},
+  "tall grass": {"base":{"ramp":["#2f5522","#3a662a"],"noise":"billow"},"layers":[{"type":"blades","colors":["#335a25","#508038","#74a64e"],"density":0.5,"height":7,"lean":-0.4}]}
+}

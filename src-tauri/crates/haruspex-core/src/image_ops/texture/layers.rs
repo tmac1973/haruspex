@@ -6,8 +6,14 @@
 
 use image::{Rgba, RgbaImage};
 
-use super::noise::{cell_len, cell_of, count_for, fbm, worley, worley_ids, Rng};
-use super::recipe::{parse_color, Axis, Layer, TextureRecipe, DESIGN_SIZE};
+use super::join::{self, Cells};
+use super::mix::Area;
+use super::natural;
+use super::noise::{
+    blur, cell_len, cell_of, count_for, fbm, fbm_shaped, lumps, normalize, variant_seed, worley,
+    worley_ids, Field, Rng,
+};
+use super::recipe::{parse_color, Axis, BaseLayer, BaseNoise, Layer, TextureRecipe, DESIGN_SIZE};
 use super::shade::{jitter_cells, relief_cut, relief_raised, NONE};
 
 const BAYER: [[f32; 4]; 4] = [
@@ -17,30 +23,70 @@ const BAYER: [[f32; 4]; 4] = [
     [15.0, 7.0, 13.0, 5.0],
 ];
 
-fn rgb(s: &str) -> [u8; 3] {
+/// Where the seeds of the layers' masks and warps start, clear of the
+/// variants' and a transition border's.
+const MIX_SEEDS: u32 = 1000;
+
+pub(super) fn rgb(s: &str) -> [u8; 3] {
     // Validated before drawing; mid-grey only if a caller skipped that.
     parse_color(s).unwrap_or([128, 128, 128])
 }
 
-fn put(img: &mut RgbaImage, x: u32, y: u32, c: [u8; 3]) {
+pub(super) fn put(img: &mut RgbaImage, x: u32, y: u32, c: [u8; 3]) {
     img.put_pixel(x, y, Rgba([c[0], c[1], c[2], 255]));
 }
 
 /// Scale a 32-pixel-tile measure to the tile drawn, keeping at least `min`.
-fn scaled(v: f32, n: u32, min: f32) -> f32 {
+pub(super) fn scaled(v: f32, n: u32, min: f32) -> f32 {
     (v * n as f32 / DESIGN_SIZE).max(min)
+}
+
+/// The base's height, 0..1: which shade of its ramp each pixel takes.
+fn base_field(rng: &mut Rng, n: u32, b: &BaseLayer) -> Field {
+    join::field(rng, n, |rng| lone_base_field(rng, n, b))
+}
+
+fn lone_base_field(rng: &mut Rng, n: u32, b: &BaseLayer) -> Field {
+    let (c, octaves) = (b.cells.unwrap_or(4), b.octaves.unwrap_or(3));
+    // Along the stretch the cells stay as wide; across it there are more.
+    let cells = match b.stretch {
+        Some(s) if s.axis == Axis::X => [c, c * s.by],
+        Some(s) => [c * s.by, c],
+        None => [c, c],
+    };
+    let mut field = match b.noise.unwrap_or(BaseNoise::Soft) {
+        BaseNoise::Soft => fbm_shaped(rng, n, cells, octaves, |v| v),
+        BaseNoise::Ridged => fbm_shaped(rng, n, cells, octaves, |v| {
+            (1.0 - (2.0 * v - 1.0).abs()).powi(2)
+        }),
+        BaseNoise::Billow => fbm_shaped(rng, n, cells, octaves, |v| (2.0 * v - 1.0).abs().sqrt()),
+        BaseNoise::Cellular => {
+            let mut f = lumps(rng, n, cells);
+            // Finer octaves roughen the lumps rather than add smaller ones.
+            if octaves > 1 {
+                let fine = fbm_shaped(rng, n, cells.map(|c| c * 2), octaves - 1, |v| v);
+                f.iter_mut().zip(fine).for_each(|(v, g)| *v += 0.35 * g);
+                normalize(&mut f);
+            }
+            f
+        }
+    };
+    if let Some(even) = b.even.filter(|e| *e > 0.0) {
+        let broad = blur(&field, n, n / 4);
+        field
+            .iter_mut()
+            .zip(broad)
+            .for_each(|(v, b)| *v -= even * b);
+        normalize(&mut field);
+    }
+    field
 }
 
 fn base(img: &mut RgbaImage, rng: &mut Rng, r: &TextureRecipe) {
     let n = img.width();
     let ramp: Vec<[u8; 3]> = r.base.ramp.iter().map(|c| rgb(c)).collect();
     let k = (ramp.len() - 1) as f32;
-    let field = fbm(
-        rng,
-        n,
-        r.base.cells.unwrap_or(4),
-        r.base.octaves.unwrap_or(3),
-    );
+    let field = base_field(rng, n, &r.base);
     let dither = r.base.dither.unwrap_or(true);
     for y in 0..n {
         for x in 0..n {
@@ -58,52 +104,73 @@ fn base(img: &mut RgbaImage, rng: &mut Rng, r: &TextureRecipe) {
     }
 }
 
+/// A colour for each cell of a layer.
+struct Shades {
+    own: Vec<[u8; 3]>,
+    /// The first variant's, for the cells that cross an edge.
+    first: Option<Vec<[u8; 3]>>,
+}
+
+impl Shades {
+    /// One for each of `cells`, picked at random from `colors`.
+    fn pick(rng: &mut Rng, colors: &[String], cells: u32) -> Self {
+        let shades: Vec<[u8; 3]> = colors.iter().map(|c| rgb(c)).collect();
+        let (own, first) = rng.both(|rng| {
+            (0..cells)
+                .map(|_| shades[rng.below(shades.len())])
+                .collect()
+        });
+        Self { own, first }
+    }
+
+    fn of(&self, cells: &Cells, id: u32) -> [u8; 3] {
+        match (&self.first, cells.first(id)) {
+            (Some(first), Some(id)) => first[id as usize],
+            _ => self.own[id as usize],
+        }
+    }
+}
+
 /// Fill each cell with its colour, half and half with the base under it so
-/// the material's grain shows through; [`NONE`] pixels take `gap`. `colour`
-/// picks a cell's colour from its id. Then jitter and relief, when asked for.
+/// the material's grain shows through; [`NONE`] pixels take `gap`. Then jitter
+/// and relief, when asked for. `first` is the first variant's cells, for any
+/// variant after it.
 #[allow(clippy::too_many_arguments)]
 fn paint_cells(
     img: &mut RgbaImage,
     rng: &mut Rng,
-    cell: &[u32],
-    colour: impl Fn(u32) -> [u8; 3],
+    cell: Vec<u32>,
+    first: Option<&[u32]>,
+    shades: &Shades,
     gap: [u8; 3],
     relief: Option<f32>,
     jitter: Option<f32>,
-) {
+) -> Cells {
     let n = img.width();
+    let cells = Cells::new(cell, first, n, rng.margin);
     let mix = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
-    for y in 0..n {
-        for x in 0..n {
-            let id = cell[(y * n + x) as usize];
-            if id == NONE {
-                put(img, x, y, gap);
-            } else {
-                let p = img.get_pixel(x, y).0;
-                let s = colour(id);
-                put(
-                    img,
-                    x,
-                    y,
-                    [mix(p[0], s[0]), mix(p[1], s[1]), mix(p[2], s[2])],
-                );
-            }
+    for (i, id) in (0u32..).zip(&cells.id) {
+        let (x, y) = (i % n, i / n);
+        if *id == NONE {
+            put(img, x, y, gap);
+        } else {
+            let p = img.get_pixel(x, y).0;
+            let s = shades.of(&cells, *id);
+            put(
+                img,
+                x,
+                y,
+                [mix(p[0], s[0]), mix(p[1], s[1]), mix(p[2], s[2])],
+            );
         }
     }
     if let Some(j) = jitter.filter(|j| *j > 0.0) {
-        jitter_cells(img, cell, j, rng);
+        jitter_cells(img, &cells, first, j, rng);
     }
     if let Some(r) = relief.filter(|r| *r > 0.0) {
-        relief_raised(img, cell, r);
+        relief_raised(img, &cells.id, r);
     }
-}
-
-/// One colour per cell id, picked at random from `colors`.
-fn cell_colours(rng: &mut Rng, colors: &[String], cells: usize) -> Vec<[u8; 3]> {
-    let shades: Vec<[u8; 3]> = colors.iter().map(|c| rgb(c)).collect();
-    (0..cells)
-        .map(|_| shades[rng.below(shades.len())])
-        .collect()
+    cells
 }
 
 /// Herringbone: the brick a unit square belongs to. Bricks are 2×1 units at
@@ -126,8 +193,13 @@ fn herringbone_brick(cx: i64, cy: i64) -> ((i64, i64), bool) {
     unreachable!("the herringbone lattice covers every unit square")
 }
 
-fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
+/// Paint one layer. Returns the cell each pixel is in, for a layer made of
+/// cells or lines, so that a later layer can be kept to them. `first` is the
+/// first variant's, for any variant after it.
+fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer, first: Option<&[u32]>) -> Option<Cells> {
     let n = img.width();
+    let margin = rng.margin;
+    let named = |id: Vec<u32>| Some(Cells::new(id, first, n, margin));
     match l {
         Layer::Speckle { color, amount } => {
             let c = rgb(color);
@@ -138,6 +210,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
+            None
         }
         Layer::Cracks {
             color,
@@ -162,6 +235,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
             if let Some(r) = relief.filter(|r| *r > 0.0) {
                 relief_cut(img, &groove, r);
             }
+            named(groove.iter().map(|g| if *g { NONE } else { 0 }).collect())
         }
         Layer::Blotches {
             color,
@@ -183,6 +257,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
             if let Some(r) = relief.filter(|r| *r > 0.0) {
                 relief_raised(img, &patch, r);
             }
+            None
         }
         Layer::Bricks {
             w,
@@ -202,9 +277,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                 rows -= 1;
             }
             let gap = scaled(*gap, n, 0.0).round() as u32;
-            let shades: Vec<[u8; 3]> = colors.iter().map(|c| rgb(c)).collect();
-            let ids: Vec<usize> = (0..cols * rows).map(|_| rng.below(shades.len())).collect();
-            let m = rgb(mortar);
+            let shades = Shades::pick(rng, colors, cols * rows);
             let brick_w = n / cols;
             let mut cell = vec![NONE; (n * n) as usize];
             for y in 0..n {
@@ -217,30 +290,21 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                 };
                 for x in 0..n {
                     let (col, ox) = cell_of((x + shift) % n, n, cols);
-                    if oy < gap || ox < gap {
-                        put(img, x, y, m);
-                    } else {
+                    if oy >= gap && ox >= gap {
                         cell[(y * n + x) as usize] = row * cols + col;
-                        let p = img.get_pixel(x, y).0;
-                        let s = shades[ids[(row * cols + col) as usize]];
-                        // Half the brick's own colour, half the base under it,
-                        // so the material's grain shows through.
-                        let mix = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
-                        put(
-                            img,
-                            x,
-                            y,
-                            [mix(p[0], s[0]), mix(p[1], s[1]), mix(p[2], s[2])],
-                        );
                     }
                 }
             }
-            if let Some(j) = jitter.filter(|j| *j > 0.0) {
-                jitter_cells(img, &cell, j, rng);
-            }
-            if let Some(r) = relief.filter(|r| *r > 0.0) {
-                relief_raised(img, &cell, r);
-            }
+            Some(paint_cells(
+                img,
+                rng,
+                cell,
+                first,
+                &shades,
+                rgb(mortar),
+                *relief,
+                *jitter,
+            ))
         }
         Layer::Stripes {
             axis,
@@ -278,6 +342,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     put(img, x, y, c);
                 }
             }
+            None
         }
         Layer::Waves {
             color,
@@ -300,18 +365,24 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
+            None
         }
         Layer::Grid { step, width, color } => {
             let c = rgb(color);
             let count = count_for(n, scaled(*step, n, 2.0));
             let w = scaled(width.unwrap_or(1.0), n, 1.0).round() as u32;
+            let mut cell = vec![NONE; (n * n) as usize];
             for y in 0..n {
                 for x in 0..n {
-                    if cell_of(x, n, count).1 < w || cell_of(y, n, count).1 < w {
+                    let ((col, ox), (row, oy)) = (cell_of(x, n, count), cell_of(y, n, count));
+                    if ox < w || oy < w {
                         put(img, x, y, c);
+                    } else {
+                        cell[(y * n + x) as usize] = row * count + col;
                     }
                 }
             }
+            named(cell)
         }
         Layer::Planks {
             axis,
@@ -328,9 +399,24 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
             let segs = count_for(n, scaled(*len, n, 2.0));
             // Each row's ends move by a whole number of pixels, so they
             // stagger and still wrap.
-            let shift: Vec<u32> = (0..rows).map(|_| rng.below(n as usize) as u32).collect();
-            let shades = cell_colours(rng, colors, (rows * segs) as usize);
+            let (mut shift, first_shift) = rng.both(|rng| {
+                (0..rows)
+                    .map(|_| rng.below(n as usize) as u32)
+                    .collect::<Vec<u32>>()
+            });
+            let shades = Shades::pick(rng, colors, rows * segs);
             let gap = scaled(*gap, n, 0.0).round() as u32;
+            // One board has to cross the edge, as it does in the first variant;
+            // a row that would end there keeps the first variant's ends.
+            for (own, first) in shift.iter_mut().zip(first_shift.into_iter().flatten()) {
+                let ends = |shift: u32| {
+                    let (seg, ox) = cell_of(shift % n, n, segs);
+                    ox < gap.max(1) || cell_of((shift + n - 1) % n, n, segs).0 != seg
+                };
+                if margin > 0 || ends(*own) || ends(first) {
+                    *own = first;
+                }
+            }
             let grain = grain.unwrap_or(0.0);
             let streaks = (grain > 0.0).then(|| fbm(rng, n, 8, 2));
             let mut cell = vec![NONE; (n * n) as usize];
@@ -353,15 +439,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
-            paint_cells(
-                img,
-                rng,
-                &cell,
-                |id| shades[id as usize],
-                rgb(seam),
-                None,
-                *jitter,
-            );
+            let cells = paint_cells(img, rng, cell, first, &shades, rgb(seam), None, *jitter);
             for (i, d) in dark.iter().enumerate() {
                 if *d > 0.0 {
                     let (x, y) = (i as u32 % n, i as u32 / n);
@@ -371,8 +449,9 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                 }
             }
             if let Some(r) = relief.filter(|r| *r > 0.0) {
-                relief_raised(img, &cell, r);
+                relief_raised(img, &cells.id, r);
             }
+            Some(cells)
         }
         Layer::Stones {
             cells,
@@ -383,20 +462,21 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
             jitter,
         } => {
             let (f1, f2, ids) = worley_ids(rng, n, *cells);
-            let shades = cell_colours(rng, colors, (*cells * *cells) as usize);
+            let shades = Shades::pick(rng, colors, cells * cells);
             let gap = scaled(*gap, n, 0.0).max(0.6);
             let cell: Vec<u32> = (0..(n * n) as usize)
                 .map(|i| if f2[i] - f1[i] < gap { NONE } else { ids[i] })
                 .collect();
-            paint_cells(
+            Some(paint_cells(
                 img,
                 rng,
-                &cell,
-                |id| shades[id as usize],
+                cell,
+                first,
+                &shades,
                 rgb(mortar),
                 *relief,
                 *jitter,
-            );
+            ))
         }
         Layer::Hex {
             size,
@@ -425,7 +505,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     })
                 })
                 .collect();
-            let shades = cell_colours(rng, colors, centres.len());
+            let shades = Shades::pick(rng, colors, centres.len() as u32);
             let wrap = |d: f32| {
                 let d = d.abs();
                 d.min(nf - d)
@@ -452,15 +532,16 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
-            paint_cells(
+            Some(paint_cells(
                 img,
                 rng,
-                &cell,
-                |id| shades[id as usize],
+                cell,
+                first,
+                &shades,
                 rgb(mortar),
                 *relief,
                 *jitter,
-            );
+            ))
         }
         Layer::Herringbone {
             w,
@@ -491,17 +572,18 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     cell[(y * n + x) as usize] = id as u32;
                 }
             }
-            let ids = (units * units * 2) as usize;
-            let shades = cell_colours(rng, colors, ids);
-            paint_cells(
+            let ids = (units * units * 2) as u32;
+            let shades = Shades::pick(rng, colors, ids);
+            Some(paint_cells(
                 img,
                 rng,
-                &cell,
-                |id| shades[id as usize],
+                cell,
+                first,
+                &shades,
                 rgb(mortar),
                 *relief,
                 *jitter,
-            );
+            ))
         }
         Layer::Tufts {
             color,
@@ -512,13 +594,28 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
             let (c, tip) = (rgb(color), light.as_deref().map(rgb));
             let clumps = (density * (n * n) as f32 / 16.0).round() as u32;
             let h = scaled(*height, n, 1.0).round().max(1.0) as u32;
-            for _ in 0..clumps {
-                let (bx, by) = (rng.below(n as usize) as u32, rng.below(n as usize) as u32);
-                let blades = 2 + rng.below(3) as u32;
-                for b in 0..blades {
-                    // Side by side, each leaning a pixel or not at its tip.
+            // Where a clump stands, and how each blade leans: a pixel or not
+            // at its tip.
+            let clumps = join::placed(
+                rng,
+                |rng| {
+                    (0..clumps)
+                        .map(|_| {
+                            let at = (rng.below(n as usize) as u32, rng.below(n as usize) as u32);
+                            let blades = 2 + rng.below(3);
+                            let lean = (0..blades).map(|_| rng.below(3) as u32).collect();
+                            (at, lean)
+                        })
+                        .collect::<Vec<((u32, u32), Vec<u32>)>>()
+                },
+                |((x, y), _)| {
+                    *x < 3 + margin || x + 4 + margin >= n || *y < h + margin || y + margin >= n
+                },
+            );
+            for ((bx, by), leans) in &clumps {
+                let blades = leans.len() as u32;
+                for (b, lean) in (0u32..).zip(leans) {
                     let x = (bx + b + n - blades / 2) % n;
-                    let lean = rng.below(3) as u32;
                     for t in 0..h {
                         let y = (by + n - t) % n;
                         let top = t + 1 == h;
@@ -527,6 +624,7 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
+            None
         }
         Layer::Bevel { step, light, dark } => {
             let (lc, dc) = (rgb(light), rgb(dark));
@@ -551,18 +649,110 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer) {
                     }
                 }
             }
+            None
+        }
+        Layer::Pebbles {
+            cells,
+            size,
+            amount,
+            colors,
+            relief,
+            jitter,
+        } => Some(natural::pebbles(
+            img, rng, first, *cells, *size, *amount, colors, *relief, *jitter,
+        )),
+        Layer::Scatter {
+            shape,
+            colors,
+            amount,
+            size,
+        } => {
+            natural::scatter(img, rng, *shape, colors, *amount, *size);
+            None
+        }
+        Layer::Blades {
+            colors,
+            density,
+            height,
+            lean,
+        } => {
+            natural::blades(img, rng, colors, *density, *height, lean.unwrap_or(0.0));
+            None
         }
     }
+}
+
+/// What the first variant leaves for the others, so that they agree with it
+/// along their edges.
+struct First {
+    seed: u64,
+    /// Where its random numbers were at the start of each layer.
+    starts: Vec<u64>,
+    /// Each layer's cells, before any warp.
+    cells: Vec<Option<Vec<u32>>>,
 }
 
 /// Draw `r` at `n`×`n` from `seed`. Unvalidated recipes are drawn as best
 /// they can be; `validate` is the gate.
 pub fn draw(r: &TextureRecipe, n: u32, seed: u64) -> RgbaImage {
+    draw_one(r, n, seed, None).0
+}
+
+/// Draw `r` once from each of `seeds`. The first is as [`draw`] draws it, and
+/// any two can sit side by side.
+pub fn draw_variants(
+    r: &TextureRecipe,
+    n: u32,
+    seeds: impl IntoIterator<Item = u64>,
+) -> Vec<RgbaImage> {
+    let mut first = None;
+    seeds
+        .into_iter()
+        .map(|seed| {
+            let (img, drawn) = draw_one(r, n, seed, first.as_ref());
+            first.get_or_insert(drawn);
+            img
+        })
+        .collect()
+}
+
+fn draw_one(r: &TextureRecipe, n: u32, seed: u64, first: Option<&First>) -> (RgbaImage, First) {
     let mut img = RgbaImage::new(n, n);
     let mut rng = Rng::new(seed);
+    if let Some(first) = first {
+        rng.follow(first.seed);
+    }
     base(&mut img, &mut rng, r);
-    for l in &r.layers {
-        layer(&mut img, &mut rng, l);
+    let mut drawn = First {
+        seed,
+        starts: vec![],
+        cells: vec![],
+    };
+    let mut areas: Vec<Option<Area>> = Vec::with_capacity(r.layers.len());
+    for (i, entry) in (0u32..).zip(&r.layers) {
+        drawn.starts.push(rng.state());
+        if let Some(first) = first {
+            rng.follow(first.starts[i as usize]);
+        }
+        rng.margin = entry.mix.margin(n);
+        let theirs = first.and_then(|f| f.cells[i as usize].as_deref());
+        let mut paint = |img: &mut RgbaImage| {
+            let cells = layer(img, &mut rng, &entry.layer, theirs);
+            drawn.cells.push(cells.as_ref().map(|c| c.id.clone()));
+            cells
+        };
+        let area = match entry.mix.is_plain() {
+            true => paint(&mut img).map(Area::whole),
+            false => {
+                let own = |seed: u64| variant_seed(seed, MIX_SEEDS + i);
+                let mut rng = Rng::new(own(seed));
+                if let Some(first) = first {
+                    rng.follow(own(first.seed));
+                }
+                entry.mix.lay(&mut img, rng, &areas, paint)
+            }
+        };
+        areas.push(area);
     }
     if let Some(face) = &r.wall_face {
         let rows = scaled(face.height, n, 1.0).round() as u32;
@@ -574,12 +764,12 @@ pub fn draw(r: &TextureRecipe, n: u32, seed: u64) -> RgbaImage {
             }
         }
     }
-    img
+    (img, drawn)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::recipe::{BaseLayer, WallFace};
+    use super::super::recipe::WallFace;
     use super::*;
 
     const BLACK: [u8; 3] = [0, 0, 0];
@@ -595,8 +785,11 @@ mod tests {
                 cells: None,
                 octaves: None,
                 dither: Some(false),
+                noise: None,
+                stretch: None,
+                even: None,
             },
-            layers,
+            layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
         }
     }
@@ -618,11 +811,15 @@ mod tests {
                 cells: Some(4),
                 octaves: Some(3),
                 dither: Some(true),
+                noise: None,
+                stretch: None,
+                even: None,
             },
             layers: vec![Layer::Speckle {
                 color: "#ff0000".into(),
                 amount: 0.1,
-            }],
+            }
+            .into()],
             wall_face: None,
         };
         for n in [8, 16, 32, 64] {
@@ -644,6 +841,9 @@ mod tests {
                     cells: Some(4),
                     octaves: Some(2),
                     dither: Some(dither),
+                    noise: None,
+                    stretch: None,
+                    even: None,
                 },
                 layers: vec![],
                 wall_face: None,
