@@ -1,6 +1,6 @@
 [
 	{
-		"match": { "lastUser": "end of the tool-calling budget" },
+		"match": { "lastUser": "kept repeating the same step" },
 		"reply": { "content": "Here is what the searches found so far." }
 	},
 	{

@@ -48,12 +48,12 @@ Turn on Settings → Inference → **Let models use system RAM**, or pick the wi
 
 ## Response length
 
-Settings → Inference → Model defaults limits how much the model writes in one reply, in every tab.
+Settings → Inference → Model defaults limits one reply, in every tab.
 
-- **Max response tokens** — Chat, the Shell's Read-only assistant and jobs (default 8192).
+- **Max response tokens** — Chat, the Shell's Read-only assistant and jobs. The default (8192) grows with a large context, to 32768.
 - **Max response tokens (file writes)** — a chat that writes a file, the Code tab and the Shell's Full access (default 65536).
 
-A reply that hits the limit is reported; no file is half-written.
+A reply that hits it is reported; no file is half-written.
 
 ## Reasoning (thinking)
 

@@ -128,7 +128,7 @@
 	</div>
 	<label
 		class="tokens-row"
-		title="Chat, the Shell's Read-only assistant, jobs and quick one-off replies. Separate from Context Size, which bounds the whole conversation. {MIN_MAX_RESPONSE_TOKENS}–{MAX_MAX_RESPONSE_TOKENS}."
+		title="Chat, the Shell's Read-only assistant, jobs and quick one-off replies. Separate from Context Size, which bounds the whole conversation. At 8192, the default, it grows with a large context, up to 32768. {MIN_MAX_RESPONSE_TOKENS}–{MAX_MAX_RESPONSE_TOKENS}."
 	>
 		<span class="tokens-label">
 			Max response tokens

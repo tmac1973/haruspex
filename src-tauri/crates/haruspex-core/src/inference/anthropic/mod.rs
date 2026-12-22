@@ -70,6 +70,15 @@ fn is_legacy(model: &str) -> bool {
     LEGACY_MARKERS.iter().any(|m| model.contains(m))
 }
 
+/// The most output `model` accepts in `max_tokens`; more is refused with a 400.
+fn max_output_of(model: &str) -> u64 {
+    if is_legacy(model) {
+        64_000
+    } else {
+        128_000
+    }
+}
+
 /// The Messages endpoint for a request URL. Callers build the OpenAI path
 /// (`…/v1/chat/completions`); any other URL is taken as already pointing at
 /// the Messages endpoint.
@@ -117,7 +126,8 @@ pub fn to_messages_request(body: &Value) -> Value {
             .get("max_tokens")
             .or_else(|| body.get("max_completion_tokens"))
             .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_MAX_TOKENS)),
+            .unwrap_or(DEFAULT_MAX_TOKENS)
+            .min(max_output_of(model))),
     );
     if body.get("stream").and_then(Value::as_bool) == Some(true) {
         out.insert("stream".into(), json!(true));

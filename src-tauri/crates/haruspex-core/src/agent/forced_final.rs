@@ -62,6 +62,14 @@ pub async fn request_forced_final_tool(
     Ok(None)
 }
 
+const BUDGET_SPENT_PROMPT: &str = "You have reached the end of the tool-calling budget for this turn. Write the complete final answer now based on everything gathered so far.";
+
+const STUCK_PROMPT: &str = "This turn is being wrapped up because you kept repeating the same step. Do not call a tool. Write the complete final answer now based on everything gathered so far, and say what is not finished.";
+
+/// For a turn that hit no limit: the model must not be told it did, or it
+/// reports a budget the user never set.
+const NO_ANSWER_PROMPT: &str = "[Haruspex check] Your last reply had no answer in it. Do not call a tool in this reply. Write your answer now from everything gathered so far. If the task is not finished, say what is done and what is left.";
+
 /// Tool-less final synthesis call after hitting max iterations or a stuckness stop.
 /// Includes automatic context-overflow retry via `call_model_with_overflow_retry`.
 pub async fn stream_final_synthesis(
@@ -75,7 +83,9 @@ pub async fn stream_final_synthesis(
     let prompt = match (&config.cap_prompts, stop_reason) {
         (Some(p), Some("cost_cap")) => p.cost.clone(),
         (Some(p), Some("max_iterations")) => p.rounds.clone(),
-        _ => "You have reached the end of the tool-calling budget for this turn. Write the complete final answer now based on everything gathered so far.".to_string(),
+        (_, Some("max_iterations" | "cost_cap")) => BUDGET_SPENT_PROMPT.to_string(),
+        (_, Some(reason)) if reason.starts_with("stuck") => STUCK_PROMPT.to_string(),
+        _ => NO_ANSWER_PROMPT.to_string(),
     };
     messages.push(ChatMessage::user(prompt));
     let opts = ModelCallOptions {

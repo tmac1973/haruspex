@@ -534,6 +534,46 @@ async fn a_reply_cut_off_while_thinking_is_asked_to_act() {
     assert!(nudged);
 }
 
+/// Claude's thinking summary arrives when its block ends, so a reply cut off
+/// while thinking is blank. It is still asked to act, and a turn with no step
+/// limit is never told it used up a tool budget.
+#[tokio::test]
+async fn a_blank_reply_cut_off_at_the_limit_is_asked_to_act_and_told_of_no_budget() {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| match idx {
+        0..=2 => (
+            StatusCode::OK,
+            sse_stream(&[], "length", Some(usage(20, 8192))),
+        ),
+        _ => (StatusCode::OK, sse_text(&["The sprites are done."])),
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut cfg = AgentTurnConfig::new(
+        "s-blank-cut",
+        "t-blank-cut",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    cfg.max_iterations = None;
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("write the game")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.final_answer, "The sprites are done.");
+    let calls = recorded.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    let second = serde_json::to_string(&calls[1]["messages"]).unwrap();
+    assert!(second.contains("ran out of room while you were still thinking"));
+    let last = serde_json::to_string(&calls[3]["messages"]).unwrap();
+    assert!(last.contains("Your last reply had no answer in it"));
+    assert!(!last.contains("budget"), "{last}");
+}
+
 /// A model that only ever thinks until the limit ends the turn with an error
 /// that says so.
 #[tokio::test]

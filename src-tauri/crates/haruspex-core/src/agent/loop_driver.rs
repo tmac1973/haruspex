@@ -584,10 +584,12 @@ pub async fn run_agent_loop(
                     break;
                 }
 
-                // Reasoning only, cut off at the output limit: the model was
-                // still planning. Synthesis has no tools, so it would only think
+                // Cut off at the output limit with nothing written: the model was
+                // still thinking, whether or not it showed any of it (Claude
+                // sends a thinking block's summary only when the block ends, so
+                // one cut off arrives blank). Synthesis has no tools, so it would only think
                 // again until the limit; ask it to act instead.
-                if response.finish_reason == "length" && !is_blank(response.reasoning.as_deref()) {
+                if response.finish_reason == "length" {
                     thinking_cut_off = true;
                     if nudges.thinking_cutoff_retries < MAX_THINKING_CUTOFF_RETRIES {
                         nudges.thinking_cutoff_retries += 1;
@@ -608,7 +610,8 @@ pub async fn run_agent_loop(
                 // Nothing at all: no words, no reasoning, no call. A model that
                 // fumbles a step (a large batch of pictures, say) does this; it
                 // is not an answer, so ask once more before giving up.
-                if is_blank(response.reasoning.as_deref())
+                if response.finish_reason != "length"
+                    && is_blank(response.reasoning.as_deref())
                     && nudges.empty_reply_retries < MAX_EMPTY_REPLY_RETRIES
                 {
                     nudges.empty_reply_retries += 1;

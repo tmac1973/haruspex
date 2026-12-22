@@ -78,9 +78,77 @@ pub fn scaled_response_cap(inference: Option<&serde_json::Value>, context_size: 
     from_settings.max(floor).min(context_size / 2)
 }
 
+/// The cap for a turn that writes files when no setting names one
+/// (`DEFAULT_MAX_RESPONSE_TOKENS_FILE_WRITE` in the window).
+const DEFAULT_FILE_WRITE_TOKENS: u32 = 65_536;
+
+/// The most a Chat, Code or Shell turn's response may run to: Settings →
+/// Inference's "Max response tokens", or its "(file writes)" one for a turn
+/// that `writes_files`. Never over half the model's window.
+///
+/// "Max response tokens" left at its default grows to an eighth of a large
+/// window (up to [`SCALED_RESPONSE_MAX`]), since a reasoning model thinks in
+/// the same room. A number the user chose is kept as it is.
+pub fn turn_response_cap(
+    inference: Option<&serde_json::Value>,
+    context_size: u32,
+    writes_files: bool,
+) -> u32 {
+    let (key, default) = if writes_files {
+        ("maxResponseTokensFileWrite", DEFAULT_FILE_WRITE_TOKENS)
+    } else {
+        ("maxResponseTokens", DEFAULT_RESPONSE_TOKENS)
+    };
+    let cap = inference
+        .and_then(|v| v.get(key))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|n| *n > 0)
+        .map_or(default, |n| n.min(u64::from(u32::MAX)) as u32);
+    if context_size == 0 {
+        return cap;
+    }
+    let cap = if !writes_files && cap == DEFAULT_RESPONSE_TOKENS {
+        cap.max(SCALED_RESPONSE_MAX.min(context_size / 8))
+    } else {
+        cap
+    };
+    cap.min((context_size / 2).max(1))
+}
+
+/// [`turn_response_cap`] as saved in `db`.
+pub fn turn_response_cap_for(
+    db: &crate::db::InstanceDb,
+    context_size: u32,
+    writes_files: bool,
+) -> u32 {
+    let inference =
+        crate::settings::get_section_value(db, crate::settings::SettingsSection::Inference)
+            .ok()
+            .flatten();
+    turn_response_cap(inference.as_ref(), context_size, writes_files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turns_cap_is_its_setting_and_at_most_half_the_window() {
+        let saved = serde_json::json!({
+            "maxResponseTokens": 4096, "maxResponseTokensFileWrite": 50_000
+        });
+        assert_eq!(turn_response_cap(Some(&saved), 1_000_000, false), 4096);
+        assert_eq!(turn_response_cap(Some(&saved), 1_000_000, true), 50_000);
+        // The default grows with the window; saved or not, it is the same.
+        let default = serde_json::json!({ "maxResponseTokens": 8192 });
+        assert_eq!(turn_response_cap(Some(&default), 1_000_000, false), 32_768);
+        assert_eq!(turn_response_cap(None, 1_000_000, false), 32_768);
+        assert_eq!(turn_response_cap(None, 131_072, false), 16_384);
+        assert_eq!(turn_response_cap(None, 32_768, false), 8192);
+        assert_eq!(turn_response_cap(None, 1_000_000, true), 65_536);
+        assert_eq!(turn_response_cap(None, 32_768, true), 16_384);
+        assert_eq!(turn_response_cap(None, 0, true), 65_536);
+    }
 
     #[test]
     fn the_fit_reserves_a_share_of_the_window_not_the_whole_ceiling() {

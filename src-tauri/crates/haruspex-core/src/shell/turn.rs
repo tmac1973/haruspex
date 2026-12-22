@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::response_room::turn_response_cap_for;
 use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent};
 use crate::chat::ActiveChatTurns;
 use crate::core::HaruspexCore;
@@ -312,6 +313,8 @@ impl ShellTurnService {
         if let Some(on) = req.thinking_enabled {
             cfg.thinking_enabled = on;
         }
+        cfg.max_response_tokens =
+            turn_response_cap_for(&self.core.db, cfg.descriptor.context_size, req.full_access);
         // Settings → Shell → Max steps; none when it is off (the default).
         cfg.max_iterations = step_limit(&self.core.db, SHELL_STEP_LIMIT);
         // A Shell tab names its session after its terminal's id. A session that

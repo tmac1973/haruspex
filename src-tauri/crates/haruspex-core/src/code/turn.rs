@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::response_room::turn_response_cap_for;
 use crate::agent::{
     AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, TurnTranscript, WireToolCall,
 };
@@ -773,6 +774,9 @@ impl CodeTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
+        // It writes whole files, and a reasoning model thinks in the same room.
+        cfg.max_response_tokens =
+            turn_response_cap_for(&self.core.db, cfg.descriptor.context_size, true);
         // A request that names no limit takes Settings → Code's: none when it
         // is off (the default), as the window's own turns do.
         cfg.max_iterations = match req.max_iterations {
