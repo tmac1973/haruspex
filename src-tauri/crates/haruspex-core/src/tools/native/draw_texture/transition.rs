@@ -12,7 +12,7 @@ use crate::image_ops::ops::{
     texture_transition_preview, texture_transition_render, texture_transition_validate,
     texture_validate,
 };
-use crate::image_ops::texture::drawn::drawn_of;
+use crate::image_ops::texture::drawn::{drawn_of, Style};
 use crate::image_ops::texture::seed_of;
 use crate::image_ops::texture::transition::{TransitionEdge, TransitionView};
 use crate::image_ops::texture::transition_map::{tab_json, transition_files, transition_map};
@@ -48,6 +48,9 @@ async fn parse(args: &Value, ctx: &ToolExecContext) -> Result<Input, String> {
         }
     };
     let top = view == TransitionView::Top;
+    if args.get("style").and_then(Value::as_str) == Some("smooth") || args.get("maps").is_some() {
+        return Err("A transition has no smooth style and no maps: it is for 2D tiles.".into());
+    }
     if args
         .get("changes")
         .and_then(Value::as_array)
@@ -61,6 +64,10 @@ async fn parse(args: &Value, ctx: &ToolExecContext) -> Result<Input, String> {
     }
     let a = first(args, ctx).await?;
     let other = material(args, if top { "recipe_b" } else { "cap" }, ctx).await?;
+    let smooth = |m: &Material| m.style == Style::Smooth;
+    if smooth(&a) || other.as_ref().is_some_and(smooth) {
+        return Err("A transition is drawn from pixel textures, not smooth ones.".into());
+    }
     if top && other.is_none() {
         return Err("A top transition needs \"recipe_b\": the second material's.".into());
     }

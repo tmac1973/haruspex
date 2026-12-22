@@ -4,9 +4,10 @@
 use serde_json::Value;
 
 use super::io::read;
-use super::text;
-use crate::image_ops::texture::drawn::drawn_of;
+use super::{is_transition, text};
+use crate::image_ops::texture::drawn::{drawn_of, Style};
 use crate::image_ops::texture::edit::apply;
+use crate::image_ops::texture::maps::Map;
 use crate::image_ops::texture::presets::{preset, preset_names};
 use crate::tools::registry::ToolExecContext;
 
@@ -17,6 +18,9 @@ pub struct Material {
     pub size: Option<u32>,
     pub seed: Option<u32>,
     pub palette: Vec<u32>,
+    pub style: Style,
+    /// The maps drawn beside it.
+    pub maps: Vec<Map>,
     /// Whether the call didn't write the recipe out, so the model hasn't
     /// seen it.
     pub unseen: bool,
@@ -49,6 +53,8 @@ async fn named(name: &str, ctx: &ToolExecContext) -> Result<Material, String> {
         size: Some(drawn.size),
         seed: Some(drawn.seed),
         palette: drawn.palette,
+        style: drawn.style,
+        maps: drawn.maps,
         unseen: true,
     })
 }
@@ -72,18 +78,37 @@ pub async fn material(
     }
 }
 
-/// The call's first material: `recipe` or `from`, one of them.
+/// The preset a new texture's file is named after ("textures/rusty_metal.png").
+/// None when the call may mean the file that is there already.
+fn path_preset(args: &Value) -> Option<String> {
+    let changed = args.get("changes").is_some_and(|v| !v.is_null());
+    let over = args.get("overwrite").and_then(Value::as_bool) == Some(true);
+    if is_transition(args) || changed || over {
+        return None;
+    }
+    let path = text(args, "path")?;
+    let stem = path.rsplit(['/', '\\']).next()?.rsplit_once('.')?.0;
+    preset(stem).map(|_| stem.to_string())
+}
+
+/// The call's first material: `recipe` or `from`, one of them. With neither,
+/// the preset the file is named after.
 pub async fn first(args: &Value, ctx: &ToolExecContext) -> Result<Material, String> {
     let recipe = material(args, "recipe", ctx).await?;
-    match (recipe, text(args, "from")) {
+    let from = text(args, "from");
+    let from = match recipe {
+        None => from.or_else(|| path_preset(args)),
+        Some(_) => from,
+    };
+    match (recipe, from) {
         (Some(_), Some(_)) => Err("Pass \"recipe\" or \"from\", not both.".into()),
         (Some(recipe), None) => Ok(recipe),
         (None, Some(name)) => named(&name, ctx).await,
-        (None, None) => Err(
-            "Pass \"from\" (a preset, or a PNG this tool drew) or \"recipe\". Call with guide: \
-             true for a recipe's format."
-                .into(),
-        ),
+        (None, None) => Err(format!(
+            "Pass \"from\" (a preset, or a PNG this tool drew) or \"recipe\". The presets are {}. \
+             Call with guide: true for a recipe's format.",
+            preset_names().join(", ")
+        )),
     }
 }
 

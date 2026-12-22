@@ -23,7 +23,7 @@ const SHADE: f32 = 0.35;
 /// How dark full relief makes the inside wall of a groove.
 const GROOVE: f32 = 0.25;
 /// How far full jitter moves a cell's shade, either way.
-const JITTER: f32 = 0.15;
+pub(super) const JITTER: f32 = 0.15;
 
 fn map(img: &mut RgbaImage, x: u32, y: u32, f: impl Fn(f32) -> f32) {
     let p = img.get_pixel(x, y).0;

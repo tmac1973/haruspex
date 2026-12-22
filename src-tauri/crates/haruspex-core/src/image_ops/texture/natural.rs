@@ -24,20 +24,20 @@ const LOWER_EDGE: f32 = 0.72;
 const SPREAD: (f32, f32) = (0.754_877_7, 0.569_840_3);
 
 /// One thing on the ground.
-struct Item {
-    x: f32,
-    y: f32,
+pub struct Item {
+    pub x: f32,
+    pub y: f32,
     /// How it is turned, as a unit vector along it.
-    along: (f32, f32),
-    len: f32,
+    pub along: (f32, f32),
+    pub len: f32,
     /// Its own proportions, 0.75 to 1.25.
-    fat: f32,
-    colour: [u8; 3],
+    pub fat: f32,
+    pub colour: [u8; 3],
 }
 
 /// `amount` of the squares of a `squares`² grid hold an item about `len`
 /// pixels long.
-fn items(
+pub fn items(
     rng: &mut Rng,
     n: u32,
     squares: u32,
@@ -146,6 +146,33 @@ pub fn pebbles(
     cells
 }
 
+/// How far apart things `len` long lie when they hide the ground.
+pub fn pitch(shape: ScatterShape, len: f32) -> f32 {
+    let share = match shape {
+        ScatterShape::Leaf | ScatterShape::Petal => 0.6,
+        ScatterShape::Twig | ScatterShape::Chip => 0.7,
+    };
+    (len * share).max(1.5)
+}
+
+/// How wide each side of a thing is at `u` along it, and how far that is from
+/// its nearer end, all as shares of its length; ±0.5 is an end.
+pub fn half_width(shape: ScatterShape, fat: f32, u: f32) -> (f32, f32) {
+    let end = 0.5 - u.abs();
+    match shape {
+        // Pointed at both ends.
+        ScatterShape::Leaf => (0.3 * fat * (1.0 - (2.0 * u).powi(2)), end),
+        // Round, and narrower at one end.
+        ScatterShape::Petal => (
+            0.36 * fat * (1.0 - (2.0 * u).powi(4)) * (0.75 + 0.5 * u),
+            end,
+        ),
+        ScatterShape::Twig => (0.05, end),
+        // Cut square, one end narrower.
+        ScatterShape::Chip => (0.25 * fat * (1.0 + u), 0.4 - u.abs()),
+    }
+}
+
 /// Small flat shapes at every angle, `amount` 1 enough to hide the ground.
 pub fn scatter(
     img: &mut RgbaImage,
@@ -157,27 +184,16 @@ pub fn scatter(
 ) {
     let n = img.width();
     let len = scaled(size, n, 1.0);
-    let pitch = match shape {
-        ScatterShape::Leaf | ScatterShape::Petal => 0.6,
-        ScatterShape::Twig | ScatterShape::Chip => 0.7,
-    };
-    let squares = count_for(n, (len * pitch).max(1.5));
+    let squares = count_for(n, pitch(shape, len));
     let things = items(rng, n, squares, amount, len, colors);
     let owner = lay(&things, n, |s, along, across| {
         // From the middle, as a share of the length: ±0.5 is an end.
         let (u, v) = (along / s.len, (across / s.len).abs());
-        if u.abs() > 0.5 {
-            return false;
-        }
+        let (half, end) = half_width(shape, s.fat, u);
+        // A twig is a line, however long.
         match shape {
-            // Pointed at both ends.
-            ScatterShape::Leaf => v <= 0.3 * s.fat * (1.0 - (2.0 * u).powi(2)),
-            // Round, and narrower at one end.
-            ScatterShape::Petal => v <= 0.36 * s.fat * (1.0 - (2.0 * u).powi(4)) * (0.75 + 0.5 * u),
-            // A line, however long.
-            ScatterShape::Twig => across.abs() <= (0.05 * s.len).max(0.6),
-            // Cut square, one end narrower.
-            ScatterShape::Chip => u.abs() <= 0.4 && v <= 0.25 * s.fat * (1.0 + u),
+            ScatterShape::Twig => end >= 0.0 && across.abs() <= (half * s.len).max(0.6),
+            _ => end >= 0.0 && v <= half,
         }
     });
     fill(img, &things, &owner);
@@ -255,6 +271,107 @@ pub fn blades(
     for (i, c) in (0u32..).zip(shown) {
         put(img, i % n, i / n, c);
     }
+}
+
+/// Grit for the smooth style: grains of every size up to a unit, `amount` of
+/// the tile covered by them.
+pub fn grains(rng: &mut Rng, n: u32, amount: f32, colour: [u8; 3]) -> Vec<Option<Item>> {
+    let squares = 2 * n;
+    let margin = rng.margin as f32;
+    let strew = |rng: &mut Rng| {
+        (0..squares * squares)
+            .map(|i| {
+                let here = rng.next_f32() < 0.8 * amount;
+                let (jx, jy) = (rng.next_f32(), rng.next_f32());
+                let turn = rng.next_f32() * TAU;
+                let item = Item {
+                    x: ((i % squares) as f32 + jx) / 2.0,
+                    y: ((i / squares) as f32 + jy) / 2.0,
+                    along: (turn.cos(), turn.sin()),
+                    len: 0.3 + 0.6 * rng.next_f32(),
+                    fat: 0.6 + 0.4 * rng.next_f32(),
+                    colour,
+                };
+                here.then_some(item)
+            })
+            .collect()
+    };
+    join::placed(rng, strew, |g: &Option<Item>| {
+        g.as_ref().is_some_and(|g| {
+            let out = |v: f32| v < 1.0 + margin || v + 1.0 + margin > n as f32;
+            out(g.x) || out(g.y)
+        })
+    })
+}
+
+/// A blade of grass, for the smooth style.
+pub struct Blade {
+    pub x: f32,
+    pub root: f32,
+    pub height: f32,
+    /// How far its tip is from above its root.
+    pub bend: f32,
+}
+
+impl Blade {
+    /// Whether it comes within `margin` of the edge of a tile `n` across.
+    fn crosses(&self, margin: f32, n: f32) -> bool {
+        let edge = 1.0 + margin;
+        let (left, right) = (self.x + self.bend.min(0.0), self.x + self.bend.max(0.0));
+        left < edge || right + edge > n || self.root - self.height < edge || self.root + edge > n
+    }
+}
+
+/// `clumps` tufts, each a fan of blades `height` tall.
+pub fn tufts(rng: &mut Rng, n: u32, clumps: usize, height: f32) -> Vec<Blade> {
+    let (n, margin) = (n as f32, rng.margin as f32);
+    let grow = |rng: &mut Rng| {
+        (0..clumps)
+            .map(|_| {
+                let (x, root) = (rng.next_f32() * n, rng.next_f32() * n);
+                (0..7)
+                    .map(|k| {
+                        // Out from the middle, the outer ones shorter.
+                        let out = (k as f32 - 3.0) / 3.0;
+                        Blade {
+                            x: x + 0.7 * out,
+                            root: root + 0.3 * rng.next_f32(),
+                            height: height
+                                * (1.0 - 0.35 * out.abs())
+                                * (0.8 + 0.4 * rng.next_f32()),
+                            bend: 0.35 * height * (out + 0.6 * (rng.next_f32() - 0.5)),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let crosses = |c: &Vec<Blade>| c.iter().any(|b| b.crosses(margin, n));
+    let clumps = join::placed(rng, grow, crosses);
+    clumps.into_iter().flatten().collect()
+}
+
+/// A full cover of grass blades, as [`blades`] plants them but finer.
+pub fn lawn(rng: &mut Rng, n: u32, density: f32, height: f32, lean: f32) -> Vec<Blade> {
+    let columns = 2 * n;
+    let rows = count_for(n, (height * (1.3 - 0.9 * density)).max(1.5));
+    let margin = rng.margin as f32;
+    let n = n as f32;
+    let grow = |rng: &mut Rng| {
+        (0..columns * rows)
+            .map(|i| {
+                let (column, row) = ((i % columns) as f32, (i / columns) as f32);
+                let tall = height * (0.65 + 0.35 * rng.next_f32());
+                Blade {
+                    x: (column + rng.next_f32()) * n / columns as f32,
+                    root: (row + rng.next_f32()) * n / rows as f32,
+                    height: tall,
+                    bend: (lean + 0.7 * (rng.next_f32() - 0.5)) * tall * 0.6,
+                }
+            })
+            .collect()
+    };
+    join::placed(rng, grow, |b: &Blade| b.crosses(margin, n))
 }
 
 #[cfg(test)]

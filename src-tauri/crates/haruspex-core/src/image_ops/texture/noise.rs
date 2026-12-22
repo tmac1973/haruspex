@@ -299,6 +299,20 @@ fn points(rng: &mut Rng, n: u32, c: usize) -> Vec<(f32, f32)> {
     pts
 }
 
+/// The points of [`worley`]'s cells in a tile `size` across, whatever its
+/// pixels. They are placed on a finer grid, so that a variant's edge holds
+/// between the pixels of a small one. `rng.margin` is in units of the tile.
+pub fn spread_points(rng: &mut Rng, size: u32, c: u32) -> Vec<(f32, f32)> {
+    let margin = rng.margin;
+    rng.margin = (margin + 1) * SPREAD_ON / size;
+    let pts = points(rng, SPREAD_ON, c as usize);
+    rng.margin = margin;
+    let to = size as f32 / SPREAD_ON as f32;
+    pts.into_iter().map(|(x, y)| (x * to, y * to)).collect()
+}
+
+const SPREAD_ON: u32 = 128;
+
 /// Distance to the nearest and second-nearest of `cells`² jittered points,
 /// measured on the torus. `f2 - f1` is small along the borders between cells,
 /// which is where cracks and mortar between cobbles go.

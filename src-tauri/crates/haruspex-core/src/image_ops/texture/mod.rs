@@ -10,12 +10,15 @@
 //!
 //! Prototyped in `plan/misc_futures/phase-17-prototype/`.
 
+mod cells;
 pub mod drawn;
 pub mod edit;
 pub mod expr;
 pub mod guide;
 pub mod join;
 pub mod layers;
+pub mod lit_preview;
+pub mod maps;
 pub mod mix;
 pub mod natural;
 pub mod noise;
@@ -23,6 +26,7 @@ pub mod presets;
 pub mod recipe;
 pub mod repeat;
 pub mod shade;
+mod smooth;
 pub mod transition;
 pub mod transition_map;
 
@@ -109,6 +113,9 @@ mod tests {
             noise: None,
             stretch: None,
             even: None,
+            relief: None,
+            roughness: None,
+            metalness: None,
         }
     }
 
@@ -117,6 +124,7 @@ mod tests {
             base: base(),
             layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
+            depth: None,
         }
     }
 

@@ -8,6 +8,7 @@ use image::RgbaImage;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::cells::{smooth_cell_values, smooth_fbm};
 use super::noise::{cell_values, fbm, fbm_shaped, ridge, variant_seed, Field, Rng};
 use crate::image_ops::ground::lightness;
 
@@ -396,7 +397,7 @@ impl Parser {
             },
             "wave" => match args[..] {
                 [a, b] if (a, b) != (0, 0) && a.abs().max(b.abs()) <= MAX_REPEAT => {
-                    self.regular = true;
+                    self.regular |= a.abs().max(b.abs()) > 1;
                     Node::Wave(a, b)
                 }
                 _ => {
@@ -431,7 +432,7 @@ impl Parser {
                 if !(1..=MAX_PICK).contains(&pick) {
                     return refuse(format!("{name}'s second number is 1 to {MAX_PICK}"));
                 }
-                self.regular |= !random;
+                self.regular |= !random && n > 1;
                 let mut field = |kind| self.field(kind, n as u32, pick as u32);
                 match name {
                     "wave_x" => Node::Wave(n, 0),
@@ -480,6 +481,7 @@ pub struct Inputs {
     seeds: (u64, Option<u64>),
     margin: u32,
     under: Field,
+    smooth: bool,
 }
 
 impl Inputs {
@@ -489,7 +491,19 @@ impl Inputs {
             n: under.width(),
             seeds: rng.both(Rng::next_u64),
             margin: rng.margin,
+            smooth: false,
             under: under.pixels().map(|p| lightness(p.0)).collect(),
+        }
+    }
+
+    /// For the smooth style: points placed in design units, finer noise.
+    pub fn smooth(rng: &mut Rng, n: u32, under: Field) -> Self {
+        Self {
+            n,
+            seeds: rng.both(Rng::next_u64),
+            margin: rng.margin,
+            under,
+            smooth: true,
         }
     }
 
@@ -501,8 +515,15 @@ impl Inputs {
         }
         rng.margin = self.margin;
         let (value, edge) = match s.kind {
+            Kind::Noise if self.smooth => {
+                (smooth_fbm(&mut rng, self.n, [s.cells; 2], 4, |v| v), vec![])
+            }
+            Kind::Ridged if self.smooth => {
+                (smooth_fbm(&mut rng, self.n, [s.cells; 2], 4, ridge), vec![])
+            }
             Kind::Noise => (fbm(&mut rng, self.n, s.cells, 3), vec![]),
             Kind::Ridged => (fbm_shaped(&mut rng, self.n, [s.cells; 2], 3, ridge), vec![]),
+            Kind::Cells if self.smooth => smooth_cell_values(&mut rng, self.n, s.cells),
             Kind::Cells => cell_values(&mut rng, self.n, s.cells),
         };
         Drawn { value, edge }
@@ -510,7 +531,8 @@ impl Inputs {
 }
 
 impl Expr {
-    /// Whether it reads anything that repeats on purpose, as a weave does.
+    /// Whether it reads anything that repeats on purpose, as a weave does. Once
+    /// across the tile is no pattern: it puts one spot in every copy.
     pub fn regular(&self) -> bool {
         self.regular
     }
@@ -856,6 +878,9 @@ mod tests {
     fn it_knows_a_pattern_that_repeats_on_purpose() {
         assert!(parse("noise(4) * tri_x(4)").unwrap().regular());
         assert!(parse("wave(2, 1)").unwrap().regular());
+        assert!(!parse("tri_x(1) * tri_y(1) + wave(1, -1)")
+            .unwrap()
+            .regular());
         assert!(!parse("noise(4) * cell_edge(3) + under()")
             .unwrap()
             .regular());

@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn a_name_is_read_however_it_is_written() {
-        assert_eq!(preset_names().len(), 27);
+        assert_eq!(preset_names().len(), 34);
         assert_eq!(preset(" Oak_Planks "), preset("oak planks"));
         assert!(preset("oak-planks").is_some());
         assert!(preset("lava").is_none());

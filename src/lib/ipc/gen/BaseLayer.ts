@@ -26,4 +26,16 @@ noise?: BaseNoise, stretch?: Stretch,
  * 0 to 1: how much of the broad light and dark areas to take out, so no
  * spot shows in every copy. Fine detail stays.
  */
-even?: number, };
+even?: number, 
+/**
+ * Smooth style: how bumpy it is, 0 to 1.
+ */
+relief?: number, 
+/**
+ * Smooth style: 0 is a mirror, 1 is chalk.
+ */
+roughness?: number, 
+/**
+ * Smooth style: 1 is bare metal.
+ */
+metalness?: number, };

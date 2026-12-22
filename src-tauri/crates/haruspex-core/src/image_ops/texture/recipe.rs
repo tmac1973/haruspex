@@ -25,6 +25,10 @@ pub struct TextureRecipe {
     #[serde(default)]
     #[ts(optional)]
     pub wall_face: Option<WallFace>,
+    /// Smooth style: how deep its shading and its normal map look, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub depth: Option<f32>,
 }
 
 /// The material itself: noise mapped onto a ramp of shades, dark to light.
@@ -57,6 +61,18 @@ pub struct BaseLayer {
     #[serde(default)]
     #[ts(optional)]
     pub even: Option<f32>,
+    /// Smooth style: how bumpy it is, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relief: Option<f32>,
+    /// Smooth style: 0 is a mirror, 1 is chalk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub roughness: Option<f32>,
+    /// Smooth style: 1 is bare metal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub metalness: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -306,6 +322,14 @@ pub enum Layer {
         #[serde(default, deserialize_with = "expr::written_maybe")]
         #[ts(optional)]
         cover: Option<String>,
+        /// Another: how high it stands in the smooth style, 0 to 1.
+        #[serde(
+            default,
+            deserialize_with = "expr::written_maybe",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        height: Option<String>,
     },
 }
 
@@ -359,7 +383,6 @@ fn palette(field: &str, colors: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// An optional 0-to-1 strength, checked when given.
 /// `least` to 8 colours, each `#rrggbb`.
 fn ramp(field: &str, colors: &[String], least: usize) -> Result<(), String> {
     if !(least..=8).contains(&colors.len()) {
@@ -380,7 +403,8 @@ pub(super) fn formula(field: &str, text: &str) -> Result<(), String> {
         .map_err(|e| format!("{field}: {e}"))
 }
 
-fn unit(field: &str, v: Option<f32>) -> Result<(), String> {
+/// An optional 0-to-1 strength, checked when given.
+pub(super) fn unit(field: &str, v: Option<f32>) -> Result<(), String> {
     v.map_or(Ok(()), |v| range(field, v, 0.0, 1.0))
 }
 
@@ -398,6 +422,10 @@ pub fn validate(r: &TextureRecipe) -> Result<(), String> {
     range_u("base.octaves", b.octaves.unwrap_or(3), 1, 4)?;
     range_u("base.stretch.by", b.stretch.map_or(1, |s| s.by), 1, 8)?;
     unit("base.even", b.even)?;
+    unit("base.relief", b.relief)?;
+    unit("base.roughness", b.roughness)?;
+    unit("base.metalness", b.metalness)?;
+    unit("depth", r.depth)?;
     if r.layers.len() > 8 {
         return Err("layers: at most 8.".into());
     }
@@ -620,8 +648,12 @@ pub fn validate(r: &TextureRecipe) -> Result<(), String> {
                 value,
                 ramp: colors,
                 cover,
+                height,
             } => {
                 formula(&p("value"), value)?;
+                if let Some(height) = height {
+                    formula(&p("height"), height)?;
+                }
                 ramp(&p("ramp"), colors, 1)?;
                 if let Some(cover) = cover {
                     formula(&p("cover"), cover)?;
@@ -650,9 +682,13 @@ mod tests {
                 noise: None,
                 stretch: None,
                 even: None,
+                relief: None,
+                roughness: None,
+                metalness: None,
             },
             layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
+            depth: None,
         }
     }
 
@@ -1053,6 +1089,7 @@ mod tests {
                 value: value.into(),
                 ramp: ramp.iter().map(|c| c.to_string()).collect(),
                 cover: cover.map(Into::into),
+                height: None,
             }]))
         };
         let two = ["#101010", "#f0f0f0"];

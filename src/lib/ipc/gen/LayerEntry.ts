@@ -3,6 +3,7 @@ import type { Axis } from "./Axis";
 import type { Blend } from "./Blend";
 import type { Mask } from "./Mask";
 import type { ScatterShape } from "./ScatterShape";
+import type { Surfacing } from "./Surfacing";
 
 /**
  * One layer of a recipe, and how it is mixed in. In JSON the two are one flat
@@ -28,7 +29,11 @@ jitter?: number, } | { "type": "stripes", axis: Axis, pos: number, width: number
 /**
  * Another formula: how much of the layer shows, 0 to 1.
  */
-cover?: string, }) & { 
+cover?: string, 
+/**
+ * Another: how high it stands in the smooth style, 0 to 1.
+ */
+height?: string, }) & { 
 /**
  * 0 (not there) to 1 (the default).
  */
@@ -40,4 +45,12 @@ warp?: number,
 /**
  * The part of the tile the layer is kept to.
  */
-mask?: Mask, };
+mask?: Mask, 
+/**
+ * The mortar's own, on a layer of bricks, stones or boards.
+ */
+gap_material?: Surfacing, roughness?: number, metalness?: number, 
+/**
+ * How much light it gives off, in its own colour.
+ */
+glow?: number, };

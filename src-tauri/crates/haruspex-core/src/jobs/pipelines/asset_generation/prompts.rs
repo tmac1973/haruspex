@@ -54,6 +54,7 @@ pub fn spec_derivation_prompt(description: &str, spec_path: &str) -> String {
             "     \"rusty red barrel\"). The shared style is added automatically, so",
             "     repeating it here just dilutes both. For a texture, name the surface,",
             "     not \"seamless\" or \"tiling\" — those words draw a grid of tiles.",
+            "     Say it is the same all over: \"a darker centre\" shows in every copy.",
             "   - `sheet` (sprites and icons): a short group name. Entries with the same",
             "     name are drawn together, up to nine at a time, at ONE scale and from ONE",
             "     view — so group things that belong side by side: items with items,",
