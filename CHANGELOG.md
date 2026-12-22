@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.3.3](https://github.com/tmac1973/haruspex/compare/v0.3.2...v0.3.3) (2026-12-22)
+
+
+### Features
+
+* **backup:** back up now and restore from a Back up job's folder in Settings ([#2006](https://github.com/tmac1973/haruspex/issues/2006)) ([7dbc408](https://github.com/tmac1973/haruspex/commit/7dbc4082e45be59d034af09686a2b256a67cf723))
+* **backup:** cancel a Drive sign-in that is waiting for the browser ([#2029](https://github.com/tmac1973/haruspex/issues/2029)) ([0c3cbf4](https://github.com/tmac1973/haruspex/commit/0c3cbf4884d032ab26230f7e97d884b3454fd656))
+* **backup:** encrypt the whole backup with the job's passphrase ([#2022](https://github.com/tmac1973/haruspex/issues/2022)) ([8ac8777](https://github.com/tmac1973/haruspex/commit/8ac877726a94c2bfae5f9a52612a3ec57e9adb75))
+* **backup:** let an admin's Back up job back up the whole server ([#2020](https://github.com/tmac1973/haruspex/issues/2020)) ([30ac82a](https://github.com/tmac1973/haruspex/commit/30ac82a345a311ea0bad2560173d851fd8caaf15))
+* **backup:** list and restore an SFTP job's backups from Settings ([#2012](https://github.com/tmac1973/haruspex/issues/2012)) ([f2832a5](https://github.com/tmac1973/haruspex/commit/f2832a599e02c7c273637e72275ee740dedc2c89))
+* **backup:** restore a whole backup from settings → general ([#1991](https://github.com/tmac1973/haruspex/issues/1991)) ([707f7e7](https://github.com/tmac1973/haruspex/commit/707f7e7c7661b3bb67f4d85bf016ef013baac92c))
+* **backup:** seal saved secrets into scheduled backups with a passphrase ([#1995](https://github.com/tmac1973/haruspex/issues/1995)) ([f148b6c](https://github.com/tmac1973/haruspex/commit/f148b6c33faf9ee8d8a06383a76a5f4c8ead5e6b))
+* **backup:** send Back up job backups to a Google Drive folder ([#2017](https://github.com/tmac1973/haruspex/issues/2017)) ([a4cfe3d](https://github.com/tmac1973/haruspex/commit/a4cfe3d2cbb469d77f1d08c2540462ebb7ae32b0))
+* **backup:** send Back up job backups to an S3-compatible bucket ([#2016](https://github.com/tmac1973/haruspex/issues/2016)) ([cf6359c](https://github.com/tmac1973/haruspex/commit/cf6359c0d7a30dcbb1829f091c0abbd6938edfe3))
+* **backup:** send Back up job backups to an SFTP server ([#2011](https://github.com/tmac1973/haruspex/issues/2011)) ([09967de](https://github.com/tmac1973/haruspex/commit/09967de074bd3ffa5e4468faebc83d2bb27ec66d))
+* **backup:** stop a backup that has started when its run is cancelled ([#1999](https://github.com/tmac1973/haruspex/issues/1999)) ([dc020ed](https://github.com/tmac1973/haruspex/commit/dc020eda6f85bd840fd214aa894877b46788bd98))
+* **code:** let a session's file tools reach outside its folder ([#2009](https://github.com/tmac1973/haruspex/issues/2009)) ([ae79323](https://github.com/tmac1973/haruspex/commit/ae793236b4e3fbea6a529a7ffe06be0005845cc4))
+* **inference:** add the Anthropic API as a remote backend ([#1993](https://github.com/tmac1973/haruspex/issues/1993)) ([d3c3185](https://github.com/tmac1973/haruspex/commit/d3c3185c8ae0698731d8967c1b676d7105e1a951))
+* **inference:** give each openrouter model its own reasoning choice ([#1998](https://github.com/tmac1973/haruspex/issues/1998)) ([d995989](https://github.com/tmac1973/haruspex/commit/d995989f87df5be2f2b089bef77e7e8cfc31b2b8))
+* **inference:** let each model keep its own reasoning mode and effort ([#1996](https://github.com/tmac1973/haruspex/issues/1996)) ([16dee4d](https://github.com/tmac1973/haruspex/commit/16dee4d8e1cc5cb327ae6ee3a88ca74493adc8be))
+* **inference:** speak the Anthropic Messages API behind the inference client ([#1992](https://github.com/tmac1973/haruspex/issues/1992)) ([35cfdc5](https://github.com/tmac1973/haruspex/commit/35cfdc594a4bf7a5aaf2cba79e1da8fd3c245288))
+* **jobs:** add a backup job that saves Haruspex to a folder ([#1989](https://github.com/tmac1973/haruspex/issues/1989)) ([bbdd1f4](https://github.com/tmac1973/haruspex/commit/bbdd1f4f58b4185e12fb8425ece7052de6b75dba)), refs [#1988](https://github.com/tmac1973/haruspex/issues/1988)
+* **jobs:** hide Backup folder for a Back up job that saves to SFTP, S3 or Drive ([#2025](https://github.com/tmac1973/haruspex/issues/2025)) ([5840648](https://github.com/tmac1973/haruspex/commit/584064865cc781288503e0d6bf80756c2b5e8b4e))
+* **preview:** let the agent read the page and click, type and scroll in it ([#2039](https://github.com/tmac1973/haruspex/issues/2039)) ([b4638a3](https://github.com/tmac1973/haruspex/commit/b4638a39dc345a5641f1ff28009f69f9689d7c75))
+* **preview:** let the agent see and read the preview window itself ([#2024](https://github.com/tmac1973/haruspex/issues/2024)) ([d1fc631](https://github.com/tmac1973/haruspex/commit/d1fc6315fe420b67f6af25d23586293d94c68373))
+* **server:** add install-container.sh to set up the container with compose ([#2000](https://github.com/tmac1973/haruspex/issues/2000)) ([71dd452](https://github.com/tmac1973/haruspex/commit/71dd452028a89c7ea512a9b29c20045f358904a9))
+* **server:** ship a compose file, and document remote inference ([#1997](https://github.com/tmac1973/haruspex/issues/1997)) ([2288d39](https://github.com/tmac1973/haruspex/commit/2288d39c7ecb3655d90933cd77edda6d7c7a47bf))
+* **setup:** give 8 GB cards the 9B at 128k with the projector in RAM and a q4_0 cache ([#2026](https://github.com/tmac1973/haruspex/issues/2026)) ([b2e44d8](https://github.com/tmac1973/haruspex/commit/b2e44d8c4746116781b43381e1490713218a4c5e))
+
+
+### Bug Fixes
+
+* **agent:** end a turn whose tool panics, and stop fs reads panicking on bad ranges ([#2008](https://github.com/tmac1973/haruspex/issues/2008)) ([0d18371](https://github.com/tmac1973/haruspex/commit/0d18371d535302a77f0dec6dd49c0433f710cf11))
+* **backup:** keep the Back up section's buttons inside its card at narrow widths ([#2032](https://github.com/tmac1973/haruspex/issues/2032)) ([992cc01](https://github.com/tmac1973/haruspex/commit/992cc01d6ddfbbcf1ab161205155bdd7cd506686))
+* **backup:** open the SFTP key picker in ~/.ssh ([#2033](https://github.com/tmac1973/haruspex/issues/2033)) ([239e0d2](https://github.com/tmac1973/haruspex/commit/239e0d2e595aead61ed4ca9fd7758a6ef18bd5a0))
+* **backup:** say when Back up now ends even after Settings is closed ([#2037](https://github.com/tmac1973/haruspex/issues/2037)) ([5ea243a](https://github.com/tmac1973/haruspex/commit/5ea243a16e89806e53d5cb944f1a0ea79300c614))
+* **backup:** show the run that made a restored backup as finished, not interrupted ([#2035](https://github.com/tmac1973/haruspex/issues/2035)) ([a6c0688](https://github.com/tmac1973/haruspex/commit/a6c068808753de06dd8d714545e578fe50a9a0ae))
+* **chat,shell:** keep a failed turn's steps on the message it answered ([#2019](https://github.com/tmac1973/haruspex/issues/2019)) ([dd1e0f3](https://github.com/tmac1973/haruspex/commit/dd1e0f32c90046c7008c670dbfafcd66b395cb90)), refs [#2018](https://github.com/tmac1973/haruspex/issues/2018)
+* **code:** keep a failed turn's steps in the session view ([#2014](https://github.com/tmac1973/haruspex/issues/2014)) ([74d7c05](https://github.com/tmac1973/haruspex/commit/74d7c05a47eba98f925639d290c02462fe94bd0b)), refs [#2007](https://github.com/tmac1973/haruspex/issues/2007)
+* **code:** name the folder plainly and take ~/ as home in refusals ([#2031](https://github.com/tmac1973/haruspex/issues/2031)) ([78b3b94](https://github.com/tmac1973/haruspex/commit/78b3b943dbf9a15147ba2b6df1df4da06490a8f4)), refs [#2030](https://github.com/tmac1973/haruspex/issues/2030)
+* **code:** show the effort a session's model gets as its default ([#2004](https://github.com/tmac1973/haruspex/issues/2004)) ([0a029f8](https://github.com/tmac1973/haruspex/commit/0a029f8bfb4172c14d2706fe091c9498c484ab07))
+* **code:** stop saying a new session can't leave its folder ([#2056](https://github.com/tmac1973/haruspex/issues/2056)) ([967ed60](https://github.com/tmac1973/haruspex/commit/967ed600957ed9ed05b1e82e5d0004cba8ee9f05))
+* **email:** say so when no account matches the one asked for ([#2052](https://github.com/tmac1973/haruspex/issues/2052)) ([8117b9c](https://github.com/tmac1973/haruspex/commit/8117b9c4b7d4386209cfdfc59900511b12b2af0a))
+* **inference:** save every listed model's levels on a probe ([#2001](https://github.com/tmac1973/haruspex/issues/2001)) ([ba20a3e](https://github.com/tmac1973/haruspex/commit/ba20a3e18a9e6fe343e78eddb5cabb949528a4e0))
+* **inference:** treat an empty reasoning kwarg from toolchest as unset ([#2005](https://github.com/tmac1973/haruspex/issues/2005)) ([0bf94ce](https://github.com/tmac1973/haruspex/commit/0bf94ce3c32dd76c17b6c9288ebcebf3870773e5))
+* **jobs:** delete a back up job's passphrase with the job ([#2003](https://github.com/tmac1973/haruspex/issues/2003)) ([4ec63db](https://github.com/tmac1973/haruspex/commit/4ec63db0d6cc36fd99b9aa92782efbe654964c8e))
+* **jobs:** leave the Tokens card out of a run that uses no model ([#2038](https://github.com/tmac1973/haruspex/issues/2038)) ([f0a5d39](https://github.com/tmac1973/haruspex/commit/f0a5d399d7a3cfa4078a44f7e1861e8b34f510e0))
+* **log:** keep every panic in the app log, and in agent-debug.log ([#2015](https://github.com/tmac1973/haruspex/issues/2015)) ([ca4eb12](https://github.com/tmac1973/haruspex/commit/ca4eb12646353bb70aa250b47a70130610dcdc96))
+* **model-eval:** count a core turn's requests, prompt sizes and tools again ([#2023](https://github.com/tmac1973/haruspex/issues/2023)) ([eb26ae2](https://github.com/tmac1973/haruspex/commit/eb26ae24a2aace30276c037da6d7a8288aa7d59d))
+* **owner:** accept a link address typed without https:// ([#2051](https://github.com/tmac1973/haruspex/issues/2051)) ([b5ff6ef](https://github.com/tmac1973/haruspex/commit/b5ff6efa48703e00eb3f6a01553f2b4720e47f99))
+* **preview:** crop macOS preview pictures with square pixels, and test them in the real app ([#2028](https://github.com/tmac1973/haruspex/issues/2028)) ([67f4eb2](https://github.com/tmac1973/haruspex/commit/67f4eb2a42cd309f9a29d1fe4c511f70bbc66e04))
+* **preview:** let WebView2 show the page in the preview window ([#2034](https://github.com/tmac1973/haruspex/issues/2034)) ([db36c55](https://github.com/tmac1973/haruspex/commit/db36c5507182fb96ac97d04c3ed88522a960c3a1))
+* **security:** redact keys in Debug, fail closed without the Python proxy, ignore debug log vars in release ([#2041](https://github.com/tmac1973/haruspex/issues/2041)) ([30ba47a](https://github.com/tmac1973/haruspex/commit/30ba47a39c67453216871c227030c488025fa23e)), refs [#2040](https://github.com/tmac1973/haruspex/issues/2040)
+* **settings:** lay out each saved model on two aligned lines ([#2002](https://github.com/tmac1973/haruspex/issues/2002)) ([12f2e54](https://github.com/tmac1973/haruspex/commit/12f2e5417c15d0e59df80830527a8bae67a2122e))
+* **windows:** start nothing in preview and print windows ([#2036](https://github.com/tmac1973/haruspex/issues/2036)) ([0408016](https://github.com/tmac1973/haruspex/commit/0408016a63816cf822a4354c022acb0a25fe155b))
+
+
+### Code Refactoring
+
+* **ipc:** move 116 raw invoke calls onto typed rpc wrappers ([#2048](https://github.com/tmac1973/haruspex/issues/2048)) ([d32f749](https://github.com/tmac1973/haruspex/commit/d32f74988340fd6423021970780d1e6610174f9c)), refs [#2040](https://github.com/tmac1973/haruspex/issues/2040)
+* **rust:** share the copied media, hash, think-block and link-host helpers ([#2043](https://github.com/tmac1973/haruspex/issues/2043)) ([814037f](https://github.com/tmac1973/haruspex/commit/814037f07a5f856d24c1af1637781220484db543)), refs [#2040](https://github.com/tmac1973/haruspex/issues/2040)
+* **settings:** share the model-list controller and the URL, path and music helpers ([#2044](https://github.com/tmac1973/haruspex/issues/2044)) ([9e7b8ca](https://github.com/tmac1973/haruspex/commit/9e7b8caf56c17b58877db73173811d9ede196b56)), refs [#2040](https://github.com/tmac1973/haruspex/issues/2040)
+
+
+### Documentation
+
+* bring the README up to date and name the server image in release notes ([#1987](https://github.com/tmac1973/haruspex/issues/1987)) ([9eb4255](https://github.com/tmac1973/haruspex/commit/9eb4255af536fde3845a71561d1fa8d65bf3f93e))
+* **guide:** say Rewind doesn't keep files outside the session's folder ([#2013](https://github.com/tmac1973/haruspex/issues/2013)) ([b437bcc](https://github.com/tmac1973/haruspex/commit/b437bcca4893291d563c59c6d95b33cbe1bf6e70))
+* **skills:** run the Mac's e2e-app suite in the release test ([#2057](https://github.com/tmac1973/haruspex/issues/2057)) ([cc45bd4](https://github.com/tmac1973/haruspex/commit/cc45bd47c969618ff7961c1487ad8f4baff5d0b9))
+
 ## [0.3.2](https://github.com/tmac1973/haruspex/compare/v0.3.1...v0.3.2) (2026-12-20)
 
 

@@ -3658,7 +3658,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "arboard",
  "ashpd",
@@ -3743,7 +3743,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "async-trait",
  "axum",
@@ -3778,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex-server"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3796,7 +3796,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex-services"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "apple-native-keyring-store",
  "argon2 0.5.3",
