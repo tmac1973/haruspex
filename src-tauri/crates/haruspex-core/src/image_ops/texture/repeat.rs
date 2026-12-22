@@ -198,6 +198,24 @@ mod tests {
         assert_eq!(repeat_note(&recipe(grid), &blob), None);
     }
 
+    /// A model's dirt path: one wave across is one dark patch in every copy.
+    #[test]
+    fn a_formula_with_one_spot_to_a_tile_is_no_pattern() {
+        let r = |cover: &str| -> TextureRecipe {
+            serde_json::from_value(json!({
+                "base": { "cells": 8, "even": 0.8, "ramp": ["#8a7452", "#97815d", "#a48e68"] },
+                "layers": [{ "type": "expr", "value": "noise(6)", "cover": cover,
+                    "ramp": ["#7a6547", "#84704f"], "blend": "multiply", "opacity": 0.4 }]
+            }))
+            .unwrap()
+        };
+        let note = |r: &TextureRecipe| repeat_note(r, &render(r, 64, 7, 1, &[]).unwrap()[0]);
+        let one = r("step(0.45, tri_x(1)*tri_y(1) + 0.4*noise(8) - 0.2)");
+        assert!(note(&one).unwrap().contains("darker"));
+        let many = r("step(0.45, tri_x(4)*tri_y(4) + 0.4*noise(8) - 0.2)");
+        assert_eq!(note(&many), None);
+    }
+
     /// Tiles a model drew, kept as they were judged by eye.
     #[test]
     fn finds_the_repeat_in_tiles_a_person_saw_it_in() {
