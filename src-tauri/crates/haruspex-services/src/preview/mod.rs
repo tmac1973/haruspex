@@ -18,14 +18,17 @@
 //!   a same-origin call to `/api`.
 //!
 //! See `paths` for what a request may name, `http` for what a response
-//! carries, and `console` for what a page logged.
+//! carries, `console` for what a page logged, and `drive` for how the agent
+//! reads and works the page.
 
 mod console;
+mod drive;
 mod http;
 pub mod paths;
 pub mod tool;
 
 pub use console::{ConsoleEntry, ConsoleLog};
+pub use drive::{PageAction, PageReply, ACTIONS};
 
 use crate::fs_tools::path::strip_verbatim;
 use crate::sync_util::LockExt;
@@ -55,6 +58,8 @@ struct Mapping {
     used: Instant,
     /// What its page logged, when the server keeps it.
     console: ConsoleLog,
+    /// The agent's actions on its page.
+    drive: Arc<drive::Channel>,
 }
 
 struct Running {
@@ -118,6 +123,11 @@ impl Shared {
         self.console.get().is_some()
     }
 
+    /// `token`'s action channel.
+    fn channel(&self, token: &str) -> Option<Arc<drive::Channel>> {
+        self.lock().mappings.get(token).map(|m| m.drive.clone())
+    }
+
     /// Take a batch of lines `token`'s page logged.
     fn logged(&self, token: &str, body: &[u8]) -> bool {
         let mut st = self.lock();
@@ -127,6 +137,15 @@ impl Shared {
         m.console.take(token, body);
         true
     }
+}
+
+/// What [`PreviewServer::act`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Acted {
+    pub reply: PageReply,
+    /// The page it went to, relative to the session's folder, when the
+    /// action took the window to another page of the session's.
+    pub page: Option<String>,
 }
 
 /// A page a session's address serves.
@@ -185,6 +204,61 @@ impl PreviewServer {
         let st = self.0.lock();
         let token = st.tokens.get(key)?;
         st.mappings.get(token).map(|m| m.console.clone())
+    }
+
+    /// Have `key`'s page, in the preview window, do `action`, and say what
+    /// happened. Waits up to `wait` for the page to take it and answer, and
+    /// when it leaves for another page, up to `wait` again for that one to
+    /// load. Needs [`Self::with_console`], whose script does the work.
+    pub async fn act(
+        &self,
+        key: &str,
+        action: &PageAction,
+        wait: Duration,
+    ) -> Result<Acted, String> {
+        action.check()?;
+        let closed = || "No preview window is open for this session: call show_preview first.";
+        if !self.0.keeps_console() {
+            return Err(closed().into());
+        }
+        let (ch, loads) = {
+            let st = self.0.lock();
+            let token = st.tokens.get(key).ok_or_else(closed)?;
+            let m = st.mappings.get(token).ok_or_else(closed)?;
+            (m.drive.clone(), m.console.loads)
+        };
+        let (id, rx) = ch.send(action);
+        let reply = match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(reply)) => reply,
+            _ => {
+                return Err(if ch.cancel(id) {
+                    "The page took the action but didn't answer. It may have gone to a page \
+                     outside the session's folder."
+                } else {
+                    "The page in the preview window didn't take the action. It may still be \
+                     loading, or its own Content-Security-Policy blocks Haruspex's script."
+                }
+                .into());
+            }
+        };
+        let mut page = None;
+        if reply.navigating {
+            let start = Instant::now();
+            while start.elapsed() < wait {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                match self.console(key) {
+                    Some(log) if log.loads != loads => {
+                        page = Some(log.page);
+                        break;
+                    }
+                    Some(_) => {}
+                    None => return Err(closed().into()),
+                }
+            }
+            // Its first paint, and the window's reload of a page it framed.
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        Ok(Acted { reply, page })
     }
 
     /// Forget a session's address once it has gone `idle` unused: for a host
@@ -250,6 +324,7 @@ impl PreviewServer {
                 served: HashSet::new(),
                 used: Instant::now(),
                 console: ConsoleLog::default(),
+                drive: Arc::default(),
             });
             m.used = Instant::now();
             // A session whose folder moved (a fork into a worktree reuses

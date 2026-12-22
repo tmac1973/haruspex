@@ -43,6 +43,8 @@ export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	'show_preview',
 	'preview_screenshot',
 	'preview_console',
+	'preview_read',
+	'preview_act',
 	'open_in_editor',
 	'open_in_shell',
 	'make_asset',

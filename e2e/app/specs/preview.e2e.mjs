@@ -16,6 +16,25 @@ import { REMOTE, seed, useScenario, role, shown, llmRequests } from '../helpers.
 const HEADER = [0x1d, 0x35, 0x57];
 /** The page's background, which its bottom edge must be. */
 const BACKGROUND = [0xf4, 0xf1, 0xea];
+/** A form to fill in, and a link away, for the agent to work. */
+const SHOP = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Shop</title></head><body>
+<h1>Shop</h1>
+<label>Name <input id="name"></label>
+<label>Size <select id="size"><option>Small</option><option>Large</option></select></label>
+<button id="go">Order</button>
+<p id="out">Nothing ordered.</p>
+<a href="thanks.html">Finish</a>
+<script>
+document.getElementById('go').onclick = () => {
+	const name = document.getElementById('name').value;
+	const size = document.getElementById('size').value;
+	document.getElementById('out').textContent = 'Ordered ' + size + ' for ' + name + '.';
+};
+</script>
+</body></html>
+`;
+const THANKS = '<!doctype html><title>Thanks</title><h1>Thanks</h1>';
 const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Plans</title>
 <style>body{margin:0;background:#f4f1ea}h1{margin:0;height:160px;background:#1d3557;color:#fff}</style>
@@ -93,6 +112,30 @@ function pngPixel(buf, x, y) {
 	return { width, height, rgb: [...px] };
 }
 
+/** Start a Code session on `project` and send it `message`. */
+async function startSession(project, message) {
+	await (await role('button', 'New session')).click();
+	// The dialog starts from the last folder used: a label on Linux and
+	// macOS, a field on Windows (beside its WSL picker).
+	await browser.waitUntil(
+		() =>
+			browser.execute(
+				(p) =>
+					[...document.querySelectorAll('code[title], input')].some(
+						(e) => e.title === p || e.value === p
+					),
+				project
+			),
+		{ timeoutMsg: 'the new-session dialog never showed the folder' }
+	);
+	await (await role('button', 'Start session')).click();
+	await role('tab', 'project · new session', 'prefix');
+
+	const input = await shown(() => $$('textarea[aria-label="Message"]'));
+	await input.setValue(message);
+	await browser.keys('Enter');
+}
+
 describe('the Web preview', function () {
 	let base = '';
 	let project = '';
@@ -102,6 +145,8 @@ describe('the Web preview', function () {
 		project = join(base, 'project');
 		mkdirSync(join(project, 'site'), { recursive: true });
 		writeFileSync(join(project, 'site', 'index.html'), PAGE);
+		writeFileSync(join(project, 'site', 'shop.html'), SHOP);
+		writeFileSync(join(project, 'site', 'thanks.html'), THANKS);
 		const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'ignore' });
 		git('init', '-q', '-b', 'main');
 		git('-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', 'add', '.');
@@ -123,26 +168,7 @@ describe('the Web preview', function () {
 		await useScenario('preview-look');
 		await seed({ ...seeing(), codeLastRoot: project });
 		await (await role('tab', 'Code')).click();
-		await (await role('button', 'New session')).click();
-		// The dialog starts from the last folder used: a label on Linux and
-		// macOS, a field on Windows (beside its WSL picker).
-		await browser.waitUntil(
-			() =>
-				browser.execute(
-					(p) =>
-						[...document.querySelectorAll('code[title], input')].some(
-							(e) => e.title === p || e.value === p
-						),
-					project
-				),
-			{ timeoutMsg: 'the new-session dialog never showed the folder' }
-		);
-		await (await role('button', 'Start session')).click();
-		await role('tab', 'project · new session', 'prefix');
-
-		const input = await shown(() => $$('textarea[aria-label="Message"]'));
-		await input.setValue('check the pricing page');
-		await browser.keys('Enter');
+		await startSession(project, 'check the pricing page');
 
 		const thread = await shown(() => $$('[data-testid="code-transcript"]'));
 		// The turn ends with the scenario's answer, or the fake model's note
@@ -182,5 +208,37 @@ describe('the Web preview', function () {
 		expect(logged).toContain('[warn] pricing data is a placeholder');
 		expect(logged).toMatch(/\[error\] Uncaught .*\(site\/index\.html:\d+:\d+\)/);
 		expect(logged).toContain('[error] Failed to load img: site/img/badge.svg');
+	});
+
+	it('lets the agent read the page, fill in its form, click and follow a link', async () => {
+		await useScenario('preview-drive');
+		await seed({ ...REMOTE, codeLastRoot: project });
+		await (await role('tab', 'Code')).click();
+		await startSession(project, 'order a large one');
+
+		const thread = await shown(() => $$('[data-testid="code-transcript"]'));
+		await browser.waitUntil(
+			async () => /Ordered one\.|no scenario matched/.test(await thread.getText()),
+			{ timeout: 60_000, timeoutMsg: 'the turn never answered' }
+		);
+		const results = parts(await llmRequests())
+			.filter((p) => p.type === 'text')
+			.map((p) => p.text);
+		const out = join(process.cwd(), 'e2e', 'app', 'output');
+		mkdirSync(out, { recursive: true });
+		writeFileSync(join(out, `preview-drive-${process.platform}.txt`), results.join('\n----\n'));
+
+		expect(await thread.getText()).toContain('Ordered one.');
+		const read = results.find((t) => t.startsWith('Page site/shop.html')) ?? '';
+		expect(read).toContain('# Shop');
+		expect(read).toContain('[e1] textbox "Name" value ""');
+		expect(read).toContain('[e2] select "Size" value "Small", options "Small", "Large"');
+		expect(read).toContain('[e3] button "Order"');
+		expect(read).toContain('[e4] link "Finish" → thanks.html');
+		// The click ran the page's own handler, on the values typed and picked.
+		expect(
+			results.some((t) => /^Page site\/shop\.html[\s\S]*Ordered Large for Ada\./.test(t))
+		).toBe(true);
+		expect(results.some((t) => /now on site\/thanks\.html/.test(t))).toBe(true);
 	});
 });

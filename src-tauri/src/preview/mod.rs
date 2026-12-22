@@ -7,6 +7,7 @@
 pub mod snapshot;
 pub mod watch;
 
+use haruspex_services::preview::PageAction;
 pub use haruspex_services::preview::PreviewServer;
 use serde::Serialize;
 
@@ -92,6 +93,47 @@ pub fn preview_console(
             })
             .collect(),
         dropped: log.dropped,
+    })
+}
+
+/// What `preview_act` hands back.
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewActed {
+    /// What the page did, or its text for `read`.
+    pub text: String,
+    /// The page the action took the window to, relative to the session's
+    /// folder.
+    pub page: Option<String>,
+}
+
+/// How long the page has to take an action and answer.
+const ACT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Read or work `session_id`'s page in its preview window, once it has
+/// loaded (`preview_read`, `preview_act`).
+#[tauri::command]
+pub async fn preview_act(
+    app: tauri::AppHandle,
+    server: tauri::State<'_, PreviewServer>,
+    session_id: String,
+    action: PageAction,
+) -> Result<PreviewActed, String> {
+    action.check()?;
+    use tauri::Manager;
+    let label = label_for_session(&session_id);
+    if app.get_webview_window(&label).is_none() {
+        return Err(snapshot::no_window());
+    }
+    snapshot::loaded(&app, &label).await?;
+    let acted = server.act(&session_id, &action, ACT_WAIT).await?;
+    if !acted.reply.ok {
+        return Err(acted.reply.text);
+    }
+    Ok(PreviewActed {
+        text: acted.reply.text,
+        page: acted.page,
     })
 }
 

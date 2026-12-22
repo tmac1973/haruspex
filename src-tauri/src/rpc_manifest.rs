@@ -145,6 +145,16 @@ pub struct PreviewSessionArgs {
     pub session_id: String,
 }
 
+/// Arguments for `preview_act`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PreviewActArgs {
+    pub session_id: String,
+    pub action: haruspex_services::preview::PageAction,
+}
+
 /// Arguments for `preview_frame`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1355,6 +1365,7 @@ typed_commands! {
     preview_frame(PreviewFrameArgs) -> ();
     preview_snapshot(PreviewSessionArgs) -> crate::preview::snapshot::PreviewShot;
     preview_console(PreviewSessionArgs) -> crate::preview::PreviewConsole;
+    preview_act(PreviewActArgs) -> crate::preview::PreviewActed;
 }
 
 #[cfg(test)]
