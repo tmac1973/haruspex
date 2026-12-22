@@ -71,6 +71,7 @@ const ORDER = [
 	'video-render',
 	'video-speech',
 	'textures',
+	'materials',
 	'integrations',
 	'mcp-servers',
 	'google-workspace',

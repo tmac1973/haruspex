@@ -5,13 +5,13 @@ description: Ground, floor and wall tiles drawn by code — what they can be mad
 
 # Tiling textures
 
-A tiling texture is a square tile a game repeats across a map: grass, a dirt path, a wooden floor, a brick wall. Haruspex draws these by code, not with the image model, so they always tile, take about a second, and need nothing set up in Settings → Image generation.
+A tiling texture is a square tile a game repeats across a map: grass, a dirt path, a wooden floor, a brick wall. Haruspex draws these by code, not with the image model, so they always tile, take about a second, and need nothing set up. For a 3D model's materials, up to 1024 px with normal and roughness maps, see the `materials` page.
 
 ## Make a texture
 
 In the Code tab, or the Shell assistant with Full access, ask for something like "a 32 px oak plank floor in tiles/". The assistant starts from a preset or writes a recipe: a base colour with noise, then layers over it. Code draws it into a PNG at the size you ask for, 8 to 256 pixels in steps of 4.
 
-The presets are asphalt, autumn leaves, cobbles, cracked earth, dark planks, dirt, flagstones, floor tiles, forest floor, grass, gravel, grey brick, herringbone brick, hex paving, lava crust, meadow, metal plates, mossy cobbles, mud, oak planks, parquet, red brick, rock face, sand, snow, subway tiles and water. Any of them can be changed: "red brick, but sootier".
+The presets are asphalt, autumn leaves, cobbles, cracked earth, dark planks, dirt, flagstones, floor tiles, forest floor, grass, gravel, grey brick, herringbone brick, hex paving, lava crust, meadow, metal plates, mossy cobbles, mud, oak planks, parquet, red brick, rock face, sand, snow, subway tiles and water, and seven more on the `materials` page. Any of them can be changed: "red brick, but sootier".
 
 It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, pebbles, fallen leaves, petals and twigs, sand ripples, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in. A layer can be faint, darken or lighten what is under it, bend out of line, or keep to one part of the tile, such as moss only between the stones or gold on a third of the tiles.
 
@@ -23,7 +23,7 @@ It draws flat surfaces only: no objects, signs or doors. Ask for those as sprite
 
 Ask for the change, such as "make the moss in tiles/floor.png darker". Each texture's PNG holds the recipe it was drawn from, so the assistant changes that part and the rest stays as it was. A change to the shape of a layer, such as larger stones, can also move the layers above it.
 
-This works on textures Haruspex drew. One drawn by an earlier version of Haruspex, or saved again by an image editor that drops the PNG's text, has no recipe and is drawn anew.
+This works on textures Haruspex drew. One saved again by an image editor that drops the PNG's text has no recipe and is drawn anew.
 
 ## Switch it off for a session
 
@@ -35,7 +35,7 @@ Name the sprites that will stand on it, as in "a stone floor for sprites/goblin.
 
 ## Check it repeats well
 
-The assistant is shown the tile laid 3×3, as a map lays it. A line or a spot at the same place in every copy shows up there, and the assistant redraws without it. The tile is also measured, and the assistant is told where a lighter or darker spot would show. That is advice: it doesn't refuse the tile, and it isn't done for bricks, boards and other patterns meant to repeat. Road markings and kerbs belong on their own tiles: in a fill tile they would repeat every tile.
+The assistant is shown the tile laid 3×3, as a map lays it. A line or a spot at the same place in every copy shows up there, and the assistant redraws without it. The tile is also measured, and the assistant is told where a lighter or darker spot would show. That is advice, and it isn't given for bricks, boards and other patterns meant to repeat. Road markings and kerbs belong on their own tiles.
 
 ## Get variants
 

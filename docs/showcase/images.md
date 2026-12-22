@@ -216,6 +216,25 @@ The assistant writes `tiles/wicker.png` and `tiles/dragon_scales.png`, and looks
 
 Read more: textures
 
+## Make a material for a 3D model
+
+Ask for a material with maps, and the model catches the light like the real thing.
+
+Tab: Code
+Required settings: Settings → Code → Helpers → 3D
+
+Prompt:
+
+> Build a crate of oak planks with rusty metal corners. Draw both materials with normal and roughness maps, and metalness for the metal.
+
+Example output:
+
+The assistant draws `textures/oak.png` and `textures/rust.png` with their maps beside them, looks at each under a lamp, then loads them in the code that builds `crate.glb`. The rust is dull and the bare metal beside it shines.
+
+<!-- media: the crate in the 3D viewer, turned so a metal corner catches the light -->
+
+Read more: materials, 3d-helper
+
 ## Change one thing about a texture
 
 Each texture's PNG remembers how it was drawn, so you can ask for a small change and the rest stays put.

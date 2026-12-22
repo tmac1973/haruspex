@@ -45,7 +45,7 @@ A model is done when `check_3d` reports no errors, glTF validation included, and
 
 ## Textures and noise colour
 
-Both are off by default, and each model gets one plain colour per material. **Noise colour** lets the creation model vary colours with the kit's noise: good for rock and bark, blotchy on creatures. **Allow textures** lets it draw tiling textures in code and map them with `kit.texture` (see the `textures` page). Images from the asset generation job are never used on models.
+Both are off by default, and each model gets one plain colour per material. **Noise colour** lets the creation model vary colours with the kit's noise: good for rock and bark, blotchy on creatures. **Allow textures** lets it draw materials in code, with normal and roughness maps (see `materials`). Images from asset generation are never used.
 
 ## From guided planning
 

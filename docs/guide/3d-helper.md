@@ -11,7 +11,7 @@ The 3D helper gives the Code tab's agent `check_3d`: the agent writes code that 
 
 A **build module** is a `.js` or `.mjs` file. It can export `default function build(THREE, kit)`, or be a normal ES module importing `three`, the bundled addons and project files (`./...`). It returns an `Object3D`, `{ object, animations }` or `{ scene, animations }` (or exports an `Object3D`); pass `export` for another named export. Metres, y up, front +z, every mesh named.
 
-`kit` adds `mergeGeometries`, `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry` (bundled, with `BufferGeometryUtils`), `createNoise(seed)` → `{ noise2, noise3 }`, `random(seed)` and `texture('textures/bark.png')`: a PNG, JPEG or WebP, up to 16 of 4 MB each, path written in full. Each call gets its own sRGB `Texture`; a normal, roughness, metalness or AO map needs `colorSpace = THREE.NoColorSpace`.
+`kit` adds `mergeGeometries`, `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry` (bundled, with `BufferGeometryUtils`), `createNoise(seed)` → `{ noise2, noise3 }`, `random(seed)` and `texture('textures/bark.png')`: a PNG, JPEG or WebP, up to 16 of 4 MB each, path written in full. Each call gets its own sRGB `Texture`; a data map needs `colorSpace = THREE.NoColorSpace`. To draw maps, see `materials`.
 
 An **animation module** keeps clips in its own file: `animate(THREE, object, kit)` returns clips on named pivots (`Hip_L > Knee_L`). Tracks for missing nodes are dropped and listed.
 

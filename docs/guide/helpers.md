@@ -53,7 +53,7 @@ Its `show_preview` tool opens an HTML page from the session's folder in a previe
 
 ## The Textures helper
 
-Its `draw_texture` tool draws tiling ground, floor and wall textures by code, and the edge tiles where two meet. It needs no image model. See the `textures` page.
+Its `draw_texture` tool draws tiling textures by code: 2D tiles (see `textures`) and materials for 3D models (see `materials`). It needs no image model.
 
 ## The Sprites and icons helper
 
