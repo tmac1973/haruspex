@@ -63,7 +63,7 @@ With the window closed it still draws (see `tray`).
 
 ## Make art for a project
 
-In the Code tab, or the Shell assistant with Full access, ask for "a 32 px coin sprite in assets/". It writes a sprite, icon, tiling texture or picture into your project as a PNG at your size: transparent, cropped and reduced to a palette. Point it at an asset to match its colours. See the `code` and `shell` pages.
+In the Code tab, or the Shell assistant with Full access, ask for "a 32 px coin sprite in assets/". It writes a sprite, icon or picture into your project as a PNG at your size: transparent, cropped and reduced to a palette. Point it at an asset to match its colours. A session's **Extras** menu can switch this off.
 
 A tiling texture ("a 32 px gravel tile") or the edge tiles where two textures meet are drawn by code, not the image model, and work without a backend; see the `textures` page. For a painted or photographic material that must tile, ask for a tiling picture instead. If no model can tile, it is still written, and the assistant says so.
 

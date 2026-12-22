@@ -15,6 +15,7 @@ pub mod noise;
 pub mod recipe;
 pub mod shade;
 pub mod transition;
+pub mod transition_map;
 
 use image::RgbaImage;
 

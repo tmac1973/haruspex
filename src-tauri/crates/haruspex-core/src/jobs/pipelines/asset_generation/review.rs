@@ -22,8 +22,8 @@ use crate::tools::native::fs::resolve_path;
 
 use super::guards::escapes_workdir;
 use super::spec::AssetSpec;
-use super::transitions::transition_files;
 use super::types::{EntryOutcome, EntryStatus};
+use crate::image_ops::texture::transition_map::transition_files;
 
 /// One asset or transition set the person wants made again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

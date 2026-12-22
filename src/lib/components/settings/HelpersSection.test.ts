@@ -16,6 +16,7 @@ const setCodeHelper = vi.hoisted(() =>
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		settings: () => ({ codeHelpers: state.codeHelpers }),
+		getLiveSettings: () => ({ codeHelpers: state.codeHelpers }) as never,
 		setCodeHelper
 	})
 );
@@ -78,6 +79,15 @@ describe('HelpersSection', () => {
 		expect((await screen.findByTestId('fake-editor')).textContent).toBe('editing 3d');
 		await fireEvent.click(screen.getByRole('checkbox'));
 		expect(screen.queryByTestId('fake-editor')).toBeNull();
+	});
+
+	it('disables a helper that can’t work yet, and says what it needs', () => {
+		state.helpers = [{ ...threeD, defaultOn: true, missing: () => 'Needs an image model.' }];
+		render(HelpersSection);
+		const box = screen.getByRole('checkbox') as HTMLInputElement;
+		expect(box.checked).toBe(false);
+		expect(box.disabled).toBe(true);
+		expect(box.closest('label')?.title).toBe('Needs an image model.');
 	});
 
 	it('reflects a helper already on', () => {

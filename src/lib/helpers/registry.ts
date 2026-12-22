@@ -44,6 +44,15 @@ export interface HelperDef {
 	settings?: HelperSettings<unknown>;
 	/** On until the user switches it off (most helpers start off). */
 	defaultOn?: boolean;
+	/**
+	 * Settings decides for a session whose own list doesn't mention it. For a
+	 * helper added once sessions had lists: its absence from an old one is not
+	 * a choice, so a session that unticks it stores `-id` (`storedHelperIds`).
+	 * Core keeps the same list (`settings_gates.rs`'s `FOLLOWS_SETTINGS`).
+	 */
+	followsSettings?: boolean;
+	/** What it can't work without, when that isn't set up yet; else null. */
+	missing?: () => string | null;
 }
 
 const registered = new Map<string, HelperDef>();
@@ -78,13 +87,24 @@ export function helperOn(id: string): boolean {
 
 /**
  * The helpers a Code session offers, in registration order: the ids it
- * stored, or with none stored, the ones switched on in Settings. An id no
- * helper has any more is ignored.
+ * stored, or with none stored, the ones switched on in Settings (as for a
+ * `followsSettings` helper its list doesn't mention). An id no helper has any
+ * more is ignored.
  */
 export function sessionHelpers(stored: string[] | null | undefined): HelperDef[] {
 	if (stored === null || stored === undefined) return helpers().filter((h) => helperOn(h.id));
-	const on = new Set(stored);
-	return helpers().filter((h) => on.has(h.id));
+	const said = new Set(stored);
+	return helpers().filter(
+		(h) => said.has(h.id) || (h.followsSettings === true && !said.has(`-${h.id}`) && helperOn(h.id))
+	);
+}
+
+/** The list a session stores to have exactly the helpers in `on`. */
+export function storedHelperIds(on: ReadonlySet<string>): string[] {
+	return helpers().flatMap((h) => {
+		if (on.has(h.id)) return [h.id];
+		return h.followsSettings ? [`-${h.id}`] : [];
+	});
 }
 
 /** Helper `id`'s settings, parsed; `undefined` when it has none. */

@@ -56,6 +56,23 @@ The agent opens the page with `show_preview`, then `preview_read` lists the form
 
 Read more: web-preview, helpers
 
+## Keep the agent off your game's art
+
+Drawing the art yourself? Untick **Textures** and **Sprites and icons** in the session's **Extras** menu, and the agent has no tool to make either. Other sessions keep theirs.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Add a snow level to the game. Leave the art to me: list the tiles and sprites it needs, with sizes.
+
+Example output:
+
+The agent writes the level and ends with a list: `tiles/snow.png` (32 px), `tiles/ice.png` (32 px) and `sprites/snowman.png` (64 px), each with the line of code that loads it.
+
+Read more: helpers, textures, images
+
 ## Edit a config file outside the project
 
 Let one session's agent read and write files anywhere on your computer, for a task that spans folders, while the rest stay in their own.

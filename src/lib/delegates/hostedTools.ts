@@ -32,10 +32,8 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  * final check, which passes `verdict: true` (`check3dVerdict`). One in the
  * background outlives the turn, and runs them as the app's own.
  *
- * Nor is `draw_texture`, a job's tool (category `'job'`) pinned in by the 3D
- * models job's allowlist: core has its own (`tools/native/draw_texture.rs`,
- * family `job`), which needs no window, so a core job turn that names it runs
- * that one whether a window is open or not.
+ * Nor is `draw_texture`: only core has one (`tools/native/draw_texture/`),
+ * which needs no window.
  */
 export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.

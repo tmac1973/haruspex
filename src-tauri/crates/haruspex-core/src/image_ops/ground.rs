@@ -21,9 +21,8 @@ const TARGET_GAP: f32 = 0.25;
 const OPAQUE: u8 = 128;
 
 /// The set's sprites' lightness, and the ground lightness to aim for.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct SpriteTone {
     /// The median of the sprites' median OKLab lightness, 0 black to 1 white.
     pub lightness: f32,
@@ -35,9 +34,8 @@ pub struct SpriteTone {
 }
 
 /// One tile measured against the set's sprites.
-#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct GroundContrast {
     /// The tile's median OKLab lightness.
     pub ground: f32,

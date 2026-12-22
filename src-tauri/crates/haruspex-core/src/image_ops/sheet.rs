@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn nine_copies_at_a_whole_scale_meet_edge_to_edge() {
-        // A texture's preview (`assets/texture.ts`): one tile laid 3×3. The
+        // A texture's preview (`tiled_preview`): one tile laid 3×3. The
         // copies must touch, with no checkerboard between them, or the
         // preview shows seams the tile does not have.
         let mut tile = solid(16, 16, [10, 20, 30, 255]);

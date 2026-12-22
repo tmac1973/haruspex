@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
+import { imageModelsFor } from '#lib/testing/imageModels.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 
 const settings = vi.hoisted(() => ({
 	codeHelpers: {} as Record<string, boolean>,
 	codeHelperConfig: {} as Record<string, unknown>,
-	mcpServers: [] as McpServerConfig[]
+	mcpServers: [] as McpServerConfig[],
+	imageModels: [] as ReturnType<typeof imageModelsFor>
 }));
 const mcpStatuses = vi.hoisted(() => ({
 	byId: {} as Record<string, { type: 'Stopped' | 'Starting' | 'Ready' | 'Error' }>
@@ -16,12 +18,14 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		overDefaults: true,
 		settings: () => ({
 			codeHelpers: settings.codeHelpers,
-			codeHelperConfig: settings.codeHelperConfig
+			codeHelperConfig: settings.codeHelperConfig,
+			imageModels: settings.imageModels
 		}),
 		getLiveSettings: () => ({
 			...real.getSettings(),
 			codeHelpers: settings.codeHelpers,
-			codeHelperConfig: settings.codeHelperConfig
+			codeHelperConfig: settings.codeHelperConfig,
+			imageModels: settings.imageModels
 		}),
 		startableMcpServers: () => settings.mcpServers.filter((s) => s.enabled && s.setupComplete)
 	}))
@@ -86,6 +90,7 @@ beforeEach(() => {
 	settings.codeHelpers = {};
 	settings.codeHelperConfig = {};
 	settings.mcpServers = [];
+	settings.imageModels = [];
 	mcpStatuses.byId = {};
 	toasts.showToast.mockReset();
 });
@@ -93,8 +98,9 @@ beforeEach(() => {
 describe('the Extras menu', () => {
 	it('lists the helpers only, and counts the ones on', async () => {
 		await open(session());
-		// The Web preview helper is on by default; 3D is not.
-		screen.getByRole('button', { name: /Extras: 1/ });
+		// Web preview and Textures are on by default; 3D is not, and Sprites and
+		// icons needs an image model.
+		screen.getByRole('button', { name: /Extras: 2/ });
 		screen.getByText('Helpers');
 		// One heading, and a box for each helper and nothing else.
 		expect(document.querySelectorAll('.heading')).toHaveLength(1);
@@ -108,14 +114,46 @@ describe('the Extras menu', () => {
 		settings.codeHelpers = { '3d': true };
 		const s = session();
 		await open(s);
-		screen.getByRole('button', { name: /Extras: 2/ });
+		screen.getByRole('button', { name: /Extras: 3/ });
 		expect(box('3D').checked).toBe(true);
 		await fireEvent.click(box('3D'));
-		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview']);
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', 'assets']);
+	});
+
+	it('switches textures off for this session', async () => {
+		const s = session();
+		await open(s);
+		expect(box('Textures').checked).toBe(true);
+		await fireEvent.click(box('Textures'));
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', '-textures', 'assets']);
+	});
+
+	it('shows textures off once the session stored it', async () => {
+		await open(session({ helpers: ['preview', '-textures'] }));
+		expect(box('Textures').checked).toBe(false);
+	});
+
+	it('disables sprites without an image model, keeping the choice', async () => {
+		await open(session({ helpers: ['assets', '-textures'] }));
+		screen.getByRole('button', { name: /Extras: 0/ });
+		expect(box('Sprites and icons').checked).toBe(false);
+		expect(box('Sprites and icons').disabled).toBe(true);
+		expect(box('Sprites and icons').closest('label')?.title).toBe(
+			'Needs an image model (Settings → Image generation).'
+		);
+	});
+
+	it('offers sprites with an image model', async () => {
+		settings.imageModels = imageModelsFor('local');
+		const s = session();
+		await open(s);
+		screen.getByRole('button', { name: /Extras: 3/ });
+		await fireEvent.click(box('Sprites and icons'));
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', '-assets']);
 	});
 
 	it("counts the session's own choice", async () => {
-		await open(session({ helpers: ['3d', 'preview'] }));
+		await open(session({ helpers: ['3d', 'preview', '-textures'] }));
 		screen.getByRole('button', { name: /Extras: 2/ });
 	});
 
@@ -240,8 +278,8 @@ describe('the Extras menu’s MCP servers', () => {
 		const s = session();
 		await open(s);
 
-		// 1 default helper (Web preview) + 1 default-on MCP server (GitHub) = 2
-		screen.getByRole('button', { name: /Extras: 2/ });
+		// 2 default helpers (Web preview, Textures) + 1 default-on MCP server (GitHub) = 3
+		screen.getByRole('button', { name: /Extras: 3/ });
 		screen.getByText('MCP servers');
 		expect(box(/^Blender/).checked).toBe(false);
 		expect(box(/^GitHub/).checked).toBe(true);
@@ -256,7 +294,7 @@ describe('the Extras menu’s MCP servers', () => {
 
 	it('allows unchecking the last MCP server to an empty allowlist and resets both via Use defaults', async () => {
 		settings.mcpServers = [mcpServer('srv-gh', 'GitHub')];
-		const s = session({ helpers: ['3d'], mcpServers: ['srv-gh'] });
+		const s = session({ helpers: ['3d', '-textures'], mcpServers: ['srv-gh'] });
 		await open(s);
 		screen.getByRole('button', { name: /Extras: 2/ });
 

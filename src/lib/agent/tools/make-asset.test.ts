@@ -6,12 +6,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const state = vi.hoisted(() => ({
 	backend: 'local' as ImageBackendKind | 'none',
 	pending: null as string | null,
+	helpers: {} as Record<string, boolean>,
 	make: vi.fn()
 }));
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		settings: () => ({ imageModels: imageModelsFor(state.backend) }),
+		settings: () => ({
+			imageModels: imageModelsFor(state.backend),
+			codeHelpers: state.helpers
+		}),
 		overDefaults: true
 	})
 );
@@ -47,6 +51,7 @@ const writes = () => calls('fs_write_bytes_absolute').filter((a) => !a?.dryRun);
 beforeEach(() => {
 	state.backend = 'local';
 	state.pending = null;
+	state.helpers = {};
 	vi.mocked(invoke)
 		.mockReset()
 		.mockImplementation(
@@ -54,13 +59,7 @@ beforeEach(() => {
 				shell_pending_command: () => state.pending,
 				fs_read_bytes_absolute: () => Array.from(PNG),
 				fs_read_bytes: () => Array.from(PNG),
-				image_extract_palette: PALETTE,
-				texture_validate: () => undefined,
-				texture_render: (a) => Array.from({ length: Number(a?.variants) }, (_, k) => [k]),
-				image_contact_sheet: [7, 7],
-				texture_transition_validate: () => undefined,
-				texture_transition_render: [5, 5],
-				texture_transition_preview: [6, 6]
+				image_extract_palette: PALETTE
 			})
 		);
 	state.make.mockReset().mockResolvedValue({
@@ -81,9 +80,25 @@ describe('make_asset is offered', () => {
 		expect(names(code)).toContain('make_asset');
 	});
 
-	it('without a backend too, for textures', () => {
+	it('not without an image model, in Code or the Shell', () => {
 		state.backend = 'none';
+		expect(names(code)).not.toContain('make_asset');
+		expect(names({ ...code, shellMode: false })).not.toContain('make_asset');
+	});
+
+	it('in the Code tab by its helper, which the Shell does not follow', () => {
+		const tab = { ...code, shellMode: false };
+		expect(names(tab)).toContain('make_asset');
+		expect(names({ ...tab, codeHelpers: ['-assets'] })).not.toContain('make_asset');
+		// A list saved before the helper existed leaves it to Settings.
+		expect(names({ ...tab, codeHelpers: ['3d'] })).toContain('make_asset');
+		state.helpers = { assets: false };
+		expect(names(tab)).not.toContain('make_asset');
 		expect(names(code)).toContain('make_asset');
+	});
+
+	it('not in a read-only session', () => {
+		expect(names({ ...code, shellMode: false, codeReadOnly: true })).not.toContain('make_asset');
 	});
 
 	it('not when nobody is there to see the result', () => {
@@ -263,147 +278,23 @@ describe('make_asset', () => {
 		expect(state.make).not.toHaveBeenCalled();
 	});
 
+	it('sends a texture to draw_texture', async () => {
+		for (const kind of ['texture', 'transition']) {
+			const out = await executeTool(
+				'make_asset',
+				{ kind, prompt: 'gravel', path: 'g.png' },
+				context()
+			);
+			expect(out.result).toContain('Textures are drawn with draw_texture.');
+		}
+		expect(state.make).not.toHaveBeenCalled();
+	});
+
 	it('lets a cancel through rather than reporting it as a failure', async () => {
 		state.make.mockRejectedValueOnce(new ImageBackendError('cancelled', 'stopped'));
 		await expect(
 			executeTool('make_asset', { kind: 'icon', prompt: 'a coin', path: 'c.png' }, context())
 		).rejects.toBeInstanceOf(ImageBackendError);
-	});
-});
-
-describe('make_asset textures', () => {
-	const RECIPE = { base: { ramp: ['#202020', '#808080'] }, layers: [] };
-	const texture = (over: Record<string, unknown> = {}) => ({
-		kind: 'texture',
-		prompt: 'grey gravel',
-		path: 'tiles/gravel.png',
-		recipe: RECIPE,
-		...over
-	});
-
-	it('draws from the recipe, never the image model, and needs no backend', async () => {
-		state.backend = 'none';
-		const ctx = context();
-		const out = await executeTool('make_asset', texture({ palette_from: 'hero.png' }), ctx);
-		expect(state.make).not.toHaveBeenCalled();
-		expect(calls('texture_validate')[0]).toEqual({ recipe: RECIPE });
-		expect(calls('texture_render')[0]).toMatchObject({
-			recipe: RECIPE,
-			size: 32,
-			variants: 1,
-			palette: PALETTE
-		});
-		expect(writes()).toEqual([
-			expect.objectContaining({ path: '/home/u/game/tiles/gravel.png', bytes: [0] })
-		]);
-		expect(out.result).toMatch(/^Wrote \/home\/u\/game\/tiles\/gravel.png \(32×32/);
-		expect(ctx.pendingImages).toHaveLength(1);
-	});
-
-	it('shows the model the first tile laid 3×3', async () => {
-		const out = await executeTool('make_asset', texture({ size: 16 }), context());
-		const [sheet] = calls('image_contact_sheet');
-		expect(sheet?.images).toEqual(Array(9).fill([0]));
-		// A whole-number scale, so the copies meet exactly.
-		expect(Number(sheet?.cell) % 16).toBe(0);
-		expect(out.result).toMatch(/laid 3×3/);
-		expect(out.thumbDataUrl).toBe(`data:image/png;base64,${btoa('\x07\x07')}`);
-	});
-
-	describe('with the sprites that stand on it', () => {
-		const tone = { lightness: 0.22, target: 0.47, targetGrey: 0x5c5c5cff };
-		const routes = (ok: boolean) =>
-			invokeRouter({
-				shell_pending_command: () => null,
-				fs_read_bytes_absolute: () => Array.from(PNG),
-				texture_validate: () => undefined,
-				texture_render: [[0]],
-				texture_ground_contrast: ok
-					? { ground: 0.45, sprites: [0.22, 0.25], blending: 0, blends: [false, false], ok, tone }
-					: { ground: 0.2, sprites: [0.22], blending: 1, blends: [true], ok, tone },
-				texture_ground_preview: [8, 8]
-			});
-
-		it('says the sprites show up, and shows them on the tile', async () => {
-			vi.mocked(invoke).mockImplementation(routes(true));
-			const sprites = ['sprites/goblin.png', 'sprites/rat.png'];
-			const out = await executeTool('make_asset', texture({ sprites }), context());
-			expect(calls('fs_read_bytes_absolute').map((a) => a?.path)).toEqual([
-				'/home/u/game/sprites/goblin.png',
-				'/home/u/game/sprites/rat.png'
-			]);
-			expect(calls('texture_ground_preview')[0]).toMatchObject({ tile: [0], scale: 5 });
-			expect(out.thumbDataUrl).toBe(`data:image/png;base64,${btoa('\x08\x08')}`);
-			expect(out.result).toContain('with the sprites on the diagonal');
-			expect(out.result).toContain('The sprites show up on it: its lightness is 0.45');
-		});
-
-		it('says how to change a tile they would vanish into', async () => {
-			vi.mocked(invoke).mockImplementation(routes(false));
-			const out = await executeTool(
-				'make_asset',
-				texture({ sprites: ['sprites/goblin.png'] }),
-				context()
-			);
-			expect(out.result).toContain('hard to see on it: sprites/goblin.png (0.22)');
-			expect(out.result).toContain('lighter than 0.32');
-			expect(out.result).toContain('overwrite: true');
-		});
-
-		it('refuses a list that is not file paths', async () => {
-			const out = await executeTool('make_asset', texture({ sprites: [3] }), context());
-			expect(out.result).toMatch(/list of sprite file paths/);
-			expect(calls('texture_render')).toHaveLength(0);
-		});
-	});
-
-	it('writes every variant beside the first', async () => {
-		const out = await executeTool('make_asset', texture({ variants: 3 }), context());
-		expect(writes().map((w) => [w?.path, w?.bytes])).toEqual([
-			['/home/u/game/tiles/gravel.png', [0]],
-			['/home/u/game/tiles/gravel_1.png', [1]],
-			['/home/u/game/tiles/gravel_2.png', [2]]
-		]);
-		expect(out.result).toContain('gravel_2.png');
-	});
-
-	it('draws the same tiles for the same path', async () => {
-		await executeTool('make_asset', texture(), context());
-		await executeTool('make_asset', texture({ overwrite: true }), context());
-		const [a, b] = calls('texture_render');
-		expect(a?.seed).toBe(b?.seed);
-	});
-
-	it('asks for a recipe when there is none', async () => {
-		const out = await executeTool('make_asset', texture({ recipe: undefined }), context());
-		expect(out.result).toMatch(/drawn from a recipe/);
-		expect(calls('texture_render')).toHaveLength(0);
-	});
-
-	it("passes Rust's refusal back, naming the field, before writing", async () => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter({
-				texture_validate: () => {
-					throw 'layers[0].color: "orange" is not a #rrggbb colour.';
-				}
-			})
-		);
-		const out = await executeTool('make_asset', texture(), context());
-		expect(out.result).toMatch(/recipe was refused: layers\[0\].color/);
-		expect(calls('fs_write_bytes_absolute')).toHaveLength(0);
-	});
-
-	it('refuses a sprite without a backend, and says where to set one up', async () => {
-		state.backend = 'none';
-		const out = await executeTool(
-			'make_asset',
-			{ kind: 'sprite', prompt: 'a slime', path: 's.png' },
-			context()
-		);
-		expect(out.result).toMatch(/Settings → Image generation/);
-		// The live run's model offered to draw the coin as a texture instead.
-		expect(out.result).toMatch(/cannot draw an object/);
-		expect(state.make).not.toHaveBeenCalled();
 	});
 });
 
@@ -424,22 +315,11 @@ describe("make_asset's checkpoint", () => {
 		});
 		return { g, ctx };
 	}
-	const RECIPE = { base: { ramp: ['#202020', '#808080'] }, layers: [] };
 
 	it('saves the picture it made', async () => {
 		const { g, ctx } = guarded();
 		await executeTool('make_asset', { kind: 'icon', prompt: 'a coin', path: 'coin.png' }, ctx);
 		expect(g.changed).toHaveBeenCalledWith(['coin.png']);
-	});
-
-	it('saves every texture variant it drew', async () => {
-		const { g, ctx } = guarded();
-		await executeTool(
-			'make_asset',
-			{ kind: 'texture', prompt: 'gravel', path: 'g.png', recipe: RECIPE, variants: 2 },
-			ctx
-		);
-		expect(g.changed).toHaveBeenCalledWith(['g.png', 'g_1.png']);
 	});
 
 	it('saves nothing when it could not make the picture', async () => {

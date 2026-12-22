@@ -8,7 +8,8 @@ metadata:
 
 # Making game assets
 
-`make_asset` makes each file. These instructions are about making several
+`make_asset` makes sprites and icons, and `draw_texture` draws tiling
+textures and the edge tiles between them. These instructions are about making several
 of them that belong to one game.
 
 ## Look first
@@ -33,7 +34,7 @@ they still want that.
 
 ## One style for all of them
 
-Write one `style` line and pass the same line to every call. It describes
+Write one `style` line and pass the same line to every `make_asset` call. It describes
 the medium, the outlines and the level of detail ("16-bit pixel art, dark
 outlines, flat shading"). Don't name colours in it: each subject has its
 own, and the ground needs different ones from the sprites.
@@ -45,8 +46,9 @@ against them.
 
 - Use `kind: "sprite"` for anything that stands on the map: characters,
   items, doors, stairs, furniture, buildings. Use `kind: "icon"` for user
-  interface symbols. They need an image backend (Settings → Image generation). If there
-  is none, say so and make only the textures.
+  interface symbols. If you have no `make_asset`, it needs an image model
+  (Settings → Image generation) or is off for this session (**Extras**): say
+  so and draw only the textures.
 - Make the most important sprite first and show it to the user before the
   rest. Then pass it as `palette_from` for every later sprite, so the set
   shares its colours.
@@ -55,8 +57,8 @@ against them.
 
 ## Ground and walls
 
-- A floor, ground, road, water or wall top is `kind: "texture"`, drawn by
-  code from a `recipe`. It needs no image backend.
+- A floor, ground, road, water or wall top is drawn with `draw_texture`, by
+  code from a `recipe`. It needs no image model.
 - Pass the sprites that will stand on it as `sprites`. The result says
   whether they would be hard to see. If it says so, follow its numbers
   (lighter or darker, and the grey to aim for), redraw with `overwrite:
@@ -69,8 +71,8 @@ against them.
 - Make floors and walls easy to tell apart at a glance: give them different
   patterns (a floor of flagstones or planks, not the bricks of the wall), and
   make the walls darker or lighter than the floor.
-- Where two textures meet on the map, make a `kind: "transition"` set from
-  their two recipes. For a side-view platformer, use the `side` view with
+- Where two textures meet on the map, make a set with `draw_texture` and
+  `kind: "transition"`, from their two recipes. For a side-view platformer, use the `side` view with
   the ground and a `cap` such as grass.
 - Ask for `variants` (2 to 4) for large areas of one ground, so the repeat
   is harder to see.

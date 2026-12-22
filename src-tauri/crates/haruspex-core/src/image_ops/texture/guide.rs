@@ -1,7 +1,6 @@
 //! How a model writes a texture recipe: the format, every layer, the rules
-//! and worked examples. The asset job's recipe stage, `make_asset` and
-//! `draw_texture` all say it (`recipeGuide` in the window's
-//! `asset-generation/prompts.ts`); every string is the TypeScript's.
+//! and worked examples. The asset job's recipe stage and `draw_texture` both
+//! say it.
 
 /// Three worked examples, as `JSON.stringify` writes them. None has a painted
 /// line: a fill tile is laid edge to edge, so a line would stripe every tile.
@@ -12,7 +11,7 @@ const RECIPE_EXAMPLES: &[&str] = &[
 ];
 
 /// How to write a recipe: the format, every layer, the rules and worked
-/// examples. The recipe stage and `make_asset` both say it.
+/// examples.
 pub fn recipe_guide() -> Vec<String> {
     let mut lines: Vec<String> = [
         "A recipe is JSON: { \"base\": {...}, \"layers\": [...], \"wall_face\": {...} }.",

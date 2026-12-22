@@ -132,6 +132,7 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
             allow.insert("fs_delete".into());
             allow.insert("fs_move".into());
             allow.insert("write_agents_md".into());
+            allow.insert("draw_texture".into());
         }
     }
     allow

@@ -331,6 +331,21 @@ pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
         .is_some_and(|v| v.as_str() == Some("off"))
 }
 
+/// Whether a session's turn is offered `draw_texture`: its Textures helper is
+/// on, and it may write.
+fn texture_tool_offered(
+    db: &crate::db::InstanceDb,
+    user: &crate::db::UserDb,
+    session_id: &str,
+    read_only: bool,
+) -> bool {
+    use crate::tools::settings_gates::{code_helpers_switched_off, session_helpers};
+    let chosen = session_helpers(user, session_id);
+    !read_only
+        && !code_helpers_switched_off(db, Some(user), chosen.as_deref(), |_| false)
+            .contains(&crate::tools::native::draw_texture::DRAW_TEXTURE_TOOL)
+}
+
 /// Settings → Code → Files outside the folder: whether a session that hasn't
 /// chosen for itself lets its file tools reach outside its folder.
 pub(crate) fn outside_folder_default(db: &crate::db::InstanceDb) -> bool {
@@ -588,7 +603,7 @@ impl CodeTurnService {
         // A session that only reads has no tool that writes a file. It keeps
         // `run_command`, and is asked about each command (`approve_command`).
         if req.read_only {
-            for t in ["fs_write_text", "fs_edit_text", "fs_delete"] {
+            for t in ["fs_write_text", "fs_edit_text", "fs_delete", "draw_texture"] {
                 denied_tools.insert(t.to_string());
             }
         }
@@ -698,6 +713,10 @@ impl CodeTurnService {
         }) {
             system_prompt.push_str("\n\n3D DELEGATE:\n");
             system_prompt.push_str(&crate::code::delegate_3d::delegate_3d_prompt_line(backend));
+        }
+        if texture_tool_offered(&self.core.db, &scope.db, &req.session_id, req.read_only) {
+            system_prompt.push_str("\n\nTEXTURES:\n");
+            system_prompt.push_str(crate::tools::native::draw_texture::DRAW_TEXTURE_PROMPT);
         }
         if req.read_only {
             system_prompt.push_str(
