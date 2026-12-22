@@ -693,14 +693,18 @@ impl LlamaServer {
                 match event {
                     SidecarEvent::Stdout(line) => {
                         let line_str = String::from_utf8_lossy(&line).to_string();
-                        info!("llama-server: {}", line_str);
+                        log::log!(
+                            log_classifier::output_level(&line_str),
+                            "llama-server: {}",
+                            line_str
+                        );
                         let mut state = inner.lock().await;
                         push_log(&mut state.log_buffer, &line_str);
                     }
                     SidecarEvent::Stderr(line) => {
                         let line_str = String::from_utf8_lossy(&line).to_string();
                         log::log!(
-                            log_classifier::stderr_level(&line_str),
+                            log_classifier::output_level(&line_str),
                             "llama-server stderr: {}",
                             line_str
                         );
@@ -1100,7 +1104,7 @@ impl LlamaServer {
     /// `Starting`, bumps generation, and restarts both the reader and the
     /// health poller for the new process.
     async fn respawn_auto_restart(inner: &Arc<Mutex<ServerInner>>, host: &Host, model_path: &str) {
-        warn!("llama-server crashed while Ready — attempting auto-restart");
+        error!("llama-server crashed while Ready — attempting auto-restart");
         {
             let mut state = inner.lock().await;
             state.status = ServerStatus::Starting;

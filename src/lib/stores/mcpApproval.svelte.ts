@@ -26,8 +26,7 @@
 import type { McpToolAnnotations } from '#lib/ipc/gen/McpToolAnnotations.ts';
 import { forgetItem, loadJson } from '#lib/persist.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { commit, getSettings } from '#lib/stores/settings/state.ts';
-import type { McpAlwaysAllow } from '#lib/stores/settings/types.ts';
+import { commit, getSettings, type McpAlwaysAllow } from '#lib/stores/settings.ts';
 import { createApprovalQueue, type PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
 
 export type McpApprovalChoice = 'allow_once' | 'allow_always' | 'deny';
