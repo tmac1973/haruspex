@@ -8,6 +8,7 @@ use image::RgbaImage;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::cells::{smooth_cell_values, smooth_fbm};
 use super::noise::{cell_values, fbm, fbm_shaped, ridge, variant_seed, Field, Rng};
 use crate::image_ops::ground::lightness;
 
@@ -480,6 +481,7 @@ pub struct Inputs {
     seeds: (u64, Option<u64>),
     margin: u32,
     under: Field,
+    smooth: bool,
 }
 
 impl Inputs {
@@ -489,7 +491,19 @@ impl Inputs {
             n: under.width(),
             seeds: rng.both(Rng::next_u64),
             margin: rng.margin,
+            smooth: false,
             under: under.pixels().map(|p| lightness(p.0)).collect(),
+        }
+    }
+
+    /// For the smooth style: points placed in design units, finer noise.
+    pub fn smooth(rng: &mut Rng, n: u32, under: Field) -> Self {
+        Self {
+            n,
+            seeds: rng.both(Rng::next_u64),
+            margin: rng.margin,
+            under,
+            smooth: true,
         }
     }
 
@@ -501,8 +515,15 @@ impl Inputs {
         }
         rng.margin = self.margin;
         let (value, edge) = match s.kind {
+            Kind::Noise if self.smooth => {
+                (smooth_fbm(&mut rng, self.n, [s.cells; 2], 4, |v| v), vec![])
+            }
+            Kind::Ridged if self.smooth => {
+                (smooth_fbm(&mut rng, self.n, [s.cells; 2], 4, ridge), vec![])
+            }
             Kind::Noise => (fbm(&mut rng, self.n, s.cells, 3), vec![]),
             Kind::Ridged => (fbm_shaped(&mut rng, self.n, [s.cells; 2], 3, ridge), vec![]),
+            Kind::Cells if self.smooth => smooth_cell_values(&mut rng, self.n, s.cells),
             Kind::Cells => cell_values(&mut rng, self.n, s.cells),
         };
         Drawn { value, edge }

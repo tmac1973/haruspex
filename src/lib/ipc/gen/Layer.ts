@@ -22,4 +22,8 @@ jitter?: number, } | { "type": "stripes", axis: Axis, pos: number, width: number
 /**
  * Another formula: how much of the layer shows, 0 to 1.
  */
-cover?: string, };
+cover?: string, 
+/**
+ * Another: how high it stands in the smooth style, 0 to 1.
+ */
+height?: string, };

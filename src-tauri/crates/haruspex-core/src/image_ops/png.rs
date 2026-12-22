@@ -6,7 +6,7 @@
 //! code-drawn texture alone carries a text chunk, its recipe
 //! (`texture::drawn`).
 
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbImage, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, RgbImage, RgbaImage};
 
 /// `bytes`, in any format the `image` crate reads.
 pub fn decode(bytes: &[u8], what: &str) -> Result<DynamicImage, String> {
@@ -39,6 +39,19 @@ pub fn encode_rgb(img: &RgbImage, what: &str) -> Result<Vec<u8>, String> {
         ExtendedColorType::Rgb8,
         what,
     )
+}
+
+/// `img` as an 8-bit grey PNG.
+pub fn encode_grey(img: &GrayImage, what: &str) -> Result<Vec<u8>, String> {
+    let (w, h) = img.dimensions();
+    write(img.as_raw(), w, h, ExtendedColorType::L8, what)
+}
+
+/// A square of `edge` pixels, one value each, as a 16-bit grey PNG.
+pub fn encode_grey16(values: &[u16], edge: u32, what: &str) -> Result<Vec<u8>, String> {
+    // The encoder takes them in the machine's own order.
+    let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    write(&bytes, edge, edge, ExtendedColorType::L16, what)
 }
 
 /// The signature and the IHDR chunk, which is always first and this long.

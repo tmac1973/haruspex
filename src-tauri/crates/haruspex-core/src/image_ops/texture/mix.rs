@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use super::expr::{self, Inputs};
 use super::join::Cells;
 use super::noise::{fbm, variant_seed, Rng};
-use super::recipe::{formula, range, range_u, Layer, DESIGN_SIZE};
+use super::recipe::{formula, range, range_u, unit, Layer, DESIGN_SIZE};
 use super::shade::NONE;
 
 /// One layer of a recipe, and how it is mixed in. In JSON the two are one flat
@@ -37,7 +37,16 @@ impl From<Layer> for LayerEntry {
 }
 
 /// The keys of a [`LayerMix`], taken out of a layer before the rest is read.
-const MIX_KEYS: [&str; 4] = ["opacity", "blend", "warp", "mask"];
+const MIX_KEYS: [&str; 8] = [
+    "opacity",
+    "blend",
+    "warp",
+    "mask",
+    "roughness",
+    "metalness",
+    "glow",
+    "gap_material",
+];
 
 /// By hand, because serde can't refuse unknown keys on a flattened struct.
 impl<'de> Deserialize<'de> for LayerEntry {
@@ -79,6 +88,42 @@ pub struct LayerMix {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mask: Option<Mask>,
+    /// What the layer is made of, for the smooth style's maps. Each is 0 to 1,
+    /// and what is under it stays where one is left out.
+    #[serde(flatten)]
+    pub material: Surfacing,
+    /// The mortar's own, on a layer of bricks, stones or boards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gap_material: Option<Surfacing>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Surfacing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub roughness: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub metalness: Option<f32>,
+    /// How much light it gives off, in its own colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub glow: Option<f32>,
+}
+
+impl Surfacing {
+    fn validate(&self, field: &dyn Fn(&str) -> String) -> Result<(), String> {
+        unit(&field("roughness"), self.roughness)?;
+        unit(&field("metalness"), self.metalness)?;
+        unit(&field("glow"), self.glow)
+    }
+
+    pub fn glows(&self) -> bool {
+        self.glow.is_some_and(|g| g > 0.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -151,14 +196,14 @@ pub enum Mask {
 }
 
 impl Mask {
-    fn of(&self) -> Option<usize> {
+    pub(super) fn of(&self) -> Option<usize> {
         match self {
             Mask::Gaps { of, .. } | Mask::Cells { of, .. } | Mask::Edges { of, .. } => Some(*of),
             Mask::Noise { .. } | Mask::Expr { .. } => None,
         }
     }
 
-    fn inverted(&self) -> bool {
+    pub(super) fn inverted(&self) -> bool {
         let (Mask::Gaps { invert, .. }
         | Mask::Cells { invert, .. }
         | Mask::Edges { invert, .. }
@@ -168,7 +213,7 @@ impl Mask {
     }
 }
 
-const DEFAULT_EDGE: f32 = 1.0;
+pub(super) const DEFAULT_EDGE: f32 = 1.0;
 
 /// What a mask can take from a layer: whether it has cells, and whether there
 /// are gaps between them.
@@ -185,12 +230,34 @@ fn parts(l: &Layer) -> (bool, bool) {
     }
 }
 
+/// Whether a layer paints what lies between its cells.
+pub(super) fn mortared(l: &Layer) -> bool {
+    matches!(
+        l,
+        Layer::Bricks { .. }
+            | Layer::Planks { .. }
+            | Layer::Hex { .. }
+            | Layer::Herringbone { .. }
+            | Layer::Stones { .. }
+    )
+}
+
 /// Refuse what layer `i` of `layers` says about mixing, naming the field.
 pub fn validate(i: usize, layers: &[LayerEntry]) -> Result<(), String> {
     let mix = &layers[i].mix;
     let p = |f: &str| format!("layers[{i}].{f}");
     range(&p("opacity"), mix.opacity.unwrap_or(1.0), 0.0, 1.0)?;
     range(&p("warp"), mix.warp.unwrap_or(0.0), 0.0, 1.0)?;
+    mix.material.validate(&p)?;
+    if let Some(gap) = &mix.gap_material {
+        gap.validate(&|f| p(&format!("gap_material.{f}")))?;
+        if !mortared(&layers[i].layer) {
+            return Err(format!(
+                "{}: only bricks, planks, stones, hex and herringbone have mortar.",
+                p("gap_material")
+            ));
+        }
+    }
     let Some(mask) = &mix.mask else {
         return Ok(());
     };

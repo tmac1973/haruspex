@@ -98,7 +98,10 @@ fn colour_rule(colour: ColourOptions) -> String {
         "`<folder>textures/<name>.png`, <folder> being the model's folder, then use".into(),
         "`kit.texture('textures/<name>.png')` in the module (a string literal). Start it from"
             .into(),
-        "one of the tool's presets, with `changes` for the colours this model needs.".into(),
+        "one of the tool's presets, with `changes` for the colours this model needs. Pass".into(),
+        "`style: \"smooth\"`, and where the surface isn't flat `maps: [\"normal\", \"roughness\"]`"
+            .into(),
+        "(`metalness` too for metal): its result gives the lines that load them.".into(),
     ]
     .join("\n")
 }

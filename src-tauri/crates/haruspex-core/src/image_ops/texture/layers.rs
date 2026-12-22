@@ -177,7 +177,7 @@ fn paint_cells(
 /// (2, -2), whose period is 4 in both axes. A horizontal brick covers its
 /// origin and the square to its right, a vertical one the two squares below
 /// it. Returns the origin and whether the brick is vertical.
-fn herringbone_brick(cx: i64, cy: i64) -> ((i64, i64), bool) {
+pub(super) fn herringbone_brick(cx: i64, cy: i64) -> ((i64, i64), bool) {
     let on_lattice = |(x, y): (i64, i64)| (x + y).rem_euclid(2) == 0 && (x - y).rem_euclid(4) == 0;
     for (o, vertical) in [
         ((cx, cy), false),
@@ -678,7 +678,9 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer, first: Option<&[u32]>) -
             natural::blades(img, rng, colors, *density, *height, lean.unwrap_or(0.0));
             None
         }
-        Layer::Expr { value, ramp, cover } => {
+        Layer::Expr {
+            value, ramp, cover, ..
+        } => {
             let from = Inputs::new(rng, img);
             let ramp: Vec<[u8; 3]> = ramp.iter().map(|c| rgb(c)).collect();
             // `validate` refuses a formula that can't be read; one that got
@@ -811,9 +813,13 @@ mod tests {
                 noise: None,
                 stretch: None,
                 even: None,
+                relief: None,
+                roughness: None,
+                metalness: None,
             },
             layers: layers.into_iter().map(Into::into).collect(),
             wall_face: None,
+            depth: None,
         }
     }
 
@@ -837,6 +843,9 @@ mod tests {
                 noise: None,
                 stretch: None,
                 even: None,
+                relief: None,
+                roughness: None,
+                metalness: None,
             },
             layers: vec![Layer::Speckle {
                 color: "#ff0000".into(),
@@ -844,6 +853,7 @@ mod tests {
             }
             .into()],
             wall_face: None,
+            depth: None,
         };
         for n in [8, 16, 32, 64] {
             let img = draw(&r, n, 5);
@@ -867,9 +877,13 @@ mod tests {
                     noise: None,
                     stretch: None,
                     even: None,
+                    relief: None,
+                    roughness: None,
+                    metalness: None,
                 },
                 layers: vec![],
                 wall_face: None,
+                depth: None,
             };
             let img = draw(&r, 32, 3);
             assert!(img.pixels().all(|p| ramp.contains(&[p[0], p[1], p[2]])));

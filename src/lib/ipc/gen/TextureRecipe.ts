@@ -8,4 +8,8 @@ export type TextureRecipe = { base: BaseLayer, layers: Array<LayerEntry>,
  * A darker band along the bottom, for walls drawn with a front face.
  * Absent for a flat, top-down tile.
  */
-wall_face?: WallFace, };
+wall_face?: WallFace, 
+/**
+ * Smooth style: how deep its shading and its normal map look, 0 to 1.
+ */
+depth?: number, };

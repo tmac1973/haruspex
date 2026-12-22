@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::image_ops::ops::{
     image_contact_sheet, texture_ground_preview, texture_render, texture_repeat_note,
 };
-use crate::image_ops::texture::drawn::stamp;
+use crate::image_ops::texture::drawn::{stamp, Drawn};
 use crate::image_ops::texture::TextureRecipe;
 use crate::rpc_args::blocking;
 
@@ -102,7 +102,7 @@ impl CodeTextureDraw for OpsCodeTextureDraw<'_> {
         let size = self.tile_size;
         blocking(move || {
             let tiles = texture_render(recipe, size, seed, variants, Vec::new())?;
-            stamp(tiles, &written, size, seed, &[])
+            stamp(tiles, Drawn::pixel(written, size, seed, Vec::new()))
         })
         .await
     }

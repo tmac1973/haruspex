@@ -12,6 +12,7 @@
 mod ground_note;
 mod io;
 mod material;
+mod smooth;
 mod transition;
 
 use async_trait::async_trait;
@@ -21,12 +22,13 @@ use crate::image_ops::ops::{
     image_contact_sheet, image_extract_palette, texture_ground_contrast, texture_ground_preview,
     texture_render, texture_repeat_note, texture_validate,
 };
-use crate::image_ops::texture::drawn::stamp;
+use crate::image_ops::texture::drawn::{stamp, Drawn, Style};
 use crate::image_ops::texture::edit::MAX_CHANGES;
 use crate::image_ops::texture::guide::recipe_guide;
+use crate::image_ops::texture::maps::Map;
 use crate::image_ops::texture::presets::preset_names;
 use crate::image_ops::texture::transition_map::transition_files;
-use crate::image_ops::texture::{seed_of, variant_paths, TextureRecipe, MAX_VARIANTS};
+use crate::image_ops::texture::{seed_of, TextureRecipe, MAX_VARIANTS};
 use crate::tools::delegates::{ToolOutput, IMAGE_ATTACHED_NOTE};
 use crate::tools::registry::{
     NativeTool, ToolDefinition, ToolExecContext, ToolMeta, TEXTURE_TOOL_FAMILY,
@@ -64,11 +66,16 @@ struct Call {
     overwrite: bool,
     /// Packed `0xRRGGBBAA`; empty keeps the material's own colours.
     palette: Vec<u32>,
+    /// None for the material's own.
+    style: Option<Style>,
+    maps: Vec<Map>,
 }
 
 impl Call {
     fn size(&self, material: &Material) -> u32 {
-        self.size.or(material.size).unwrap_or(TEXTURE_SIZE)
+        // A smooth texture's own size is no size for a pixel one.
+        let own = material.size.filter(|_| material.style == Style::Pixel);
+        self.size.or(own).unwrap_or(TEXTURE_SIZE)
     }
 }
 
@@ -85,6 +92,17 @@ fn guide() -> String {
         r##"[{ "at": "layers.0.relief", "value": 0.6 }, { "at": "base.ramp.0", "value": "#2a2a2d" }]"##
             .into(),
         "\"layers.+\" adds a layer on top; value null removes what is there.".into(),
+        String::new(),
+        "With style: \"smooth\" the same recipe is drawn with soft edges and real height, for 3D.".into(),
+        "It may also have, each 0 to 1:".into(),
+        "- on base: relief, how bumpy; roughness (0 mirror, 1 chalk; 0.8 if left out); metalness".into(),
+        "  (1 is bare metal; 0 if left out).".into(),
+        "- on any layer: roughness, metalness, and glow for what gives off light. Left out, what is".into(),
+        "  under it stays. On bricks, planks, stones, hex and herringbone, gap_material: {".into(),
+        "  roughness?, metalness?, glow? } is the mortar's.".into(),
+        "- on an expr layer: height, a formula. On the recipe: depth, how deep it all looks.".into(),
+        "Rust on metal: base metalness 1 and roughness 0.4, under a rust layer with metalness 0 and".into(),
+        "roughness 0.95.".into(),
     ]);
     lines.join("\n")
 }
@@ -93,14 +111,13 @@ fn is_transition(args: &Value) -> bool {
     args.get("kind").and_then(Value::as_str) == Some("transition")
 }
 
-/// The path, then one per extra variant.
-fn texture_files(path: &str, variants: Option<&Value>) -> Vec<String> {
-    let n = variants
+/// How many variants a call asks for.
+fn variants_of(args: &Value) -> u32 {
+    args.get("variants")
         .and_then(Value::as_f64)
         .filter(|n| *n >= 1.0)
         .map(|n| (n.round() as u32).min(MAX_VARIANTS))
-        .unwrap_or(1);
-    variant_paths(path, n)
+        .unwrap_or(1)
 }
 
 /// The files a call writes, as it names them: what a Code turn's write guard
@@ -116,7 +133,9 @@ pub fn files_of(args: &Value) -> Vec<String> {
         let (sheet, map) = transition_files(&path);
         return vec![sheet, map];
     }
-    texture_files(&path, args.get("variants"))
+    // Maps it doesn't know are refused, and nothing is written.
+    let maps = smooth::maps_arg(args.get("maps")).unwrap_or_default();
+    smooth::files(&path, variants_of(args), &maps)
 }
 
 fn refuse(message: impl AsRef<str>) -> ToolOutput {
@@ -155,8 +174,21 @@ async fn parse_call(args: &Value, ctx: &ToolExecContext) -> Result<Call, String>
             .map_err(|e| format!("Could not read palette_from {from}: {e}"))?,
         None => Vec::new(),
     };
+    let maps = smooth::maps_arg(args.get("maps"))?;
+    let style = match args.get("style").filter(|s| !s.is_null()) {
+        None => (!maps.is_empty()).then_some(Style::Smooth),
+        Some(style) => Some(
+            serde_json::from_value(style.clone())
+                .map_err(|_| "style must be pixel or smooth.".to_string())?,
+        ),
+    };
+    if style == Some(Style::Pixel) && !maps.is_empty() {
+        return Err("maps need style: \"smooth\".".into());
+    }
     Ok(Call {
         path,
+        style,
+        maps,
         size: args
             .get("size")
             .and_then(Value::as_f64)
@@ -207,10 +239,6 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         Ok(material) => material,
         Err(e) => return refuse(e),
     };
-    let sprites = match sprites_arg(args.get("sprites")) {
-        Ok(sprites) => sprites,
-        Err(e) => return refuse(e),
-    };
     if let Err(e) = texture_validate(material.recipe.clone()) {
         // A wrong change needs the recipe it was made to, not the whole guide.
         return refuse(match material.recipe == before {
@@ -221,13 +249,28 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         });
     }
     let workdir = ctx.workdir.as_deref();
-    let paths = texture_files(&call.path, args.get("variants"));
+    let variants = variants_of(args);
+    let smooth = call.style.unwrap_or(material.style) == Style::Smooth;
+    if smooth {
+        if let Err(e) = smooth::check(call, args, &material, variants) {
+            return refuse(e);
+        }
+    }
+    let paths = smooth::files(&call.path, variants, &call.maps);
     let files: Result<Vec<_>, String> = paths
         .iter()
         .map(|p| writable(p, workdir, call.overwrite))
         .collect();
     let files = match files {
         Ok(files) => files,
+        Err(e) => return refuse(e),
+    };
+
+    if smooth {
+        return smooth::draw(call, &material, variants, &files, &paths, ctx).await;
+    }
+    let sprites = match sprites_arg(args.get("sprites")) {
+        Ok(sprites) => sprites,
         Err(e) => return refuse(e),
     };
 
@@ -243,7 +286,10 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
     let drawn = serde_json::from_value::<TextureRecipe>(material.recipe.clone())
         .map_err(|e| e.to_string())
         .and_then(|recipe| texture_render(recipe, size, seed, paths.len() as u32, palette.clone()))
-        .and_then(|tiles| stamp(tiles, &material.recipe, size, seed, palette));
+        .and_then(|tiles| {
+            let drawn = Drawn::pixel(material.recipe.clone(), size, seed, palette.clone());
+            stamp(tiles, drawn)
+        });
     let tiles = match drawn {
         Ok(tiles) => tiles,
         Err(e) => return refuse(format!("Could not draw it: {e}")),
@@ -304,13 +350,13 @@ impl NativeTool for DrawTextureTool {
         ToolDefinition::function(
             DRAW_TEXTURE_TOOL,
             format!(
-                "Draw a tiling texture PNG by code, in about a second: ground, floors, walls, and \
-                 textures for kit.texture() in a 3D build module. Or a transition set, the 16 \
-                 edge tiles where two of your textures meet. It draws surfaces, not objects. \
-                 Start from a preset or a texture you drew, and pass changes for what should \
-                 differ. For a material no preset is close to, write a recipe, after a call with \
-                 guide: true: it has layers for most surfaces, and formulas for patterns such as \
-                 wicker, scales or cloth. Presets: {}.",
+                "Draw a tiling texture PNG by code, in about a second: ground, floors, walls, or \
+                 a 3D model's material with its maps. Or a transition set, the 16 edge tiles \
+                 where two of your textures meet. It draws surfaces, not objects. Start from a \
+                 preset or a texture you drew, and pass changes for what should differ. For a \
+                 material no preset is close to, write a recipe, after a call with guide: true: \
+                 it has layers for most surfaces, and formulas for patterns such as wicker or \
+                 scales. Presets: {}.",
                 preset_names().join(", ")
             ),
             json!({
@@ -318,7 +364,7 @@ impl NativeTool for DrawTextureTool {
                 "properties": {
                     "guide": {
                         "type": "boolean",
-                        "description": "true returns the recipe format and draws nothing."
+                        "description": "true: returns the recipe format, draws nothing."
                     },
                     "kind": {
                         "type": "string",
@@ -331,12 +377,12 @@ impl NativeTool for DrawTextureTool {
                     },
                     "from": {
                         "type": "string",
-                        "description": "What to draw: a preset, or the path of a PNG this tool drew, which keeps its size, seed and colours. For a transition, the first material or the solid."
+                        "description": "What to draw: a preset, or a PNG this tool drew, which keeps its size, seed and colours. Transition: the first material or the solid."
                     },
                     "changes": {
                         "type": "array",
                         "description": format!(
-                            "Up to {MAX_CHANGES} edits to the recipe, in order. at is a path in it (layers.0.colors; layers.+ appends); value null removes."
+                            "Up to {MAX_CHANGES} edits to the recipe. at is a path in it (layers.0.colors; layers.+ appends); value null removes."
                         ),
                         "items": {
                             "type": "object",
@@ -355,24 +401,34 @@ impl NativeTool for DrawTextureTool {
                     },
                     "size": {
                         "type": "number",
-                        "description": "Edge in px: a multiple of 4 from 8 to 256, default 32. Use the project's."
+                        "description": "Edge in px. pixel: a multiple of 4, 8 to 256, default 32; use the project's. smooth: 128, 256, 512 (default), 1024."
+                    },
+                    "style": {
+                        "type": "string",
+                        "enum": ["pixel", "smooth"],
+                        "description": "pixel (default) for 2D games, smooth for 3D."
+                    },
+                    "maps": {
+                        "type": "array",
+                        "items": { "enum": Map::ALL.map(Map::name) },
+                        "description": "smooth: also written, as <name>_normal.png. The result says how to load them."
                     },
                     "variants": {
                         "type": "number",
                         "description": format!(
-                            "Texture only: tiles to write, 1–{MAX_VARIANTS}. The same material with its details moved; the second is <name>_1.png."
+                            "Tiles to write, 1–{MAX_VARIANTS}, 2 with maps: its details moved. The second is <name>_1.png."
                         )
                     },
                     "sprites": {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": format!(
-                            "Texture only: up to {MAX_SPRITES} sprite files that will stand on it. The result says whether they would be hard to see."
+                            "pixel: up to {MAX_SPRITES} sprites that will stand on it, to check they show."
                         )
                     },
                     "palette_from": {
                         "type": "string",
-                        "description": "Another texture whose colours to draw in. Never a sprite: ground in the sprites' colours hides them."
+                        "description": "pixel: another texture whose colours to draw in. Never a sprite's: it would hide."
                     },
                     "view": {
                         "type": "string",
@@ -381,7 +437,7 @@ impl NativeTool for DrawTextureTool {
                     },
                     "recipe_b": {
                         "type": ["string", "object"],
-                        "description": "Transition, top: the second material, as a drawn PNG's path, a preset or a recipe."
+                        "description": "Transition, top: the second material: a drawn PNG, a preset or a recipe."
                     },
                     "cap": {
                         "type": ["string", "object"],
@@ -389,11 +445,11 @@ impl NativeTool for DrawTextureTool {
                     },
                     "edge": {
                         "type": "object",
-                        "description": "Transition: { wobble?: 0–0.25, how far the border wanders; rim?: \"#rrggbb\", a line along it; cap_height?: 1–8, side only }."
+                        "description": "Transition: { wobble?: 0–0.25, how far the border wanders; rim?: \"#rrggbb\", a line along it; cap_height?: 1–8, side }."
                     },
                     "seed_from": {
                         "type": "string",
-                        "description": "Transition: the file recipe was drawn into, so plain tiles match it. Not needed with from a file."
+                        "description": "Transition: the file recipe was drawn into, so plain tiles match it."
                     },
                     "seed_from_b": {
                         "type": "string",
@@ -401,7 +457,7 @@ impl NativeTool for DrawTextureTool {
                     },
                     "overwrite": {
                         "type": "boolean",
-                        "description": "Replace an existing file. Default false."
+                        "description": "Replace an existing file."
                     }
                 },
                 "required": ["path"]
@@ -444,7 +500,7 @@ fn png_data_url(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::events::EventBus;
     use crate::secrets::SecretRedactor;
@@ -496,14 +552,23 @@ mod tests {
 
     #[test]
     fn variants_are_counted_as_the_window_counts_them() {
-        assert_eq!(texture_files("t/a.png", None), vec!["t/a.png"]);
-        assert_eq!(texture_files("t/a.png", Some(&json!(0))), vec!["t/a.png"]);
+        assert_eq!(files_of(&json!({ "path": "t/a.png" })), vec!["t/a.png"]);
         assert_eq!(
-            texture_files("t/a.png", Some(&json!(2.4))),
+            files_of(&json!({ "path": "t/a.png", "variants": 0 })),
+            vec!["t/a.png"]
+        );
+        assert_eq!(
+            files_of(&json!({ "path": "t/a.png", "variants": 2.4 })),
             vec!["t/a.png", "t/a_1.png"]
         );
-        assert_eq!(texture_files("t/a.png", Some(&json!(99))).len(), 8);
-        assert_eq!(texture_files("t/a.png", Some(&json!("3"))).len(), 1);
+        assert_eq!(
+            files_of(&json!({ "path": "t/a.png", "variants": 99 })).len(),
+            8
+        );
+        assert_eq!(
+            files_of(&json!({ "path": "t/a.png", "variants": "3" })).len(),
+            1
+        );
     }
 
     #[tokio::test]

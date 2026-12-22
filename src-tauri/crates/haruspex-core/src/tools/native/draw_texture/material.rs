@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use super::io::read;
 use super::text;
-use crate::image_ops::texture::drawn::drawn_of;
+use crate::image_ops::texture::drawn::{drawn_of, Style};
 use crate::image_ops::texture::edit::apply;
+use crate::image_ops::texture::maps::Map;
 use crate::image_ops::texture::presets::{preset, preset_names};
 use crate::tools::registry::ToolExecContext;
 
@@ -17,6 +18,9 @@ pub struct Material {
     pub size: Option<u32>,
     pub seed: Option<u32>,
     pub palette: Vec<u32>,
+    pub style: Style,
+    /// The maps drawn beside it.
+    pub maps: Vec<Map>,
     /// Whether the call didn't write the recipe out, so the model hasn't
     /// seen it.
     pub unseen: bool,
@@ -49,6 +53,8 @@ async fn named(name: &str, ctx: &ToolExecContext) -> Result<Material, String> {
         size: Some(drawn.size),
         seed: Some(drawn.seed),
         palette: drawn.palette,
+        style: drawn.style,
+        maps: drawn.maps,
         unseen: true,
     })
 }
