@@ -16,7 +16,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ROOT } from '../e2e/app/paths.mjs';
-import { App, cleanup, killTestBuild } from './drive/app.mjs';
+import { App, cleanup } from './drive/app.mjs';
+import { killTestBuild } from '../e2e/app/leftovers.mjs';
 import { peersCheck } from './drive/peers-check.mjs';
 import { clearInfo, controlPaths, readInfo, request, serve, writeInfo } from './drive/control.mjs';
 

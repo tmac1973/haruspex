@@ -9,13 +9,14 @@
  * long-lived process for the short-lived commands.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
-import { readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { remote } from 'webdriverio';
-import { appBinary, BIN_DIR, E2E_ID, ROOT, STUB_PIDS } from '../../e2e/app/paths.mjs';
+import { killTestBuild } from '../../e2e/app/leftovers.mjs';
+import { appBinary, E2E_ID, ROOT, STUB_PIDS } from '../../e2e/app/paths.mjs';
 import { seedSavedItems } from '../../e2e/app/storage.mjs';
 import { e2eDataDirs } from '../../e2e/app/wdio.conf.mjs';
 import { createFakeLlm, MODEL_ID } from '../../e2e/fake-llm/server.mjs';
@@ -110,23 +111,6 @@ async function startDisplay() {
 		await sleep(100);
 	}
 	throw new Error(`the X server for :${n} did not start`);
-}
-
-/**
- * Kill any test-build process still running from BIN_DIR: the app and its
- * stub sidecars, by executable path, so only ever the test build's and never
- * the user's Haruspex.
- */
-export function killTestBuild() {
-	if (process.platform !== 'linux') return;
-	for (const pid of readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
-		try {
-			const exe = readlinkSync(`/proc/${pid}/exe`);
-			if (exe.startsWith(BIN_DIR + '/')) process.kill(Number(pid), 'SIGKILL');
-		} catch {
-			// not ours to read, or gone
-		}
-	}
 }
 
 /** Kill what we started, then any test-build process still running. */
