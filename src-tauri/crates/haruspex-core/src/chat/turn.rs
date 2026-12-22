@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
+use crate::agent::response_room::turn_response_cap_for;
 pub use crate::agent::stored::{
     decode_stored_message_content, encode_stored_message_content, encode_stored_message_parts,
     forced_tool_args,
@@ -552,6 +553,12 @@ impl ChatTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
+        // A chat with a working folder may write a file in it.
+        cfg.max_response_tokens = turn_response_cap_for(
+            &self.core.db,
+            cfg.descriptor.context_size,
+            cfg.workdir.is_some(),
+        );
         // A request that names no limit takes Settings → Chat's, as the
         // window's own turns do (`chatTurnMaxIterations`): none when it is
         // off, and at least `DEEP_RESEARCH_MIN_STEPS` for deep research.

@@ -197,6 +197,15 @@ fn answer_repo_trust(db: &InstanceDb, repo: &std::path::Path, trusted: bool) {
 /// The system prompt of one Code turn in a repository whose `AGENTS.md` says
 /// "Always run cargo test.", after `prepare` has had the database.
 async fn code_system_prompt(prepare: impl FnOnce(&InstanceDb, &std::path::Path)) -> String {
+    let request = code_first_request(prepare).await;
+    request["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The first model request of that turn.
+async fn code_first_request(prepare: impl FnOnce(&InstanceDb, &std::path::Path)) -> Value {
     let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Done.")).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
@@ -238,11 +247,24 @@ async fn code_system_prompt(prepare: impl FnOnce(&InstanceDb, &std::path::Path))
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let prompt = recorded.lock().unwrap()[0]["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    prompt
+    let first = recorded.lock().unwrap()[0].clone();
+    first
+}
+
+/// Settings → Inference → Max response tokens (file writes) is the Code tab's.
+#[tokio::test]
+async fn a_code_turn_may_write_as_much_as_the_file_write_setting_says() {
+    use haruspex_core::settings::{put_section_value, section_for_app_key};
+    let request = code_first_request(|db, _| {
+        put_section_value(
+            db,
+            section_for_app_key("maxResponseTokensFileWrite"),
+            &json!({ "maxResponseTokens": 1024, "maxResponseTokensFileWrite": 12_000 }),
+        )
+        .unwrap();
+    })
+    .await;
+    assert_eq!(request["max_tokens"], 12_000);
 }
 
 #[tokio::test]

@@ -292,6 +292,16 @@ fn older_models_get_no_thinking_and_haiku_no_fallbacks() {
 }
 
 #[test]
+fn max_tokens_stays_within_what_the_model_accepts() {
+    let sent = |model: &str, max: u64| {
+        convert(json!({ "model": model, "messages": [], "max_tokens": max }))["max_tokens"].clone()
+    };
+    assert_eq!(sent("claude-haiku-4-5", 65_536), 64_000);
+    assert_eq!(sent("claude-opus-5-6", 65_536), 65_536);
+    assert_eq!(sent("claude-opus-5-6", 200_000), 128_000);
+}
+
+#[test]
 fn max_tokens_defaults_when_absent() {
     assert_eq!(
         convert(json!({ "model": "m", "messages": [] }))["max_tokens"],
