@@ -18,10 +18,19 @@ import { errMessage } from '#lib/utils/error.ts';
 
 export type { AccessMode, CreatedOwnerClient, OwnerApiStatus, OwnerClient, Scope, TrustedHost };
 
-/** The host in Settings' link address, which the API also accepts as its own name. */
-function linkHost(base: string): string | null {
+/**
+ * The host in Settings' link address, which the API also accepts as its own
+ * name. Reads it as Rust's `owner::trust::link_host` does: `box.lan` with no
+ * scheme counts as `https://box.lan`, and the port, a trailing dot and IPv6
+ * brackets go.
+ */
+export function linkHost(base: string): string | null {
+	const text = base.trim();
+	if (!text) return null;
 	try {
-		return base.trim() ? new URL(base.trim()).host : null;
+		const url = new URL(text.includes('://') ? text : `https://${text}`);
+		const host = url.hostname.replace(/\.+$/, '').replace(/^\[(.*)\]$/, '$1');
+		return host || null;
 	} catch {
 		return null;
 	}
