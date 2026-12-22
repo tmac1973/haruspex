@@ -2,7 +2,9 @@
 //! one encode, with errors that name the picture ("Could not read the mask").
 //!
 //! The encode uses fixed settings and writes no metadata, so the same pixels
-//! always give the same bytes: a re-run must not dirty a committed asset.
+//! always give the same bytes: a re-run must not dirty a committed asset. A
+//! code-drawn texture alone carries a text chunk, its recipe
+//! (`texture::drawn`).
 
 use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbImage, RgbaImage};
 
@@ -37,6 +39,37 @@ pub fn encode_rgb(img: &RgbImage, what: &str) -> Result<Vec<u8>, String> {
         ExtendedColorType::Rgb8,
         what,
     )
+}
+
+/// The signature and the IHDR chunk, which is always first and this long.
+const HEADER_LEN: usize = 8 + 25;
+
+/// `png` with `text` in an `iTXt` chunk before its pixels.
+pub fn with_text_chunk(mut png: Vec<u8>, keyword: &str, text: &str) -> Result<Vec<u8>, String> {
+    use png::text_metadata::{EncodableTextChunk, ITXtChunk};
+    if png.len() < HEADER_LEN {
+        return Err("Not a PNG.".into());
+    }
+    let mut chunk = Vec::new();
+    ITXtChunk::new(keyword, text)
+        .encode(&mut chunk)
+        .map_err(|e| format!("Could not write the {keyword} chunk: {e}"))?;
+    png.splice(HEADER_LEN..HEADER_LEN, chunk);
+    Ok(png)
+}
+
+/// The text of `png`'s `iTXt` chunk called `keyword`, when it has one before
+/// its pixels.
+pub fn text_chunk(png: &[u8], keyword: &str) -> Option<String> {
+    let reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .ok()?;
+    let chunk = reader
+        .info()
+        .utf8_text
+        .iter()
+        .find(|c| c.keyword == keyword)?;
+    chunk.get_text().ok()
 }
 
 fn write(

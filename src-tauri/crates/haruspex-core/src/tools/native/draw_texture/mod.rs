@@ -1,12 +1,17 @@
 //! `draw_texture`: tiling textures drawn by code from a recipe, and the
 //! transition sets between them. It needs no image backend and no window.
 //!
+//! A call starts from a preset, a texture it drew before, or a recipe
+//! ([`material`]). The recipe's format is long, so it is returned on request
+//! rather than sent with every turn.
+//!
 //! The one texture tool: the Code tab has it while its Textures helper is on,
 //! the Shell with Full access, and a job when its tool list names it (the 3D
 //! models job's Allow textures box). See [`TEXTURE_TOOL_FAMILY`].
 
 mod ground_note;
 mod io;
+mod material;
 mod transition;
 
 use async_trait::async_trait;
@@ -16,7 +21,10 @@ use crate::image_ops::ops::{
     image_contact_sheet, image_extract_palette, texture_ground_contrast, texture_ground_preview,
     texture_render, texture_validate,
 };
+use crate::image_ops::texture::drawn::stamp;
+use crate::image_ops::texture::edit::MAX_CHANGES;
 use crate::image_ops::texture::guide::recipe_guide;
+use crate::image_ops::texture::presets::preset_names;
 use crate::image_ops::texture::transition_map::transition_files;
 use crate::image_ops::texture::{seed_of, variant_paths, TextureRecipe, MAX_VARIANTS};
 use crate::tools::delegates::{ToolOutput, IMAGE_ATTACHED_NOTE};
@@ -25,12 +33,14 @@ use crate::tools::registry::{
 };
 use ground_note::{ground_note, sprites_arg, MAX_SPRITES};
 use io::{named_path, read, writable, write};
+use material::{changed, first, Material};
 
 pub const DRAW_TEXTURE_TOOL: &str = "draw_texture";
 
 /// Its line in the Code system prompt, while the session is offered it.
 pub const DRAW_TEXTURE_PROMPT: &str = "- draw_texture — draw a tiling texture (ground, wall, \
-     floor) or the edge tiles between two, by code.";
+     floor) or the edge tiles between two, by code. To change one it drew (its colours, its \
+     moss), pass that file's path as from, with changes and overwrite: true.";
 
 /// A texture's edge when none is asked for: the tile its recipe is written for.
 const TEXTURE_SIZE: u32 = 32;
@@ -41,15 +51,42 @@ const PREVIEW_EDGE: u32 = 480;
 /// How many colours `palette_from` takes from its picture.
 const PALETTE_COLOURS: u32 = 16;
 
+/// What a refused recipe ends with.
+const FORMAT_HINT: &str = "Call with guide: true for the format.";
+
 pub struct DrawTextureTool;
 
 /// What a call says whichever kind it draws.
 struct Call {
     path: String,
-    size: u32,
+    /// None for the material's own size, or the default.
+    size: Option<u32>,
     overwrite: bool,
-    /// Packed `0xRRGGBBAA`; empty keeps the recipe's own colours.
+    /// Packed `0xRRGGBBAA`; empty keeps the material's own colours.
     palette: Vec<u32>,
+}
+
+impl Call {
+    fn size(&self, material: &Material) -> u32 {
+        self.size.or(material.size).unwrap_or(TEXTURE_SIZE)
+    }
+}
+
+fn wants_guide(args: &Value) -> bool {
+    args.get("guide").and_then(Value::as_bool) == Some(true)
+}
+
+/// The recipe's format, and how to change a part of one.
+fn guide() -> String {
+    let mut lines = recipe_guide();
+    lines.extend([
+        String::new(),
+        "To change a drawn texture, pass its path as \"from\" and only what changes:".into(),
+        r##"[{ "at": "layers.0.relief", "value": 0.6 }, { "at": "base.ramp.0", "value": "#2a2a2d" }]"##
+            .into(),
+        "\"layers.+\" adds a layer on top; value null removes what is there.".into(),
+    ]);
+    lines.join("\n")
 }
 
 fn is_transition(args: &Value) -> bool {
@@ -67,8 +104,11 @@ fn texture_files(path: &str, variants: Option<&Value>) -> Vec<String> {
 }
 
 /// The files a call writes, as it names them: what a Code turn's write guard
-/// saves before it runs. None for a call with no path.
+/// saves before it runs. None for a call with no path, or for the guide.
 pub fn files_of(args: &Value) -> Vec<String> {
+    if wants_guide(args) {
+        return Vec::new();
+    }
     let Some(path) = text(args, "path") else {
         return Vec::new();
     };
@@ -92,19 +132,15 @@ fn text(args: &Value, key: &str) -> Option<String> {
         .map(String::from)
 }
 
-fn object(args: &Value, key: &str) -> Option<Value> {
-    args.get(key).filter(|v| v.is_object()).cloned()
-}
-
 /// What every call needs, or what is wrong with it.
 async fn parse_call(args: &Value, ctx: &ToolExecContext) -> Result<Call, String> {
     let kind = args.get("kind").filter(|k| !k.is_null());
     if kind.is_some_and(|k| !matches!(k.as_str(), Some("texture" | "transition"))) {
         return Err("kind must be texture or transition.".into());
     }
-    let (Some(_), Some(path)) = (text(args, "prompt"), text(args, "path")) else {
+    let Some(path) = text(args, "path") else {
         return Err(format!(
-            "{DRAW_TEXTURE_TOOL} needs \"prompt\" and \"path\"."
+            "{DRAW_TEXTURE_TOOL} needs \"path\", where to write the PNG."
         ));
     };
     if !path.to_lowercase().ends_with(".png") {
@@ -125,8 +161,7 @@ async fn parse_call(args: &Value, ctx: &ToolExecContext) -> Result<Call, String>
             .get("size")
             .and_then(Value::as_f64)
             .filter(|n| *n > 0.0)
-            .map(|n| n.round().min(f64::from(u32::MAX)) as u32)
-            .unwrap_or(TEXTURE_SIZE),
+            .map(|n| n.round().min(f64::from(u32::MAX)) as u32),
         overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
         palette,
     })
@@ -162,17 +197,28 @@ async fn preview(
 /// A texture: every variant written, and the first shown back tiled, so the
 /// model sees what repeats.
 async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolOutput {
-    let Some(recipe) = object(args, "recipe") else {
-        return refuse(
-            "A texture is drawn from a recipe: pass \"recipe\" as described in its parameter.",
-        );
+    let started = first(args, ctx).await;
+    let started = match started {
+        Ok(material) => material,
+        Err(e) => return refuse(e),
+    };
+    let before = started.recipe.clone();
+    let material = match changed(started, args) {
+        Ok(material) => material,
+        Err(e) => return refuse(e),
     };
     let sprites = match sprites_arg(args.get("sprites")) {
         Ok(sprites) => sprites,
         Err(e) => return refuse(e),
     };
-    if let Err(e) = texture_validate(recipe.clone()) {
-        return refuse(format!("The recipe was refused: {e}"));
+    if let Err(e) = texture_validate(material.recipe.clone()) {
+        // A wrong change needs the recipe it was made to, not the whole guide.
+        return refuse(match material.recipe == before {
+            true => format!("The recipe was refused: {e} {FORMAT_HINT}"),
+            false => {
+                format!("The changed recipe was refused: {e} Before the changes it was {before}")
+            }
+        });
     }
     let workdir = ctx.workdir.as_deref();
     let paths = texture_files(&call.path, args.get("variants"));
@@ -185,15 +231,19 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         Err(e) => return refuse(e),
     };
 
-    // Seeded from the path, so a revised recipe moves only what it changed.
+    // Seeded from the path, or as the file it starts from was, so a revised
+    // recipe moves only what it changed.
     let target = named_path(&call.path, workdir);
-    let size = call.size;
-    let drawn = serde_json::from_value::<TextureRecipe>(recipe)
+    let size = call.size(&material);
+    let seed = material.seed.unwrap_or_else(|| seed_of(&target));
+    let palette = match call.palette.is_empty() {
+        true => &material.palette,
+        false => &call.palette,
+    };
+    let drawn = serde_json::from_value::<TextureRecipe>(material.recipe.clone())
         .map_err(|e| e.to_string())
-        .and_then(|recipe| {
-            let count = paths.len() as u32;
-            texture_render(recipe, size, seed_of(&target), count, call.palette.clone())
-        });
+        .and_then(|recipe| texture_render(recipe, size, seed, paths.len() as u32, palette.clone()))
+        .and_then(|tiles| stamp(tiles, &material.recipe, size, seed, palette));
     let tiles = match drawn {
         Ok(tiles) => tiles,
         Err(e) => return refuse(format!("Could not draw it: {e}")),
@@ -214,11 +264,16 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         None => "",
     };
     let mut note = format!(
-        "Wrote {} ({size}×{size}, drawn from the recipe). {IMAGE_ATTACHED_NOTE} The image shows \
+        "Wrote {} ({size}×{size}). {IMAGE_ATTACHED_NOTE} The image shows \
          the first laid 3×3, as a map lays it{on_it}. If a line or a spot sits in the same place \
-         in every copy, take it out of the recipe and draw again with overwrite: true.",
-        wrote.join(", ")
+         in every copy, take it out. To change part of it, pass from: \"{}\", changes and \
+         overwrite: true.",
+        wrote.join(", "),
+        call.path
     );
+    if material.unseen {
+        note.push_str(&format!(" Its recipe: {}", material.recipe));
+    }
     if let Some(ground) = ground {
         note.push(' ');
         note.push_str(&ground);
@@ -231,48 +286,69 @@ impl NativeTool for DrawTextureTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             DRAW_TEXTURE_TOOL,
-            "Draw a tiling texture PNG by code from a recipe, in about a second: ground, floors, \
-             walls, and textures for kit.texture() in a 3D build module. Or a transition set, the \
-             16 edge tiles where two of your textures meet. A texture is a surface that fills the \
-             tile: it cannot draw an object.",
+            format!(
+                "Draw a tiling texture PNG by code, in about a second: ground, floors, walls, and \
+                 textures for kit.texture() in a 3D build module. Or a transition set, the 16 \
+                 edge tiles where two of your textures meet. It draws surfaces, not objects. \
+                 Start from a preset or a texture you drew, and pass changes for what should \
+                 differ; or write a recipe, after a call with guide: true. Presets: {}.",
+                preset_names().join(", ")
+            ),
             json!({
                 "type": "object",
                 "properties": {
+                    "guide": {
+                        "type": "boolean",
+                        "description": "true returns the recipe format and draws nothing."
+                    },
                     "kind": {
                         "type": "string",
                         "enum": ["texture", "transition"],
-                        "description": "What to draw, texture by default."
-                    },
-                    "prompt": {
-                        "type": "string",
-                        "description": "The subject, in a short phrase: \"mossy cobblestones\"."
+                        "description": "Default texture."
                     },
                     "path": {
                         "type": "string",
-                        "description": "Where to write the PNG, relative to the current directory or absolute."
+                        "description": "Where to write the PNG."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "What to draw: a preset, or the path of a PNG this tool drew, which keeps its size, seed and colours. For a transition, the first material or the solid."
+                    },
+                    "changes": {
+                        "type": "array",
+                        "description": format!(
+                            "Up to {MAX_CHANGES} edits to the recipe, in order. at is a path in it (layers.0.colors; layers.+ appends); value null removes."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "at": { "type": "string" },
+                                "value": {
+                                    "type": ["string", "number", "boolean", "array", "object", "null"]
+                                }
+                            },
+                            "required": ["at", "value"]
+                        }
                     },
                     "recipe": {
                         "type": "object",
-                        "description": format!(
-                            "How code draws it (for a transition, the first material or the solid). {}",
-                            recipe_guide().join("\n")
-                        )
+                        "description": "Instead of from: how code draws it. See guide."
                     },
                     "size": {
                         "type": "number",
-                        "description": "Edge in px: a multiple of 4 from 8 to 256, 32 by default. Use the size the project uses."
+                        "description": "Edge in px: a multiple of 4 from 8 to 256, default 32. Use the project's."
                     },
                     "variants": {
                         "type": "number",
                         "description": format!(
-                            "Texture only: tiles to write, 1–{MAX_VARIANTS}, default 1. The same material with its details moved, to mix on a map; the second is <name>_1.png."
+                            "Texture only: tiles to write, 1–{MAX_VARIANTS}. The same material with its details moved; the second is <name>_1.png."
                         )
                     },
                     "sprites": {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": format!(
-                            "Texture only: up to {MAX_SPRITES} sprite files that will stand on it. The result says whether they would be hard to see on it, and the preview shows them on the tile."
+                            "Texture only: up to {MAX_SPRITES} sprite files that will stand on it. The result says whether they would be hard to see."
                         )
                     },
                     "palette_from": {
@@ -282,34 +358,34 @@ impl NativeTool for DrawTextureTool {
                     "view": {
                         "type": "string",
                         "enum": ["top", "side"],
-                        "description": "Transition only: top for two ground textures meeting, side for platform ground against air."
+                        "description": "Transition: top for two grounds meeting, side for platform ground against air."
                     },
                     "recipe_b": {
-                        "type": "object",
-                        "description": "Transition, top only: the second material's recipe, as you wrote it for its texture."
+                        "type": ["string", "object"],
+                        "description": "Transition, top: the second material, as a drawn PNG's path, a preset or a recipe."
                     },
                     "cap": {
-                        "type": "object",
-                        "description": "Transition, side only: a recipe drawn along upward faces (grass on dirt). Optional."
+                        "type": ["string", "object"],
+                        "description": "Transition, side: a material along upward faces (grass on dirt), as recipe_b. Optional."
                     },
                     "edge": {
                         "type": "object",
-                        "description": "Transition only: { wobble?: 0–0.25, how far the border wanders; rim?: \"#rrggbb\", a line along it; cap_height?: 1–8, side only }."
+                        "description": "Transition: { wobble?: 0–0.25, how far the border wanders; rim?: \"#rrggbb\", a line along it; cap_height?: 1–8, side only }."
                     },
                     "seed_from": {
                         "type": "string",
-                        "description": "Transition only: the texture file you drew recipe into, so the set's plain tiles match it exactly."
+                        "description": "Transition: the file recipe was drawn into, so plain tiles match it. Not needed with from a file."
                     },
                     "seed_from_b": {
                         "type": "string",
-                        "description": "Transition, top only: the texture file you drew recipe_b into."
+                        "description": "The same for recipe_b."
                     },
                     "overwrite": {
                         "type": "boolean",
                         "description": "Replace an existing file. Default false."
                     }
                 },
-                "required": ["prompt", "path", "recipe"]
+                "required": ["path"]
             }),
         )
     }
@@ -325,6 +401,9 @@ impl NativeTool for DrawTextureTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        if wants_guide(&args) {
+            return ToolOutput::ok(guide());
+        }
         let call = match parse_call(&args, ctx).await {
             Ok(call) => call,
             Err(e) => return refuse(e),
@@ -355,7 +434,7 @@ mod tests {
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
 
-    fn ctx_for(dir: &Path) -> ToolExecContext {
+    pub(super) fn ctx_for(dir: &Path) -> ToolExecContext {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
@@ -416,7 +495,6 @@ mod tests {
         let out = DrawTextureTool
             .execute(
                 json!({
-                    "prompt": "grey stone",
                     "path": "knight/textures/stone.png",
                     "recipe": recipe(),
                     "size": 16,
@@ -430,7 +508,7 @@ mod tests {
         let second = dir.path().join("knight/textures/stone_1.png");
         assert!(std::fs::read(&first).unwrap().starts_with(b"\x89PNG"));
         assert!(second.exists());
-        assert!(out.content.contains("(16×16, drawn from the recipe)"));
+        assert!(out.content.contains("(16×16)."));
         assert!(out.content.contains(IMAGE_ATTACHED_NOTE));
         assert_eq!(out.model_images.len(), 1);
         assert!(out.model_images[0]
@@ -439,7 +517,6 @@ mod tests {
 
         // The same call again is refused until it says overwrite.
         let again = json!({
-            "prompt": "grey stone",
             "path": "knight/textures/stone.png",
             "recipe": recipe()
         });
@@ -463,7 +540,7 @@ mod tests {
             let ctx = &ctx;
             async move { DrawTextureTool.execute(args, ctx).await.content }
         };
-        let base = json!({ "prompt": "moss", "path": "moss.png", "recipe": recipe() });
+        let base = json!({ "path": "moss.png", "recipe": recipe() });
 
         let mut jpg = base.clone();
         jpg["path"] = json!("moss.jpg");
@@ -471,7 +548,7 @@ mod tests {
 
         let mut no_recipe = base.clone();
         no_recipe["recipe"] = json!("speckle");
-        assert!(call(no_recipe).await.contains("drawn from a recipe"));
+        assert!(call(no_recipe).await.contains("no preset \"speckle\""));
 
         let mut bad = base.clone();
         bad["recipe"] = json!({ "base": { "ramp": [] }, "layers": [{ "type": "lava" }] });
@@ -485,11 +562,9 @@ mod tests {
         outside["path"] = json!("../moss.png");
         assert!(call(outside).await.contains("Could not write"));
 
-        let mut no_prompt = base;
-        no_prompt["prompt"] = json!(" ");
-        assert!(call(no_prompt)
-            .await
-            .contains("needs \"prompt\" and \"path\""));
+        let mut no_path = base;
+        no_path["path"] = json!(" ");
+        assert!(call(no_path).await.contains("needs \"path\""));
     }
 
     #[test]
@@ -521,7 +596,7 @@ mod tests {
     async fn it_draws_in_the_colours_of_palette_from() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("red.png"), flat_png([200, 10, 10])).unwrap();
-        let mut args = json!({ "prompt": "x", "path": "a.png", "recipe": recipe() });
+        let mut args = json!({ "path": "a.png", "recipe": recipe() });
         args["palette_from"] = json!("red.png");
         let out = DrawTextureTool
             .execute(args.clone(), &ctx_for(dir.path()))
@@ -545,7 +620,7 @@ mod tests {
         let ctx = ctx_for(dir.path());
         let call = |path: &str, sprites: Value| {
             let args = json!({
-                "prompt": "x", "path": path, "recipe": recipe(), "sprites": sprites
+                "path": path, "recipe": recipe(), "sprites": sprites
             });
             let ctx = &ctx;
             async move { DrawTextureTool.execute(args, ctx).await }
@@ -574,17 +649,17 @@ mod tests {
         let ctx = ctx_for(dir.path());
         let dirt = json!({ "base": { "ramp": ["#403020", "#504030"] }, "layers": [] });
         for (path, recipe) in [("t/stone.png", recipe()), ("t/dirt.png", dirt.clone())] {
-            let args = json!({ "prompt": "x", "path": path, "recipe": recipe });
+            let args = json!({ "path": path, "recipe": recipe });
             assert!(!DrawTextureTool.execute(args, &ctx).await.is_error);
         }
         let mut args = json!({
-            "kind": "transition", "prompt": "stone meets dirt", "path": "t/set.png",
+            "kind": "transition", "path": "t/set.png",
             "view": "top", "recipe": recipe(), "recipe_b": dirt,
             "seed_from": "t/stone.png", "seed_from_b": "t/dirt.png"
         });
         let out = DrawTextureTool.execute(args.clone(), &ctx).await;
         assert!(!out.is_error, "{}", out.content);
-        assert!(out.content.contains("In the JSON, \"a\" is recipe"));
+        assert!(out.content.contains("In the JSON, \"a\" is the first"));
         assert_eq!(out.model_images.len(), 1);
 
         let sheet = pixels(&dir.path().join("t/set.png"));
@@ -611,6 +686,152 @@ mod tests {
         assert!(bad.content.contains("recipe_b was refused: base.ramp"));
     }
 
+    async fn drew(args: Value, ctx: &ToolExecContext) -> String {
+        let out = DrawTextureTool.execute(args, ctx).await;
+        assert!(!out.is_error, "{}", out.content);
+        out.content
+    }
+
+    async fn refused(args: Value, ctx: &ToolExecContext) -> String {
+        let out = DrawTextureTool.execute(args, ctx).await;
+        assert!(out.is_error, "{}", out.content);
+        out.content
+    }
+
+    #[tokio::test]
+    async fn a_change_to_a_drawn_texture_moves_only_what_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        let first = json!({
+            "path": "a.png", "from": "Mossy_Cobbles", "size": 64, "variants": 2
+        });
+        let said = drew(first, &ctx).await;
+        assert!(said.contains("Its recipe: {\"base\""), "{said}");
+        assert!(said.contains("pass from: \"a.png\""), "{said}");
+
+        let moss = json!([{ "at": "layers.1.color", "value": "#ff00ff" }, { "at": "layers.1.relief", "value": null }]);
+        let flat = json!([{ "at": "layers.1.relief", "value": null }]);
+        for (path, changes) in [("flat.png", flat), ("pink.png", moss)] {
+            // From the variant, whose recipe and seed are the texture's.
+            drew(
+                json!({ "path": path, "from": "a_1.png", "changes": changes }),
+                &ctx,
+            )
+            .await;
+        }
+        let (flat, pink) = (
+            pixels(&dir.path().join("flat.png")),
+            pixels(&dir.path().join("pink.png")),
+        );
+        assert_eq!(flat.dimensions(), (64, 64));
+        let mut moved = 0;
+        for (was, now) in flat.pixels().zip(pink.pixels()) {
+            if was != now {
+                assert_eq!(
+                    (was.0, now.0),
+                    ([0x55, 0x70, 0x3a, 255], [255, 0, 255, 255])
+                );
+                moved += 1;
+            }
+        }
+        assert!(moved > 0);
+
+        // The same call gives the same bytes, chunk and all.
+        let read = || std::fs::read(dir.path().join("pink.png")).unwrap();
+        let before = read();
+        drew(
+            json!({ "path": "pink.png", "from": "pink.png", "overwrite": true }),
+            &ctx,
+        )
+        .await;
+        assert_eq!(read(), before);
+    }
+
+    #[tokio::test]
+    async fn a_set_drawn_from_files_has_their_tiles_and_their_colours() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        drew(
+            json!({ "path": "sand.png", "from": "sand", "size": 16 }),
+            &ctx,
+        )
+        .await;
+        // Grass in the sand's colours, drawn from another file and seeded as it.
+        drew(
+            json!({ "path": "first.png", "from": "grass", "size": 16 }),
+            &ctx,
+        )
+        .await;
+        drew(
+            json!({ "path": "dry.png", "from": "first.png", "palette_from": "sand.png" }),
+            &ctx,
+        )
+        .await;
+        drew(
+            json!({ "path": "dirt.png", "from": "dirt", "size": 16 }),
+            &ctx,
+        )
+        .await;
+        drew(
+            json!({
+                "kind": "transition", "view": "top", "path": "set.png",
+                "from": "dry.png", "recipe_b": "dirt.png"
+            }),
+            &ctx,
+        )
+        .await;
+        let sheet = pixels(&dir.path().join("set.png"));
+        assert_eq!(sheet.dimensions(), (64, 64));
+        let tile = |x, y| image::imageops::crop_imm(&sheet, x, y, 16, 16).to_image();
+        assert_eq!(tile(48, 48), pixels(&dir.path().join("dry.png")));
+        assert_eq!(tile(0, 0), pixels(&dir.path().join("dirt.png")));
+    }
+
+    #[tokio::test]
+    async fn the_guide_draws_nothing_and_a_refusal_points_at_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        let guide = drew(json!({ "guide": true, "path": "a.png" }), &ctx).await;
+        assert!(guide.starts_with("A recipe is JSON") && guide.contains("layers.+"));
+        assert!(files_of(&json!({ "guide": true, "path": "a.png" })).is_empty());
+
+        let call = |extra: Value| {
+            let mut args = json!({ "path": "a.png" });
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            args
+        };
+        let none = refused(call(json!({})), &ctx).await;
+        assert!(none.contains("\"from\"") && none.contains("guide: true"));
+        let both = refused(call(json!({ "from": "sand", "recipe": recipe() })), &ctx).await;
+        assert!(both.contains("not both"));
+        let lava = refused(call(json!({ "from": "lava" })), &ctx).await;
+        assert!(lava.contains("no preset \"lava\"") && lava.contains("oak planks"));
+        let bad = json!([{ "at": "layers.0.amount", "value": 3 }]);
+        let bad = refused(call(json!({ "from": "sand", "changes": bad })), &ctx).await;
+        assert!(bad.contains("layers[0].amount: 3 is outside") && bad.contains("\"amount\":0.05"));
+
+        let odd = refused(call(json!({ "recipe": { "base": {} } })), &ctx).await;
+        assert!(odd.ends_with(FORMAT_HINT), "{odd}");
+
+        let plain = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]));
+        plain.save(dir.path().join("photo.png")).unwrap();
+        let photo = refused(call(json!({ "from": "photo.png" })), &ctx).await;
+        assert!(photo.contains("photo.png has no recipe in it"), "{photo}");
+        assert!(!dir.path().join("a.png").exists());
+    }
+
+    #[test]
+    fn the_schema_stays_short_and_names_every_preset() {
+        let def = DrawTextureTool.definition();
+        let length = serde_json::to_string(&def).unwrap().chars().count();
+        assert!(length < 3_500, "{length} characters");
+        for name in preset_names() {
+            assert!(def.function.description.contains(name), "{name}");
+        }
+    }
+
     #[test]
     fn a_call_names_every_file_it_writes() {
         assert_eq!(
@@ -621,7 +842,7 @@ mod tests {
             files_of(&json!({ "kind": "transition", "path": "t/a.png", "variants": 3 })),
             ["t/a.png", "t/a.json"]
         );
-        assert!(files_of(&json!({ "prompt": "x" })).is_empty());
+        assert!(files_of(&json!({})).is_empty());
     }
 
     #[test]

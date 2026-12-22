@@ -23,6 +23,7 @@ grep = "0.4"
 ignore = "0.4"
 ipnet = "2.11"
 log = { version = "0.4", features = ["std"] }
+png = "0.18"
 quick-xml = { version = "0.42.0", features = ["escape-html"] }
 regex = "1.13.2"
 reqwest = { version = "0.13.2", default-features = false, features = ["cookies", "http2", "json", "multipart", "query", "rustls", "stream"] }

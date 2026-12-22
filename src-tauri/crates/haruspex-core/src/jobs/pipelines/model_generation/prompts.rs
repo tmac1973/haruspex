@@ -96,7 +96,9 @@ fn colour_rule(colour: ColourOptions) -> String {
         base.to_string(),
         format!("For a surface that needs a pattern, call `{DRAW_TEXTURE_TOOL}` with path"),
         "`<folder>textures/<name>.png`, <folder> being the model's folder, then use".into(),
-        "`kit.texture('textures/<name>.png')` in the module (a string literal).".into(),
+        "`kit.texture('textures/<name>.png')` in the module (a string literal). Start it from"
+            .into(),
+        "one of the tool's presets, with `changes` for the colours this model needs.".into(),
     ]
     .join("\n")
 }

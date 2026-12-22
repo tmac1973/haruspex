@@ -3757,6 +3757,7 @@ dependencies = [
  "ipnet",
  "libc",
  "log",
+ "png",
  "quick-xml 0.42.0",
  "regex",
  "reqwest 0.13.5",

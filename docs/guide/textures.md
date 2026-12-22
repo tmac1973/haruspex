@@ -9,11 +9,19 @@ A tiling texture is a square tile a game repeats across a map: grass, a dirt pat
 
 ## Make a texture
 
-In the Code tab, or the Shell assistant with Full access, ask for something like "a 32 px oak plank floor in tiles/". The assistant writes a recipe: a base colour with noise, then layers over it. Code draws the recipe into a PNG at the size you ask for, 8 to 256 pixels in steps of 4.
+In the Code tab, or the Shell assistant with Full access, ask for something like "a 32 px oak plank floor in tiles/". The assistant starts from a preset or writes a recipe: a base colour with noise, then layers over it. Code draws it into a PNG at the size you ask for, 8 to 256 pixels in steps of 4.
+
+The presets are asphalt, cobbles, cracked earth, dark planks, dirt, flagstones, floor tiles, grass, gravel, grey brick, herringbone brick, hex paving, metal plates, mossy cobbles, oak planks, parquet, red brick, sand, subway tiles and water. Any of them can be changed: "red brick, but sootier".
 
 It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in.
 
 It draws flat surfaces only: no objects, signs or doors. Ask for those as sprites, which need an image model; see the `images` page.
+
+## Change a texture you have
+
+Ask for the change, such as "make the moss in tiles/floor.png darker". Each texture's PNG holds the recipe it was drawn from, so the assistant changes that part and the rest stays as it was. A change to the shape of a layer, such as larger stones, can also move the layers above it.
+
+This works on textures Haruspex drew. One drawn by an earlier version of Haruspex, or saved again by an image editor that drops the PNG's text, has no recipe and is drawn anew.
 
 ## Switch it off for a session
 

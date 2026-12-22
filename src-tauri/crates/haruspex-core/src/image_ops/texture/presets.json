@@ -1,0 +1,22 @@
+{
+  "asphalt": {"base":{"ramp":["#2f2f33","#38383d","#414147"],"cells":6},"layers":[{"type":"speckle","color":"#56565c","amount":0.08},{"type":"speckle","color":"#25252a","amount":0.06}]},
+  "cobbles": {"base":{"ramp":["#3a3a38","#444441"],"cells":6},"layers":[{"type":"stones","cells":5,"gap":1,"colors":["#7d7d78","#8a8a84","#71716d","#83807a"],"mortar":"#3f3e3a","relief":0.6,"jitter":0.4}]},
+  "cracked earth": {"base":{"ramp":["#8a6844","#96734c","#a27e55"],"cells":4},"layers":[{"type":"speckle","color":"#7d5d3c","amount":0.05},{"type":"cracks","color":"#4e3824","cells":4,"coverage":0.15,"width":1,"relief":0.5}]},
+  "dark planks": {"base":{"ramp":["#2e2119","#382820"],"cells":6},"layers":[{"type":"planks","axis":"x","w":8,"len":32,"gap":1,"colors":["#4a3527","#432f23","#523b2c"],"seam":"#1d140f","grain":0.6,"relief":0.4,"jitter":0.5}]},
+  "dirt": {"base":{"ramp":["#5e452e","#694e35","#74573c"],"cells":5},"layers":[{"type":"blotches","color":"#573f2a","cells":6,"threshold":0.72},{"type":"speckle","color":"#86684a","amount":0.05}]},
+  "flagstones": {"base":{"ramp":["#5c5b57","#66655f"],"cells":4},"layers":[{"type":"stones","cells":3,"gap":1,"colors":["#8d8a80","#97948a","#838077"],"mortar":"#55534c","relief":0.4,"jitter":0.4},{"type":"speckle","color":"#777469","amount":0.04}]},
+  "floor tiles": {"base":{"ramp":["#b9b2a2","#c1baab"],"cells":3},"layers":[{"type":"bricks","w":16,"h":16,"gap":1,"offset":false,"colors":["#bdb6a6","#c6c0b1","#b5ae9e"],"mortar":"#878070","relief":0.4,"jitter":0.2}]},
+  "grass": {"base":{"ramp":["#3f6a2c","#477532","#508038"],"cells":4},"layers":[{"type":"tufts","color":"#386026","light":"#6a9c48","density":0.16,"height":2},{"type":"speckle","color":"#5c8f40","amount":0.04}]},
+  "gravel": {"base":{"ramp":["#4c4a46","#575550"],"cells":8},"layers":[{"type":"stones","cells":11,"gap":0.5,"colors":["#8b8780","#77736c","#99958d","#69655f"],"mortar":"#4a4844","relief":0.5,"jitter":0.6}]},
+  "grey brick": {"base":{"ramp":["#4b4b4e","#555558"],"cells":5},"layers":[{"type":"bricks","w":16,"h":8,"gap":1,"offset":true,"colors":["#77777b","#6d6d72","#818186"],"mortar":"#48484b","relief":0.5,"jitter":0.4}]},
+  "herringbone brick": {"base":{"ramp":["#6b4436","#75493a"],"cells":5},"layers":[{"type":"herringbone","w":4,"gap":1,"colors":["#a0583f","#8f4d37","#ad6549"],"mortar":"#5a4337","relief":0.4,"jitter":0.4}]},
+  "hex paving": {"base":{"ramp":["#605e59","#6a6862"],"cells":4},"layers":[{"type":"hex","size":10.6667,"gap":1,"colors":["#94918a","#8a8780","#9d9a92"],"mortar":"#5b5953","relief":0.4,"jitter":0.4}]},
+  "metal plates": {"base":{"ramp":["#5d656c","#646c73","#6b737a"],"cells":3},"layers":[{"type":"speckle","color":"#757e86","amount":0.03},{"type":"bevel","step":16,"light":"#8b959d","dark":"#3d444a"}]},
+  "mossy cobbles": {"base":{"ramp":["#3a3a38","#444441"],"cells":6},"layers":[{"type":"stones","cells":5,"gap":1,"colors":["#7d7d78","#8a8a84","#71716d","#83807a"],"mortar":"#3b4030","relief":0.6,"jitter":0.4},{"type":"blotches","color":"#55703a","cells":6,"threshold":0.62,"relief":0.3}]},
+  "oak planks": {"base":{"ramp":["#5a3a22","#6b4529","#7a5030"],"cells":6},"layers":[{"type":"planks","axis":"x","w":8,"len":32,"gap":1,"colors":["#8a5a34","#7c5030","#946238"],"seam":"#3a2414","grain":0.6,"relief":0.4,"jitter":0.5}]},
+  "parquet": {"base":{"ramp":["#80562f","#8c6036"],"cells":6},"layers":[{"type":"herringbone","w":4,"gap":0,"colors":["#a87443","#99683a","#b5804c","#8c5e34"],"mortar":"#5c3c20","relief":0.3,"jitter":0.4}]},
+  "red brick": {"base":{"ramp":["#6e4034","#784638"],"cells":5},"layers":[{"type":"bricks","w":16,"h":8,"gap":1,"offset":true,"colors":["#9c4a38","#8b4031","#a95643"],"mortar":"#b0a493","relief":0.4,"jitter":0.4}]},
+  "sand": {"base":{"ramp":["#d0b67f","#d8bf89","#e0c893"],"cells":3},"layers":[{"type":"speckle","color":"#c2a76f","amount":0.05},{"type":"speckle","color":"#ecd8a8","amount":0.04}]},
+  "subway tiles": {"base":{"ramp":["#c9c4b4","#d6d1c1"],"cells":4},"layers":[{"type":"bricks","w":16,"h":8,"gap":1,"offset":true,"colors":["#dcd8cb","#e4e0d4","#d5d1c3"],"mortar":"#98937f","relief":0.5}]},
+  "water": {"base":{"ramp":["#2c5f8a","#336a97","#3a75a4"],"cells":3},"layers":[{"type":"waves","color":"#6aa3c8","freq":4,"threshold":0.8}]}
+}
