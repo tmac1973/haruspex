@@ -261,6 +261,10 @@ fn sampling_is_dropped_and_caching_thinking_and_fallbacks_are_set() {
     );
     assert_eq!(out["output_config"], json!({ "effort": "high" }));
     assert_eq!(out["fallbacks"], "default");
+    for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+        let out = convert(json!({ "model": model, "messages": [] }));
+        assert_eq!(out["fallbacks"], "default", "{model}");
+    }
 }
 
 #[test]

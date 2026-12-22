@@ -41,10 +41,13 @@ const DEFAULT_MAX_TOKENS: u64 = 16_000;
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// Models that accept the server-side `fallbacks` parameter.
-const FALLBACK_MODELS: [&str; 7] = [
+const FALLBACK_MODELS: [&str; 10] = [
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
+    "claude-fable-5",
     "claude-fable-5-1",
     "claude-fable-5-2",
     "claude-mythos-5-1",
