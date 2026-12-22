@@ -604,10 +604,15 @@ const ANTHROPIC_NEEDS_KEY: &str =
 const ANTHROPIC_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// What a Claude model does with no effort sent. The Models API lists the
-/// levels but not the default; these two default to `medium`, the rest to
-/// `high`.
+/// levels but not the default; these default to `medium`, the rest to `high`.
 fn anthropic_default_effort(id: &str) -> &'static str {
-    if id.starts_with("claude-opus-5-5") || id.starts_with("claude-haiku-5-5") {
+    const MEDIUM: [&str; 4] = [
+        "claude-opus-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+    ];
+    if MEDIUM.iter().any(|m| id.starts_with(m)) {
         "medium"
     } else {
         "high"
@@ -1652,6 +1657,16 @@ mod tests {
             .unwrap_err();
         assert!(refused.contains("refused the API key (401)"), "{refused}");
         assert!(refused.contains("invalid x-api-key"), "{refused}");
+    }
+
+    #[test]
+    fn anthropic_default_effort_is_medium_where_the_api_says_so() {
+        for id in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"] {
+            assert_eq!(anthropic_default_effort(id), "medium", "{id}");
+        }
+        for id in ["claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2"] {
+            assert_eq!(anthropic_default_effort(id), "high", "{id}");
+        }
     }
 
     #[tokio::test]
