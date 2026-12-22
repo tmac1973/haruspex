@@ -11,7 +11,9 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::image_ops::ops::{image_contact_sheet, texture_ground_preview, texture_render};
+use crate::image_ops::ops::{
+    image_contact_sheet, texture_ground_preview, texture_render, texture_repeat_note,
+};
 use crate::image_ops::texture::drawn::stamp;
 use crate::image_ops::texture::TextureRecipe;
 use crate::rpc_args::blocking;
@@ -124,6 +126,11 @@ impl CodeTextureDraw for OpsCodeTextureDraw<'_> {
         let tile = tile.to_vec();
         let ground = ground.clone();
         blocking(move || check_ground(&tile, &ground)).await
+    }
+
+    async fn repeats(&self, recipe: &Value, tile: &[u8]) -> Result<Option<String>, String> {
+        let (recipe, tile) = (recipe.clone(), tile.to_vec());
+        blocking(move || texture_repeat_note(recipe, &tile)).await
     }
 
     async fn revise(

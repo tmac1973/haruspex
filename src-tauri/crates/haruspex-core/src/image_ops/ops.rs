@@ -18,6 +18,7 @@ use super::profile::{
 use super::sheet::contact_sheet;
 use super::split::{split_sheet, SplitOptions};
 use super::stats::ImageStats;
+use super::texture::repeat::repeat_note;
 use super::texture::transition::{
     render_transition, transition_preview, validate_edge, TransitionEdge, TransitionView,
 };
@@ -438,6 +439,17 @@ pub fn texture_render(
         .iter()
         .map(encode)
         .collect()
+}
+
+/// What to say of a drawn tile with a spot that shows in every copy; None when
+/// it has none, or its pattern is meant to repeat.
+pub fn texture_repeat_note(
+    recipe: serde_json::Value,
+    tile: &[u8],
+) -> Result<Option<String>, String> {
+    let r: TextureRecipe =
+        serde_json::from_value(recipe).map_err(|e| format!("Not a texture recipe: {e}"))?;
+    Ok(repeat_note(&r, &decode(tile)?))
 }
 
 /// Check a recipe a model wrote, before anything is drawn. Takes raw JSON so a

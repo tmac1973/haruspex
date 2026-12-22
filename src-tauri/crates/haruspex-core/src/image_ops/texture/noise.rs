@@ -47,21 +47,29 @@ fn smooth(t: f32) -> f32 {
 
 /// Value noise with `cells` lattice cells across an `n`-pixel tile, in 0..1.
 pub fn value_noise(rng: &mut Rng, n: u32, cells: u32) -> Field {
-    let c = cells.clamp(1, n) as usize;
-    let lattice: Vec<f32> = (0..c * c).map(|_| rng.next_f32()).collect();
-    let at = |x: usize, y: usize| lattice[(y % c) * c + (x % c)];
+    value_noise_xy(rng, n, [cells, cells])
+}
+
+/// As [`value_noise`], with its own count of cells across and down.
+fn value_noise_xy(rng: &mut Rng, n: u32, cells: [u32; 2]) -> Field {
+    let [cx, cy] = cells.map(|c| c.clamp(1, n) as usize);
+    let lattice: Vec<f32> = (0..cx * cy).map(|_| rng.next_f32()).collect();
+    let at = |x: usize, y: usize| lattice[(y % cy) * cx + (x % cx)];
     let n_us = n as usize;
     // Per-axis lattice index and blend, shared by every row and column.
-    let axis: Vec<(usize, f32)> = (0..n_us)
-        .map(|i| {
-            let t = i as f32 * c as f32 / n as f32;
-            let i0 = t.floor() as usize;
-            (i0, smooth(t - i0 as f32))
-        })
-        .collect();
+    let axis = |c: usize| -> Vec<(usize, f32)> {
+        (0..n_us)
+            .map(|i| {
+                let t = i as f32 * c as f32 / n as f32;
+                let i0 = t.floor() as usize;
+                (i0, smooth(t - i0 as f32))
+            })
+            .collect()
+    };
+    let (across, down) = (axis(cx), axis(cy));
     let mut out = vec![0.0; n_us * n_us];
-    for (y, &(y0, fy)) in axis.iter().enumerate() {
-        for (x, &(x0, fx)) in axis.iter().enumerate() {
+    for (y, &(y0, fy)) in down.iter().enumerate() {
+        for (x, &(x0, fx)) in across.iter().enumerate() {
             let a = at(x0, y0);
             let b = at(x0 + 1, y0);
             let cc = at(x0, y0 + 1);
@@ -69,6 +77,83 @@ pub fn value_noise(rng: &mut Rng, n: u32, cells: u32) -> Field {
             let top = a + (b - a) * fx;
             let bottom = cc + (d - cc) * fx;
             out[y * n_us + x] = top + (bottom - top) * fy;
+        }
+    }
+    out
+}
+
+/// Fractal noise with its own count of cells across and down, each octave
+/// shaped by `shape` (0..1 to 0..1), rescaled to fill 0..1.
+pub fn fbm_shaped(
+    rng: &mut Rng,
+    n: u32,
+    cells: [u32; 2],
+    octaves: u32,
+    shape: impl Fn(f32) -> f32,
+) -> Field {
+    let mut out = vec![0.0; (n * n) as usize];
+    let mut amp = 1.0;
+    for o in 0..octaves.clamp(1, 6) {
+        let layer = value_noise_xy(rng, n, cells.map(|c| (c.max(1) << o).min(n)));
+        for (v, l) in out.iter_mut().zip(layer) {
+            *v += amp * shape(l);
+        }
+        amp *= 0.5;
+    }
+    normalize(&mut out);
+    out
+}
+
+/// Rounded lumps, highest in the middle of each: one to a cell, in 0..1.
+pub fn lumps(rng: &mut Rng, n: u32, cells: [u32; 2]) -> Field {
+    let [cx, cy] = cells.map(|c| c.clamp(1, n) as i64);
+    let pts: Vec<(f32, f32)> = (0..cx * cy)
+        .map(|_| (rng.next_f32(), rng.next_f32()))
+        .collect();
+    let mut out = Vec::with_capacity((n * n) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            // Distances are in cells, so a stretched one is a long lump.
+            let px = (x as f32 + 0.5) * cx as f32 / n as f32;
+            let py = (y as f32 + 0.5) * cy as f32 / n as f32;
+            let mut near = f32::MAX;
+            // A point of this cell is within √2, so none past two cells away
+            // is nearer.
+            for gy in py as i64 - 2..=py as i64 + 2 {
+                for gx in px as i64 - 2..=px as i64 + 2 {
+                    let (qx, qy) = pts[(gy.rem_euclid(cy) * cx + gx.rem_euclid(cx)) as usize];
+                    let (dx, dy) = (gx as f32 + qx - px, gy as f32 + qy - py);
+                    near = near.min(dx * dx + dy * dy);
+                }
+            }
+            out.push(-near.sqrt());
+        }
+    }
+    normalize(&mut out);
+    out
+}
+
+/// The mean of the square `radius` pixels each way about each pixel, wrapping.
+pub fn blur(f: &[f32], n: u32, radius: u32) -> Field {
+    let n = n as usize;
+    // Never further than the tile: a square that wraps counts pixels twice.
+    let r = (radius as usize).min((n - 1) / 2);
+    let width = 2 * r + 1;
+    let line = |at: &dyn Fn(usize) -> f32| -> Vec<f32> {
+        let mut sum: f64 = (0..width).map(|k| at((n - r + k) % n) as f64).sum();
+        (0..n)
+            .map(|i| {
+                let mean = sum / width as f64;
+                sum += at((i + r + 1) % n) as f64 - at((i + n - r) % n) as f64;
+                mean as f32
+            })
+            .collect()
+    };
+    let rows: Vec<f32> = (0..n).flat_map(|y| line(&|x| f[y * n + x])).collect();
+    let mut out = vec![0.0; n * n];
+    for x in 0..n {
+        for (y, v) in line(&|y| rows[y * n + x]).into_iter().enumerate() {
+            out[y * n + x] = v;
         }
     }
     out
@@ -230,6 +315,23 @@ mod tests {
         let seam: f32 = (0..n).map(|y| (at(n - 1, y) - at(0, y)).abs()).sum();
         let inner: f32 = (0..n).map(|y| (at(15, y) - at(16, y)).abs()).sum();
         assert!(seam <= inner * 2.0 + 0.5, "seam {seam} inner {inner}");
+    }
+
+    #[test]
+    fn blur_averages_a_wrapped_square() {
+        let n = 8;
+        let mut f = vec![0.0; 64];
+        f[0] = 9.0;
+        let b = blur(&f, n, 1);
+        for y in 0..n {
+            for x in 0..n {
+                let near = |v: u32| v <= 1 || v == n - 1;
+                let want = if near(x) && near(y) { 1.0 } else { 0.0 };
+                assert!((b[(y * n + x) as usize] - want).abs() < 1e-5, "{x},{y}");
+            }
+        }
+        let all = blur(&f, n, 99);
+        assert!(all.iter().all(|v| v.is_finite()));
     }
 
     #[test]

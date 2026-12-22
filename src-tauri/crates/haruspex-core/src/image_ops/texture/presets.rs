@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn a_name_is_read_however_it_is_written() {
-        assert_eq!(preset_names().len(), 20);
+        assert_eq!(preset_names().len(), 27);
         assert_eq!(preset(" Oak_Planks "), preset("oak planks"));
         assert!(preset("oak-planks").is_some());
         assert!(preset("lava").is_none());
@@ -68,18 +68,18 @@ mod tests {
         }
     }
 
-    /// Every preset laid 3×3, for a person to look at.
+    /// Every preset laid 6×6, for a person to look at.
     #[test]
     #[ignore = "writes a picture for a person: set PRESETS_OUT"]
     fn write_a_sheet() {
         let out = std::env::var("PRESETS_OUT").unwrap();
-        let mut sheet = image::RgbaImage::new(5 * 200, 4 * 200);
+        let mut sheet = image::RgbaImage::new(6 * 392, 5 * 392);
         for (i, name) in (0u32..).zip(preset_names()) {
             let recipe: TextureRecipe = serde_json::from_value(preset(name).unwrap()).unwrap();
             let tile = &render(&recipe, 32, 7, 1, &[]).unwrap()[0];
-            for (x, y) in (0..192).flat_map(|x| (0..192).map(move |y| (x, y))) {
+            for (x, y) in (0..384).flat_map(|x| (0..384).map(move |y| (x, y))) {
                 let px = *tile.get_pixel(x / 2 % 32, y / 2 % 32);
-                sheet.put_pixel(i % 5 * 200 + x, i / 5 * 200 + y, px);
+                sheet.put_pixel(i % 6 * 392 + x, i / 6 * 392 + y, px);
             }
         }
         sheet.save(out).unwrap();

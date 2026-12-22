@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::image_ops::ops::{
     image_contact_sheet, image_extract_palette, texture_ground_contrast, texture_ground_preview,
-    texture_render, texture_validate,
+    texture_render, texture_repeat_note, texture_validate,
 };
 use crate::image_ops::texture::drawn::stamp;
 use crate::image_ops::texture::edit::MAX_CHANGES;
@@ -248,6 +248,17 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         Ok(tiles) => tiles,
         Err(e) => return refuse(format!("Could not draw it: {e}")),
     };
+    // What repeats is said of a first draw only. Copies of one tile are always
+    // alike, and told so after every change, a model redrew one thirty times.
+    let redrawn = material.seed.is_some() || call.overwrite;
+    let repeats = match redrawn {
+        true => Ok(None),
+        false => texture_repeat_note(material.recipe.clone(), &tiles[0]),
+    };
+    let repeats = match repeats {
+        Ok(repeats) => repeats,
+        Err(e) => return refuse(e),
+    };
     let (shown, ground) = match preview(&tiles[0], size, &sprites, ctx).await {
         Ok(shown) => shown,
         Err(e) => return refuse(e),
@@ -263,14 +274,20 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         Some(_) => ", with the sprites on the diagonal",
         None => "",
     };
+    let look = match redrawn {
+        true => "It is done once it reads as the material: copies of a tile are always alike. After three changes, keep it and say what you would still change.",
+        false => "If a line or a spot sits in the same place in every copy, take it out, once.",
+    };
     let mut note = format!(
         "Wrote {} ({size}×{size}). {IMAGE_ATTACHED_NOTE} The image shows \
-         the first laid 3×3, as a map lays it{on_it}. If a line or a spot sits in the same place \
-         in every copy, take it out. To change part of it, pass from: \"{}\", changes and \
-         overwrite: true.",
+         the first laid 3×3, as a map lays it{on_it}. {look} To change part of it, pass \
+         from: \"{}\", changes and overwrite: true.",
         wrote.join(", "),
         call.path
     );
+    if let Some(repeats) = repeats {
+        note.push_str(&format!(" Measured: {repeats}"));
+    }
     if material.unseen {
         note.push_str(&format!(" Its recipe: {}", material.recipe));
     }
@@ -745,6 +762,29 @@ mod tests {
         )
         .await;
         assert_eq!(read(), before);
+    }
+
+    #[tokio::test]
+    async fn it_says_where_a_spot_repeats_and_nothing_of_an_even_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        let broad = json!({ "path": "broad.png", "recipe": { "base": {
+            "ramp": ["#303030", "#707070", "#b0b0b0"], "cells": 2, "octaves": 1, "dither": false
+        } } });
+        let said = drew(broad, &ctx).await;
+        assert!(said.contains("Measured: A "), "{said}");
+        assert!(said.contains("base.even"), "{said}");
+        // Once: not again of a change to it.
+        let changes = json!([{ "at": "base.octaves", "value": 2 }]);
+        let again = json!({ "path": "broad.png", "from": "broad.png", "changes": changes,
+            "overwrite": true });
+        let said = drew(again, &ctx).await;
+        assert!(
+            !said.contains("Measured") && said.contains("It is done once"),
+            "{said}"
+        );
+        let said = drew(json!({ "path": "grass.png", "from": "grass" }), &ctx).await;
+        assert!(!said.contains("Measured"), "{said}");
     }
 
     #[tokio::test]
