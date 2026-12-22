@@ -107,8 +107,19 @@ fn guide() -> String {
     lines.join("\n")
 }
 
+/// A second material makes a set of a call that doesn't say which it wants.
 fn is_transition(args: &Value) -> bool {
-    args.get("kind").and_then(Value::as_str) == Some("transition")
+    match args.get("kind").filter(|k| !k.is_null()) {
+        Some(kind) => kind == "transition",
+        None => has_second(args),
+    }
+}
+
+/// Whether a call names a material only a transition set has.
+fn has_second(args: &Value) -> bool {
+    ["recipe_b", "cap"]
+        .iter()
+        .any(|key| args.get(key).is_some_and(|v| !v.is_null()))
 }
 
 /// How many variants a call asks for.
@@ -156,6 +167,9 @@ async fn parse_call(args: &Value, ctx: &ToolExecContext) -> Result<Call, String>
     let kind = args.get("kind").filter(|k| !k.is_null());
     if kind.is_some_and(|k| !matches!(k.as_str(), Some("texture" | "transition"))) {
         return Err("kind must be texture or transition.".into());
+    }
+    if !is_transition(args) && has_second(args) {
+        return Err("recipe_b and cap are for a transition set: pass kind: \"transition\".".into());
     }
     let Some(path) = text(args, "path") else {
         return Err(format!(
@@ -377,7 +391,7 @@ impl NativeTool for DrawTextureTool {
                     },
                     "from": {
                         "type": "string",
-                        "description": "What to draw: a preset, or a PNG this tool drew, which keeps its size, seed and colours. Transition: the first material or the solid."
+                        "description": "What to draw: a preset, or a PNG this tool drew, which keeps its size, seed and colours. Default: path's name. Transition: the first material or the solid."
                     },
                     "changes": {
                         "type": "array",
@@ -441,7 +455,7 @@ impl NativeTool for DrawTextureTool {
                     },
                     "cap": {
                         "type": ["string", "object"],
-                        "description": "Transition, side: a material along upward faces (grass on dirt), as recipe_b. Optional."
+                        "description": "Transition, side: a material along upward faces (grass on dirt), as recipe_b."
                     },
                     "edge": {
                         "type": "object",
@@ -449,7 +463,7 @@ impl NativeTool for DrawTextureTool {
                     },
                     "seed_from": {
                         "type": "string",
-                        "description": "Transition: the file recipe was drawn into, so plain tiles match it."
+                        "description": "Transition: the file recipe was drawn into, to match it."
                     },
                     "seed_from_b": {
                         "type": "string",
@@ -937,6 +951,47 @@ pub(super) mod tests {
         for name in preset_names() {
             assert!(def.function.description.contains(name), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_file_named_after_a_preset_is_that_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        drew(json!({ "path": "t/rusty_metal.png" }), &ctx).await;
+        let bytes = std::fs::read(dir.path().join("t/rusty_metal.png")).unwrap();
+        let drawn = crate::image_ops::texture::drawn::drawn_of(&bytes).unwrap();
+        assert_eq!(
+            drawn.recipe,
+            crate::image_ops::texture::presets::preset("rusty metal").unwrap()
+        );
+        // Changes, or writing over a file, may mean the file already there.
+        for args in [
+            json!({ "path": "t/rusty_metal.png", "overwrite": true }),
+            json!({ "path": "grass.png", "changes": [{ "at": "layers", "value": [] }] }),
+            json!({ "path": "floor.png" }),
+        ] {
+            let said = refused(args, &ctx).await;
+            assert!(
+                said.contains("Pass \"from\"") && said.contains("grass"),
+                "{said}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_material_makes_it_a_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_for(dir.path());
+        let set =
+            json!({ "path": "edges.png", "from": "grass", "recipe_b": "dirt", "view": "top" });
+        assert_eq!(files_of(&set), ["edges.png", "edges.json"]);
+        drew(set.clone(), &ctx).await;
+        assert!(dir.path().join("edges.json").exists());
+        let mut plain = set;
+        plain["kind"] = json!("texture");
+        plain["path"] = json!("other.png");
+        let said = refused(plain, &ctx).await;
+        assert!(said.contains("kind: \"transition\""), "{said}");
     }
 
     #[test]
