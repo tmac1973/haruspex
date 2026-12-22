@@ -96,7 +96,7 @@
 		"pdfjs-dist": "^6.4.299",
 		"pdfmake": "0.3.16",
 		"pptxgenjs": "4.0.1",
-		"three": "0.187.0"
+		"three": "0.188.0"
 	},
 	"overrides": {
 		"pptxgenjs": {
