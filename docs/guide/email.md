@@ -11,7 +11,7 @@ Go to Settings → Integrations → Email and click **Add email account**. Pick 
 
 An app password is a code your provider creates for Haruspex; it needs 2-factor authentication. Microsoft 365 and Outlook.com are not supported: Microsoft turned off app passwords. Passwords go in the system keychain, or Haruspex's encrypted secrets file where there is no keychain (see the `search-and-network` page).
 
-With an account on, the assistant can list recent mail, summarise a message, or read it in full. Reading a message never marks it as read. Home's Important emails card watches unread mail and drafts replies (see the `home` page).
+With an account on, the assistant can list recent mail, summarise a message, or read it in full. Reading a message never marks it as read. With more than one account, name the one you mean ("my work inbox"); if none matches, the assistant says so rather than reading another. Home's Important emails card watches unread mail and drafts replies (see the `home` page).
 
 For Gmail there is also Google's own Gmail MCP server, signed in to with Google instead of an app password (see the `google-workspace` page). Home's cards, Research by email and the send window work only with an account here.
 

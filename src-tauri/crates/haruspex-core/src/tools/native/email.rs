@@ -220,29 +220,61 @@ pub fn turn_accounts(ctx: &ToolExecContext, kind: &str) -> Result<Vec<Value>, St
 
 fn find_email_account(ctx: &ToolExecContext, account_hint: Option<&str>) -> Result<Value, String> {
     let accounts = turn_accounts(ctx, "email")?;
-    let enabled: Vec<Value> = accounts
-        .into_iter()
-        .filter(|a| a.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true))
-        .collect();
+    let is_on = |a: &Value| a.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let enabled: Vec<&Value> = accounts.iter().filter(|a| is_on(a)).collect();
     if enabled.is_empty() {
         return Err(
             "No enabled email accounts configured in Settings → Integrations → Email.".into(),
         );
     }
-    if let Some(hint) = account_hint.map(str::trim).filter(|s| !s.is_empty()) {
-        let lower = hint.to_ascii_lowercase();
-        if let Some(found) = enabled.iter().find(|a| {
-            let id = a.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("");
-            let addr = a.get("emailAddress").and_then(|v| v.as_str()).unwrap_or("");
-            id.eq_ignore_ascii_case(hint)
-                || label.to_ascii_lowercase().contains(&lower)
-                || addr.to_ascii_lowercase().contains(&lower)
-        }) {
-            return Ok(found.clone());
-        }
+    let Some(hint) = account_hint.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(enabled[0].clone());
+    };
+    let lower = hint.to_ascii_lowercase();
+    let matches = |a: &Value| {
+        let field = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        field("id").eq_ignore_ascii_case(hint)
+            || field("label").to_ascii_lowercase().contains(&lower)
+            || field("emailAddress").to_ascii_lowercase().contains(&lower)
+    };
+    if let Some(found) = enabled.iter().find(|a| matches(a)) {
+        return Ok((*found).clone());
     }
-    Ok(enabled[0].clone())
+    // Answering from another mailbox would pass its mail off as the one
+    // asked for, so say what there is and let the model pick or ask.
+    let list = enabled
+        .iter()
+        .map(|a| account_name(a))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let off = accounts
+        .iter()
+        .find(|a| !is_on(a) && matches(a))
+        .map(|a| {
+            format!(
+                " {} is turned off in Settings → Integrations → Email.",
+                account_name(a)
+            )
+        })
+        .unwrap_or_default();
+    Err(format!(
+        "No enabled email account matches \"{hint}\".{off} Enabled accounts: {list}. \
+         Pass one of these as `account`, or leave it out for the first."
+    ))
+}
+
+/// An account as the model should name it: `Label <address> (id: …)`.
+fn account_name(a: &Value) -> String {
+    let field = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let label = field("label");
+    let addr = field("emailAddress");
+    let id = field("id");
+    match (label.is_empty(), addr.is_empty()) {
+        (false, false) => format!("{label} <{addr}> (id: {id})"),
+        (false, true) => format!("{label} (id: {id})"),
+        (true, false) => format!("<{addr}> (id: {id})"),
+        (true, true) => format!("id: {id}"),
+    }
 }
 
 pub struct EmailListRecentTool {
@@ -498,25 +530,33 @@ mod tests {
         assert_eq!(found(&ctx, Some("wor")), "a-work");
         assert_eq!(found(&ctx, Some("ME@WORK")), "a-work");
         assert_eq!(found(&ctx, Some(" home ")), "a-home");
-        // Part of an id is not a match: "a-w" falls back to the first.
-        assert_eq!(found(&ctx, Some("a-w")), "a-home");
+        // Part of an id is not a match.
+        assert!(find_email_account(&ctx, Some("a-w")).is_err());
     }
 
     #[test]
-    fn a_hint_never_picks_a_disabled_account() {
+    fn a_hint_that_matches_nothing_names_the_enabled_accounts() {
         let ctx = ctx_with(accounts());
-        assert_eq!(found(&ctx, Some("a-off")), "a-home");
-        assert_eq!(found(&ctx, Some("old@work")), "a-home");
-        // Only the disabled one is called "Old Work", so nothing matches.
-        assert_eq!(found(&ctx, Some("Old Work")), "a-home");
+        let err = find_email_account(&ctx, Some("nobody@else.example")).unwrap_err();
+        assert!(err.contains("\"nobody@else.example\""), "{err}");
+        assert!(err.contains("Home <me@home.example> (id: a-home)"), "{err}");
+        assert!(err.contains("Work <me@work.example> (id: a-work)"), "{err}");
+        // A disabled account is neither offered nor said to be off.
+        assert!(!err.contains("old@work"), "{err}");
+        assert!(!err.contains("turned off"), "{err}");
     }
 
     #[test]
-    fn a_hint_that_matches_nothing_falls_back_to_the_first_enabled_account() {
-        // The model named a mailbox that isn't there and is still answered,
-        // from another one. Pinned as it is; see the PR that added this.
+    fn a_hint_for_a_disabled_account_says_it_is_off() {
         let ctx = ctx_with(accounts());
-        assert_eq!(found(&ctx, Some("nobody@else.example")), "a-home");
+        for hint in ["a-off", "old@work", "Old Work"] {
+            let err = find_email_account(&ctx, Some(hint)).unwrap_err();
+            assert!(
+                err.contains("Old Work <old@work.example> (id: a-off) is turned off"),
+                "{hint}: {err}"
+            );
+            assert!(err.contains("(id: a-home)"), "{hint}: {err}");
+        }
     }
 
     #[test]
