@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';

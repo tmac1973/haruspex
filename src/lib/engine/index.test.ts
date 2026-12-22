@@ -64,8 +64,8 @@ describe('startEngine', () => {
 
 	it('starts when switched on later, then stops listening', async () => {
 		let handler: Handler | null = null;
-		vi.mocked(listen).mockImplementation(async (event: string, h: Handler) => {
-			if (event === 'engine://enabled') handler = h;
+		vi.mocked(listen).mockImplementation(async (event, h) => {
+			if (event === 'engine://enabled') handler = h as Handler;
 			return mocks.unlisten;
 		});
 		await startEngine();
@@ -111,8 +111,8 @@ describe('startEngine', () => {
 
 	it('handles a switch-on that arrives before listen resolves', async () => {
 		// Tauri can deliver the event while `listen` is still on its way back.
-		vi.mocked(listen).mockImplementation(async (event: string, h: Handler) => {
-			if (event === 'engine://enabled') h({ payload: true });
+		vi.mocked(listen).mockImplementation(async (event, h) => {
+			if (event === 'engine://enabled') (h as Handler)({ payload: true });
 			return mocks.unlisten;
 		});
 		await expect(startEngine()).resolves.toBeUndefined();
