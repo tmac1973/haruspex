@@ -1,16 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-const tauri = vi.hoisted(() => ({
-	handler: null as ((e: { payload: unknown }) => void) | null
-}));
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (_name: string, handler: (e: { payload: unknown }) => void) => {
-		tauri.handler = handler;
-		return () => (tauri.handler = null);
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import { listen } from '@tauri-apps/api/event';
+import { fireTauriEvent, tauriListeners } from '#lib/testing/event.ts';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 import {
@@ -27,9 +22,10 @@ describe('download progress', () => {
 		const stop = await listenDownloadProgress((p) => seen.push(p));
 		expect(listen).toHaveBeenCalledWith('download-progress', expect.any(Function));
 		const p = { downloaded: 5, total: 10, speed_bps: 2, stage: 'Downloading model' };
-		tauri.handler?.({ payload: p });
+		fireTauriEvent('download-progress', p);
 		expect(seen).toEqual([p]);
 		stop();
+		expect(tauriListeners('download-progress')).toEqual([]);
 	});
 
 	it('a browser reads it from core’s event stream, stage and speed included', async () => {

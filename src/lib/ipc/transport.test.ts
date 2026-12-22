@@ -1,18 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
-	listen: vi.fn()
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
-vi.mock('@tauri-apps/api/core', () => ({
-	invoke: mocks.invoke
-}));
-
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: mocks.listen
-}));
-
+import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import {
 	__setTransportRuntimeForTest,
 	callRpc,
@@ -26,8 +19,8 @@ describe('ipc transport', () => {
 	const origEventSource = globalThis.EventSource;
 
 	beforeEach(() => {
-		mocks.invoke.mockReset();
-		mocks.listen.mockReset();
+		vi.mocked(invoke).mockReset();
+		vi.mocked(listen).mockReset();
 		__setTransportRuntimeForTest(null);
 		delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 	});
@@ -42,11 +35,11 @@ describe('ipc transport', () => {
 	it('uses Tauri invoke and custom URI schemes when __TAURI_INTERNALS__ is present', async () => {
 		__setTransportRuntimeForTest('tauri');
 		expect(isTauriRuntime()).toBe(true);
-		mocks.invoke.mockResolvedValueOnce({ ok: true });
+		vi.mocked(invoke).mockResolvedValueOnce({ ok: true });
 
 		const res = await callRpc<{ ok: boolean }>('chat_cancel_turn', { conversationId: 'c1' });
 		expect(res).toEqual({ ok: true });
-		expect(mocks.invoke).toHaveBeenCalledWith('chat_cancel_turn', { conversationId: 'c1' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('chat_cancel_turn', { conversationId: 'c1' });
 		expect(mediaUrl('img', 'abc 123')).toBe('haruspex-img://localhost/abc%20123');
 	});
 

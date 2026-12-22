@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
 	server: null as { id: string; enabled: boolean } | null
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('#lib/home/github.ts', () => ({ githubServer: () => mocks.server }));
 
 import {
@@ -90,11 +89,11 @@ function git(branch: string | null, defaultBranch = 'main'): GitStatus {
 
 /** Answers code_pr_* by name, recording calls. */
 function route(answers: Record<string, unknown>) {
-	mocks.invoke.mockImplementation(async (cmd: string) => answers[cmd] ?? null);
+	vi.mocked(invoke).mockImplementation(async (cmd: string) => answers[cmd] ?? null);
 }
 
 beforeEach(() => {
-	mocks.invoke.mockReset();
+	vi.mocked(invoke).mockReset();
 	mocks.server = null;
 	resetPrListener();
 });
@@ -172,7 +171,7 @@ describe('auto-merge', () => {
 		route({ code_pr_set_auto_merge: row({ auto_merge_enabled: true }) });
 		const pr = new SessionPr('s1');
 		await pr.setAutoMerge(true);
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_set_auto_merge', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_set_auto_merge', {
 			sessionId: 's1',
 			enabled: true
 		});
@@ -218,7 +217,7 @@ describe('Auto-fix', () => {
 		await pr.setAutoFix(true);
 		expect(pr.row?.auto_fix).toBe(true);
 		expect(await pr.takeFix(4)).toEqual({ kind: 'nothing' });
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_take_fix', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_take_fix', {
 			sessionId: 's1',
 			maxTries: 4
 		});
@@ -250,7 +249,7 @@ describe('SessionPr.afterTurn', () => {
 		await pr.afterTurn(git('main'), false);
 		await pr.afterTurn(git(null), false);
 		await pr.afterTurn(null, false);
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('looks up the branch when no PR is bound', async () => {
@@ -258,7 +257,7 @@ describe('SessionPr.afterTurn', () => {
 		route({ code_pr_find: row() });
 		const pr = new SessionPr('s1');
 		await pr.afterTurn(git('feature'), false);
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_find', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_find', {
 			sessionId: 's1',
 			branch: 'feature',
 			mcpServerId: 'gh-1'
@@ -270,7 +269,7 @@ describe('SessionPr.afterTurn', () => {
 		const pr = new SessionPr('s1');
 		pr.row = row();
 		await pr.afterTurn(git('another'), false);
-		expect(mocks.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('looks again once the bound PR merged', async () => {
@@ -278,18 +277,18 @@ describe('SessionPr.afterTurn', () => {
 		const pr = new SessionPr('s1');
 		pr.row = row({ state: 'merged' });
 		await pr.afterTurn(git('next'), false);
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_find', expect.anything());
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_find', expect.anything());
 	});
 
 	it('asks the watcher to look after a push', async () => {
 		const pr = new SessionPr('s1');
 		pr.row = row();
 		await pr.afterTurn(git('feature'), true);
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_poll_now', { sessionId: 's1' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_poll_now', { sessionId: 's1' });
 	});
 
 	it('keeps quiet when the lookup fails', async () => {
-		mocks.invoke.mockRejectedValue('gh is not signed in');
+		vi.mocked(invoke).mockRejectedValue('gh is not signed in');
 		const pr = new SessionPr('s1');
 		await expect(pr.afterTurn(git('feature'), true)).resolves.toBeUndefined();
 		expect(pr.row).toBe(null);
@@ -301,7 +300,7 @@ describe('SessionPr', () => {
 		route({ code_pr_get: row() });
 		const pr = new SessionPr('s1');
 		await pr.load();
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_get', { sessionId: 's1' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_get', { sessionId: 's1' });
 		expect(pr.row?.number).toBe(7);
 	});
 
@@ -310,7 +309,7 @@ describe('SessionPr', () => {
 		const pr = new SessionPr('s1');
 		pr.error = 'old';
 		await pr.link('  https://github.com/o/n/pull/7 ');
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_link', {
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_link', {
 			sessionId: 's1',
 			url: 'https://github.com/o/n/pull/7',
 			mcpServerId: null
@@ -318,12 +317,12 @@ describe('SessionPr', () => {
 		expect(pr.row?.number).toBe(7);
 		expect(pr.error).toBe(null);
 		await pr.unlink();
-		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_unlink', { sessionId: 's1' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_unlink', { sessionId: 's1' });
 		expect(pr.row).toBe(null);
 	});
 
 	it('passes a refusal on to Link PR…', async () => {
-		mocks.invoke.mockRejectedValue('That PR is in another repository.');
+		vi.mocked(invoke).mockRejectedValue('That PR is in another repository.');
 		const pr = new SessionPr('s1');
 		await expect(pr.link('https://github.com/x/y/pull/1')).rejects.toBe(
 			'That PR is in another repository.'

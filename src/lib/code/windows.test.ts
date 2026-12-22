@@ -16,7 +16,9 @@ vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
 vi.mock('#lib/stores/code.svelte.ts', () => store);
 const createCodeSession = vi.hoisted(() => vi.fn(async () => ({ id: 'new-1' })));
 vi.mock('#lib/code/db.ts', () => ({ createCodeSession }));
-vi.mock('@tauri-apps/api/event', () => ({ emitTo: vi.fn(), listen: vi.fn() }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 

@@ -1,16 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { invokeHandler } from '#lib/testing/invoke.ts';
+import { invoke } from '@tauri-apps/api/core';
 import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 import type { CameraEvent } from '#lib/ipc/gen/CameraEvent.ts';
 import type { RoomShot } from '#lib/ipc/gen/RoomShot.ts';
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn(),
 	chatCompletion: vi.fn(),
 	notify: vi.fn(),
 	descriptor: { kind: 'local', baseUrl: 'http://127.0.0.1:8765', vision: true }
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('#lib/api.ts', () => ({ chatCompletion: mocks.chatCompletion, ApiError: class {} }));
 vi.mock('#lib/notify.ts', () => ({ notify: mocks.notify }));
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
@@ -87,18 +87,25 @@ beforeEach(() => {
 	mocks.chatCompletion
 		.mockReset()
 		.mockResolvedValue({ content: '{"people":0,"changes":[],"level":"normal","reason":""}' });
-	mocks.invoke
+	vi.mocked(invoke)
 		.mockReset()
-		.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
-			calls.push({ cmd, args });
-			if (cmd === 'camera_room_shot') return shot;
-			if (cmd === 'camera_events_list') return [];
-			if (cmd === 'camera_reference_set') return 'day';
-			if (cmd === 'camera_room_event_add') {
-				return { id: 9, cameraId: 'cam-1', trigger: 'room', alertLevel: args.level } as CameraEvent;
-			}
-			throw new Error(`unexpected ${cmd}`);
-		});
+		.mockImplementation(
+			invokeHandler<Record<string, unknown>>(async (cmd, args) => {
+				calls.push({ cmd, args });
+				if (cmd === 'camera_room_shot') return shot;
+				if (cmd === 'camera_events_list') return [];
+				if (cmd === 'camera_reference_set') return 'day';
+				if (cmd === 'camera_room_event_add') {
+					return {
+						id: 9,
+						cameraId: 'cam-1',
+						trigger: 'room',
+						alertLevel: args.level
+					} as CameraEvent;
+				}
+				throw new Error(`unexpected ${cmd}`);
+			})
+		);
 	updateSettings({ cameras: [camera] });
 });
 
@@ -232,14 +239,16 @@ describe('when checks run', () => {
 
 	it('runs a check asked for during another once that one ends', async () => {
 		let release: () => void = () => {};
-		mocks.invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
-			calls.push({ cmd, args });
-			if (cmd === 'camera_room_shot') {
-				await new Promise<void>((r) => (release = r));
-				return room({ similarity: 0.999 });
-			}
-			throw new Error(`unexpected ${cmd}`);
-		});
+		vi.mocked(invoke).mockImplementation(
+			invokeHandler<Record<string, unknown>>(async (cmd, args) => {
+				calls.push({ cmd, args });
+				if (cmd === 'camera_room_shot') {
+					await new Promise<void>((r) => (release = r));
+					return room({ similarity: 0.999 });
+				}
+				throw new Error(`unexpected ${cmd}`);
+			})
+		);
 		const first = runCheck('cam-1');
 		await vi.waitFor(() => expect(cmds()).toContain('camera_room_shot'));
 		expect(await runCheck('cam-1')).toBeNull();

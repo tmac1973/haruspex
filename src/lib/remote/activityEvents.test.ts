@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-	listen: vi.fn(),
 	noteExternalConversation: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/stores/chat.svelte.ts', () => ({
 	noteExternalConversation: mocks.noteExternalConversation
 }));
 
+import { listen } from '@tauri-apps/api/event';
 import { forgetRemoteActivity, getRemoteActivity } from '#lib/remote/activity.svelte.ts';
 import {
 	applyGuestActivity,
@@ -30,7 +32,7 @@ const prompt: GuestActivityEvent = {
 afterEach(() => {
 	forgetRemoteActivity();
 	stopGuestActivity();
-	mocks.listen.mockReset();
+	vi.mocked(listen).mockReset();
 	mocks.noteExternalConversation.mockReset();
 });
 
@@ -60,14 +62,16 @@ describe('what the owner sees of a guest', () => {
 
 	it('listens once, however often it is started', async () => {
 		const unlisten = vi.fn();
-		mocks.listen.mockResolvedValue(unlisten);
+		vi.mocked(listen).mockResolvedValue(unlisten);
 		await Promise.all([startGuestActivity(), startGuestActivity()]);
 		await startGuestActivity();
-		expect(mocks.listen).toHaveBeenCalledTimes(1);
-		expect(mocks.listen.mock.calls[0][0]).toBe('remote://activity');
+		expect(vi.mocked(listen)).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(listen).mock.calls[0][0]).toBe('remote://activity');
 
 		// What Rust sends is applied as it arrives.
-		const handler = mocks.listen.mock.calls[0][1] as (e: { payload: GuestActivityEvent }) => void;
+		const handler = vi.mocked(listen).mock.calls[0][1] as (e: {
+			payload: GuestActivityEvent;
+		}) => void;
 		handler({ payload: prompt });
 		expect(getRemoteActivity()).toHaveLength(1);
 

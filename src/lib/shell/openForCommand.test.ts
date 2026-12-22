@@ -1,14 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-	sleep: vi.fn(),
-	listen: vi.fn(),
-	exitHandler: null as null | ((e: { payload: { session_id: number } }) => void)
+	sleep: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/utils/async.ts', () => ({ sleep: mocks.sleep }));
 
+import { fireTauriEvent, resetTauriEvents, tauriListeners } from '#lib/testing/event.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeHandler } from '#lib/testing/invoke.ts';
 import { openForCommand, type OpenedSession, type OpenerDeps } from './openForCommand';
@@ -96,11 +97,7 @@ interface State {
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.exitHandler = null;
-	mocks.listen.mockImplementation(async (_event: string, fn: typeof mocks.exitHandler) => {
-		mocks.exitHandler = fn;
-		return () => {};
-	});
+	resetTauriEvents();
 });
 
 describe('openForCommand', () => {
@@ -199,7 +196,7 @@ describe('openForCommand', () => {
 	it('is closed when the shell exits', async () => {
 		const { deps } = setup({
 			onTick: (_s, t) => {
-				if (t === 3) mocks.exitHandler?.({ payload: { session_id: PTY } });
+				if (t === 3) fireTauriEvent(tauriListeners()[0].event, { session_id: PTY });
 			}
 		});
 		const res = await openForCommand({ command: 'ls', cwd: '/proj', wait: true }, deps);

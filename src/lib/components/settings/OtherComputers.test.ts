@@ -4,8 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 // What Rust reports: computers found on the network and each one's connection.
 const rust = vi.hoisted(() => ({
 	found: [] as unknown[],
-	statuses: [] as unknown[],
-	listeners: new Map<string, (e: { payload: unknown }) => void>()
+	statuses: [] as unknown[]
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -23,15 +22,13 @@ vi.mock('@tauri-apps/api/core', async () =>
 		})
 	})
 );
-vi.mock('@tauri-apps/api/event', () => ({
-	listen: vi.fn(async (name: string, handler: (e: { payload: unknown }) => void) => {
-		rust.listeners.set(name, handler);
-		return () => rust.listeners.delete(name);
-	})
-}));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 
 import { invoke } from '@tauri-apps/api/core';
 import { invokeArgs } from '#lib/testing/invoke.ts';
+import { fireTauriEvent, resetTauriEvents } from '#lib/testing/event.ts';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import { resetPeersForTest } from '#lib/peers/service.ts';
 import OtherComputers from './OtherComputers.svelte';
@@ -55,7 +52,7 @@ beforeEach(() => {
 	resetPeersForTest();
 	rust.found = [];
 	rust.statuses = [];
-	rust.listeners.clear();
+	resetTauriEvents();
 	updateSettings({
 		peersEnabled: true,
 		peers: [peer('desk', 'desk-pc'), peer('mini', 'mac-mini'), peer('nas', 'nas')],
@@ -87,9 +84,9 @@ describe('Settings → Remote control → Other computers', () => {
 		screen.getByRole('button', { name: 'Check again…' });
 
 		// A later event moves it on.
-		rust.listeners.get('peer://status')!({
-			payload: { peerId: 'desk', connection: 'offline', lastSeen: 1 }
-		});
+		expect(
+			fireTauriEvent('peer://status', { peerId: 'desk', connection: 'offline', lastSeen: 1 })
+		).toBe(1);
 		await screen.findByText('Offline');
 	});
 

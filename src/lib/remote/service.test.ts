@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
 	startGuestActivity: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		getSettings: mocks.getSettings,
