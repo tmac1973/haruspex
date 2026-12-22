@@ -2,13 +2,14 @@
 //! and worked examples. The asset job's recipe stage and `draw_texture` both
 //! say it.
 
-/// Four worked examples, as `JSON.stringify` writes them. None has a painted
+/// Five worked examples, as `JSON.stringify` writes them. None has a painted
 /// line: a fill tile is laid edge to edge, so a line would stripe every tile.
 const RECIPE_EXAMPLES: &[&str] = &[
     r##"- cracked grey asphalt: {"base":{"ramp":["#2a2a2d","#34343a","#3e3e44"],"cells":4},"layers":[{"type":"speckle","color":"#4c4c52","amount":0.05},{"type":"cracks","color":"#1d1d20","cells":3,"coverage":0.55}]}"##,
     r##"- white subway wall tiles, grimy: {"base":{"ramp":["#c9c4b4","#d6d1c1"],"cells":4},"layers":[{"type":"bricks","w":8,"h":4,"gap":1,"offset":true,"colors":["#c2bcaa","#d1ccbc","#b8b2a0"],"mortar":"#6e6a60","relief":0.5},{"type":"blotches","color":"#8a8270","cells":4,"threshold":0.85}]}"##,
     r##"- oak plank floor: {"base":{"ramp":["#5a3a22","#6b4529","#7a5030"],"cells":6},"layers":[{"type":"planks","axis":"x","w":6,"len":24,"gap":1,"colors":["#8a5a34","#7c5030","#946238"],"seam":"#3a2414","grain":0.6,"relief":0.4,"jitter":0.5}]}"##,
     r##"- cobbles with moss between: {"base":{"ramp":["#3a3a38","#444441"],"cells":6},"layers":[{"type":"stones","cells":5,"gap":1,"colors":["#7d7d78","#8a8a84","#71716d"],"mortar":"#3b4030","relief":0.6,"jitter":0.4},{"type":"speckle","color":"#4e6a34","amount":0.5,"mask":{"in":"gaps","of":0}}]}"##,
+    r##"- dark stone with veins of crystal: {"base":{"ramp":["#1b1b24","#23232e","#2c2c38"],"cells":4,"even":0.8},"layers":[{"type":"expr","ramp":["#4aa3d8","#9fe0ff"],"value":"noise(8)","cover":"ridged(3) > 0.7"}]}"##,
 ];
 
 /// How to write a recipe: the format, every layer, the rules and worked
@@ -67,6 +68,19 @@ pub fn recipe_guide() -> Vec<String> {
         "  share?: 0–1 }, its stones or bricks, or some of them; { in: \"edges\", of: N,",
         "  width?: 1–6 }, their rims; { in: \"noise\", cells: 4–16, above: 0–1, soft?: 0–1 },",
         "  patches. invert: true for the rest of the tile.",
+        "Only when no layer fits, write the pattern as a formula:",
+        "- { type: \"expr\", ramp: 1–8 colours, value: \"formula\", cover?: \"formula\" } — value,",
+        "  0 to 1, is which colour of ramp; cover, 0 to 1, is where it is painted. Without cover",
+        "  it hides everything under it. Any layer can take mask: { in: \"expr\", value: \"formula\" }.",
+        "  Use + - * / < <= > >= (1 if true, else 0), brackets, min max abs floor fract sqrt",
+        "  pow sin clamp mix step smoothstep, and these inputs, which all tile. N, up to 16, is",
+        "  how many across, a whole number written out: wave_x(N) wave_y(N) sine, wave(A,B)",
+        "  slanted, saw_x(N) saw_y(N) 0 to 1 then back at once, tri_x(N) tri_y(N) up and down,",
+        "  noise(N) ridged(N), cell(N) a value per irregular cell, cell_edge(N) 0 at its border,",
+        "  under() lightness so far. noise(4,2) is another noise(4). There is no x or y.",
+        "  Woven wicker, as value and with no other layer: mix(tri_y(4)*(0.5+0.5*tri_x(4)), tri_x(4)*(0.5+0.5*tri_y(4)),",
+        "  abs(step(0.5,saw_x(2))-step(0.5,saw_y(2))))",
+        "  Scales, likewise: fract(0.99*(pow(2*fract(saw_x(4)+0.5*step(0.5,saw_y(2)))-1,2)+pow(saw_y(4),2)))",
         "- wall_face: { height: 1–16, shade: 0–1 } — ONLY for a wall drawn with a",
         "  front face; darkens a band at the bottom. Omit it for anything flat.",
         "relief lights each brick, stone, board or patch from the top left so it looks raised, and",

@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::expr;
 use super::mix::{self, LayerEntry};
 
 /// The tile size positions and sizes are written for.
@@ -295,6 +296,17 @@ pub enum Layer {
         #[ts(optional)]
         lean: Option<f32>,
     },
+    /// A pattern from a formula, for what no other layer covers: see
+    /// `expr.rs`. `value`, 0 to 1, picks from `ramp`.
+    Expr {
+        #[serde(deserialize_with = "expr::written")]
+        value: String,
+        ramp: Vec<String>,
+        /// Another formula: how much of the layer shows, 0 to 1.
+        #[serde(default, deserialize_with = "expr::written_maybe")]
+        #[ts(optional)]
+        cover: Option<String>,
+    },
 }
 
 fn default_crack_width() -> Option<f32> {
@@ -348,6 +360,26 @@ fn palette(field: &str, colors: &[String]) -> Result<(), String> {
 }
 
 /// An optional 0-to-1 strength, checked when given.
+/// `least` to 8 colours, each `#rrggbb`.
+fn ramp(field: &str, colors: &[String], least: usize) -> Result<(), String> {
+    if !(least..=8).contains(&colors.len()) {
+        return Err(format!(
+            "{field}: give {least} to 8 colours, darkest first."
+        ));
+    }
+    for (i, c) in colors.iter().enumerate() {
+        color(&format!("{field}[{i}]"), c)?;
+    }
+    Ok(())
+}
+
+/// A formula that can be read.
+pub(super) fn formula(field: &str, text: &str) -> Result<(), String> {
+    expr::parse(text)
+        .map(|_| ())
+        .map_err(|e| format!("{field}: {e}"))
+}
+
 fn unit(field: &str, v: Option<f32>) -> Result<(), String> {
     v.map_or(Ok(()), |v| range(field, v, 0.0, 1.0))
 }
@@ -361,11 +393,7 @@ pub(super) fn range_u(field: &str, v: u32, lo: u32, hi: u32) -> Result<(), Strin
 /// wrong rather than that something is.
 pub fn validate(r: &TextureRecipe) -> Result<(), String> {
     let b = &r.base;
-    range_u("base.ramp", b.ramp.len() as u32, 2, 8)
-        .map_err(|_| "base.ramp: give 2 to 8 colours, darkest first.".to_string())?;
-    for (i, c) in b.ramp.iter().enumerate() {
-        color(&format!("base.ramp[{i}]"), c)?;
-    }
+    ramp("base.ramp", &b.ramp, 2)?;
     range_u("base.cells", b.cells.unwrap_or(4), 1, 16)?;
     range_u("base.octaves", b.octaves.unwrap_or(3), 1, 4)?;
     range_u("base.stretch.by", b.stretch.map_or(1, |s| s.by), 1, 8)?;
@@ -587,6 +615,17 @@ pub fn validate(r: &TextureRecipe) -> Result<(), String> {
                 range(&p("density"), *density, 0.0, 1.0)?;
                 range(&p("height"), *height, 2.0, 8.0)?;
                 range(&p("lean"), lean.unwrap_or(0.0), -1.0, 1.0)?;
+            }
+            Layer::Expr {
+                value,
+                ramp: colors,
+                cover,
+            } => {
+                formula(&p("value"), value)?;
+                ramp(&p("ramp"), colors, 1)?;
+                if let Some(cover) = cover {
+                    formula(&p("cover"), cover)?;
+                }
             }
         }
     }
@@ -1005,6 +1044,51 @@ mod tests {
             let msg = err_of(&recipe(vec![layer]));
             assert!(msg.starts_with(want), "{msg:?} should start with {want:?}");
         }
+    }
+
+    #[test]
+    fn validate_names_what_is_wrong_with_a_formula() {
+        let expr = |value: &str, ramp: &[&str], cover: Option<&str>| {
+            validate(&recipe(vec![Layer::Expr {
+                value: value.into(),
+                ramp: ramp.iter().map(|c| c.to_string()).collect(),
+                cover: cover.map(Into::into),
+            }]))
+        };
+        let two = ["#101010", "#f0f0f0"];
+        assert_eq!(expr("tri_x(4)", &two, Some("noise(4) > 0.5")), Ok(()));
+        assert_eq!(expr("1", &two[..1], None), Ok(()));
+        for (got, want) in [
+            (
+                expr("x", &two, None),
+                "layers[0].value: at character 1: there is no x",
+            ),
+            (
+                expr("1", &two, Some("1 +")),
+                "layers[0].cover: at character 4",
+            ),
+            (expr("1", &[], None), "layers[0].ramp: give 1 to 8 colours"),
+            (
+                expr("1", &["#101010", "red"], None),
+                "layers[0].ramp[1]: \"red\"",
+            ),
+        ] {
+            let got = got.unwrap_err();
+            assert!(got.starts_with(want), "{got}");
+        }
+        let mut masked = recipe(vec![Layer::Speckle {
+            color: "#111111".into(),
+            amount: 0.5,
+        }]);
+        masked.layers[0].mix.mask = Some(mix::Mask::Expr {
+            value: "wave_x(0)".into(),
+            invert: None,
+        });
+        let got = validate(&masked).unwrap_err();
+        assert!(
+            got.starts_with("layers[0].mask.value: at character 1"),
+            "{got}"
+        );
     }
 
     #[test]

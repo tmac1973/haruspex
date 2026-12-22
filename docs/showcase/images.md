@@ -197,6 +197,25 @@ The assistant draws `tiles/forest_floor.png`, `tiles/meadow.png` and `tiles/moss
 
 Read more: textures
 
+## Draw a pattern of your own
+
+For a pattern with no ready-made layer, such as a weave or scales, the assistant writes a short formula, and the result still tiles.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Woven wicker and green dragon scales, 32 px, in tiles/.
+
+Example output:
+
+The assistant writes `tiles/wicker.png` and `tiles/dragon_scales.png`, and looks at each laid 3×3.
+
+<!-- media: the wicker and the scales, each laid 3×3 -->
+
+Read more: textures
+
 ## Change one thing about a texture
 
 Each texture's PNG remembers how it was drawn, so you can ask for a small change and the rest stays put.

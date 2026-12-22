@@ -1,0 +1,44 @@
+{
+	"woven wicker": {
+		"base": { "ramp": ["#4a3018", "#6e4a26"] },
+		"layers": [
+			{
+				"type": "expr",
+				"ramp": ["#4a3018", "#6e4a26", "#94683a", "#b58a52", "#cfa86c"],
+				"value": "mix(tri_y(4)*(0.5+0.5*tri_x(4)), tri_x(4)*(0.5+0.5*tri_y(4)), abs(step(0.5,saw_x(2))-step(0.5,saw_y(2))))"
+			}
+		]
+	},
+	"dragon scales": {
+		"base": { "ramp": ["#16281e", "#23442f"] },
+		"layers": [
+			{
+				"type": "expr",
+				"ramp": ["#16281e", "#23442f", "#336143", "#4a8058", "#74a676"],
+				"value": "fract(0.99*(pow(2*fract(saw_x(4)+0.5*step(0.5,saw_y(2)))-1,2)+pow(saw_y(4),2)))"
+			}
+		]
+	},
+	"crystal cells": {
+		"base": { "ramp": ["#1b1b24", "#262633"], "even": 0.8 },
+		"layers": [
+			{
+				"type": "expr",
+				"ramp": ["#1e3a5a", "#2f6d9c", "#7cc4e8"],
+				"value": "smoothstep(0, 0.6, cell_edge(5)) * (0.4 + 0.6 * cell(5))",
+				"cover": "noise(4) * (cell_edge(5) > 0.1)"
+			}
+		]
+	},
+	"bands of moss": {
+		"base": { "ramp": ["#6a665e", "#7a766c", "#8a867a"] },
+		"layers": [
+			{
+				"type": "speckle",
+				"color": "#4e6a34",
+				"amount": 0.5,
+				"mask": { "in": "expr", "value": "(wave(2, 1) + noise(5) > 1.1) * (under() < 0.9)" }
+			}
+		]
+	}
+}

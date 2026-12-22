@@ -12,6 +12,7 @@
 
 pub mod drawn;
 pub mod edit;
+pub mod expr;
 pub mod guide;
 pub mod join;
 pub mod layers;
@@ -613,12 +614,100 @@ mod tests {
             .collect()
     }
 
+    fn expr_recipes() -> Vec<(String, TextureRecipe)> {
+        fixture_recipes(include_str!("fixtures/expr-recipes.json"))
+    }
+
+    /// The guide's two formulas are the first two of the fixture, so what a
+    /// model copies is what is tested here.
+    #[test]
+    fn the_guides_formulas_are_the_ones_tested() {
+        let guide = guide::recipe_guide().join(" ");
+        let guide = guide.split_whitespace().collect::<String>();
+        for name in ["woven wicker", "dragon scales"] {
+            let (_, r) = expr_recipes().into_iter().find(|(n, _)| n == name).unwrap();
+            let Layer::Expr { value, .. } = &r.layers[0].layer else {
+                panic!("{name} is not a formula");
+            };
+            let value = value.split_whitespace().collect::<String>();
+            assert!(guide.contains(&value), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_formula_tiles_at_every_size() {
+        use serde_json::json;
+        let expr = |value: &str| {
+            read_layers(json!([{ "type": "expr", "value": value,
+                "ramp": ["#202020", "#505050", "#808080", "#b0b0b0", "#e0e0e0"] }]))
+        };
+        for smooth in [
+            "noise(4)",
+            "noise(1)",
+            "ridged(4)",
+            "cell_edge(4)",
+            "under()",
+        ] {
+            for n in [16, 32, 64] {
+                assert_tiles(smooth, &expr(smooth), n, false);
+            }
+        }
+        // A saw or a cell steps from one shade to another inside the tile as at
+        // its edge, and a sine is at its steepest there.
+        let mut stepped: Vec<_> = [
+            "saw_x(2)",
+            "saw_y(3)",
+            "cell(4)",
+            "floor(3 * saw_x(4)) / 3",
+            "wave_x(3)",
+            "wave_y(2)",
+            "wave(2, -3)",
+            "tri_x(2)",
+            "tri_y(3)",
+            "sin(6 * noise(3)) + tri_x(2) / 2",
+        ]
+        .map(|f| (f.to_string(), expr(f)))
+        .into();
+        stepped.extend(expr_recipes());
+        for (name, r) in &stepped {
+            for n in [16, 32, 64] {
+                assert_tiles(name, r, n, true);
+            }
+        }
+    }
+
+    #[test]
+    fn cover_shows_as_much_of_a_formula_as_it_says() {
+        use serde_json::json;
+        let grey = |layer: serde_json::Value| {
+            let mut r = read_layers(json!([layer]));
+            r.base.ramp = vec!["#000000".into(), "#000000".into()];
+            render(&r, 32, 1, 1, &[]).unwrap()[0].get_pixel(3, 3).0[0]
+        };
+        let white = json!({ "type": "expr", "value": "1", "ramp": ["#000000", "#ffffff"] });
+        let with = |key: &str, value: serde_json::Value| {
+            let mut l = white.clone();
+            l[key] = value;
+            l
+        };
+        assert_eq!(grey(white.clone()), 255);
+        assert_eq!(grey(with("cover", json!("0"))), 0);
+        assert_eq!(grey(with("cover", json!("0.5"))), 128);
+        let mut both = with("cover", json!("0.5"));
+        both["opacity"] = json!(0.5);
+        assert_eq!(grey(both), 64);
+        let mask = |invert: bool| json!({ "in": "expr", "value": "0.25", "invert": invert });
+        assert_eq!(grey(with("mask", mask(false))), 64);
+        assert_eq!(grey(with("mask", mask(true))), 191);
+    }
+
     #[test]
     fn the_example_recipes_parse_and_render() {
         let shaded = fixture_recipes(include_str!("fixtures/shaded-recipes.json"));
         let new = fixture_recipes(include_str!("fixtures/new-layer-recipes.json"));
         let mixed = fixture_recipes(include_str!("fixtures/mixed-recipes.json"));
-        for (name, r) in shaded.into_iter().chain(new).chain(mixed) {
+        let exprs = expr_recipes();
+        for (name, r) in shaded.into_iter().chain(new).chain(mixed).chain(exprs) {
             render(&r, 32, 1, 4, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
@@ -694,6 +783,7 @@ mod tests {
             "fixtures/new-layer-recipes.json"
         )));
         recipes.extend(fixture_recipes(include_str!("fixtures/mixed-recipes.json")));
+        recipes.extend(expr_recipes());
         let (n, scale) = (32u32, 6u32);
         let t = n * scale;
         let cols = 4u32;

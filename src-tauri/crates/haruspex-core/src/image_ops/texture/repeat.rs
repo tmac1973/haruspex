@@ -7,6 +7,7 @@
 
 use image::RgbaImage;
 
+use super::expr;
 use super::noise::blur;
 use super::recipe::{Layer, TextureRecipe};
 use crate::image_ops::ground::lightness;
@@ -85,7 +86,9 @@ fn patterned(r: &TextureRecipe) -> bool {
                     | Layer::Hex { .. }
                     | Layer::Herringbone { .. }
                     | Layer::Stripes { .. }
-            )
+            ) || matches!(&l.layer, Layer::Expr { value, cover, .. }
+                if [Some(value), cover.as_ref()].into_iter().flatten()
+                    .any(|f| expr::parse(f).is_ok_and(|e| e.regular())))
         })
 }
 

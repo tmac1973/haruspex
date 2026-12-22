@@ -135,6 +135,11 @@ mod tests {
                 "warp": 0.5, "mask": { "in": "noise", "cells": 4, "above": 0.4 } }),
             json!({ "type": "stones", "cells": 5, "gap": 1, "colors": ["#808080"],
                 "mortar": "#000000" }),
+            json!({ "type": "expr", "ramp": ["#000000", "#808080", "#ffffff"],
+                "value": "cell(6) * smoothstep(0, 0.3, cell_edge(6)) + ridged(4) * tri_x(3)",
+                "cover": "noise(4, 2) > 0.3" }),
+            json!({ "type": "expr", "ramp": ["#000000", "#808080", "#ffffff"],
+                "value": "cell(6)", "warp": 0.6, "mask": { "in": "expr", "value": "noise(5)" } }),
         ] {
             cases.push((l.to_string(), flat.clone(), json!([l])));
         }

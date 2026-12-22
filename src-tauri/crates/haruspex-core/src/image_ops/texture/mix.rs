@@ -10,9 +10,10 @@ use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use super::expr::{self, Inputs};
 use super::join::Cells;
 use super::noise::{fbm, variant_seed, Rng};
-use super::recipe::{range, range_u, Layer, DESIGN_SIZE};
+use super::recipe::{formula, range, range_u, Layer, DESIGN_SIZE};
 use super::shade::NONE;
 
 /// One layer of a recipe, and how it is mixed in. In JSON the two are one flat
@@ -139,13 +140,21 @@ pub enum Mask {
         #[ts(optional)]
         invert: Option<bool>,
     },
+    /// As far as a formula says, 0 to 1: see `expr.rs`.
+    Expr {
+        #[serde(deserialize_with = "expr::written")]
+        value: String,
+        #[serde(default)]
+        #[ts(optional)]
+        invert: Option<bool>,
+    },
 }
 
 impl Mask {
     fn of(&self) -> Option<usize> {
         match self {
             Mask::Gaps { of, .. } | Mask::Cells { of, .. } | Mask::Edges { of, .. } => Some(*of),
-            Mask::Noise { .. } => None,
+            Mask::Noise { .. } | Mask::Expr { .. } => None,
         }
     }
 
@@ -153,7 +162,8 @@ impl Mask {
         let (Mask::Gaps { invert, .. }
         | Mask::Cells { invert, .. }
         | Mask::Edges { invert, .. }
-        | Mask::Noise { invert, .. }) = self;
+        | Mask::Noise { invert, .. }
+        | Mask::Expr { invert, .. }) = self;
         *invert == Some(true)
     }
 }
@@ -222,6 +232,7 @@ pub fn validate(i: usize, layers: &[LayerEntry]) -> Result<(), String> {
             range(&p("mask.above"), *above, 0.0, 1.0)?;
             range(&p("mask.soft"), soft.unwrap_or(0.0), 0.0, 1.0)
         }
+        Mask::Expr { value, .. } => formula(&p("mask.value"), value),
     }
 }
 
@@ -271,7 +282,8 @@ impl LayerMix {
     ) -> Option<Area> {
         let n = img.width();
         // Painting a pixel makes it opaque, so what stays clear is what the
-        // layer didn't paint. Relief may still shade it: a crack's lit lip.
+        // layer didn't paint, and a formula paints as opaque as its `cover`
+        // says. Relief may still shade it: a crack's lit lip.
         let mut drawn = img.clone();
         drawn.pixels_mut().for_each(|p| p[3] = 0);
         let mut cells = paint(&mut drawn);
@@ -286,7 +298,10 @@ impl LayerMix {
                 c.id = from.iter().map(|f| c.id[*f]).collect();
             }
         }
-        let shown = self.mask.as_ref().map(|m| strength(m, &mut rng, n, areas));
+        let shown = self
+            .mask
+            .as_ref()
+            .map(|m| strength(m, &mut rng, img, areas));
 
         let opacity = self.opacity.unwrap_or(1.0);
         let blend = self.blend.unwrap_or(Blend::Normal);
@@ -299,7 +314,10 @@ impl LayerMix {
             if t <= 0.0 || (!painted && self.warp.is_some_and(|w| w > 0.0)) {
                 continue;
             }
-            let how = if painted { blend } else { Blend::Normal };
+            let (how, t) = match painted {
+                true => (blend, t * over[3] as f32 / 255.0),
+                false => (Blend::Normal, t),
+            };
             *under = mixed(*under, *over, how, t);
         }
         cells.map(|cells| Area { cells, shown })
@@ -343,7 +361,8 @@ fn warped(rng: &mut Rng, n: u32, amount: f32) -> Vec<usize> {
 }
 
 /// How far a mask lets each pixel through, 0 to 1.
-fn strength(mask: &Mask, rng: &mut Rng, n: u32, areas: &[Option<Area>]) -> Vec<f32> {
+fn strength(mask: &Mask, rng: &mut Rng, img: &RgbaImage, areas: &[Option<Area>]) -> Vec<f32> {
+    let n = img.width();
     let len = (n * n) as usize;
     let on = |b: bool| if b { 1.0 } else { 0.0 };
     // `validate` refuses a layer without cells; one that got past it masks
@@ -385,6 +404,10 @@ fn strength(mask: &Mask, rng: &mut Rng, n: u32, areas: &[Option<Area>]) -> Vec<f
                 .map(|v| ((v - above) / soft).clamp(0.0, 1.0))
                 .collect()
         }
+        (Mask::Expr { value, .. }, _) => match expr::parse(value) {
+            Ok(e) => e.draw(&Inputs::new(rng, img)),
+            Err(_) => vec![0.0; len],
+        },
         (_, None) => vec![0.0; len],
     };
     if mask.inverted() {

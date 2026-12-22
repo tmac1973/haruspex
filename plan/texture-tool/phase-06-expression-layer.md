@@ -20,7 +20,7 @@ covers. It always tiles, because it can only read inputs that wrap.
 ## Steps
 
 1. **Layer.** `{ "type": "expr", "value": "…", "ramp": [2–8 colours],
-   "cover": "…"? }`. `value` (clamped to 0–1) picks from `ramp`. `cover`, if
+"cover": "…"? }`. `value` (clamped to 0–1) picks from `ramp`. `cover`, if
    given, is how much of the layer shows, 0–1. All mix fields work.
 2. **Mask.** `{ "in": "expr", "value": "…" }`.
 3. **Language.** Numbers, `+ - * /`, unary minus, brackets, comparisons (giving
@@ -37,10 +37,10 @@ covers. It always tiles, because it can only read inputs that wrap.
    - `cell(n)`: a random value per irregular cell; `cell_edge(n)`: 0 at its
      border, `n` from 2 for both;
    - `under()`: the lightness of what is drawn so far.
-   A second literal argument on the noise and cell inputs picks another field:
-   `noise(4, 2)`.
+     A second literal argument on the noise and cell inputs picks another field:
+     `noise(4, 2)`.
 5. **Functions:** `min max abs floor fract sqrt pow sin clamp mix step
-   smoothstep`. Raw `x` and `y` don't exist, and asking for them is refused
+smoothstep`. Raw `x` and `y` don't exist, and asking for them is refused
    with "use saw_x or wave_x, which tile".
 6. **Limits.** 400 characters, 80 nodes, nesting 16, 8 different fields per
    formula. A result that isn't finite counts as 0. Fields are computed once
@@ -72,3 +72,24 @@ As phase 01.
 ## Rollback
 
 Revert the commit. Recipes with an `expr` layer are then refused by name.
+
+## As built
+
+- Variants of a formula join, as every layer's do since phase 05: its noise and
+  cells are the first variant's along the edges.
+- A field's seed comes from its kind, size and number, so `noise(4)` is one
+  field throughout a layer, and an edit to a formula moves nothing else.
+- A comparison can't be chained (`0 < a < 1`), and `=` is refused with the
+  comparisons there are. A bare number is read as a formula, since the model
+  wrote `"value": 1`.
+- The tiling test holds waves and triangles to the "patterned" bar too: a sine is
+  steepest exactly at the tile's edge.
+- The check for spots that repeat skips a formula with a wave, saw or triangle.
+- `ramp` takes one colour too, for a formula that only says where to paint.
+- Live on Qwen4-35B, the first guide text failed in two ways. Nothing said
+  formulas exist without opening the guide, so scales came out as hex paving;
+  the tool's description now does. And the model read `value` as where to paint,
+  so "veins of crystal" covered the whole tile and it redrew until the time ran
+  out; the guide now says what `cover` is for and has a full veins recipe. Then
+  8 of 8 sessions (scales, wicker, denim, marble, crystal veins) finished in
+  12 seconds or less. Tartan is still poor: stripes or a chequerboard.
