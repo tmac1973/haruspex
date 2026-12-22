@@ -63,17 +63,34 @@ export function invokeRouter(
 }
 
 /**
+ * A stand-in for Tauri's `Channel`: it only remembers itself, in
+ * `FakeChannel.made`, so a test can send the code a message with
+ * `FakeChannel.made[0].onmessage(...)`. Empty `made` in a `beforeEach`.
+ */
+export class FakeChannel<T = unknown> {
+	static made: FakeChannel[] = [];
+	onmessage: (message: T) => void = () => {};
+	constructor() {
+		FakeChannel.made.push(this as FakeChannel);
+	}
+}
+
+/**
  * A stand-in for `@tauri-apps/api/core`, for a `vi.mock` factory: `invoke` is
  * a `vi.fn` answering through `invokeRouter(routes, fallback)`, so a command
- * with no route resolves to null, and `isTauri` says yes. A test that drives
- * the mock imports `invoke` and takes `vi.mocked(invoke)`; `mockReset` puts
- * the routes back.
+ * with no route resolves to null, `isTauri` says yes, and `Channel` is a
+ * `FakeChannel`. A test that drives the mock imports `invoke` and takes
+ * `vi.mocked(invoke)`; `mockReset` puts the routes back.
  */
 export function mockTauriCore(
 	routes: Record<string, InvokeRoute> = {},
 	...fallback: [InvokeFallback?]
 ) {
-	return { invoke: vi.fn(invokeRouter(routes, ...fallback)), isTauri: () => true };
+	return {
+		invoke: vi.fn(invokeRouter(routes, ...fallback)),
+		isTauri: () => true,
+		Channel: FakeChannel
+	};
 }
 
 /** For a router's fallback: fail the test on any command it didn't expect. */

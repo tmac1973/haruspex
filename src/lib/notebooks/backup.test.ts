@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
-const core = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => dialog);
-vi.mock('@tauri-apps/api/core', () => core);
 
 import {
 	backUpNotebooks,
@@ -25,20 +24,20 @@ describe('notebook backup', () => {
 	it('does nothing when the save dialog is cancelled', async () => {
 		dialog.save.mockResolvedValue(null);
 		expect(await backUpNotebooks()).toBeNull();
-		expect(core.invoke).not.toHaveBeenCalled();
+		expect(vi.mocked(invoke)).not.toHaveBeenCalled();
 	});
 
 	it('writes to the chosen path', async () => {
 		dialog.save.mockResolvedValue('/b.zip');
-		core.invoke.mockResolvedValue({ notebooks: 1, cards: 2, files: 0 });
+		vi.mocked(invoke).mockResolvedValue({ notebooks: 1, cards: 2, files: 0 });
 		expect(await backUpNotebooks()).toEqual({ notebooks: 1, cards: 2, files: 0 });
-		expect(core.invoke).toHaveBeenCalledWith('notebook_backup_create', { path: '/b.zip' });
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('notebook_backup_create', { path: '/b.zip' });
 	});
 
 	it('reads what a picked backup holds', async () => {
 		dialog.open.mockResolvedValue('/b.zip');
 		const info = { created_at: 1, counts: { notebooks: 1, cards: 1, files: 0 }, already_here: 0 };
-		core.invoke.mockResolvedValue(info);
+		vi.mocked(invoke).mockResolvedValue(info);
 		expect(await pickBackup()).toEqual({ path: '/b.zip', info });
 		dialog.open.mockResolvedValue(null);
 		expect(await pickBackup()).toBeNull();

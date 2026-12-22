@@ -13,12 +13,12 @@ const m = vi.hoisted(() => ({
 	grant: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
-	invoke: vi.fn(async (cmd: string, a: { roots: string[] }) => {
-		if (cmd === 'command_sandbox_probe') return m.probe;
-		return cmd === 'code_checkout_find' && m.origin ? a.roots[0] : null;
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore({
+		command_sandbox_probe: () => m.probe,
+		code_checkout_find: (a) => (m.origin ? (a as { roots: string[] }).roots[0] : null)
 	})
-}));
+);
 vi.mock('#lib/home/github.ts', async (orig) => ({
 	...(await orig<object>()),
 	serverNotice: () => m.notice

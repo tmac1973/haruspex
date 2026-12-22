@@ -18,8 +18,6 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		settings: () => ({ inferenceBackend: { mode: mocks.mode } })
 	})
 );
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-
 import { invoke } from '@tauri-apps/api/core';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import { dispatchServers } from './servers.ts';

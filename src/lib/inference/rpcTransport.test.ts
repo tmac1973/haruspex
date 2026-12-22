@@ -9,7 +9,8 @@ const { isTauriMock, rpcMock } = vi.hoisted(() => ({
 	}
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@tauri-apps/api/core', async () => ({
+	...(await import('#lib/testing/invoke.ts')).mockTauriCore(),
 	isTauri: isTauriMock
 }));
 

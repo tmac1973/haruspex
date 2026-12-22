@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
 	openInBrowser: vi.fn(async () => {}),
 	showToast: vi.fn()
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()
 );

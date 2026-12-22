@@ -1,9 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
 const opened = vi.hoisted(() => ({ openJobDraft: vi.fn() }));
 vi.mock('#lib/agent/jobs/openDraft.ts', () => opened);
-const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => tauri);
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { PROPOSABLE_TYPES } from './propose-job';
@@ -25,11 +24,13 @@ const offered = (opts: Parameters<typeof getToolSchemas>[0]) =>
 
 beforeEach(() => {
 	opened.openJobDraft.mockReset().mockResolvedValue(undefined);
-	tauri.invoke.mockReset().mockImplementation(async (cmd: string) => {
-		if (cmd === 'fs_path_exists') return false;
-		if (cmd === 'shell_platform_supported') return true;
-		return null;
-	});
+	vi.mocked(invoke)
+		.mockReset()
+		.mockImplementation(async (cmd: string) => {
+			if (cmd === 'fs_path_exists') return false;
+			if (cmd === 'shell_platform_supported') return true;
+			return null;
+		});
 });
 
 describe('propose_job', () => {
@@ -147,7 +148,7 @@ describe('propose_job', () => {
 	});
 
 	it('refuses a spec where one already exists', async () => {
-		tauri.invoke.mockImplementation(async (cmd: string) => cmd === 'fs_path_exists');
+		vi.mocked(invoke).mockImplementation(async (cmd: string) => cmd === 'fs_path_exists');
 		const spec = '{"style":"s","entries":[{"id":"rock","title":"Rock","height_m":1}]}';
 		const out = await executeTool(
 			'propose_job',

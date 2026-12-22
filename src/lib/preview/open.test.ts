@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { emitTo } from '@tauri-apps/api/event';
 
-const invoke = vi.fn();
-const emitTo = vi.fn();
 const getByLabel = vi.fn();
 const openAppWindow = vi.fn();
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
-vi.mock('@tauri-apps/api/event', () => ({ emitTo: (...a: unknown[]) => emitTo(...a) }));
+vi.mock('@tauri-apps/api/event', async () =>
+	(await import('#lib/testing/event.ts')).mockTauriEvent()
+);
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	WebviewWindow: { getByLabel: (...a: unknown[]) => getByLabel(...a) }
 }));
@@ -19,7 +20,7 @@ const URL_ = 'http://127.0.0.1:4100/abc/my%20site/index.html';
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	invoke.mockResolvedValue({ url: URL_ });
+	vi.mocked(invoke).mockResolvedValue({ url: URL_ });
 });
 
 describe('openPreview', () => {
@@ -56,7 +57,7 @@ describe('openPreview', () => {
 	});
 
 	it("passes on the server's refusal", async () => {
-		invoke.mockRejectedValue('Not found: a.html');
+		vi.mocked(invoke).mockRejectedValue('Not found: a.html');
 		await expect(openPreview('s1', '/proj', 'a.html')).rejects.toBe('Not found: a.html');
 		expect(openAppWindow).not.toHaveBeenCalled();
 	});

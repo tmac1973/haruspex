@@ -1,9 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
-
-const invoke = vi.hoisted(() => vi.fn());
-vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import { peerBackend } from './backend.svelte';
 
@@ -83,7 +81,7 @@ describe('a paired computer’s notebooks', () => {
 	});
 
 	it('reads a picture once through that computer', async () => {
-		invoke.mockResolvedValue(new Uint8Array([1, 2]).buffer);
+		vi.mocked(invoke).mockResolvedValue(new Uint8Array([1, 2]).buffer);
 		globalThis.URL.createObjectURL = vi.fn(() => 'blob:x');
 		const be = peerBackend('p2', 'Laptop', fakeClient().client);
 		expect(await be.fileUrl('h', 'image/png')).toBe('blob:x');
