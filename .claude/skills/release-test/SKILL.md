@@ -31,6 +31,18 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
 - The test machines' node must satisfy every dev dependency's `engines`
   (`npm ci` stops on EBADENGINE): `brew upgrade node@22` on the Mac,
   `winget install --id OpenJS.NodeJS.LTS --version <v>` on Windows.
+- **An installed Haruspex on a test machine** holds port 8765 with its own
+  model server, and the e2e app rightly won't kill a server that isn't its
+  own: Mac `smoke` says "the app never started its model server" and Windows
+  `sidecar.e2e` says "never had a model server of its own". Check first
+  (`ps -ax | grep Haruspex.app` on the Mac; `Get-CimInstance Win32_Process`
+  for `*Haruspex*` on Windows) and ask Tim before quitting it. On the Mac
+  `osascript -e 'quit app "Haruspex"'` works over SSH. On Windows a plain
+  `taskkill` can't reach the desktop session, so it takes
+  `taskkill /PID <app> /F`, which also stops its sidecars.
+- **The Mac's screen must be unlocked** for `mac e2e-app`: behind the lock
+  screen WebKit stops the page's timers, so the suite refuses to start. Ask
+  Tim to unlock it; never type a password.
 - **A private display.** Everything below runs headless. With `Xvfb` installed
   there is nothing to do. Without it (Tim's KDE box), start a virtual KWin
   and put an `Xvfb` stand-in on `PATH` that runs a rootful Xwayland inside it:
@@ -50,19 +62,25 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
 
 Start the remote ones first, in the background; they take 10–25 minutes.
 
-| Where   | Command                                                                                                                | Covers                                                                                                 |
-| ------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Linux   | `npm run check`, `lint`, `format:check`, `test`; `cargo fmt --check`, `clippy --all-targets -D warnings`, `cargo test` | what CI runs                                                                                           |
-| Linux   | `CI=1 npx playwright test`                                                                                             | UI flows (screenshots run only in CI's container)                                                      |
-| Linux   | `npm run e2e:app:build`, then `npm run e2e:app` on the private display                                                 | the real app, sidecars stubbed                                                                         |
-| Linux   | `PATH=$SCRATCH/bin:$PATH node scripts/drive/selftest.mjs`                                                              | the driver, against the fake model                                                                     |
-| Windows | `scripts/ci-runner/remote-test.sh windows unit`, then `windows e2e-app`                                                | the same, in WebView2                                                                                  |
-| Mac     | `scripts/ci-runner/remote-test.sh mac unit`, then `mac smoke`                                                          | unit; the app launches and starts its model server, and after a `kill -9` a relaunch clears the orphan |
+| Where   | Command                                                                                                                | Covers                                                                                                                                                                            |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `npm run check`, `lint`, `format:check`, `test`; `cargo fmt --check`, `clippy --all-targets -D warnings`, `cargo test` | what CI runs                                                                                                                                                                      |
+| Linux   | `CI=1 npx playwright test`                                                                                             | UI flows (screenshots run only in CI's container)                                                                                                                                 |
+| Linux   | `npm run e2e:app:build`, then `npm run e2e:app` on the private display                                                 | the real app, sidecars stubbed                                                                                                                                                    |
+| Linux   | `PATH=$SCRATCH/bin:$PATH node scripts/drive/selftest.mjs`                                                              | the driver, against the fake model                                                                                                                                                |
+| Windows | `scripts/ci-runner/remote-test.sh windows unit`, then `windows e2e-app`                                                | the same, in WebView2                                                                                                                                                             |
+| Mac     | `scripts/ci-runner/remote-test.sh mac unit`, then `mac smoke`, then `mac e2e-app`                                      | unit; the app launches and starts its model server, and after a `kill -9` a relaunch clears the orphan; the real-app tests in WKWebView (the e2e build carries its own WebDriver) |
 
 `remote-test.sh` sends the working tree as it is, uncommitted changes
 included, so a fix can be tested on all three before it is pushed. The
 machines run their installed copies of `scripts/ci-runner/agent/*`: after
 changing one, `scp` it to `~/.haruspex-test/` on that machine.
+`E2E_SPEC=<name> scripts/ci-runner/remote-test.sh <host> e2e-app` reruns one
+spec (`e2e/app/specs/<name>.e2e.mjs`): a spec that fails in the full run but
+passes alone is a race worth an issue, not a pass. On the Mac, `sidecar.e2e`
+skips by design (a macOS child can't die with its parent); `mac smoke` covers
+it. CI's own Windows and macOS jobs run no wdio specs, so these machines are
+the only place they run.
 
 ## 2. Live passes
 
@@ -103,10 +121,20 @@ Then cover each area the release touched. What has worked:
 - **Jobs:** through the API with `op`: `jobs.create` a two-step research job
   (`{"type":"jobs.create","job":{"name":"…","job_type":"research"},"steps":["…","…"]}`),
   `jobs.run` it, poll `runs.get` until it isn't `queued` or `running`, check the
-  second step's prompt carries the first one's output, then `jobs.delete` it.
+  second step's `prompt_rendered` carries the first one's output, then
+  `jobs.delete` it. `job` takes only `name`, `description`, `working_dir`,
+  `job_type` and the `model_remote_*` fields; a type's settings go in a
+  top-level `config` object (`{"type":"jobs.create","job":{…},"config":{"keep":2}}`),
+  and `jobs.update` takes the same `config`.
   A guided-planning job's questions show in `approval` with their `runId`;
   answer them with `answer question …`. One `screenshot` of the Jobs tab for
   the nesting and the run view.
+- **Back up and restore:** a `backup` job with `working_dir` set to an empty
+  scratch folder and `config` `{"keep":2}`; run it three times and check two
+  archives are left. Then Settings → General → **Backups** → **Restore…** →
+  **Restore and restart**. The app restarts, which ends the driver's WebDriver
+  session (API calls still work): do it last, check over `op` that a run made
+  after the backup is gone, then `stop` the driver and the restarted app.
 - **Windows:** copy `remote-drive.ps1` from this folder to the repo root as
   `.remote-drive.ps1`, set the model in it, run
   `scripts/ci-runner/remote-test.sh windows drive`, then
@@ -126,6 +154,10 @@ when a turn waits on someone, as `chat-send --wait` does for its prompts.
 show (each message's **Fork from here**), pick with `--nth N` or `--nth last`.
 A modal (an approval, the fork dialog) covers everything else: answer or
 cancel it before clicking on.
+`click` takes CSS or `button=Text`; there is no `text=` form, and `--nth`
+counts from 1. For anything else (a list row, a checkbox by its label),
+`window-exec main "(() => { … })()"`: WebDriver's script runs as a function
+body, so a bare `const` at the top is refused.
 
 ## 3. Packaging
 
