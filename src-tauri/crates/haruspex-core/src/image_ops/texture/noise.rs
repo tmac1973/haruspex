@@ -248,8 +248,11 @@ fn nearest(pts: &[(f32, f32)], at: (f32, f32), size: f32) -> [(f32, usize); 2] {
     [a, b]
 }
 
-/// `c`² jittered points. A variant's are its own, but for those that shape the
-/// cells along the tile's edges.
+/// How many places a variant tries for each point inside it.
+const TRIES: usize = 24;
+
+/// `c`² jittered points. A variant keeps the first variant's that shape the
+/// cells along the tile's edges, and spreads its own over what is left.
 fn points(rng: &mut Rng, n: u32, c: usize) -> Vec<(f32, f32)> {
     let size = n as f32;
     let step = size / c as f32;
@@ -261,27 +264,39 @@ fn points(rng: &mut Rng, n: u32, c: usize) -> Vec<(f32, f32)> {
             })
             .collect::<Vec<_>>()
     });
-    let Some(first) = first else { return own };
+    let Some(mut pts) = first else { return own };
+    // An edge pixel's cell and gap come from its two nearest points: those
+    // stay, and no other may come nearer.
+    let mut stays = vec![false; pts.len()];
     let edge: Vec<_> = (0..n * n)
         .filter(|i| join::from_edge(*i, n) <= rng.margin)
         .map(|i| ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5))
-        .map(|at| (at, nearest(&first, at, size)))
-        .collect();
-    // An edge pixel's cell and gap come from its two nearest points: those
-    // stay, and no other may come nearer.
-    own.into_iter()
-        .enumerate()
-        .map(|(k, p)| {
-            let free = edge
-                .iter()
-                .all(|(at, [a, b])| a.1 != k && b.1 != k && apart(*at, p, size) > b.0);
-            if free {
-                p
-            } else {
-                first[k]
-            }
+        .map(|at| {
+            let [a, b] = nearest(&pts, at, size);
+            (stays[a.1], stays[b.1]) = (true, true);
+            (at, b.0)
         })
-        .collect()
+        .collect();
+    let free = |p: (f32, f32)| edge.iter().all(|(at, d)| apart(*at, p, size) > *d);
+    let mut placed: Vec<_> = (0..pts.len())
+        .filter(|k| stays[*k])
+        .map(|k| pts[k])
+        .collect();
+    for k in (0..pts.len()).filter(|k| !stays[*k]) {
+        // The place farthest from the points already there: two that crowd
+        // make a sliver of a stone, or a knot of cracks.
+        let room = |p: &(f32, f32)| {
+            let near = placed.iter().map(|q| apart(*p, *q, size));
+            near.fold(f32::MAX, f32::min)
+        };
+        let tried = (0..TRIES).map(|_| (rng.next_f32() * size, rng.next_f32() * size));
+        let best = tried
+            .filter(|p| free(*p))
+            .max_by(|a, b| room(a).total_cmp(&room(b)));
+        pts[k] = best.unwrap_or(pts[k]);
+        placed.push(pts[k]);
+    }
+    pts
 }
 
 /// Distance to the nearest and second-nearest of `cells`² jittered points,

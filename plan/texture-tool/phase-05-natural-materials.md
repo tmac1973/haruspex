@@ -100,3 +100,6 @@ Revert the commit. The measure is advice, so nothing depends on it.
   in half. What crosses an edge is now the first variant's in all of them
   (`join.rs`). First variants draw as before; the others changed, so the
   prototype pixel record was rewritten for those.
+- A variant spreads its own stones and cracks evenly over what the edges leave
+  free. Placed at random they crowded into knots, and with few cells most fell
+  back to the first variant's places, so lava showed rows of bright junctions.
