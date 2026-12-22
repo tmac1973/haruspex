@@ -167,16 +167,6 @@ export function helperToolOffered(name: string, helper: HelperDef, opts: ToolFil
 	return isCodeTab(opts) && opts.helpers.has(helper.id) && !(helper.writes && opts.codeReadOnly);
 }
 
-/**
- * Whether `make_asset` is offered: an image model, someone there, and a
- * session that may write. The Code tab has it by its helper; the Shell with
- * Full access, which has no helpers, has it always.
- */
-function makeAssetOffered(opts: ToolFilterOpts): boolean {
-	if (!opts.codeMode || !opts.imageGeneration || opts.codeReadOnly) return false;
-	return opts.shellMode || opts.helpers.has('assets');
-}
-
 export function shouldIncludeShellTool(reg: ToolRegistration, opts: ToolFilterOpts): boolean {
 	const name = reg.schema.function.name;
 	if (reg.category === 'exec') return false;
@@ -258,7 +248,6 @@ function shouldIncludeCrossMode(reg: ToolRegistration, opts: ToolFilterOpts): bo
 		return !!opts.taskOwner && opts.interactive && getTasks(opts.taskOwner).length > 0;
 	}
 	const name = reg.schema.function.name;
-	if (name === 'make_asset') return makeAssetOffered(opts);
 	const helper = helperForTool(name);
 	if (helper) {
 		if (!opts.visionSupported && reg.requiresVision) return false;

@@ -114,6 +114,11 @@ impl HostRpcEnv for AppEnv {
     fn audio_output_devices(&self) -> Result<Vec<String>, String> {
         crate::audio::list_audio_output_devices()
     }
+    fn preview(&self) -> Option<&haruspex_services::preview::PreviewServer> {
+        self.0
+            .try_state::<crate::preview::BrowserPreviews>()
+            .map(|previews| &previews.inner().0)
+    }
     fn pr(&self) -> Option<haruspex_services::code::github_pr::watch::PrHost> {
         // Managed in setup, before Remote control starts.
         self.0

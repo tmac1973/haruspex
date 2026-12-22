@@ -32,8 +32,9 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  * final check, which passes `verdict: true` (`check3dVerdict`). One in the
  * background outlives the turn, and runs them as the app's own.
  *
- * Nor is `draw_texture`: only core has one (`tools/native/draw_texture/`),
- * which needs no window.
+ * Nor are `draw_texture` and `make_asset`: only Rust has them
+ * (`tools/native/draw_texture/`, `host_tools/media/make_asset.rs`), and they
+ * need no window.
  */
 export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.
@@ -45,7 +46,6 @@ export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	'preview_act',
 	'open_in_editor',
 	'open_in_shell',
-	'make_asset',
 	// A dialog the user finishes: the job editor, the compose window.
 	'propose_job',
 	'email_compose',

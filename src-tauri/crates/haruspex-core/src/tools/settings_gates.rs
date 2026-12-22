@@ -80,7 +80,12 @@ fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
 pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     let mut off = Vec::new();
     if enabled_entries(db, "imageModels") == 0 {
-        off.extend(["generate_image", "edit_image", "upscale_image"]);
+        off.extend([
+            "generate_image",
+            "edit_image",
+            "upscale_image",
+            "make_asset",
+        ]);
     }
     if enabled_entries(db, "musicModels") == 0 {
         off.extend(["generate_music", "edit_music"]);
@@ -367,6 +372,7 @@ mod tests {
                 "generate_image",
                 "edit_image",
                 "upscale_image",
+                "make_asset",
                 "generate_music",
                 "edit_music",
                 "generate_sound",

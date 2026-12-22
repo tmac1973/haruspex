@@ -260,15 +260,15 @@ pub async fn fs_write_bytes_absolute(
             ));
         }
     }
-    // Every refusal above, without the write: `make_asset` asks before it
-    // spends a minute of GPU on a file it could not have written.
+    // Every refusal above, without the write: a tool that generates asks
+    // before it spends a minute of GPU on a file it could not have written.
     if dry_run == Some(true) {
         return Ok(());
     }
     write_atomic(&resolved, &bytes).await
 }
 
-/// Read a file as bytes, for `make_asset`'s `palette_from`. Capped at the
+/// Read a file as bytes, for a tool given a picture's path. Capped at the
 /// write limit: it is for an image in the project, not an arbitrary blob.
 pub async fn fs_read_bytes_absolute(
     path: String,

@@ -182,18 +182,3 @@ export interface AssetSpec {
 	 */
 	unknown?: Record<string, unknown>;
 }
-
-/**
- * The negative prompt for one entry: the entry's own, then the style's.
- *
- * Entry first because it is the more specific of the two, and joined rather
- * than replaced because both are real — the style says what the whole set
- * avoids and the entry says what this one does. The quality gate's retry
- * amendments are appended after both.
- */
-export function joinNegativePrompts(entry?: string, style?: string): string {
-	return [entry, style]
-		.map((s) => (s ?? '').trim())
-		.filter((s) => s.length > 0)
-		.join(', ');
-}

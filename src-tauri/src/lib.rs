@@ -390,7 +390,9 @@ pub fn run() {
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");
             app.manage(engine::EngineHub::new(e2e));
-            app.manage(owner::OwnerApi::from_db(database.clone()));
+            let owner_api = owner::OwnerApi::from_db(database.clone());
+            owner_api.set_preview(app.state::<preview::BrowserPreviews>().0.clone());
+            app.manage(owner_api);
             app.manage(peers::manager::PeerManager::default());
             app.manage(peers::mdns::Mdns::default());
             // Files open in editor windows; nothing is watched until one opens.
@@ -563,7 +565,8 @@ pub fn run() {
                         app.handle().clone(),
                         app.state::<InstanceDb>().inner().clone(),
                     ))
-                    .with_office(host_tools::office::office_host(app.handle())),
+                    .with_office(host_tools::office::office_host(app.handle()))
+                    .with_preview(app.state::<preview::BrowserPreviews>().0.clone()),
                 );
                 host_bridge.warm_up();
                 // The 3D judge runs in the main window while it is open, and in
@@ -839,6 +842,7 @@ pub fn run() {
         .manage(LlamaServer::new())
         .manage(artifact_frame::ArtifactFrames::default())
         .manage(preview::new_server())
+        .manage(preview::BrowserPreviews::default())
         .manage(preview::snapshot::PreviewFrames::default())
         // Nothing starts here: the image engine spawns on demand only.
         .manage(image_engine::ImageEngine::new())

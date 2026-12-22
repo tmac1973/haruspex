@@ -6,7 +6,7 @@
  *
  * Where it goes decides how it is written:
  *
- * - **A Code session** writes into its project as `make_asset` does: a dry
+ * - **A Code session** writes into its project: a dry
  *   run first, and an existing file replaced only with `overwrite`.
  * - **Chat** writes into its working folder as its other file tools do: an
  *   existing file asks the user (Overwrite / Keep both / Cancel) through

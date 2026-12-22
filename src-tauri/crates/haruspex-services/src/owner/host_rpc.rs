@@ -88,7 +88,7 @@ pub trait HostRpcEnv: Send + Sync + 'static {
         Ok(Vec::new())
     }
     /// Where a Code session's web pages are served to a browser
-    /// (`crate::preview`); none where a window shows them.
+    /// (`crate::preview`); none where nothing serves them.
     fn preview(&self) -> Option<&crate::preview::PreviewServer> {
         None
     }
@@ -909,7 +909,7 @@ async fn call(
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
             let Some(preview) = e.preview() else {
-                return Err("Previews open in the Haruspex window on that computer.".into());
+                return Err("That computer serves no web previews.".into());
             };
             to_json(preview_serve(preview, &user()?, who, &a)?)
         }

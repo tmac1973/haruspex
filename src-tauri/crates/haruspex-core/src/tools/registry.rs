@@ -714,10 +714,10 @@ impl ToolRegistry {
         if !profile_allows_family(policy.profile, &meta.family) {
             return false;
         }
-        // A job gets a Code helper, or the texture tool, only by naming it.
+        // A job gets a Code helper, or a tool that makes art, only by naming it.
         if matches!(
             meta.family.as_str(),
-            CODE_HELPER_FAMILY | TEXTURE_TOOL_FAMILY
+            CODE_HELPER_FAMILY | TEXTURE_TOOL_FAMILY | ASSET_TOOL_FAMILY
         ) && policy.profile == ToolModeProfile::Job
             && policy.allowlist.is_none()
         {
@@ -750,9 +750,10 @@ pub const CODE_HELPER_FAMILY: &str = "code_helper";
 fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
     match profile {
         ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
-        ToolModeProfile::Chat => {
-            !matches!(family, "shell" | CODE_HELPER_FAMILY | TEXTURE_TOOL_FAMILY)
-        }
+        ToolModeProfile::Chat => !matches!(
+            family,
+            "shell" | CODE_HELPER_FAMILY | TEXTURE_TOOL_FAMILY | ASSET_TOOL_FAMILY
+        ),
         ToolModeProfile::Job => !matches!(family, "shell" | "media" | "video"),
         ToolModeProfile::Shell => !matches!(family, CODE_HELPER_FAMILY | "video"),
         ToolModeProfile::Code => true,
@@ -782,6 +783,10 @@ pub const FORWARDED_ATTACHED_ARG: &str = "__haruspex_attached";
 /// helper is on), Shell turns with Full access, and a job whose tool list
 /// names it.
 pub const TEXTURE_TOOL_FAMILY: &str = "textures";
+
+/// The family of `make_asset`, offered as `draw_texture` is, by the Sprites
+/// and icons helper, while an image model is set up.
+pub const ASSET_TOOL_FAMILY: &str = "assets";
 
 /// Run `name` in the Desktop WebView through `ext`, telling it the turn's
 /// working folder: a turn the WebView did not start (a remote one, a job)

@@ -3,7 +3,7 @@ import { parseAssetSpec } from './parse';
 import { renderAssetSpec } from './write';
 import { validateAssetSpec } from './validate';
 import { slugify, DEFAULT_ANCHOR_IMAGE } from './paths';
-import { joinNegativePrompts, type AssetSpec } from './types';
+import type { AssetSpec } from './types';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 
 /** A profile shaped like the Rust default; the spec only carries it. */
@@ -330,18 +330,6 @@ describe('paths and ids', () => {
 
 	it('truncates to the id limit', () => {
 		expect(slugify('x'.repeat(80))).toHaveLength(48);
-	});
-});
-
-describe('joinNegativePrompts', () => {
-	it('puts the entry first, as the more specific of the two', () => {
-		expect(joinNegativePrompts('no hilt', 'blurry')).toBe('no hilt, blurry');
-	});
-
-	it('uses whichever one exists', () => {
-		expect(joinNegativePrompts(undefined, 'blurry')).toBe('blurry');
-		expect(joinNegativePrompts('no hilt', undefined)).toBe('no hilt');
-		expect(joinNegativePrompts('  ', '')).toBe('');
 	});
 });
 

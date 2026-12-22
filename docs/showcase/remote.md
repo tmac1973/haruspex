@@ -39,6 +39,25 @@ The page lists your Code sessions, open ones first. The session runs on the main
 
 Read more: remote-control, code-sessions
 
+## Preview a page and get its icons from your laptop
+
+Ask for a web page from your laptop's browser. The main computer draws the icons and writes the page, and **Preview** opens it in a new tab on the laptop.
+
+Tab: a browser on your other computer
+Required settings: Settings → Remote control → Let your other computers use this Haruspex; Settings → Image generation → Add model
+
+Prompt:
+
+> Make a landing page for my bakery in site/, with three 64 px icons: bread, cake and coffee. Show me the page.
+
+Example output:
+
+The agent saves `site/icons/bread.png`, `cake.png` and `coffee.png`, writes `site/index.html` and calls `show_preview`. Click **Preview** on the "Previewed" step to open the page in a new tab. Reload the tab after each change.
+
+<!-- media: the bakery page in a laptop browser tab beside the Code session -->
+
+Read more: remote-control, web-preview, images
+
 ## Carry on another computer's sessions and chats
 
 Each Haruspex can show your other computers' Code sessions and chats under On <name>. Open one and keep going; it still runs on the computer it belongs to.

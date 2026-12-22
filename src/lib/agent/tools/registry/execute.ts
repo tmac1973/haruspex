@@ -228,9 +228,6 @@ function changedFiles(
 	if (name === 'fs_edit_text') {
 		return out.result.startsWith('Edited ') && typeof args.path === 'string' ? [args.path] : [];
 	}
-	if (name === 'make_asset') {
-		return out.result.startsWith('Wrote ') && typeof args.path === 'string' ? [args.path] : [];
-	}
 	return [...after].filter((p) => !before.has(p));
 }
 
@@ -251,7 +248,7 @@ export function coerceCallArguments(
 export function getDisplayLabel(name: string, args: Record<string, unknown>): string {
 	const call = resolveCall(name, args);
 	const reg = getTool(call.name);
-	// A tool only core has (`draw_texture`): the file it names says enough.
+	// A tool only Rust has (`draw_texture`, `make_asset`): the file it names says enough.
 	if (!reg && args.guide === true) return 'recipe format';
 	if (!reg) return typeof args.path === 'string' ? args.path : JSON.stringify(args).slice(0, 60);
 	return reg.displayLabel(call.args);

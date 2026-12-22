@@ -5,9 +5,9 @@
  * The server checks the path; this opens the window, or points the open one
  * at the new page.
  *
- * A browser on `haruspex-server` has no window to open and can't reach the
- * server's loopback, so it opens the page in a tab, at the address the
- * server gives it on its own origin (`/preview/<token>/…`, sandboxed).
+ * A browser (Remote control, or `haruspex-server`) has no window to open and
+ * can't reach that computer's loopback, so it opens the page in a tab, at the
+ * address the owner API gives it on its own origin (`/preview/<token>/…`, sandboxed).
  */
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo } from '@tauri-apps/api/event';

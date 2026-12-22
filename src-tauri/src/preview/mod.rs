@@ -3,6 +3,10 @@
 //! and for the Playwright MCP server. What stays here is the window's: the
 //! commands, the reload watcher (`watch`), the window's picture
 //! (`snapshot`) and stopping a session's preview when its window closes.
+//!
+//! A browser on Remote control has no such window: its pages are served apart,
+//! on the owner API's address ([`BrowserPreviews`]), as `haruspex-server`
+//! serves them.
 
 pub mod snapshot;
 pub mod watch;
@@ -47,6 +51,18 @@ pub struct PreviewConsole {
 /// app's own windows, and carry the console bridge.
 pub fn new_server() -> PreviewServer {
     PreviewServer::new(crate::protocol_util::FRAME_ANCESTORS_CSP).with_console()
+}
+
+/// The pages a browser on Remote control opens, and those of a turn no window
+/// started. Apart from the windows' server: no window closing ends one, so a
+/// session's address lasts a day unused, and the pages carry no script of ours.
+pub struct BrowserPreviews(pub PreviewServer);
+
+impl Default for BrowserPreviews {
+    fn default() -> Self {
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        Self(PreviewServer::default().with_idle_limit(day))
+    }
 }
 
 /// The session id a preview window's label names: `preview-<id>`.

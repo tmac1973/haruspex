@@ -5,7 +5,7 @@
  *
  * The tools here are stand-ins registered under the real names, since the
  * rules key on the name. The real tools' results are tied to these rules in
- * their own tests (make-asset*.test.ts, fs-write.checkpoint.test.ts).
+ * their own tests (fs-write.checkpoint.test.ts).
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { coerceCallArguments, executeTool, namedFiles } from '#lib/agent/tools/registry/execute.ts';
@@ -37,7 +37,6 @@ function fake(name: string, properties: Record<string, unknown> = {}): void {
 fake('fs_edit_text', { path: { type: 'string' } });
 fake('fs_write_text', { path: { type: 'string' } });
 fake('fs_move', { from: { type: 'string' }, to: { type: 'string' } });
-fake('make_asset', { kind: { type: 'string' }, path: { type: 'string' } });
 fake('test_counts', { n: { type: 'integer' }, on: { type: 'boolean' } });
 registerToolAlias('test_retired_counts', 'test_counts', (a) => ({ n: a.count }));
 
@@ -80,17 +79,6 @@ describe('the files a write reports as changed', () => {
 		expect(failed.changed).toHaveBeenCalledWith([]);
 		// The file it named is still noted afterwards.
 		expect(failed.afterWrite).toHaveBeenCalledWith(['src/a.ts']);
-	});
-
-	it('takes a make_asset\'s files from its arguments once it says "Wrote"', async () => {
-		const made = guard();
-		runs.set('make_asset', () => toolResult('Wrote it.'));
-		await executeTool('make_asset', { kind: 'sprite', path: 's.png' }, context(made));
-		expect(made.changed).toHaveBeenCalledWith(['s.png']);
-		const g = guard();
-		runs.set('make_asset', () => toolResult('Error: Could not make it: busy'));
-		await executeTool('make_asset', { kind: 'sprite', path: 's.png' }, context(g));
-		expect(g.changed).toHaveBeenCalledWith([]);
 	});
 
 	it('takes any other write from what this turn newly wrote', async () => {

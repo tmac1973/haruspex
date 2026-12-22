@@ -25,7 +25,6 @@
 	import type { SessionHelperConfig } from '#lib/code/db.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import { getLiveSettings, startableMcpServers } from '#lib/stores/settings.ts';
-	import { isRemoteBrowser } from '#lib/ipc/transport.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -39,14 +38,12 @@
 		void settings;
 		return new Set(sessionHelpers(session.helpers ?? null).map((h) => h.id));
 	});
-	/** The helpers that can't work yet, or not from a browser, each with why. */
+	/** The helpers that can't work yet, each with why. */
 	const helpersMissing = $derived.by(() => {
 		void settings;
 		return new Map(
 			helperList.flatMap((h) => {
-				const missing =
-					h.missing?.() ??
-					(h.needsWindow && isRemoteBrowser() ? 'Works only in the desktop app.' : null);
+				const missing = h.missing?.() ?? null;
 				return missing ? [[h.id, missing] as const] : [];
 			})
 		);
