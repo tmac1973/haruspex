@@ -37,8 +37,8 @@ use super::video_openrouter;
 use super::video_toolchest;
 use super::MediaHost;
 use super::{
-    api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
-    trimmed, SaveTarget, TurnMedia,
+    api_key, cache_url, failed, owner_of, prepare_save, random_seed, save_cached_audio,
+    saved_entries, setting, text_setting, trimmed, SaveTarget, TurnMedia,
 };
 use crate::video::binaries::BinaryOverrides;
 use haruspex_core::db::{InstanceDb, UserDb};
@@ -142,30 +142,25 @@ pub fn served_by(entry: &Entry) -> String {
 
 /// Every video model in Settings, in the user's order, turned off or not.
 pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
-    let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
-    saved
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    saved_entries(saved)
         .map(|entry| Entry {
-            id: text(entry, "id"),
-            name: text(entry, "name"),
-            backend: text(entry, "backend"),
-            url: text(entry, "url"),
-            key_id: text(entry, "keyId"),
+            id: entry.text("id"),
+            name: entry.text("name"),
+            backend: entry.text("backend"),
+            url: entry.text("url"),
+            key_id: entry.text("keyId"),
             api_key: String::new(),
-            model: text(entry, "model"),
+            model: entry.text("model"),
             options: entry
-                .get("options")
-                .and_then(Value::as_object)
+                .options()
+                .as_object()
                 .into_iter()
                 .flatten()
                 .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
                 .collect(),
-            disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
+            disabled: entry.disabled(),
             caps: entry
-                .get("caps")
-                .filter(|caps| caps.is_object())
+                .caps()
                 .and_then(|caps| serde_json::from_value(caps.clone()).ok()),
         })
         .collect()
@@ -708,11 +703,6 @@ pub fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
         return Err(wrong());
     }
     Ok(Some(seed))
-}
-
-/// A seed for a clip that asked for none.
-pub fn random_seed() -> u64 {
-    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
 /// `reference_images`, as the pictures it names.

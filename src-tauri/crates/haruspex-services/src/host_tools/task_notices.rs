@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use base64::Engine;
 use haruspex_core::chat::{ChatTurnService, NoticePolicy};
 use haruspex_core::code::NoticeEnd;
 use haruspex_core::inference::CancellationToken;
@@ -408,20 +407,9 @@ impl CoreOwnerTurns {
             .iter()
             .take(MAX_NOTICE_IMAGES)
             .filter_map(|hash| crate::image_cache::store::read_cached(&scope.db, &dir, hash).ok())
-            .map(|bytes| data_url(&bytes))
+            .map(|bytes| crate::mime::image_data_url(&bytes))
             .collect()
     }
-}
-
-fn data_url(bytes: &[u8]) -> String {
-    let mime = match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
-        Ok(image::ImageFormat::WebP) => "image/webp",
-        Ok(image::ImageFormat::Gif) => "image/gif",
-        _ => "image/png",
-    };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    format!("data:{mime};base64,{b64}")
 }
 
 #[async_trait]

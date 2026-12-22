@@ -22,10 +22,10 @@ use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
 
 use super::music::{call_error, credit_of, keep_credit, served_by, title_from, CallError, Server};
-use super::toolchest_job::{Polled, GONE, MODELS_ROUTE, TOOLCHEST};
+use super::toolchest_job::{job_id, JobStatus, Polled, GONE, MODELS_ROUTE, TOOLCHEST};
 use super::{
-    api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, trimmed,
-    MediaHost, SaveTarget, TurnMedia,
+    api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, saved_entries, setting,
+    trimmed, MediaHost, SaveTarget, TurnMedia,
 };
 
 /// Where the models are set.
@@ -198,19 +198,15 @@ pub struct Entry {
 
 /// Every sound model in Settings, in the user's order, turned off or not.
 pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
-    let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
-    saved
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    saved_entries(saved)
         .map(|entry| Entry {
-            id: text(entry, "id"),
-            name: text(entry, "name"),
-            backend: text(entry, "backend"),
-            url: text(entry, "url"),
-            key_id: text(entry, "keyId"),
-            model: text(entry, "model"),
-            disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
+            id: entry.text("id"),
+            name: entry.text("name"),
+            backend: entry.text("backend"),
+            url: entry.text("url"),
+            key_id: entry.text("keyId"),
+            model: entry.text("model"),
+            disabled: entry.disabled(),
         })
         .collect()
 }
@@ -385,8 +381,7 @@ pub struct Take {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub id: String,
-    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
-    pub status: String,
+    pub status: JobStatus,
     /// `queued`, `starting` (a stopped instance starting) or `generating`.
     pub phase: String,
     /// While queued, the jobs ahead of this one.
@@ -398,7 +393,7 @@ pub struct Job {
 
 impl Job {
     fn ended(&self) -> bool {
-        self.status != "queued" && self.status != "running"
+        self.status.ended()
     }
 }
 
@@ -410,10 +405,8 @@ fn text(v: Option<&Value>) -> Option<String> {
 
 /// A job from the server's JSON, or `None` when it has no id.
 pub fn read_job(v: &Value) -> Option<Job> {
-    let id = text(v.get("id"))?;
-    let status = text(v.get("status"))
-        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(&s.as_str()))
-        .unwrap_or_else(|| "queued".to_string());
+    let id = job_id(v)?;
+    let status = JobStatus::of(v);
     let takes = v
         .get("takes")
         .and_then(Value::as_array)
@@ -441,7 +434,7 @@ pub fn read_job(v: &Value) -> Option<Job> {
 
 /// What a job in flight is doing, for its step's progress line.
 pub fn phase_line(job: &Job, takes: u32) -> String {
-    if job.status == "queued" || job.phase == "queued" {
+    if job.status == JobStatus::Queued || job.phase == "queued" {
         return if job.ahead > 0 {
             format!("Queued ({} ahead)", job.ahead)
         } else {
@@ -524,13 +517,13 @@ pub async fn make_job(
             .unwrap_or_else(|| "the job failed".into())
     };
     let mut notes = Vec::new();
-    match job.status.as_str() {
-        "cancelled" if made == 0 => return Err("Cancelled.".into()),
-        "failed" if made == 0 => {
+    match job.status {
+        JobStatus::Cancelled if made == 0 => return Err("Cancelled.".into()),
+        JobStatus::Failed if made == 0 => {
             remove_job(server, &job.id);
             return Err(format!("llama-toolchest: {}", why()));
         }
-        "cancelled" | "failed" => notes.push(format!(
+        JobStatus::Cancelled | JobStatus::Failed => notes.push(format!(
             "Only {made} of {} takes were made: {}.",
             args.takes,
             why()
@@ -862,11 +855,7 @@ async fn save_takes(
 
 /// What a background sound's start answers.
 pub fn started_text(task_id: &str) -> String {
-    format!(
-        "Started in the background (task {task_id}). You'll get a notification turn here when it \
-         finishes, with the player lines to place — do NOT poll for it; continue with other work \
-         or wrap up."
-    )
+    super::background::started_text(task_id, ".", None, "the player lines")
 }
 
 /// A finished background sound's result: the answer the blocking path
@@ -1046,7 +1035,7 @@ mod tests {
     #[test]
     fn a_jobs_phase_is_its_progress_line() {
         let job = |status: &str, phase: &str, done: usize| Job {
-            status: status.into(),
+            status: JobStatus::of(&json!({ "status": status })),
             phase: phase.into(),
             takes: (0..done)
                 .map(|_| Take {

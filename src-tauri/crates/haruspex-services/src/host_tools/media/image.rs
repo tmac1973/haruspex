@@ -30,12 +30,12 @@ use serde_json::{json, Value};
 use super::music::{call_error, served_by, CallError, Server};
 use super::MediaHost;
 use super::{
-    api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
-    trimmed, TurnMedia,
+    api_key, cache_url, failed, owner_of, prepare_save, random_seed, save_image_in, saved_entries,
+    saved_line, setting, trimmed, SavedEntry, TurnMedia,
 };
 use haruspex_core::db::{InstanceDb, UserDb};
 
-use super::toolchest_job::{Polled, GONE};
+use super::toolchest_job::{job_id, JobStatus, Polled, GONE};
 /// The image backend this module speaks to.
 pub use super::toolchest_job::{MODELS_ROUTE, TOOLCHEST};
 
@@ -115,38 +115,23 @@ impl std::fmt::Debug for Entry {
 
 /// Every image model in Settings, in the user's order, turned off or not.
 pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
-    let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
-    saved
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let flag = |caps: &Value, key: &str| caps.get(key).and_then(Value::as_bool) == Some(true);
+    saved_entries(saved)
         .map(|entry| Entry {
-            id: text(entry, "id"),
-            name: text(entry, "name"),
-            backend: text(entry, "backend"),
-            url: text(entry, "url"),
-            key_id: text(entry, "keyId"),
+            id: entry.text("id"),
+            name: entry.text("name"),
+            backend: entry.text("backend"),
+            url: entry.text("url"),
+            key_id: entry.text("keyId"),
             api_key: String::new(),
-            model: text(entry, "model"),
-            disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
-            workflow_path: text(entry.get("options").unwrap_or(&Value::Null), "workflowPath"),
-            field_map_path: text(entry.get("options").unwrap_or(&Value::Null), "fieldMapPath"),
-            transparency: entry
-                .get("caps")
-                .filter(|caps| caps.is_object())
-                .map(|caps| caps.get("transparency").and_then(Value::as_bool) == Some(true)),
-            upscale: entry
-                .get("caps")
-                .filter(|caps| caps.is_object())
-                .map(|caps| caps.get("upscale").and_then(Value::as_bool) == Some(true)),
-            inpaint: entry
-                .get("caps")
-                .filter(|caps| caps.is_object())
-                .map(|caps| caps.get("inpaint").and_then(Value::as_bool) == Some(true)),
-            caps: entry
-                .get("caps")
-                .filter(|caps| caps.is_object())
-                .map(caps_of),
+            model: entry.text("model"),
+            disabled: entry.disabled(),
+            workflow_path: SavedEntry(entry.options()).text("workflowPath"),
+            field_map_path: SavedEntry(entry.options()).text("fieldMapPath"),
+            transparency: entry.caps().map(|caps| flag(caps, "transparency")),
+            upscale: entry.caps().map(|caps| flag(caps, "upscale")),
+            inpaint: entry.caps().map(|caps| flag(caps, "inpaint")),
+            caps: entry.caps().map(caps_of),
         })
         .collect()
 }
@@ -645,7 +630,7 @@ pub fn start_for(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Job {
     pub id: String,
-    pub status: String,
+    pub status: JobStatus,
     /// Paths of the finished pictures, in order.
     pub images: Vec<String>,
     pub error: Option<String>,
@@ -653,24 +638,15 @@ pub struct Job {
 
 impl Job {
     fn ended(&self) -> bool {
-        self.status != "queued" && self.status != "running"
+        self.status.ended()
     }
 }
 
 /// A job from the server's JSON, or `None` when it has no id.
 pub fn read_job(v: &Value) -> Option<Job> {
-    let id = v
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    let status = v
-        .get("status")
-        .and_then(Value::as_str)
-        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(s))
-        .unwrap_or("queued");
     Some(Job {
-        id: id.to_string(),
-        status: status.to_string(),
+        id: job_id(v)?,
+        status: JobStatus::of(v),
         images: v
             .get("images")
             .and_then(Value::as_array)
@@ -871,9 +847,9 @@ async fn draw(
     };
     let created = read_job(&created).ok_or_else(|| Miss::stop("llama-toolchest made no job."))?;
     let job = follow_job(server, created, cancel, every).await?;
-    match job.status.as_str() {
-        "cancelled" => return Err(Miss::stop("Cancelled.")),
-        "failed" => {
+    match job.status {
+        JobStatus::Cancelled => return Err(Miss::stop("Cancelled.")),
+        JobStatus::Failed => {
             let message = format!(
                 "llama-toolchest: {}",
                 job.error.as_deref().unwrap_or("the job failed")
@@ -925,11 +901,6 @@ pub struct Resolved {
 pub struct Drawn {
     pub made: Made,
     pub resolved: Resolved,
-}
-
-/// A seed for a picture, as the window draws one.
-pub fn random_seed() -> u64 {
-    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
 /// What the picture shows that the server's "done" does not (`resultNotes`):
@@ -1750,7 +1721,7 @@ mod tests {
             read_job(&json!({ "id": "j2", "status": "odd" }))
                 .unwrap()
                 .status,
-            "queued"
+            JobStatus::Queued
         );
     }
 

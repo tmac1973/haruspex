@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::music::{ready_instance, Server, TOOLCHEST};
 use super::music_ace::{ready_tasks, AceServer, ACE_SERVER};
-use super::{api_key, setting, trimmed};
+use super::{api_key, saved_entries, setting};
 use haruspex_core::db::InstanceDb;
 
 const SECTION: &str = "Settings → Music generation";
@@ -178,23 +178,16 @@ fn read_caps(v: &Value) -> Option<Caps> {
 
 /// Every music model in Settings, in the user's order, turned off or not.
 pub fn read_entries(db: &InstanceDb) -> Vec<Entry> {
-    let Some(saved) = setting(db, "musicModels").filter(Value::is_array) else {
-        return Vec::new();
-    };
-    let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
-    saved
-        .as_array()
-        .into_iter()
-        .flatten()
+    saved_entries(setting(db, "musicModels").as_ref())
         .map(|entry| Entry {
-            id: text(entry, "id"),
-            name: text(entry, "name"),
-            backend: text(entry, "backend"),
-            url: text(entry, "url"),
-            key_id: text(entry, "keyId"),
-            model: text(entry, "model"),
-            disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
-            caps: entry.get("caps").and_then(read_caps),
+            id: entry.text("id"),
+            name: entry.text("name"),
+            backend: entry.text("backend"),
+            url: entry.text("url"),
+            key_id: entry.text("keyId"),
+            model: entry.text("model"),
+            disabled: entry.disabled(),
+            caps: entry.0.get("caps").and_then(read_caps),
         })
         .collect()
 }

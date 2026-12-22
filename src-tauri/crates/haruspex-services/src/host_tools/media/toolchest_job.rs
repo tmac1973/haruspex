@@ -19,6 +19,52 @@ pub const MAX_FAILED_POLLS: u32 = 20;
 pub const GONE: &str =
     "llama-toolchest no longer has this job: it was deleted, or ended over a day ago.";
 
+/// Where a llama-toolchest job is. A status the server words some other
+/// way, or leaves out, reads as queued.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobStatus {
+    #[default]
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl JobStatus {
+    /// The status of the job `v`, from its `status`.
+    pub fn of(v: &Value) -> Self {
+        match v.get("status").and_then(Value::as_str) {
+            Some("running") => Self::Running,
+            Some("succeeded") => Self::Succeeded,
+            Some("failed") => Self::Failed,
+            Some("cancelled") => Self::Cancelled,
+            _ => Self::Queued,
+        }
+    }
+
+    /// Whether the job has stopped: it succeeded, failed or was cancelled.
+    pub fn ended(self) -> bool {
+        !matches!(self, Self::Queued | Self::Running)
+    }
+}
+
+/// The id of the job `v`, or `None` when it has none.
+pub fn job_id(v: &Value) -> Option<String> {
+    v.get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The server at `url` (trimmed), called with `api_key`.
+pub fn server_at(url: &str, api_key: &str) -> Server {
+    Server {
+        base_url: url.trim().to_string(),
+        api_key: api_key.to_string(),
+    }
+}
+
 /// Job `id` under `jobs` (`/v1/images/jobs`, …).
 pub fn job_route(jobs: &str, id: &str) -> String {
     format!("{jobs}/{}", urlencoding::encode(id))
@@ -195,6 +241,23 @@ mod tests {
             |_| "Cancelled.".to_string(),
         )
         .await
+    }
+
+    #[test]
+    fn a_status_reads_as_toolchest_words_it_and_anything_else_as_queued() {
+        let of = |v: Value| JobStatus::of(&v);
+        assert_eq!(of(json!({ "status": "running" })), JobStatus::Running);
+        assert_eq!(of(json!({ "status": "succeeded" })), JobStatus::Succeeded);
+        assert_eq!(of(json!({ "status": "failed" })), JobStatus::Failed);
+        assert_eq!(of(json!({ "status": "cancelled" })), JobStatus::Cancelled);
+        assert_eq!(of(json!({ "status": "warming" })), JobStatus::Queued);
+        assert_eq!(of(json!({ "status": "Running" })), JobStatus::Queued);
+        assert_eq!(of(json!({})), JobStatus::Queued);
+        assert!(!JobStatus::Queued.ended() && !JobStatus::Running.ended());
+        assert!(JobStatus::Succeeded.ended() && JobStatus::Failed.ended());
+        assert!(JobStatus::Cancelled.ended());
+        assert_eq!(job_id(&json!({ "id": "" })), None);
+        assert_eq!(job_id(&json!({ "id": "j1" })).as_deref(), Some("j1"));
     }
 
     #[tokio::test]

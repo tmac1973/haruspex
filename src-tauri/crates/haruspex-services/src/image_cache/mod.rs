@@ -29,6 +29,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 pub use crate::blob_cache::{hash_bytes, is_valid_hash};
+pub use haruspex_core::hash_util::hash_from_path;
 
 /// One image the caller wants resolved, carrying whatever provenance the tool
 /// that surfaced it already knew.
@@ -263,18 +264,6 @@ pub fn hash_from_url(url: &str) -> Option<String> {
         .strip_prefix("haruspex-img://localhost/")
         .or_else(|| url.strip_prefix("http://haruspex-img.localhost/"))?;
     is_valid_hash(rest).then(|| rest.to_string())
-}
-
-/// Pull the hash out of a request path, rejecting anything that is not exactly
-/// 64 lowercase hex characters.
-///
-/// This is the path-traversal guard. Because the shape is checked before the
-/// value is ever joined to the cache directory, `..`, separators and absolute
-/// paths cannot survive it — so the caller may treat the result as a safe
-/// filename with no further sanitising.
-pub fn hash_from_path(path: &str) -> Option<String> {
-    let candidate = path.rsplit('/').next()?;
-    is_valid_hash(candidate).then(|| candidate.to_string())
 }
 
 #[cfg(test)]

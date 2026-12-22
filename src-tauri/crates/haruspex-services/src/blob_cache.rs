@@ -5,6 +5,7 @@
 //! Each cache keeps its own table, its own types and its own policy on what
 //! to evict; this is only the part that touches the folder.
 
+pub use haruspex_core::hash_util::is_valid_hash;
 use log::warn;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -17,19 +18,6 @@ pub fn cache_dir_in(data_dir: &Path, folder: &str, what: &str) -> Result<PathBuf
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create {what} cache dir: {}", e))?;
     Ok(dir)
-}
-
-/// Exactly 64 lowercase hex characters.
-///
-/// This is the path-traversal guard for both caches. Because a hash is
-/// checked for shape before it is ever joined to the cache directory, `..`,
-/// absolute paths and separators cannot be expressed — the protocol handlers
-/// rely on this, so keep it strict.
-pub fn is_valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub fn hash_bytes(bytes: &[u8]) -> String {

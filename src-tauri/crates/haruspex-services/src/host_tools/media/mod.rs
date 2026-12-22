@@ -716,6 +716,48 @@ pub fn trimmed(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).map_or("", str::trim)
 }
 
+/// A seed for a picture, a clip or a song, as the window draws one: a
+/// random 31-bit number, so every backend takes it.
+pub fn random_seed() -> u64 {
+    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
+}
+
+/// One model saved in Settings (an entry of `imageModels`, `videoModels`,
+/// `musicModels` or `soundModels`), read the same way for each kind.
+#[derive(Clone, Copy)]
+pub struct SavedEntry<'a>(pub &'a Value);
+
+impl<'a> SavedEntry<'a> {
+    /// The trimmed text under `key`, or empty.
+    pub fn text(self, key: &str) -> String {
+        trimmed(self.0.get(key)).to_string()
+    }
+
+    /// Whether the user turned it off.
+    pub fn disabled(self) -> bool {
+        self.0.get("disabled").and_then(Value::as_bool) == Some(true)
+    }
+
+    /// Its saved `caps`, when they are an object.
+    pub fn caps(self) -> Option<&'a Value> {
+        self.0.get("caps").filter(|caps| caps.is_object())
+    }
+
+    /// Its saved `options`, or null.
+    pub fn options(self) -> &'a Value {
+        self.0.get("options").unwrap_or(&Value::Null)
+    }
+}
+
+/// The models saved in one setting, in order; none when it isn't a list.
+pub fn saved_entries(saved: Option<&Value>) -> impl Iterator<Item = SavedEntry<'_>> {
+    saved
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(SavedEntry)
+}
+
 /// `1 min 5 s`, or `42 s` under a minute.
 pub fn minutes_and_seconds(seconds: f64) -> String {
     let s = seconds.round() as u64;

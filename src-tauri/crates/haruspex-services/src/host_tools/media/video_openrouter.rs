@@ -637,10 +637,6 @@ fn max_clip_usd(entry: &Entry) -> f64 {
     }
 }
 
-fn unconfigured(message: String) -> VideoError {
-    VideoError::new(VideoErrorKind::Unconfigured, message)
-}
-
 fn rejected(message: impl Into<String>) -> VideoError {
     VideoError::new(VideoErrorKind::Rejected, message)
 }
@@ -688,7 +684,7 @@ fn client(env: &Env, timeout: Duration) -> Result<reqwest::Client, VideoError> {
         setting(&env.db, "proxy").and_then(|v| serde_json::from_value(v).ok());
     crate::proxy::apply_proxy(reqwest::Client::builder().timeout(timeout), proxy.as_ref())
         .and_then(|b| b.build().map_err(|e| e.to_string()))
-        .map_err(|e| unconfigured(format!("Could not reach OpenRouter: {e}")))
+        .map_err(|e| VideoError::unconfigured(format!("Could not reach OpenRouter: {e}")))
 }
 
 /// Send `req`; its status, content type and body, or why it got none.
@@ -783,7 +779,7 @@ async fn chosen_model(
 ) -> Result<VideoModel, VideoError> {
     let id = entry.model.trim();
     if id.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "No OpenRouter video model is chosen — {SECTION}."
         )));
     }
@@ -791,14 +787,16 @@ async fn chosen_model(
         .await?
         .into_iter()
         .find(|m| m.id == id && m.makes_clips())
-        .ok_or_else(|| unconfigured(format!("OpenRouter no longer lists {id} — {SECTION}.")))
+        .ok_or_else(|| {
+            VideoError::unconfigured(format!("OpenRouter no longer lists {id} — {SECTION}."))
+        })
 }
 
 /// The key, or that none is chosen (`keyOf`).
 fn key_of(key: &str) -> Result<&str, VideoError> {
     let key = key.trim();
     if key.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "No OpenRouter API key is chosen — {SECTION}."
         )));
     }
@@ -821,22 +819,22 @@ pub async fn capabilities(
 fn check(entry: &Entry, m: &VideoModel, req: &VideoRequest) -> Result<(), VideoError> {
     let name = &m.name;
     if req.audio.is_some() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{name} on OpenRouter can't make someone speak."
         )));
     }
     if req.start_image.is_some() && !m.first_frame {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{name} on OpenRouter can't start from a picture."
         )));
     }
     if !req.references.is_empty() && !m.takes_references() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{name} on OpenRouter can't keep the look of reference pictures."
         )));
     }
     if req.end_image.is_some() && !m.last_frame {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{name} on OpenRouter can't end on a picture."
         )));
     }
@@ -846,14 +844,14 @@ fn check(entry: &Entry, m: &VideoModel, req: &VideoRequest) -> Result<(), VideoE
     }
     let seconds = duration_for(m, req.frames, req.fps);
     let Some(cost) = estimate_usd(m, seconds, req.width, req.height) else {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "Haruspex can't tell what a clip from {name} costs, so the {} limit per clip in \
              {SECTION} can't be checked. Set it to 0 to allow it.",
             format_usd(limit)
         )));
     };
     if cost > limit {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "A clip of {seconds} s from {name} would cost about {}, over the {} limit per clip in \
              {SECTION}.",
             format_usd(cost),
@@ -893,7 +891,7 @@ async fn submit(
         let e = refusal(400, &String::from_utf8_lossy(&answer.2));
         return Err(VideoError {
             status: Some(400),
-            ..unconfigured(format!(
+            ..VideoError::unconfigured(format!(
                 "{} ({} may not take reference pictures.)",
                 e.message, m.name
             ))

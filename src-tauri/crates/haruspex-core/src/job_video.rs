@@ -296,6 +296,11 @@ impl VideoError {
         Self::new(VideoErrorKind::Cancelled, "Cancelled.")
     }
 
+    /// The model isn't set up to make anything: `message` says what's missing.
+    pub fn unconfigured(message: impl Into<String>) -> Self {
+        Self::new(VideoErrorKind::Unconfigured, message)
+    }
+
     /// Whether the next model may be tried (`passOver`): the server is away,
     /// the model isn't there, or the server couldn't start it.
     pub fn pass_over(&self) -> bool {

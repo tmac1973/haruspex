@@ -40,7 +40,8 @@ pub enum ToolCallResolution {
     None,
 }
 
-/// Remove `<think>...</think>` blocks (including unclosed trailing `<think>`).
+/// Remove `<think>...</think>` blocks, in any letter case, and everything
+/// from a `<think>` that is never closed to the end.
 pub fn strip_think_blocks(content: &str) -> String {
     static CLOSED: OnceLock<Regex> = OnceLock::new();
     let closed = CLOSED.get_or_init(|| Regex::new(r"(?is)<think>.*?</think>").unwrap());
@@ -437,6 +438,29 @@ mod tests {
     use super::*;
     use crate::agent::types::{WireToolCall, WireToolCallFunction};
     use serde_json::json;
+
+    #[test]
+    fn think_blocks_go_in_any_case_closed_or_not() {
+        assert_eq!(strip_think_blocks("no thoughts"), "no thoughts");
+        assert_eq!(strip_think_blocks("<think>a</think>Answer"), "Answer");
+        assert_eq!(strip_think_blocks("<THINK>a</Think>Answer"), "Answer");
+        assert_eq!(
+            strip_think_blocks("<think>multi\nline</think>A"),
+            "A",
+            "a block spans lines"
+        );
+        assert_eq!(
+            strip_think_blocks("one <think>a</think>two <think>b</think>three"),
+            "one two three"
+        );
+        assert_eq!(strip_think_blocks("Answer<think>still going"), "Answer");
+        assert_eq!(
+            strip_think_blocks("<think>a</think>Answer <Think>more"),
+            "Answer "
+        );
+        // A closing tag with no opener is the model's text, and stays.
+        assert_eq!(strip_think_blocks("a</think>b"), "a</think>b");
+    }
 
     #[test]
     fn strip_non_tool_text_strips_top_level_fences_but_keeps_fences_inside_tool_calls() {

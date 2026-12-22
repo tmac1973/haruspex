@@ -1,4 +1,5 @@
-//! Streaming file hashes, and the lower-case hex every digest here is shown as.
+//! Streaming file hashes, the lower-case hex every digest here is shown as,
+//! and the check that a name is one.
 
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -52,6 +53,28 @@ pub fn random_hex(bytes: usize) -> Result<String, String> {
     Ok(hex(&buf))
 }
 
+/// Exactly 64 lowercase hex characters: a sha256 as [`hex`] writes it.
+///
+/// This is the path-traversal guard for every cache named by hash (images,
+/// audio, notebook files). Because a hash is checked for shape before it is
+/// ever joined to a cache directory, `..`, absolute paths and separators
+/// cannot be expressed. The protocol handlers rely on this, so keep it
+/// strict.
+pub fn is_valid_hash(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The hash a request path ends in: its last segment, when that is exactly
+/// a hash ([`is_valid_hash`]). The caller may treat the result as a safe
+/// file name with no further sanitising.
+pub fn hash_from_path(path: &str) -> Option<String> {
+    let candidate = path.rsplit('/').next()?;
+    is_valid_hash(candidate).then(|| candidate.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -65,6 +88,41 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_hash_is_64_lowercase_hex_and_nothing_else() {
+        assert!(is_valid_hash(&"0123456789abcdef".repeat(4)));
+        assert!(is_valid_hash(&sha256_bytes(b"abc")));
+        for bad in [
+            String::new(),
+            "../../etc/passwd".into(),
+            "A".repeat(64),
+            "g".repeat(64),
+            "a".repeat(63),
+            "a".repeat(65),
+            format!("{}/", "a".repeat(63)),
+        ] {
+            assert!(!is_valid_hash(&bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_gives_its_last_segment_only_when_that_is_a_hash() {
+        for path in [
+            "/../../etc/passwd",
+            "/",
+            "",
+            "/short",
+            &format!("/{}", "A".repeat(64)),
+            &format!("/{}/..", "c".repeat(64)),
+        ] {
+            assert_eq!(hash_from_path(path), None, "{path:?}");
+        }
+        let hash = "c".repeat(64);
+        assert_eq!(hash_from_path(&format!("/{hash}")), Some(hash.clone()));
+        assert_eq!(hash_from_path(&format!("/a/b/{hash}")), Some(hash.clone()));
+        assert_eq!(hash_from_path(&hash), Some(hash));
+    }
 
     #[tokio::test]
     async fn hashes_and_reports_progress() {

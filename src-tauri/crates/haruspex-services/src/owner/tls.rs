@@ -257,23 +257,14 @@ pub fn names_for(hostname: Option<&str>, extra_hosts: &[&str]) -> Vec<String> {
             add(&format!("{h}.local"));
         }
     }
-    for extra in extra_hosts.iter().filter_map(|e| host_of(e)) {
+    for extra in extra_hosts
+        .iter()
+        .filter_map(|e| super::trust::link_host(e))
+    {
         add(&extra);
     }
     add("localhost");
     out
-}
-
-/// The host in a link address: `box.lan` from `https://box.lan:8788/x`.
-fn host_of(address: &str) -> Option<String> {
-    let rest = address.split_once("://").map(|(_, r)| r).unwrap_or(address);
-    let authority = rest.split('/').next()?;
-    let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next()?
-    } else {
-        authority.split(':').next()?
-    };
-    (!host.is_empty()).then(|| host.to_string())
 }
 
 #[cfg(test)]

@@ -41,8 +41,7 @@ pub async fn camera_snapshot(
     // Smaller for a sweep's many pictures; never larger than a lone one.
     let width = max_width.map_or(SNAPSHOT_MAX_WIDTH, |w| w.clamp(320, SNAPSHOT_MAX_WIDTH));
     let jpeg = capture::snapshot(&ffmpeg, &config, width).await?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&jpeg);
-    Ok(format!("data:image/jpeg;base64,{encoded}"))
+    Ok(data_url(&jpeg))
 }
 
 /// What the camera's stream holds; the frontend saves it as the camera's `caps`.
@@ -253,8 +252,7 @@ pub async fn camera_event_thumb(db: &InstanceDb, id: i64) -> Result<String, Stri
             .camera_event_thumb_path(id)?
             .ok_or("This event has no picture.")?;
         let jpeg = std::fs::read(&path).map_err(|_| "This event's picture is missing.")?;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&jpeg);
-        Ok(format!("data:image/jpeg;base64,{encoded}"))
+        Ok(data_url(&jpeg))
     })
     .await
 }
@@ -457,9 +455,9 @@ pub fn jpeg_from_data_url(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "The picture is not valid base64.".to_string())
 }
 
+/// JPEG bytes as a `data:image/jpeg;base64,` URL.
 pub fn data_url(jpeg: &[u8]) -> String {
-    let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    format!("data:image/jpeg;base64,{encoded}")
+    crate::mime::data_url("image/jpeg", jpeg)
 }
 
 /// What a room check's picture found.

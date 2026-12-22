@@ -28,11 +28,11 @@ use haruspex_core::job_images::{
 use haruspex_core::scope::UserScope;
 
 use super::image::{
-    app_env, entries_with_keys, order_for, place_of, random_seed, read_entries, runs_here,
-    try_on_drawn, Drawn, Entry, Env, ImageArgs, Miss, NOT_SET_UP, TOOLCHEST,
+    app_env, entries_with_keys, order_for, place_of, read_entries, runs_here, try_on_drawn, Drawn,
+    Entry, Env, ImageArgs, Miss, NOT_SET_UP, TOOLCHEST,
 };
-use super::setting;
 use super::MediaHost;
+use super::{random_seed, setting};
 
 /// What `noneCanSay` says when no model can draw the request.
 const NONE_CAN_DRAW: &str = "No image model in Settings → Image generation can draw this.";

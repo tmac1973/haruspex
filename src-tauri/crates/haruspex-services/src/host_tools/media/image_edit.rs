@@ -23,10 +23,10 @@ use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Value};
 
 use super::image::{
-    app_env, deliver, entries_with_keys, random_seed, runs_here, Entry, ImageArgs, Inpaint, Made,
+    app_env, deliver, entries_with_keys, runs_here, Entry, ImageArgs, Inpaint, Made,
 };
 use super::job_images::route_drawn;
-use super::{failed, prepare_save, read_picture, trimmed, TurnMedia};
+use super::{failed, prepare_save, random_seed, read_picture, trimmed, TurnMedia};
 
 /// A model no probe has answered for counts as taking this many pictures
 /// (`UNPROBED_EDIT_PICTURES`), so a list nobody has probed still offers editing.

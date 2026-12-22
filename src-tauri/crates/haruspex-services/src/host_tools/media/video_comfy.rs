@@ -34,6 +34,7 @@ use super::comfy_graph::{
 };
 use super::image_comfy::{call, cancel_prompt, queue_state, view_path, UPLOAD_ROUTE};
 use super::music::Server;
+use super::toolchest_job::server_at;
 use super::video::{cache_url_of, what_was_made, Entry, Env, Listen, Run, SECTION};
 use crate::comfy::{ComfyCall, ComfyError, FormShape, UploadCache, UploadFile};
 
@@ -589,10 +590,6 @@ fn video_error(e: ComfyError, path: &str) -> VideoError {
     }
 }
 
-fn unconfigured(message: String) -> VideoError {
-    VideoError::new(VideoErrorKind::Unconfigured, message)
-}
-
 fn rejected(message: impl Into<String>) -> VideoError {
     VideoError::new(VideoErrorKind::Rejected, message)
 }
@@ -893,29 +890,23 @@ async fn keep(
     })
 }
 
-fn server_of(entry: &Entry) -> Server {
-    Server {
-        base_url: entry.url.trim().to_string(),
-        api_key: entry.api_key.clone(),
-    }
-}
-
 /// `entry`'s family, or why it can't make anything (`familyOf`).
 fn ready_family(entry: &Entry) -> Result<Family, VideoError> {
     if entry.url.trim().is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "No ComfyUI server is set — {SECTION}."
         )));
     }
     let model = entry.model.trim();
     if model.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{} has no model chosen — {SECTION}.",
             entry.name
         )));
     }
-    family_of(model)
-        .ok_or_else(|| unconfigured(format!("{model} is not a video model Haruspex can run.")))
+    family_of(model).ok_or_else(|| {
+        VideoError::unconfigured(format!("{model} is not a video model Haruspex can run."))
+    })
 }
 
 /// What `entry`'s model can do: its family's, without asking the server
@@ -937,11 +928,11 @@ pub async fn generate(
 ) -> Result<(VideoResult, Option<VideoJobHandle>), VideoError> {
     let family = ready_family(entry)?;
     let caps = caps_of(family);
-    let server = server_of(entry);
+    let server = server_at(&entry.url, &entry.api_key);
     let model = entry.model.trim();
     let (found, missing) = resolve_companions(&server, family, run.cancel).await?;
     if !missing.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "Missing on the server: {}. {SECTION} → Install adds them.",
             missing.join(", ")
         )));

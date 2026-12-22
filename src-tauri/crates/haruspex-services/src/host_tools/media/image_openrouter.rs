@@ -231,18 +231,6 @@ pub fn image_body(
     body
 }
 
-/// A picture to edit as a data URL (`imageDataUrl`).
-fn data_url(bytes: &[u8]) -> String {
-    let mime = match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
-        Ok(image::ImageFormat::WebP) => "image/webp",
-        Ok(image::ImageFormat::Gif) => "image/gif",
-        _ => "image/png",
-    };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    format!("data:{mime};base64,{b64}")
-}
-
 /// The pictures in an answer, as base64, in order (`picturesFrom`).
 fn pictures_from(payload: &Value) -> Vec<String> {
     payload
@@ -476,7 +464,11 @@ pub async fn draw_drawn(
                 .of_kind(haruspex_core::job_images::ImageErrorKind::Unconfigured),
         );
     }
-    let references: Vec<String> = args.edit.iter().map(|p| data_url(&p.bytes)).collect();
+    let references: Vec<String> = args
+        .edit
+        .iter()
+        .map(|p| crate::mime::image_data_url(&p.bytes))
+        .collect();
     let seed = seed % SEED_LIMIT;
     let transparent = args.transparent && model.transparency();
     let mut notes = Vec::new();

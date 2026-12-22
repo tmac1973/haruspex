@@ -18,11 +18,12 @@ use serde_json::{json, Value};
 
 use super::image_upscale::{upscalers_on, Upscaler};
 use super::music::Server;
-use super::video::{
-    answer_with, app_env, host_of, parse_seed, random_seed, with_speech, Env, Owner, Run,
-};
+use super::toolchest_job::server_at;
+use super::video::{answer_with, app_env, host_of, parse_seed, with_speech, Env, Owner, Run};
 use super::video_toolchest::{json_call, upscale, UpscaleRequest, TOOLCHEST};
-use super::{failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, TurnMedia};
+use super::{
+    failed, owner_of, prepare_save, random_seed, save_cached_audio, setting, trimmed, TurnMedia,
+};
 use crate::video::ops::UpscaleInput;
 use haruspex_core::db::InstanceDb;
 
@@ -144,17 +145,6 @@ pub struct Listed {
     pub limits: Limits,
 }
 
-fn server_of(entry: &Upscaler) -> Server {
-    Server {
-        base_url: entry.url.trim().to_string(),
-        api_key: entry.api_key.clone(),
-    }
-}
-
-fn unconfigured(message: String) -> VideoError {
-    VideoError::new(VideoErrorKind::Unconfigured, message)
-}
-
 /// `entry`'s upscaler, read fresh from its server and usable; or why not
 /// (`readyUpscaler`). What it learns is kept on the entry, as a probe keeps it.
 async fn ready(
@@ -162,29 +152,29 @@ async fn ready(
     env: &Env,
     cancel: &haruspex_core::inference::CancellationToken,
 ) -> Result<Instance, VideoError> {
-    let server = server_of(entry);
+    let server = server_at(&entry.url, &entry.api_key);
     if server.base_url.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{} has no server — {UPSCALERS}.",
             entry.name
         )));
     }
     let id = entry.model.trim();
     if id.is_empty() {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{} has no upscaler picked — {UPSCALERS}.",
             entry.name
         )));
     }
     let listed = json_call(server.request("GET", "/v1/models", None), cancel).await?;
     let Some(instance) = instances_in(&listed).into_iter().find(|i| i.id == id) else {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{id} is not on {} any more.",
             server.host()
         )));
     };
     if unusable(&instance.state) {
-        return Err(unconfigured(format!(
+        return Err(VideoError::unconfigured(format!(
             "{id} is {} — check it in llama-toolchest.",
             instance.state
         )));
@@ -208,7 +198,7 @@ pub async fn route(
     cancel: &haruspex_core::inference::CancellationToken,
 ) -> Result<Vec<Listed>, VideoError> {
     if on.is_empty() {
-        return Err(unconfigured(NO_VIDEO_UPSCALER.to_string()));
+        return Err(VideoError::unconfigured(NO_VIDEO_UPSCALER.to_string()));
     }
     let mut listed = Vec::new();
     let mut reasons = Vec::new();
@@ -489,7 +479,7 @@ pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> Tool
         seed: parsed.seed,
     };
     let served = served_by(&up.entry);
-    let server = server_of(&up.entry);
+    let server = server_at(&up.entry.url, &up.entry.api_key);
     let name = up.entry.name.clone();
     let background = super::video_task::place(&media.host, &owner);
     let Some((key, tasks)) = background else {

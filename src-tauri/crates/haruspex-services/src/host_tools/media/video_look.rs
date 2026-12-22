@@ -342,7 +342,7 @@ impl HeadlessVideo {
         let made = super::image::route(
             &entries,
             &image_args,
-            super::image::random_seed(),
+            super::random_seed(),
             &ctx.cancel,
             &env,
         )

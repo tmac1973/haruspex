@@ -11,9 +11,9 @@
 
 use super::cache_dir;
 use super::range::{self, Slice};
-use crate::blob_cache::is_valid_hash;
 use crate::db::UserDb;
 use crate::protocol_util::empty;
+use haruspex_core::hash_util::hash_from_path;
 use log::warn;
 use std::path::PathBuf;
 use tauri::http::{header, Request, Response, StatusCode};
@@ -81,30 +81,4 @@ pub fn locate(app: &AppHandle, hash: &str) -> Result<(String, PathBuf), StatusCo
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     super::locate_in(&app.state::<UserDb>(), &dir, hash)
-}
-
-/// The last path segment, if it is exactly a hash. The path-traversal guard.
-fn hash_from_path(path: &str) -> Option<String> {
-    let candidate = path.rsplit('/').next()?;
-    is_valid_hash(candidate).then(|| candidate.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_traversal_and_malformed_paths() {
-        for path in [
-            "/../../etc/passwd",
-            "/",
-            "",
-            "/short",
-            &format!("/{}", "A".repeat(64)),
-        ] {
-            assert_eq!(hash_from_path(path), None, "{path:?}");
-        }
-        let hash = "c".repeat(64);
-        assert_eq!(hash_from_path(&format!("/{hash}")), Some(hash));
-    }
 }
