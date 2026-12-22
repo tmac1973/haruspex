@@ -10,6 +10,7 @@ use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use super::join::Cells;
 use super::noise::{fbm, variant_seed, Rng};
 use super::recipe::{range, range_u, Layer, DESIGN_SIZE};
 use super::shade::NONE;
@@ -226,14 +227,13 @@ pub fn validate(i: usize, layers: &[LayerEntry]) -> Result<(), String> {
 
 /// What a drawn layer leaves for later layers' masks.
 pub struct Area {
-    /// The cell each pixel is in, [`NONE`] in a gap.
-    cells: Vec<u32>,
+    cells: Cells,
     /// Where the layer's own mask let it through; None for everywhere.
     shown: Option<Vec<f32>>,
 }
 
 impl Area {
-    pub fn whole(cells: Vec<u32>) -> Self {
+    pub fn whole(cells: Cells) -> Self {
         Self { cells, shown: None }
     }
 
@@ -243,6 +243,15 @@ impl Area {
 }
 
 impl LayerMix {
+    /// How deep a strip along the tile's edges the layer's warp draws from.
+    pub fn margin(&self, n: u32) -> u32 {
+        match self.warp {
+            // One more for relief, which looks at a pixel's neighbours.
+            Some(warp) if warp > 0.0 => warp_reach(n, warp).ceil() as u32 + 1,
+            _ => 0,
+        }
+    }
+
     /// Nothing asked for, or only what an unmixed layer does anyway.
     pub fn is_plain(&self) -> bool {
         self.opacity.is_none_or(|o| o == 1.0)
@@ -251,14 +260,14 @@ impl LayerMix {
             && self.mask.is_none()
     }
 
-    /// Draw a layer with `paint` and mix it into `img`. `seed` is the layer's
+    /// Draw a layer with `paint` and mix it into `img`. `rng` is the layer's
     /// own; `areas` are the layers' before it. `paint` returns its cells.
     pub fn lay(
         &self,
         img: &mut RgbaImage,
-        seed: u64,
+        mut rng: Rng,
         areas: &[Option<Area>],
-        paint: impl FnOnce(&mut RgbaImage) -> Option<Vec<u32>>,
+        paint: impl FnOnce(&mut RgbaImage) -> Option<Cells>,
     ) -> Option<Area> {
         let n = img.width();
         // Painting a pixel makes it opaque, so what stays clear is what the
@@ -267,14 +276,15 @@ impl LayerMix {
         drawn.pixels_mut().for_each(|p| p[3] = 0);
         let mut cells = paint(&mut drawn);
 
-        let mut rng = Rng::new(seed);
         if let Some(amount) = self.warp.filter(|w| *w > 0.0) {
             let from = warped(&mut rng, n, amount);
             let before = drawn.clone();
             for (i, p) in drawn.pixels_mut().enumerate() {
                 *p = *before.get_pixel(from[i] as u32 % n, from[i] as u32 / n);
             }
-            cells = cells.map(|c| from.iter().map(|f| c[*f]).collect());
+            if let Some(c) = &mut cells {
+                c.id = from.iter().map(|f| c.id[*f]).collect();
+            }
         }
         let shown = self.mask.as_ref().map(|m| strength(m, &mut rng, n, areas));
 
@@ -312,10 +322,15 @@ fn mixed(under: Rgba<u8>, over: Rgba<u8>, how: Blend, t: f32) -> Rgba<u8> {
     Rgba([c(0), c(1), c(2), 255])
 }
 
+/// How far a warp of `amount` moves a pixel at most.
+fn warp_reach(n: u32, amount: f32) -> f32 {
+    4.0 * amount * n as f32 / DESIGN_SIZE
+}
+
 /// Where each pixel of a warped layer is taken from: a place up to
 /// `4 × amount` design pixels away, wrapping.
 fn warped(rng: &mut Rng, n: u32, amount: f32) -> Vec<usize> {
-    let reach = 4.0 * amount * n as f32 / DESIGN_SIZE;
+    let reach = warp_reach(n, amount);
     let (dx, dy) = (fbm(rng, n, 4, 2), fbm(rng, n, 4, 2));
     let moved = |at: usize, by: f32| {
         let to = at as i64 + ((by * 2.0 - 1.0) * reach).round() as i64;
@@ -336,20 +351,26 @@ fn strength(mask: &Mask, rng: &mut Rng, n: u32, areas: &[Option<Area>]) -> Vec<f
     let area = mask.of().and_then(|of| areas.get(of)?.as_ref());
     let mut out: Vec<f32> = match (mask, area) {
         (Mask::Gaps { .. }, Some(a)) => (0..len)
-            .map(|i| on(a.cells[i] == NONE && a.shown(i)))
+            .map(|i| on(a.cells.id[i] == NONE && a.shown(i)))
             .collect(),
         (Mask::Cells { share, .. }, Some(a)) => {
             let share = share.unwrap_or(1.0);
             // From the cell's own number, so raising the share only adds.
-            let seed = rng.next_u64();
-            let picked = |id: u32| Rng::new(variant_seed(seed, id)).next_f32() < share;
+            let (own, first) = rng.both(Rng::next_u64);
+            let picked = |id: u32| {
+                let (seed, id) = match (first, a.cells.first(id)) {
+                    (Some(first), Some(id)) => (first, id),
+                    _ => (own, id),
+                };
+                Rng::new(variant_seed(seed, id)).next_f32() < share
+            };
             (0..len)
-                .map(|i| on(a.cells[i] != NONE && a.shown(i) && picked(a.cells[i])))
+                .map(|i| on(a.cells.id[i] != NONE && a.shown(i) && picked(a.cells.id[i])))
                 .collect()
         }
         (Mask::Edges { width, .. }, Some(a)) => {
             let w = width.unwrap_or(DEFAULT_EDGE) * n as f32 / DESIGN_SIZE;
-            let near = near_edge(&a.cells, n, w.round().max(1.0) as u32);
+            let near = near_edge(&a.cells.id, n, w.round().max(1.0) as u32);
             (0..len).map(|i| on(near[i] && a.shown(i))).collect()
         }
         (

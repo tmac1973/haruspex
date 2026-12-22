@@ -275,7 +275,7 @@ async fn draw_texture(args: &Value, call: &Call, ctx: &ToolExecContext) -> ToolO
         None => "",
     };
     let look = match redrawn {
-        true => "It is done once it reads as the material: copies of a tile are always alike. After three changes, keep it and say what you would still change.",
+        true => "It is done once it reads as the material: copies of a tile are always alike, and variants hide that. After three changes, keep it and say what you would still change.",
         false => "If a line or a spot sits in the same place in every copy, take it out, once.",
     };
     let mut note = format!(

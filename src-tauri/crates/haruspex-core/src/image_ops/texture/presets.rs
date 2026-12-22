@@ -28,6 +28,7 @@ pub fn preset(name: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::noise::variant_seed;
     use super::super::{render, TextureRecipe};
     use super::*;
 
@@ -73,12 +74,16 @@ mod tests {
     #[ignore = "writes a picture for a person: set PRESETS_OUT"]
     fn write_a_sheet() {
         let out = std::env::var("PRESETS_OUT").unwrap();
+        // How many variants to mix; one unless asked.
+        let variants = std::env::var("PRESETS_VARIANTS").map_or(1, |v| v.parse().unwrap());
         let mut sheet = image::RgbaImage::new(6 * 392, 5 * 392);
         for (i, name) in (0u32..).zip(preset_names()) {
             let recipe: TextureRecipe = serde_json::from_value(preset(name).unwrap()).unwrap();
-            let tile = &render(&recipe, 32, 7, 1, &[]).unwrap()[0];
+            let tiles = render(&recipe, 32, 7, variants, &[]).unwrap();
             for (x, y) in (0..384).flat_map(|x| (0..384).map(move |y| (x, y))) {
-                let px = *tile.get_pixel(x / 2 % 32, y / 2 % 32);
+                let cell = variant_seed(x as u64 / 64 * 6 + y as u64 / 64, 0);
+                let px =
+                    *tiles[(cell % variants as u64) as usize].get_pixel(x / 2 % 32, y / 2 % 32);
                 sheet.put_pixel(i % 6 * 392 + x, i / 6 * 392 + y, px);
             }
         }

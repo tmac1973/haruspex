@@ -10,6 +10,7 @@ use std::f32::consts::{PI, TAU};
 
 use image::RgbaImage;
 
+use super::join::{self, Cells};
 use super::layers::{put, rgb, scaled};
 use super::noise::{count_for, Rng};
 use super::recipe::ScatterShape;
@@ -46,25 +47,36 @@ fn items(
 ) -> Vec<Option<Item>> {
     let step = n as f32 / squares as f32;
     let shades: Vec<[u8; 3]> = colors.iter().map(|c| rgb(c)).collect();
-    let start = rng.next_f32();
-    (0..squares * squares)
-        .map(|i| {
-            let (gx, gy) = ((i % squares) as f32, (i / squares) as f32);
-            // Low numbers fall far apart, where a random pick would clump.
-            let here = (start + gx * SPREAD.0 + gy * SPREAD.1).fract() < amount;
-            let (jx, jy) = (rng.next_f32(), rng.next_f32());
-            let turn = rng.next_f32() * TAU;
-            let item = Item {
-                x: (gx + jx) * step,
-                y: (gy + jy) * step,
-                along: (turn.cos(), turn.sin()),
-                len: len * (0.75 + 0.5 * rng.next_f32()),
-                fat: 0.75 + 0.5 * rng.next_f32(),
-                colour: shades[rng.below(shades.len())],
-            };
-            here.then_some(item)
+    let margin = rng.margin as f32;
+    let place = |rng: &mut Rng| {
+        let start = rng.next_f32();
+        (0..squares * squares)
+            .map(|i| {
+                let (gx, gy) = ((i % squares) as f32, (i / squares) as f32);
+                // Low numbers fall far apart, where a random pick would clump.
+                let here = (start + gx * SPREAD.0 + gy * SPREAD.1).fract() < amount;
+                let (jx, jy) = (rng.next_f32(), rng.next_f32());
+                let turn = rng.next_f32() * TAU;
+                let item = Item {
+                    x: (gx + jx) * step,
+                    y: (gy + jy) * step,
+                    along: (turn.cos(), turn.sin()),
+                    len: len * (0.75 + 0.5 * rng.next_f32()),
+                    fat: 0.75 + 0.5 * rng.next_f32(),
+                    colour: shades[rng.below(shades.len())],
+                };
+                here.then_some(item)
+            })
+            .collect()
+    };
+    join::placed(rng, place, |item| {
+        item.as_ref().is_some_and(|i| {
+            // The longest reach any shape has from its middle.
+            let reach = 0.65 * i.len + 1.0 + margin;
+            let out = |v: f32| v < reach || v + reach > n as f32;
+            out(i.x) || out(i.y)
         })
-        .collect()
+    })
 }
 
 /// Which item each pixel shows, the later over the earlier, [`NONE`] for
@@ -103,18 +115,19 @@ fn fill(img: &mut RgbaImage, items: &[Option<Item>], owner: &[u32]) {
 }
 
 /// Separate rounded stones about `size` across. Returns the stone each pixel
-/// is in.
+/// is in. `first` is what it returned for the first variant.
 #[allow(clippy::too_many_arguments)]
 pub fn pebbles(
     img: &mut RgbaImage,
     rng: &mut Rng,
+    first: Option<&[u32]>,
     cells: u32,
     size: f32,
     amount: f32,
     colors: &[String],
     relief: Option<f32>,
     jitter: Option<f32>,
-) -> Vec<u32> {
+) -> Cells {
     let n = img.width();
     let squares = cells.clamp(1, n / 2);
     let stones = items(rng, n, squares, amount, scaled(size, n, 1.0), colors);
@@ -123,13 +136,14 @@ pub fn pebbles(
         (u / a).powi(2) + (v / b).powi(2) <= 1.0
     });
     fill(img, &stones, &owner);
+    let cells = Cells::new(owner, first, n, rng.margin);
     if let Some(j) = jitter.filter(|j| *j > 0.0) {
-        jitter_cells(img, &owner, j, rng);
+        jitter_cells(img, &cells, first, j, rng);
     }
     if let Some(r) = relief.filter(|r| *r > 0.0) {
-        relief_raised(img, &owner, r);
+        relief_raised(img, &cells.id, r);
     }
-    owner
+    cells
 }
 
 /// Small flat shapes at every angle, `amount` 1 enough to hide the ground.
@@ -204,22 +218,36 @@ pub fn blades(
     // that is the blade showing the highest part of itself.
     let mut up = vec![0.0f32; (n * n) as usize];
     let mut shown = vec![shades[0]; (n * n) as usize];
-    for column in 0..columns {
-        for row in 0..rows {
-            let root = ((row as f32 + rng.next_f32()) * n as f32 / rows as f32) as i64;
-            let h = tall * (0.65 + 0.35 * rng.next_f32());
-            let bend = (lean + 0.5 * (rng.next_f32() - 0.5)) * h * 0.6;
-            for t in 0..h.round() as i64 {
-                let f = (t as f32 + 0.5) / h;
-                let x0 = (column * wide) as i64 + (bend * f * (PI * f / 2.0).sin()).round() as i64;
-                let shade = shades[((f * shades.len() as f32) as usize).min(shades.len() - 1)];
-                for x in x0..x0 + wide as i64 {
-                    let (x, y) = (x.rem_euclid(n as i64), (root - t).rem_euclid(n as i64));
-                    let i = (y * n as i64 + x) as usize;
-                    if t as f32 + 1.0 > up[i] {
-                        up[i] = t as f32 + 1.0;
-                        shown[i] = shade;
-                    }
+    let grow = |rng: &mut Rng| {
+        (0..columns)
+            .flat_map(|column| (0..rows).map(move |row| (column, row)))
+            .map(|(column, row)| {
+                let root = ((row as f32 + rng.next_f32()) * n as f32 / rows as f32) as i64;
+                let h = tall * (0.65 + 0.35 * rng.next_f32());
+                let bend = (lean + 0.5 * (rng.next_f32() - 0.5)) * h * 0.6;
+                (column * wide, root, h, bend)
+            })
+            .collect::<Vec<(u32, i64, f32, f32)>>()
+    };
+    let edge = 1.0 + rng.margin as f32;
+    let crosses = |(x, root, h, bend): &(u32, i64, f32, f32)| {
+        let (left, right) = (*x as f32 + bend.min(0.0), *x as f32 + bend.max(0.0));
+        *root as f32 <= *h + edge
+            || left < edge
+            || right + wide as f32 + edge > n as f32
+            || *root as f32 + edge > n as f32
+    };
+    for (at, root, h, bend) in join::placed(rng, grow, crosses) {
+        for t in 0..h.round() as i64 {
+            let f = (t as f32 + 0.5) / h;
+            let x0 = at as i64 + (bend * f * (PI * f / 2.0).sin()).round() as i64;
+            let shade = shades[((f * shades.len() as f32) as usize).min(shades.len() - 1)];
+            for x in x0..x0 + wide as i64 {
+                let (x, y) = (x.rem_euclid(n as i64), (root - t).rem_euclid(n as i64));
+                let i = (y * n as i64 + x) as usize;
+                if t as f32 + 1.0 > up[i] {
+                    up[i] = t as f32 + 1.0;
+                    shown[i] = shade;
                 }
             }
         }

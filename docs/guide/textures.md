@@ -37,7 +37,7 @@ The assistant is shown the tile laid 3×3, as a map lays it. A line or a spot at
 
 ## Get variants
 
-Ask for variants, such as "with 4 variants", to get the same material with its details moved: `grass.png`, `grass_1.png` and so on. A map can pick one per cell so the repeat is harder to see.
+Ask for variants, such as "with 4 variants", to get the same material with its details moved: `grass.png`, `grass_1.png` and so on. Let the map pick one per cell at random: any two join cleanly, and the repeat is much harder to see than with one tile. What crosses a tile's edge, such as a stone or a crack, is the same in every variant, so big shapes in small tiles still show some of it.
 
 ## Make edge tiles where two textures meet
 

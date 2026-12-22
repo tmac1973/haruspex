@@ -5,18 +5,62 @@
 //! makes a texture tile by construction rather than by repair — the seam pass
 //! the image model needs exists because its output does not.
 
+use super::join;
+
 /// SplitMix64: small, fast, and the same sequence on every platform, so a
 /// recipe and a seed always give the same pixels.
-pub struct Rng(u64);
+///
+/// A variant's also follows the first variant's numbers, for what the two
+/// must agree on ([`Rng::both`]).
+pub struct Rng {
+    state: u64,
+    first: Option<u64>,
+    /// How far in from the edges the two agree beyond the edge itself, in
+    /// pixels: a warp moves what lies there onto the edge.
+    pub margin: u32,
+}
 
 impl Rng {
     pub fn new(seed: u64) -> Self {
-        Rng(seed)
+        Rng {
+            state: seed,
+            first: None,
+            margin: 0,
+        }
+    }
+
+    pub fn state(&self) -> u64 {
+        self.state
+    }
+
+    /// Follow the first variant's numbers from where it was at `state`.
+    pub fn follow(&mut self, state: u64) {
+        self.first = Some(state);
+    }
+
+    /// The first variant's generator, where [`Rng::both`] has left it.
+    pub fn first(&self) -> Option<Rng> {
+        self.first.map(Rng::new)
+    }
+
+    /// What `f` draws from this variant's numbers, and what it drew from the
+    /// first's; None in the first itself. Within a layer, everything drawn
+    /// before a `both` has to be drawn with one, to keep the two in step.
+    pub fn both<T>(&mut self, f: impl Fn(&mut Rng) -> T) -> (T, Option<T>) {
+        let mut own = Rng::new(self.state);
+        let drawn = f(&mut own);
+        self.state = own.state;
+        let first = self.first().map(|mut first| {
+            let drawn = f(&mut first);
+            self.first = Some(first.state);
+            drawn
+        });
+        (drawn, first)
     }
 
     pub fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
@@ -91,17 +135,19 @@ pub fn fbm_shaped(
     octaves: u32,
     shape: impl Fn(f32) -> f32,
 ) -> Field {
-    let mut out = vec![0.0; (n * n) as usize];
-    let mut amp = 1.0;
-    for o in 0..octaves.clamp(1, 6) {
-        let layer = value_noise_xy(rng, n, cells.map(|c| (c.max(1) << o).min(n)));
-        for (v, l) in out.iter_mut().zip(layer) {
-            *v += amp * shape(l);
+    join::field(rng, n, |rng| {
+        let mut out = vec![0.0; (n * n) as usize];
+        let mut amp = 1.0;
+        for o in 0..octaves.clamp(1, 6) {
+            let layer = value_noise_xy(rng, n, cells.map(|c| (c.max(1) << o).min(n)));
+            for (v, l) in out.iter_mut().zip(layer) {
+                *v += amp * shape(l);
+            }
+            amp *= 0.5;
         }
-        amp *= 0.5;
-    }
-    normalize(&mut out);
-    out
+        normalize(&mut out);
+        out
+    })
 }
 
 /// Rounded lumps, highest in the middle of each: one to a cell, in 0..1.
@@ -161,19 +207,7 @@ pub fn blur(f: &[f32], n: u32, radius: u32) -> Field {
 
 /// Fractal value noise, rescaled to fill 0..1.
 pub fn fbm(rng: &mut Rng, n: u32, cells: u32, octaves: u32) -> Field {
-    let len = (n * n) as usize;
-    let mut out = vec![0.0; len];
-    let mut amp = 1.0;
-    for o in 0..octaves.clamp(1, 6) {
-        let c = (cells.max(1) << o).min(n);
-        let layer = value_noise(rng, n, c);
-        for (v, l) in out.iter_mut().zip(layer) {
-            *v += amp * l;
-        }
-        amp *= 0.5;
-    }
-    normalize(&mut out);
-    out
+    fbm_shaped(rng, n, [cells, cells], octaves, |v| v)
 }
 
 /// Stretch a field to exactly 0..1.
@@ -187,86 +221,88 @@ pub fn normalize(f: &mut [f32]) {
     }
 }
 
+/// How far apart two places are along one axis of a torus `size` around.
+fn wrap(d: f32, size: f32) -> f32 {
+    let d = d.abs();
+    d.min(size - d)
+}
+
+fn apart(a: (f32, f32), b: (f32, f32), size: f32) -> f32 {
+    let (dx, dy) = (wrap(a.0 - b.0, size), wrap(a.1 - b.1, size));
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The nearest and second-nearest of `pts` to `at`: their distances and places
+/// in the list.
+fn nearest(pts: &[(f32, f32)], at: (f32, f32), size: f32) -> [(f32, usize); 2] {
+    let (mut a, mut b) = ((f32::MAX, 0), (f32::MAX, 0));
+    for (k, p) in pts.iter().enumerate() {
+        let d = apart(at, *p, size);
+        if d < a.0 {
+            b = a;
+            a = (d, k);
+        } else if d < b.0 {
+            b = (d, k);
+        }
+    }
+    [a, b]
+}
+
+/// `c`² jittered points. A variant's are its own, but for those that shape the
+/// cells along the tile's edges.
+fn points(rng: &mut Rng, n: u32, c: usize) -> Vec<(f32, f32)> {
+    let size = n as f32;
+    let step = size / c as f32;
+    let (own, first) = rng.both(|rng| {
+        (0..c * c)
+            .map(|i| {
+                let (gx, gy) = ((i % c) as f32, (i / c) as f32);
+                ((gx + rng.next_f32()) * step, (gy + rng.next_f32()) * step)
+            })
+            .collect::<Vec<_>>()
+    });
+    let Some(first) = first else { return own };
+    let edge: Vec<_> = (0..n * n)
+        .filter(|i| join::from_edge(*i, n) <= rng.margin)
+        .map(|i| ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5))
+        .map(|at| (at, nearest(&first, at, size)))
+        .collect();
+    // An edge pixel's cell and gap come from its two nearest points: those
+    // stay, and no other may come nearer.
+    own.into_iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let free = edge
+                .iter()
+                .all(|(at, [a, b])| a.1 != k && b.1 != k && apart(*at, p, size) > b.0);
+            if free {
+                p
+            } else {
+                first[k]
+            }
+        })
+        .collect()
+}
+
 /// Distance to the nearest and second-nearest of `cells`² jittered points,
 /// measured on the torus. `f2 - f1` is small along the borders between cells,
 /// which is where cracks and mortar between cobbles go.
 pub fn worley(rng: &mut Rng, n: u32, cells: u32) -> (Field, Field) {
-    let c = cells.clamp(1, n) as usize;
-    let size = n as f32;
-    let step = size / c as f32;
-    let pts: Vec<(f32, f32)> = (0..c * c)
-        .map(|i| {
-            let (gx, gy) = ((i % c) as f32, (i / c) as f32);
-            ((gx + rng.next_f32()) * step, (gy + rng.next_f32()) * step)
-        })
-        .collect();
-    let wrap = |d: f32| {
-        let d = d.abs();
-        d.min(size - d)
-    };
-    let len = (n * n) as usize;
-    let (mut f1, mut f2) = (vec![0.0; len], vec![0.0; len]);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (mut a, mut b) = (f32::MAX, f32::MAX);
-            for &(qx, qy) in &pts {
-                let (dx, dy) = (wrap(px - qx), wrap(py - qy));
-                let d = (dx * dx + dy * dy).sqrt();
-                if d < a {
-                    b = a;
-                    a = d;
-                } else if d < b {
-                    b = d;
-                }
-            }
-            let i = (y * n + x) as usize;
-            f1[i] = a;
-            f2[i] = b;
-        }
-    }
+    let (f1, f2, _) = worley_ids(rng, n, cells);
     (f1, f2)
 }
 
 /// As [`worley`], also naming each pixel's nearest point, so the cells can
-/// be coloured and shaded one by one. Kept apart from `worley` so the layers
-/// that use that draw exactly what they always have.
+/// be coloured and shaded one by one.
 pub fn worley_ids(rng: &mut Rng, n: u32, cells: u32) -> (Field, Field, Vec<u32>) {
-    let c = cells.clamp(1, n) as usize;
-    let size = n as f32;
-    let step = size / c as f32;
-    let pts: Vec<(f32, f32)> = (0..c * c)
-        .map(|i| {
-            let (gx, gy) = ((i % c) as f32, (i / c) as f32);
-            ((gx + rng.next_f32()) * step, (gy + rng.next_f32()) * step)
-        })
-        .collect();
-    let wrap = |d: f32| {
-        let d = d.abs();
-        d.min(size - d)
-    };
+    let pts = points(rng, n, cells.clamp(1, n) as usize);
     let len = (n * n) as usize;
     let (mut f1, mut f2, mut ids) = (vec![0.0; len], vec![0.0; len], vec![0; len]);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (mut a, mut b, mut id) = (f32::MAX, f32::MAX, 0);
-            for (k, &(qx, qy)) in pts.iter().enumerate() {
-                let (dx, dy) = (wrap(px - qx), wrap(py - qy));
-                let d = (dx * dx + dy * dy).sqrt();
-                if d < a {
-                    b = a;
-                    a = d;
-                    id = k as u32;
-                } else if d < b {
-                    b = d;
-                }
-            }
-            let i = (y * n + x) as usize;
-            f1[i] = a;
-            f2[i] = b;
-            ids[i] = id;
-        }
+    for i in 0..n * n {
+        let at = ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+        let [a, b] = nearest(&pts, at, n as f32);
+        let i = i as usize;
+        (f1[i], f2[i], ids[i]) = (a.0, b.0, a.1 as u32);
     }
     (f1, f2, ids)
 }

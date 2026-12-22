@@ -5,13 +5,15 @@
 //! material and layers from a fixed set (`recipe.rs`), each periodic over the
 //! tile (`noise.rs`, `layers.rs`), so the result is flat, top-down, and tiles
 //! by construction. Variants are the same recipe at other seeds: the details
-//! move, the material does not, so any two can sit side by side.
+//! move and the material does not. What crosses an edge is the same in all of
+//! them (`join.rs`), so any two can sit side by side.
 //!
 //! Prototyped in `plan/misc_futures/phase-17-prototype/`.
 
 pub mod drawn;
 pub mod edit;
 pub mod guide;
+pub mod join;
 pub mod layers;
 pub mod mix;
 pub mod natural;
@@ -81,15 +83,14 @@ pub fn render(
             "Variants must be 1 to {MAX_VARIANTS}, not {variants}."
         ));
     }
-    Ok((0..variants)
-        .map(|k| {
-            let mut img = layers::draw(r, size, noise::variant_seed(seed, k));
-            if !palette.is_empty() {
-                quantize_to(&mut img, palette);
-            }
-            img
-        })
-        .collect())
+    let seeds = (0..variants).map(|k| noise::variant_seed(seed, k));
+    let mut tiles = layers::draw_variants(r, size, seeds);
+    if !palette.is_empty() {
+        tiles
+            .iter_mut()
+            .for_each(|img| _ = quantize_to(img, palette));
+    }
+    Ok(tiles)
 }
 
 #[cfg(test)]

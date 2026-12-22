@@ -95,3 +95,8 @@ Revert the commit. The measure is advice, so nothing depends on it.
   usual choice. What repeats is said of a first draw only, and a redraw's
   result says to keep it after three changes. Then 8 of 8 sessions finished in
   5 calls or fewer.
+- Added after Tim saw the sheet: any two variants of a texture now join. Each
+  used to wrap onto itself only, so mixed on a map they cut stones and cracks
+  in half. What crosses an edge is now the first variant's in all of them
+  (`join.rs`). First variants draw as before; the others changed, so the
+  prototype pixel record was rewritten for those.

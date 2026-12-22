@@ -6,8 +6,11 @@
 //! only when jitter is asked for, so a recipe without it consumes the same
 //! numbers it always has and draws the same pixels.
 
+use std::collections::HashMap;
+
 use image::{Rgba, RgbaImage};
 
+use super::join::Cells;
 use super::noise::Rng;
 
 /// A pixel in no cell: mortar, a seam, or the background.
@@ -90,19 +93,34 @@ pub fn relief_cut(img: &mut RgbaImage, groove: &[bool], relief: f32) {
 }
 
 /// Each cell a little lighter or darker than its colour, one factor per id.
-pub fn jitter_cells(img: &mut RgbaImage, cells: &[u32], jitter: f32, rng: &mut Rng) {
-    let mut factors = std::collections::HashMap::new();
-    let n = img.width();
-    for y in 0..n {
-        for x in 0..n {
-            let id = cells[(y * n + x) as usize];
-            if id == NONE {
-                continue;
-            }
-            let f = *factors
-                .entry(id)
+/// `first` is the first variant's cells, for any variant after it.
+pub fn jitter_cells(
+    img: &mut RgbaImage,
+    cells: &Cells,
+    first: Option<&[u32]>,
+    jitter: f32,
+    rng: &mut Rng,
+) {
+    let factors = |ids: &[u32], rng: &mut Rng| {
+        let mut factors = HashMap::new();
+        for id in ids.iter().filter(|id| **id != NONE) {
+            factors
+                .entry(*id)
                 .or_insert_with(|| 1.0 + jitter * JITTER * (2.0 * rng.next_f32() - 1.0));
-            map(img, x, y, |v| v * f);
+        }
+        factors
+    };
+    let theirs = match (first, rng.first()) {
+        (Some(ids), Some(mut rng)) => factors(ids, &mut rng),
+        _ => HashMap::new(),
+    };
+    let own = factors(&cells.id, rng);
+    let n = img.width();
+    for (i, id) in (0u32..).zip(&cells.id) {
+        if *id != NONE {
+            let shared = cells.first(*id).and_then(|id| theirs.get(&id));
+            let f = shared.unwrap_or(&own[id]);
+            map(img, i % n, i / n, |v| v * f);
         }
     }
 }
