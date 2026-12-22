@@ -322,6 +322,35 @@ pub fn worley_ids(rng: &mut Rng, n: u32, cells: u32) -> (Field, Field, Vec<u32>)
     (f1, f2, ids)
 }
 
+/// [`worley`]'s cells for a formula: a random value to each, and how far into
+/// its cell each pixel is, 0 on the border and near 1 in the middle.
+pub fn cell_values(rng: &mut Rng, n: u32, cells: u32) -> (Field, Field) {
+    let (f1, f2, ids) = worley_ids(rng, n, cells);
+    let (own, first) = rng.both(|rng| {
+        (0..cells * cells)
+            .map(|_| rng.next_f32())
+            .collect::<Vec<_>>()
+    });
+    // A cell along the edge is the first variant's, and so is its value.
+    let mut values = own;
+    for (i, id) in (0u32..).zip(&ids) {
+        if let (Some(first), true) = (&first, join::from_edge(i, n) <= rng.margin) {
+            values[*id as usize] = first[*id as usize];
+        }
+    }
+    let across = n as f32 / cells as f32;
+    let edge = f1.iter().zip(&f2).map(|(a, b)| (b - a) / across);
+    (
+        ids.iter().map(|id| values[*id as usize]).collect(),
+        edge.map(|v| v.min(1.0)).collect(),
+    )
+}
+
+/// Turns soft noise into ridges: light lines on dark.
+pub fn ridge(v: f32) -> f32 {
+    (1.0 - (2.0 * v - 1.0).abs()).powi(2)
+}
+
 /// Split `n` pixels into `count` cells that partition it exactly, so a
 /// pattern of cells repeats with the tile. Returns (cell index, offset within
 /// the cell) for pixel `x`.

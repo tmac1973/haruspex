@@ -7,4 +7,4 @@ export type Mask = { "in": "gaps", of: number, invert?: boolean, } | { "in": "ce
 /**
  * How far a patch fades at its edge.
  */
-soft?: number, invert?: boolean, };
+soft?: number, invert?: boolean, } | { "in": "expr", value: string, invert?: boolean, };

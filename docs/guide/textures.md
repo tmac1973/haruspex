@@ -15,6 +15,8 @@ The presets are asphalt, autumn leaves, cobbles, cracked earth, dark planks, dir
 
 It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, pebbles, fallen leaves, petals and twigs, sand ripples, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in. A layer can be faint, darken or lighten what is under it, bend out of line, or keep to one part of the tile, such as moss only between the stones or gold on a third of the tiles.
 
+For a pattern none of those cover, such as woven wicker or dragon scales, the assistant writes a short formula. It is made only of parts that repeat, so it tiles too.
+
 It draws flat surfaces only: no objects, signs or doors. Ask for those as sprites, which need an image model; see the `images` page.
 
 ## Change a texture you have

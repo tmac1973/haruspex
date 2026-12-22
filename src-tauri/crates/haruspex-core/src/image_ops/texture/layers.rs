@@ -6,12 +6,13 @@
 
 use image::{Rgba, RgbaImage};
 
+use super::expr::{self, Inputs};
 use super::join::{self, Cells};
 use super::mix::Area;
 use super::natural;
 use super::noise::{
-    blur, cell_len, cell_of, count_for, fbm, fbm_shaped, lumps, normalize, variant_seed, worley,
-    worley_ids, Field, Rng,
+    blur, cell_len, cell_of, count_for, fbm, fbm_shaped, lumps, normalize, ridge, variant_seed,
+    worley, worley_ids, Field, Rng,
 };
 use super::recipe::{parse_color, Axis, BaseLayer, BaseNoise, Layer, TextureRecipe, DESIGN_SIZE};
 use super::shade::{jitter_cells, relief_cut, relief_raised, NONE};
@@ -56,9 +57,7 @@ fn lone_base_field(rng: &mut Rng, n: u32, b: &BaseLayer) -> Field {
     };
     let mut field = match b.noise.unwrap_or(BaseNoise::Soft) {
         BaseNoise::Soft => fbm_shaped(rng, n, cells, octaves, |v| v),
-        BaseNoise::Ridged => fbm_shaped(rng, n, cells, octaves, |v| {
-            (1.0 - (2.0 * v - 1.0).abs()).powi(2)
-        }),
+        BaseNoise::Ridged => fbm_shaped(rng, n, cells, octaves, ridge),
         BaseNoise::Billow => fbm_shaped(rng, n, cells, octaves, |v| (2.0 * v - 1.0).abs().sqrt()),
         BaseNoise::Cellular => {
             let mut f = lumps(rng, n, cells);
@@ -679,6 +678,29 @@ fn layer(img: &mut RgbaImage, rng: &mut Rng, l: &Layer, first: Option<&[u32]>) -
             natural::blades(img, rng, colors, *density, *height, lean.unwrap_or(0.0));
             None
         }
+        Layer::Expr { value, ramp, cover } => {
+            let from = Inputs::new(rng, img);
+            let ramp: Vec<[u8; 3]> = ramp.iter().map(|c| rgb(c)).collect();
+            // `validate` refuses a formula that can't be read; one that got
+            // past it draws nothing.
+            let drawn = |f: &str| expr::parse(f).map(|e| e.draw(&from)).ok();
+            let value = drawn(value)?;
+            let cover = match cover {
+                Some(cover) => Some(drawn(cover)?),
+                None => None,
+            };
+            for (i, v) in (0u32..).zip(&value) {
+                let shows = cover.as_ref().map_or(1.0, |c| c[i as usize]);
+                // How much shows is left in the alpha, for `LayerMix::lay`.
+                let alpha = (shows * 255.0).round() as u8;
+                if alpha > 0 {
+                    let shade = (v * ramp.len() as f32) as usize;
+                    let [r, g, b] = ramp[shade.min(ramp.len() - 1)];
+                    img.put_pixel(i % n, i / n, Rgba([r, g, b, alpha]));
+                }
+            }
+            None
+        }
     }
 }
 
@@ -741,7 +763,8 @@ fn draw_one(r: &TextureRecipe, n: u32, seed: u64, first: Option<&First>) -> (Rgb
             drawn.cells.push(cells.as_ref().map(|c| c.id.clone()));
             cells
         };
-        let area = match entry.mix.is_plain() {
+        let part_shown = matches!(entry.layer, Layer::Expr { cover: Some(_), .. });
+        let area = match entry.mix.is_plain() && !part_shown {
             true => paint(&mut img).map(Area::whole),
             false => {
                 let own = |seed: u64| variant_seed(seed, MIX_SEEDS + i);

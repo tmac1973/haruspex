@@ -308,7 +308,9 @@ impl NativeTool for DrawTextureTool {
                  textures for kit.texture() in a 3D build module. Or a transition set, the 16 \
                  edge tiles where two of your textures meet. It draws surfaces, not objects. \
                  Start from a preset or a texture you drew, and pass changes for what should \
-                 differ; or write a recipe, after a call with guide: true. Presets: {}.",
+                 differ. For a material no preset is close to, write a recipe, after a call with \
+                 guide: true: it has layers for most surfaces, and formulas for patterns such as \
+                 wicker, scales or cloth. Presets: {}.",
                 preset_names().join(", ")
             ),
             json!({
