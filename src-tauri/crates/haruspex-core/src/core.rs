@@ -571,11 +571,15 @@ impl HaruspexCore {
         );
         // A job's turn names the helpers it uses, and gets them whatever the
         // switch says; any other turn gets a helper only while it is on.
+        // The Shell has no helpers: the switches of the two tools it shares
+        // with Code are Code's.
+        let shell = config.profile == crate::tools::ToolModeProfile::Shell;
         let named = |name: &str| {
-            config
-                .tool_allowlist
-                .as_ref()
-                .is_some_and(|allow| allow.contains(name))
+            (shell && matches!(name, "draw_texture" | "make_asset"))
+                || config
+                    .tool_allowlist
+                    .as_ref()
+                    .is_some_and(|allow| allow.contains(name))
                 || config
                     .override_tools
                     .as_ref()

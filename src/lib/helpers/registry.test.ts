@@ -11,6 +11,7 @@ import {
 	helpers,
 	registerHelper,
 	sessionHelpers,
+	storedHelperIds,
 	type HelperDef
 } from './registry';
 
@@ -99,16 +100,44 @@ describe('the helper registry', () => {
 		expect(helperOn(startsOn.id)).toBe(true);
 	});
 
+	it('stores what a followsSettings helper is, and only that it is on for the rest', () => {
+		expect(storedHelperIds(new Set([def.id]))).toEqual(['-textures', '-assets', def.id]);
+		expect(storedHelperIds(new Set(['3d', 'textures']))).toEqual(['3d', 'textures', '-assets']);
+	});
+
 	it('gives a session its stored ids, or the switched-on ones when it has none', () => {
 		expect(sessionHelpers(null)).not.toContain(def);
-		expect(sessionHelpers([def.id, 'gone'])).toEqual([def]);
+		expect(sessionHelpers([def.id, 'gone', '-textures', '-assets'])).toEqual([def]);
 		setCodeHelper(def.id, true);
 		expect(sessionHelpers(undefined)).toContain(def);
-		expect(sessionHelpers([])).toEqual([]);
+		expect(sessionHelpers([])).not.toContain(def);
 	});
 
 	it('marks a writing helper’s tools as write tools', () => {
 		expect(isCodeWriteTool(TOOL)).toBe(true);
+	});
+});
+
+/** `settings_gates.rs` is held to the same table. */
+describe('a followsSettings helper', () => {
+	const on = (stored: string[] | null) => sessionHelpers(stored).some((h) => h.id === 'textures');
+	// The session's list; on while Settings is on; on while it is off.
+	const table: [string[] | null, boolean, boolean][] = [
+		[null, true, false],
+		[['3d'], true, false],
+		[['textures'], true, true],
+		[['-textures'], false, false],
+		[[], true, false]
+	];
+
+	afterEach(() => setCodeHelper('textures', true));
+
+	it.each(table)('with the list %j', (stored, whenOn, whenOff) => {
+		expect(on(stored)).toBe(whenOn);
+		setCodeHelper('textures', true);
+		expect(on(stored)).toBe(whenOn);
+		setCodeHelper('textures', false);
+		expect(on(stored)).toBe(whenOff);
 	});
 });
 

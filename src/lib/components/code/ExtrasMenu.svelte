@@ -6,7 +6,12 @@
 	 * work to. Hidden while neither has any entries. Applies from the next turn.
 	 */
 	import type { BackendOverride } from '#lib/api.ts';
-	import { helpers, sessionHelpers } from '#lib/helpers/registry.ts';
+	import {
+		helpers,
+		sessionHelpers,
+		storedHelperIds,
+		type HelperDef
+	} from '#lib/helpers/registry.ts';
 	import '#lib/helpers/index.ts';
 	import { codeSessionMcpServers } from '#lib/agent/tools/_mcpNames.ts';
 	import { mcpState } from '#lib/stores/mcpServers.svelte.ts';
@@ -28,10 +33,22 @@
 	// Read live so the menu follows Settings → Code and Settings → MCP servers.
 	const settings = $derived(getLiveSettings());
 	const helperList = helpers();
-	const helpersOn = $derived.by(() => {
+	/** What the session chose, even a helper that can't work yet. */
+	const helpersChosen = $derived.by(() => {
 		void settings;
 		return new Set(sessionHelpers(session.helpers ?? null).map((h) => h.id));
 	});
+	/** The helpers that can't work yet, each with what it needs. */
+	const helpersMissing = $derived.by(() => {
+		void settings;
+		return new Map(
+			helperList.flatMap((h) => {
+				const missing = h.missing?.();
+				return missing ? [[h.id, missing] as const] : [];
+			})
+		);
+	});
+	const helpersOn = $derived(new Set([...helpersChosen].filter((id) => !helpersMissing.has(id))));
 	const mcpList = $derived.by(() => {
 		void settings;
 		return [...startableMcpServers()].sort((a, b) => a.label.localeCompare(b.label));
@@ -83,10 +100,18 @@
 	}
 
 	function toggleHelper(id: string, on: boolean) {
-		const next = helperList
-			.filter((h) => (h.id === id ? on : helpersOn.has(h.id)))
-			.map((h) => h.id);
-		void store(next);
+		void store(
+			storedHelperIds(
+				new Set(
+					helperList.filter((h) => (h.id === id ? on : helpersChosen.has(h.id))).map((h) => h.id)
+				)
+			)
+		);
+	}
+
+	function helperTitle(h: HelperDef): string {
+		if (h.writes && session.readOnly) return 'This session is read-only.';
+		return helpersMissing.get(h.id) ?? h.tooltip;
 	}
 
 	async function storeMcp(ids: string[] | null) {
@@ -137,18 +162,17 @@
 		{#if open}
 			<div class="panel" role="dialog" aria-label="Extras">
 				{#if helperList.length > 0}
-					<div class="heading" title="Tools that run without a model (Settings → Code → Helpers).">
+					<div class="heading" title="Tools for this session's agent (Settings → Code → Helpers).">
 						Helpers
 					</div>
 					{#each helperList as h (h.id)}
-						<label
-							class="item"
-							title={h.writes && session.readOnly ? 'This session is read-only.' : h.tooltip}
-						>
+						<label class="item" title={helperTitle(h)}>
 							<input
 								type="checkbox"
 								checked={helpersOn.has(h.id)}
-								disabled={session.busy || (h.writes && session.readOnly)}
+								disabled={session.busy ||
+									(h.writes && session.readOnly) ||
+									helpersMissing.has(h.id)}
 								onchange={(ev) => toggleHelper(h.id, ev.currentTarget.checked)}
 							/>
 							<span>{h.label}</span>
@@ -275,6 +299,11 @@
 		border-radius: 5px;
 		font-size: 0.8rem;
 		cursor: pointer;
+	}
+
+	.item:has(input:disabled) {
+		opacity: 0.55;
+		cursor: default;
 	}
 
 	.item:hover {

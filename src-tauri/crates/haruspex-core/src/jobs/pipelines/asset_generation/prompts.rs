@@ -1,6 +1,4 @@
-//! The asset job's prompts. Ports
-//! `src/lib/agent/jobs/types/asset-generation/prompts.ts`; every string is
-//! the TypeScript's, byte for byte.
+//! The asset job's prompts.
 
 use std::collections::HashMap;
 

@@ -93,8 +93,7 @@ const ALLOWLIST_ONLY_CATEGORIES: ReadonlySet<string> = new Set([
 	'audit',
 	'planning',
 	'coding',
-	'memory',
-	'job'
+	'memory'
 ]);
 
 export interface ToolFilterOpts {
@@ -168,6 +167,16 @@ export function helperToolOffered(name: string, helper: HelperDef, opts: ToolFil
 	return isCodeTab(opts) && opts.helpers.has(helper.id) && !(helper.writes && opts.codeReadOnly);
 }
 
+/**
+ * Whether `make_asset` is offered: an image model, someone there, and a
+ * session that may write. The Code tab has it by its helper; the Shell with
+ * Full access, which has no helpers, has it always.
+ */
+function makeAssetOffered(opts: ToolFilterOpts): boolean {
+	if (!opts.codeMode || !opts.imageGeneration || opts.codeReadOnly) return false;
+	return opts.shellMode || opts.helpers.has('assets');
+}
+
 export function shouldIncludeShellTool(reg: ToolRegistration, opts: ToolFilterOpts): boolean {
 	const name = reg.schema.function.name;
 	if (reg.category === 'exec') return false;
@@ -198,7 +207,7 @@ export function shouldIncludeCodeTool(reg: ToolRegistration, opts: ToolFilterOpt
 	if (reg.requiresVision && !opts.visionSupported) return false;
 	if (opts.codeReadOnly && isCodeWriteTool(name)) return false;
 	if (CODE_TOOLS.has(name)) return true;
-	if (reg.category === 'interaction' || name === 'make_asset') return opts.interactive;
+	if (reg.category === 'interaction') return opts.interactive;
 	if (SHELL_INTERACTIVE_TOOLS.has(name)) return opts.shellMode;
 	if (reg.category === 'desktop') return opts.screenCapture;
 	if (reg.category === 'notebooks') return opts.notebooks;
@@ -228,7 +237,7 @@ const CHAT_CATEGORY_GATES: Readonly<Record<string, (opts: ToolFilterOpts) => boo
 export function shouldIncludeChatTool(reg: ToolRegistration, opts: ToolFilterOpts): boolean {
 	const name = reg.schema.function.name;
 	if (reg.category === 'exec' || ALLOWLIST_ONLY_CATEGORIES.has(reg.category)) return false;
-	if (CODE_ONLY_FS.has(name) || name === 'make_asset') return false;
+	if (CODE_ONLY_FS.has(name)) return false;
 	if (name === 'email_compose' && !opts.sendableEmail) return false;
 	if (opts.deepResearch && name === 'fetch_url') return false;
 	if (!opts.visionSupported && reg.requiresVision) return false;
@@ -249,6 +258,7 @@ function shouldIncludeCrossMode(reg: ToolRegistration, opts: ToolFilterOpts): bo
 		return !!opts.taskOwner && opts.interactive && getTasks(opts.taskOwner).length > 0;
 	}
 	const name = reg.schema.function.name;
+	if (name === 'make_asset') return makeAssetOffered(opts);
 	const helper = helperForTool(name);
 	if (helper) {
 		if (!opts.visionSupported && reg.requiresVision) return false;

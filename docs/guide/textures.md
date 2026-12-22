@@ -13,7 +13,11 @@ In the Code tab, or the Shell assistant with Full access, ask for something like
 
 It can draw noise, cracks, stains, moss, bricks, wooden planks, cobbles, hex and herringbone paving, floor tiles, raised plates, grass, water ripples and painted lines. Bricks, stones, planks and patches can look raised, lit from the top left, and cracks can look cut in.
 
-It draws flat surfaces only: no objects, signs or doors. Ask for those as sprites, which need an image backend; see the `images` page.
+It draws flat surfaces only: no objects, signs or doors. Ask for those as sprites, which need an image model; see the `images` page.
+
+## Switch it off for a session
+
+In the Code tab, untick **Textures** in the session's **Extras** menu, and the agent has no texture tool from the next message. Settings → Code → Helpers → Textures is the switch other sessions follow. The Shell assistant and jobs don't use it.
 
 ## Check sprites show up on it
 

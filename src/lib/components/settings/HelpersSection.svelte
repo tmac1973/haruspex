@@ -8,7 +8,7 @@
 	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { helpers, type HelperDef } from '#lib/helpers/registry.ts';
 	import '#lib/helpers/index.ts';
-	import { getSettings, setCodeHelper } from '#lib/stores/settings.ts';
+	import { getLiveSettings, getSettings, setCodeHelper } from '#lib/stores/settings.ts';
 
 	const list = helpers();
 	let on = $state<Record<string, boolean>>({ ...getSettings().codeHelpers });
@@ -16,6 +16,12 @@
 	/** The switch's state: the stored choice, else the helper's default. */
 	function checked(h: HelperDef): boolean {
 		return on[h.id] ?? h.defaultOn === true;
+	}
+
+	/** What the helper can't work without, when that isn't set up; else null. */
+	function missing(h: HelperDef): string | null {
+		void getLiveSettings();
+		return h.missing?.() ?? null;
 	}
 
 	function toggle(id: string, value: boolean) {
@@ -27,10 +33,12 @@
 <section class="settings-section">
 	<h2>Helpers</h2>
 	{#each list as h (h.id)}
-		<label class="toggle-row" title={h.tooltip}>
+		{@const needs = missing(h)}
+		<label class="toggle-row" title={needs ?? h.tooltip}>
 			<input
 				type="checkbox"
-				checked={checked(h)}
+				checked={checked(h) && !needs}
+				disabled={needs !== null}
 				onchange={(e) => toggle(h.id, e.currentTarget.checked)}
 			/>
 			<span><strong>{h.label}</strong> — {h.summary}</span>
@@ -51,7 +59,7 @@
 		class="help"
 		title="A session can change these for itself in its header's Extras menu; until then it follows these switches."
 	>
-		Tools the agent runs without a model, such as rendering a 3D model to check it.
+		Extra tools for the agent, such as rendering a 3D model to check it.
 	</p>
 </section>
 

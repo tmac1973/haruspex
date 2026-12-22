@@ -1,4 +1,3 @@
-import { textureFiles, transitionFiles } from '#lib/assets/texture.ts';
 import type { ToolRegistration, ToolExecOutput, ToolContext } from '#lib/agent/tools/types.ts';
 import { toolResult, toolError } from '#lib/agent/tools/types.ts';
 import { coerceArgsToSchema } from '#lib/agent/tools/_coerce.ts';
@@ -36,7 +35,7 @@ function backendRefusal(off: boolean, offText: string, what: string, ctx: ToolCo
 function generationRefusal(reg: ToolRegistration, ctx: ToolContext): string | null {
 	const s = getSettings();
 	if (reg.category === 'image') {
-		if (imageEntries().length === 0 && reg.schema.function.name !== 'make_asset') {
+		if (imageEntries().length === 0) {
 			return 'Image generation is not set up. The user can add an image model in Settings → Image generation.';
 		}
 		if (!ctx.interactive) {
@@ -161,7 +160,7 @@ async function runWithWriteGuard(
 	if (!guard) return reg.execute(coerced, ctx);
 	const refusal = await guard.acquire();
 	if (refusal) return toolResult(toolError(refusal));
-	const named = namedFiles(name, coerced);
+	const named = namedFiles(coerced);
 	await guard.beforeWrite?.(named);
 	const before = new Set(ctx.filesWrittenThisTurn);
 	const out = await reg.execute(coerced, ctx);
@@ -213,11 +212,7 @@ export async function executeTool(
  * The files a write tool's arguments name, before it runs: what a file
  * checkpoint saves. A tool that picks its own path is seen only afterwards.
  */
-export function namedFiles(name: string, args: Record<string, unknown>): string[] {
-	if (name === 'make_asset' && typeof args.path === 'string') {
-		if (args.kind === 'transition') return transitionFiles(args.path);
-		if (args.kind === 'texture') return textureFiles(args.path, args.variants);
-	}
+export function namedFiles(args: Record<string, unknown>): string[] {
 	return ['path', 'from', 'to']
 		.map((k) => args[k])
 		.filter((v): v is string => typeof v === 'string' && v.trim() !== '');
@@ -234,9 +229,7 @@ function changedFiles(
 		return out.result.startsWith('Edited ') && typeof args.path === 'string' ? [args.path] : [];
 	}
 	if (name === 'make_asset') {
-		if (!out.result.startsWith('Wrote ') || typeof args.path !== 'string') return [];
-		if (args.kind === 'transition') return transitionFiles(args.path);
-		return args.kind === 'texture' ? textureFiles(args.path, args.variants) : [args.path];
+		return out.result.startsWith('Wrote ') && typeof args.path === 'string' ? [args.path] : [];
 	}
 	return [...after].filter((p) => !before.has(p));
 }
@@ -258,6 +251,7 @@ export function coerceCallArguments(
 export function getDisplayLabel(name: string, args: Record<string, unknown>): string {
 	const call = resolveCall(name, args);
 	const reg = getTool(call.name);
-	if (!reg) return JSON.stringify(args).slice(0, 60);
+	// A tool only core has (`draw_texture`): the file it names says enough.
+	if (!reg) return typeof args.path === 'string' ? args.path : JSON.stringify(args).slice(0, 60);
 	return reg.displayLabel(call.args);
 }

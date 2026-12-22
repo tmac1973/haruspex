@@ -1,17 +1,17 @@
 ---
 title: Helpers
-description: Helpers in the Code tab — tools the coding agent runs without a model. Search finds code from a plain-words question, 3D builds and checks a 3D model, Web preview shows a page in a window.
+description: Helpers in the Code tab — tools the coding agent has or hasn't, by session. Search finds code, 3D builds and checks a 3D model, Web preview shows a page, Textures and Sprites and icons make game art.
 ---
 
 # Helpers
 
-A helper is a tool the Code tab's agent runs with no model behind it (the 3D delegate is the one exception). It does one job the agent can't do well by itself, such as looking at a 3D model it made, and hands back what it found.
+A helper is a tool the Code tab's agent runs with no model behind it (bar the 3D delegate and Sprites and icons). It does one job the agent can't do well by itself, such as looking at a 3D model it made, and hands back what it found.
 
 ## Turn a helper on
 
-Settings → Code → Helpers has a switch for each helper, all off but Web preview. A session follows these switches until you change its own: **Extras: N** in the session's header lists the helpers with a checkbox each, and **Use defaults** goes back to the switches. A change applies from the next message. Hover a helper for what it does.
+Settings → Code → Helpers has a switch for each helper. **Web preview**, **Textures** and **Sprites and icons** start on. A session follows these switches until you change its own: **Extras: N** in the session's header lists the helpers with a checkbox each, and **Use defaults** goes back to the switches. A change applies from the next message. Hover a helper for what it does.
 
-Helpers work in the Code tab only. The 3D helper needs a session that can write; Search and Web preview also work read-only.
+Helpers work in the Code tab only. Search and Web preview also work in a read-only session; the others need one that can write.
 
 ## The Search helper
 
@@ -27,14 +27,7 @@ Set the reranker on the Search row (Settings → Code → Helpers → Search): t
 
 ## The 3D helper
 
-Ask for a 3D asset as usual ("make a low-poly mana potion for my Godot game"). The agent writes a short Three.js file that builds the model and calls the helper's `check_3d` tool on it. The helper builds it hidden in the app, saves it as a `.glb` beside the file, and gives the agent:
-
-- **a render sheet**: front, right, back, left, top and three-quarter views over a floor grid, with the height marked;
-- **size**: width, height and depth in metres, and where the feet sit;
-- **parts**: each named part, with parts that float free or hide inside others;
-- **problems**: faces that vanish from behind or point inward, missing normals, big textures;
-- **materials**;
-- **clips**: for each animation clip, whether it goes through or off the floor, parts pass into others or come away, feet slide, knees or elbows bend the wrong way, how far its key pose reaches, and how far it ends from where it started.
+Ask for a 3D asset as usual ("make a low-poly mana potion for my Godot game"). The agent writes a short Three.js file that builds the model and calls the helper's `check_3d` tool on it. The helper builds it hidden in the app, saves it as a `.glb` beside the file, and gives the agent a render sheet of it from every side, its size and parts, and what's wrong with its faces, materials and clips.
 
 The agent can also ask to see one clip moving: eight frames from the side and the front, then all of them overlaid with trails of the parts that move most.
 
@@ -58,9 +51,18 @@ Set **Delegate to** on the 3D row (Settings → Code → Helpers → 3D) and the
 
 Its `show_preview` tool opens an HTML page from the session's folder in a preview window that reloads as the page's files change. See the `web-preview` page.
 
+## The Textures helper
+
+Its `draw_texture` tool draws tiling ground, floor and wall textures by code, and the edge tiles where two meet. It needs no image model. See the `textures` page.
+
+## The Sprites and icons helper
+
+Its `make_asset` tool makes sprites, icons and pictures for the project with your image model. Until you add one in Settings → Image generation, its box is greyed out. See the `images` page.
+
+Switching either off leaves the Shell assistant and jobs as they were.
+
 ## What it doesn't do
 
-- No model, bar the 3D delegate: a helper can't make anything on its own.
 - It doesn't check a Three.js app with its own renderer.
 - Search matches words, not meaning or code structure: it knows nothing of calls, types or imports, and a question worded unlike the code can miss.
 - It can't tell whether a motion looks good, only what's physically wrong. You can play the clips in the file's 3D view (**Animation**).

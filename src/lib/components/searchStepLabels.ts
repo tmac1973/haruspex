@@ -38,7 +38,8 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 	fs_edit_text: 'Editing',
 	fetch_url_images: 'Scanning page for images',
 	fs_download_url: 'Downloading',
-	check_3d: 'Checking 3D'
+	check_3d: 'Checking 3D',
+	draw_texture: 'Drawing texture'
 };
 
 /** Human-readable label for a running/done tool step. */

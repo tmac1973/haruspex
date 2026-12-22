@@ -37,11 +37,7 @@ function fake(name: string, properties: Record<string, unknown> = {}): void {
 fake('fs_edit_text', { path: { type: 'string' } });
 fake('fs_write_text', { path: { type: 'string' } });
 fake('fs_move', { from: { type: 'string' }, to: { type: 'string' } });
-fake('make_asset', {
-	kind: { type: 'string' },
-	path: { type: 'string' },
-	variants: { type: 'integer' }
-});
+fake('make_asset', { kind: { type: 'string' }, path: { type: 'string' } });
 fake('test_counts', { n: { type: 'integer' }, on: { type: 'boolean' } });
 registerToolAlias('test_retired_counts', 'test_counts', (a) => ({ n: a.count }));
 
@@ -62,28 +58,10 @@ beforeEach(() => runs.clear());
 
 describe('namedFiles', () => {
 	it('takes path, from and to, skipping blanks and non-strings', () => {
-		expect(namedFiles('fs_write_text', { path: 'a.txt', content: 'x' })).toEqual(['a.txt']);
-		expect(namedFiles('fs_move', { from: 'a.txt', to: 'b/a.txt' })).toEqual(['a.txt', 'b/a.txt']);
-		expect(namedFiles('fs_move', { from: '  ', to: 7 })).toEqual([]);
-		expect(namedFiles('fs_delete', {})).toEqual([]);
-	});
-
-	it('names every file a make_asset texture or transition will write', () => {
-		expect(namedFiles('make_asset', { kind: 'texture', path: 'tiles/g.png', variants: 3 })).toEqual(
-			['tiles/g.png', 'tiles/g_1.png', 'tiles/g_2.png']
-		);
-		expect(namedFiles('make_asset', { kind: 'texture', path: 'g.png' })).toEqual(['g.png']);
-		expect(namedFiles('make_asset', { kind: 'transition', path: 'tiles/edge.png' })).toEqual([
-			'tiles/edge.png',
-			'tiles/edge.json'
-		]);
-		expect(namedFiles('make_asset', { kind: 'sprite', path: 's.png' })).toEqual(['s.png']);
-	});
-
-	it('only expands make_asset, not another tool with a kind', () => {
-		expect(namedFiles('fs_write_text', { kind: 'texture', path: 'g.png', variants: 3 })).toEqual([
-			'g.png'
-		]);
+		expect(namedFiles({ path: 'a.txt', content: 'x' })).toEqual(['a.txt']);
+		expect(namedFiles({ from: 'a.txt', to: 'b/a.txt' })).toEqual(['a.txt', 'b/a.txt']);
+		expect(namedFiles({ from: '  ', to: 7 })).toEqual([]);
+		expect(namedFiles({})).toEqual([]);
 	});
 });
 
@@ -105,17 +83,10 @@ describe('the files a write reports as changed', () => {
 	});
 
 	it('takes a make_asset\'s files from its arguments once it says "Wrote"', async () => {
-		const cases: [Record<string, unknown>, string[]][] = [
-			[{ kind: 'sprite', path: 's.png' }, ['s.png']],
-			[{ kind: 'texture', path: 'g.png', variants: 2 }, ['g.png', 'g_1.png']],
-			[{ kind: 'transition', path: 'e.png' }, ['e.png', 'e.json']]
-		];
+		const made = guard();
 		runs.set('make_asset', () => toolResult('Wrote it.'));
-		for (const [args, files] of cases) {
-			const g = guard();
-			await executeTool('make_asset', args, context(g));
-			expect(g.changed).toHaveBeenCalledWith(files);
-		}
+		await executeTool('make_asset', { kind: 'sprite', path: 's.png' }, context(made));
+		expect(made.changed).toHaveBeenCalledWith(['s.png']);
 		const g = guard();
 		runs.set('make_asset', () => toolResult('Error: Could not make it: busy'));
 		await executeTool('make_asset', { kind: 'sprite', path: 's.png' }, context(g));

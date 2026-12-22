@@ -146,6 +146,19 @@ pub struct CodeFileChange {
     pub after: Option<String>,
 }
 
+/// What a file held before a tool wrote it, or after: enough to tell whether
+/// it changed, and its text when a diff can show it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    text: Option<String>,
+    /// What tells a file with no text to show (a picture, a model, a very
+    /// long text) from another: its hash, or for a huge one its size and time.
+    stamp: Option<String>,
+}
+
+/// The largest file hashed to see whether it changed.
+const MAX_HASH_BYTES: u64 = 64 * 1024 * 1024;
+
 /// What a tool call writes, as far as its name and arguments say.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Writes {
@@ -177,6 +190,10 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
                 Writes::Files(paths)
             }
         }
+        "draw_texture" => match crate::tools::native::draw_texture::files_of(args) {
+            files if files.is_empty() => Writes::Nothing,
+            files => Writes::Files(files),
+        },
         "check_3d" => check_3d_writes(args).map_or(Writes::Nothing, |f| Writes::Files(vec![f])),
         "run_command" => match text("command") {
             Some(command) if !super::read_only_command::is_read_only_command(&command) => {
@@ -292,14 +309,38 @@ impl TurnWriteGuard {
         Ok(())
     }
 
-    /// The text of the file a tool names, when it is one a diff can show.
-    fn text_of(&self, path: &str) -> Option<String> {
-        let resolved = crate::tools::native::fs::resolve_path(path, Some(&self.folder)).ok()?;
-        let meta = std::fs::metadata(&resolved).ok()?;
-        if !meta.is_file() || meta.len() > MAX_DIFF_TEXT_BYTES {
-            return None;
+    /// What the file a tool names holds now.
+    fn held(&self, path: &str) -> Held {
+        let file = crate::tools::native::fs::resolve_path(path, Some(&self.folder)).ok();
+        let Some((file, meta)) = file.and_then(|f| std::fs::metadata(&f).ok().map(|m| (f, m)))
+        else {
+            return Held::default();
+        };
+        if !meta.is_file() {
+            return Held::default();
         }
-        std::fs::read_to_string(resolved).ok()
+        let by_time = || Some(format!("{} {:?}", meta.len(), meta.modified().ok()));
+        if meta.len() > MAX_HASH_BYTES {
+            return Held {
+                text: None,
+                stamp: by_time(),
+            };
+        }
+        let Ok(bytes) = std::fs::read(&file) else {
+            return Held::default();
+        };
+        if meta.len() <= MAX_DIFF_TEXT_BYTES {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                return Held {
+                    text: Some(text.to_string()),
+                    stamp: None,
+                };
+            }
+        }
+        Held {
+            text: None,
+            stamp: Some(crate::hash_util::sha256_bytes(&bytes)),
+        }
     }
 
     /// Before a command that may change files: take the folder.
@@ -309,18 +350,18 @@ impl TurnWriteGuard {
 
     /// Before a tool writes `paths`: take the folder and save the files.
     /// Returns what each held, for [`Self::after_write`].
-    pub async fn before_write(&self, paths: &[String]) -> Result<Vec<Option<String>>, String> {
+    pub async fn before_write(&self, paths: &[String]) -> Result<Vec<Held>, String> {
         self.acquire().await?;
         if let (Some(turn_at), Some(user)) = (self.turn_at, &self.user) {
             self.host
                 .save_before(user, &self.session_id, turn_at, &self.folder, paths)
                 .await;
         }
-        Ok(paths.iter().map(|path| self.text_of(path)).collect())
+        Ok(paths.iter().map(|path| self.held(path)).collect())
     }
 
     /// After the tool ran: note what the files hold now.
-    pub async fn after_write(&self, paths: &[String], before: Vec<Option<String>>) {
+    pub async fn after_write(&self, paths: &[String], before: Vec<Held>) {
         if let (Some(turn_at), Some(user)) = (self.turn_at, &self.user) {
             self.host
                 .note_after(user, &self.session_id, turn_at, &self.folder, paths)
@@ -328,7 +369,7 @@ impl TurnWriteGuard {
         }
         let mut state = self.state.lock_or_recover();
         for (path, before) in paths.iter().zip(before) {
-            let after = self.text_of(path);
+            let after = self.held(path);
             if after == before {
                 continue;
             }
@@ -336,10 +377,14 @@ impl TurnWriteGuard {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| path.clone());
             state.changed.insert(absolute);
+            // A picture or a model has no text for a diff card.
+            if before.text.is_none() && after.text.is_none() {
+                continue;
+            }
             state.changes.push(CodeFileChange {
                 path: path.clone(),
-                before,
-                after,
+                before: before.text,
+                after: after.text,
             });
         }
     }
@@ -385,6 +430,46 @@ mod tests {
                 user: None,
             },
         )
+    }
+
+    #[test]
+    fn draw_texture_writes_its_variants_or_its_sheet_and_map() {
+        let files = |args: Value| writes_of("draw_texture", &args);
+        assert_eq!(
+            files(json!({ "path": "t/a.png", "variants": 2 })),
+            Writes::Files(vec!["t/a.png".into(), "t/a_1.png".into()])
+        );
+        assert_eq!(
+            files(json!({ "kind": "transition", "path": "t/a.png" })),
+            Writes::Files(vec!["t/a.png".into(), "t/a.json".into()])
+        );
+        assert_eq!(files(json!({})), Writes::Nothing);
+    }
+
+    #[tokio::test]
+    async fn a_changed_picture_is_told_to_the_other_sessions_with_no_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |tail: u8| vec![0x89, b'P', b'N', b'G', 0xff, tail];
+        std::fs::write(dir.path().join("redrawn.png"), png(1)).unwrap();
+        std::fs::write(dir.path().join("kept.png"), png(1)).unwrap();
+        let host = Arc::new(LocalCodeWriteHost::default());
+        let guard = guard(&host, "one", dir.path());
+
+        let paths: Vec<String> = ["redrawn.png", "kept.png", "new.png"]
+            .map(String::from)
+            .to_vec();
+        let before = guard.before_write(&paths).await.unwrap();
+        std::fs::write(dir.path().join("redrawn.png"), png(2)).unwrap();
+        std::fs::write(dir.path().join("new.png"), png(3)).unwrap();
+        guard.after_write(&paths, before).await;
+
+        assert!(guard.changes().is_empty());
+        let changed = guard.state.lock_or_recover().changed.clone();
+        let names: Vec<_> = changed
+            .iter()
+            .filter_map(|p| Path::new(p).file_name()?.to_str())
+            .collect();
+        assert_eq!(names, ["new.png", "redrawn.png"]);
     }
 
     #[test]

@@ -104,11 +104,29 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[
     ("preview_console", "preview"),
     ("preview_read", "preview"),
     ("preview_act", "preview"),
+    ("draw_texture", "textures"),
+    ("make_asset", "assets"),
 ];
 
 /// The helpers that are on until switched off (`defaultOn` in their
 /// `helper.ts`); every other is off until switched on.
-const CODE_HELPERS_ON_BY_DEFAULT: &[&str] = &["preview"];
+const CODE_HELPERS_ON_BY_DEFAULT: &[&str] = &["preview", "textures", "assets"];
+
+/// The helpers a session's own list may leave unsaid (`followsSettings` in
+/// their `helper.ts`): they came after sessions had lists of their own, so a
+/// list that names neither the id nor `-id` leaves them to Settings.
+const FOLLOWS_SETTINGS: &[&str] = &["textures", "assets"];
+
+/// What a session's own list says of `helper`: on, off, or None to follow
+/// Settings.
+fn session_choice(chosen: &[String], helper: &str) -> Option<bool> {
+    if chosen.iter().any(|id| id == helper) {
+        return Some(true);
+    }
+    let unsaid = FOLLOWS_SETTINGS.contains(&helper)
+        && !chosen.iter().any(|id| id.strip_prefix('-') == Some(helper));
+    (!unsaid).then_some(false)
+}
 
 /// The Code helpers' tools whose helper is off, bar those the turn names itself (`named`): a job's. A Code session that
 /// chose its own helpers (`session`, the ids it stored) has those, whatever
@@ -123,14 +141,15 @@ pub fn code_helpers_switched_off(
     CODE_HELPER_TOOLS
         .iter()
         .filter(|(tool, helper)| {
-            let on = match session {
-                Some(chosen) => chosen.iter().any(|id| id == helper),
-                None => helpers
-                    .as_ref()
-                    .and_then(|h| h.get(*helper))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(CODE_HELPERS_ON_BY_DEFAULT.contains(helper)),
-            };
+            let on = session
+                .and_then(|chosen| session_choice(chosen, helper))
+                .unwrap_or_else(|| {
+                    helpers
+                        .as_ref()
+                        .and_then(|h| h.get(*helper))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(CODE_HELPERS_ON_BY_DEFAULT.contains(helper))
+                });
             !on && !named(tool)
         })
         .map(|(tool, _)| *tool)
@@ -262,6 +281,37 @@ mod tests {
                 "preview_act"
             ]
         );
+    }
+
+    /// The window's `sessionHelpers` is held to the same table
+    /// (`src/lib/helpers/registry.test.ts`).
+    #[test]
+    fn a_list_that_leaves_a_later_helper_unsaid_follows_settings_for_it() {
+        let (_dir, db) = db();
+        let on = |list: Option<&[&str]>| {
+            let list: Option<Vec<String>> = list.map(|l| l.iter().map(|s| s.to_string()).collect());
+            !code_helpers_switched_off(&db, None, list.as_deref(), |_| false)
+                .contains(&"draw_texture")
+        };
+        // (the session's list, on while Settings is on, on while it is off)
+        let table: [(Option<&[&str]>, bool, bool); 5] = [
+            (None, true, false),
+            (Some(&["3d"]), true, false),
+            (Some(&["textures"]), true, true),
+            (Some(&["-textures"]), false, false),
+            (Some(&[]), true, false),
+        ];
+        // Never saved is on.
+        for (list, want, _) in table {
+            assert_eq!(on(list), want, "{list:?}");
+        }
+        for switch in [true, false] {
+            save(&db, "codeHelpers", json!({ "textures": switch }));
+            for (list, when_on, when_off) in table {
+                let want = if switch { when_on } else { when_off };
+                assert_eq!(on(list), want, "{list:?}, Settings {switch}");
+            }
+        }
     }
 
     #[test]

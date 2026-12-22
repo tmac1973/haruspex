@@ -172,7 +172,7 @@ Prompt:
 
 Example output:
 
-The assistant checks the tile laid 3×3 and redraws it if a spot repeats, then writes `tiles/oak.png` and `tiles/oak_1.png` to `tiles/oak_4.png`.
+The assistant checks the tile laid 3×3 and redraws it if a spot repeats, then writes `tiles/oak.png` and `tiles/oak_1.png` to `tiles/oak_3.png`.
 
 <!-- media: the oak tile laid 3×3 next to its variants -->
 

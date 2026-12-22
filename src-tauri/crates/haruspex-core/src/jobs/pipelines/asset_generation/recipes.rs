@@ -1,6 +1,5 @@
 //! The recipe stage: the model writes how each texture is drawn, and code
-//! draws it, with the recipe turn, and `seedOf` and `variantPaths` from
-//! `src/lib/assets/texture.ts`.
+//! draws it.
 //!
 //! Recipes are asked for together, in one turn, so a set of floors and walls
 //! is designed as a set. Each is checked by Rust before anything is drawn
@@ -603,7 +602,8 @@ mod tests {
 
     #[test]
     fn seed_of_is_fnv_1a_as_the_typescript_computes_it() {
-        // Values from `seedOf` in src/lib/assets/texture.ts.
+        // Values the window's own `seedOf` gave: a project's textures keep
+        // their seeds.
         assert_eq!(seed_of(""), 0x811c_9dc5);
         assert_eq!(seed_of("a"), 0xe40c_292c);
         assert_eq!(seed_of("street"), 0x7665_043e);
