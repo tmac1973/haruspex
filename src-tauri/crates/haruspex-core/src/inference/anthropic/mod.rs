@@ -477,20 +477,23 @@ fn finish_reason_of(stop: &str) -> &'static str {
 }
 
 /// List prices in USD per million tokens: input, output, cache read. A cache
-/// write is 1.25 times input (the five-minute cache). Longest id first, so a
-/// dated or longer id matches its own row. Prices as of December 2026; a
-/// model not listed reports no cost.
+/// write is 1.25 times input (the five-minute cache). A model not listed
+/// reports no cost. `scripts/anthropic-prices.mjs` reads and rewrites these
+/// rows: a weekly workflow opens a PR when they differ from OpenRouter's list.
 const PRICES: &[(&str, f64, f64, f64)] = &[
     ("claude-fable-5-2", 8.0, 40.0, 0.20),
     ("claude-mythos-5-2", 8.0, 40.0, 0.20),
     ("claude-fable-5-1", 10.0, 50.0, 0.25),
     ("claude-mythos-5-1", 10.0, 50.0, 0.25),
+    ("claude-opus-5-6", 4.0, 20.0, 0.20),
+    ("claude-sonnet-5-6", 2.0, 10.0, 0.10),
     ("claude-opus-5-5", 4.0, 20.0, 0.20),
     ("claude-sonnet-5-5", 2.0, 10.0, 0.10),
     ("claude-haiku-5-5", 0.10, 0.50, 0.01),
     ("claude-opus-4-8", 5.0, 25.0, 0.50),
     ("claude-opus-4-7", 5.0, 25.0, 0.50),
     ("claude-opus-4-6", 5.0, 25.0, 0.50),
+    ("claude-opus-4-5", 5.0, 25.0, 0.50),
     ("claude-sonnet-4-6", 3.0, 15.0, 0.30),
     ("claude-haiku-4-5", 1.0, 5.0, 0.10),
     ("claude-fable-5", 10.0, 50.0, 1.0),
@@ -508,7 +511,10 @@ fn cost_of(model: &str, input: u64, cache_write: u64, cache_read: u64, output: u
     let &(_, mut inp, mut out, mut read) = PRICES.iter().find(|(id, ..)| {
         model == *id
             || model.strip_prefix(id).is_some_and(|rest| {
-                rest.starts_with('-') && rest[1..].chars().all(|c| c.is_ascii_digit())
+                // A date (`-20251001`), not a later version (`-6`).
+                rest.len() == 9
+                    && rest.starts_with('-')
+                    && rest[1..].chars().all(|c| c.is_ascii_digit())
             })
     })?;
     if model.starts_with("claude-haiku-5-5")

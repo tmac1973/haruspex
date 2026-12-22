@@ -4,9 +4,11 @@
  * summed across turns and saved with the thread (see
  * `CodeSessionSnapshot.usage`). Compaction calls are not counted.
  *
- * Cost is known only for OpenRouter: the price it reports with each call,
- * or, when a call carries none, one worked out from the model's catalogue
- * prices (`estimated`). Local and self-hosted servers cost nothing here.
+ * Cost is known for OpenRouter (the price it reports with each call, or one
+ * worked out from the model's catalogue prices) and for Anthropic (core
+ * prices each call at list price). A paid call with neither adds its tokens
+ * only, and marks the total `estimated`. Local and self-hosted servers cost
+ * nothing here.
  */
 import type { Usage } from '#lib/api.ts';
 
@@ -17,7 +19,10 @@ export interface SessionUsage {
 	calls: number;
 	/** USD; null until a call with a known price. */
 	costUsd: number | null;
-	/** Some of `costUsd` was worked out from catalogue prices, not reported. */
+	/**
+	 * `costUsd` is not exact: a call was priced from the catalogue, or was
+	 * paid with no known price. With `costUsd` null, no paid call had a price.
+	 */
 	estimated: boolean;
 	/** The part of the token count, and of `calls`, that sub-agents made. */
 	subagentTokens: number;
@@ -43,8 +48,9 @@ export function emptyUsage(): SessionUsage {
 }
 
 /**
- * `totals` with one more call. `paid`: the call went to OpenRouter; `prices`
- * is its model's catalogue entry, for a call that reports no cost.
+ * `totals` with one more call. `paid`: the call went to OpenRouter or
+ * Anthropic; `prices` is its model's catalogue entry, for a call that reports
+ * no cost.
  * `subagent`: a sub-agent made it.
  */
 export function addCall(
@@ -67,7 +73,8 @@ export function addCall(
 		next.subagentCalls = totals.subagentCalls + 1;
 	}
 	if (!paid) return next;
-	next.costUsd = (totals.costUsd ?? 0) + callCostUsd(usage, prices);
+	const cost = callCostUsd(usage, prices);
+	if (cost !== null) next.costUsd = (totals.costUsd ?? 0) + cost;
 	// Unpriced too: the total is short, so it is marked as an estimate.
 	if (!reportedCost(usage)) next.estimated = true;
 	return next;
@@ -103,13 +110,13 @@ function reportedCost(usage: Usage): boolean {
 
 /**
  * What one paid call cost in USD: the price the server reported, else one
- * worked out from the model's catalogue `prices` (0 without them).
+ * worked out from the model's catalogue `prices` (null without them).
  */
-export function callCostUsd(usage: Usage, prices: TokenPrices | null): number {
+export function callCostUsd(usage: Usage, prices: TokenPrices | null): number | null {
 	if (reportedCost(usage)) return usage.cost as number;
 	const prompt = usage.prompt_tokens || 0;
 	const completion = usage.completion_tokens || 0;
-	return prices ? prompt * prices.prompt + completion * prices.completion : 0;
+	return prices ? prompt * prices.prompt + completion * prices.completion : null;
 }
 
 /** A saved count, or null when there is none or it doesn't parse. */

@@ -45,6 +45,16 @@ describe('session usage totals', () => {
 		expect(addCall(t, call(1, 1, 0.5), true, null).estimated).toBe(true);
 	});
 
+	it('leaves the cost unknown, not zero, for a paid call with no price', () => {
+		const t = addCall(emptyUsage(), call(1000, 100), true, null);
+		expect(t).toMatchObject({ costUsd: null, estimated: true, promptTokens: 1000 });
+		// A later priced call counts, and the total stays marked as short.
+		expect(addCall(t, call(1, 1, 0.5), true, null)).toMatchObject({
+			costUsd: 0.5,
+			estimated: true
+		});
+	});
+
 	it('counts a sub-agent’s call in the total and in its own share', () => {
 		let t = addCall(emptyUsage(), call(1000, 100), false, null);
 		t = addCall(t, call(500, 50), false, null, true);
@@ -76,7 +86,7 @@ describe('callCostUsd', () => {
 		const prices = { prompt: 0.001, completion: 0.002 };
 		expect(callCostUsd(call(100, 10, 0.5), prices)).toBe(0.5);
 		expect(callCostUsd(call(100, 10), prices)).toBeCloseTo(0.12);
-		expect(callCostUsd(call(100, 10), null)).toBe(0);
+		expect(callCostUsd(call(100, 10), null)).toBeNull();
 	});
 });
 

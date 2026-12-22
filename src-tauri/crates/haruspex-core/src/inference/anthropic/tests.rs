@@ -439,10 +439,18 @@ fn cost_follows_the_model_that_served_and_unknown_models_report_none() {
     );
     assert_eq!(cost_of("claude-opus-5-5", 0, 0, 0, 1_000_000), Some(20.0));
     assert_eq!(cost_of("claude-opus-5", 0, 0, 0, 1_000_000), Some(25.0));
+    // Input, cache write, cache read and output each at their own rate.
+    let m = 1_000_000;
+    let opus = cost_of("claude-opus-5-6", m, m, m, m).unwrap();
+    assert!((opus - 29.2).abs() < 1e-9, "{opus}");
+    let sonnet = cost_of("claude-sonnet-5-6", m, m, m, m).unwrap();
+    assert!((sonnet - 14.6).abs() < 1e-9, "{sonnet}");
     // Haiku 5.5 past 100K prompt tokens costs five times as much.
     assert_eq!(cost_of("claude-haiku-5-5", 100_000, 0, 0, 0), Some(0.01));
     assert_eq!(cost_of("claude-haiku-5-5", 200_000, 0, 0, 0), Some(0.1));
     assert_eq!(cost_of("claude-future-9", 1, 0, 0, 1), None);
+    // A later version is not its predecessor with a date.
+    assert_eq!(cost_of("claude-opus-5-99", 1, 0, 0, 1), None);
 
     let mut s = AnthropicStream::new(Some("claude-opus-5-5"));
     s.push(r#"{"type":"message_start","message":{"model":"claude-opus-4-8","usage":{"input_tokens":1000000}}}"#);

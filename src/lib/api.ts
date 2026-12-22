@@ -338,7 +338,7 @@ export interface Usage {
 	 * OpenRouter report it here; older llama-server builds only in `timings`.
 	 */
 	prompt_tokens_details?: { cached_tokens?: number };
-	/** What the call cost in USD. OpenRouter reports it; others don't. */
+	/** What the call cost in USD: OpenRouter reports it, core prices Anthropic's. */
 	cost?: number;
 	/** llama-server's prompt timings, when it sent them. See `PromptTimings`. */
 	timings?: PromptTimings;
