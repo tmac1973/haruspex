@@ -102,6 +102,9 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1-rustl
 # so the generated bindings are correct and the warning is pure noise.
 ts-rs = { version = "12.0.1", features = ["serde-compat", "no-serde-warnings"] }
 # Unicode normalization (NFKC) for the fuzzy-match fallback in fs_edit_text.
+# Keep it at "0.1": fastembed 8's tokenizers pins =0.1.25. `cargo outdated`
+# rewrites this to the newest 0.1.x and then can't resolve, so run it with
+# `--exclude unicode-normalization`.
 unicode-normalization = "0.1"
 # ripgrep's own engine + gitignore walker + glob matcher, for the Code tab's
 # code_grep / code_glob tools (gitignore semantics match `rg`).

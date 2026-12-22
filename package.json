@@ -103,6 +103,10 @@
 			"image-size": "^2.0.4"
 		},
 		"minimatch": "^11.0.3",
-		"glob": "^14.0.3"
+		"glob": "^14.0.3",
+		"parse5": "^8.1.1",
+		"parse5-parser-stream": "^8.1.1",
+		"parse5-htmlparser2-tree-adapter": "8.0.0",
+		"css-what": "^8.1.0"
 	}
 }
