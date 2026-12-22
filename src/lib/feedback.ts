@@ -20,9 +20,9 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
-import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { downloadBytes, hasSaveDialog } from '#lib/utils/download.ts';
-import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+import { openUrl } from '#lib/utils/openInBrowser.ts';
 import { getSettings, hasBraveApiKey, startableMcpServers } from '#lib/stores/settings.ts';
 import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import { getDebugLogs } from '#lib/debugLog.ts';
@@ -416,8 +416,7 @@ export function buildFeedbackUrl(
  */
 export async function openFeedbackIssue(): Promise<void> {
 	const url = buildFeedbackUrl(await gatherDiagnostics());
-	if (isTauriRuntime()) await invoke('open_url', { url });
-	else await openInBrowser(url);
+	await openUrl(url);
 }
 
 /**

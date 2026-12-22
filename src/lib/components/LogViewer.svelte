@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
-	import { IPC } from '#lib/ipc/commands.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { onMount } from 'svelte';
 	import { dismissable } from '#lib/actions/dismissable.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -239,26 +238,22 @@
 		mcpServers.find((s) => s.id === mcpServerId) ?? mcpServers[0] ?? null
 	);
 
-	const tabCommands: Record<
-		Exclude<LogTab, 'image' | 'mcp' | 'crashes' | 'debug' | 'tools' | 'stats'>,
-		string
-	> = {
-		app: IPC.get_app_logs,
-		llm: IPC.get_server_logs,
-		tts: IPC.get_tts_logs,
-		whisper: IPC.get_whisper_logs,
-		whisperVideo: IPC.whisper_video_logs
+	type SidecarTab = Exclude<LogTab, 'image' | 'mcp' | 'crashes' | 'debug' | 'tools' | 'stats'>;
+
+	const tabLogs: Record<SidecarTab, () => Promise<string[]>> = {
+		app: rpc.get_app_logs,
+		llm: rpc.get_server_logs,
+		tts: rpc.get_tts_logs,
+		whisper: rpc.get_whisper_logs,
+		whisperVideo: rpc.whisper_video_logs
 	};
 
-	const clearCommands: Record<
-		Exclude<LogTab, 'image' | 'mcp' | 'crashes' | 'debug' | 'tools' | 'stats'>,
-		string
-	> = {
-		app: IPC.clear_app_logs,
-		llm: IPC.clear_server_logs,
-		tts: IPC.clear_tts_logs,
-		whisper: IPC.clear_whisper_logs,
-		whisperVideo: IPC.whisper_video_clear_logs
+	const clearLogs: Record<SidecarTab, () => Promise<void>> = {
+		app: rpc.clear_app_logs,
+		llm: rpc.clear_server_logs,
+		tts: rpc.clear_tts_logs,
+		whisper: rpc.clear_whisper_logs,
+		whisperVideo: rpc.whisper_video_clear_logs
 	};
 
 	/**
@@ -296,7 +291,7 @@
 		const seq = ++fetchSeq;
 		try {
 			if (activeTab === 'stats') {
-				const stats = await invoke<CombinedStats>('get_search_stats');
+				const stats = await rpc.get_search_stats();
 				if (seq === fetchSeq) statsData = stats;
 				return;
 			}
@@ -304,7 +299,7 @@
 			if (activeTab === 'crashes') {
 				// The crash telemetry is a single multi-line file, not a ring
 				// buffer of lines — fetch the whole thing and split for display.
-				const text = await invoke<string>('get_llama_crash_log');
+				const text = await rpc.get_llama_crash_log();
 				lines = text ? text.replace(/\n$/, '').split('\n') : [];
 			} else if (activeTab === 'debug') {
 				// Frontend-side ring buffer; no Tauri round-trip needed.
@@ -314,13 +309,9 @@
 				// A server that is stopped, or that never printed anything, is a
 				// normal state rather than a failure — say so instead of showing
 				// an empty pane.
-				lines = selectedMcpServer
-					? await invoke<string[]>('mcp_server_logs', { id: selectedMcpServer.id })
-					: [];
+				lines = selectedMcpServer ? await rpc.mcp_server_logs({ id: selectedMcpServer.id }) : [];
 			} else if (activeTab === 'image') {
-				lines = await invoke<string[]>(
-					imageSource === 'engine' ? IPC.image_engine_logs : IPC.comfy_logs
-				);
+				lines = await (imageSource === 'engine' ? rpc.image_engine_logs() : rpc.comfy_logs());
 			} else if (activeTab === 'tools') {
 				// Same buffer, narrowed to tool start/end lines so you can
 				// see exactly what arguments the model passed to each tool
@@ -328,7 +319,7 @@
 				lines = getDebugLogs().filter((l) => /\[agent\] tool (start|end):/.test(l));
 				logChats = debugLogChats();
 			} else {
-				lines = await invoke<string[]>(tabCommands[activeTab]);
+				lines = await tabLogs[activeTab]();
 			}
 			if (seq !== fetchSeq) return;
 			logLines = lines;
@@ -503,7 +494,7 @@
 	async function resetLifetimeStats() {
 		confirmingStatsReset = false;
 		try {
-			await invoke('reset_lifetime_search_stats');
+			await rpc.reset_lifetime_search_stats();
 			await fetchLogs();
 		} catch (e) {
 			console.error('Failed to reset lifetime search stats:', e);
@@ -518,7 +509,7 @@
 		}
 		try {
 			if (activeTab === 'crashes') {
-				await invoke('clear_llama_crash_log');
+				await rpc.clear_llama_crash_log();
 				logLines = [];
 			} else if (activeTab === 'debug' || activeTab === 'tools') {
 				// Frontend ring buffer — both tabs read from it; clearing once
@@ -529,15 +520,15 @@
 				chatFilter = '';
 				turnFilter = '';
 			} else if (activeTab === 'image') {
-				await invoke(imageSource === 'engine' ? IPC.image_engine_clear_logs : IPC.comfy_clear_logs);
+				await (imageSource === 'engine' ? rpc.image_engine_clear_logs() : rpc.comfy_clear_logs());
 				logLines = [];
 			} else if (activeTab === 'mcp') {
 				if (selectedMcpServer) {
-					await invoke('mcp_clear_server_logs', { id: selectedMcpServer.id });
+					await rpc.mcp_clear_server_logs({ id: selectedMcpServer.id });
 				}
 				logLines = [];
 			} else {
-				await invoke(clearCommands[activeTab]);
+				await clearLogs[activeTab]();
 				logLines = [];
 			}
 		} catch (e) {

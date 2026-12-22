@@ -7,7 +7,8 @@
  * integration isn't available (see `shouldUsePty`).
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import type { ShellContextResponse } from '#lib/ipc/gen/ShellContextResponse.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
@@ -40,16 +41,6 @@ const PTY_POLL_MS = 100;
  */
 const HOOK_WAIT_MS = 3000;
 
-interface ShellCtxSnapshot {
-	completed_total: number;
-	marker_total: number;
-	/** OSC 133 markers currently held; 0 means the shell has never sent one. */
-	marker_count: number;
-	output_total: number;
-	current_cwd: string | null;
-	context?: { shellPath: string; shellName: string };
-}
-
 /** The command currently running in the PTY (last marker is a start with no
  *  end), or null if the terminal is idle at a prompt. */
 async function pendingCommand(sessionId: number): Promise<string | null> {
@@ -58,7 +49,7 @@ async function pendingCommand(sessionId: number): Promise<string | null> {
 		// `shell_get_recent_commands` would serialize the in-flight command's
 		// entire output — for a long-running `ssh` session, the whole remote
 		// transcript — only to read one field off it.
-		return await invoke<string | null>('shell_pending_command', { sessionId });
+		return await rpc.shell_pending_command({ sessionId });
 	} catch {
 		return null;
 	}
@@ -96,8 +87,8 @@ export async function shouldUsePty(ctx: ToolContext): Promise<boolean> {
 	// signal that never comes, and its errors would never reach the model. A
 	// one-shot capture always returns output and an exit code.
 	try {
-		if (!(await invoke<boolean>('shell_platform_supported'))) return false;
-		const snap = await invoke<ShellCtxSnapshot>('shell_get_context', {
+		if (!(await rpc.shell_platform_supported())) return false;
+		const snap = await rpc.shell_get_context({
 			sessionId: ctx.shellSessionId
 		});
 		return snap.marker_count > 0 || snap.marker_total > 0;
@@ -136,7 +127,7 @@ function shellQuote(path: string): string {
 }
 
 async function markerTotal(sessionId: number): Promise<number> {
-	const ctx = await invoke<ShellCtxSnapshot>('shell_get_context', { sessionId });
+	const ctx = await rpc.shell_get_context({ sessionId });
 	return ctx.marker_total;
 }
 
@@ -160,14 +151,14 @@ async function hookNestedShell(sessionId: number, shell: NestedShell): Promise<b
 async function sourceHook(sessionId: number, shell: NestedShell): Promise<boolean> {
 	let hook: string | null;
 	try {
-		hook = await invoke<string | null>('shell_integration_hook', { shell: shell.program });
+		hook = await rpc.shell_integration_hook({ shell: shell.program });
 	} catch {
 		return false;
 	}
 	if (!hook) return false;
 
 	const before = await markerTotal(sessionId);
-	await invoke('shell_write', {
+	await rpc.shell_write({
 		sessionId,
 		data: toPtyPaste(`. ${shellQuote(hook)}`, { execute: true })
 	});
@@ -229,7 +220,7 @@ export async function runInPty(
 		setSecretWait(sessionId, null);
 	};
 	const onAbort = () => {
-		void invoke('shell_write', { sessionId, data: '\x03' }).catch(() => {});
+		void rpc.shell_write({ sessionId, data: '\x03' }).catch(() => {});
 	};
 	signal?.addEventListener('abort', onAbort, { once: true });
 	try {
@@ -249,10 +240,10 @@ export async function runInPty(
 		}
 		if (inflight) return busyMessage(inflight);
 
-		const start = await invoke<ShellCtxSnapshot>('shell_get_context', { sessionId });
+		const start = await rpc.shell_get_context({ sessionId });
 		const before = start.completed_total;
 		const memBefore = await shellMemoryStatus(sessionId);
-		await invoke('shell_write', { sessionId, data: toPtyPaste(command, { execute: true }) });
+		await rpc.shell_write({ sessionId, data: toPtyPaste(command, { execute: true }) });
 
 		// Poll for completion — check first, then sleep, so a fast command isn't
 		// held for a full interval after it already finished.
@@ -261,7 +252,7 @@ export async function runInPty(
 		const rejected = rejectionWatch(sessionId, start);
 		const secrets = secretClock(sessionId, start.output_total, timeoutSecs);
 		while (!signal?.aborted) {
-			const now = await invoke<ShellCtxSnapshot>('shell_get_context', { sessionId });
+			const now = await rpc.shell_get_context({ sessionId });
 			if (now.completed_total > before) {
 				completed = true;
 				break;
@@ -283,7 +274,7 @@ export async function runInPty(
 		// lock, so the user gets the prompt back without waiting on the IPC.
 		release();
 
-		const regions = await invoke<CapturedRegion[]>('shell_get_recent_commands', {
+		const regions = await rpc.shell_get_recent_commands({
 			sessionId,
 			limit: 1
 		});
@@ -312,14 +303,14 @@ export async function runInPty(
  */
 function rejectionWatch(
 	sessionId: number,
-	start: ShellCtxSnapshot
-): (now: ShellCtxSnapshot) => Promise<boolean> {
+	start: ShellContextResponse
+): (now: ShellContextResponse) => Promise<boolean> {
 	let promptOnly = 0;
 	return async (now) => {
 		const quiet = now.marker_total > start.marker_total && !(await pendingCommand(sessionId));
 		promptOnly = quiet ? promptOnly + 1 : 0;
 		if (promptOnly < 2) return false;
-		const recheck = await invoke<ShellCtxSnapshot>('shell_get_context', { sessionId });
+		const recheck = await rpc.shell_get_context({ sessionId });
 		return recheck.completed_total <= start.completed_total;
 	};
 }
@@ -334,7 +325,7 @@ function rejectionWatch(
 async function clearRejectedLine(sessionId: number): Promise<void> {
 	if (await pendingCommand(sessionId)) return;
 	try {
-		await invoke('shell_write', { sessionId, data: '\x03' });
+		await rpc.shell_write({ sessionId, data: '\x03' });
 	} catch {
 		// Nothing to clear if the terminal has gone.
 	}
@@ -345,12 +336,10 @@ async function clearRejectedLine(sessionId: number): Promise<void> {
  * reported as a failure the model can act on, with a pointer at the likely
  * cause when the shell is fish.
  */
-async function rejectedLineResult(sessionId: number, start: ShellCtxSnapshot): Promise<string> {
+async function rejectedLineResult(sessionId: number, start: ShellContextResponse): Promise<string> {
 	let said = '';
 	try {
-		said = (
-			await invoke<string>('shell_output_since', { sessionId, from: start.output_total })
-		).trim();
+		said = (await rpc.shell_output_since({ sessionId, from: start.output_total })).trim();
 	} catch {
 		// The explanation below still stands without the shell's own words.
 	}
@@ -429,7 +418,7 @@ export async function runInPtyBackground(
 	// The wrapper is POSIX shell. Fish can't parse it, so under fish it goes to
 	// bash: base64 through a pipe rather than `bash -c '…'`, because fish
 	// rewrites backslashes inside single quotes and the wrapper has a `\n`.
-	const start = await invoke<ShellCtxSnapshot>('shell_get_context', { sessionId });
+	const start = await rpc.shell_get_context({ sessionId });
 	const line =
 		start.context && isFish(start.context)
 			? `echo ${toBase64(wrapper)} | base64 -d | bash`
@@ -521,7 +510,7 @@ export async function capWithSpill(
 	if (!truncated.truncated || opts.spill === false) return truncated.text;
 	let overflowNote = '';
 	try {
-		const path = await invoke<string>('code_write_overflow', { content: body });
+		const path = await rpc.code_write_overflow({ content: body });
 		spills.add(spillKey(path));
 		overflowNote = `\nFull output (${truncated.originalBytes} bytes) saved to ${path} — read it with fs_read_text (offset/limit).`;
 	} catch {

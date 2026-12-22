@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import {
 	DEFAULT_MAX_TURNS,
@@ -42,7 +42,7 @@ export const autonomousCodingJobType: JobTypeDefinition = {
 	// checks belong in this module (see the Code-mode × Windows notes).
 	available: async () => {
 		try {
-			return await invoke<boolean>('shell_platform_supported');
+			return await rpc.shell_platform_supported();
 		} catch {
 			return false;
 		}

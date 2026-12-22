@@ -12,7 +12,6 @@
  * registry, and when it stops it withdraws them. Nothing else has both facts.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { McpConnectionInfo } from '#lib/ipc/gen/McpConnectionInfo.ts';
@@ -29,6 +28,7 @@ import { forgetMcpSecrets } from '#lib/stores/mcpSecrets.ts';
 import { signInKey } from '#lib/stores/mcpSuites.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { signInFromBrowser } from '#lib/stores/mcpBrowserSignIn.ts';
 import { sleep } from '#lib/utils/async.ts';
 
@@ -105,7 +105,7 @@ export async function signInMcpServer(
 	patch(config.id, { busy: true });
 	try {
 		if (isTauriRuntime()) {
-			await invoke('mcp_remote_sign_in', { config, proxy: getSettings().proxy });
+			await rpc.mcp_remote_sign_in({ config, proxy: getSettings().proxy });
 		} else {
 			await signInFromBrowser(config.id, onPaste);
 		}
@@ -138,7 +138,7 @@ export async function signOutMcpServer(
 ): Promise<{ next: McpServerConfig; revoked: boolean }> {
 	await stopMcpServer(config.id);
 	const revoked = isTauriRuntime()
-		? await invoke<boolean>('mcp_remote_sign_out', { config, proxy: getSettings().proxy })
+		? await rpc.mcp_remote_sign_out({ config, proxy: getSettings().proxy })
 		: await callRpc<boolean>('mcp_remote_sign_out', { id: config.id });
 	const storedSecrets = (config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY);
 	return { next: { ...config, storedSecrets }, revoked };
@@ -251,7 +251,7 @@ export async function startMcpServer(
 			// threading an empty one through the stdio machinery. The proxy goes
 			// with it: a user who configured one must not find that MCP quietly
 			// connects direct.
-			await invoke('mcp_connect_remote_server', {
+			await rpc.mcp_connect_remote_server({
 				config,
 				proxy: getSettings().proxy
 			});
@@ -261,7 +261,7 @@ export async function startMcpServer(
 			// makes on its own account. Best effort — see child_env.rs.
 			// Rust builds the spawn configuration itself, stored secrets
 			// included, so they never come back to the webview.
-			await invoke('mcp_start_server', {
+			await rpc.mcp_start_server({
 				config,
 				proxy: getSettings().proxy
 			});
@@ -438,7 +438,7 @@ export async function probeCompanion(config: McpServerConfig): Promise<Companion
 	// A companion app runs beside the window; a browser has none to probe.
 	if (!isTauriRuntime()) return { kind: 'unknown' };
 	try {
-		const companion = await invoke<CompanionStatus>('mcp_probe_companion', {
+		const companion = await rpc.mcp_probe_companion({
 			id: config.id,
 			entryId
 		});
@@ -505,7 +505,7 @@ export async function removeMcpServer(
 	// and here.
 	if (config && isSignedIn(config) && !sharesSignIn) {
 		const ended = isTauriRuntime()
-			? invoke('mcp_remote_sign_out', { config, proxy: getSettings().proxy })
+			? rpc.mcp_remote_sign_out({ config, proxy: getSettings().proxy })
 			: callRpc('mcp_remote_sign_out', { id: config.id });
 		await ended.catch((e: unknown) => console.warn('mcp: could not end a sign-in:', errMessage(e)));
 	}
@@ -596,7 +596,7 @@ export async function refreshMcpTools(serverId: string): Promise<void> {
 	// resurrect tools for a server that is gone.
 	if (!config) return;
 	try {
-		const tools = await invoke<McpToolDescriptor[]>('mcp_list_tools', {
+		const tools = await rpc.mcp_list_tools({
 			id: serverId,
 			label: config.label
 		});
@@ -647,7 +647,7 @@ export async function startConfiguredMcpServers(): Promise<void> {
 	if (configs.length === 0) return;
 	let catalog: CatalogEntry[];
 	try {
-		catalog = await invoke<CatalogEntry[]>('mcp_catalog');
+		catalog = await rpc.mcp_catalog();
 	} catch {
 		// Without the catalog a catalog server has no defaultTools, so every one
 		// of its tools would resolve as disabled. Better to start nothing than

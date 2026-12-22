@@ -6,7 +6,7 @@
  * - a lean user who switches to a model that can run the full app sees a dot
  *   on the header badge, once for that model (`shouldHintFull`).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { parseParamsB } from '#lib/agent/mcpBudget.ts';
 import { activeModelId, LEAN_MAX_PARAMS_B, recommendLean } from '#lib/lean/recommend.ts';
 import {
@@ -15,7 +15,6 @@ import {
 	setLeanMode,
 	type AppSettings
 } from '#lib/stores/settings.ts';
-import type { HardwareInfo } from '#lib/stores/setup.svelte.ts';
 
 /**
  * Whether to offer lean mode to someone who never answered the wizard's
@@ -30,7 +29,7 @@ export async function shouldOfferLean(): Promise<boolean> {
 	if (!modelId) return false;
 	if (recommendLean({ modelId, hardware: null }).lean) return true;
 	if (s.inferenceBackend.mode !== 'local') return false;
-	const hardware = await invoke<HardwareInfo>('hardware_detect');
+	const hardware = await rpc.hardware_detect();
 	return recommendLean({ modelId, hardware }).lean;
 }
 

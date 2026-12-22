@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { callRpc } from '#lib/ipc/transport.ts';
 	import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
@@ -69,9 +70,7 @@
 	async function downloadTurbo() {
 		error = '';
 		try {
-			turbo = await runDownload(TURBO_DOWNLOAD_KEY, () =>
-				invoke<string>('whisper_video_model_download')
-			);
+			turbo = await runDownload(TURBO_DOWNLOAD_KEY, () => rpc.whisper_video_model_download());
 		} catch (e) {
 			error = errMessage(e);
 		}

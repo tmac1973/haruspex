@@ -57,6 +57,8 @@ use haruspex_services::code::github_pr::ops::{
 use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_services::db::CameraEvent;
 use haruspex_services::image_engine::ImageEngineStatus;
+use haruspex_services::mcp::server_config::McpServerConfig;
+use haruspex_services::proxy::ProxyConfig;
 use haruspex_services::skills::catalog::{
     SkillDoc, SkillNameArgs, SkillReadArgs, SkillRestoreArgs, SkillSummary, SkillsListArgs,
 };
@@ -838,6 +840,392 @@ fn collect_named_imports<T: ts_rs::TS + 'static>(out: &mut Vec<String>) {
     Collector(out).visit::<T>();
 }
 
+// ---- Commands moved off raw invoke() (issue #2040) ------------------------
+/// Arguments for `open_url`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct OpenUrlArgs {
+    pub url: String,
+}
+
+/// Arguments for `notebook_file_store_path`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct NotebookFileStorePathArgs {
+    pub path: String,
+}
+
+/// Arguments for `notebook_file_store_agent`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct NotebookFileStoreAgentArgs {
+    pub workdir: Option<String>,
+    pub path: String,
+}
+
+/// Arguments for `notebook_file_path` and `notebook_file_from_image`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct NotebookFileHashArgs {
+    pub hash: String,
+}
+
+/// Arguments for `notebook_file_open`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct NotebookFileOpenArgs {
+    pub hash: String,
+    pub name: String,
+}
+
+/// Arguments for `notebook_file_save_as`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct NotebookFileSaveAsArgs {
+    pub hash: String,
+    pub path: String,
+}
+
+/// Arguments for `start_server`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct StartServerArgs {
+    pub model_path: String,
+    pub ctx_size: u32,
+    #[ts(optional = nullable)]
+    pub extra_args: Option<Vec<String>>,
+    #[ts(optional = nullable)]
+    pub mtp: Option<bool>,
+    #[ts(optional = nullable)]
+    pub mmproj_on_cpu: Option<bool>,
+    #[ts(optional = nullable)]
+    pub ram_offload: Option<bool>,
+    #[ts(optional = nullable)]
+    pub parallel: Option<u32>,
+    #[ts(optional = nullable)]
+    pub kv_cache_quant: Option<String>,
+}
+
+/// Arguments for `recommended_context_size`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct RecommendedContextSizeArgs {
+    pub model_id: String,
+    #[ts(type = "number | null", optional)]
+    pub vram_mb: Option<u64>,
+    #[ts(optional = nullable)]
+    pub mtp: Option<bool>,
+    #[ts(optional = nullable)]
+    pub mmproj_on_cpu: Option<bool>,
+    #[ts(optional = nullable)]
+    pub ram_offload: Option<bool>,
+    #[ts(optional = nullable)]
+    pub parallel: Option<u32>,
+    #[ts(optional = nullable)]
+    pub kv_cache_quant: Option<String>,
+}
+
+/// Arguments for `get_active_model_path`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ActiveModelPathArgs {
+    #[ts(optional = nullable)]
+    pub preferred_filename: Option<String>,
+}
+
+/// Arguments for `import_model`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ImportModelArgs {
+    pub path: String,
+}
+
+/// Arguments for `mcp_remote_sign_in`, `mcp_remote_sign_out`, `mcp_connect_remote_server` and `mcp_start_server`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpConfigProxyArgs {
+    pub config: McpServerConfig,
+    #[ts(optional = nullable)]
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// Arguments for `mcp_probe_companion`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpProbeCompanionArgs {
+    pub id: String,
+    #[ts(optional = nullable)]
+    pub entry_id: Option<String>,
+}
+
+/// Arguments for `mcp_list_tools`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpListToolsArgs {
+    pub id: String,
+    #[ts(optional = nullable)]
+    pub label: Option<String>,
+}
+
+/// Arguments for `mcp_server_logs` and `mcp_clear_server_logs`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpIdArgs {
+    pub id: String,
+}
+
+/// Arguments for `mcp_existing_dirs`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpExistingDirsArgs {
+    pub paths: Vec<String>,
+}
+
+/// Arguments for `mcp_calls_in_flight`, `mcp_update_rollback` and `mcp_update_commit`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpServerIdArgs {
+    pub server_id: String,
+}
+
+/// Arguments for `mcp_run_setup_command`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpRunSetupCommandArgs {
+    pub config: McpServerConfig,
+    pub args: Vec<String>,
+    #[ts(optional = nullable)]
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// Arguments for `mcp_install_addon`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpInstallAddonArgs {
+    pub entry_id: String,
+    #[ts(type = "number")]
+    pub step_index: usize,
+    pub target_dir: String,
+    #[ts(optional = nullable)]
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// Arguments for `mcp_update_swap`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpUpdateSwapArgs {
+    pub entry_id: String,
+    pub server_id: String,
+}
+
+/// Arguments for `mcp_update_stage`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpUpdateStageArgs {
+    pub entry_id: String,
+    pub server_id: String,
+    #[ts(optional = nullable)]
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// Arguments for `shell_pending_command` and `shell_get_context`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PtySessionArgs {
+    pub session_id: u32,
+}
+
+/// Arguments for `shell_integration_hook`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ShellIntegrationHookArgs {
+    pub shell: String,
+}
+
+/// Arguments for `shell_write`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ShellWriteArgs {
+    pub session_id: u32,
+    pub data: String,
+}
+
+/// Arguments for `shell_get_recent_commands`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ShellRecentCommandsArgs {
+    pub session_id: u32,
+    #[ts(type = "number")]
+    pub limit: usize,
+    #[ts(type = "number | null", optional)]
+    pub pending_from: Option<u64>,
+}
+
+/// Arguments for `shell_output_since`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ShellOutputSinceArgs {
+    pub session_id: u32,
+    #[ts(type = "number")]
+    pub from: u64,
+}
+
+/// Arguments for `code_write_overflow`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeWriteOverflowArgs {
+    pub content: String,
+}
+
+/// Arguments for `fs_path_exists`, `fs_find_available_path`, `fs_read_text_full` and `fs_read_image`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsWorkdirPathArgs {
+    pub workdir: String,
+    pub rel_path: String,
+}
+
+/// Arguments for `fs_write_text_absolute`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsWriteTextAbsoluteArgs {
+    pub path: String,
+    pub content: String,
+    #[ts(optional = nullable)]
+    pub overwrite: Option<bool>,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+/// Arguments for `fs_edit_text_absolute`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsEditTextAbsoluteArgs {
+    pub path: String,
+    pub old_str: String,
+    pub new_str: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+/// Arguments for `fs_edit_text`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsEditTextArgs {
+    pub workdir: String,
+    pub rel_path: String,
+    pub old_str: String,
+    pub new_str: String,
+}
+
+/// Arguments for `fs_download_url`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsDownloadUrlArgs {
+    pub workdir: String,
+    pub url: String,
+    pub rel_path: String,
+    #[ts(optional = nullable)]
+    pub overwrite: Option<bool>,
+}
+
+/// Arguments for `voice_listen_start` and `start_recording`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceDeviceArgs {
+    #[ts(optional = nullable)]
+    pub device_name: Option<String>,
+}
+
+/// Arguments for `voice_listen_hold`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceListenHoldArgs {
+    pub hold: bool,
+}
+
+/// Arguments for `transcribe_audio`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct TranscribeAudioArgs {
+    pub audio: Vec<u8>,
+}
+
+/// Arguments for `start_whisper`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct StartWhisperArgs {
+    pub model_path: String,
+    #[ts(optional = nullable)]
+    pub vad_model_path: Option<String>,
+}
+
 /// Declare typed Tauri commands for `rpc-manifest.json` generation.
 ///
 /// Supported forms:
@@ -1366,6 +1754,90 @@ typed_commands! {
     preview_snapshot(PreviewSessionArgs) -> crate::preview::snapshot::PreviewShot;
     preview_console(PreviewSessionArgs) -> crate::preview::PreviewConsole;
     preview_act(PreviewActArgs) -> crate::preview::PreviewActed;
+    open_url(OpenUrlArgs) -> ();
+    notebook_file_store_path(NotebookFileStorePathArgs) -> haruspex_core::notebook_files::StoredFile;
+    notebook_file_store_agent(NotebookFileStoreAgentArgs) -> haruspex_core::notebook_files::StoredFile;
+    notebook_file_path(NotebookFileHashArgs) -> String;
+    notebook_file_open(NotebookFileOpenArgs) -> ();
+    notebook_file_from_image(NotebookFileHashArgs) -> haruspex_core::notebook_files::StoredFile;
+    notebook_file_save_as(NotebookFileSaveAsArgs) -> ();
+    get_server_status() -> haruspex_services::sidecar_util::SidecarStatus;
+    get_cpu_fallback_state() -> Option<haruspex_services::server::GpuFallbackState>;
+    start_server(StartServerArgs) -> ();
+    stop_server() -> ();
+    tts_initialize() -> ();
+    recommended_context_size(RecommendedContextSizeArgs) -> u32;
+    hardware_detect() -> haruspex_services::hardware::HardwareInfo;
+    list_models() -> Vec<haruspex_core::models::ModelInfo>;
+    get_active_model_path(ActiveModelPathArgs) -> Option<String>;
+    cancel_download() -> ();
+    import_model(ImportModelArgs) -> haruspex_core::models::ModelInfo;
+    mcp_remote_sign_in(McpConfigProxyArgs) -> ();
+    mcp_remote_sign_out(McpConfigProxyArgs) -> bool;
+    mcp_connect_remote_server(McpConfigProxyArgs) -> ();
+    mcp_start_server(McpConfigProxyArgs) -> ();
+    mcp_probe_companion(McpProbeCompanionArgs) -> haruspex_services::mcp::companion::CompanionStatus;
+    mcp_list_tools(McpListToolsArgs) -> Vec<haruspex_services::mcp::types::McpToolDescriptor>;
+    mcp_catalog() -> Vec<haruspex_services::mcp::catalog::CatalogEntry>;
+    mcp_server_logs(McpIdArgs) -> Vec<String>;
+    mcp_clear_server_logs(McpIdArgs) -> ();
+    mcp_update_recover() -> Vec<String>;
+    mcp_existing_dirs(McpExistingDirsArgs) -> Vec<String>;
+    mcp_calls_in_flight(McpServerIdArgs) -> u32;
+    mcp_update_rollback(McpServerIdArgs) -> ();
+    mcp_update_commit(McpServerIdArgs) -> ();
+    mcp_run_setup_command(McpRunSetupCommandArgs) -> String;
+    mcp_install_addon(McpInstallAddonArgs) -> String;
+    mcp_update_swap(McpUpdateSwapArgs) -> ();
+    mcp_update_stage(McpUpdateStageArgs) -> ();
+    shell_pending_command(PtySessionArgs) -> Option<String>;
+    shell_platform_supported() -> bool;
+    shell_get_context(PtySessionArgs) -> haruspex_services::shell::ShellContextResponse;
+    shell_integration_hook(ShellIntegrationHookArgs) -> Option<String>;
+    shell_write(ShellWriteArgs) -> ();
+    shell_get_recent_commands(ShellRecentCommandsArgs) -> Vec<haruspex_services::shell::CapturedRegion>;
+    shell_output_since(ShellOutputSinceArgs) -> String;
+    code_write_overflow(CodeWriteOverflowArgs) -> String;
+    fs_path_exists(FsWorkdirPathArgs) -> bool;
+    fs_find_available_path(FsWorkdirPathArgs) -> String;
+    fs_read_text_full(FsWorkdirPathArgs) -> String;
+    fs_read_image(FsWorkdirPathArgs) -> String;
+    fs_write_text_absolute(FsWriteTextAbsoluteArgs) -> ();
+    fs_edit_text_absolute(FsEditTextAbsoluteArgs) -> haruspex_services::fs_tools::fuzzy::EditResult;
+    fs_edit_text(FsEditTextArgs) -> haruspex_services::fs_tools::fuzzy::EditResult;
+    fs_download_url(FsDownloadUrlArgs) -> String;
+    voice_listen_start(VoiceDeviceArgs) -> u32;
+    voice_listen_stop() -> ();
+    voice_listen_hold(VoiceListenHoldArgs) -> ();
+    start_recording(VoiceDeviceArgs) -> ();
+    stop_recording() -> Vec<u8>;
+    transcribe_audio(TranscribeAudioArgs) -> String;
+    get_whisper_model_path() -> Option<String>;
+    download_whisper_model() -> String;
+    whisper_video_model_path() -> Option<String>;
+    whisper_video_model_download() -> String;
+    whisper_vad_model_path() -> Option<String>;
+    whisper_vad_model_download() -> String;
+    start_whisper(StartWhisperArgs) -> ();
+    get_whisper_status() -> haruspex_services::sidecar_util::SidecarStatus;
+    get_app_logs() -> Vec<String>;
+    get_server_logs() -> Vec<String>;
+    get_tts_logs() -> Vec<String>;
+    get_whisper_logs() -> Vec<String>;
+    whisper_video_logs() -> Vec<String>;
+    image_engine_logs() -> Vec<String>;
+    comfy_logs() -> Vec<String>;
+    clear_app_logs() -> ();
+    clear_server_logs() -> ();
+    clear_tts_logs() -> ();
+    clear_whisper_logs() -> ();
+    whisper_video_clear_logs() -> ();
+    image_engine_clear_logs() -> ();
+    comfy_clear_logs() -> ();
+    get_search_stats() -> haruspex_services::proxy::CombinedSearchStats;
+    reset_lifetime_search_stats() -> ();
+    get_llama_crash_log() -> String;
+    clear_llama_crash_log() -> ();
 }
 
 #[cfg(test)]

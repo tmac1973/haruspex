@@ -17,7 +17,7 @@
  * shell session (see registry `SHELL_INTERACTIVE_TOOLS`).
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { labelArg, toolInvokeError } from '#lib/agent/tools/_helpers.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
@@ -39,7 +39,7 @@ const INTERRUPT_MAX_MS = 4000;
 /** The most recent terminal region — the in-flight command if one is running,
  *  else the last completed command, or null if nothing has run yet. */
 async function lastRegion(sessionId: number): Promise<CapturedRegion | null> {
-	const regions = await invoke<CapturedRegion[]>('shell_get_recent_commands', {
+	const regions = await rpc.shell_get_recent_commands({
 		sessionId,
 		limit: 1
 	});
@@ -47,7 +47,7 @@ async function lastRegion(sessionId: number): Promise<CapturedRegion | null> {
 }
 
 async function completedTotal(sessionId: number): Promise<number> {
-	const ctx = await invoke<{ completed_total: number }>('shell_get_context', { sessionId });
+	const ctx = await rpc.shell_get_context({ sessionId });
 	return ctx.completed_total;
 }
 
@@ -233,7 +233,7 @@ registerTool({
 				);
 			}
 			const baseline = before.output;
-			await invoke('shell_write', { sessionId: sid, data: text + (enter ? '\n' : '') });
+			await rpc.shell_write({ sessionId: sid, data: text + (enter ? '\n' : '') });
 			const { text: produced, stillRunning } = await settleNewOutput(sid, baseline);
 			const what = text ? `Sent \`${text}\`` : 'Sent Enter';
 			const header = `${what}. ${stillRunning ? 'Output since:' : 'The program then exited. Output:'}`;
@@ -317,7 +317,7 @@ registerTool({
 			const running = await lastRegion(sid);
 			const wasRunning = !!running?.pending;
 			const before = await completedTotal(sid);
-			await invoke('shell_write', { sessionId: sid, data: force ? '\x1c' : '\x03' });
+			await rpc.shell_write({ sessionId: sid, data: force ? '\x1c' : '\x03' });
 			const label = force ? 'Ctrl-\\ (SIGQUIT)' : 'Ctrl-C (SIGINT)';
 			if (!wasRunning) {
 				return toolResult(

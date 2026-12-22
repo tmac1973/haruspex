@@ -1,6 +1,7 @@
 /**
  * The two ways an editor reaches the disk (see `document.svelte.ts`).
  */
+import { rpc } from '#lib/ipc/rpc.ts';
 import { invoke } from '@tauri-apps/api/core';
 import type { EditorIO } from '#lib/editor/document.svelte.ts';
 import type { EditorFile } from '#lib/ipc/gen/EditorFile.ts';
@@ -12,7 +13,7 @@ import type { EditorSave } from '#lib/ipc/gen/EditorSave.ts';
  */
 export const plainIO: EditorIO = {
 	async read(workdir, relPath) {
-		const content = await invoke<string>('fs_read_text_full', { workdir, relPath });
+		const content = await rpc.fs_read_text_full({ workdir, relPath });
 		return { path: null, content, hash: null };
 	},
 	async write(workdir, relPath, content) {

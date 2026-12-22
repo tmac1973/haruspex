@@ -1,3 +1,4 @@
+import { rpc } from '#lib/ipc/rpc.ts';
 import { invoke } from '@tauri-apps/api/core';
 import type { IpcCommand } from '#lib/ipc/commands.ts';
 import { fsWorkdir, labelArg, toolInvokeError, wslDistroArg } from '#lib/agent/tools/_helpers.ts';
@@ -372,9 +373,11 @@ registerTool({
 				)
 			);
 		}
+		const workdir = fsWorkdir(ctx);
+		if (!workdir) return toolResult(toolError('No working directory set.'));
 		try {
-			const dataUrl = await invoke<string>('fs_read_image', {
-				workdir: fsWorkdir(ctx),
+			const dataUrl = await rpc.fs_read_image({
+				workdir,
 				relPath: args.path as string
 			});
 			ctx.pendingImages.push({ path: args.path as string, dataUrl });

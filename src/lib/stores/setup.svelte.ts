@@ -1,9 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
 import { downloadModelWithProgress } from '#lib/models/download.ts';
 import type { ModelInfo } from '#lib/ipc/gen/ModelInfo.ts';
-import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { readSseData } from '#lib/api.ts';
@@ -255,7 +253,7 @@ export async function setSelectedModel(id: string): Promise<void> {
  * persist it as the active context size. Falls back silently on error. */
 async function applyRecommendedContext(modelId: string): Promise<void> {
 	try {
-		const ctx = await invoke<number>('recommended_context_size', {
+		const ctx = await rpc.recommended_context_size({
 			modelId,
 			vramMb: hardware?.model_memory_mb ?? null
 		});
@@ -272,7 +270,8 @@ async function applyRecommendedContext(modelId: string): Promise<void> {
 
 export async function detectHardware(): Promise<void> {
 	try {
-		hardware = await invoke<HardwareInfo>('hardware_detect');
+		// Rust's KV cache name is a plain string; it is always a KvCacheQuant.
+		hardware = (await rpc.hardware_detect()) as HardwareInfo;
 		selectedModel = hardware.recommended_quant;
 		updateSettings({
 			contextSize: hardware.recommended_context_size,
@@ -280,7 +279,7 @@ export async function detectHardware(): Promise<void> {
 			...(hardware.recommended_spill ? { allowSpillToSystemRam: true } : {})
 		});
 		applyCompact(true);
-		models = await invoke<ModelInfo[]>('list_models');
+		models = await rpc.list_models();
 	} catch (e) {
 		console.error('Hardware detection failed:', e);
 	}
@@ -311,7 +310,7 @@ export async function startDownload(): Promise<void> {
 export async function useDownloadedModel(): Promise<void> {
 	const model = models.find((m) => m.id === selectedModel);
 	if (!model) return;
-	const path = await invoke<string | null>('get_active_model_path', {
+	const path = await rpc.get_active_model_path({
 		preferredFilename: model.filename
 	});
 	if (path) setActiveLocalModel(path);
@@ -321,7 +320,7 @@ export async function useDownloadedModel(): Promise<void> {
 
 export async function cancelDownload(): Promise<void> {
 	try {
-		await invoke('cancel_download');
+		await rpc.cancel_download();
 	} catch {
 		// ignore
 	}
@@ -330,7 +329,7 @@ export async function cancelDownload(): Promise<void> {
 
 export async function importModel(path: string): Promise<boolean> {
 	try {
-		await invoke('import_model', { path });
+		await rpc.import_model({ path });
 		return true;
 	} catch (e) {
 		downloadError = errMessage(e);
@@ -353,7 +352,7 @@ export async function runTestQuery(): Promise<void> {
 	testStatusMessage = 'Looking for model...';
 
 	try {
-		const modelPath = await invoke<string | null>('get_active_model_path', {
+		const modelPath = await rpc.get_active_model_path({
 			preferredFilename: getActiveLocalModelFilename() || null
 		});
 		if (!modelPath) {
@@ -369,14 +368,14 @@ export async function runTestQuery(): Promise<void> {
 		// that turned every retry into another wait + timeout cycle.
 		const settings = getSettings();
 		const wanted = `${modelPath}|${settings.contextSize}`;
-		const initialStatus = await invoke<SidecarStatus>('get_server_status');
+		const initialStatus = await rpc.get_server_status();
 		const alreadyReady = initialStatus.type === 'Ready' && serverStartedWith === wanted;
 		if (!alreadyReady) {
 			testStatusMessage = 'Starting the AI model (this may take a minute)...';
 			serverStartedWith = wanted;
 			// Same preferences every later start passes, so the first run
 			// loads the model the way the app will from then on.
-			await invoke('start_server', {
+			await rpc.start_server({
 				modelPath,
 				ctxSize: settings.contextSize,
 				mtp: settings.mtpEnabled,
@@ -415,7 +414,7 @@ async function waitForServerReady(alreadyReady: boolean): Promise<ServerReadyOut
 	if (alreadyReady) return { ok: true };
 	for (let i = 0; i < 600; i++) {
 		await sleep(500);
-		const status = await invoke<SidecarStatus>('get_server_status');
+		const status = await rpc.get_server_status();
 		if (status.type === 'Ready') return { ok: true };
 		if (status.type === 'Error') {
 			return { ok: false, message: `Server error: ${status.message || 'unknown'}` };

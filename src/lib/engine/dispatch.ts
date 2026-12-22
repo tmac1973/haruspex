@@ -5,8 +5,8 @@
  * and to every window for the listings. Each answers at once; `session.send` answers when the turn has
  * started, and its progress arrives as events.
  */
+import { rpc } from '#lib/ipc/rpc.ts';
 import { SvelteSet } from 'svelte/reactivity';
-import { invoke } from '@tauri-apps/api/core';
 import { ioRoot, relativeToRoot } from '#lib/code/paths.ts';
 import { listCodeSessions, wslDistros } from '#lib/code/db.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -38,7 +38,7 @@ export const MAX_FILE_CHARS = 1_000_000;
 async function readFile(s: CodeSession, path: string): Promise<FileContent> {
 	const rel = relativeToRoot(s.root, path);
 	if (!rel) throw new Error(`${path} is outside the session's folder`);
-	const content = await invoke<string>('fs_read_text_full', {
+	const content = await rpc.fs_read_text_full({
 		workdir: ioRoot(s.root, s.wslDistro),
 		relPath: rel
 	});

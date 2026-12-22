@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { IPC, type IpcCommand } from '#lib/ipc/commands.ts';
 import {
 	ensureUrlScheme,
@@ -203,7 +204,7 @@ export async function resolveWritePathInteractive(
 
 	let exists: boolean;
 	try {
-		exists = await invoke<boolean>('fs_path_exists', { workdir, relPath });
+		exists = await rpc.fs_path_exists({ workdir, relPath });
 	} catch {
 		exists = false;
 	}
@@ -230,7 +231,7 @@ export async function resolveWritePathInteractive(
 		return { kind: 'ok', finalPath: relPath, overwrite: true };
 	}
 	try {
-		const newPath = await invoke<string>('fs_find_available_path', { workdir, relPath });
+		const newPath = await rpc.fs_find_available_path({ workdir, relPath });
 		return { kind: 'ok', finalPath: newPath, overwrite: false, keptBoth: relPath };
 	} catch (e) {
 		// The user chose to keep the existing file. Overwriting it because no
@@ -429,7 +430,7 @@ async function previousContent(
 ): Promise<string | null | undefined> {
 	if (!resolved.overwrite) return null;
 	try {
-		return await invoke<string>('fs_read_text_full', { workdir, relPath: resolved.finalPath });
+		return await rpc.fs_read_text_full({ workdir, relPath: resolved.finalPath });
 	} catch {
 		return undefined;
 	}
@@ -714,7 +715,7 @@ function shellAwareWriteText() {
 		const path = resolveShellPath(args.path as string, ctx.shellCwd);
 		const overwrite = (args.overwrite as boolean | undefined) ?? true;
 		try {
-			await invoke('fs_write_text_absolute', {
+			await rpc.fs_write_text_absolute({
 				path,
 				content: args.content as string,
 				overwrite,
@@ -750,7 +751,7 @@ function shellAwareEditText() {
 			if (elsewhere) return toolResult(toolError(elsewhere));
 			const path = resolveShellPath(args.path as string, ctx.shellCwd);
 			try {
-				const r = await invoke<EditResult>('fs_edit_text_absolute', {
+				const r = await rpc.fs_edit_text_absolute({
 					path,
 					oldStr: args.old_str as string,
 					newStr: args.new_str as string,
@@ -762,11 +763,13 @@ function shellAwareEditText() {
 			}
 		}
 		const path = args.path as string;
+		const workdir = fsWorkdir(ctx);
+		if (!workdir) return toolResult(toolError('No working directory set.'));
 		try {
 			// An edit keeps the record of a file this conversation made current.
-			const r = await trackWrite(createdScope(ctx), fsWorkdir(ctx), path, true, () =>
-				invoke<EditResult>('fs_edit_text', {
-					workdir: fsWorkdir(ctx),
+			const r = await trackWrite(createdScope(ctx), workdir, path, true, () =>
+				rpc.fs_edit_text({
+					workdir,
 					relPath: path,
 					oldStr: args.old_str as string,
 					newStr: args.new_str as string
@@ -1045,15 +1048,17 @@ registerTool({
 		);
 		if (resolved.kind === 'canceled') return userCanceledWriteError(relPath, 'fs_download_url');
 		if (resolved.kind === 'rejected') return toolResult(toolError(resolved.message));
+		const workdir = fsWorkdir(ctx);
+		if (!workdir) return toolResult(toolError('No working directory set.'));
 		try {
 			const message = await trackWrite(
 				createdScope(ctx),
-				fsWorkdir(ctx),
+				workdir,
 				resolved.finalPath,
 				resolved.overwrite,
 				() =>
-					invoke<string>('fs_download_url', {
-						workdir: fsWorkdir(ctx),
+					rpc.fs_download_url({
+						workdir,
 						url,
 						relPath: resolved.finalPath,
 						overwrite: resolved.overwrite
@@ -1064,8 +1069,8 @@ registerTool({
 			let thumbDataUrl: string | undefined;
 			if (IMAGE_EXT_RE.test(resolved.finalPath)) {
 				try {
-					thumbDataUrl = await invoke<string>('fs_read_image', {
-						workdir: fsWorkdir(ctx),
+					thumbDataUrl = await rpc.fs_read_image({
+						workdir,
 						relPath: resolved.finalPath
 					});
 				} catch {
