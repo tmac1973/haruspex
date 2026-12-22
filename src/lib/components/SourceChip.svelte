@@ -1,19 +1,12 @@
 <script lang="ts">
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+	import { siteName } from '#lib/utils/http.ts';
 
 	interface Props {
 		urls: string[];
 	}
 
 	let { urls }: Props = $props();
-
-	function getDomain(url: string): string {
-		try {
-			return new URL(url).hostname.replace('www.', '');
-		} catch {
-			return url;
-		}
-	}
 </script>
 
 {#if urls.length > 0}
@@ -21,7 +14,7 @@
 		{#each urls as url, i (url)}
 			<button class="chip" onclick={() => void openInBrowser(url)} title={url}>
 				<span class="chip-number">{i + 1}</span>
-				{getDomain(url)}
+				{siteName(url) ?? url}
 			</button>
 		{/each}
 	</div>

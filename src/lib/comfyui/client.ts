@@ -18,6 +18,7 @@
  */
 
 import { ownKey } from '#lib/utils/apiKeyRef.ts';
+import { trimUrl } from '#lib/utils/http.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { invokeBackend, type Backend } from '#lib/utils/backendCall.ts';
@@ -89,10 +90,6 @@ export function rejectionMessage(path: string, body: string): string {
 		// Not ComfyUI's JSON; the status says what there is to say.
 	}
 	return `${base}.`;
-}
-
-export function trimUrl(base: string): string {
-	return base.trim().replace(/\/+$/, '');
 }
 
 // ---- Through Rust (the app) -------------------------------------------------

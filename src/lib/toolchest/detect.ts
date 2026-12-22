@@ -9,7 +9,8 @@
 
 import { getSettings } from '#lib/stores/settings.ts';
 import { serverKeyId } from '#lib/stores/savedServers.ts';
-import { hostOf, MODELS_ROUTE, toolchestJson } from '#lib/toolchest/client.ts';
+import { MODELS_ROUTE, toolchestJson } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import {
 	parseGenerationModels,
 	toolchestKeyFor,

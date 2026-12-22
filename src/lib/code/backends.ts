@@ -14,14 +14,11 @@ import {
 	type JobModelForm
 } from '#lib/agent/jobs/jobModelForm.ts';
 import { folderName } from '#lib/code/sessionList.ts';
+import { urlHost } from '#lib/utils/http.ts';
 
 /** A URL's host, or the last path segment of something that isn't a URL. */
 export function host(url: string): string {
-	try {
-		return new URL(url).host;
-	} catch {
-		return folderName(url);
-	}
+	return urlHost(url) ?? folderName(url);
 }
 
 /** "Qwen3.5-9B-Q4_K_M.gguf" → "qwen3.5-9b". */

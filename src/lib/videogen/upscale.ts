@@ -11,7 +11,8 @@
  */
 
 import { VideoBackendError } from '#lib/videogen/backend.ts';
-import { ToolchestError, hostOf } from '#lib/toolchest/client.ts';
+import { ToolchestError } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { upscalerEntries, UPSCALERS_SECTION } from '#lib/upscale/entries.ts';
 import { readyUpscaler } from '#lib/upscale/toolchest.ts';

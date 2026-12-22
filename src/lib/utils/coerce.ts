@@ -25,6 +25,11 @@ export function nonEmptyOrNull(v: unknown): string | null {
 	return typeof v === 'string' && v.length > 0 ? v : null;
 }
 
+/** A non-empty string as it is (not trimmed), or undefined. */
+export function nonEmptyOrUndefined(v: unknown): string | undefined {
+	return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
 /** A finite number, or null. Strings are not parsed. */
 export function finiteOrNull(v: unknown): number | null {
 	return typeof v === 'number' && Number.isFinite(v) ? v : null;

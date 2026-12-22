@@ -13,7 +13,7 @@
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { onDestroy } from 'svelte';
 	import { redactCameraError, splitUrlCredentials } from '#lib/camera/credentials.ts';
-	import { hostOf, onvifAddressFor, withHost } from '#lib/camera/onvif.ts';
+	import { hostnameOf, onvifAddressFor, withHost } from '#lib/camera/onvif.ts';
 	import { describeRange } from '#lib/camera/calibration.ts';
 	import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 	import type { AimDirection } from '#lib/ipc/gen/AimDirection.ts';
@@ -284,7 +284,7 @@
 	/** `address` on the picked camera's network name, when it has one and it's wanted. */
 	function pickedAddress(address: string): string {
 		if (!picked?.hostname || !useName) return address;
-		return withHost(address, hostOf(picked.xaddr), picked.hostname);
+		return withHost(address, hostnameOf(picked.xaddr), picked.hostname);
 	}
 
 	/**
@@ -294,7 +294,7 @@
 	 */
 	function connectedAddress(address: string, typedHost: string): string {
 		if (picked || !typedHost) return pickedAddress(address);
-		return withHost(address, hostOf(address), typedHost);
+		return withHost(address, hostnameOf(address), typedHost);
 	}
 
 	/** Sign in over ONVIF and fill in the camera's streams and pan/tilt. */
@@ -308,7 +308,7 @@
 		connecting = true;
 		onvifError = '';
 		const typed = password;
-		const typedHost = hostOf(url.trim());
+		const typedHost = hostnameOf(url.trim());
 		try {
 			const got = await rpc.camera_onvif_connect({
 				xaddr,
@@ -587,7 +587,7 @@
 					title="Its address can change when the router hands out a new one; the name follows it."
 				>
 					<input type="checkbox" bind:checked={useName} />
-					<span>Use its name, {picked.hostname}, not {hostOf(picked.xaddr)}</span>
+					<span>Use its name, {picked.hostname}, not {hostnameOf(picked.xaddr)}</span>
 				</label>
 			{/if}
 			{#if picked}

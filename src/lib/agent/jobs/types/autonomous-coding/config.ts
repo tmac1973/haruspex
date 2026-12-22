@@ -1,4 +1,5 @@
 import { configRecord } from '#lib/agent/jobs/configRecord.ts';
+import { cleanPath } from '#lib/utils/cleanPath.ts';
 
 /** Autonomous-coding `type_config` JSON shape. */
 
@@ -162,7 +163,7 @@ export function planDirFromPicked(
 	workingDir: string,
 	picked: string
 ): { ok: true; relative: string } | { ok: false; error: string } {
-	const norm = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+	const norm = (p: string) => cleanPath(p.trim());
 	const root = norm(workingDir);
 	const target = norm(picked);
 	if (!root) {

@@ -26,7 +26,6 @@ import {
 } from '#lib/music/types.ts';
 import { onSource, uploadsOf } from '#lib/music/tasks.ts';
 import type { UploadFile } from '#lib/ipc/gen/UploadFile.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
 import { mimeFor } from '#lib/music/toolchest/adapter.ts';
 import { audioSrc } from '#lib/audio/url.ts';
 import type { StoredAudio } from '#lib/ipc/gen/StoredAudio.ts';
@@ -46,10 +45,11 @@ import {
 	type AceStatus
 } from '#lib/music/ace/adapter.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { hostOf, trimUrl } from '#lib/utils/http.ts';
 import { pollJob } from '#lib/utils/pollJob.ts';
 
 function baseUrlOf(entry: MusicModelEntry): string {
-	return entry.url.trim().replace(/\/+$/, '');
+	return trimUrl(entry.url);
 }
 
 async function props(base: string, signal?: AbortSignal): Promise<AceProps> {

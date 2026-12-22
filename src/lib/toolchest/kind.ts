@@ -24,10 +24,10 @@ import {
 import {
 	MODELS_ROUTE,
 	ToolchestError,
-	hostOf,
 	toolchestJson,
 	type ToolchestConfig
 } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import type { JobLike } from '#lib/toolchest/jobs.ts';
 
 /** The section that sets each kind. */

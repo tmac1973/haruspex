@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hostOf, onvifAddressFor, withHost } from './onvif';
+import { hostnameOf, onvifAddressFor, withHost } from './onvif';
 
 describe('onvifAddressFor', () => {
 	it('uses the RTSP host on the standard path', () => {
@@ -42,8 +42,8 @@ describe('withHost', () => {
 	});
 
 	it('reads the host', () => {
-		expect(hostOf('http://192.168.1.184/onvif/device_service')).toBe('192.168.1.184');
-		expect(hostOf('rtsp://u:p@cam.local:554/ch0')).toBe('cam.local');
-		expect(hostOf('nope')).toBe('');
+		expect(hostnameOf('http://192.168.1.184/onvif/device_service')).toBe('192.168.1.184');
+		expect(hostnameOf('rtsp://u:p@cam.local:554/ch0')).toBe('cam.local');
+		expect(hostnameOf('nope')).toBe('');
 	});
 });

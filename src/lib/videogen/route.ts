@@ -13,7 +13,7 @@ import { videoBackendForEntry } from '#lib/videogen/index.ts';
 import { saveVideoCaps, videoEntries, videoEntryByName } from '#lib/videogen/entries.ts';
 import type { VideoBackend } from '#lib/videogen/backend.ts';
 import { VideoBackendError } from '#lib/videogen/backend.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { couldNotStart } from '#lib/toolchest/startFailure.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import type { VideoCaps, VideoModelEntry, VideoRequest } from '#lib/videogen/types.ts';

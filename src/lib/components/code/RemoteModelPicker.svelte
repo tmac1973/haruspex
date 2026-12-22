@@ -13,6 +13,7 @@
 	import type { RemoteCodeSession } from '#lib/peers/remoteCodeSession.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+	import { hostOf } from '#lib/utils/http.ts';
 
 	let { session }: { session: RemoteCodeSession } = $props();
 
@@ -56,20 +57,12 @@
 		};
 	}
 
-	function host(url: string): string {
-		try {
-			return new URL(url).host;
-		} catch {
-			return url;
-		}
-	}
-
 	/** One option per model on each saved server, then OpenRouter's saved one. */
 	function savedOptions(servers: SavedServer[], profiles: ModelsList['profiles']): Option[] {
 		const saved = servers.flatMap((s) =>
 			s.models.map((m) => ({
 				label: m.id,
-				detail: s.name === host(s.url) ? s.name : `${s.name} · ${host(s.url)}`,
+				detail: s.name === hostOf(s.url) ? s.name : `${s.name} · ${hostOf(s.url)}`,
 				model: { baseUrl: s.url, modelId: m.id }
 			}))
 		);

@@ -19,11 +19,11 @@ import { videoOverrides } from '#lib/video/binaries.ts';
 import type { ToolchestInstance } from '#lib/toolchest/models.ts';
 import {
 	ToolchestError,
-	hostOf,
 	toolchestJson,
 	toolchestUpload,
 	type ToolchestConfig
 } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { followJob, removeJob, type JobLike } from '#lib/toolchest/jobs.ts';
 import {
 	instanceLabel,

@@ -1,6 +1,6 @@
 /**
- * Small fetch helpers shared by the OpenAI-compatible clients
- * (`#lib/api`, `#lib/openrouter`).
+ * Small fetch and URL helpers shared by the clients (`#lib/api`,
+ * `#lib/openrouter`, the generation backends) and the rows that name a server.
  */
 
 /** Best-effort error body of a non-2xx response ('Unknown error' if unreadable). */
@@ -35,10 +35,29 @@ export function errorText(body: string): string | null {
 	return nonEmpty(errorField(body));
 }
 
+/** A configured base URL without surrounding whitespace or trailing slashes. */
+export function trimUrl(base: string): string {
+	return base.trim().replace(/\/+$/, '');
+}
+
 /** A URL's `host` (with its port), or null when it has none or isn't a URL. */
 export function urlHost(url: string): string | null {
 	try {
 		return new URL(url).host || null;
+	} catch {
+		return null;
+	}
+}
+
+/** The host a base URL names, for a sentence; the URL itself when it names none. */
+export function hostOf(baseUrl: string): string {
+	return urlHost(baseUrl) ?? baseUrl;
+}
+
+/** A page's site as a reader names it (`example.com` for `https://www.example.com/a`), or null. */
+export function siteName(url: string): string | null {
+	try {
+		return new URL(url).hostname.replace(/^www\./, '') || null;
 	} catch {
 		return null;
 	}

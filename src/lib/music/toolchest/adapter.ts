@@ -9,6 +9,7 @@ import type { JobLike } from '#lib/toolchest/jobs.ts';
 import { MODELS_ROUTE } from '#lib/toolchest/kind.ts';
 import type { MusicProgress, MusicRequest } from '#lib/music/types.ts';
 import { onSource, taskFields } from '#lib/music/tasks.ts';
+import { finiteOrUndefined as num, nonEmptyOrUndefined as text } from '#lib/utils/coerce.ts';
 
 export const ROUTES = {
 	models: MODELS_ROUTE,
@@ -75,8 +76,6 @@ export interface MusicJob extends JobLike {
 const STATUSES: JobLike['status'][] = ['queued', 'running', 'succeeded', 'failed', 'cancelled'];
 
 type Json = Record<string, unknown>;
-const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
-const text = (x: unknown) => (typeof x === 'string' && x ? x : undefined);
 
 /** What ACE settled on, from a job's `result`. */
 function readResult(v: unknown): MusicJob['result'] {

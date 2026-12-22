@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
-import { ToolchestError, hostOf, toolchestBytes, toolchestJson } from './client.ts';
+import { ToolchestError, toolchestBytes, toolchestJson } from './client.ts';
 
 const cfg = { baseUrl: 'http://gpu.lan:8080', apiKey: 'k' };
 
@@ -30,14 +30,6 @@ async function caught(p: Promise<unknown>): Promise<ToolchestError> {
 
 beforeEach(() => {
 	vi.mocked(invoke).mockReset();
-});
-
-describe('hostOf', () => {
-	it('names the host and port, and falls back to what it was given', () => {
-		expect(hostOf('http://gpu.lan:8080/v1')).toBe('gpu.lan:8080');
-		expect(hostOf('not a url')).toBe('not a url');
-		expect(hostOf('')).toBe('');
-	});
 });
 
 describe('toolchestJson', () => {

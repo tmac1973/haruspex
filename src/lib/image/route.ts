@@ -12,7 +12,7 @@
 import type { GenerateOptions, ImageBackend, ProbeResult } from '#lib/image/backend.ts';
 import { backendForEntry } from '#lib/image/registry.ts';
 import { allImageEntries, imageEntries, saveImageCaps } from '#lib/image/entries.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { couldNotStart } from '#lib/toolchest/startFailure.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';

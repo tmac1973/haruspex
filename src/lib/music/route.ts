@@ -19,7 +19,7 @@ import {
 	type MusicTask
 } from '#lib/music/types.ts';
 import { DEFAULT_MAX_SECONDS } from '#lib/music/tasks.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { couldNotStart } from '#lib/toolchest/startFailure.ts';
 import { errMessage } from '#lib/utils/error.ts';
 

@@ -27,18 +27,30 @@
 	import { routeMusic } from '#lib/music/route.ts';
 	import { describeMusicProgress } from '#lib/music/progress.ts';
 	import type { MusicModelEntry, MusicProgress } from '#lib/music/types.ts';
-	import type { ProbeLike } from '#lib/generation/checkAll.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
-	import { hostOf } from '#lib/toolchest/client.ts';
-	import { inferenceToolchest, toolchestHint } from '#lib/toolchest/detect.ts';
+	import { toolchestHint } from '#lib/toolchest/detect.ts';
+	import { ModelList, probeAndSave } from '#lib/components/settings/modelList.svelte.ts';
 
 	/** The shortest and longest song a request may ask for, in seconds. */
 	const MIN_SEC = 5;
 	const MAX_SEC = 600;
 
-	let entries = $state<MusicModelEntry[]>(allMusicEntries());
-	const refresh = () => (entries = allMusicEntries());
-	let openId = $state<string | null>(null);
+	const list = new ModelList<MusicModelEntry>({
+		all: allMusicEntries,
+		label: (e) => MUSIC_BACKEND_LABEL[e.backend],
+		// The inference server, when it is a toolchest, usually has the music models too.
+		add: (found) =>
+			found
+				? addMusicModel('llama-toolchest', { url: found.baseUrl, keyId: found.apiKeyId })
+				: addMusicModel('llama-toolchest'),
+		probe: (e) =>
+			probeAndSave(musicBackendForEntry(e), MUSIC_BACKEND_LABEL[e.backend], (caps) =>
+				saveMusicCaps(e.id, caps)
+			),
+		remove: (e) => removeMusicModel(e.id),
+		jobTypes: true
+	});
+	const { refresh, place, add, check, remove } = list;
 	let defaultSec = $state(getSettings().musicDefaultDurationSec);
 
 	/** "llama-toolchest on host has music models", while there are none here. */
@@ -52,40 +64,6 @@
 		);
 	}
 	void refreshCache();
-
-	function place(e: MusicModelEntry): string {
-		const host = e.url.trim() ? hostOf(e.url) : 'no address';
-		return `${MUSIC_BACKEND_LABEL[e.backend]} on ${host}`;
-	}
-
-	function add() {
-		// The inference server, when it is a toolchest, usually has the music models too.
-		const found = inferenceToolchest();
-		openId = found
-			? addMusicModel('llama-toolchest', { url: found.baseUrl, keyId: found.apiKeyId })
-			: addMusicModel('llama-toolchest');
-		refresh();
-		invalidateTypeAvailability();
-	}
-
-	/** One row for Check all: probe it, and keep what it can do when it answers. */
-	async function check(e: MusicModelEntry): Promise<ProbeLike> {
-		const b = musicBackendForEntry(e);
-		if (!b) return { ok: false, detail: `${MUSIC_BACKEND_LABEL[e.backend]} isn't in this build.` };
-		const result = await b.probe();
-		if (result.ok) {
-			saveMusicCaps(e.id, await b.capabilities());
-			refresh();
-		}
-		return result;
-	}
-
-	function remove(e: MusicModelEntry) {
-		removeMusicModel(e.id);
-		refresh();
-		if (openId === e.id) openId = null;
-		invalidateTypeAvailability();
-	}
 
 	function saveDefault() {
 		const n = Math.round(Number(defaultSec));
@@ -189,7 +167,7 @@
 	>
 		Music generation uses the first model in this list that can make the song.
 	</p>
-	{#if entries.length === 0}
+	{#if list.entries.length === 0}
 		<p class="help">None yet; music generation is off until you add one.</p>
 		{#if hint}
 			<p class="help">llama-toolchest on {hint.host} has music models.</p>
@@ -197,14 +175,14 @@
 	{/if}
 
 	<GenerationModelList
-		{entries}
+		entries={list.entries}
 		{place}
 		capsLine={(e) => (e.caps ? musicCapabilityLine(e.caps) : null)}
 		onMove={(id, delta) => (moveMusicModel(id, delta), refresh())}
 		onEnable={(e, on) => (setMusicModelEnabled(e.id, on), refresh(), invalidateTypeAvailability())}
 		onRemove={remove}
 		{check}
-		bind:openId
+		bind:openId={list.openId}
 	>
 		{#snippet editor(e: MusicModelEntry)}
 			<MusicEntryEditor entry={e} onChange={refresh} />
@@ -216,7 +194,7 @@
 	</div>
 </section>
 
-{#if entries.some((e) => !e.disabled)}
+{#if list.entries.some((e) => !e.disabled)}
 	<section class="settings-section">
 		<h2>Songs</h2>
 		<div class="fields">

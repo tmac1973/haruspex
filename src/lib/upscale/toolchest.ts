@@ -11,12 +11,8 @@ import {
 	toolchestKeyFor,
 	type ToolchestInstance
 } from '#lib/toolchest/models.ts';
-import {
-	ToolchestError,
-	hostOf,
-	toolchestJson,
-	type ToolchestConfig
-} from '#lib/toolchest/client.ts';
+import { ToolchestError, toolchestJson, type ToolchestConfig } from '#lib/toolchest/client.ts';
+import { hostOf } from '#lib/utils/http.ts';
 import { saveUpscalerCaps, UPSCALERS_SECTION } from '#lib/upscale/entries.ts';
 import type { UpscalerCaps, UpscalerEntry, UpscalerKind } from '#lib/upscale/types.ts';
 
