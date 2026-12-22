@@ -1,17 +1,15 @@
 /**
- * Reading and writing for `make_asset`: where its files go, and how a write
- * is refused before anything is drawn.
+ * Reading and writing a tool's own files, as bytes: where they go, and how a
+ * write is refused before anything is made.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { errMessage } from '#lib/utils/error.ts';
 import type { ToolContext } from '#lib/agent/tools/types.ts';
-import { ctxWslDistroArg, fsWorkdir, toolInvokeError } from '#lib/agent/tools/_helpers.ts';
-import { resolveShellPath } from '#lib/utils/shellPath.ts';
-import { extractPalette } from '#lib/assets/normalize.ts';
+import { ctxWslDistroArg, fsWorkdir } from '#lib/agent/tools/_helpers.ts';
 import { createdScope, trackWrite } from '#lib/agent/tools/_created.ts';
 
 /**
- * Where `make_asset` reads and writes. A Code session's folder is its
+ * Where such a tool reads and writes. A Code session's folder is its
  * boundary, as for `fs_write_text`: the workdir-relative commands refuse a
  * path outside it (a WSL one is reached through its distro's share). A
  * Shell turn writes wherever the shell is, through the absolute ones.
@@ -45,20 +43,6 @@ export function assetIo(ctx: ToolContext): AssetIo {
 	};
 }
 
-/** Where one call writes, and how. */
-export interface Target {
-	/** The file, resolved against the shell's or session's folder. */
-	path: string;
-	overwrite: boolean;
-	io: AssetIo;
-	cwd: string | null;
-}
-
-/** The colours of an existing image, to draw a new one of the set in. */
-async function paletteOf(path: string, io: AssetIo): Promise<number[]> {
-	return extractPalette(new Uint8Array(await io.read(path)), 16);
-}
-
 /** Write (or with `dryRun`, check it could write) the PNG; the refusal, or null. */
 export async function writeAsset(
 	path: string,
@@ -75,21 +59,5 @@ export async function writeAsset(
 		return /exists/i.test(msg)
 			? `${path} already exists. Choose another name, or pass overwrite: true.`
 			: `Could not write ${path}: ${msg}`;
-	}
-}
-
-/**
- * The colours of `paletteFrom`, undefined when none was named, or the error
- * to return when it could not be read.
- */
-export async function paletteFor(
-	paletteFrom: string | null,
-	target: Target
-): Promise<number[] | undefined | string> {
-	if (!paletteFrom) return undefined;
-	try {
-		return await paletteOf(resolveShellPath(paletteFrom, target.cwd), target.io);
-	} catch (e) {
-		return toolInvokeError('make_asset palette_from', e);
 	}
 }

@@ -1,5 +1,4 @@
-//! Sprites and icons, several to an image. Ports
-//! `src/lib/agent/jobs/types/asset-generation/sheets.ts`.
+//! Sprites and icons, several to an image.
 //!
 //! Subjects drawn in one image share a style by construction, and a sheet of
 //! nine costs about as much as two SDXL singles. A sheet can come back laid

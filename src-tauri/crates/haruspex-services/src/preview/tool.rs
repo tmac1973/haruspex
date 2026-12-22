@@ -1,8 +1,8 @@
-//! `show_preview` with no window, for a host that serves previews on its
-//! owner API (`haruspex-server`).
+//! `show_preview` for a turn no window started, on the owner API's address:
+//! every turn on `haruspex-server`, and one from a browser on the desktop app.
 //!
-//! The window runs `show_preview` itself (`src/lib/agent/tools/show-preview.ts`)
-//! and opens its preview window. With no window, the page gets the session's
+//! The window runs `show_preview` itself for the turns it starts (`src/lib/agent/tools/show-preview.ts`)
+//! and opens its preview window. For any other, the page gets the session's
 //! address here: the browser opens it from the page's link in the session
 //! (`preview_serve` on `/api/v1/rpc`), and the address on this computer's
 //! loopback goes back to the model for Playwright's `browser_navigate`.

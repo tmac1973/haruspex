@@ -24,8 +24,8 @@ pub async fn fs_read_bytes(workdir: String, rel_path: String) -> Result<Vec<u8>,
 }
 
 /// Write bytes, creating parent directories. With `dry_run`, only the
-/// refusals: `make_asset` asks before it spends a minute drawing a file it
-/// could not have written.
+/// refusals: a tool that generates asks before it spends a minute drawing a
+/// file it could not have written.
 pub async fn fs_write_bytes(
     workdir: String,
     rel_path: String,

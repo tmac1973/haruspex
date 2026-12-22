@@ -1,4 +1,8 @@
-/** The Sprites and icons helper: `make_asset` (`#lib/agent/tools/make-asset.ts`). */
+/**
+ * The Sprites and icons helper: `make_asset`, which Rust runs
+ * (`host_tools/media/make_asset.rs`). Core also writes its line in the system
+ * prompt, so a session with no window has it too.
+ */
 import { registerHelper } from '#lib/helpers/registry.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 
@@ -12,8 +16,6 @@ registerHelper({
 	writes: true,
 	defaultOn: true,
 	followsSettings: true,
-	needsWindow: true,
 	missing: () =>
-		imageEntries().length === 0 ? 'Needs an image model (Settings → Image generation).' : null,
-	prompt: '- make_asset — make a sprite, icon or picture file for the project.'
+		imageEntries().length === 0 ? 'Needs an image model (Settings → Image generation).' : null
 });

@@ -605,7 +605,7 @@ mod fixtures {
         );
     }
 
-    /// Cut a real sheet and report the pieces. See `sheets.live.test.ts`.
+    /// Cut a real sheet and report the pieces.
     ///
     ///   HARUSPEX_SPLIT_IN=/tmp/sheet.png \
     ///     cargo test --lib split_a_real_sheet -- --ignored --nocapture

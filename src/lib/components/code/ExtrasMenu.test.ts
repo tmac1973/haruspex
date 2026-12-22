@@ -154,18 +154,12 @@ describe('the Extras menu', () => {
 		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', '-assets']);
 	});
 
-	it('greys sprites out in a browser, keeping the choice', async () => {
+	it('offers sprites in a browser too', async () => {
 		settings.imageModels = imageModelsFor('local');
 		__setTransportRuntimeForTest('browser');
-		const s = session();
-		await open(s);
-		screen.getByRole('button', { name: /Extras: 2/ });
-		expect(box('Sprites and icons').checked).toBe(false);
-		expect(box('Sprites and icons').disabled).toBe(true);
-		expect(box('Sprites and icons').closest('label')?.title).toBe('Works only in the desktop app.');
-		// The desktop app still has it after another helper changes here.
-		await fireEvent.click(box('Textures'));
-		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', '-textures', 'assets']);
+		await open(session());
+		expect(box('Sprites and icons').checked).toBe(true);
+		expect(box('Sprites and icons').disabled).toBe(false);
 	});
 
 	it('closes on Escape', async () => {

@@ -31,7 +31,6 @@ export function isCodeWriteTool(name: string): boolean {
 		name === 'fs_edit_text' ||
 		name === 'fs_delete' ||
 		name === 'fs_move' ||
-		name === 'make_asset' ||
 		name === 'save_generated' ||
 		helperForTool(name)?.writes === true
 	);

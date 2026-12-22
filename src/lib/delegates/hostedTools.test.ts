@@ -49,6 +49,7 @@ describe('WEBVIEW_HOSTED_TOOLS', () => {
 
 	it('leaves a tool core runs with no window to core', () => {
 		expect(WEBVIEW_HOSTED_TOOLS.has('draw_texture')).toBe(false);
+		expect(WEBVIEW_HOSTED_TOOLS.has('make_asset')).toBe(false);
 	});
 });
 

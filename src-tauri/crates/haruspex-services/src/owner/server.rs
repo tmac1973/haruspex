@@ -154,7 +154,7 @@ pub struct Services {
     /// desktop app, or on a server with no metrics token.
     pub metrics: Option<Arc<super::metrics::Metrics>>,
     /// Code's web preview on this origin, `/preview/<token>/…`
-    /// (`crate::preview`); none in the desktop app, whose window shows it.
+    /// (`crate::preview`); none where nothing serves it.
     pub preview: Option<crate::preview::PreviewServer>,
     /// Background tasks, for a finished render's file
     /// (`/api/v1/task/<id>/file`); none where nothing renders.

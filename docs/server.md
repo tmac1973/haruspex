@@ -1197,7 +1197,8 @@ slot back after a tool, and the order of foreground, camera and Home-card
 calls, come first as before. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
-Code's web preview works from a browser. A page `show_preview` serves, or
+Code's web preview works from a browser, as it does on the desktop app's
+Remote control. A page `show_preview` serves, or
 one the user opens from its link in a Code session, opens in a new tab at
 `/preview/<token>/<path>` on the server's own address, so it comes through
 the same port, certificate and reverse proxy as the rest. Each session has

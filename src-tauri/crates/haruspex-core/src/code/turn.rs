@@ -22,6 +22,8 @@ use crate::settings::get_section_value;
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
+use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL};
+use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -332,19 +334,19 @@ pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
         .is_some_and(|v| v.as_str() == Some("off"))
 }
 
-/// Whether a session's turn is offered `draw_texture`: its Textures helper is
-/// on, and it may write.
-fn texture_tool_offered(
+/// Whether a session's turn is offered `tool`, a helper's that writes
+/// (`draw_texture`, `make_asset`): the helper is on, and the session may write.
+fn writing_helper_offered(
     db: &crate::db::InstanceDb,
     user: &crate::db::UserDb,
     session_id: &str,
     read_only: bool,
+    tool: &str,
 ) -> bool {
     use crate::tools::settings_gates::{code_helpers_switched_off, session_helpers};
     let chosen = session_helpers(user, session_id);
     !read_only
-        && !code_helpers_switched_off(db, Some(user), chosen.as_deref(), |_| false)
-            .contains(&crate::tools::native::draw_texture::DRAW_TEXTURE_TOOL)
+        && !code_helpers_switched_off(db, Some(user), chosen.as_deref(), |_| false).contains(&tool)
 }
 
 /// Settings → Code → Files outside the folder: whether a session that hasn't
@@ -604,7 +606,13 @@ impl CodeTurnService {
         // A session that only reads has no tool that writes a file. It keeps
         // `run_command`, and is asked about each command (`approve_command`).
         if req.read_only {
-            for t in ["fs_write_text", "fs_edit_text", "fs_delete", "draw_texture"] {
+            for t in [
+                "fs_write_text",
+                "fs_edit_text",
+                "fs_delete",
+                DRAW_TEXTURE_TOOL,
+                MAKE_ASSET_TOOL,
+            ] {
                 denied_tools.insert(t.to_string());
             }
         }
@@ -715,9 +723,23 @@ impl CodeTurnService {
             system_prompt.push_str("\n\n3D DELEGATE:\n");
             system_prompt.push_str(&crate::code::delegate_3d::delegate_3d_prompt_line(backend));
         }
-        if texture_tool_offered(&self.core.db, &scope.db, &req.session_id, req.read_only) {
+        let offers = |tool: &str| {
+            writing_helper_offered(
+                &self.core.db,
+                &scope.db,
+                &req.session_id,
+                req.read_only,
+                tool,
+            )
+        };
+        if offers(DRAW_TEXTURE_TOOL) {
             system_prompt.push_str("\n\nTEXTURES:\n");
-            system_prompt.push_str(crate::tools::native::draw_texture::DRAW_TEXTURE_PROMPT);
+            system_prompt.push_str(DRAW_TEXTURE_PROMPT);
+        }
+        // The host has it only while an image model is set up.
+        if self.core.tools.has_tool(MAKE_ASSET_TOOL) && offers(MAKE_ASSET_TOOL) {
+            system_prompt.push_str("\n\nSPRITES AND ICONS:\n");
+            system_prompt.push_str(MAKE_ASSET_PROMPT);
         }
         if req.read_only {
             system_prompt.push_str(

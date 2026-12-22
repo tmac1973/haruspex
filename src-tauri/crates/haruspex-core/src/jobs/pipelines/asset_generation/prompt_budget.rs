@@ -1,5 +1,4 @@
-//! Keeping a style inside the text encoder's window. Ports
-//! `src/lib/agent/jobs/types/asset-generation/promptBudget.ts`.
+//! Keeping a style inside the text encoder's window.
 //!
 //! SD1.5 and SDXL read text with CLIP, whose window is 77 tokens. A longer
 //! prompt is not refused, but the part past the window carries little weight.

@@ -13,6 +13,8 @@
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
 //!   OpenRouter and ComfyUI, `edit_image` on those that edit, and
 //!   `upscale_image` on an upscaler or an image model that upscales;
+//! - `make_asset`, a sprite, icon or picture for a project's files, on the
+//!   same image models. Only Rust runs it, with a window or without;
 //! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI, and
 //!   `upscale_video` on a llama-toolchest video upscaler.
 //!
@@ -40,6 +42,7 @@ pub mod image_upscale;
 pub mod job_images;
 pub mod job_media;
 pub mod job_video;
+pub mod make_asset;
 pub mod music;
 pub mod music_ace;
 pub mod music_models;
@@ -68,6 +71,7 @@ use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::scope::UserPaths;
 use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
 use haruspex_core::time_util::now_ms;
+use haruspex_core::tools::native::make_asset::{definition as make_asset_tool, MAKE_ASSET_TOOL};
 use haruspex_core::tools::native::media_gen::generation_tool;
 use haruspex_core::tools::{
     ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
@@ -244,7 +248,7 @@ impl MediaSetup {
             tools.push("generate_sound");
         }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
-            tools.push("generate_image");
+            tools.extend(["generate_image", MAKE_ASSET_TOOL]);
             if self.edit_pictures > 0 {
                 tools.push("edit_image");
             }
@@ -292,7 +296,10 @@ impl HeadlessMedia {
         setup
             .tools()
             .into_iter()
-            .filter_map(generation_tool)
+            .filter_map(|name| match name {
+                MAKE_ASSET_TOOL => Some(make_asset_tool()),
+                _ => generation_tool(name),
+            })
             .map(|(mut definition, meta)| {
                 if meta.name == "edit_image" {
                     fit_also(&mut definition.function.parameters, setup.edit_pictures);
@@ -331,6 +338,7 @@ impl HeadlessMedia {
             "generate_sound" => sound::run(media, args, ctx).await,
             "generate_image" => image::run(media, args, ctx).await,
             "edit_image" => image_edit::run(media, args, ctx).await,
+            MAKE_ASSET_TOOL => make_asset::run(media, args, ctx).await,
             "upscale_image" => image_upscale::run(media, args, ctx).await,
             "upscale_video" => video_upscale::run(media, args, ctx).await,
             "generate_video" => video::run(media, args, ctx).await,
@@ -813,7 +821,7 @@ mod tests {
         for backend in ["comfyui", "lemonade", "local", "openrouter"] {
             assert_eq!(
                 with(&[backend]).tools(),
-                ["generate_speech", "generate_image"],
+                ["generate_speech", "generate_image", "make_asset"],
                 "{backend}"
             );
         }
@@ -826,10 +834,18 @@ mod tests {
             edit_pictures,
             ..MediaSetup::default()
         };
-        assert_eq!(setup(0).tools(), ["generate_speech", "generate_image"]);
+        assert_eq!(
+            setup(0).tools(),
+            ["generate_speech", "generate_image", "make_asset"]
+        );
         assert_eq!(
             setup(3).tools(),
-            ["generate_speech", "generate_image", "edit_image"]
+            [
+                "generate_speech",
+                "generate_image",
+                "make_asset",
+                "edit_image"
+            ]
         );
         let (definition, _) = generation_tool("edit_image").unwrap();
         let mut three = definition.function.parameters.clone();

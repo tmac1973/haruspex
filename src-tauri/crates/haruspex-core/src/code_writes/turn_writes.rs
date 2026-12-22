@@ -173,7 +173,7 @@ pub enum Writes {
 pub fn writes_of(name: &str, args: &Value) -> Writes {
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(String::from);
     match name {
-        "fs_write_text" | "fs_edit_text" | "fs_delete" | "fs_download_url" => {
+        "fs_write_text" | "fs_edit_text" | "fs_delete" | "fs_download_url" | "make_asset" => {
             text("path").map_or(Writes::Nothing, |path| Writes::Files(vec![path]))
         }
         "fs_move" => {

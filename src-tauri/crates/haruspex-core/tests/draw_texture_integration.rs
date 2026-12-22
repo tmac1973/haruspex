@@ -1,6 +1,7 @@
 //! `draw_texture` on whole turns: a Code session has it, and its line in the
 //! prompt, while its Textures helper is on; the Shell has it with Full access
-//! whatever that switch says.
+//! whatever that switch says. `make_asset` is offered by the same rules, by its
+//! own helper, on a host that has it.
 
 mod common;
 
@@ -17,9 +18,38 @@ use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnService};
+use haruspex_core::tools::native::make_asset;
+use haruspex_core::tools::{HostToolBridge, ToolDefinition, ToolExecContext, ToolMeta, ToolOutput};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
 const LINE: &str = "- draw_texture — draw a tiling texture";
+const ASSET_LINE: &str = "- make_asset — make a sprite";
+
+/// A host with an image model: it has `make_asset`.
+struct Artist;
+
+#[async_trait::async_trait]
+impl HostToolBridge for Artist {
+    fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+        vec![make_asset::definition()]
+    }
+
+    async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+        None
+    }
+}
+
+/// Set up an image model in Settings and give the host its tool.
+fn with_image_model(core: &HaruspexCore, db: &InstanceDb) {
+    use haruspex_core::settings::{put_section_value, section_for_app_key};
+    put_section_value(
+        db,
+        section_for_app_key("imageModels"),
+        &json!({ "imageModels": [{ "id": "m", "name": "Ming", "backend": "local" }] }),
+    )
+    .unwrap();
+    core.tools.set_host_bridge(Arc::new(Artist));
+}
 
 fn descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -64,6 +94,7 @@ enum Tab {
 struct Ran {
     prompt: String,
     offered: bool,
+    offered_asset: bool,
     /// The names of the files in `tiles/` afterwards.
     drew: Vec<String>,
 }
@@ -92,6 +123,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
         db.clone(),
         data.path().join("models"),
     )));
+    with_image_model(&core, &db);
     let mut rx = core.events.subscribe();
     let folder = repo.path().to_string_lossy().into_owned();
     match tab {
@@ -166,6 +198,11 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
         .expect("the turn ends");
 
     let first = recorded.lock().unwrap()[0].clone();
+    let offers = |name: &str| {
+        first["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["function"]["name"] == name))
+    };
     let mut drew: Vec<String> = std::fs::read_dir(repo.path().join("tiles"))
         .map(|dir| {
             dir.map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
@@ -175,11 +212,8 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
     drew.sort();
     Ran {
         prompt: first["messages"][0]["content"].as_str().unwrap().into(),
-        offered: first["tools"].as_array().is_some_and(|tools| {
-            tools
-                .iter()
-                .any(|t| t["function"]["name"] == "draw_texture")
-        }),
+        offered: offers("draw_texture"),
+        offered_asset: offers("make_asset"),
         drew,
     }
 }
@@ -214,13 +248,30 @@ async fn a_code_session_draws_textures_unless_it_or_settings_switched_them_off()
 async fn a_read_only_session_is_not_offered_it() {
     let ran = run(Tab::Code(None, true), None).await;
     assert!(!ran.offered && !ran.prompt.contains(LINE) && ran.drew.is_empty());
+    assert!(!ran.offered_asset && !ran.prompt.contains(ASSET_LINE));
 }
 
 #[tokio::test]
 async fn the_shell_has_it_with_full_access_whatever_codes_switch_says() {
     let full = run(Tab::Shell(true), Some(false)).await;
-    assert!(full.offered);
+    assert!(full.offered && full.offered_asset);
     assert_eq!(full.drew, ["gravel.png", "gravel_1.png"]);
     let read_only = run(Tab::Shell(false), None).await;
-    assert!(!read_only.offered && read_only.drew.is_empty());
+    assert!(!read_only.offered && !read_only.offered_asset && read_only.drew.is_empty());
+}
+
+#[tokio::test]
+async fn a_code_session_makes_sprites_unless_it_switched_them_off() {
+    let cases = [
+        (None, true),
+        (Some(r#"["-textures","-assets"]"#), false),
+        (Some(r#"["-textures","assets"]"#), true),
+        // A list from before the helper existed follows Settings.
+        (Some(r#"["preview"]"#), true),
+    ];
+    for (helpers, on) in cases {
+        let ran = run(Tab::Code(helpers, false), None).await;
+        assert_eq!(ran.offered_asset, on, "{helpers:?}");
+        assert_eq!(ran.prompt.contains(ASSET_LINE), on, "{helpers:?}");
+    }
 }

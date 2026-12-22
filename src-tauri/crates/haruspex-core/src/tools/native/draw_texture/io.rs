@@ -1,4 +1,4 @@
-//! Where a `draw_texture` call reads and writes.
+//! Where a `draw_texture` or `make_asset` call reads and writes.
 
 use std::path::{Path, PathBuf};
 

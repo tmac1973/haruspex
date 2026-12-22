@@ -517,7 +517,7 @@ pub async fn run_subtask_child(
     cfg.max_response_tokens =
         crate::agent::response_room::scaled_response_cap(inference.as_ref(), context_size);
     let denied: &[&str] = if write.is_some() {
-        &["delegate", "delegate_3d", "draw_texture"]
+        &["delegate", "delegate_3d", "draw_texture", "make_asset"]
     } else {
         &[
             "fs_write_text",
@@ -526,6 +526,7 @@ pub async fn run_subtask_child(
             "delegate",
             "delegate_3d",
             "draw_texture",
+            "make_asset",
         ]
     };
     for tool in denied {

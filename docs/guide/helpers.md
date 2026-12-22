@@ -57,7 +57,7 @@ Its `draw_texture` tool draws tiling textures by code: 2D tiles (see `textures`)
 
 ## The Sprites and icons helper
 
-Its `make_asset` tool makes sprites, icons and pictures for the project with your image model. Its box is greyed out until you add one in Settings → Image generation, and in a browser (see `remote-control`). See the `images` page.
+Its `make_asset` tool makes sprites, icons and pictures for the project with your image model. Its box is greyed out until you add one in Settings → Image generation. See the `images` page.
 
 Switching either off leaves the Shell assistant and jobs as they were.
 

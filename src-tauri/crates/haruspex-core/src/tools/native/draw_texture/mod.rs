@@ -10,7 +10,7 @@
 //! models job's Allow textures box). See [`TEXTURE_TOOL_FAMILY`].
 
 mod ground_note;
-mod io;
+pub mod io;
 mod material;
 mod smooth;
 mod transition;

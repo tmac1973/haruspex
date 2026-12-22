@@ -315,7 +315,7 @@ pub fn capable_for<'a>(on: &'a [Entry], need: &Need) -> Vec<&'a Entry> {
 
 /// The router's request for a job's picture. A job never names a model to
 /// route to; its `model` is a checkpoint.
-fn args_of(request: &ImageRequest) -> ImageArgs {
+pub fn args_of(request: &ImageRequest) -> ImageArgs {
     ImageArgs {
         prompt: request.prompt.clone(),
         width: request.width,
@@ -560,7 +560,7 @@ pub fn host(host: MediaHost, db: InstanceDb) -> haruspex_core::HostFor<dyn JobIm
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use axum::routing::{get, post};
     use axum::{Json, Router};
@@ -579,7 +579,7 @@ mod tests {
             .all(|m| !m.filename.is_empty() && !m.license.is_empty()));
     }
 
-    fn env(openrouter_base: &str) -> Env {
+    pub fn env(openrouter_base: &str) -> Env {
         Env {
             poll: Duration::from_millis(5),
             retry_wait: Duration::from_millis(5),
@@ -591,7 +591,7 @@ mod tests {
         }
     }
 
-    fn entry(name: &str, backend: &str, model: &str) -> Entry {
+    pub fn entry(name: &str, backend: &str, model: &str) -> Entry {
         Entry {
             name: name.into(),
             backend: backend.into(),
@@ -978,7 +978,7 @@ mod tests {
     }
 
     /// A ComfyUI that has `sd15.safetensors` and hands back `picture`.
-    async fn comfy(picture: Vec<u8>, sent: Arc<std::sync::Mutex<Vec<Value>>>) -> String {
+    pub async fn comfy(picture: Vec<u8>, sent: Arc<std::sync::Mutex<Vec<Value>>>) -> String {
         let app = Router::new()
             .route(
                 "/system_stats",
