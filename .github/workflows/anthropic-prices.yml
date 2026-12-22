@@ -1,0 +1,72 @@
+# Open a PR when the Claude prices Haruspex ships look out of date.
+#
+# Anthropic's API doesn't give prices, so a weekly run compares the table in
+# haruspex-core's inference/anthropic/mod.rs with OpenRouter's public model
+# list (scripts/anthropic-prices.mjs). OpenRouter's prices are its own, so
+# the PR is for a person to check against Anthropic's pricing page; nothing
+# merges it. The branch is named after the proposed table: closing the PR
+# declines that difference, and it isn't proposed again.
+#
+# The run fails when a price needs more than a new row (a cache write or a
+# long-prompt price the code doesn't know), or when the list can't be read.
+#
+# The PR is pushed with the haruspex-release App's token, as core-update.yml's
+# is, so its CI runs without approval.
+name: Check Claude prices
+
+on:
+  schedule:
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: anthropic-prices
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - id: app-token
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Compare with OpenRouter
+        run: node scripts/anthropic-prices.mjs --write "$RUNNER_TEMP/body.md"
+
+      # Also after a failed comparison: the rows it could write are still worth a PR.
+      - name: Open a PR for the difference
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          TABLE: src-tauri/crates/haruspex-core/src/inference/anthropic/mod.rs
+          TITLE: 'fix(inference): update the list prices of Claude models'
+        run: |
+          if git diff --quiet -- "$TABLE"; then echo "No price to change"; exit 0; fi
+          prices=$(sed -n '/^const PRICES/,/^];/p' "$TABLE" | sha256sum | cut -c1-12)
+          branch="prices/anthropic-$prices"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number -q '.[].number')" ]; then
+            echo "A PR for these prices was already opened"; exit 0
+          fi
+          git config user.name 'haruspex-release[bot]'
+          git config user.email 'haruspex-release[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -qm "$TITLE" -- "$TABLE"
+          git push -f origin "$branch"
+          gh pr create --base main --head "$branch" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"

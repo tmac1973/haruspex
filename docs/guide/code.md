@@ -57,7 +57,7 @@ The header above the conversation holds:
 - **Files** — **folder only** or **anywhere** (default: Settings → Code);
 - **Extras** — the session's helpers; see the `helpers` page;
 - the **AGENTS.md** badge when the repo's instructions are in use (see the `skills` page), and how full the context is;
-- tokens used, sub-agents' included, and OpenRouter cost (hover for more).
+- tokens used, sub-agents' included, and OpenRouter or Anthropic cost (hover for more).
 
 These apply from the next message.
 

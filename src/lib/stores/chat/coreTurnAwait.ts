@@ -31,6 +31,8 @@ export interface CoreUsageUpdate {
 	promptTokens: number;
 	completionTokens: number;
 	totalTokens: number;
+	/** What the call cost in USD, when core knows it (OpenRouter, Anthropic). */
+	cost?: number;
 }
 
 export interface AwaitCoreTurnOptions {
@@ -135,7 +137,8 @@ function applyNoticeEvent(event: CoreEvent, opts: AwaitCoreTurnOptions): boolean
 		opts.onUsage?.({
 			promptTokens: event.prompt_tokens,
 			completionTokens: event.completion_tokens,
-			totalTokens: event.total_tokens
+			totalTokens: event.total_tokens,
+			...(typeof event.cost === 'number' ? { cost: event.cost } : {})
 		});
 	} else if (event.type === 'toolStep') {
 		opts.onStep?.(event.label ?? event.tool_name);

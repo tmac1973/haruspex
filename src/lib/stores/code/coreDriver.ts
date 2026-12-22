@@ -244,7 +244,8 @@ function usageReporter(hooks: CoreCodeTurnHooks, contextSize: number) {
 			{
 				prompt_tokens: u.promptTokens,
 				completion_tokens: u.completionTokens,
-				total_tokens: u.totalTokens
+				total_tokens: u.totalTokens,
+				...(u.cost !== undefined ? { cost: u.cost } : {})
 			},
 			contextSize
 		);

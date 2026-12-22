@@ -316,6 +316,17 @@ describe('attachCoreCodeTurn', () => {
 		);
 		expect(k.onCallStats).toHaveBeenCalledWith(expect.objectContaining({ completionTokens: 20 }));
 	});
+
+	it('passes on what a call cost', async () => {
+		route({ code_turn_outcome: outcome() });
+		coreRuns(async (o) => {
+			o.onUsage?.({ promptTokens: 100, completionTokens: 20, totalTokens: 120, cost: 0.25 });
+			return '';
+		});
+		const k = hooks();
+		await attachCoreCodeTurn(host(), new AbortController().signal, 't1', k, { pushed: false });
+		expect(k.onUsage).toHaveBeenCalledWith(expect.objectContaining({ cost: 0.25 }), 8192);
+	});
 });
 
 describe('runLiveCoreCodeTurn', () => {

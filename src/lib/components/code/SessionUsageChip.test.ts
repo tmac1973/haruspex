@@ -54,4 +54,13 @@ describe('the session usage chip', () => {
 		expect(chip.textContent).toMatch(/1K tok · ~\$0\.13/);
 		expect(chip.title).toMatch(/estimated/);
 	});
+
+	it('shows an unknown cost, not $0.00, when no paid call had a price', () => {
+		render(SessionUsageChip, {
+			props: { totals: { ...emptyUsage(), promptTokens: 1000, calls: 1, estimated: true } }
+		});
+		const chip = screen.getByTestId('session-usage');
+		expect(chip.textContent).toMatch(/1K tok · \$\?/);
+		expect(chip.title).toMatch(/Cost: unknown/);
+	});
 });

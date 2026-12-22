@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The session header's running count of tokens, sub-agents' included, and
-	 * of cost on OpenRouter (`code/usageTotals.ts`). Compact; the tooltip has the breakdown. Hidden
+	 * of cost on OpenRouter and Anthropic (`code/usageTotals.ts`). Compact; the tooltip has the breakdown. Hidden
 	 * until the session's agent has made a call.
 	 */
 	import { formatCost, type SessionUsage } from '#lib/code/usageTotals.ts';
@@ -11,15 +11,21 @@
 
 	const total = $derived(totals.promptTokens + totals.completionTokens);
 	const cost = $derived(
-		totals.costUsd === null ? null : (totals.estimated ? '~' : '') + formatCost(totals.costUsd)
+		totals.costUsd === null
+			? totals.estimated
+				? '$?'
+				: null
+			: (totals.estimated ? '~' : '') + formatCost(totals.costUsd)
 	);
 	const tooltip = $derived(
 		[
 			`This session: ${total.toLocaleString()} tokens over ${totals.calls.toLocaleString()} model calls.`,
 			`Sent: ${totals.promptTokens.toLocaleString()} · Written: ${totals.completionTokens.toLocaleString()}`,
 			totals.costUsd === null
-				? null
-				: `Cost: $${totals.costUsd.toFixed(4)}${totals.estimated ? ' (part estimated from OpenRouter prices)' : ' (as OpenRouter reported it)'}`,
+				? totals.estimated
+					? 'Cost: unknown (no price for this model).'
+					: null
+				: `Cost: $${totals.costUsd.toFixed(4)}${totals.estimated ? ' (part estimated, or missing a price)' : ' (as reported, or at Anthropic’s list prices)'}`,
 			totals.subagentCalls > 0
 				? `Sub-agents: ${totals.subagentTokens.toLocaleString()} tokens over ${totals.subagentCalls.toLocaleString()} calls (included above).`
 				: null,

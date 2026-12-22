@@ -38,7 +38,7 @@ If the key's policy doesn't allow `bedrock:ListFoundationModels`, the server is 
 
 To run Claude models, enter `https://api.anthropic.com` in Settings → Inference → Inference backend → Remote server (advanced), pick an API key from the Claude Console under **API Key**, and press **Probe connection**. **Model** lists the Claude models your key can use, with their context size, image support and effort levels, and the **Reasoning** list by each model picks among them (see the `models` page).
 
-Calls are billed to your Console account; Code sessions and job cost caps count them at Anthropic's list prices. A Claude Pro or Max subscription can't be used here, only a Console key. Current Claude models always think a little: turning **Reasoning mode** off sends the lowest effort. Camera frames and sound never go to it.
+Calls are billed to your Console account; Code sessions and job cost caps count them at Anthropic's list prices. A session shows **$?** when Haruspex has no price for the model. A Claude Pro or Max subscription can't be used here, only a Console key. Current Claude models always think a little: turning **Reasoning mode** off sends the lowest effort. Camera frames and sound never go to it.
 
 ## Where a context size came from
 
