@@ -2,13 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const lean = vi.hoisted(() => ({ on: false, home: true, notebooks: true }));
 
-vi.mock('#lib/stores/settings.ts', () => ({
-	getLiveSettings: () => ({
-		leanMode: lean.on,
-		homeTab: lean.home,
-		notebooksTab: lean.notebooks
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: () => ({
+			leanMode: lean.on,
+			homeTab: lean.home,
+			notebooksTab: lean.notebooks
+		})
 	})
-}));
+);
 
 import { getActiveTab, mainTabs, setActiveTab, visibleTabs } from './activeTab.svelte';
 

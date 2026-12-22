@@ -27,7 +27,11 @@ vi.mock('#lib/stores/homeCards.svelte.ts', () => ({
 	loadHomeCards: vi.fn(async () => {}),
 	setCardResult: m.setCardResult
 }));
-vi.mock('#lib/stores/settings.ts', () => ({ getLiveSettings: () => ({ leanMode: false }) }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: () => ({ leanMode: false })
+	})
+);
 
 import {
 	_resetForTests,

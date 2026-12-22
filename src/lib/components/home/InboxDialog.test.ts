@@ -34,9 +34,11 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('#lib/agent/tools/email.ts', () => ({ emailCall: m.emailCall }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: { email_mark_read: m.markRead } }));
-vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ integrations: { email: { accounts: [account] } }, proxy: {} })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({ integrations: { email: { accounts: [account] } }, proxy: {} })
+	})
+);
 
 import InboxDialog from './InboxDialog.svelte';
 import { closeInbox, openInbox } from '#lib/home/emailInbox.svelte.ts';

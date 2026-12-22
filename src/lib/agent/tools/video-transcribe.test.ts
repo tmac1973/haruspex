@@ -15,7 +15,7 @@ import { parseChapters, parseOp, parseTime } from '#lib/video/args.ts';
 import { _setVideoBinariesForTests } from '#lib/video/binaries.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import type { Transcript } from '#lib/ipc/gen/Transcript.ts';
-import { FakeChannel, invokeRouter } from '#lib/testing/invoke.ts';
+import { FakeChannel, allInvokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
 
 const found = { path: '/usr/bin/x', version: 'x', source: 'path' as const };
 const transcript: Transcript = {
@@ -146,7 +146,7 @@ describe('video_transcribe', () => {
 		});
 		expect(progress).toHaveBeenCalledWith('Transcribing ep010/raw/obs.mp4, 5:00 of 32:23');
 		controller.abort();
-		const job = vi.mocked(invoke).mock.calls[0][1].job;
+		const job = allInvokeArgs<{ job: string }>(vi.mocked(invoke))[0].job;
 		expect(vi.mocked(invoke)).toHaveBeenCalledWith('video_transcribe_cancel', { job });
 		finish([transcript]);
 		await running;

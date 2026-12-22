@@ -37,12 +37,15 @@ vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => mocks.descriptor
 }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getChatTemplateKwargs: (_d: unknown, thinking: boolean) => ({ enable_thinking: thinking }),
-	getOpenRouterReasoningParam: () => null,
-	getSamplingParams: () => ({ temperature: 0.7 })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getChatTemplateKwargs: (_d: unknown, thinking?: boolean | null) => ({
+			enable_thinking: thinking
+		}),
+		getOpenRouterReasoningParam: () => null,
+		getSamplingParams: () => ({ temperature: 0.7 })
+	})
+);
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );

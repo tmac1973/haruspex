@@ -14,7 +14,11 @@ vi.mock('#lib/notebooks/api.ts', () => ({
 	semanticStatus: vi.fn(async () => m.status),
 	embedPending: m.embed
 }));
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => m.settings }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => m.settings
+	})
+);
 vi.mock('#lib/stores/notebooks.svelte.ts', () => ({
 	onNotebookChanged: (fn: () => void) => {
 		m.changed = fn;

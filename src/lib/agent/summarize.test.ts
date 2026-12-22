@@ -10,10 +10,11 @@ vi.mock('#lib/api.ts', async (importOriginal) => ({
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => ({ calibrationKey: '' })
 }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getChatTemplateKwargs: () => ({})
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getChatTemplateKwargs: () => ({})
+	})
+);
 
 import {
 	answerForSummary,

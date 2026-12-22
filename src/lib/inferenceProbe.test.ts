@@ -10,10 +10,11 @@ vi.mock('#lib/stores/apiKeySecrets.ts', () => ({
 	apiKeysReady: mocks.apiKeysReady
 }));
 
-vi.mock('#lib/stores/settings.ts', async (orig) => ({
-	...(await orig<typeof import('#lib/stores/settings.ts')>()),
-	getApiKeyValue: mocks.getApiKeyValue
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getApiKeyValue: mocks.getApiKeyValue
+	})
+);
 
 import { updateSettings } from '#lib/stores/settings.ts';
 import { markApiKeyProblem } from '#lib/stores/apiKeyMemory.ts';

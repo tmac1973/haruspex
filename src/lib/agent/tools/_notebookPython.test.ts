@@ -32,9 +32,11 @@ vi.mock('#lib/stores/sandboxApproval.svelte.ts', () => ({
 	isChatSandboxApproved: mocks.isChatSandboxApproved
 }));
 
-vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ sandboxApproval: mocks.sandboxApproval })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({ sandboxApproval: mocks.sandboxApproval })
+	})
+);
 
 import { describeRun, runCardForAgent } from '#lib/agent/tools/_notebookPython.ts';
 

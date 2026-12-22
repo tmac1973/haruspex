@@ -20,12 +20,13 @@ vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => mocks.descriptor
 }));
 vi.mock('#lib/video/binaries.ts', () => ({ videoOverrides: () => ({}) }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getChatTemplateKwargs: () => ({ enable_thinking: false }),
-	getOpenRouterReasoningParam: () => null,
-	getSamplingParams: () => ({ temperature: 0.7 })
-}));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getChatTemplateKwargs: () => ({ enable_thinking: false }),
+		getOpenRouterReasoningParam: () => null,
+		getSamplingParams: () => ({ temperature: 0.7 })
+	})
+);
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );

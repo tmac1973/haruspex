@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 /** The app's path: every call goes through Rust (`src-tauri/crates/haruspex-services/src/comfy.rs`). */
 
 import * as api from './client';
-import { FakeChannel, invokeRouter } from '#lib/testing/invoke.ts';
+import { FakeChannel, allInvokeArgs, invokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
 
 const cfg = { baseUrl: 'http://box:8188', apiKey: 'sekrit' };
 
@@ -18,8 +18,8 @@ describe('requests through Rust', () => {
 		const fetchSpy = vi.spyOn(globalThis, 'fetch');
 		vi.mocked(invoke).mockResolvedValue({ prompt_id: 'p1' });
 		expect(await api.submit(cfg, {}, 'cid')).toBe('p1');
-		const [cmd, args] = vi.mocked(invoke).mock.calls[0];
-		expect(cmd).toBe('comfy_json');
+		expect(vi.mocked(invoke).mock.calls[0][0]).toBe('comfy_json');
+		const args = invokeArgs<{ call: { id: string } }>(vi.mocked(invoke), 'comfy_json');
 		expect(args.call).toMatchObject({
 			base_url: 'http://box:8188',
 			api_key: 'sekrit',
@@ -55,8 +55,9 @@ describe('requests through Rust', () => {
 		);
 		const pending = api.history(cfg, 'p1', '9', c.signal);
 		c.abort();
-		const cancel = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === 'comfy_cancel');
-		expect(cancel?.[1].id).toBe(vi.mocked(invoke).mock.calls[0][1].call.id);
+		expect(invokeArgs<{ id: string }>(vi.mocked(invoke), 'comfy_cancel').id).toBe(
+			allInvokeArgs<{ call: { id: string } }>(vi.mocked(invoke))[0].call.id
+		);
 		reject({ kind: 'cancelled' });
 		await expect(pending).rejects.toMatchObject({ kind: 'cancelled' });
 	});
@@ -79,8 +80,8 @@ describe('the progress socket through Rust', () => {
 			(p) => seen.push(p),
 			() => {}
 		);
-		const [cmd, args] = vi.mocked(invoke).mock.calls[0];
-		expect(cmd).toBe('comfy_subscribe');
+		expect(vi.mocked(invoke).mock.calls[0][0]).toBe('comfy_subscribe');
+		const args = invokeArgs<{ id: string }>(vi.mocked(invoke), 'comfy_subscribe');
 		expect(args).toMatchObject({ baseUrl: 'http://box:8188', apiKey: 'sekrit', clientId: 'cid' });
 		FakeChannel.made[0].onmessage({
 			kind: 'message',

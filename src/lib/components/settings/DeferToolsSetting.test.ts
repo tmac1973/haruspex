@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import type { DeferTools } from '#lib/stores/settings.ts';
 
-const settings = vi.hoisted(() => ({ deferTools: 'auto' as string, leanMode: false }));
-vi.mock('#lib/stores/settings.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/settings.ts')>()),
-	getLiveSettings: () => settings,
-	updateSettings: vi.fn((patch: object) => Object.assign(settings, patch))
-}));
+const settings = vi.hoisted(() => ({ deferTools: 'auto' as DeferTools, leanMode: false }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getLiveSettings: () => settings,
+		updateSettings: vi.fn((patch: object) => Object.assign(settings, patch))
+	})
+);
 
 import { updateSettings } from '#lib/stores/settings.ts';
 import DeferToolsSetting from './DeferToolsSetting.svelte';

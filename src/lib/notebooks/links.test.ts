@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { NotebookCard, NotebookSummary } from '#lib/notebooks/api.ts';
 
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => ({}) }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({})
+	})
+);
 
 import { collectLinks, RECHECK_MS, shouldAutoCheck } from './links';
 

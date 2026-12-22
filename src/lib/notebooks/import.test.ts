@@ -9,7 +9,11 @@ import type { NotebookCard, NotebookDetail } from '#lib/notebooks/api.ts';
 
 vi.mock('#lib/sandbox/sandbox.ts', () => ({ runPython: vi.fn() }));
 vi.mock('#lib/sandbox/availability.ts', () => ({ pythonRuntimeMissing: () => false }));
-vi.mock('#lib/stores/settings.ts', () => ({ getSettings: () => ({}) }));
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		settings: () => ({})
+	})
+);
 
 describe('importing Markdown', () => {
 	it('splits at ## headings into text, table and checklist cards', () => {

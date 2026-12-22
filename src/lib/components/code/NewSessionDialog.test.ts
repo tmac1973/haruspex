@@ -13,7 +13,12 @@ const settings = vi.hoisted(() => ({
 	getSettings: vi.fn(() => settings.values),
 	updateSettings: vi.fn()
 }));
-vi.mock('#lib/stores/settings.ts', () => settings);
+vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		getSettings: settings.getSettings,
+		updateSettings: settings.updateSettings
+	})
+);
 vi.mock('#lib/code/db.ts', () => ({
 	resolveCodeFolder: vi.fn(),
 	wslDistros: vi.fn(async () => [])
