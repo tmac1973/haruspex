@@ -19,7 +19,6 @@ const READERS: &[&str] = &[
     "egrep",
     "fgrep",
     "rg",
-    "tree",
     "pwd",
     "echo",
     "printf",
@@ -31,7 +30,6 @@ const READERS: &[&str] = &[
     "df",
     "diff",
     "cmp",
-    "uniq",
     "cut",
     "tr",
     "nl",
@@ -321,7 +319,9 @@ fn words_read(all: &[String]) -> bool {
     match program.as_str() {
         // `for f in a b` only names the words the loop's body sees.
         "for" => true,
-        "sort" => !args.iter().any(|a| a == "-o" || a.starts_with("--output")),
+        "sort" => sort_reads(args),
+        "uniq" => uniq_reads(args),
+        "tree" => tree_reads(args),
         "find" => !args.iter().any(|a| FIND_WRITERS.contains(&a.as_str())),
         "git" => git_reads(args),
         "sed" => sed_reads(args),
@@ -331,6 +331,48 @@ fn words_read(all: &[String]) -> bool {
         }
         other => READERS.contains(&other),
     }
+}
+
+/// The flags of a short-option word (`-uo` is `uo`); none for any other word.
+fn short_flags(word: &str) -> &str {
+    word.strip_prefix('-')
+        .filter(|flags| !flags.starts_with('-'))
+        .unwrap_or("")
+}
+
+/// sort without `-o` in any spelling (`-uo f`, `-of`, `--outp=f`), or a
+/// program of its own to run (`--compress-program`).
+fn sort_reads(args: &[String]) -> bool {
+    !args.iter().any(|a| {
+        // The rest of the word is the value of the first flag that takes one.
+        let writes = short_flags(a).chars().find(|c| "okStT".contains(*c)) == Some('o');
+        writes || a.starts_with("--o") || a.starts_with("--co")
+    })
+}
+
+/// uniq with one file at most: it writes to a second one.
+fn uniq_reads(args: &[String]) -> bool {
+    let mut files = 0;
+    let mut i = 0;
+    while i < args.len() {
+        let flags = short_flags(&args[i]);
+        match flags.find(['f', 's', 'w']) {
+            // `-f 1`: the count is the next word.
+            Some(at) if at + 1 == flags.len() => i += 1,
+            Some(_) => {}
+            None if args[i].starts_with('-') && args[i] != "-" => {}
+            None => files += 1,
+        }
+        i += 1;
+    }
+    files < 2
+}
+
+/// tree without `-o file`, or `-R`, which writes a page in each folder.
+fn tree_reads(args: &[String]) -> bool {
+    !args
+        .iter()
+        .any(|a| short_flags(a).contains(['o', 'R']) || a.starts_with("--output"))
 }
 
 fn git_reads(args: &[String]) -> bool {
@@ -575,6 +617,14 @@ mod tests {
             "find . -name \"*.ts\" | xargs grep -l foo",
             "git ls-files | xargs -n 1 wc -l",
             "(cd sub && ls)",
+            "sort -u in.txt",
+            "sort -t o -k2,2n in.txt",
+            "sort -to -k 2 in.txt",
+            "uniq -c in.txt",
+            "uniq -cf 1 in.txt",
+            "sort a.txt | uniq -c | sort -rn",
+            "tree -L 2 src",
+            "tree --noreport src",
             "Get-ChildItem",
             "get-content notes.txt -TotalCount 2",
             "Get-Content C:\\Users\\tim\\notes.txt | Select-Object -First 3",
@@ -602,6 +652,15 @@ mod tests {
             "git branch new-thing",
             "git tag v1",
             "sort -o out.txt in.txt",
+            "sort -uo notes.txt notes.txt",
+            "sort in.txt -onotes.txt",
+            "sort --outp=o.txt in.txt",
+            "sort --compress-program=./x in.txt",
+            "uniq in.txt notes.txt",
+            "uniq -c -f 1 in.txt notes.txt",
+            "tree -o out.txt",
+            "tree -ao out.txt",
+            "tree -R -L 2 -H .",
             "ls $(touch x)",
             "sed -i s/a/b/ f",
             "sed -ni p f",

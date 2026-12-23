@@ -20,7 +20,6 @@ const READERS = new Set([
 	'egrep',
 	'fgrep',
 	'rg',
-	'tree',
 	'pwd',
 	'echo',
 	'printf',
@@ -32,7 +31,6 @@ const READERS = new Set([
 	'df',
 	'diff',
 	'cmp',
-	'uniq',
 	'cut',
 	'tr',
 	'nl',
@@ -222,12 +220,49 @@ function wordsRead(all: string[]): boolean {
 	// `for f in a b` only names the words the loop's body sees.
 	if (prog === 'for') return true;
 	if (READERS.has(prog)) return true;
-	if (prog === 'sort') return !args.some((a) => a === '-o' || a.startsWith('--output'));
+	if (prog === 'sort') return sortReads(args);
+	if (prog === 'uniq') return uniqReads(args);
+	if (prog === 'tree') return treeReads(args);
 	if (prog === 'find') return !args.some((a) => FIND_WRITERS.test(a));
 	if (prog === 'git') return gitReads(args);
 	if (prog === 'sed') return sedReads(args);
 	if (prog === 'xargs') return xargsReads(args);
 	return false;
+}
+
+/** The flags of a short-option word (`-uo` is `uo`); none for any other word. */
+function shortFlags(word: string): string {
+	return /^-[^-]/.test(word) ? word.slice(1) : '';
+}
+
+/**
+ * sort without `-o` in any spelling (`-uo f`, `-of`, `--outp=f`), or a
+ * program of its own to run (`--compress-program`).
+ */
+function sortReads(args: string[]): boolean {
+	return !args.some((a) => {
+		// The rest of the word is the value of the first flag that takes one.
+		const writes = /[okStT]/.exec(shortFlags(a))?.[0] === 'o';
+		return writes || a.startsWith('--o') || a.startsWith('--co');
+	});
+}
+
+/** uniq with one file at most: it writes to a second one. */
+function uniqReads(args: string[]): boolean {
+	let files = 0;
+	for (let i = 0; i < args.length; i++) {
+		const flags = shortFlags(args[i]);
+		const at = flags.search(/[fsw]/);
+		// `-f 1`: the count is the next word.
+		if (at >= 0) i += at + 1 === flags.length ? 1 : 0;
+		else if (!args[i].startsWith('-') || args[i] === '-') files++;
+	}
+	return files < 2;
+}
+
+/** tree without `-o file`, or `-R`, which writes a page in each folder. */
+function treeReads(args: string[]): boolean {
+	return !args.some((a) => /[oR]/.test(shortFlags(a)) || a.startsWith('--output'));
 }
 
 function gitReads(args: string[]): boolean {

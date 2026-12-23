@@ -55,6 +55,7 @@ pub mod settings;
 pub mod shell;
 pub mod subtask_worktree;
 pub mod sync_util;
+pub mod text_edit;
 pub mod text_util;
 pub mod time_util;
 pub mod tools;

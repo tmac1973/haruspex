@@ -3,7 +3,11 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { routeCoreApproval, routeCoreCheckpoint } from '#lib/delegates/approvalRouter.ts';
+import {
+	routeCoreApproval,
+	routeCoreCheckpoint,
+	routeCoreFileConflict
+} from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -53,12 +57,18 @@ async function askHere(
 		const answer = await askUserQuestion(coreQuestionRequest(payload), signal);
 		return { answer: coreAnswerText(answer) };
 	}
+	if (kind === 'resolve_file_conflict') return routeCoreFileConflict(payload, signal);
 	return kind === 'request_approval'
 		? routeCoreApproval(payload, signal)
 		: routeCoreCheckpoint(payload, signal);
 }
 
-const PROMPT_KINDS = ['ask_user', 'request_approval', 'request_checkpoint'];
+const PROMPT_KINDS = [
+	'ask_user',
+	'request_approval',
+	'request_checkpoint',
+	'resolve_file_conflict'
+];
 
 async function handleBrowserPrompt(
 	event: Extract<CoreEvent, { type: 'promptRequest' }>

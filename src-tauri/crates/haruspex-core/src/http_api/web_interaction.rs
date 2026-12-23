@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 use crate::events::{CoreEvent, EventBus};
 use crate::sync_util::LockExt;
 use crate::tools::{
-    ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, InteractionDelegate,
-    UserQuestionRequest,
+    ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, FileConflictDecision,
+    FileConflictRequest, InteractionDelegate, UserQuestionRequest,
 };
 
 /// A prompt waiting for its answer: the session that asked, the user whose
@@ -172,6 +172,17 @@ impl InteractionDelegate for WebInteractionDelegate {
             .ask_web(&req.session_id, "request_checkpoint", json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
+    }
+
+    async fn resolve_file_conflict(
+        &self,
+        req: FileConflictRequest,
+        cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        let val = self
+            .ask_web(&req.session_id, "resolve_file_conflict", json!(req), cancel)
+            .await?;
+        serde_json::from_value(val).map_err(|e| format!("Invalid file conflict reply: {e}"))
     }
 }
 

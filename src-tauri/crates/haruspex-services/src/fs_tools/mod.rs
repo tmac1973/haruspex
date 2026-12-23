@@ -4,7 +4,7 @@ pub mod created;
 pub mod document_write;
 pub mod docx;
 pub mod download;
-pub mod fuzzy;
+pub use haruspex_core::text_edit as fuzzy;
 pub mod images;
 pub mod odf;
 pub mod odp;
