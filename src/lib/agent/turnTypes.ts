@@ -47,9 +47,10 @@ export interface StreamChunkMeta {
  *  - 'capped'          `stopBeforeRound` ended it before a model call: a
  *                      caller's own cap (a subtask profile's rounds or
  *                      spend). No wrap-up call is made; the caller makes its own.
- * Only the latter three are surfaced as a "stopped" indicator in the chat log.
+ *  - 'length'          the answer hit the response limit and is cut off.
+ * All but 'complete' are surfaced as a "stopped" indicator in the chat log.
  */
-export type AgentStopReason = 'complete' | 'max_iterations' | 'forced_stop' | 'capped';
+export type AgentStopReason = 'complete' | 'max_iterations' | 'forced_stop' | 'capped' | 'length';
 
 /**
  * Timing and token accounting for one model call, split into the reasoning

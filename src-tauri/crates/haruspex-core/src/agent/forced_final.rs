@@ -72,6 +72,7 @@ const NO_ANSWER_PROMPT: &str = "[Haruspex check] Your last reply had no answer i
 
 /// Tool-less final synthesis call after hitting max iterations or a stuckness stop.
 /// Includes automatic context-overflow retry via `call_model_with_overflow_retry`.
+/// Returns the text, its usage, and whether the output limit cut it off.
 pub async fn stream_final_synthesis(
     config: &AgentTurnConfig,
     messages: &mut Vec<ChatMessage>,
@@ -79,7 +80,7 @@ pub async fn stream_final_synthesis(
     archive: Option<&mut RecallArchive>,
     cancel: CancellationToken,
     stop_reason: Option<&str>,
-) -> Result<(String, Option<crate::inference::StreamUsage>), InferenceError> {
+) -> Result<(String, Option<crate::inference::StreamUsage>, bool), InferenceError> {
     let prompt = match (&config.cap_prompts, stop_reason) {
         (Some(p), Some("cost_cap")) => p.cost.clone(),
         (Some(p), Some("max_iterations")) => p.rounds.clone(),
@@ -97,5 +98,6 @@ pub async fn stream_final_synthesis(
     };
     let response =
         call_model_with_overflow_retry(config, messages, &opts, deps, archive, cancel).await?;
-    Ok((response.content.unwrap_or_default(), response.usage))
+    let cut = response.finish_reason == "length";
+    Ok((response.content.unwrap_or_default(), response.usage, cut))
 }

@@ -66,6 +66,15 @@ impl TurnTranscript {
         state.seen = messages.len();
     }
 
+    /// Forget the last `count` messages recorded, which the loop took out of
+    /// its own list: an answer's parts, about to be one message.
+    pub fn take_back(&self, count: usize) {
+        let mut state = self.state.lock_or_recover();
+        let keep = state.appended.len().saturating_sub(count);
+        state.appended.truncate(keep);
+        state.seen = state.seen.saturating_sub(count);
+    }
+
     /// The indices in [`Self::appended`] of the user's own words.
     pub fn from_user(&self) -> Vec<usize> {
         self.state.lock_or_recover().from_user.clone()

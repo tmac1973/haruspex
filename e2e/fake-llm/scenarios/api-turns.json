@@ -4,7 +4,7 @@
 		"reply": { "delayMs": 30000, "content": "This answer should never arrive." }
 	},
 	{
-		"match": { "lastUser": "^user: first beetle question" },
+		"match": { "lastUser": "<transcript>\\s*user: first beetle question" },
 		"reply": { "content": "Earlier we talked about stag beetles and their mandibles." }
 	},
 	{

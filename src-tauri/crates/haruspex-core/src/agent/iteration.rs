@@ -7,13 +7,12 @@ use futures_util::future::join_all;
 use serde_json::Value;
 
 use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
-use crate::agent::deferred::{
-    execute_load_tools, execute_recall_result, mcp_family_definitions, LOAD_TOOLS_NAME,
-};
+use crate::agent::deferred::{execute_load_tools, mcp_family_definitions, LOAD_TOOLS_NAME};
 use crate::agent::feedback_trace::trace_from_messages;
 use crate::agent::heuristics::extract_fetched_image_urls;
 use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
+use crate::agent::recall::execute_recall_result;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::step_progress::StepProgress;
 use crate::agent::stuckness::StucknessState;
@@ -40,6 +39,11 @@ pub struct ToolBatchState<'a> {
 
 /// What the model is told when a call is recorded for the caller, not executed.
 const RECORDED_REPLY: &str = "Submitted.";
+
+/// The result of a call the user's Stop came before.
+fn not_run() -> ToolOutput {
+    ToolOutput::err("Not run: the turn was stopped.")
+}
 
 /// What the loop does with one tool call the model made.
 enum CallGate {
@@ -428,6 +432,9 @@ pub async fn execute_tool_batch(
                 .redact(&format_tool_step_label(&call.name, &call.arguments));
             let args = Value::Object(call.arguments.clone());
             async move {
+                if exec_ctx.cancel.is_cancelled() {
+                    return not_run();
+                }
                 exec_ctx.bus.publish(CoreEvent::ToolStep {
                     session_id: config.session_id.clone(),
                     turn_id: config.turn_id.clone(),
@@ -484,6 +491,11 @@ pub async fn execute_tool_batch(
     } else {
         let mut outs = Vec::with_capacity(calls.len());
         for (call, trace) in calls.iter().zip(traces) {
+            // Stop, pressed while an earlier call of the reply ran.
+            if exec_ctx.cancel.is_cancelled() {
+                outs.push(not_run());
+                continue;
+            }
             let label = exec_ctx
                 .redactor
                 .redact(&format_tool_step_label(&call.name, &call.arguments));
@@ -517,8 +529,7 @@ pub async fn execute_tool_batch(
                     ToolOutput::ok(exec_ctx.redactor.redact(&text))
                 }
             } else if call.name == RECALL_TOOL {
-                let text = execute_recall_result(&args, state.archive);
-                ToolOutput::ok(exec_ctx.redactor.redact(&text))
+                execute_recall_result(&args, state.archive)
             } else {
                 match gate_call(config, registry, exec_ctx, &call.name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),

@@ -305,7 +305,7 @@ fn resolve_structured_calls(
     }
     let truncated = response.finish_reason == "length";
     let mut parsed = Vec::new();
-    let mut any_unparseable = false;
+    let mut unparseable: Option<&str> = None;
 
     for tc in &response.tool_calls {
         let raw = tc.function.arguments.trim();
@@ -314,8 +314,10 @@ fn resolve_structured_calls(
         } else {
             match serde_json::from_str::<Value>(raw) {
                 Ok(Value::Object(m)) => m,
+                // How some servers write a call with no arguments.
+                Ok(Value::Null) => Map::new(),
                 _ => {
-                    any_unparseable = true;
+                    unparseable.get_or_insert(&tc.function.name);
                     continue;
                 }
             }
@@ -328,10 +330,14 @@ fn resolve_structured_calls(
         });
     }
 
-    if any_unparseable && truncated {
-        return Some(ToolCallResolution::Rejected(
-            "truncated tool call arguments".into(),
-        ));
+    if let Some(name) = unparseable {
+        // The whole reply: running only the calls that parsed would leave
+        // the model thinking that every one of them ran.
+        return Some(ToolCallResolution::Rejected(if truncated {
+            "truncated tool call arguments".into()
+        } else {
+            format!("the arguments of {name} are not a JSON object, so no call in that reply ran")
+        }));
     }
     if truncated {
         for call in &parsed {
@@ -350,6 +356,35 @@ fn resolve_structured_calls(
     }
 }
 
+/// Why a call written as text can't be read, when one can't: a block that
+/// holds JSON or `<function=` but no whole call. A `<tool_call>` that prose
+/// only mentions is not one.
+fn malformed_text_call(visible: &str) -> Option<String> {
+    for block in visible.split("<tool_call>").skip(1) {
+        let (inner, closed) = match block.split_once("</tool_call>") {
+            Some((inner, _)) => (inner, true),
+            None => (block, false),
+        };
+        let inner = inner.trim();
+        let problem = if inner.starts_with("<function=") {
+            match parse_function_style_tool_calls(inner) {
+                Err(reason) => reason,
+                Ok(_) => continue,
+            }
+        } else if !inner.starts_with('{') {
+            continue;
+        } else if !closed {
+            "a <tool_call> block has no </tool_call>".to_string()
+        } else if extract_tool_calls(&format!("<tool_call>{inner}</tool_call>")).is_empty() {
+            "a <tool_call> block is not a JSON object with a name and arguments".to_string()
+        } else {
+            continue;
+        };
+        return Some(format!("{problem}, so no call in that reply ran"));
+    }
+    None
+}
+
 fn resolve_raw_tool_calls(
     response: &ModelResponse,
     tools: Option<&[ToolDefinition]>,
@@ -364,6 +399,11 @@ fn resolve_raw_tool_calls(
     let truncated = response.finish_reason == "length";
     if truncated && (has_tool_calls(&visible) || has_function_style_tool_calls(&visible)) {
         return ToolCallResolution::Rejected("response truncated mid tool call".into());
+    }
+    if tools.is_some_and(|t| !t.is_empty()) {
+        if let Some(reason) = malformed_text_call(&visible) {
+            return ToolCallResolution::Rejected(reason);
+        }
     }
     if has_tool_calls(&visible) {
         let calls = extract_tool_calls(&visible);
@@ -507,5 +547,43 @@ mod tests {
         };
         let res = resolve_tool_calls(&resp, Some(&tools));
         assert!(matches!(res, ToolCallResolution::Rejected(msg) if msg.contains("content")));
+    }
+
+    #[test]
+    fn a_text_call_that_cannot_be_read_is_rejected_and_prose_is_not() {
+        let tools = [ToolDefinition::function(
+            "fs_read_text",
+            "read",
+            serde_json::json!({ "type": "object" }),
+        )];
+        let resolve = |text: &str, tools: Option<&[ToolDefinition]>| {
+            let response = ModelResponse {
+                content: Some(text.into()),
+                finish_reason: "stop".into(),
+                ..Default::default()
+            };
+            resolve_tool_calls(&response, tools)
+        };
+        let good = r#"<tool_call>{"name":"fs_read_text","arguments":{"path":"a"}}</tool_call>"#;
+        for bad in [
+            r#"<tool_call>{"name":"fs_read_text","arguments":{"path":}}</tool_call>"#.to_string(),
+            r#"<tool_call>{"name":"fs_read_text","arguments":{"path":"a"}}"#.to_string(),
+            format!("{good}\n<tool_call>{{\"name\": </tool_call>"),
+        ] {
+            let got = resolve(&bad, Some(&tools));
+            assert!(
+                matches!(got, ToolCallResolution::Rejected(_)),
+                "{bad}: {got:?}"
+            );
+        }
+        assert!(matches!(
+            resolve(good, Some(&tools)),
+            ToolCallResolution::Calls(calls) if calls.len() == 1
+        ));
+        let prose = "Qwen writes a call inside <tool_call> tags.";
+        assert_eq!(resolve(prose, Some(&tools)), ToolCallResolution::None);
+        // A turn with no tools only writes about them.
+        let sample = r#"<tool_call>{"name": oops}</tool_call>"#;
+        assert_eq!(resolve(sample, None), ToolCallResolution::None);
     }
 }

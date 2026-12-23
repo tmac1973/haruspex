@@ -140,7 +140,7 @@ describe('ConversationSidebar delete confirmation', () => {
 		render(ConversationSidebar);
 		await fireEvent.click(screen.getByText('Clear all on this computer'));
 		screen.getByText('Delete all conversations on this computer?');
-		screen.getByText(/Your other computers' chats stay/);
+		screen.getByText(/Notebook chats and your other computers' chats stay/);
 		expect(clearAllConversations).not.toHaveBeenCalled();
 
 		await fireEvent.click(screen.getByText('Delete all'));

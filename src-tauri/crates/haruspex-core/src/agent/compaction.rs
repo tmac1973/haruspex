@@ -8,10 +8,21 @@ pub const COMPACTION_THRESHOLD: f64 = 0.8;
 pub const PROTECTED_TURNS: usize = 4;
 pub const KEEP_RECENT_FRACTION: f64 = 0.25;
 pub const KEEP_RECENT_TOTAL_SHARE: f64 = 0.35;
-pub const SUMMARY_PREFIX: &str = "[Summary of earlier conversation]\n";
+/// How a summary message starts. The window's `SUMMARY_PREFIX`
+/// (`agent/summaryMessage.ts`) is the same.
+pub const SUMMARY_PREFIX: &str = "[Earlier conversation summary]";
+/// How core's own summaries started before they matched the window's.
+const OLD_SUMMARY_PREFIX: &str = "[Summary of earlier conversation]";
 
 pub fn is_summary_message(m: &ChatMessage) -> bool {
-    m.role == "system" && m.text().starts_with(SUMMARY_PREFIX)
+    m.role == "system" && summary_text(&m.text()).is_some()
+}
+
+/// A summary message's text without its prefix, or None for another message.
+pub fn summary_text(text: &str) -> Option<&str> {
+    text.strip_prefix(SUMMARY_PREFIX)
+        .or_else(|| text.strip_prefix(OLD_SUMMARY_PREFIX))
+        .map(str::trim)
 }
 
 /// Model's view of a conversation: everything from the latest summary onward.

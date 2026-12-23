@@ -14,6 +14,8 @@ pub mod loop_driver;
 pub mod model_call;
 pub mod nudges;
 pub mod parser;
+pub mod recall;
+pub mod receipt;
 pub mod recovery;
 pub mod response_room;
 pub mod skill_gate;

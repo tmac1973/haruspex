@@ -20,6 +20,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent::loop_driver::CUT_OFF_STOP;
 use crate::agent::{AgentTurnConfig, ChatMessage};
 use crate::code::subtask_write::{
     apply_text, bring_back, git_folder, host_folder, leaves_files, worktree_refusal, ApplyTarget,
@@ -98,6 +99,15 @@ pub fn subtask_label(args: &Value) -> String {
 /// What to tell a subtask that ended with no report, or None when it gave one.
 pub fn stopped_short(final_text: &str) -> Option<&'static str> {
     (final_text.trim().chars().count() < MIN_REPORT_CHARS).then_some(NO_REPORT_NUDGE)
+}
+
+/// What the parent is told of a report the output limit cut off.
+fn cut_note(stop_reason: Option<&str>) -> &'static str {
+    if stop_reason == Some(CUT_OFF_STOP) {
+        "\n\n[The report stopped at the model's response limit, so it is not complete. Split the task into smaller subtasks to get the rest.]"
+    } else {
+        ""
+    }
 }
 
 /// `report` within the cap, and the whole text when it had to be cut. A cut
@@ -599,7 +609,8 @@ pub async fn run_subtask_child(
             second.map_err(|e| e.to_string())?
         }
     };
-    let (report, whole) = cap_report(&done.final_answer);
+    let (mut report, whole) = cap_report(&done.final_answer);
+    report.push_str(cut_note(done.stop_reason.as_deref()));
     Ok(SubtaskRun {
         report,
         whole,
@@ -1213,6 +1224,13 @@ mod tests {
             stopped_short("src/db.rs:42 opens the pool; nothing else does."),
             None
         );
+    }
+
+    #[test]
+    fn a_report_the_model_could_not_finish_tells_the_parent_to_split_the_task() {
+        assert_eq!(cut_note(None), "");
+        assert_eq!(cut_note(Some("max_iterations")), "");
+        assert!(cut_note(Some("length")).contains("Split the task"));
     }
 
     #[test]

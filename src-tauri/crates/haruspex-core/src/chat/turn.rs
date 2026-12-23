@@ -7,12 +7,15 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
+use crate::agent::compaction::{chat_model_view, is_summary_message, COMPACTION_THRESHOLD};
+use crate::agent::deferred::lean_mode;
+use crate::agent::loop_driver::tools_at_start;
 use crate::agent::response_room::turn_response_cap_for;
 pub use crate::agent::stored::{
     decode_stored_message_content, encode_stored_message_content, encode_stored_message_parts,
     forced_tool_args,
 };
+use crate::agent::token_estimate::estimate_messages_tokens;
 use crate::agent::{
     AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, MessageContentPart,
 };
@@ -20,8 +23,9 @@ use crate::chat::notebook::{
     notebook_chat_settings, notebook_context, notebook_work_dir, NotebookFolder,
 };
 use crate::chat::steering::ActiveChatTurns;
+use crate::chat::summarize::{model_message, summarise_older, OlderMessages};
 use crate::core::HaruspexCore;
-use crate::db::MessageInput;
+use crate::events::CoreEvent;
 use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::extraction::typed_text;
 use crate::memory_pipeline::recall::{build_recall_query, MEMORY_RECALL_STEP};
@@ -533,22 +537,13 @@ impl ChatTurnService {
             let latest = user_texts.pop().unwrap_or_default();
             build_recall_query(&latest, &user_texts)
         };
-        let history_msgs: Vec<ChatMessage> = conv
-            .messages
-            .iter()
-            .map(|m| ChatMessage {
-                role: m.role.clone(),
-                content: decode_stored_message_content(&m.content),
-                tool_calls: None,
-                tool_call_id: m.tool_call_id.clone(),
-                reasoning_details: None,
-                served_by: None,
-            })
-            .collect();
-        let view = chat_model_view(&history_msgs);
-        let mut messages = Vec::with_capacity(view.len() + 1);
-        messages.push(ChatMessage::system(system_prompt));
-        messages.extend_from_slice(view);
+        let history: Vec<ChatMessage> = conv.messages.iter().map(model_message).collect();
+        // The message this turn answers is never summarised.
+        let earlier = &conv.messages[..conv.messages.len().saturating_sub(1)];
+        let older = OlderMessages::of(earlier, descriptor.context_size as usize).map(|older| {
+            let kept = older.first_kept(earlier);
+            (older, kept)
+        });
 
         let mut cfg = AgentTurnConfig::new(conv_id.clone(), turn_id.clone(), descriptor.clone());
         cfg.profile = ToolModeProfile::Chat;
@@ -606,7 +601,35 @@ impl ChatTurnService {
         let mem_scheduler = self.memory_scheduler.clone();
 
         tokio::spawn(async move {
-            let mut messages = messages;
+            let external = external.or_else(|| core.external_delegate());
+            let mut messages = turn_messages(&system_prompt, None, chat_model_view(&history));
+            let older = older.filter(|(older, _)| {
+                older.worth_summarising(context_size as usize)
+                    && nearly_fills_window(&core, &cfg, &messages, external.as_ref())
+            });
+            if let Some((older, kept)) = older {
+                scope.events.publish(CoreEvent::ContextManaged {
+                    session_id: conv_id_clone.clone(),
+                    kind: "summary".into(),
+                    detail: "Summarising earlier messages…".into(),
+                });
+                match summarise_older(
+                    &core,
+                    &scope,
+                    &cfg.descriptor,
+                    &conv_id_clone,
+                    older,
+                    cancel.clone(),
+                )
+                .await
+                {
+                    Ok(summary) => {
+                        messages = turn_messages(&system_prompt, Some(&summary), &history[kept..]);
+                    }
+                    // The turn goes on: the context fit makes room.
+                    Err(e) => log::warn!("[chat] no summary of {conv_id_clone}: {e}"),
+                }
+            }
             // Recall runs here, off the caller: it embeds the query.
             let recalled = match mem_embedder {
                 Some(embedder) => {
@@ -749,7 +772,9 @@ impl ChatTurnService {
         )
     }
 
-    /// Compact older turns of `conversation_id` into a leading summary message.
+    /// Summarise the older messages of `conversation_id` for the model, and
+    /// return the summary: empty when every message is recent. The chat keeps
+    /// all of its messages.
     pub async fn compact_conversation(
         &self,
         conversation_id: &str,
@@ -757,74 +782,21 @@ impl ChatTurnService {
     ) -> Result<String, String> {
         let scope = self.core.scopes.get(user_id)?;
         let conv = scope.db.get_conversation(conversation_id)?;
-        let turns: Vec<ChatMessage> = conv
-            .messages
-            .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
-            .map(|m| ChatMessage {
-                role: m.role.clone(),
-                content: m.content.clone().into(),
-                tool_calls: None,
-                tool_call_id: None,
-                reasoning_details: None,
-                served_by: None,
-            })
-            .collect();
-
         let descriptor = self.resolve_descriptor();
-        let (compactable, kept) =
-            select_compactable_turns(&turns, descriptor.context_size as usize);
-        if compactable.is_empty() {
-            return Ok(String::new());
+        match OlderMessages::of(&conv.messages, descriptor.context_size as usize) {
+            Some(older) => {
+                summarise_older(
+                    &self.core,
+                    &scope,
+                    &descriptor,
+                    conversation_id,
+                    older,
+                    CancellationToken::new(),
+                )
+                .await
+            }
+            None => Ok(String::new()),
         }
-
-        let transcript = compactable
-            .iter()
-            .map(|m| format!("{}: {}", m.role, m.text()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut cfg = AgentTurnConfig::new(
-            format!("compact-{conversation_id}"),
-            format!("compact-{}", uuid::Uuid::new_v4()),
-            descriptor,
-        );
-        cfg.thinking_enabled = false;
-        cfg.max_iterations = Some(1);
-        cfg.override_tools = Some(Vec::new());
-
-        let summary_res = self
-            .core
-            .run_ephemeral(
-                cfg,
-                "Summarize the following conversation concisely, preserving key facts, decisions, and context. Output only the summary.",
-                transcript,
-                Arc::new(HeadlessInteractionDelegate),
-                None,
-                CancellationToken::new(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-
-        let summary_text = format!("{SUMMARY_PREFIX}{}", summary_res.final_answer.trim());
-        let mut new_msgs = Vec::with_capacity(kept.len() + 1);
-        new_msgs.push(MessageInput {
-            role: "system".into(),
-            content: summary_text.clone(),
-            tool_calls: None,
-            tool_call_id: None,
-            steps: None,
-        });
-        for m in kept {
-            new_msgs.push(MessageInput {
-                role: m.role.clone(),
-                content: m.text(),
-                tool_calls: None,
-                tool_call_id: None,
-                steps: None,
-            });
-        }
-        scope.db.replace_messages(conversation_id, &new_msgs)?;
-        Ok(summary_text)
     }
 
     /// Stop the one-shot turn started with `request_id`. False when none is
@@ -903,6 +875,50 @@ impl ChatTurnService {
             forced_tool_args,
         })
     }
+}
+
+/// The messages a turn starts with. A summary (`summary`, or the one `view`
+/// starts with) goes in the system prompt: some models' templates refuse a
+/// second system message.
+fn turn_messages(
+    system_prompt: &str,
+    summary: Option<&str>,
+    view: &[ChatMessage],
+) -> Vec<ChatMessage> {
+    let (saved, rest) = match view.split_first() {
+        Some((first, rest)) if is_summary_message(first) => (Some(first.text()), rest),
+        _ => (None, view),
+    };
+    let system = match summary.or(saved.as_deref()) {
+        Some(summary) => format!("{system_prompt}\n\n{summary}"),
+        None => system_prompt.to_string(),
+    };
+    let mut messages = Vec::with_capacity(rest.len() + 1);
+    messages.push(ChatMessage::system(system));
+    messages.extend_from_slice(rest);
+    messages
+}
+
+/// Whether a turn's first prompt takes most of the model's window, or more
+/// than the context fit would leave of it.
+fn nearly_fills_window(
+    core: &HaruspexCore,
+    cfg: &AgentTurnConfig,
+    messages: &[ChatMessage],
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
+) -> bool {
+    let context_size = cfg.descriptor.context_size as usize;
+    let tools = tools_at_start(cfg, &core.tools, external.cloned(), lean_mode(&core.db));
+    let calibration = core
+        .calibrations
+        .get(cfg.descriptor.calibration_key.as_deref().unwrap_or(""));
+    let prompt = estimate_messages_tokens(messages, Some(&tools)) as f64 * calibration.max(1.0);
+    let reserve = cfg
+        .response_room
+        .reserve(context_size, cfg.max_response_tokens as usize);
+    let most = (context_size as f64 * COMPACTION_THRESHOLD)
+        .min(context_size.saturating_sub(reserve) as f64);
+    context_size > 0 && prompt >= most
 }
 
 /// Add `text` to the end of the latest user message. Only the copy sent to

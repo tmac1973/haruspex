@@ -51,7 +51,7 @@ describe('chat', () => {
 		expect(JSON.stringify(saved.messages)).not.toContain('should never arrive');
 	});
 
-	it('compacts a long conversation into a summary', async () => {
+	it('summarises a long conversation and keeps every message', async () => {
 		const id = `api-compact-${Date.now()}`;
 		await api.ok('db_create_conversation', { id, title: 'Beetles' });
 		const said = [
@@ -73,12 +73,14 @@ describe('chat', () => {
 		}
 		const summary = await api.ok('chat_compact', { conversationId: id });
 		expect(summary).toContain('Earlier we talked about stag beetles');
+		// Every message is still there as it was. The summary is one more, in
+		// front of the latest eight, which the model still reads whole.
 		const after = await api.ok('db_get_conversation', { id });
-		expect(after.messages[0].role).toBe('system');
-		expect(after.messages[0].content).toContain('Earlier we talked about stag beetles');
-		expect(after.messages.length).toBeLessThan(said.length + 1);
-		// The latest turns are kept as they were.
-		expect(after.messages.at(-1).content).toBe('Several years as larvae, a few weeks as adults.');
+		expect(after.messages.map((m) => [m.role, m.content])).toEqual([
+			...said.slice(0, -8),
+			['system', summary],
+			...said.slice(-8)
+		]);
 	});
 });
 

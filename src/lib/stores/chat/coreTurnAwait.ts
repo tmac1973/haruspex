@@ -85,13 +85,15 @@ export class CoreTurnLostError extends Error {
 }
 
 /**
- * What a core turn's stop reason means to a view: the step limit, an early
+ * What a core turn's stop reason means to a view: the step limit, an answer
+ * cut off at the response limit, an early
  * stop (stuck, or a tool call the server kept refusing), or null when the
  * model finished on its own.
  */
 export function agentStopReason(core: string | null | undefined): AgentStopReason | null {
 	if (!core) return null;
 	if (core === 'max_iterations') return 'max_iterations';
+	if (core === 'length') return 'length';
 	if (core.startsWith('stuck') || core.startsWith('tool_call_rejected')) return 'forced_stop';
 	return null;
 }

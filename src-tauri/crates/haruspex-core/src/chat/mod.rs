@@ -5,6 +5,7 @@ pub mod images;
 pub mod notebook;
 pub mod notice;
 pub mod steering;
+mod summarize;
 pub mod turn;
 
 pub use citations::extract_citation_urls;

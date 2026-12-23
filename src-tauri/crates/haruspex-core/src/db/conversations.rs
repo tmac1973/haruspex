@@ -250,10 +250,18 @@ impl UserDb {
         Ok(ids)
     }
 
+    /// Delete every chat the Chat tab lists. A notebook's own chat isn't one:
+    /// it goes when its notebook does.
     pub fn clear_all_conversations(&self) -> Result<(), String> {
         let conn = self.conn();
-        conn.execute_batch("DELETE FROM messages; DELETE FROM conversations;")
-            .map_err(|e| format!("Clear failed: {}", e))?;
+        conn.execute_batch(
+            "BEGIN;
+             DELETE FROM messages WHERE conversation_id IN
+                 (SELECT id FROM conversations WHERE notebook_id IS NULL);
+             DELETE FROM conversations WHERE notebook_id IS NULL;
+             COMMIT;",
+        )
+        .map_err(|e| format!("Clear failed: {}", e))?;
         Ok(())
     }
 
@@ -326,6 +334,48 @@ impl UserDb {
         tx.commit().map_err(|e| format!("Commit failed: {}", e))?;
 
         Ok(())
+    }
+
+    /// Save `summary` as a system message just before `message_id`: the model
+    /// reads a chat from its latest summary on, and every message stays saved.
+    ///
+    /// The memory watermark moves with the message it stands on.
+    pub fn insert_summary_before(
+        &self,
+        conversation_id: &str,
+        message_id: i64,
+        summary: &str,
+    ) -> Result<(), String> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Transaction failed: {}", e))?;
+        let at: i64 = tx
+            .query_row(
+                "SELECT sort_order FROM messages WHERE id = ?1 AND conversation_id = ?2",
+                params![message_id, conversation_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| "The chat changed while it was being summarised.".to_string())?;
+        tx.execute(
+            "UPDATE messages SET sort_order = sort_order + 1
+             WHERE conversation_id = ?1 AND sort_order >= ?2",
+            params![conversation_id, at],
+        )
+        .map_err(|e| format!("Update failed: {}", e))?;
+        tx.execute(
+            "UPDATE conversations SET memory_extracted_to = memory_extracted_to + 1
+             WHERE id = ?1 AND memory_extracted_to >= ?2",
+            params![conversation_id, at],
+        )
+        .map_err(|e| format!("Update failed: {}", e))?;
+        tx.execute(
+            "INSERT INTO messages (conversation_id, role, content, created_at, sort_order)
+             VALUES (?1, 'system', ?2, ?3, ?4)",
+            params![conversation_id, summary, chrono_now(), at],
+        )
+        .map_err(|e| format!("Insert failed: {}", e))?;
+        tx.commit().map_err(|e| format!("Commit failed: {}", e))
     }
 
     /// Keep a conversation's first `keep` messages and delete the rest: Edit

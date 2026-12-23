@@ -13,7 +13,7 @@ While one conversation answers, open another and send there. Each has its own **
 
 You can type and send while the assistant is still answering. The message shows above the chat box as **Queued** and goes to the assistant once its running tools finish, so it can change course without starting over. It answers with a line saying what it will do, then carries on. Once read, it shows as **Delivered** until the answer ends.
 
-A stopped answer keeps its text so far. The assistant is told it was stopped and doesn't take that request up again unless you ask.
+A stopped answer keeps its text. The assistant is told and doesn't take that request up again unless you ask.
 
 If the answer finishes, or you stop it, before the assistant reads a queued message, the message goes back into the chat box for you to send again. A skill (`/name`) sent while it's working goes as plain text; send it again once the answer is done to run the skill.
 
@@ -38,7 +38,7 @@ While any conversation is answering or waiting, the **Chat** tab has a dot too, 
 - Right-click a conversation to **Rename** or **Delete…** it; double-click also renames.
 - **Search chats**, above the list, keeps the conversations whose title has every word you type, and the ones where those words were said (yours or an answer; not tool results). It searches your other computers' chats too (see `other-computers`). `Esc` clears it.
 - **Select** puts a checkbox on each row. Click rows to pick them, shift-click to pick a range, or **Select all shown** for everything the search keeps, then **Delete N**. It asks first, saying how many go on each computer. An offline computer's chats can't be picked.
-- **Clear all on this computer** deletes every conversation here. Your other computers' chats stay.
+- **Clear all on this computer** deletes every conversation here. Notebook chats and your other computers' chats stay.
 - Drag the list's right edge to make it wider; the width is remembered.
 
 ## Print or email an answer or a conversation
@@ -53,7 +53,7 @@ A long task started from a conversation, such as a video render or an upload (se
 
 If that conversation is busy, the result waits until its current answer is done. Every device with the conversation open shows that answer once. With no model running, Haruspex retries for about a quarter of an hour; the task's card shows the result either way.
 
-The result shows in the conversation as a folded line, such as *Background task "Fox" finished*; Haruspex sent it, not you. Click it to read what the assistant was told. Code sessions do the same, for tasks, background commands and subtasks.
+The result shows in the conversation as a folded line, such as _Background task "Fox" finished_; Haruspex sent it, not you. Click it to read what the assistant was told. Code sessions do the same, for tasks, background commands and subtasks.
 
 ## See background tasks
 

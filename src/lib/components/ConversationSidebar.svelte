@@ -160,7 +160,7 @@
 			return {
 				title: 'Delete all conversations on this computer?',
 				message:
-					"This computer's chat history will be permanently deleted. Your other computers' chats stay.",
+					"This computer's chat history will be permanently deleted. Notebook chats and your other computers' chats stay.",
 				confirmLabel: 'Delete all'
 			};
 		}

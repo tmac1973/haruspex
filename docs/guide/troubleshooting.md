@@ -11,7 +11,7 @@ If none of this helps, report a bug (see the last section).
 
 Small local models (the 4B models and Qwen 3.5 9B) often do only the first part of a two-part request. Ask "research X and make a PDF report" and you may get a good answer in the chat but no file, or a claim of a file that does not exist.
 
-**What to do:** ask again, as a separate message: "write that to a PDF". It almost always works: the content is already there. For big tasks, ask one step at a time. Larger models rarely have this problem.
+**What to do:** ask again, in its own message: "write that to a PDF". It almost always works: the content is already there. For big tasks, ask one step at a time. Larger models rarely have this problem.
 
 ## Coding features make mistakes or get stuck
 
@@ -21,7 +21,7 @@ If a long task stops and is told to "wrap up", raise Settings → Code → Max s
 
 ## The answer was cut off
 
-Each reply has a length limit, separate from the context size. When a reply hits it, Haruspex says so and never leaves a file half-written. Raise it in Settings → Inference → Model defaults:
+Each reply has a length limit, separate from the context size. When an answer hits it, the model is told to carry on, up to five times. If that isn't enough, a note under the answer says so, with **Continue**. A file is never left half-written. Raise the limit in Settings → Inference → Model defaults:
 
 - **Max response tokens** for normal chat and shell replies.
 - **Max response tokens (file writes)** for turns that write a whole file.
@@ -34,7 +34,7 @@ If it says the model's tool call "could not be run", the reply was not cut off a
 
 ## It ran a command without asking me
 
-The Shell assistant is read-only by default and runs nothing. With **Full access**, it runs commands in your real terminal. Commands it flags as risky (sudo, destructive deletes, piping a download into a shell and similar) stop and ask you first. Commands it thinks are safe run without asking. The check helps but is no guarantee.
+The Shell assistant is read-only by default and runs nothing. With **Full access**, it runs commands in your real terminal. Ones it flags as risky (sudo, destructive deletes and similar) stop and ask you first. Commands it thinks are safe run without asking. The check is no guarantee.
 
 If even risky commands ran without a prompt, check Settings → Code → Auto-approve commands. It is off by default; turn it off again to get the prompts back. Also check Settings → Shell → Start new shells with Full access if a tab had Full access when you did not expect it. See the `shell` page.
 
@@ -46,7 +46,7 @@ If the command really needs more, raise Settings → Shell → Memory limit (a p
 
 ## Pictures in answers are missing or wrong
 
-Picture sources are good for places, animals, landmarks and general subjects, weak for new products and recent events. If no good picture exists, the answer comes without one. Small models may pick a loosely related one. Turn off Settings → Chat → Pictures in answers → Include images in answers to stop them being added unasked.
+Picture sources are good for places, animals, landmarks and general subjects, weak for new products and recent events. If no good picture exists, the answer comes without one. Turn off Settings → Chat → Pictures in answers → Include images in answers to stop them being added unasked.
 
 ## Presentations with images are unreliable
 
@@ -58,7 +58,7 @@ Image generation is off by default and tested most on Linux with an AMD GPU. Whi
 
 ## Games or other programs are slow
 
-Haruspex keeps the model in GPU memory. Close it to game, or use a smaller model or context.
+Haruspex keeps the model in GPU memory. Close it or use a smaller model or context.
 
 ## The app will not open on Windows
 
