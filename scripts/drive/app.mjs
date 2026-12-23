@@ -320,11 +320,18 @@ export class App {
 		// Ports of our own, so a test run or another driver can't collide.
 		const port = await freePort();
 		const nativePort = await freePort();
-		const driver = spawn(
+		const command = [
 			process.env.TAURI_DRIVER ?? 'tauri-driver',
-			['--port', String(port), '--native-port', String(nativePort)],
-			{ env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
-		);
+			...['--port', String(port), '--native-port', String(nativePort)]
+		];
+		// One Haruspex runs per D-Bus session: a second would hand over to the
+		// first and exit. So a named instance gets a session of its own.
+		if (this.dirs) command.unshift('dbus-run-session', '--');
+		const driver = spawn(command[0], command.slice(1), {
+			env,
+			detached: true,
+			stdio: ['ignore', 'pipe', 'pipe']
+		});
 		children.push(driver);
 		this.own.push(driver);
 		driver.stdout.on('data', (d) => this.driverOut.push(d));

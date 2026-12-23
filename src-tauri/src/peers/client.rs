@@ -137,13 +137,21 @@ impl PeerClient {
 
     /// Send, and turn a refusal into the errors the frontend knows.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
-        let response = request.send().await.map_err(|_| {
+        Self::accepted(self.reach(request).await?).await
+    }
+
+    /// Send, and answer whatever it said.
+    async fn reach(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+        request.send().await.map_err(|_| {
             if self.pinned.mismatched() {
                 CERTIFICATE_CHANGED.to_string()
             } else {
                 OFFLINE.to_string()
             }
-        })?;
+        })
+    }
+
+    async fn accepted(response: reqwest::Response) -> Result<reqwest::Response, String> {
         match response.status() {
             s if s.is_success() => Ok(response),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(NOT_LET_IN.into()),
@@ -212,7 +220,19 @@ impl PeerClient {
     }
 
     /// Open the event stream. No timeout: it lasts until either side ends it.
+    ///
+    /// The engine's events, whose sessions and prompts [`Self::op`] works on.
+    /// `/api/v1/events` carries core's own instead, except on a Haruspex from
+    /// before core had one (0.2), which has no `op/events`; a server with no
+    /// window has none either, and is then only seen to be there.
     pub async fn events(&self) -> Result<reqwest::Response, String> {
+        let request = self
+            .request(reqwest::Method::GET, "/api/v1/op/events")
+            .await?;
+        let response = self.reach(request).await?;
+        if response.status() != StatusCode::NOT_FOUND {
+            return Self::accepted(response).await;
+        }
         let request = self.request(reqwest::Method::GET, "/api/v1/events").await?;
         self.send(request).await
     }

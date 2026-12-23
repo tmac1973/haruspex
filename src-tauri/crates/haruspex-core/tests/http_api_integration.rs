@@ -1480,6 +1480,12 @@ async fn an_owner_sends_pictures_larger_than_the_servers_body_limit() {
         }
         req.send()
     };
+    // The server answers and closes with the body unread. Windows then resets
+    // the connection, which can reach a client still sending before the answer.
+    let refused = |res: reqwest::Result<reqwest::Response>, status: StatusCode| match res {
+        Ok(res) => assert_eq!(res.status(), status),
+        Err(e) => assert!(cfg!(windows) && e.is_request(), "{e:?}"),
+    };
     // A photo as the input box attaches it: a data URL far past 64 KB.
     let picture = format!("data:image/jpeg;base64,{}", "A".repeat(1_048_576));
     let owner = send(
@@ -1499,17 +1505,15 @@ async fn an_owner_sends_pictures_larger_than_the_servers_body_limit() {
         Some("guest-tok-456"),
         json!({ "conversationId": "guest-conv", "content": "x".repeat(100 * 1024) }),
     )
-    .await
-    .unwrap();
-    assert_eq!(guest.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    .await;
+    refused(guest, StatusCode::PAYLOAD_TOO_LARGE);
     // ...and a caller with no token is refused before the body is read.
     let stranger = send(
         None,
         json!({ "conversationId": "owner-conv", "content": "x".repeat(1_048_576) }),
     )
-    .await
-    .unwrap();
-    assert_eq!(stranger.status(), StatusCode::UNAUTHORIZED);
+    .await;
+    refused(stranger, StatusCode::UNAUTHORIZED);
 
     // Arguments that aren't JSON are still refused as the extractor did.
     let not_json = client

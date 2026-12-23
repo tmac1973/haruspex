@@ -2289,6 +2289,11 @@ mod loudness_end_to_end {
             eprintln!("skipped: no melt, ffmpeg or ffprobe");
             return;
         };
+        // An editor's own copy counts for `tools`, but these run ffmpeg from PATH.
+        if !crate::test_util::host_has("ffmpeg") {
+            eprintln!("skipped: no ffmpeg on PATH");
+            return;
+        }
         for (preset, rate) in [("1080p30", 30.0), ("720p24", 24.0)] {
             let dir = crate::test_util::temp_dir("hold_frames");
             std::fs::create_dir_all(dir.join("ep1")).unwrap();
@@ -2350,6 +2355,11 @@ mod loudness_end_to_end {
         };
         if tools(&settings).await.is_err() {
             eprintln!("skipped: no melt, ffmpeg or ffprobe");
+            return;
+        }
+        // An editor's own copy counts for `tools`, but these run ffmpeg from PATH.
+        if !crate::test_util::host_has("ffmpeg") {
+            eprintln!("skipped: no ffmpeg on PATH");
             return;
         }
         let dir = crate::test_util::temp_dir("hold_names");

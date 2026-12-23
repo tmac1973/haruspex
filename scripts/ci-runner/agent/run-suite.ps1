@@ -104,8 +104,10 @@ try {
         'unit' {
             Run 'npm run check' { npm run check }
             Run 'npm run test' { npm run test }
-            Run 'cargo clippy' { cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings }
-            Run 'cargo test' { cargo test --manifest-path src-tauri/Cargo.toml --lib }
+            # --workspace: without it cargo tests the app alone, and leaves out the
+            # crates, which hold most of the code that differs by system.
+            Run 'cargo clippy' { cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings }
+            Run 'cargo test' { cargo test --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast }
         }
         'e2e-app' {
             Use-TestBuild

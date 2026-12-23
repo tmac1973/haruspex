@@ -61,9 +61,11 @@ case "$suite" in
         echo "== npm run test"
         npm run test
         echo "== cargo clippy"
-        cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        # --workspace: without it cargo tests the app alone, and leaves out the
+        # crates, which hold most of the code that differs by system.
+        cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
         echo "== cargo test"
-        cargo test --manifest-path src-tauri/Cargo.toml --lib
+        cargo test --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast
         ;;
     e2e-app)
         # Behind the lock screen WebKit counts the page as hidden and stops its

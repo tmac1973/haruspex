@@ -2,6 +2,7 @@
 //! user commands share. The archives themselves are
 //! `haruspex_services::backup`, which the backup job writes too.
 
+#[cfg(unix)]
 use std::io::Write;
 use std::path::Path;
 

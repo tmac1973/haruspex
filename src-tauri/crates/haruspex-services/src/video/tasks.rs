@@ -433,7 +433,8 @@ mod tests {
         std::fs::write(&file, b"video").unwrap();
         let tasks = registry();
         let id = finished(&tasks, &wd, &file);
-        assert_eq!(render_file(&tasks, &id), Some(("video/mp4", file)));
+        let served = std::fs::canonicalize(&file).unwrap();
+        assert_eq!(render_file(&tasks, &id), Some(("video/mp4", served)));
         // Another user's handle sees nothing.
         assert_eq!(render_file(&tasks.for_user(Some("bob")), &id), None);
         assert_eq!(render_file(&tasks, "no-such-task"), None);

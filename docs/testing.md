@@ -309,7 +309,8 @@ Chromium with `ignoreHTTPSErrors`.
 
 **Two apps (Linux):** `--instance NAME` on `start` and every command runs a
 second app beside the first, with its own XDG data, config and cache
-directories (under the system temp dir), control socket and driver; without
+directories (under the system temp dir), D-Bus session (`dbus-run-session`),
+control socket and driver; without
 it, the usual single app. `npm run drive -- peers-check` uses two in one
 process (`scripts/drive/peers-check.mjs`, the `peers` scenario): A with
 Remote control on, and B following it as one of its other computers

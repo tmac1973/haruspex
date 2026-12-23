@@ -506,7 +506,8 @@ mod tests {
         let cat = add_user(to.path(), "cat", true);
         give_data(to.path(), &cat);
 
-        let import_bob = |save: &dyn Fn(&BTreeMap<String, String>) -> Result<usize, String>| {
+        type Save<'a> = &'a dyn Fn(&BTreeMap<String, String>) -> Result<usize, String>;
+        let import_bob = |save: Save| {
             import_with(
                 to.path(),
                 &file,
@@ -530,7 +531,7 @@ mod tests {
         assert!(err.contains("the keychain is locked"), "{err}");
         assert!(err.contains("Nothing was added"), "{err}");
         // Only who was there before, with their data.
-        assert_eq!(folders(), [cat.clone()]);
+        assert_eq!(folders(), std::slice::from_ref(&cat));
         assert!(user_dir(to.path(), &cat)
             .unwrap()
             .join("images/a.png")

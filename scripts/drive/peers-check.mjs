@@ -11,8 +11,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { App, cleanup, fixtureCopy } from './app.mjs';
 
 const SCENARIO = 'peers';
@@ -156,7 +156,10 @@ export async function peersCheck({ outDir, show = false, log = console.log }) {
 
 		await step("A's certificate changes: B stops trusting it", async () => {
 			await a.close();
-			rmSync(join(a.appDataDir(), 'owner-tls.json'), { force: true });
+			const db = new DatabaseSync(join(a.appDataDir(), 'haruspex.db'));
+			const { changes } = db.prepare("DELETE FROM app_settings WHERE section = 'owner_tls'").run();
+			db.close();
+			if (!changes) throw new Error("A's certificate isn't where this looks for it");
 			await a.start({ keep: true });
 			await a.access('lan');
 			await until(
