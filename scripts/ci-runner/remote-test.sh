@@ -6,6 +6,8 @@
 #
 # suite: unit (default), e2e-app, drive, sandbox, smoke, live — see the README.
 # E2E_SPEC=research runs only e2e/app/specs/research.e2e.mjs in e2e-app.
+# `mac drive` needs DRIVE_BASE_URL and DRIVE_MODEL, the server (as this
+# computer reaches it) and model to use.
 #
 # Hosts are SSH aliases, haruspex-mac and haruspex-win, from ~/.ssh/config
 # (the setup scripts print the entry to add). Override with
@@ -25,7 +27,7 @@ WIN=${HARUSPEX_WIN_HOST:-haruspex-win}
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 
 usage() {
-    sed -n '2,16p' "$0"
+    sed -n '2,18p' "$0"
     exit 2
 }
 
@@ -36,9 +38,12 @@ pack() {
         # Written first, so `ls-files -o` lists it with the untracked files.
         git describe --always --dirty >.remote-test-rev
         if [[ -n ${E2E_SPEC:-} ]]; then echo "$E2E_SPEC" >.remote-test-spec; fi
+        if ((${#tunnel[@]})); then
+            printf '%s\n' "http://127.0.0.1:$TUNNEL_PORT" "$DRIVE_MODEL" >.remote-test-drive
+        fi
         git ls-files -co --exclude-standard -z |
             tar --null --ignore-failed-read -T - -czf "$out" 2>/dev/null
-        rm -f .remote-test-rev .remote-test-spec
+        rm -f .remote-test-rev .remote-test-spec .remote-test-drive
     )
 }
 
@@ -60,6 +65,11 @@ run_on() {
     if [[ $os == mac ]]; then
         if [[ $suite == unit ]]; then
             ssh "$host" '~/.haruspex-test/ci-remote.sh direct' "$suite"
+        elif [[ $suite == drive ]]; then
+            # Before anything starts: does the Mac reach the server through here?
+            ssh "${tunnel[@]}" "$host" "curl -fsS -m 15 -o /dev/null http://127.0.0.1:$TUNNEL_PORT/v1/models"
+            ssh "$host" '~/.haruspex-test/ci-remote.sh start' "$suite"
+            ssh "${tunnel[@]}" "$host" '~/.haruspex-test/ci-remote.sh wait'
         else
             ssh "$host" '~/.haruspex-test/ci-remote.sh start' "$suite"
             ssh "$host" '~/.haruspex-test/ci-remote.sh wait'
@@ -84,6 +94,23 @@ run_on() {
     echo "bad E2E_SPEC: $E2E_SPEC (a spec's name, as in research)" >&2
     exit 2
 }
+# macOS keeps a desktop app off the local network until a person allows it, and
+# asks again for each new node. Its own loopback needs no permission, so `mac
+# drive` reaches the model server through the SSH connection from here.
+TUNNEL_PORT=${DRIVE_TUNNEL_PORT:-18765}
+tunnel=()
+if [[ $suite == drive && $target != win* ]]; then
+    if [[ -z ${DRIVE_BASE_URL:-} || -z ${DRIVE_MODEL:-} ]]; then
+        echo "$target drive needs DRIVE_BASE_URL and DRIVE_MODEL" >&2
+        exit 2
+    fi
+    [[ $DRIVE_BASE_URL =~ ^http://([a-zA-Z0-9.-]+)(:([0-9]+))?/*$ ]] || {
+        echo "DRIVE_BASE_URL must be http://host[:port], not $DRIVE_BASE_URL" >&2
+        exit 2
+    }
+    server="${BASH_REMATCH[1]}:${BASH_REMATCH[3]:-80}"
+    tunnel=(-o ExitOnForwardFailure=yes -R "127.0.0.1:$TUNNEL_PORT:$server")
+fi
 tgz=$(mktemp --suffix=.tgz)
 trap 'rm -f "$tgz"' EXIT
 pack "$tgz"

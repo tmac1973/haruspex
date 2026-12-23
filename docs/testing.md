@@ -163,7 +163,7 @@ npm run e2e:app         # start the driver and run e2e/app/specs/*.e2e.mjs
     (`api-turns`): a chat turn stopped while the model still answers, a long
     conversation compacted, a Code session reading a file, stopped mid-turn
     and deleted, and a research job's two steps run in core.
-- **Leftover apps (Linux).** An app that outlives its spec holds the
+- **Leftover apps (Linux and macOS).** An app that outlives its spec holds the
   single-instance lock, and no later session can start. The setup gives each
   app 5 s to exit, then kills what still runs from `target-e2e` and prints
   `[e2e] killed a leftover …`.
@@ -237,7 +237,19 @@ to run by hand, not a test.
 npm run e2e:app:build    # once, and after any frontend or Rust change
 ```
 
-**One pass:** start, open one session, send each prompt once the last turn
+**The scripted pass** (Linux and macOS) checks the app itself, in about a
+minute: a Code session (a fix, command approvals, steering, Stop, a window of
+its own), Chat from the guide, an MCP prompt and a two-step job.
+
+```bash
+npm run drive -- live-pass --base-url http://compute:3000 --model ID [--out DIR]
+```
+
+It prints `ok`, `warn` (something the model also decides: read the transcript)
+or `FAIL` per check, exits 1 on a `FAIL`, and adds `results.json` to the usual
+results. `scripts/ci-runner/remote-test.sh mac drive` runs it on the Mac mini.
+
+**One pass of your own prompts:** start, open one session, send each prompt once the last turn
 ends, save the results, stop.
 
 ```bash
@@ -325,7 +337,7 @@ trails by a few tens of milliseconds, so `differs` listing only
 `streamingContent` or `roundText` then is lag, not a bug.
 
 - **Isolated as the specs are:** it wipes the e2e identifier's data first,
-  never starts a local model server, and uses tauri-driver ports of its own.
+  never starts a local model server, and uses WebDriver ports of its own.
   So only one driver runs per machine, and not alongside `npm run e2e:app`.
 - **The backend** is what Settings → Inference → Test connection would save:
   the app's own probe of `--base-url`, with `--model` or the first model
@@ -337,7 +349,12 @@ trails by a few tens of milliseconds, so `differs` listing only
 - **The folder** defaults to a fresh temp copy of `e2e/fixtures/average-bug`
   (`index.js` fails until the loop in `stats.js` is fixed). The copy is kept,
   so you can look at what the model changed.
-- **Headless by default,** on a private X server (Xvfb, or TigerVNC's Xvnc with
+- **On macOS** the window opens on your desktop, since there is no private
+  display, and the app carries its own WebDriver (`e2e/app/macos.mjs`, above):
+  no `tauri-driver`, and synthetic events instead of a real pointer. A model
+  server on your network needs the Local Network permission, for the program
+  you start the driver from.
+- **Headless by default** elsewhere, on a private X server (Xvfb, or TigerVNC's Xvnc with
   no network port). `--show` opens the window on your desktop. The display is
   private but the D-Bus session isn't: on KDE, a `capture_screen` the test
   allows goes through KWin's screenshot interface and captures your real
@@ -364,7 +381,8 @@ trails by a few tens of milliseconds, so `differs` listing only
 - **Results** go to `e2e/drive-output/<timestamp>/` (gitignored):
   `transcript-<id>.md` (messages, reasoning, tool calls and results, diffs)
   and `session-<id>.json` for each session, `debug.log` (the agent debug log,
-  `src/lib/debugLog.ts`), `screenshot.png`, `tauri-driver.log`, and for
+  `src/lib/debugLog.ts`), `screenshot.png`, `tauri-driver.log` (`app.log` on
+  macOS), and for
   `start`, `driver.log`.
 - `node scripts/drive/selftest.mjs` drives the driver against the fake model;
   CI runs it after the real-app specs.

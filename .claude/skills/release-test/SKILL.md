@@ -48,9 +48,9 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
   `osascript -e 'quit app "Haruspex"'` works over SSH. On Windows a plain
   `taskkill` can't reach the desktop session, so it takes
   `taskkill /PID <app> /F`, which also stops its sidecars.
-- **The Mac's screen must be unlocked** for `mac e2e-app`: behind the lock
-  screen WebKit stops the page's timers, so the suite refuses to start. Ask
-  Tim to unlock it; never type a password.
+- **The Mac's screen must be unlocked** for `mac e2e-app` and `mac drive`:
+  behind the lock screen WebKit stops the page's timers, so the suite refuses
+  to start. Ask Tim to unlock it; never type a password.
 - **A private session.** `private-session.sh` in this folder runs a command on
   a display, D-Bus session, network and home folders of its own, so Tim's
   running Haruspex and desktop aren't touched. Use it for everything that runs
@@ -91,7 +91,7 @@ app alone, which leaves out most of the tests:
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace --no-fail-fast
 ```
 
 The small checks run from the repo root:
@@ -120,14 +120,46 @@ the only place they run.
 ## 2. Live passes
 
 `scripts/drive.mjs` (docs/testing.md, "Driving the app with a real model")
-runs the e2e build against the real model. Start one app for the session:
+runs the e2e build against the real model.
+
+### The scripted pass: Linux and the Mac
+
+Run this first, on both. It takes about a minute, and prints a line per check:
+
+```bash
+npm run drive -- live-pass --base-url http://compute:3000 --model <id> --out $SCRATCH/drive/pass
+DRIVE_BASE_URL=http://compute:3000 DRIVE_MODEL=<id> scripts/ci-runner/remote-test.sh mac drive
+```
+
+It covers a Code session (the fixture's bug, a system command, `kill -9
+999999` denied and allowed, a steer, Stop, a detached window through the
+engine), Chat from the guide, an MCP prompt and a two-step research job. `FAIL`
+is the app's; `warn` may be the model's, so read the transcript, `chat-*.json`
+and `job-run.json`.
+
+The Mac's run builds the app, runs the driver's self-test, then the pass, on
+its desktop. Read what it leaves:
+`scp -r 'haruspex-mac:.haruspex-test/drive-out/*' $SCRATCH/mac-drive/`.
+
+- macOS keeps an app off the local network until a person allows it, so the
+  model server comes to the Mac's loopback through SSH, and the suite says at
+  once when it can't. A run should put no "find devices on local networks"
+  prompt on the desktop. If one shows, leave it for Tim.
+- Its WebDriver sends synthetic events, so a real pointer and `:hover` aren't
+  tested there.
+
+### Step by step: Linux
+
+Then what the scripted pass leaves out, and each area the release touched.
+Start one app for the session (only one driver runs per machine):
 
 ```bash
 node scripts/drive.mjs start --api --base-url http://compute:3000 --model <id> \
     --out $SCRATCH/drive/live --idle-timeout 120
 ```
 
-Then cover each area the release touched. What has worked:
+What has worked (the scripted pass already does Code tab to Chat, MCP and the
+two-step job: repeat those by hand only where the release touched them):
 
 - **Code tab:** `new-session`, then `send <id> "Fix the bug…" --wait`; a
   follow-up prompt; check the fixture's `node index.js` passes.
@@ -173,7 +205,8 @@ Then cover each area the release touched. What has worked:
 - **Windows:** copy `remote-drive.ps1` from this folder to the repo root as
   `.remote-drive.ps1`, set the model in it, run
   `scripts/ci-runner/remote-test.sh windows drive`, then
-  `scp -r haruspex-win:.haruspex-test/drive-out/* …` and read the transcripts.
+  `scp -r 'haruspex-win:.haruspex-test/drive-out/*' …` (quoted, or zsh stops
+  at the `*`) and read the transcripts.
   Delete `.remote-drive.ps1` afterwards; it is not committed. It covers a
   Windows folder (PowerShell) and a folder in the WSL distro.
 
@@ -279,6 +312,9 @@ sends `tag_name`: send it each time, and check the tag before publishing.
   committing or pushing.
 - A comment on the release-test issue: a table of stages with pass/fail,
   evidence and test counts; the bugs found (filed as issues, or fixed in the
-  PR); and what still needs Tim — at least: the Mac UI, screen capture, voice, image
+  PR); and what still needs Tim — at least: screen capture, voice, image
   generation on his ComfyUI, mail and calendar, local inference on a real
-  GPU, and anything left in the hand-test issue.
+  GPU (Metal on the Mac: its suites use a stub model server), what macOS
+  itself asks or shows (microphone and screen-recording prompts, the Dock,
+  start at login), and anything left in the hand-test issue. The Mac's UI is
+  not on this list: `mac e2e-app` and `mac drive` cover it.

@@ -6,6 +6,9 @@
 #   e2e-app   the real-app tests (e2e/app): the e2e build, with its own
 #             WebDriver since macOS has none for WKWebView, driven in your
 #             desktop session
+#   drive     the same build against a real model: the driver's self-test, then
+#             its live pass (scripts/drive/live-pass.mjs), on your desktop.
+#             Results in ~/.haruspex-test/drive-out
 #   smoke     the e2e build, launched in your desktop session: it starts its
 #             (stub) model server, and after a kill -9 a relaunch clears it
 #   live      npm run e2e:live    } added by plan/misc_futures phase 14;
@@ -54,6 +57,28 @@ npm_script() {
     fi
 }
 
+# For a suite that drives the app's window, on the desktop.
+need_desktop() {
+    # Behind the lock screen WebKit counts the page as hidden and stops its
+    # animations and timers, so a toast never fades in and specs fail for
+    # no reason of their own. Say so instead.
+    # Read whole first: grep -q stopping early would fail ioreg, and pipefail the test.
+    local session
+    session=$(ioreg -n Root -d1)
+    if [[ $session == *'"CGSSessionScreenIsLocked"=Yes'* ]]; then
+        echo "!! the Mac's screen is locked: unlock its desktop, then run $suite again"
+        exit 1
+    fi
+    # And keep the display from sleeping, and so locking, mid-run.
+    caffeinate -d -w $$ &
+}
+
+# The e2e build carries its own WebDriver on macOS (e2e/app/build.mjs).
+build_test_app() {
+    export E2E_TARGET_DIR="$HOME/.haruspex-test/cache/target-e2e"
+    npm run e2e:app:build
+}
+
 case "$suite" in
     unit)
         echo "== npm run check"
@@ -68,23 +93,29 @@ case "$suite" in
         cargo test --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast
         ;;
     e2e-app)
-        # Behind the lock screen WebKit counts the page as hidden and stops its
-        # animations and timers, so a toast never fades in and specs fail for
-        # no reason of their own. Say so instead.
-        # Read whole first: grep -q stopping early would fail ioreg, and pipefail the test.
-        session=$(ioreg -n Root -d1)
-        if [[ $session == *'"CGSSessionScreenIsLocked"=Yes'* ]]; then
-            echo "!! the Mac's screen is locked: unlock its desktop, then run e2e-app again"
-            exit 1
-        fi
-        # And keep the display from sleeping, and so locking, mid-run.
-        caffeinate -d -w $$ &
-        # The e2e build carries its own WebDriver on macOS (e2e/app/build.mjs).
-        export E2E_TARGET_DIR="$HOME/.haruspex-test/cache/target-e2e"
-        npm run e2e:app:build
+        need_desktop
+        build_test_app
         # remote-test.sh's E2E_SPEC: one spec file instead of all of them.
         spec=$(cat .remote-test-spec 2>/dev/null || true)
         npm run e2e:app -- ${spec:+--spec "e2e/app/specs/$spec.e2e.mjs"}
+        ;;
+    drive)
+        # remote-test.sh's DRIVE_BASE_URL and DRIVE_MODEL, which the driver reads.
+        if [[ ! -s .remote-test-drive ]]; then
+            echo "!! drive needs a model: DRIVE_BASE_URL=… DRIVE_MODEL=… remote-test.sh mac drive"
+            exit 1
+        fi
+        { read -r DRIVE_BASE_URL && read -r DRIVE_MODEL; } <.remote-test-drive
+        export DRIVE_BASE_URL DRIVE_MODEL
+        need_desktop
+        build_test_app
+        # Outside the source tree, which the next run replaces.
+        out="$HOME/.haruspex-test/drive-out"
+        rm -rf "$out"
+        echo "== the driver, against the fake model"
+        node scripts/drive/selftest.mjs
+        echo "== live pass: $DRIVE_MODEL at $DRIVE_BASE_URL"
+        node scripts/drive.mjs live-pass --out "$out"
         ;;
     smoke)
         # No WebDriver for WKWebView, so no settings to seed: a fresh install
@@ -92,8 +123,7 @@ case "$suite" in
         # macOS can't make a child die with its parent (sidecar_process.rs);
         # the guarantee here is the launch sweep (orphans.rs): kill the app
         # outright, launch it again, and the old server goes.
-        export E2E_TARGET_DIR="$HOME/.haruspex-test/cache/target-e2e"
-        npm run e2e:app:build
+        build_test_app
         id=com.haruspex.app.e2e
         # A bare binary's WebKit data goes under its executable's name, not
         # the bundle id, and e2e-app leaves its seeded settings (a remote fake
@@ -135,7 +165,7 @@ case "$suite" in
         ;;
     live) npm_script e2e:live ;;
     *)
-        echo "unknown suite: $suite (unit, e2e-app, smoke, live)"
+        echo "unknown suite: $suite (unit, e2e-app, drive, smoke, live)"
         exit 2
         ;;
 esac
