@@ -21,6 +21,10 @@ export interface Conversation {
 	id: string;
 	title: string;
 	messages: ChatMessage[];
+	/** `messages` were read from the database, or the chat was made here. */
+	loaded?: boolean;
+	/** The database has moved on since: another client, or core, ran a turn. */
+	stale?: boolean;
 	createdAt: number;
 	updatedAt: number;
 	contextUsage: { promptTokens: number; completionTokens: number } | null;

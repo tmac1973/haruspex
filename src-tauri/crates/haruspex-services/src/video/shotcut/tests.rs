@@ -779,3 +779,128 @@ async fn melt_plays_a_clip_at_twice_the_speed_in_half_the_time() {
         .unwrap();
     assert!((secs - 2.0).abs() <= 1.0 / 30.0 + 0.01, "rendered {secs} s");
 }
+
+/// Where the gain-range filters on `chain` start and end, in its own frames.
+fn range_extents(doc: &Doc, chain: &str) -> Vec<(i64, i64)> {
+    doc.our_range_filters(chain)
+        .into_iter()
+        .map(|f| {
+            let at = |k: &str| doc.fps.parse(doc.tree.node(f).attr(k).unwrap()).unwrap();
+            (at("in"), at("out"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_gain_range_follows_its_clips_speed() {
+    let doc = edited();
+    let mut wanted = current(&doc);
+    wanted[2].gain_ranges = Some(vec![MUTE]);
+    let muted = reparse(apply(&doc, &wanted).unwrap().text);
+    assert_eq!(range_extents(&muted, &muted.items[2].chain), [(29, 45)]);
+    let at_speed = |from: &Doc, speed: f64| {
+        let mut w = current(from);
+        w[2].speed = Some(speed);
+        reparse(apply(from, &w).unwrap().text)
+    };
+    let fast = at_speed(&muted, 2.0);
+    let chain = &fast.items[2].chain;
+    assert_eq!(range_extents(&fast, chain), [(14, 23)]);
+    assert_eq!(fast.our_gain_ranges(chain), vec![MUTE]);
+    // A mute on a clip that is fast already goes to the same place.
+    let mut later = current(&at_speed(&doc, 2.0));
+    later[2].gain_ranges = Some(vec![MUTE]);
+    let later = reparse(apply(&at_speed(&doc, 2.0), &later).unwrap().text);
+    assert_eq!(range_extents(&later, &later.items[2].chain), [(14, 23)]);
+    let slow = at_speed(&fast, 0.5);
+    assert_eq!(range_extents(&slow, &slow.items[2].chain), [(59, 90)]);
+    let back = at_speed(&slow, 1.0);
+    assert_eq!(range_extents(&back, &back.items[2].chain), [(29, 45)]);
+}
+
+#[test]
+fn a_range_saved_without_its_clips_speed_is_put_right() {
+    let doc = edited();
+    let mut wanted = current(&doc);
+    wanted[2].speed = Some(2.0);
+    wanted[2].gain_ranges = Some(vec![MUTE]);
+    let right = apply(&doc, &wanted).unwrap().text;
+    // As older versions wrote it: at the clip's source frames.
+    let tc = |f| doc.fps.timecode(f);
+    let old = right.replace(
+        &format!("in=\"{}\" out=\"{}\">", tc(14), tc(23)),
+        &format!("in=\"{}\" out=\"{}\">", tc(29), tc(45)),
+    );
+    let old = reparse(old);
+    assert_eq!(range_extents(&old, &old.items[2].chain), [(29, 45)]);
+    // Any edit puts it right, asking for the same mute again included.
+    let kept = reparse(apply(&old, &current(&old)).unwrap().text);
+    assert_eq!(range_extents(&kept, &kept.items[2].chain), [(14, 23)]);
+    let mut again = current(&old);
+    again[2].gain_ranges = Some(vec![MUTE]);
+    let again = reparse(apply(&old, &again).unwrap().text);
+    assert_eq!(range_extents(&again, &again.items[2].chain), [(14, 23)]);
+    for (speed, extent) in [(4.0, (6, 12)), (1.0, (29, 45))] {
+        let mut w = current(&old);
+        w[2].speed = Some(speed);
+        let after = reparse(apply(&old, &w).unwrap().text);
+        let chain = &after.items[2].chain;
+        assert_eq!(range_extents(&after, chain), [extent], "at {speed}");
+        assert_eq!(after.our_gain_ranges(chain), vec![MUTE]);
+    }
+    // One the user moved in Shotcut stays where they put it.
+    let moved = right.replace(&format!("in=\"{}\"", tc(14)), &format!("in=\"{}\"", tc(10)));
+    let moved = reparse(moved);
+    let text = apply(&moved, &current(&moved)).unwrap().text;
+    assert_eq!(text, moved.text);
+}
+
+#[tokio::test]
+async fn melt_mutes_the_right_part_of_a_faster_and_a_slower_clip() {
+    let Some(melt) = melt().await else {
+        eprintln!("skipped: no melt (set HARUSPEX_MELT), ffmpeg or ffprobe");
+        return;
+    };
+    let dir = crate::test_util::temp_dir("shotcut_speed_range");
+    let status = crate::test_util::host_command("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=c=gray:s=320x180:r=30:d=8")
+        .args(["-f", "lavfi", "-i", "sine=f=440:d=8", "-shortest"])
+        .args(["-c:v", "mpeg4", "-c:a", "pcm_s16le"])
+        .arg(dir.join("tone.mov"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let doc = Doc::parse(template_text("1080p30", &dir).unwrap(), None).unwrap();
+    for speed in [2.0, 0.5] {
+        let mut clip = new(media("tone.mov", 8.0, doc.fps));
+        clip.speed = Some(speed);
+        // 2–4 s of the clip's own time.
+        clip.gain_ranges = Some(vec![GainRange {
+            from_frame: 60,
+            to_frame: 119,
+            gain_db: -70.0,
+        }]);
+        let text = apply(&doc, &[clip]).unwrap().text;
+        let project = dir.join("range.mlt");
+        save(&project, &text, &melt).await.unwrap();
+        let out = dir.join("range.wav");
+        let mut cmd = tokio::process::Command::new(&melt);
+        cmd.arg(&project)
+            .arg("-consumer")
+            .arg(format!("avformat:{}", out.display()))
+            .args(["acodec=pcm_s16le", "vn=1"])
+            .env("QT_QPA_PLATFORM", "offscreen");
+        crate::video::prepare_child(&mut cmd);
+        assert!(cmd.status().await.unwrap().success());
+        // The clip's 0–2, 2–4, 4–6 and 6–8 s, clear of the ramps.
+        let db: Vec<f64> = (0..4)
+            .map(|k| mean_db(&out, (k as f64 * 2.0 + 0.2) / speed, 1.6 / speed))
+            .collect();
+        assert!(db[1] < -80.0, "at {speed}: {db:?}");
+        assert!(
+            [db[0], db[2], db[3]].iter().all(|&v| v > -40.0),
+            "at {speed}: {db:?}"
+        );
+    }
+}

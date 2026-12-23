@@ -11,7 +11,7 @@ export type ContactQueryResult = { contacts: Array<Contact>,
  */
 totalMatched: number, 
 /**
- * Accounts that failed, named. Relayed rather than swallowed: an empty
+ * Accounts and address books that failed, named. Relayed rather than swallowed: an empty
  * address book and an unreachable one are different answers.
  */
 problems: Array<string>, };

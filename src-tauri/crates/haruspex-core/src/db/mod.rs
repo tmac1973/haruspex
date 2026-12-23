@@ -10,7 +10,7 @@
 //! they share access to the private `conn` field.
 
 use log::info;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -560,6 +560,29 @@ pub struct InstanceDb {
     conn: Arc<Mutex<Connection>>,
 }
 
+/// SQL: whether the message column `content` is in the stored form of a
+/// message with pictures (`agent::stored::MULTIMODAL_PREFIX`). As bytes,
+/// because SQLite's text functions stop at the prefix's NUL.
+fn is_multimodal(content: &str) -> String {
+    format!("substr(CAST({content} AS BLOB), 1, 4) = x'004D4D00'")
+}
+
+/// SQL: the words in the message column `content`, for chat search. What
+/// `agent::stored::decode_stored_message_content` reads as text, in plain SQL
+/// so that the trigger works in anything that opens the file.
+fn said_text(content: &str) -> String {
+    let json = format!("CAST(substr(CAST({content} AS BLOB), 5) AS TEXT)");
+    format!(
+        "CASE WHEN {} AND json_valid({json}) THEN coalesce((
+             SELECT group_concat(CASE part.type WHEN 'object' THEN
+                 CASE json_extract(part.value, '$.type') WHEN 'text' THEN
+                     json_extract(part.value, '$.text') END END, char(10))
+             FROM json_each({json}) AS part), '')
+         ELSE {content} END",
+        is_multimodal(content)
+    )
+}
+
 impl InstanceDb {
     /// An in-memory database with the schema applied, for tests.
     pub fn open_in_memory() -> InstanceDb {
@@ -903,6 +926,15 @@ impl InstanceDb {
             CREATE INDEX IF NOT EXISTS idx_images_last_used
                 ON images(last_used_at);
 
+            -- The other addresses a cached picture was seen at: images keeps
+            -- only the first.
+            CREATE TABLE IF NOT EXISTS image_urls (
+                source_url TEXT PRIMARY KEY,
+                hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_image_urls_hash ON image_urls(hash);
+
             CREATE TABLE IF NOT EXISTS conversation_images (
                 conversation_id TEXT NOT NULL
                     REFERENCES conversations(id) ON DELETE CASCADE,
@@ -1172,16 +1204,11 @@ impl InstanceDb {
             -- Full-text search over what was said in chats: the user's
             -- messages and the answers, not tool results. Its own copy (not
             -- external content), so tool rows never reach it; kept in step
-            -- by the triggers below, and filled once for older databases.
+            -- by the trigger below and index_said_text's, and filled once for
+            -- older databases.
             CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
                 content, conversation_id UNINDEXED
             );
-
-            CREATE TRIGGER IF NOT EXISTS messages_fts_insert
-            AFTER INSERT ON messages WHEN new.role IN ('user', 'assistant') BEGIN
-                INSERT INTO messages_fts(rowid, content, conversation_id)
-                VALUES (new.id, new.content, new.conversation_id);
-            END;
 
             CREATE TRIGGER IF NOT EXISTS messages_fts_delete
             AFTER DELETE ON messages BEGIN
@@ -1507,6 +1534,7 @@ impl InstanceDb {
 
         Self::migrate_type_config(&conn)?;
         Self::fill_messages_fts(&conn)?;
+        Self::index_said_text(&conn)?;
         Self::widen_camera_events_fts(&conn)?;
         Self::widen_card_kinds(&conn)?;
 
@@ -1530,13 +1558,65 @@ impl InstanceDb {
             return Ok(());
         }
         conn.execute(
-            "INSERT INTO messages_fts(rowid, content, conversation_id)
-             SELECT id, content, conversation_id FROM messages
-             WHERE role IN ('user', 'assistant')",
+            &format!(
+                "INSERT INTO messages_fts(rowid, content, conversation_id)
+                 SELECT id, {}, conversation_id FROM messages
+                 WHERE role IN ('user', 'assistant')",
+                said_text("content")
+            ),
             [],
         )
         .map_err(|e| format!("Migration (chat search) failed: {e}"))?;
         Ok(())
+    }
+
+    /// Index what a message with a picture says, not the JSON it is stored
+    /// as. The first trigger indexed the stored form, so this replaces it and,
+    /// once, re-indexes the messages it got wrong. All or nothing, so a stop
+    /// halfway leaves the old index for the next start.
+    fn index_said_text(conn: &Connection) -> Result<(), String> {
+        let fail = |e: rusqlite::Error| format!("Migration (chat search) failed: {e}");
+        let trigger: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master
+                 WHERE type = 'trigger' AND name = 'messages_fts_insert'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)?;
+        if trigger
+            .as_ref()
+            .is_some_and(|sql| sql.contains("json_each"))
+        {
+            return Ok(());
+        }
+        let tx = conn.unchecked_transaction().map_err(fail)?;
+        tx.execute_batch(&format!(
+            "DROP TRIGGER IF EXISTS messages_fts_insert;
+             CREATE TRIGGER messages_fts_insert
+             AFTER INSERT ON messages WHEN new.role IN ('user', 'assistant') BEGIN
+                 INSERT INTO messages_fts(rowid, content, conversation_id)
+                 VALUES (new.id, {}, new.conversation_id);
+             END;",
+            said_text("new.content")
+        ))
+        .map_err(fail)?;
+        if trigger.is_some() {
+            let with_picture = format!(
+                "role IN ('user', 'assistant') AND {}",
+                is_multimodal("content")
+            );
+            tx.execute_batch(&format!(
+                "DELETE FROM messages_fts
+                 WHERE rowid IN (SELECT id FROM messages WHERE {with_picture});
+                 INSERT INTO messages_fts(rowid, content, conversation_id)
+                 SELECT id, {}, conversation_id FROM messages WHERE {with_picture};",
+                said_text("content")
+            ))
+            .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)
     }
 
     /// Let `notebook_cards.kind` hold `chart`, once. SQLite can't change a

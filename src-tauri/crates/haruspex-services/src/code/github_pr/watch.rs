@@ -14,8 +14,8 @@
 //!   one sentence when GitHub couldn't be read.
 //! - `codePrEvent` `{ session_id, event, row }` for each [`PrEvent`].
 //!
-//! [`PrSink::pending`], when Auto-fix holds a new event, goes on to the
-//! sink inside: the app's tells its window (`code-pr-pending`), which takes
+//! [`PrSink::pending`], while Auto-fix holds events, goes on to the sink
+//! inside: the app's tells its window (`code-pr-pending`), which takes
 //! it once the session is idle; the server's Auto-fix takes it itself
 //! (`fixer.rs`). It is never on the bus, so only one of them runs the turn.
 
@@ -65,6 +65,8 @@ pub struct WatchMemory {
     pub failed: Vec<String>,
     pub all_passed: bool,
     pub conflicting: bool,
+    /// The last head GitHub said conflicts.
+    pub conflict_head: String,
     /// Comment ids seen, newest last.
     pub comment_ids: Vec<String>,
 }
@@ -150,6 +152,10 @@ pub fn diff(prev: &WatchMemory, now: &PrSnapshot, me: &str) -> (Vec<PrEvent>, Wa
         failed: failing.iter().map(|c| c.name.clone()).collect(),
         all_passed,
         conflicting,
+        conflict_head: match now.mergeable {
+            Mergeable::Conflicting => now.head_sha.clone(),
+            _ => prev.conflict_head.clone(),
+        },
         comment_ids,
     };
     (events, memory)
@@ -173,7 +179,8 @@ pub fn next_delay(snap: &PrSnapshot, quiet_since: DateTime<Utc>, now: DateTime<U
 pub trait PrSink: Send + Sync {
     fn changed(&self, row: &CodeSessionPr, error: Option<String>);
     fn event(&self, row: &CodeSessionPr, event: &PrEvent);
-    /// Auto-fix holds events for the session.
+    /// Auto-fix holds events for the session: told after each poll until they
+    /// are taken, since a take can fail.
     fn pending(&self, row: &CodeSessionPr);
 }
 
@@ -326,11 +333,11 @@ pub async fn poll_one(
             snapshot: Some(snap.clone()),
             ..base
         };
-        let held = auto_fix_after(cur, &events, &snap, &mut patch);
-        (patch, held)
+        auto_fix_after(cur, &events, &prev, &snap, &mut patch);
+        (patch, ())
     });
-    let (saved, held) = match edited {
-        Ok(Some(saved)) => saved,
+    let saved = match edited {
+        Ok(Some((saved, ()))) => saved,
         // Unlinked while we were reading it.
         Ok(None) => return next,
         Err(e) => return fail(&row, e),
@@ -339,7 +346,7 @@ pub async fn poll_one(
     for event in &events {
         sink.event(&saved, event);
     }
-    if held && saved.auto_fix {
+    if saved.auto_fix && !saved.pending.is_empty() {
         sink.pending(&saved);
     }
     next
@@ -347,27 +354,33 @@ pub async fn poll_one(
 
 /// Auto-fix's part of a poll, onto `patch`: hold the new events while it
 /// is on, drop held ones that went away, and stop on a merged or closed PR.
-/// Returns whether an event was newly held.
+/// `prev` is what was seen before this poll.
 fn auto_fix_after(
     cur: &CodeSessionPr,
     events: &[PrEvent],
+    prev: &WatchMemory,
     snap: &PrSnapshot,
     patch: &mut CodeSessionPrPatch,
-) -> bool {
+) {
     if snap.state != PrState::Open {
         if cur.auto_fix || !cur.pending.is_empty() || !cur.tries.is_empty() {
             patch.auto_fix = Some(false);
             patch.pending = Some(Vec::new());
             patch.tries = Some(Default::default());
         }
-        return false;
+        return;
     }
     let mut pending = cur.pending.clone();
     let mut tries = cur.tries.clone();
-    let mut held = false;
     if cur.auto_fix {
         for e in events {
-            held |= autofix::hold(&mut pending, e);
+            autofix::hold(&mut pending, e);
+        }
+        // A conflict is news once, but one that is still there on a new head
+        // is another try, as a check that fails again is.
+        if snap.mergeable == Mergeable::Conflicting && prev.conflict_head != snap.head_sha {
+            let head_sha = snap.head_sha.clone();
+            autofix::hold(&mut pending, &PrEvent::Conflict { head_sha });
         }
     }
     autofix::settle(&mut pending, &mut tries, snap);
@@ -383,7 +396,6 @@ fn auto_fix_after(
     if tries != cur.tries {
         patch.tries = Some(tries);
     }
-    held
 }
 
 /// Poll every open PR in `db` (one user's tables) that is due (all of them
@@ -1052,6 +1064,71 @@ mod tests {
             panic!("{:?}", row.pending)
         };
         assert_eq!(checks.len(), 2);
+        assert_eq!(sink.pending.lock().unwrap().len(), 2);
+    }
+
+    /// Turns that push but leave the conflict: each new head is a new try,
+    /// until Auto-fix gives up. The same head again isn't.
+    #[tokio::test]
+    async fn a_conflict_that_stays_gets_its_tries_then_auto_fix_gives_up() {
+        use crate::code::github_pr::autofix::TakeResult;
+        use crate::code::github_pr::commands::take_pending;
+        let db = UserDb::open_in_memory();
+        let id = bound(&db, 1, None);
+        auto_fix_on(&db, &id);
+        let (api, _) = fake(Ok(snap("h0", vec![])));
+        let sink: Arc<dyn PrSink> = Arc::new(Sink::default());
+        let f = factory(api.clone());
+        let now = at("2026-11-28T12:00:00Z");
+        let mut took = Vec::new();
+        for n in 0..4 {
+            // GitHub first works out whether the new head merges.
+            for mergeable in [
+                Mergeable::Unknown,
+                Mergeable::Conflicting,
+                Mergeable::Conflicting,
+            ] {
+                let mut s = snap(&format!("h{n}"), vec![]);
+                s.mergeable = mergeable;
+                *api.gh.lock().unwrap() = Ok(s);
+                poll_due(&db, &f, &sink, now, true).await;
+            }
+            for _ in 0..2 {
+                took.push(match take_pending(&db, &*api, &id, 3).await.unwrap().0 {
+                    TakeResult::Nothing => "nothing",
+                    TakeResult::Run { .. } => "run",
+                    TakeResult::GaveUp { .. } => "gave up",
+                });
+                poll_due(&db, &f, &sink, now, true).await;
+            }
+        }
+        assert_eq!(
+            took,
+            ["run", "nothing", "run", "nothing", "run", "nothing", "gave up", "nothing"]
+        );
+        assert!(!db.code_session_pr(&id).unwrap().unwrap().auto_fix);
+    }
+
+    #[tokio::test]
+    async fn held_events_are_told_again_until_they_are_taken() {
+        let db = UserDb::open_in_memory();
+        let id = bound(&db, 1, None);
+        auto_fix_on(&db, &id);
+        let (api, _) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
+        let sink = Arc::new(Sink::default());
+        let sink_dyn: Arc<dyn PrSink> = sink.clone();
+        let f = factory(api);
+        let now = at("2026-11-28T12:00:00Z");
+        // The first take failed, so the failure is still held.
+        poll_due(&db, &f, &sink_dyn, now, true).await;
+        poll_due(&db, &f, &sink_dyn, now, true).await;
+        assert_eq!(sink.pending.lock().unwrap().len(), 2);
+        let taken = CodeSessionPrPatch {
+            pending: Some(Vec::new()),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(&id, &taken).unwrap();
+        poll_due(&db, &f, &sink_dyn, now, true).await;
         assert_eq!(sink.pending.lock().unwrap().len(), 2);
     }
 

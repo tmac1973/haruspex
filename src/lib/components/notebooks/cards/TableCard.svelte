@@ -23,6 +23,9 @@
 		type ColumnType
 	} from '#lib/notebooks/columns.ts';
 	import { columnId, parseCsv } from '#lib/notebooks/csv.ts';
+	import { allRows } from '#lib/notebooks/tableRows.ts';
+	import { showToast } from '#lib/stores/toasts.svelte.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 	import { applyRows, getLinkStatus, loadRows, setColumns } from '#lib/stores/notebooks.svelte.ts';
 	import type { CardViewProps } from '#lib/notebooks/cardKinds.ts';
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
@@ -33,31 +36,38 @@
 
 	const columns = $derived(columnsOf(api.parseMeta(card.meta)));
 
-	/** Rows past the first 200, read with "Show more". */
-	let extra = $state<NotebookRow[]>([]);
-	let loadedPast = $state(0);
+	/** Every row, once read, when the table has more than the card carries. */
+	let full = $state.raw<NotebookRow[] | null>(null);
+	/** The most rows drawn; "Show more" raises it. */
+	let limit = $state(PAGE);
 	$effect(() => {
-		// The card changed (a save): re-read any extra pages so they're current.
-		void card.version;
-		if (loadedPast === 0) {
-			extra = [];
+		// The card changed (a save): read the rows again so they're current.
+		const at = card;
+		if (at.row_count <= at.rows.length) {
+			full = null;
 			return;
 		}
-		const want = loadedPast;
-		void loadRows(card.id, PAGE, want)
-			.then((r) => (extra = r))
-			.catch((e) => console.warn('notebooks: reading more rows failed', e));
+		void allRows(at, loadRows)
+			.then((r) => {
+				if (card.version === at.version) full = r;
+			})
+			.catch((e) => console.warn('notebooks: reading the other rows failed', e));
 	});
 
-	const allRows = $derived([...card.rows, ...extra]);
+	/** The rows known: the card's own are the newest, the rest as last read. */
+	const known = $derived.by(() => {
+		if (!full) return card.rows;
+		const own = new Set(card.rows.map((r) => r.id));
+		return [...card.rows, ...full.slice(card.rows.length).filter((r) => !own.has(r.id))];
+	});
 	const parsed = $derived(
-		allRows.map((r) => ({ row: r, cells: api.parseMeta<Record<string, unknown>>(r.cells) }))
+		known.map((r) => ({ row: r, cells: api.parseMeta<Record<string, unknown>>(r.cells) }))
 	);
 
 	let filter = $state('');
 	let sort = $state<{ col: string; dir: 1 | -1 } | null>(null);
 
-	const shown = $derived.by(() => {
+	const matching = $derived.by(() => {
 		const q = filter.trim().toLowerCase();
 		let list = q
 			? parsed.filter((p) =>
@@ -71,6 +81,7 @@
 		}
 		return list;
 	});
+	const shown = $derived(matching.slice(0, limit));
 
 	const totals = $derived(
 		columns.map((c) =>
@@ -81,6 +92,8 @@
 		)
 	);
 	const hasTotals = $derived(totals.some((t) => t !== null) && parsed.length > 1);
+	/** Until every row is read, a total would be too small. */
+	const totalsReady = $derived(known.length >= card.row_count);
 
 	// --- editing a cell ---
 	let editing = $state<{ row: string; col: string } | null>(null);
@@ -96,23 +109,36 @@
 		draft = rawCell(value);
 	}
 
-	async function writeCell(rowId: string, col: Column, raw: string) {
+	/** False when it couldn't be saved. */
+	async function writeCell(rowId: string, col: Column, raw: string): Promise<boolean> {
 		const p = parsed.find((x) => x.row.id === rowId);
-		if (!p) return;
+		if (!p) return true;
 		const next = { ...p.cells };
 		const value = parseCell(col, raw);
 		if (value === '' || value === undefined) delete next[col.id];
 		else next[col.id] = value;
-		if (JSON.stringify(next) === p.row.cells) return;
-		await applyRows(card, [{ op: 'update', row_id: rowId, cells: JSON.stringify(next) }]);
+		const cells = JSON.stringify(next);
+		if (cells === p.row.cells) return true;
+		const saved = await applyRows(card, [{ op: 'update', row_id: rowId, cells }]);
+		// A row past the card's own shows the change before it is read again.
+		if (saved && full) full = full.map((r) => (r.id === rowId ? { ...r, cells } : r));
+		return !!saved;
 	}
 
 	async function commit(move?: 'next' | 'down') {
 		const e = editing;
 		if (!e) return;
 		const col = columns.find((c) => c.id === e.col);
+		const typed = draft;
 		editing = null;
-		if (col) await writeCell(e.row, col, draft);
+		if (col && !(await writeCell(e.row, col, typed))) {
+			// Not saved: what was typed goes back in the cell.
+			if (!editing) {
+				editing = e;
+				draft = typed;
+			}
+			return;
+		}
 		if (!move || !col) return;
 		const ci = columns.findIndex((c) => c.id === e.col);
 		const ri = shown.findIndex((s) => s.row.id === e.row);
@@ -184,22 +210,34 @@
 		const next: Column = { ...col, type };
 		if (type === 'currency' && !next.currency) next.currency = defaultCurrency();
 		if (type === 'status' && !next.options) next.options = DEFAULT_STATUS;
-		await saveColumns(columns.map((c) => (c.id === col.id ? next : c)));
+		let rows: NotebookRow[];
+		try {
+			rows = await allRows(card, loadRows);
+		} catch (e) {
+			showToast(`Changing the type failed: ${errMessage(e)}`, { kind: 'error' });
+			return;
+		}
+		const saved = await setColumns(
+			card,
+			columns.map((c) => (c.id === col.id ? next : c))
+		);
+		if (!saved) return;
 		// Re-read the column's values under the new type; what doesn't parse
 		// stays as text.
 		const ops: api.RowOp[] = [];
-		for (const p of parsed) {
-			const v = p.cells[col.id];
+		for (const row of rows) {
+			const cells = api.parseMeta<Record<string, unknown>>(row.cells);
+			const v = cells[col.id];
 			if (v === undefined) continue;
 			const nv = parseCell(next, rawCell(v));
 			if (nv !== v)
 				ops.push({
 					op: 'update',
-					row_id: p.row.id,
-					cells: JSON.stringify({ ...p.cells, [col.id]: nv })
+					row_id: row.id,
+					cells: JSON.stringify({ ...cells, [col.id]: nv })
 				});
 		}
-		if (ops.length) await applyRows(card, ops);
+		if (ops.length) await applyRows(saved, ops);
 	}
 
 	async function rename(col: Column) {
@@ -234,10 +272,6 @@
 		const next = [...columns];
 		[next[i], next[j]] = [next[j], next[i]];
 		await saveColumns(next);
-	}
-
-	async function showMore() {
-		loadedPast += PAGE;
 	}
 
 	function isUrl(col: Column, v: unknown): v is string {
@@ -439,7 +473,13 @@
 					<tr>
 						{#each columns as col, i (col.id)}
 							<td class:num={totals[i] !== null}>
-								{totals[i] !== null ? formatCell(col, totals[i]) : i === 0 ? 'Total' : ''}
+								{totals[i] !== null
+									? totalsReady
+										? formatCell(col, totals[i])
+										: '…'
+									: i === 0
+										? 'Total'
+										: ''}
 							</td>
 						{/each}
 					</tr>
@@ -451,9 +491,9 @@
 		{#if !readonly}
 			<button class="mini wide" onclick={() => void addRow()}>+ Row</button>
 		{/if}
-		{#if allRows.length < card.row_count}
-			<button class="mini wide" onclick={() => void showMore()}>
-				Show more ({card.row_count - allRows.length} left)
+		{#if shown.length < matching.length || !totalsReady}
+			<button class="mini wide" disabled={!totalsReady} onclick={() => (limit += PAGE)}>
+				Show more ({(totalsReady ? matching.length : card.row_count) - shown.length} left)
 			</button>
 		{/if}
 		<span class="count">{card.row_count} {card.row_count === 1 ? 'row' : 'rows'}</span>

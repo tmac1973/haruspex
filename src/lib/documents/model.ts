@@ -153,7 +153,7 @@ function inlineRuns(t: Token, style: Style): Run[] {
 			return runs(link.tokens, { ...style, link: href });
 		}
 		case 'codespan':
-			return [{ ...style, text: decodeEntities((t as Tokens.Codespan).text), code: true }];
+			return [{ ...style, text: (t as Tokens.Codespan).text, code: true }];
 		case 'br':
 			return [{ text: '', br: true }];
 		case 'image':

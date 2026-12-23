@@ -6,6 +6,7 @@
 //! `hash_util`, `text_util`, `file_util`). Must never depend on `tauri` or
 //! any `tauri-plugin-*` crate.
 
+pub mod access;
 pub mod agent;
 pub mod camera;
 pub mod chat;

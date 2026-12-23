@@ -807,8 +807,10 @@ pub fn restore(
     let mut moved: Vec<String> = Vec::new();
     let mut aside = |name: &str| -> Result<(), String> {
         let from = data.join(name);
-        if std::fs::symlink_metadata(&from).is_err() {
-            return Ok(());
+        match std::fs::symlink_metadata(&from) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Can't read {}: {e}", from.display())),
         }
         std::fs::create_dir_all(&previous)
             .map_err(|e| format!("Can't create {}: {e}", previous.display()))?;
@@ -825,7 +827,8 @@ pub fn restore(
         .try_for_each(&mut aside);
 
     // Second pass: unpack.
-    if result.is_ok() {
+    let unpacking = result.is_ok();
+    if unpacking {
         result = (|| {
             let mut archive = open_archive(file, passphrase)?;
             for entry in archive.entries().map_err(|e| e.to_string())? {
@@ -857,22 +860,16 @@ pub fn restore(
     }
 
     if let Err(e) = result {
-        // Put back what was there.
-        for name in items.iter().map(String::as_str).chain(db_files) {
-            let path = data.join(name);
-            if !moved.iter().any(|m| m == name) && !items.iter().any(|i| i == name) {
-                continue;
-            }
-            if path.is_dir() {
-                let _ = std::fs::remove_dir_all(&path);
-            } else {
-                let _ = std::fs::remove_file(&path);
-            }
+        // Until the unpack starts, whatever is in `data` is the user's own.
+        let unpacked: &[String] = if unpacking { items } else { &[] };
+        let stuck = put_back(data, &previous, unpacked, &moved);
+        if !stuck.is_empty() {
+            return Err(format!(
+                "{e}. Not everything could be put back: {} from before the restore is in {}.",
+                stuck.join(", "),
+                previous.display()
+            ));
         }
-        for name in &moved {
-            let _ = std::fs::rename(previous.join(name), data.join(name));
-        }
-        let _ = std::fs::remove_dir(&previous);
         return Err(format!("{e}. Nothing was changed."));
     }
 
@@ -888,6 +885,36 @@ pub fn restore(
         secrets: restored_secrets,
         previous: (!moved.is_empty()).then_some(previous),
     })
+}
+
+/// Undo a failed restore: remove what it `unpacked` into `data`, then bring
+/// back what it `moved` into `previous`. Returns what couldn't be brought
+/// back, which stays in `previous`.
+fn put_back(data: &Path, previous: &Path, unpacked: &[String], moved: &[String]) -> Vec<String> {
+    for name in unpacked {
+        let path = data.join(name);
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                log::warn!("[restore] can't remove {}: {e}", path.display());
+            }
+            _ => {}
+        }
+    }
+    let mut stuck = Vec::new();
+    for name in moved {
+        if let Err(e) = std::fs::rename(previous.join(name), data.join(name)) {
+            log::error!("[restore] can't put {name} back: {e}");
+            stuck.push(name.clone());
+        }
+    }
+    // Goes only when it is empty.
+    let _ = std::fs::remove_dir(previous);
+    stuck
 }
 
 /// A backup's `.tar.gz`, as it is read.
@@ -1138,6 +1165,80 @@ mod tests {
         );
         let previous = restored.previous.unwrap();
         assert!(previous.join(DATABASE).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_cant_move_something_aside_leaves_everything() {
+        use std::os::unix::fs::PermissionsExt;
+        const FOLDERS: [&str; 4] = ["images", "notebook_files", "skills", "voices"];
+        let fill = |dir: &Path, text: &str| {
+            let db = haruspex_core::db::InstanceDb::open(&dir.join(DATABASE)).unwrap();
+            db.user().create_conversation("c1", text).unwrap();
+            for folder in FOLDERS {
+                std::fs::create_dir_all(dir.join(folder)).unwrap();
+                std::fs::write(dir.join(folder).join("a.txt"), text).unwrap();
+            }
+        };
+        let src = tempfile::tempdir().unwrap();
+        fill(src.path(), "Backup");
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.tar.gz");
+        backup(src.path(), &file, false, None).unwrap();
+
+        let dst = tempfile::tempdir().unwrap();
+        fill(dst.path(), "Mine");
+        // A folder that can't be written to can't move to another parent.
+        let images = dst.path().join("images");
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(images.join("probe"), "").is_ok() {
+            return; // Root: permissions stop nothing.
+        }
+        let result = restore(dst.path(), &file, None);
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = result.err().expect("images can't be moved aside");
+        assert!(err.ends_with("Nothing was changed."), "{err}");
+        for folder in FOLDERS {
+            let text = std::fs::read_to_string(dst.path().join(folder).join("a.txt"));
+            assert_eq!(text.ok().as_deref(), Some("Mine"), "{folder}");
+        }
+        assert_eq!(conversations(dst.path()), vec!["Mine".to_string()]);
+        assert!(!std::fs::read_dir(dst.path()).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("restore-previous-")));
+    }
+
+    #[test]
+    fn put_back_removes_only_what_was_unpacked_and_names_what_is_stuck() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, previous) = (dir.path().join("data"), dir.path().join("previous"));
+        for folder in [
+            data.join("skills"),
+            data.join("voices"),
+            previous.join("voices"),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(data.join("skills/a"), "never moved").unwrap();
+        std::fs::write(data.join("voices/a"), "unpacked").unwrap();
+        std::fs::write(previous.join("voices/a"), "mine").unwrap();
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        // `images` isn't in `previous`, so it can't come back.
+        let stuck = put_back(
+            &data,
+            &previous,
+            &names(&["voices"]),
+            &names(&["voices", "images"]),
+        );
+        assert_eq!(stuck, names(&["images"]));
+        let read = |name: &str| std::fs::read_to_string(data.join(name)).unwrap();
+        assert_eq!(read("skills/a"), "never moved");
+        assert_eq!(read("voices/a"), "mine");
+        assert!(!previous.exists());
     }
 
     #[test]

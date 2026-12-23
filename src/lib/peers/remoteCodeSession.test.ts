@@ -212,4 +212,27 @@ describe("another computer's Code session", () => {
 		expect(of(p.ops, 'session.close')).toEqual([]);
 		expect(s).toBeInstanceOf(RemoteCodeSession);
 	});
+
+	it('hands back a message that could not be sent, with its pictures', async () => {
+		const p = fakePeer({
+			'session.get': state(),
+			'session.send': new Error("the session's folder is missing")
+		});
+		const s = await openRemoteSession(p.view, 's1');
+		const pic = 'data:image/png;base64,iVBORw0KGgo=';
+		await s.send('a long, careful request', { images: [pic] });
+		expect(s.lastError).toContain('missing');
+		expect(s.takeReturnedSteering()).toEqual(['a long, careful request']);
+		expect(s.takeReturnedImages()).toEqual([pic]);
+		expect(s.returnedSteering).toEqual([]);
+
+		await s.send('Look', { images: ['not a picture'] });
+		expect(of(p.ops, 'session.send')).toHaveLength(1);
+		expect(s.takeReturnedSteering()).toEqual(['Look']);
+		expect(s.takeReturnedImages()).toEqual(['not a picture']);
+
+		// Continue is a button: its text was never in the box.
+		await s.continueTurn();
+		expect(s.returnedSteering).toEqual([]);
+	});
 });

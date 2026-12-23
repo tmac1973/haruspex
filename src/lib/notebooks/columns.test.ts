@@ -25,6 +25,53 @@ describe('parseCell', () => {
 		expect(parseCell(col('number'), '-3')).toBe(-3);
 	});
 
+	it('keeps what a number would change as text', () => {
+		// The same list is in core's tests (notebooks/tests.rs).
+		for (const kept of [
+			'02134',
+			'-007',
+			'INV001',
+			'SKU 12',
+			'555 010 1234',
+			'12345678901234567891',
+			'1234,567',
+			'0,123',
+			'.',
+			'%',
+			'USD'
+		]) {
+			expect(parseCell(col('number'), kept), kept).toBe(kept);
+			expect(parseCell(col('currency'), kept), kept).toBe(kept);
+		}
+	});
+
+	it('still reads numbers and prices however they are written', () => {
+		const read: [string, number][] = [
+			['0', 0],
+			['0.5', 0.5],
+			['.5', 0.5],
+			['5.', 5],
+			['+5', 5],
+			['-1,234,567.89', -1234567.89],
+			['1 234 567', 1234567],
+			['1\u202f234', 1234],
+			['12%', 12],
+			['12 %', 12],
+			['1e-05', 0.00001],
+			['1.5E3', 1500],
+			['123456789012345', 123456789012345],
+			['0.30000000000000004', 0.30000000000000004],
+			['-$5', -5],
+			['$ -5', -5],
+			['5 €', 5],
+			['€1 234', 1234],
+			['usd 12', 12],
+			['EUR12.50', 12.5],
+			['USD $5', 5]
+		];
+		for (const [raw, n] of read) expect(parseCell(col('number'), raw), raw).toBe(n);
+	});
+
 	it('keeps what does not parse as text', () => {
 		expect(parseCell(col('number'), 'about 5')).toBe('about 5');
 		expect(parseCell(col('date'), 'soon')).toBe('soon');
@@ -35,7 +82,14 @@ describe('parseCell', () => {
 		expect(parseCell(col('date'), '2026-03-04')).toBe('2026-03-04');
 		expect(parseCell(col('date'), '2026-02-30')).toBe('2026-02-30');
 		expect(isValid(col('date'), parseCell(col('date'), '2026-02-30'))).toBe(true);
-		expect(parseCell(col('date'), 'March 4, 2026')).toBe('2026-03-04');
+		for (const d of ['March 4, 2026', 'Wed, 4 Mar 2026', '4-Mar-2026', '3/4/2026', '2026/03/04'])
+			expect(parseCell(col('date'), d), d).toBe('2026-03-04');
+		expect(parseCell(col('date'), '2026-03-04 10:30')).toBe('2026-03-04');
+	});
+
+	it('does not take a year in other text for a date', () => {
+		for (const t of ['room 1234', 'TBD 2026', 'March 2026', '2026'])
+			expect(parseCell(col('date'), t), t).toBe(t);
 	});
 
 	it('parses checkboxes and fixes bare www links', () => {
@@ -91,6 +145,20 @@ describe('inferType', () => {
 		expect(inferType(['yes', 'no'])).toBe('checkbox');
 		expect(inferType(['5', 'five'])).toBe('text');
 		expect(inferType(['', ''])).toBe('text');
+	});
+
+	it('leaves codes and phone numbers as text', () => {
+		expect(inferType(['02134', '10001'])).toBe('text');
+		expect(inferType(['INV001', 'INV002'])).toBe('text');
+		expect(inferType(['555 010', '555 011'])).toBe('text');
+		expect(inferType(['+15550101234', '+15550109876'])).toBe('text');
+		expect(inferType(['12E4', '7E2'])).toBe('text');
+	});
+
+	it('is money when any value names the one currency, and text when they name several', () => {
+		expect(inferType(['$5', '7'])).toBe('currency');
+		expect(inferType(['5 €', '7 €'])).toBe('currency');
+		expect(inferType(['$5', '€7'])).toBe('text');
 	});
 });
 

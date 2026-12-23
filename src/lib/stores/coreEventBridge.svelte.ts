@@ -43,48 +43,58 @@ export function registerResyncListener(listener: ResyncListener): () => void {
 	};
 }
 
-async function handleBrowserAskUser(
-	promptId: string,
-	payload: Record<string, unknown>
-): Promise<void> {
-	const answer = await askUserQuestion(coreQuestionRequest(payload));
-	await rpc.core_interaction_reply({
-		requestId: promptId,
-		ok: true,
-		payload: { answer: coreAnswerText(answer) }
-	});
-}
+/** Prompts whose dialog is open, or waits its turn, in this page. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const asking = new Map<string, AbortController>();
 
 /** Answer a prompt with the dialog its kind has in this page, as the desktop window does. */
-async function replyTo(promptId: string, payload: unknown): Promise<void> {
-	await rpc.core_interaction_reply({ requestId: promptId, ok: true, payload });
+async function askHere(
+	kind: string,
+	payload: Record<string, unknown>,
+	signal: AbortSignal
+): Promise<unknown> {
+	if (kind === 'ask_user') {
+		const answer = await askUserQuestion(coreQuestionRequest(payload), signal);
+		return { answer: coreAnswerText(answer) };
+	}
+	if (kind === 'resolve_file_conflict') return routeCoreFileConflict(payload, signal);
+	return kind === 'request_approval'
+		? routeCoreApproval(payload, signal)
+		: routeCoreCheckpoint(payload, signal);
 }
+
+const PROMPT_KINDS = [
+	'ask_user',
+	'request_approval',
+	'request_checkpoint',
+	'resolve_file_conflict'
+];
 
 async function handleBrowserPrompt(
 	event: Extract<CoreEvent, { type: 'promptRequest' }>
 ): Promise<void> {
-	if (isTauriRuntime()) return;
+	if (isTauriRuntime() || !PROMPT_KINDS.includes(event.kind)) return;
 	const payload =
 		typeof event.payload === 'object' && event.payload !== null
 			? (event.payload as Record<string, unknown>)
 			: {};
+	const asked = new AbortController();
+	asking.set(event.prompt_id, asked);
 	try {
-		if (event.kind === 'ask_user') {
-			await handleBrowserAskUser(event.prompt_id, payload);
-		} else if (event.kind === 'request_approval') {
-			await replyTo(event.prompt_id, await routeCoreApproval(payload));
-		} else if (event.kind === 'request_checkpoint') {
-			await replyTo(event.prompt_id, await routeCoreCheckpoint(payload));
-		} else if (event.kind === 'resolve_file_conflict') {
-			await replyTo(event.prompt_id, await routeCoreFileConflict(payload));
-		}
+		const reply = await askHere(event.kind, payload, asked.signal);
+		// Answered elsewhere, or its turn stopped: nobody waits for this one.
+		if (asked.signal.aborted) return;
+		await rpc.core_interaction_reply({ requestId: event.prompt_id, ok: true, payload: reply });
 	} catch (e) {
+		if (asked.signal.aborted) return;
 		await rpc.core_interaction_reply({
 			requestId: event.prompt_id,
 			ok: false,
 			payload: null,
 			error: errMessage(e)
 		});
+	} finally {
+		asking.delete(event.prompt_id);
 	}
 }
 
@@ -92,6 +102,8 @@ function dispatchEnvelope(envelope: SequencedEvent): void {
 	lastSeq = Math.max(lastSeq, Number(envelope.seq));
 	if (envelope.event.type === 'promptRequest') {
 		void handleBrowserPrompt(envelope.event);
+	} else if (envelope.event.type === 'promptResolved') {
+		asking.get(envelope.event.prompt_id)?.abort();
 	}
 	for (const listener of eventListeners) {
 		listener(envelope.event, Number(envelope.seq));

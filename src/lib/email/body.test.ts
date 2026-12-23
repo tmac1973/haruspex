@@ -16,6 +16,10 @@ describe('mail body', () => {
 		expect(html).toBe('<a>x</a>');
 	});
 
+	it('writes escaped characters as themselves in the plain text, but not in code', () => {
+		expect(plainText('\\_\\_init\\_\\_.py \\[a\\](b) `\\*`')).toBe('__init__.py [a](b) `\\*`');
+	});
+
 	it('names pictures in the plain text', () => {
 		expect(plainText('See ![Map](cid:p1) and ![](cid:p2).', true)).toBe(
 			'See [Picture: Map] and [Picture].'

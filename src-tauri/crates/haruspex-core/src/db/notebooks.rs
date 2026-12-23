@@ -908,12 +908,19 @@ impl UserDb {
         rows
     }
 
-    /// The MIME type stored with a notebook file, if any card has it.
+    /// The MIME type stored with a notebook file, if any card has it now or
+    /// had it in a version its History still lists.
     pub fn notebook_file_mime(&self, hash: &str) -> Result<Option<String>, String> {
         self.conn()
             .query_row(
                 "SELECT json_extract(meta, '$.mime') FROM notebook_cards
-                 WHERE json_extract(meta, '$.hash') = ?1 LIMIT 1",
+                 WHERE json_extract(meta, '$.hash') = ?1
+                 UNION ALL
+                 SELECT json_extract(json_extract(snapshot, '$.meta'), '$.mime')
+                 FROM notebook_revisions
+                 WHERE instr(snapshot, ?1) > 0
+                   AND json_extract(json_extract(snapshot, '$.meta'), '$.hash') = ?1
+                 LIMIT 1",
                 params![hash],
                 |r| r.get::<_, Option<String>>(0),
             )
@@ -1160,5 +1167,40 @@ mod tests {
             db.notebook_file_mime(&h2).unwrap().as_deref(),
             Some("application/pdf")
         );
+    }
+
+    #[test]
+    fn a_replaced_files_type_is_still_known_while_history_lists_it() {
+        let db = UserDb::open_in_memory();
+        let nb = db.notebook_create("N", &[]).unwrap();
+        let (old, new) = ("a".repeat(64), "b".repeat(64));
+        let meta = |hash: &str, mime: &str| format!(r#"{{"hash":"{hash}","mime":"{mime}"}}"#);
+        let card = db
+            .notebook_card_add(
+                &nb.id,
+                None,
+                &NewCard {
+                    kind: "image".into(),
+                    title: "P".into(),
+                    body: String::new(),
+                    meta: meta(&old, "image/png"),
+                    rows: None,
+                },
+                USER,
+            )
+            .unwrap();
+        db.notebook_card_update(
+            &card.id,
+            card.version,
+            None,
+            None,
+            Some(&meta(&new, "image/webp")),
+            USER,
+        )
+        .unwrap();
+        let mime = |hash: &str| db.notebook_file_mime(hash).unwrap();
+        assert_eq!(mime(&new).as_deref(), Some("image/webp"));
+        assert_eq!(mime(&old).as_deref(), Some("image/png"));
+        assert_eq!(mime(&"c".repeat(64)), None);
     }
 }

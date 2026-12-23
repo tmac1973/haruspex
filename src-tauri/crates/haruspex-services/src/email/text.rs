@@ -89,35 +89,73 @@ impl Lines {
     }
 }
 
-fn walk(el: ElementRef<'_>, out: &mut Lines) {
-    let name = el.value().name();
-    if SKIP.contains(&name) {
-        return;
-    }
-    if name == "br" {
-        out.end_line();
-        return;
-    }
-    let block = BLOCK.contains(&name);
-    if block {
-        out.end_line();
-    }
-    if name == "li" {
-        out.text("- ");
-    }
-    for child in el.children() {
-        if let Some(child_el) = ElementRef::wrap(child) {
-            walk(child_el, out);
-        } else if let Node::Text(t) = child.value() {
-            out.text(t);
+/// The most opening tags a message is parsed with. The parser's time grows
+/// with the square of how deep elements nest, so a message made to nest
+/// without end would hold a read up for minutes; this many take under a second.
+const MAX_TAGS: usize = 20_000;
+
+/// Opening tags in `html`: at least as many as its elements can nest deep.
+fn opening_tags(html: &str) -> usize {
+    html.as_bytes()
+        .windows(2)
+        .filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic())
+        .count()
+}
+
+/// A step of the walk below.
+enum Step<'a> {
+    Enter(ElementRef<'a>),
+    Text(&'a str),
+    Leave(ElementRef<'a>),
+}
+
+/// Write `root`'s text. The steps are kept in a list rather than on the call
+/// stack: a message can nest its elements as deep as its sender likes.
+fn walk(root: ElementRef<'_>, out: &mut Lines) {
+    let mut steps = vec![Step::Enter(root)];
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Text(t) => out.text(t),
+            Step::Leave(el) => leave(el, out),
+            Step::Enter(el) => {
+                let name = el.value().name();
+                if SKIP.contains(&name) {
+                    continue;
+                }
+                enter(name, out);
+                steps.push(Step::Leave(el));
+                for child in el.children().rev() {
+                    if let Some(child_el) = ElementRef::wrap(child) {
+                        steps.push(Step::Enter(child_el));
+                    } else if let Node::Text(t) = child.value() {
+                        steps.push(Step::Text(t));
+                    }
+                }
+            }
         }
     }
+}
+
+fn enter(name: &str, out: &mut Lines) {
+    if name == "br" || BLOCK.contains(&name) {
+        out.end_line();
+    }
+    match name {
+        "li" => out.text("- "),
+        // Cells share their row's line.
+        "td" | "th" => out.text(" "),
+        _ => {}
+    }
+}
+
+fn leave(el: ElementRef<'_>, out: &mut Lines) {
+    let name = el.value().name();
     if name == "a" {
         link_target(el, out);
     }
     if PARAGRAPH.contains(&name) {
         out.blank();
-    } else if block {
+    } else if BLOCK.contains(&name) {
         out.end_line();
     }
 }
@@ -138,9 +176,17 @@ fn link_target(el: ElementRef<'_>, out: &mut Lines) {
 }
 
 /// An HTML body as plain text: no styles or scripts, a line per block, a
-/// blank line after each paragraph, list items as "- ", and links as
-/// "text (href)".
+/// blank line after each paragraph, list items as "- ", a space between the
+/// cells of a table row, and links as "text (href)".
+///
+/// HTML with more than [`MAX_TAGS`] tags goes through mail-parser's plainer
+/// converter, which keeps the text but not the lists and links.
 pub fn html_to_text(html: &str) -> String {
+    if opening_tags(html) > MAX_TAGS {
+        return mail_parser::decoders::html::html_to_text(html)
+            .trim()
+            .to_string();
+    }
     let doc = Html::parse_document(html);
     let mut out = Lines::default();
     walk(doc.root_element(), &mut out);
@@ -174,10 +220,26 @@ fn is_attribution(line: &str) -> bool {
     l.ends_with(':') && ATTRIBUTION_VERBS.iter().any(|v| l.contains(v))
 }
 
+/// Whether `s` starts with the ASCII `prefix`, in any case.
+pub fn starts_with_ignoring_case(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
 /// Remove the quoted message at the end of a reply: the attribution line
 /// ("On … wrote:") and the `>` lines after it, to the end. Quotes with
-/// replies after them stay — those are the conversation.
+/// replies after them stay — those are the conversation. So does a body that
+/// is nothing but the quoted message: a forward with no word added.
 pub fn strip_quoted_replies(body: &str) -> String {
+    let own = without_quote(body);
+    if own.is_empty() {
+        body.trim().to_string()
+    } else {
+        own
+    }
+}
+
+fn without_quote(body: &str) -> String {
     let lines: Vec<&str> = body.lines().collect();
 
     if let Some(i) = lines
@@ -278,6 +340,40 @@ mod tests {
     fn an_outlook_original_is_stripped() {
         let body = "Done.\n\n-----Original Message-----\nFrom: Bob\nSubject: x\n\nPlease do it.";
         assert_eq!(strip_quoted_replies(body), "Done.");
+    }
+
+    #[test]
+    fn a_body_that_is_only_the_original_is_kept() {
+        for body in [
+            "-----Original Message-----\nFrom: Bob\nSubject: Rent\n\nIt goes up in May.",
+            "> It goes up in May.",
+        ] {
+            assert_eq!(strip_quoted_replies(body), body);
+        }
+    }
+
+    #[test]
+    fn a_prefix_is_compared_without_cutting_a_character() {
+        assert!(starts_with_ignoring_case("RE: x", "re:"));
+        assert!(!starts_with_ignoring_case("🚲 x", "re:"));
+        assert!(!starts_with_ignoring_case("Geänderte", "re:"));
+        assert!(!starts_with_ignoring_case("r", "re:"));
+    }
+
+    #[test]
+    fn the_cells_of_a_row_stay_apart() {
+        let html =
+            "<table><tr><th>Qty</th><th>Price</th></tr><tr><td>2</td><td>10.00</td></tr></table>";
+        assert_eq!(html_to_text(html), "Qty Price\n2 10.00");
+    }
+
+    #[test]
+    fn deeply_nested_html_is_read() {
+        let html = format!("{}deep", "<b>".repeat(MAX_TAGS));
+        assert_eq!(html_to_text(&html), "deep");
+        // Too many to parse: still read, and at once.
+        let html = format!("{}deep", "<div>".repeat(1_000_000));
+        assert_eq!(html_to_text(&html), "deep");
     }
 
     #[test]

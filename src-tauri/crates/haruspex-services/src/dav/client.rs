@@ -18,10 +18,14 @@
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use reqwest::redirect::Policy;
+use reqwest::Url;
+use std::sync::Mutex;
 
 use super::account::DavAccount;
 use super::REQUEST_TIMEOUT;
 use crate::proxy::{apply_proxy, ProxyConfig};
+use crate::sync_util::LockExt;
 
 /// One `<response>` from a multistatus document: the href it describes and the
 /// properties that came back for it.
@@ -39,10 +43,21 @@ pub struct DavResponse {
     pub components: Vec<String>,
 }
 
+/// Sends requests with the account's password, and only to servers it may go
+/// to: the ones the user typed (the address, Calendar URL, Contacts URL), and
+/// the ones a trusted server named over HTTPS while saying where the
+/// collections are ([`DavClient::trust_named`]). Anything else is refused
+/// before it is sent, since a listing is only text and can name any host.
 pub struct DavClient {
     http: reqwest::Client,
     auth: String,
+    /// Where the password may go, by host. An `https` entry never allows
+    /// `http`.
+    trusted: Mutex<Vec<Url>>,
 }
+
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 5;
 
 impl DavClient {
     pub fn new(account: &DavAccount, proxy: Option<&ProxyConfig>) -> Result<Self, String> {
@@ -50,8 +65,20 @@ impl DavClient {
             reqwest::Client::builder()
                 .timeout(REQUEST_TIMEOUT)
                 // Discovery is a chain of redirects by design: /.well-known/caldav
-                // is specified to redirect, often more than once.
-                .redirect(reqwest::redirect::Policy::limited(5)),
+                // is specified to redirect, often more than once. Never from
+                // HTTPS to HTTP, where anyone on the way could pick the next hop.
+                .redirect(Policy::custom(|attempt| {
+                    let downgrade = attempt.url().scheme() != "https"
+                        && attempt
+                            .previous()
+                            .last()
+                            .is_some_and(|from| from.scheme() == "https");
+                    if downgrade {
+                        attempt.stop()
+                    } else {
+                        Policy::limited(MAX_REDIRECTS).redirect(attempt)
+                    }
+                })),
             proxy,
         )?
         .build()
@@ -59,7 +86,84 @@ impl DavClient {
         Ok(Self {
             http,
             auth: account.auth_header(),
+            trusted: Mutex::new(super::discovery::typed_urls(account)),
         })
+    }
+
+    /// `answered_by` said a collection, or the way to one, is at `named`.
+    /// Trusted when both are HTTPS: the answer came from a server that is
+    /// already trusted, and nobody on the way could have written it.
+    pub fn trust_named(&self, answered_by: &str, named: &str) {
+        let (Ok(by), Ok(named)) = (Url::parse(answered_by), Url::parse(named)) else {
+            return;
+        };
+        if by.scheme() == "https" && named.scheme() == "https" && self.may_send(&by).is_ok() {
+            self.trusted.lock_or_recover().push(named);
+        }
+    }
+
+    /// Whether the password may go to `url`, or why not.
+    fn may_send(&self, url: &Url) -> Result<(), String> {
+        let trusted = self.trusted.lock_or_recover();
+        let mut same_host = trusted
+            .iter()
+            .filter(|t| t.host_str() == url.host_str())
+            .peekable();
+        let host = url.host_str().unwrap_or("this address");
+        if same_host.peek().is_none() {
+            return Err(format!(
+                "{host} is not the server you entered, so your password was not sent there. \
+                 If it is the right one, enter its address under 'Calendar URL' or 'Contacts URL'."
+            ));
+        }
+        if url.scheme() != "https" && !same_host.any(|t| t.scheme() == url.scheme()) {
+            return Err(format!(
+                "{host} gave an address without HTTPS, so your password was not sent there."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Send one request; the URL that answered it, after any redirects, and
+    /// what it said.
+    async fn send(
+        &self,
+        method: &'static [u8],
+        url: &str,
+        depth: &str,
+        body: &str,
+    ) -> Result<(String, String), String> {
+        let target =
+            Url::parse(url).map_err(|_| format!("{} is not a web address", sanitize_url(url)))?;
+        self.may_send(&target)?;
+        let response = self
+            .http
+            .request(
+                reqwest::Method::from_bytes(method).expect("a valid method"),
+                target,
+            )
+            .header("Authorization", &self.auth)
+            .header("Depth", depth)
+            .header("Content-Type", "application/xml; charset=utf-8")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| describe_transport_error(url, e))?;
+        let status = response.status();
+        let answered_by = response.url().to_string();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(describe_status(url, status.as_u16(), &text));
+        }
+        // An answer cut short is a failure, not an empty calendar.
+        let text = response
+            .text()
+            .await
+            .map_err(|e| describe_transport_error(url, e))?;
+        // Following a redirect drops the password when the host changes, but
+        // what the new host lists is asked for with it.
+        self.trust_named(url, &answered_by);
+        Ok((answered_by, text))
     }
 
     /// A PROPFIND for the named properties.
@@ -73,53 +177,24 @@ impl DavClient {
         depth: &str,
         body: &str,
     ) -> Result<Vec<DavResponse>, String> {
-        let response = self
-            .http
-            .request(
-                reqwest::Method::from_bytes(b"PROPFIND").expect("PROPFIND is a valid method"),
-                url,
-            )
-            .header("Authorization", &self.auth)
-            .header("Depth", depth)
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| describe_transport_error(url, e))?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        if !status.is_success() && status.as_u16() != 207 {
-            return Err(describe_status(url, status.as_u16(), &text));
-        }
+        let (_, text) = self.send(b"PROPFIND", url, depth, body).await?;
         Ok(parse_multistatus(&text))
     }
 
-    /// The raw body of a PROPFIND.
+    /// The URL that answered a PROPFIND, and its raw body.
     ///
-    /// Callers that need `supported-calendar-component-set` use this and parse
-    /// the document twice: that property carries its values as attributes on
-    /// empty elements, which the flattened response shape drops. Reading one
+    /// For discovery, where the paths in an answer belong to the server that
+    /// gave it, and `supported-calendar-component-set` needs the document
+    /// parsed twice: that property carries its values as attributes on empty
+    /// elements, which the flattened response shape drops. Reading one
     /// document twice is cheaper than asking the server twice.
-    pub async fn propfind_raw(&self, url: &str, depth: &str, body: &str) -> Result<String, String> {
-        let response = self
-            .http
-            .request(
-                reqwest::Method::from_bytes(b"PROPFIND").expect("PROPFIND is a valid method"),
-                url,
-            )
-            .header("Authorization", &self.auth)
-            .header("Depth", depth)
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| describe_transport_error(url, e))?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        if !status.is_success() && status.as_u16() != 207 {
-            return Err(describe_status(url, status.as_u16(), &text));
-        }
-        Ok(text)
+    pub async fn propfind_raw(
+        &self,
+        url: &str,
+        depth: &str,
+        body: &str,
+    ) -> Result<(String, String), String> {
+        self.send(b"PROPFIND", url, depth, body).await
     }
 
     /// A calendar-query or addressbook-query REPORT.
@@ -129,24 +204,7 @@ impl DavClient {
         depth: &str,
         body: &str,
     ) -> Result<Vec<DavResponse>, String> {
-        let response = self
-            .http
-            .request(
-                reqwest::Method::from_bytes(b"REPORT").expect("REPORT is a valid method"),
-                url,
-            )
-            .header("Authorization", &self.auth)
-            .header("Depth", depth)
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| describe_transport_error(url, e))?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        if !status.is_success() && status.as_u16() != 207 {
-            return Err(describe_status(url, status.as_u16(), &text));
-        }
+        let (_, text) = self.send(b"REPORT", url, depth, body).await?;
         Ok(parse_multistatus(&text))
     }
 
@@ -155,21 +213,10 @@ impl DavClient {
     /// Returns the URL that answered, whether that was the original or one it
     /// was redirected to.
     pub async fn resolve_well_known(&self, url: &str) -> Option<String> {
-        let response = self
-            .http
-            .request(
-                reqwest::Method::from_bytes(b"PROPFIND").expect("PROPFIND is a valid method"),
-                url,
-            )
-            .header("Authorization", &self.auth)
-            .header("Depth", "0")
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(PRINCIPAL_BODY.to_string())
-            .send()
+        self.send(b"PROPFIND", url, "0", PRINCIPAL_BODY)
             .await
-            .ok()?;
-        (response.status().is_success() || response.status().as_u16() == 207)
-            .then(|| response.url().to_string())
+            .ok()
+            .map(|(answered_by, _)| answered_by)
     }
 }
 
@@ -318,6 +365,11 @@ pub fn parse_multistatus(xml: &str) -> Vec<DavResponse> {
                 }
             }
             Ok(Event::Text(e)) => {
+                let text = e.xml10_content().into_owned();
+                append_text(&mut current, &stack, &in_href_prop, href_done, &text);
+            }
+            // Some servers wrap calendar data in CDATA instead of escaping it.
+            Ok(Event::CData(e)) => {
                 let text = e.xml10_content().into_owned();
                 append_text(&mut current, &stack, &in_href_prop, href_done, &text);
             }
@@ -471,6 +523,90 @@ mod tests {
         assert!(data.contains("FN:Smith & Jones"), "got {data:?}");
         assert!(data.contains("ORG:A & B Ltd"), "got {data:?}");
         assert!(data.ends_with("END:VCARD"), "got {data:?}");
+    }
+
+    #[test]
+    fn data_in_a_cdata_section_is_read_as_written() {
+        let xml = concat!(
+            r#"<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">"#,
+            "<response><href>/a.ics</href><propstat><prop><c:calendar-data>\n",
+            "<![CDATA[BEGIN:VCALENDAR\nX:Smith & <Jones> &amp;\nEND:VCALENDAR]]>\n",
+            "</c:calendar-data></prop></propstat></response></multistatus>"
+        );
+        assert_eq!(
+            parse_multistatus(xml)[0]
+                .props
+                .get("calendar-data")
+                .unwrap(),
+            "BEGIN:VCALENDAR\nX:Smith & <Jones> &amp;\nEND:VCALENDAR"
+        );
+    }
+
+    /// A client for an account whose address and Calendar URL are these.
+    fn client(address: &str, calendar_url: Option<&str>) -> DavClient {
+        let account = serde_json::from_value(serde_json::json!({
+            "id": "a", "label": "Work", "enabled": true, "address": address,
+            "username": "u", "password": "test", "calendarUrl": calendar_url
+        }))
+        .unwrap();
+        DavClient::new(&account, None).unwrap()
+    }
+
+    fn may_send(client: &DavClient, url: &str) -> bool {
+        client.may_send(&Url::parse(url).unwrap()).is_ok()
+    }
+
+    #[test]
+    fn the_password_goes_to_the_servers_the_user_typed() {
+        let c = client("me@example.com", Some("http://nas.lan:5000/cal/"));
+        assert!(may_send(&c, "https://example.com/dav/"));
+        assert!(may_send(&c, "https://example.com:8443/dav/"));
+        assert!(may_send(&c, "http://nas.lan:5000/cal/work/"));
+        assert!(may_send(&c, "https://nas.lan/cal/work/"));
+        // Not in the clear when the user's address was HTTPS, nor anywhere else.
+        assert!(!may_send(&c, "http://example.com/dav/"));
+        assert!(!may_send(&c, "https://dav.example.com/"));
+        assert!(!may_send(&c, "https://example.com.other.test/"));
+    }
+
+    #[test]
+    fn a_server_named_over_https_is_trusted_and_can_name_the_next() {
+        let c = client("me@example.com", None);
+        c.trust_named("https://example.com/", "https://p1.provider.test/home/");
+        assert!(may_send(&c, "https://p1.provider.test/home/work/"));
+        assert!(!may_send(&c, "http://p1.provider.test/home/work/"));
+        c.trust_named(
+            "https://p1.provider.test/home/",
+            "https://p2.provider.test/",
+        );
+        assert!(may_send(&c, "https://p2.provider.test/"));
+    }
+
+    #[test]
+    fn a_server_named_without_https_or_by_a_stranger_is_not_trusted() {
+        let c = client("http://nas.lan", Some("https://cal.example.com/"));
+        c.trust_named("http://nas.lan/", "https://other.test/");
+        c.trust_named("https://cal.example.com/", "http://plain.test/");
+        c.trust_named("https://stranger.test/", "https://friend.test/");
+        for url in [
+            "https://other.test/",
+            "http://plain.test/",
+            "https://stranger.test/",
+            "https://friend.test/",
+        ] {
+            assert!(!may_send(&c, url), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_says_where_and_what_to_do() {
+        let error = client("me@example.com", None)
+            .report("https://other.test/cal/?token=abc", "1", "")
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("other.test is not the server"), "{error}");
+        assert!(error.contains("Calendar URL"), "{error}");
+        assert!(!error.contains("abc"), "{error}");
     }
 
     #[test]

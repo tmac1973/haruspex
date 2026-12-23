@@ -27,7 +27,7 @@ import { countTags, type TagCount } from '#lib/notebooks/tags.ts';
 import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import {
 	checkLinks,
-	collectLinks,
+	collectAllLinks,
 	linkStatuses,
 	shouldAutoCheck,
 	type LinkStatus
@@ -91,13 +91,14 @@ export function isCheckingLinks(): boolean {
 export async function checkOpenLinks(quiet = false): Promise<void> {
 	if (!open || backend.kind !== 'local' || checkingLinks) return;
 	const id = open.notebook.id;
-	const urls = collectLinks(open.cards);
-	if (urls.length === 0) {
-		if (!quiet) showToast('This notebook has no web links.', { kind: 'info' });
-		return;
-	}
 	checkingLinks = true;
 	try {
+		const urls = await collectAllLinks(open.cards, backend.rows);
+		if (openId !== id) return;
+		if (urls.length === 0) {
+			if (!quiet) showToast('This notebook has no web links.', { kind: 'info' });
+			return;
+		}
 		const found = await checkLinks(id, urls);
 		if (openId !== id) return;
 		links = Object.fromEntries(found.map((l) => [l.url, l]));
@@ -126,7 +127,8 @@ async function linksOnOpen(nb: NotebookDetail): Promise<void> {
 	} catch (e) {
 		logDebug('notebooks', 'reading link status failed', { error: errMessage(e) });
 	}
-	if (shouldAutoCheck(nb.notebook, collectLinks(nb.cards).length > 0)) {
+	// Checking a notebook with no links does nothing.
+	if (openId === nb.notebook.id && shouldAutoCheck(nb.notebook)) {
 		void checkOpenLinks(true).catch((e) =>
 			logDebug('notebooks', 'link check failed', { error: errMessage(e) })
 		);
@@ -163,9 +165,14 @@ export async function loadNotebookList(): Promise<void> {
 
 async function reloadOpen(): Promise<void> {
 	if (!openId) return;
+	const seq = openSeq;
+	const id = openId;
+	const overtaken = () => seq !== openSeq || id !== openId;
 	try {
-		open = await backend.get(openId);
+		const read = await backend.get(id);
+		if (!overtaken()) open = read;
 	} catch (e) {
+		if (overtaken()) return;
 		// Deleted elsewhere: close it.
 		logDebug('notebooks', 'open notebook is gone', { error: errMessage(e) });
 		open = null;

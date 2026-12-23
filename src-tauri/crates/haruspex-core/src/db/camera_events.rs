@@ -297,6 +297,21 @@ impl InstanceDb {
         self.query_camera_events(&sql, values)
     }
 
+    /// The newest events camera alerts flagged Unusual or Urgent and nobody
+    /// dismissed (`camera::is_flagged`).
+    pub fn list_flagged_camera_events(
+        &self,
+        f: &CameraEventFilter,
+    ) -> Result<Vec<CameraEvent>, String> {
+        let mut sql = format!(
+            "SELECT {COLS} FROM camera_events e
+             WHERE e.alert_level IN ('unusual', 'urgent') AND e.dismissed_at IS NULL"
+        );
+        let mut values = Vec::new();
+        filter_sql(f, &mut sql, &mut values);
+        self.query_camera_events(&sql, values)
+    }
+
     /// The newest events whose transcript or caption has every word of
     /// `query`; none when it has no words.
     pub fn search_camera_events(

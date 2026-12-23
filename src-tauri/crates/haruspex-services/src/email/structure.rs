@@ -1,6 +1,8 @@
 //! A message's MIME structure, from IMAP's BODYSTRUCTURE, so a list can fetch
 //! a few KB of the right text part instead of every message whole.
 
+use std::ops::Range;
+
 use async_imap::imap_proto::{BodyContentCommon, BodyStructure, ContentEncoding};
 use mail_parser::MessageParser;
 
@@ -36,6 +38,8 @@ pub struct Part {
     pub encoding: Encoding,
     /// Marked as an attachment, or carries a file name.
     pub attachment: bool,
+    /// Part of the message's text: plain text, or HTML with no plain version.
+    pub body: bool,
 }
 
 impl Part {
@@ -46,10 +50,6 @@ impl Part {
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(".")
-    }
-
-    fn is_text(&self, subtype: &str) -> bool {
-        !self.attachment && self.mime == format!("text/{subtype}")
     }
 }
 
@@ -72,6 +72,7 @@ fn leaf(common: &BodyContentCommon<'_>, encoding: &ContentEncoding<'_>, path: Ve
     }) || param(&common.ty.params, "name").is_some();
     Part {
         path,
+        body: !attachment && (mime == "text/plain" || mime == "text/html"),
         mime,
         charset: param(&common.ty.params, "charset").map(str::to_string),
         encoding: match encoding {
@@ -85,11 +86,21 @@ fn leaf(common: &BodyContentCommon<'_>, encoding: &ContentEncoding<'_>, path: Ve
 
 fn flatten(bs: &BodyStructure<'_>, path: Vec<u32>, out: &mut Vec<Part>) {
     match bs {
-        BodyStructure::Multipart { bodies, .. } => {
+        BodyStructure::Multipart { common, bodies, .. } => {
+            let first = out.len();
+            let mut versions = Vec::new();
             for (i, b) in bodies.iter().enumerate() {
                 let mut child = path.clone();
                 child.push(i as u32 + 1);
+                let start = out.len();
                 flatten(b, child, out);
+                versions.push(start..out.len());
+            }
+            if common.ty.subtype.eq_ignore_ascii_case("alternative") {
+                let chosen = version_to_read(out, &versions);
+                for (i, p) in out.iter_mut().enumerate().skip(first) {
+                    p.body &= chosen.contains(&i);
+                }
             }
         }
         BodyStructure::Text { common, other, .. } | BodyStructure::Basic { common, other, .. } => {
@@ -104,6 +115,20 @@ fn flatten(bs: &BodyStructure<'_>, path: Vec<u32>, out: &mut Vec<Part>) {
     }
 }
 
+/// Which of a multipart/alternative's versions to read: the first with plain
+/// text, else the first with any.
+fn version_to_read(parts: &[Part], versions: &[Range<usize>]) -> Range<usize> {
+    let find = |wanted: fn(&Part) -> bool| {
+        versions
+            .iter()
+            .find(|v| parts[(*v).clone()].iter().any(wanted))
+    };
+    find(|p| p.body && p.mime == "text/plain")
+        .or_else(|| find(|p| p.body))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Every leaf, with its section number. A single-part message is part 1.
 pub fn parts(bs: &BodyStructure<'_>) -> Vec<Part> {
     let mut out = Vec::new();
@@ -114,13 +139,15 @@ pub fn parts(bs: &BodyStructure<'_>) -> Vec<Part> {
     out
 }
 
-/// The part to read for a preview or a body: the first plain text part,
-/// else the first HTML one; never an attachment.
+/// The parts to read for the message's text, in order: Apple Mail splits it
+/// around each picture. Never an attachment.
+pub fn text_parts(parts: &[Part]) -> impl Iterator<Item = &Part> {
+    parts.iter().filter(|p| p.body)
+}
+
+/// The part to read for a preview.
 pub fn text_part(parts: &[Part]) -> Option<&Part> {
-    parts
-        .iter()
-        .find(|p| p.is_text("plain"))
-        .or_else(|| parts.iter().find(|p| p.is_text("html")))
+    text_parts(parts).next()
 }
 
 /// Whether anything besides the text came with it.
@@ -223,6 +250,20 @@ mod tests {
         assert!(has_attachments(&parts));
     }
 
+    #[test]
+    fn text_on_both_sides_of_a_picture_is_the_body() {
+        let bs = |subtype: &str| {
+            let text = format!(r#"("TEXT" "{subtype}" NIL NIL NIL "7BIT" 50 2 NIL NIL NIL)"#);
+            let picture = r#"("IMAGE" "PNG" NIL NIL NIL "BASE64" 900 NIL ("INLINE" NIL) NIL)"#;
+            format!(r#"({text}{picture}{text}{ALTERNATIVE} "MIXED" ("BOUNDARY" "b0") NIL NIL)"#)
+        };
+        for subtype in ["PLAIN", "HTML"] {
+            let parts = parse(&bs(subtype));
+            let sections: Vec<String> = text_parts(&parts).map(Part::section).collect();
+            assert_eq!(sections, ["1", "3", "4.1"], "{subtype}");
+        }
+    }
+
     fn part(mime: &str, encoding: Encoding, charset: &str) -> Part {
         Part {
             path: vec![1],
@@ -230,6 +271,7 @@ mod tests {
             charset: Some(charset.into()),
             encoding,
             attachment: false,
+            body: true,
         }
     }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import type { MappedEdit } from '#lib/video/edits.ts';
-import { CUT_PAD_SECS, cutOp, replacementSteps } from './applyEdits.ts';
+import { CUT_PAD_SECS, mapEdits, type MappedEdit } from '#lib/video/edits.ts';
+import { cutOp, replacementSteps } from './applyEdits.ts';
 
 type Placed = Extract<MappedEdit, { ok: true }>;
 
@@ -34,6 +34,36 @@ function range(m: Placed, fps: number) {
 const onGrid = (t: number, fps: number) => Math.abs(t * fps - Math.round(t * fps)) < 1e-6;
 
 describe('cutOp', () => {
+	it.each([24, 30, 60])('leaves the words either side editable at %d fps', (fps) => {
+		// The word at 1.0–1.4 s is cut out.
+		const { start, end } = range(placed({ clipFrom: 1, clipTo: 1.4 }), fps);
+		const piece = (index: number, sourceInSecs: number, sourceOutSecs: number) => ({
+			index,
+			path: 'a.mp4',
+			sourceInSecs,
+			sourceOutSecs,
+			startSecs: index === 1 ? 0 : start,
+			speed: 1
+		});
+		const map = (from: number, to: number) =>
+			mapEdits(
+				{
+					version: 1,
+					clip: 'a.mp4',
+					transcript_hash: 'h',
+					edits: [{ id: 'r', kind: 'replace', from, to, old: 'a', new: 'b', mode: 'auto' }],
+					done: []
+				},
+				'a.mp4',
+				[piece(1, 0, start), piece(2, end, 10)]
+			)[0];
+		expect(map(1.4, 1.9)).toMatchObject({ ok: true, index: 2, clipFrom: end, clipTo: 1.9 });
+		expect(map(0.6, 1)).toMatchObject({ ok: true, index: 1, clipFrom: 0.6, clipTo: start });
+		// The cut word itself is gone, and so is a very short one.
+		expect(map(1, 1.4).ok).toBe(false);
+		expect(map(start, start + 0.05).ok).toBe(false);
+	});
+
 	it('clamps a cut that starts under the pad to the clip start', () => {
 		const r = range(placed({ clipFrom: CUT_PAD_SECS / 2, clipTo: 0.5 }), 30);
 		expect(r.start).toBe(0);

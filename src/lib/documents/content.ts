@@ -1,6 +1,7 @@
 import { Lexer, type Token, type Tokens } from 'marked';
 import type { Content, TableCell } from 'pdfmake/interfaces';
 import { NUMERIC } from '#lib/slides/pptxData.ts';
+import { ENTITIES } from '#lib/documents/entities.ts';
 import { drawable, type Measure, type Repertoire } from '#lib/documents/glyphs.ts';
 import { TABLE_SIZE, tableFit } from '#lib/documents/tableFit.ts';
 
@@ -66,11 +67,16 @@ export function standaloneImages(p: { tokens?: Token[] }): Tokens.Image[] | null
 
 /** Every picture the document places, to be read before it is built. */
 export function imagePaths(tokens: Token[]): string[] {
-	const out: string[] = [];
+	return placedImages(tokens).map((img) => img.href);
+}
+
+/** The pictures that stand on lines of their own, in order. */
+export function placedImages(tokens: Token[]): Tokens.Image[] {
+	const out: Tokens.Image[] = [];
 	const walk = (list: Token[]) => {
 		for (const t of list) {
 			if (t.type === 'paragraph' || t.type === 'text') {
-				for (const img of standaloneImages(t as Tokens.Paragraph) ?? []) out.push(img.href);
+				out.push(...(standaloneImages(t as Tokens.Paragraph) ?? []));
 			} else if (t.type === 'list') {
 				for (const item of (t as Tokens.List).items) walk(item.tokens);
 			} else if (t.type === 'blockquote') {
@@ -82,34 +88,18 @@ export function imagePaths(tokens: Token[]): string[] {
 	return out;
 }
 
-const ENTITIES: Record<string, string> = {
-	amp: '&',
-	lt: '<',
-	gt: '>',
-	quot: '"',
-	apos: "'",
-	nbsp: ' ',
-	mdash: '—',
-	ndash: '–',
-	hellip: '…',
-	copy: '©',
-	reg: '®',
-	trade: '™',
-	deg: '°',
-	times: '×',
-	euro: '€',
-	pound: '£'
-};
-
-/** Marked leaves entities as written: `&amp;` is an ampersand on the page. */
+/**
+ * Marked leaves entities as written: `&amp;` is an ampersand on the page.
+ * Not for code, where `&amp;` is what the reader should see.
+ */
 export function decodeEntities(text: string): string {
-	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
+	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (whole, name: string) => {
 		if (name[0] === '#') {
 			const cp =
 				name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1));
 			return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
 		}
-		return ENTITIES[name.toLowerCase()] ?? whole;
+		return ENTITIES[name] ?? whole;
 	});
 }
 
@@ -125,7 +115,7 @@ type Run = { text: string } & Record<string, unknown>;
 
 function run(text: string, style: RunStyle, ctx: ContentContext, mono = false): Run {
 	const out: Run = {
-		text: drawable(decodeEntities(text), mono ? ctx.mono : ctx.body, ctx.missing)
+		text: drawable(mono ? text : decodeEntities(text), mono ? ctx.mono : ctx.body, ctx.missing)
 	};
 	if (style.bold) out.bold = true;
 	if (style.italics) out.italics = true;
@@ -198,9 +188,8 @@ export function plainText(tokens: Token[]): string {
 		.map((t) => {
 			const nested = (t as { tokens?: Token[] }).tokens;
 			if (nested) return plainText(nested);
-			return t.type === 'text' || t.type === 'codespan' || t.type === 'escape'
-				? decodeEntities(t.text)
-				: '';
+			if (t.type === 'codespan') return t.text;
+			return t.type === 'text' || t.type === 'escape' ? decodeEntities(t.text) : '';
 		})
 		.join('');
 }

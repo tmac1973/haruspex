@@ -4,8 +4,9 @@
 //! connect can let in, with no token at all:
 //!
 //! - **These computers:** a list of hostnames or IP addresses. Hostnames are
-//!   looked up on the LAN (and again every [`RESOLVE_EVERY`]), so a computer
-//!   whose address DHCP changes keeps working.
+//!   looked up on the LAN when the server starts and again every
+//!   [`LOOK_UP_EVERY`] while it runs ([`keep_looking_up`]), so a computer
+//!   whose address DHCP changes keeps working, and its old address stops.
 //! - **Anyone on my network:** any private address (RFC 1918, IPv6 unique-
 //!   local and link-local) and this computer itself.
 //!
@@ -22,15 +23,23 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::sync_util::LockExt;
 
-/// How long a hostname's addresses are trusted before they are looked up again.
-const RESOLVE_EVERY: Duration = Duration::from_secs(60);
+/// How long a hostname's addresses are trusted after they were looked up.
+const TRUSTED_FOR: Duration = Duration::from_secs(60);
+
+/// How often a running server looks the listed names up. A lookup or two may
+/// fail within [`TRUSTED_FOR`] before the computer is refused.
+const LOOK_UP_EVERY: Duration = Duration::from_secs(20);
+
+/// The longest one lookup may take: a name server that doesn't answer holds
+/// neither a request nor the server's start up for longer.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -196,7 +205,12 @@ impl Trust {
         if current.trusted_hosts != access.trusted_hosts {
             self.resolved.lock_or_recover().clear();
         }
+        let changed = *current != access;
         *current = access;
+        drop(current);
+        if changed {
+            haruspex_core::access::changed();
+        }
     }
 
     pub fn access(&self) -> OwnerAccess {
@@ -204,33 +218,63 @@ impl Trust {
     }
 
     /// The addresses `name` stands for: itself if it is one, else a lookup,
-    /// cached for [`RESOLVE_EVERY`].
+    /// cached for [`TRUSTED_FOR`].
     async fn addresses(&self, name: &str) -> Vec<IpAddr> {
         let name = name.trim();
         if let Ok(ip) = name.parse::<IpAddr>() {
             return vec![ip];
         }
         if let Some((at, ips)) = self.resolved.lock_or_recover().get(name) {
-            if at.elapsed() < RESOLVE_EVERY {
+            if at.elapsed() < TRUSTED_FOR {
                 return ips.clone();
             }
         }
-        let ips: Vec<IpAddr> = match tokio::net::lookup_host((name, 0)).await {
-            Ok(found) => {
-                let mut ips: Vec<IpAddr> = found.map(|a| a.ip()).collect();
-                ips.sort();
-                ips.dedup();
-                ips
-            }
-            Err(_) => Vec::new(),
-        };
-        self.resolved
-            .lock_or_recover()
-            .insert(name.to_string(), (Instant::now(), ips.clone()));
+        let ips = look_up(name).await;
+        self.found(name, ips)
+    }
+
+    /// Keep what a lookup of `name` found, and give what it stands for now.
+    /// One that failed leaves the last answer for as long as it is trusted.
+    fn found(&self, name: &str, ips: Option<Vec<IpAddr>>) -> Vec<IpAddr> {
+        let mut resolved = self.resolved.lock_or_recover();
+        let last = resolved
+            .get(name)
+            .filter(|(at, _)| at.elapsed() < TRUSTED_FOR)
+            .map(|(_, ips)| ips.clone());
+        if let (None, Some(last)) = (&ips, &last) {
+            return last.clone();
+        }
+        let ips = ips.unwrap_or_default();
+        resolved.insert(name.to_string(), (Instant::now(), ips.clone()));
+        // An address it no longer has may have a page open.
+        if last.is_some_and(|last| last != ips) {
+            haruspex_core::access::changed();
+        }
         ips
     }
 
-    /// Synchronous check against `AccessMode::Lan` and cached/literal `AccessMode::Trusted` hosts.
+    /// Look up every listed name again, all at once, if names are what lets
+    /// computers in.
+    pub async fn look_up_names(&self) {
+        let access = self.access();
+        if access.mode != AccessMode::Trusted {
+            return;
+        }
+        let names = access
+            .trusted_hosts
+            .iter()
+            .map(|h| h.trim())
+            .filter(|h| h.parse::<IpAddr>().is_err());
+        futures_util::future::join_all(names.map(|name| async move {
+            let ips = look_up(name).await;
+            self.found(name, ips);
+        }))
+        .await;
+    }
+
+    /// Whether `peer` may connect without a token, from what is known now:
+    /// nothing is looked up, so no request waits. A name last found more than
+    /// [`TRUSTED_FOR`] ago stands for no address.
     pub fn trusts_cached(&self, peer: IpAddr) -> bool {
         let access = self.access();
         let peer = match peer {
@@ -248,8 +292,8 @@ impl Trust {
                         if ip == peer {
                             return true;
                         }
-                    } else if let Some((_, ips)) = resolved.get(h) {
-                        if ips.contains(&peer) {
+                    } else if let Some((at, ips)) = resolved.get(h) {
+                        if at.elapsed() < TRUSTED_FOR && ips.contains(&peer) {
                             return true;
                         }
                     }
@@ -297,9 +341,120 @@ impl Trust {
     }
 }
 
+/// A name's addresses, or `None` when it can't be found, or not within
+/// [`LOOKUP_TIMEOUT`].
+async fn look_up(name: &str) -> Option<Vec<IpAddr>> {
+    let found = tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((name, 0)))
+        .await
+        .ok()?
+        .ok()?;
+    let mut ips: Vec<IpAddr> = found.map(|a| a.ip()).collect();
+    ips.sort();
+    ips.dedup();
+    Some(ips)
+}
+
+/// Look the listed names of each of `trusts` up again and again, until
+/// `stopping` turns true (or its server is gone).
+pub async fn keep_looking_up(
+    trusts: Vec<Arc<Trust>>,
+    mut stopping: tokio::sync::watch::Receiver<bool>,
+) {
+    let look_up = async {
+        loop {
+            tokio::time::sleep(LOOK_UP_EVERY).await;
+            for trust in &trusts {
+                trust.look_up_names().await;
+            }
+        }
+    };
+    tokio::select! {
+        _ = stopping.wait_for(|stop| *stop) => {}
+        () = look_up => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listing(name: &str) -> Trust {
+        let t = Trust::default();
+        t.set(OwnerAccess {
+            mode: AccessMode::Trusted,
+            trusted_hosts: vec![name.into()],
+            ..Default::default()
+        });
+        t
+    }
+
+    /// `name` as if it was found at `addr` this long ago.
+    fn found_ago(t: &Trust, name: &str, addr: &str, ago: Duration) {
+        let at = Instant::now().checked_sub(ago).unwrap();
+        t.resolved
+            .lock_or_recover()
+            .insert(name.into(), (at, vec![ip(addr)]));
+    }
+
+    #[tokio::test]
+    async fn a_listed_name_is_trusted_once_looked_up_and_not_by_an_old_address() {
+        let t = listing("localhost");
+        assert!(!t.trusts_cached(ip("127.0.0.1")), "not looked up yet");
+        // Where it was before its address changed.
+        found_ago(&t, "localhost", "192.168.1.77", Duration::from_secs(5));
+        assert!(t.trusts_cached(ip("192.168.1.77")));
+        t.look_up_names().await;
+        assert!(t.trusts_cached(ip("127.0.0.1")));
+        assert!(!t.trusts_cached(ip("192.168.1.77")), "the old address");
+    }
+
+    #[tokio::test]
+    async fn an_address_is_not_trusted_for_ever_when_lookups_fail() {
+        let name = "no-such-host.invalid";
+        let t = listing(name);
+        found_ago(&t, name, "192.168.1.77", Duration::from_secs(5));
+        t.look_up_names().await;
+        assert!(t.trusts_cached(ip("192.168.1.77")), "one failure is let by");
+        found_ago(&t, name, "192.168.1.77", TRUSTED_FOR);
+        assert!(!t.trusts_cached(ip("192.168.1.77")));
+        t.look_up_names().await;
+        assert!(!t.trusts_cached(ip("192.168.1.77")));
+    }
+
+    #[tokio::test]
+    async fn names_are_not_looked_up_while_they_let_nobody_in() {
+        let t = Trust::default();
+        t.set(OwnerAccess {
+            mode: AccessMode::Tokens,
+            trusted_hosts: vec!["localhost".into()],
+            ..Default::default()
+        });
+        t.look_up_names().await;
+        assert!(t.resolved.lock_or_recover().is_empty());
+    }
+
+    #[tokio::test]
+    async fn names_are_looked_up_until_the_server_stops() {
+        let t = Arc::new(listing("localhost"));
+        tokio::time::pause();
+        let (stop, stopping) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(keep_looking_up(vec![t.clone()], stopping));
+        tokio::time::sleep(LOOK_UP_EVERY + Duration::from_millis(1)).await;
+        // The lookup itself runs on a thread, in real time.
+        tokio::time::resume();
+        for _ in 0..200 {
+            if t.trusts_cached(ip("127.0.0.1")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(t.trusts_cached(ip("127.0.0.1")));
+        stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("still looking names up")
+            .unwrap();
+    }
 
     #[test]
     fn a_link_address_gives_its_host_however_it_was_typed() {

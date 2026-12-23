@@ -58,10 +58,10 @@ describe('coreEventBridge browser prompt handlers', () => {
 			1
 		);
 		await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
-		expect(mocks.askUserQuestion).toHaveBeenCalledWith({
-			question: 'Proceed?',
-			options: [{ label: 'Yes' }, { label: 'No' }]
-		});
+		expect(mocks.askUserQuestion).toHaveBeenCalledWith(
+			{ question: 'Proceed?', options: [{ label: 'Yes' }, { label: 'No' }] },
+			expect.any(AbortSignal)
+		);
 		// Core reads the answer as one string: the option, as it offered it.
 		expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
 			requestId: 'p1',
@@ -130,5 +130,38 @@ describe('coreEventBridge browser prompt handlers', () => {
 			ok: true,
 			payload: { denied: { reason: 'User denied' } }
 		});
+	});
+
+	/** Answered in another tab, or its turn was stopped. */
+	it.each([
+		['ask_user', mocks.askUserQuestion, { question: 'Which one?', options: [] }],
+		['request_approval', mocks.askCommandApproval, { kind: 'command', detail: 'rm -r build' }]
+	])('takes a resolved %s prompt down and answers nothing', async (kind, ask, payload) => {
+		let signal: AbortSignal | undefined;
+		ask.mockImplementationOnce(
+			(req: { signal?: AbortSignal }, given?: AbortSignal) =>
+				new Promise((resolve, reject) => {
+					signal = given ?? req.signal;
+					signal?.addEventListener('abort', () =>
+						kind === 'ask_user'
+							? reject(new DOMException('Aborted', 'AbortError'))
+							: resolve('deny')
+					);
+				})
+		);
+		__emitCoreEventForTest({
+			type: 'promptRequest',
+			session_id: 's1',
+			prompt_id: 'p9',
+			kind,
+			payload
+		});
+		await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+		__emitCoreEventForTest({ type: 'promptResolved', session_id: 's1', prompt_id: 'other' });
+		expect(signal?.aborted).toBe(false);
+		__emitCoreEventForTest({ type: 'promptResolved', session_id: 's1', prompt_id: 'p9' });
+		expect(signal?.aborted).toBe(true);
+		await new Promise((r) => setTimeout(r));
+		expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
 	});
 });

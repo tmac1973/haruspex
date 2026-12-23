@@ -325,6 +325,80 @@ fn makes_a_typed_table_from_csv() {
     );
 }
 
+/// The same lists are in the window's `columns.test.ts`.
+#[test]
+fn numbers_are_read_only_when_nothing_is_lost() {
+    let number = Column::new("n", "N", "number");
+    for kept in [
+        "02134",
+        "-007",
+        "INV001",
+        "SKU 12",
+        "555 010 1234",
+        "12345678901234567891",
+        "1234,567",
+        "0,123",
+        ".",
+        "%",
+        "USD",
+    ] {
+        assert_eq!(parse_cell(&number, kept), json!(kept));
+    }
+    for (raw, n) in [
+        ("0", 0.0),
+        ("0.5", 0.5),
+        (".5", 0.5),
+        ("5.", 5.0),
+        ("+5", 5.0),
+        ("-1,234,567.89", -1234567.89),
+        ("1 234 567", 1234567.0),
+        ("1\u{202f}234", 1234.0),
+        ("12%", 12.0),
+        ("12 %", 12.0),
+        ("1e-05", 0.00001),
+        ("1.5E3", 1500.0),
+        ("123456789012345", 123456789012345.0),
+        ("0.30000000000000004", 0.30000000000000004),
+        ("-$5", -5.0),
+        ("$ -5", -5.0),
+        ("5 €", 5.0),
+        ("€1 234", 1234.0),
+        ("usd 12", 12.0),
+        ("EUR12.50", 12.5),
+        ("USD $5", 5.0),
+    ] {
+        assert_eq!(parse_cell(&number, raw).as_f64(), Some(n), "{raw}");
+    }
+}
+
+#[test]
+fn a_guessed_column_type_changes_no_value() {
+    let columns = |values: [&str; 2]| {
+        let (meta, _) = table_from_csv(&format!("A\n{}\n{}", values[0], values[1])).unwrap();
+        columns_of(&meta).remove(0)
+    };
+    for codes in [
+        ["02134", "10001"],
+        ["INV001", "INV002"],
+        ["555 010", "555 011"],
+        ["+15550101234", "+15550109876"],
+        ["12E4", "7E2"],
+        ["$5", "€7"],
+    ] {
+        assert_eq!(columns(codes).kind, "text", "{codes:?}");
+    }
+    assert_eq!(columns(["5", "7.5"]).kind, "number");
+    for (prices, code) in [
+        (["$5", "7"], "USD"),
+        (["5 €", "7 €"], "EUR"),
+        (["GBP 5", "£7"], "GBP"),
+    ] {
+        let column = columns(prices);
+        assert_eq!(column.kind, "currency", "{prices:?}");
+        assert_eq!(column.rest["currency"], json!(code));
+    }
+}
+
 // ── The tools ────────────────────────────────────────────────────────────
 
 async fn run(tool: &dyn NativeTool, args: Value, ctx: &ToolExecContext) -> ToolOutput {

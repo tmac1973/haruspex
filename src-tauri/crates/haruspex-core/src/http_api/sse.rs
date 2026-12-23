@@ -4,13 +4,18 @@
 //! user: settings, downloads, resyncs), never another user's. Events are
 //! stamped where they are published (`EventBus::for_user`, through each
 //! user's `scope::UserScope`).
+//!
+//! A stream ends when the server stops or its access does ([`StreamAccess`]);
+//! a browser then connects again, and is refused if it may no longer.
 
 use std::convert::Infallible;
 
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::Stream;
+use tokio::sync::watch;
 
-use crate::events::{CoreEvent, EventBus};
+use crate::access::AccessWatch;
+use crate::events::{CoreEvent, EventBus, EventReceiver};
 use crate::http_api::auth::Role;
 
 /// True if `event`, stamped with `user` (the user whose work it is), is
@@ -63,21 +68,78 @@ fn terminal_visible_to(user: Option<&str>, role: &Role) -> bool {
     role.may_use_shell() || user.is_some_and(|whose| role.user_id() == Some(whose))
 }
 
+/// What keeps an open stream open, and what ends it.
+pub struct StreamAccess {
+    /// Started before the request was let in.
+    pub watch: AccessWatch,
+    /// The session cookie it came with, if it had one.
+    pub token: Option<String>,
+    /// What the request would be let in as now; `None` ends the stream.
+    pub role_now: Box<dyn FnMut() -> Option<Role> + Send>,
+    /// Turns true when the server stops, which ends the stream.
+    pub stopping: Option<watch::Receiver<bool>>,
+}
+
 /// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
-/// `resync` event if the client's `last_event_id` is behind the current sequence.
-/// `shell_allowed` checks whether `CoreEvent::ShellOutput`/`ShellExit` may be streamed.
+/// `resync` event unless the client's `last_event_id` is the current sequence of
+/// this run of Haruspex. `db` checks whether `CoreEvent::ShellOutput`/`ShellExit`
+/// may be streamed. The stream ends when `access` does.
 pub fn event_stream(
     bus: EventBus,
     role: Role,
-    last_event_id: Option<u64>,
+    last_event_id: Option<&str>,
     db: Option<std::sync::Arc<crate::db::InstanceDb>>,
+    access: StreamAccess,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = bus.subscribe();
     let current = bus.last_seq();
-    let needs_initial_resync = last_event_id.map(|id| id < current).unwrap_or(false);
+    let behind = last_event_id.is_some_and(|id| id != bus.event_id(current));
+    // Both carry an id: a page that connects again before any event says
+    // where it was, and learns what it missed.
+    let id = bus.event_id(current);
+    let first = if behind {
+        Event::default()
+            .event("resync")
+            .id(id)
+            .data(format!(r#"{{"lastSeq":{current}}}"#))
+    } else {
+        Event::default()
+            .event("ready")
+            .id(id)
+            .data(r#"{"type":"ready"}"#)
+    };
 
-    let stream = async_stream(rx, role, needs_initial_resync, current, db);
+    let stream = async_stream(Streaming {
+        first: Some(first),
+        rx,
+        bus,
+        role,
+        db,
+        access,
+    });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+/// An open stream's state between events.
+struct Streaming {
+    /// `ready` or `resync`, until it is sent.
+    first: Option<Event>,
+    rx: EventReceiver,
+    bus: EventBus,
+    role: Role,
+    db: Option<std::sync::Arc<crate::db::InstanceDb>>,
+    access: StreamAccess,
+}
+
+/// Wait until the server stops; for ever when nothing says it does.
+async fn stopped(stopping: &mut Option<watch::Receiver<bool>>) {
+    match stopping {
+        // An error is the server gone without a word.
+        Some(rx) => {
+            let _ = rx.wait_for(|stop| *stop).await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::InstanceDb>>) -> bool {
@@ -94,61 +156,52 @@ fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::InstanceDb>>) -> b
         .unwrap_or(false)
 }
 
-fn async_stream(
-    rx: crate::events::EventReceiver,
-    role: Role,
-    emit_initial_resync: bool,
-    initial_seq: u64,
-    db: Option<std::sync::Arc<crate::db::InstanceDb>>,
-) -> impl Stream<Item = Result<Event, Infallible>> {
-    futures_util::stream::unfold(
-        (
-            rx,
-            role,
-            emit_initial_resync,
-            !emit_initial_resync,
-            initial_seq,
-            db,
-        ),
-        |(mut rx, role, emit_resync, emit_ready, seq, db)| async move {
-            if emit_resync {
-                let ev = Event::default()
-                    .event("resync")
-                    .id(seq.to_string())
-                    .data(format!(r#"{{"lastSeq":{seq}}}"#));
-                return Some((Ok(ev), (rx, role, false, false, seq, db)));
+fn async_stream(state: Streaming) -> impl Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(state, |mut s| async move {
+        if let Some(first) = s.first.take() {
+            return Some((Ok(first), s));
+        }
+        loop {
+            // In this order: nothing published after access ended is sent.
+            let next = tokio::select! {
+                biased;
+                () = stopped(&mut s.access.stopping) => return None,
+                () = s.access.watch.ended(s.access.token.as_deref(), || {
+                    match (s.access.role_now)() {
+                        // Perhaps with other permissions: they count from here.
+                        Some(role) => {
+                            s.role = role;
+                            true
+                        }
+                        None => false,
+                    }
+                }) => return None,
+                next = s.rx.recv() => next?,
+            };
+            if !event_visible_to(&next.event, next.user_id.as_deref(), &s.role) {
+                continue;
             }
-            if emit_ready {
-                let ev = Event::default().event("ready").data(r#"{"type":"ready"}"#);
-                return Some((Ok(ev), (rx, role, false, false, seq, db)));
+            if matches!(
+                next.event,
+                CoreEvent::ShellOutput { .. } | CoreEvent::ShellExit { .. }
+            ) && (!terminal_visible_to(next.user_id.as_deref(), &s.role)
+                || !remote_shell_enabled(&s.db))
+            {
+                continue;
             }
-            loop {
-                let next = rx.recv().await?;
-                if !event_visible_to(&next.event, next.user_id.as_deref(), &role) {
-                    continue;
-                }
-                if matches!(
-                    next.event,
-                    CoreEvent::ShellOutput { .. } | CoreEvent::ShellExit { .. }
-                ) && (!terminal_visible_to(next.user_id.as_deref(), &role)
-                    || !remote_shell_enabled(&db))
-                {
-                    continue;
-                }
-                let ev_name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
-                    "resync"
-                } else {
-                    "core-event"
-                };
-                let data = serde_json::to_string(&next).unwrap_or_else(|_| "{}".into());
-                let ev = Event::default()
-                    .event(ev_name)
-                    .id(next.seq.to_string())
-                    .data(data);
-                return Some((Ok(ev), (rx, role, false, false, next.seq, db)));
-            }
-        },
-    )
+            let ev_name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
+                "resync"
+            } else {
+                "core-event"
+            };
+            let data = serde_json::to_string(&next).unwrap_or_else(|_| "{}".into());
+            let ev = Event::default()
+                .event(ev_name)
+                .id(s.bus.event_id(next.seq))
+                .data(data);
+            return Some((Ok(ev), s));
+        }
+    })
 }
 
 #[cfg(test)]

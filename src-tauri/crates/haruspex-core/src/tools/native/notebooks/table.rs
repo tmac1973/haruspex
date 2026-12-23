@@ -114,32 +114,78 @@ pub(super) fn cells_of(row: &NotebookRow) -> Map<String, Value> {
 
 // ── Cells ────────────────────────────────────────────────────────────────
 
-/// A number in `raw`, allowing currency signs, thousands commas and spaces.
-fn parse_number(raw: &str) -> Option<f64> {
+/// The codes read as money; any other three letters are part of the text.
+const CURRENCY_CODES: &[&str] = &[
+    "USD", "EUR", "GBP", "JPY", "INR", "CAD", "AUD", "NZD", "CHF", "CNY", "HKD", "SGD", "TWD",
+    "KRW", "THB", "MYR", "IDR", "PHP", "VND", "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF",
+    "RON", "BGN", "TRY", "UAH", "ILS", "AED", "SAR", "EGP", "ZAR", "NGN", "KES", "BRL", "MXN",
+    "ARS", "CLP", "COP", "PEN",
+];
+
+/// The currency a sign stands for ($ and ¥ are shared; the commonest wins).
+fn sign_currency(sign: &str) -> Option<String> {
+    let code = match sign {
+        "$" => "USD",
+        "€" => "EUR",
+        "£" => "GBP",
+        "¥" => "JPY",
+        "₹" => "INR",
+        _ => return None,
+    };
+    Some(code.to_string())
+}
+
+/// `raw` without its currency sign or code, and the currency that named.
+fn split_currency(raw: &str) -> (String, Option<String>) {
     static CODE: OnceLock<Regex> = OnceLock::new();
-    static SIGNS: OnceLock<Regex> = OnceLock::new();
-    static NUMBER: OnceLock<Regex> = OnceLock::new();
-    let t = pattern(&CODE, r"(?i)^[A-Z]{3}\s*").replace(raw.trim(), "");
-    let t = pattern(&SIGNS, r"[$€£¥₹\s]").replace_all(&t, "");
-    // A comma is a thousands separator when three digits and then no digit follow.
-    let chars: Vec<char> = t.chars().collect();
-    let mut cleaned = String::new();
-    for (i, c) in chars.iter().enumerate() {
-        if *c == ',' {
-            let three = chars.len() >= i + 4
-                && chars[i + 1..i + 4].iter().all(char::is_ascii_digit)
-                && chars.get(i + 4).is_none_or(|n| !n.is_ascii_digit());
-            if three {
-                continue;
-            }
+    static SIGN: OnceLock<Regex> = OnceLock::new();
+    static AFTER: OnceLock<Regex> = OnceLock::new();
+    let mut amount = raw.trim().to_string();
+    let mut currency = None;
+    if let Some(m) =
+        pattern(&CODE, r"(?i)^([A-Z]{3})\s*([-+.0-9$€£¥₹].*)$").captures(&amount.clone())
+    {
+        let code = m[1].to_uppercase();
+        if CURRENCY_CODES.contains(&code.as_str()) {
+            currency = Some(code);
+            amount = m[2].to_string();
         }
-        cleaned.push(*c);
     }
-    if !pattern(&NUMBER, r"(?i)^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?%?$").is_match(&cleaned) {
+    if let Some(m) = pattern(&SIGN, r"^([-+]?)\s*([$€£¥₹])\s*(.*)$").captures(&amount.clone())
+    {
+        currency = currency.or_else(|| sign_currency(&m[2]));
+        amount = format!("{}{}", &m[1], &m[3]);
+    } else if let Some(m) = pattern(&AFTER, r"^(.*?)\s*([$€£¥₹])$").captures(&amount.clone())
+    {
+        currency = currency.or_else(|| sign_currency(&m[2]));
+        amount = m[1].to_string();
+    }
+    (amount, currency)
+}
+
+/// A number in `raw`, allowing currency signs, thousands commas and spaces.
+/// `None` when a number couldn't hold what was written: a leading zero (a ZIP
+/// code) or more than 15 digits (a long ID). `columns.ts` has the same rules;
+/// change both.
+fn parse_number(raw: &str) -> Option<f64> {
+    static NUMBER: OnceLock<Regex> = OnceLock::new();
+    let (amount, _) = split_currency(raw);
+    // Sign, whole part (its thousands split by commas or spaces), fraction, exponent.
+    let m = pattern(
+        &NUMBER,
+        r"(?i)^([-+]?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?:\s[0-9]{3})+|[0-9]*)(\.[0-9]*)?(e[-+]?[0-9]+)?\s*%?$",
+    )
+    .captures(&amount)?;
+    let part = |i: usize| m.get(i).map_or("", |p| p.as_str());
+    let whole: String = part(2).chars().filter(char::is_ascii_digit).collect();
+    let fraction = part(3);
+    if whole.is_empty() && fraction.len() < 2 {
         return None;
     }
-    cleaned
-        .replace('%', "")
+    if (whole.len() > 1 && whole.starts_with('0')) || whole.len() > 15 {
+        return None;
+    }
+    format!("{}{whole}{fraction}{}", part(1), part(4))
         .parse::<f64>()
         .ok()
         .filter(|n| n.is_finite())
@@ -204,10 +250,20 @@ pub(super) fn raw_cell(value: Option<&Value>) -> String {
     }
 }
 
+/// The one currency the samples name, or `None` when they name none or several.
+fn infer_currency(samples: &[&str]) -> Option<String> {
+    let named: HashSet<String> = samples.iter().filter_map(|s| split_currency(s).1).collect();
+    if named.len() == 1 {
+        named.into_iter().next()
+    } else {
+        None
+    }
+}
+
 /// The likeliest type for a column of sample values (text unless all agree).
 fn infer_type(samples: &[&str]) -> &'static str {
     static URL: OnceLock<Regex> = OnceLock::new();
-    static MONEY: OnceLock<Regex> = OnceLock::new();
+    static CODE_LIKE: OnceLock<Regex> = OnceLock::new();
     static ISO: OnceLock<Regex> = OnceLock::new();
     let vals: Vec<&str> = samples
         .iter()
@@ -221,12 +277,19 @@ fn infer_type(samples: &[&str]) -> &'static str {
     if all(&|s| pattern(&URL, r"(?i)^(https?://|www\.)\S+$").is_match(s)) {
         return "url";
     }
-    if all(&|s| {
-        pattern(&MONEY, r"^[$€£¥₹]|^[A-Z]{3}\s?\d").is_match(s) && parse_number(s).is_some()
-    }) {
-        return "currency";
-    }
     if all(&|s| parse_number(s).is_some()) {
+        if infer_currency(&vals).is_some() {
+            return "currency";
+        }
+        // Several currencies in one column would lose which is which, and
+        // `+15550101234`, `555 010` or `12E4` is as likely a code as a number.
+        let code_like = pattern(&CODE_LIKE, r"(?i)^\+[0-9]{7,}$|[0-9] [0-9]|^[0-9]+e[0-9]+$");
+        if vals
+            .iter()
+            .any(|s| split_currency(s).1.is_some() || code_like.is_match(s))
+        {
+            return "text";
+        }
         return "number";
     }
     if all(&|s| pattern(&ISO, r"^\d{4}-\d{2}-\d{2}$").is_match(s)) {
@@ -409,7 +472,13 @@ pub(super) fn table_from_csv(csv: &str) -> Result<(String, Vec<String>), String>
                 .collect();
             let kind = kind.unwrap_or_else(|| infer_type(&samples).to_string());
             let id = column_id(if name.is_empty() { &fallback } else { &name }, &mut taken);
-            Column::new(&id, &name, &kind)
+            let mut column = Column::new(&id, &name, &kind);
+            if kind == "currency" {
+                if let Some(code) = infer_currency(&samples) {
+                    column.rest.insert("currency".into(), json!(code));
+                }
+            }
+            column
         })
         .collect();
     let rows = body

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import JSZip from 'jszip';
 import type { NotebookCard, NotebookDetail } from '#lib/notebooks/api.ts';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
@@ -12,6 +13,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: vi.fn() }));
 
 import { build, htmlPage, safeFileName, tableCells, toIpynb } from './export';
+import { notebookToMarkdown } from './toMarkdown';
 
 const card = (kind: string, over: Partial<NotebookCard>): NotebookCard =>
 	({
@@ -64,6 +66,33 @@ describe('notebook export', () => {
 		for (const f of ['docx', 'odt'] as const) {
 			const b = (await build(full, f)).bytes;
 			expect([b[0], b[1]]).toEqual([0x50, 0x4b]); // a zip
+		}
+	});
+
+	it('exports a note with a picture from the web, as a link to it', async () => {
+		const body =
+			'Before\n\n![Map](https://example.com/map.png)\n\n- ![](haruspex-img:abc)\n\n```\n![Map](https://example.com/map.png)\n```';
+		const web = { ...full, detail: { ...detail, cards: [card('text', { body })] } };
+		const word = (await build(web, 'docx')).bytes;
+		const zip = await JSZip.loadAsync(word);
+		const text = await zip.file('word/document.xml')!.async('string');
+		expect(text).toContain('Picture: Map<');
+		expect(text).toContain('[Picture: untitled]');
+		// The code sample still says what it said.
+		expect(text).toContain('![Map](https://example.com/map.png)');
+		expect(await zip.file('word/_rels/document.xml.rels')!.async('string')).toContain(
+			'https://example.com/map.png'
+		);
+		for (const f of ['odt', 'pdf'] as const)
+			expect((await build(web, f)).bytes.length).toBeGreaterThan(500);
+	});
+
+	it('shows a table cell in a web page as the table does', () => {
+		for (const cell of ['plain | text', 'Vec<String>', '2*3*4', '__init__.py', '`a` ~b~ &lt;']) {
+			const rows = [{ id: 'r', position: 1, cells: JSON.stringify({ name: cell }) }];
+			const { markdown } = notebookToMarkdown({ ...detail, cards: [{ ...table, rows }] });
+			const page = new DOMParser().parseFromString(htmlPage('T', markdown), 'text/html');
+			expect(page.querySelector('tbody td')?.textContent).toBe(cell);
 		}
 	});
 

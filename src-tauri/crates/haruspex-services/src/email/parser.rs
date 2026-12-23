@@ -12,7 +12,7 @@
 //!
 //! Both types round-trip cleanly through serde into the frontend.
 
-use mail_parser::{AddressList, Message, MessageParser, PartKind, TextList};
+use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartKind, TextList};
 use serde::{Deserialize, Serialize};
 
 use super::text::html_to_text;
@@ -267,6 +267,21 @@ fn make_snippet(body: &str) -> String {
     out.trim().to_string()
 }
 
+/// The text of every part of a body, a blank line between them: Apple Mail
+/// splits the text around each picture. HTML goes through [`html_to_text`],
+/// not mail-parser's own converter, which drops list lines and links.
+fn join_text<'x>(parts: impl Iterator<Item = MessagePart<'x>>) -> String {
+    parts
+        .filter_map(|p| match p.kind() {
+            PartKind::Text => p.text().map(|t| clean(&t)),
+            PartKind::Html => p.text().map(|h| html_to_text(&h)),
+            _ => None,
+        })
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// Core conversion: bytes from a FETCH BODY.PEEK[] call → a
 /// `NormalizedMessage`. The caller supplies `account_id`,
 /// `account_label`, and `message_id` because those aren't part of
@@ -281,12 +296,11 @@ pub fn parse_rfc5322(
         .parse(bytes)
         .ok_or_else(|| "mail-parser rejected the message bytes".to_string())?;
 
-    // Prefer the plain-text body part; fall back to HTML → text.
-    let mut body = parsed.body_text(0).map(|t| clean(&t)).unwrap_or_default();
+    // Prefer the plain-text body; fall back to HTML → text.
+    let root = parsed.root();
+    let mut body = join_text(root.text_body());
     if body.is_empty() {
-        if let Some(html) = parsed.body_html(0) {
-            body = html_to_text(&html);
-        }
+        body = join_text(root.html_body());
     }
 
     // Attachment detection: any non-text part counts.
@@ -451,6 +465,55 @@ On Tue, Apr 7, 2026 at 10:14 AM Bob <bob@example.com> wrote:\r\n\
         assert!(msg.body.contains("world"));
         // No raw tags in the extracted body.
         assert!(!msg.body.contains("<b>"));
+    }
+
+    fn body_of(raw: &str) -> String {
+        parse_rfc5322(raw.as_bytes(), "a".into(), "l".into(), "7:1".into())
+            .unwrap()
+            .body
+    }
+
+    #[test]
+    fn an_html_only_body_keeps_its_lines_and_links() {
+        let body = body_of(
+            "Subject: s\r\nContent-Type: text/html\r\n\r\n\
+<ul><li>Bring 2</li><li>10 chairs</li></ul>\
+<p>Reset it <a href=\"https://example.com/r?t=1\">here</a>.</p>\r\n",
+        );
+        assert_eq!(
+            body,
+            "- Bring 2\n- 10 chairs\n\nReset it here (https://example.com/r?t=1)."
+        );
+    }
+
+    /// Parts of a multipart/mixed message, each a type and its content.
+    fn mixed(parts: &[(&str, &str)]) -> String {
+        let mut raw =
+            String::from("Subject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n");
+        for (mime, content) in parts {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: {mime}\r\nContent-Disposition: inline\r\n\r\n{content}\r\n"
+            ));
+        }
+        raw + "--b--\r\n"
+    }
+
+    #[test]
+    fn text_on_both_sides_of_a_picture_is_read() {
+        let picture = ("image/png", "x");
+        let body = body_of(&mixed(&[
+            picture,
+            ("text/plain", "Here is the plan."),
+            picture,
+            ("text/plain", "Please pay by Friday."),
+        ]));
+        assert_eq!(body, "Here is the plan.\n\nPlease pay by Friday.");
+        let body = body_of(&mixed(&[
+            ("text/html", "<p>Here is the plan.</p>"),
+            picture,
+            ("text/html", "<p>Please pay by Friday.</p>"),
+        ]));
+        assert_eq!(body, "Here is the plan.\n\nPlease pay by Friday.");
     }
 
     #[test]

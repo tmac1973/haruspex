@@ -1205,3 +1205,112 @@ async fn melt_plays_a_kdenlive_clip_at_half_speed_in_twice_the_time() {
         .unwrap();
     assert!((secs - 4.0).abs() <= 1.0 / 60.0 + 0.01, "rendered {secs} s");
 }
+
+#[test]
+fn a_gain_range_follows_its_clips_speed() {
+    let doc = empty_project();
+    let fps = doc.fps;
+    let mute = GainRange {
+        from_frame: 60,
+        to_frame: 89,
+        gain_db: -70.0,
+    };
+    let extents = |d: &Doc| -> Vec<(i64, i64)> {
+        let node = d.items()[0].audio.as_ref().unwrap().node;
+        assert_eq!(d.our_gain_ranges(node), vec![mute]);
+        d.our_range_filters(node)
+            .into_iter()
+            .map(|f| {
+                let at = |k: &str| fps.parse(d.tree.node(f).attr(k).unwrap()).unwrap();
+                (at("in"), at("out"))
+            })
+            .collect()
+    };
+    let at_speed = |from: &Doc, speed: f64| {
+        let mut w = current(from);
+        w[0].speed = Some(speed);
+        reparse(apply(from, &w).unwrap().text)
+    };
+    let mut a = new(media("a.mp4", 4.0, fps));
+    a.gain_ranges = Some(vec![mute]);
+    let muted = reparse(apply(&doc, &[a]).unwrap().text);
+    assert_eq!(extents(&muted), [(59, 90)]);
+    let fast = at_speed(&muted, 2.0);
+    assert_eq!(extents(&fast), [(29, 45)]);
+    assert_eq!(apply(&fast, &current(&fast)).unwrap().text, fast.text);
+    assert_eq!(extents(&at_speed(&fast, 0.5)), [(119, 180)]);
+    assert_eq!(extents(&at_speed(&fast, 1.0)), [(59, 90)]);
+    // As older versions wrote it, at the clip's source frames: any edit puts
+    // it right.
+    let tc = |f| fps.timecode(f);
+    let old = reparse(fast.text.replace(
+        &format!("in=\"{}\" out=\"{}\">", tc(29), tc(45)),
+        &format!("in=\"{}\" out=\"{}\">", tc(59), tc(90)),
+    ));
+    assert_eq!(extents(&old), [(59, 90)]);
+    let kept = reparse(apply(&old, &current(&old)).unwrap().text);
+    assert_eq!(extents(&kept), [(29, 45)]);
+    assert_eq!(extents(&at_speed(&old, 4.0)), [(14, 23)]);
+    assert_eq!(extents(&at_speed(&old, 1.0)), [(59, 90)]);
+}
+
+#[tokio::test]
+async fn melt_mutes_the_right_part_of_a_faster_kdenlive_clip() {
+    let Some(melt) = melt().await else {
+        eprintln!("skipped: no melt, ffmpeg or ffprobe");
+        return;
+    };
+    let dir = crate::test_util::temp_dir("kdenlive_speed_range");
+    let status = crate::test_util::host_command("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=c=gray:s=320x180:r=60:d=8")
+        .args(["-f", "lavfi", "-i", "sine=f=440:d=8", "-shortest"])
+        .args(["-c:v", "mpeg4", "-c:a", "pcm_s16le"])
+        .arg(dir.join("tone.mov"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let doc = Doc::parse(template_text("1080p60", &dir).unwrap()).unwrap();
+    let mut clip = new(media("tone.mov", 8.0, doc.fps));
+    clip.speed = Some(2.0);
+    // 2–4 s of the clip's own time: 1–2 s into the cut.
+    clip.gain_ranges = Some(vec![GainRange {
+        from_frame: 120,
+        to_frame: 239,
+        gain_db: -70.0,
+    }]);
+    let text = apply(&doc, &[clip]).unwrap().text;
+    let project = dir.join("range.kdenlive");
+    std::fs::write(&project, &text).unwrap();
+    melt_loads(&melt, &project).await.unwrap();
+    let out = dir.join("range.wav");
+    let mut cmd = tokio::process::Command::new(&melt);
+    cmd.arg(&project)
+        .arg("-consumer")
+        .arg(format!("avformat:{}", out.display()))
+        .args(["acodec=pcm_s16le", "vn=1"]);
+    crate::video::prepare_child(&mut cmd);
+    assert!(cmd.status().await.unwrap().success());
+    let db = |at: f64| {
+        let o = crate::test_util::host_command("ffmpeg")
+            .args(["-v", "info", "-ss", &at.to_string(), "-t", "0.8", "-i"])
+            .arg(&out)
+            .args(["-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let t = String::from_utf8_lossy(&o.stderr).to_string();
+        let i = t.find("mean_volume: ").unwrap() + 13;
+        t[i..]
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    let parts = [db(0.1), db(1.1), db(2.1), db(3.1)];
+    assert!(parts[1] < -80.0, "{parts:?}");
+    assert!(
+        [parts[0], parts[2], parts[3]].iter().all(|&v| v > -40.0),
+        "{parts:?}"
+    );
+}
