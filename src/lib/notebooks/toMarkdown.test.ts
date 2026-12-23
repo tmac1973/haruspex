@@ -87,6 +87,15 @@ describe('notebookToMarkdown', () => {
 		expect(files.map((f) => f.name)).toEqual(['plot-1.png', 'photo.png', 'photo (2).png']);
 	});
 
+	it('keeps code that holds a fence in one block', () => {
+		const body = 'md = """\n```\nhi\n```\n"""';
+		const detail = {
+			notebook: { id: 'n', title: 'T', tags: [] },
+			cards: [card('python', { body })]
+		} as unknown as NotebookDetail;
+		expect(notebookToMarkdown(detail).markdown).toContain(`\`\`\`\`python\n${body}\n\`\`\`\`\n`);
+	});
+
 	it('lets the caller point file links elsewhere', () => {
 		const detail = {
 			notebook: { id: 'n', title: 'T', tags: [] },

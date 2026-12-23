@@ -51,6 +51,19 @@ interface TableSpec {
 	rows: Record<string, unknown>[];
 }
 
+/** Column names made unique (`Price`, `Price (2)`): pandas gives two of one name as a table. */
+function uniqueNames(names: string[]): string[] {
+	const taken = new Set(names);
+	const used = new Set<string>();
+	return names.map((name) => {
+		let unique = name;
+		for (let n = 2; used.has(unique) || (unique !== name && taken.has(unique)); n++)
+			unique = `${name} (${n})`;
+		used.add(unique);
+		return unique;
+	});
+}
+
 /** The notebook's tables, every row, named uniquely by card title. */
 export async function tableSpecs(cards: NotebookCard[]): Promise<TableSpec[]> {
 	const seen = new Map<string, number>();
@@ -60,9 +73,11 @@ export async function tableSpecs(cards: NotebookCard[]): Promise<TableSpec[]> {
 		const n = (seen.get(base) ?? 0) + 1;
 		seen.set(base, n);
 		const rows = await allRows(c, api.getRows);
+		const columns = columnsOf(api.parseMeta(c.meta));
+		const names = uniqueNames(columns.map((col) => col.name));
 		specs.push({
 			name: n === 1 ? base : `${base} (${n})`,
-			columns: columnsOf(api.parseMeta(c.meta)).map(({ id, name, type }) => ({ id, name, type })),
+			columns: columns.map(({ id, type }, i) => ({ id, name: names[i], type })),
 			rows: rows.map((r) => api.parseMeta<Record<string, unknown>>(r.cells))
 		});
 	}

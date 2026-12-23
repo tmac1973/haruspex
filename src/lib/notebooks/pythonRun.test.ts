@@ -77,6 +77,17 @@ describe('python cards', () => {
 		expect(specs[0].rows).toEqual([{ name: 'JBL', price: 129 }]);
 	});
 
+	it('numbers columns that share a name, since pandas gives two of one name as a table', async () => {
+		const columns = ['Price', 'Price', 'Price (2)', 'Name'].map((name, i) => ({
+			id: `c${i}`,
+			name,
+			type: 'number'
+		}));
+		const [spec] = await tableSpecs([card({ meta: JSON.stringify({ columns }) })]);
+		// The same case is in core's python_card.rs.
+		expect(spec.columns.map((c) => c.name)).toEqual(['Price', 'Price (3)', 'Price (2)', 'Name']);
+	});
+
 	it('hands the tables over as a JSON string literal', async () => {
 		const code = prelude(await tableSpecs([card({ title: 'Say "hi"\n' })]));
 		const literal = /_nb_json\.loads\((.*)\)\)/.exec(code)?.[1] ?? '';

@@ -10,6 +10,7 @@ import type { NotebookCard, NotebookDetail, NotebookRow } from '#lib/notebooks/a
 import { columnsOf, formatCell, type Column } from '#lib/notebooks/columns.ts';
 import { outputOf } from '#lib/notebooks/pythonOutput.ts';
 import { parseChecklistItem } from '#lib/notebooks/checklist.ts';
+import { escapeMarkdown, escapeMarkdownLine } from '#lib/utils/markdownEscape.ts';
 
 /** A file the Markdown refers to: a kept file, or a Python card's plot. */
 export interface ExportFile {
@@ -39,18 +40,19 @@ export interface MarkdownOptions {
 	charts?: Map<string, ExportFile | string>;
 }
 
-/** A cell for a GFM table: one line, pipes escaped, links as [host](url). */
+/** A cell for a GFM table: one line, its text as the table shows it, links as [host](url). */
 export function gfmCell(col: Column, value: unknown): string {
 	if (col.type === 'url' && typeof value === 'string' && /^https?:\/\//i.test(value)) {
 		const label = value.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
-		return `[${label.replace(/[[\]|]/g, '')}](${value.replace(/[()\s]/g, encodeURIComponent)})`;
+		const href = value.replace(/[()\s]/g, encodeURIComponent).replace(/\|/g, '%7C');
+		return `[${escapeMarkdown(label)}](${href})`;
 	}
-	return formatCell(col, value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+	return escapeMarkdown(formatCell(col, value).replace(/\r?\n/g, ' '));
 }
 
 export function tableMarkdown(columns: Column[], rows: NotebookRow[]): string {
 	if (columns.length === 0) return '';
-	const head = `| ${columns.map((c) => c.name.replace(/\|/g, '\\|')).join(' | ')} |`;
+	const head = `| ${columns.map((c) => escapeMarkdown(c.name)).join(' | ')} |`;
 	const rule = `| ${columns.map((c) => (c.type === 'number' || c.type === 'currency' ? '---:' : '---')).join(' | ')} |`;
 	const body = rows.map((r) => {
 		const cells = api.parseMeta<Record<string, unknown>>(r.cells);
@@ -63,13 +65,13 @@ export function checklistMarkdown(rows: NotebookRow[]): string {
 	return rows
 		.map((r) => {
 			const c = parseChecklistItem(r.cells);
-			const line = `- [${c.done ? 'x' : ' '}] ${c.text.replace(/\r?\n/g, ' ')}`;
+			const line = `- [${c.done ? 'x' : ' '}] ${escapeMarkdownLine(c.text.replace(/\r?\n/g, ' '))}`;
 			if (!c.note) return line;
 			// The note as an indented paragraph of the same item, so it
 			// imports back as the note and prints under the item.
 			const note = c.note
 				.split(/\r?\n/)
-				.map((l) => (l.trim() ? `  ${l}` : ''))
+				.map((l) => (l.trim() ? `  ${escapeMarkdownLine(l)}` : ''))
 				.join('\n');
 			return `${line}\n\n${note}\n`;
 		})
@@ -110,11 +112,18 @@ function placeholder(f: ExportFile, picture: boolean): string {
 	return `[${picture ? 'Picture' : 'File'}: ${f.name}]`;
 }
 
+/** `text` in a code block, its fence longer than any inside it. */
+function fenced(text: string, lang = ''): string {
+	const inside = (text.match(/`{3,}/g) ?? []).map((run) => run.length);
+	const fence = '`'.repeat(Math.max(2, ...inside) + 1);
+	return `${fence}${lang}\n${text.trimEnd()}\n${fence}`;
+}
+
 function pythonParts(card: NotebookCard, ctx: CardContext): string[] {
-	const parts = ['```python\n' + card.body.trimEnd() + '\n```'];
+	const parts = [fenced(card.body, 'python')];
 	const output = outputOf(card);
-	if (output?.stdout.trim()) parts.push('```\n' + output.stdout.trimEnd() + '\n```');
-	if (output?.error) parts.push('```\n' + output.error.trimEnd() + '\n```');
+	if (output?.stdout.trim()) parts.push(fenced(output.stdout));
+	if (output?.error) parts.push(fenced(output.error));
 	output?.artifacts.forEach((a, i) => {
 		if (a.kind !== 'image') return;
 		const f: ExportFile = {
@@ -156,7 +165,7 @@ function chartParts(card: NotebookCard, ctx: CardContext): string[] {
 function cardMarkdown(card: NotebookCard, ctx: CardContext): string {
 	// A chart always gets a heading, so its picture is never unlabelled.
 	const heading = card.title || (card.kind === 'chart' ? 'Chart' : '');
-	const parts: string[] = heading ? [`## ${heading}`] : [];
+	const parts: string[] = heading ? [`## ${escapeMarkdown(heading)}`] : [];
 	if (card.kind === 'text') parts.push(card.body.trim());
 	else if (card.kind === 'table')
 		parts.push(tableMarkdown(columnsOf(api.parseMeta(card.meta)), ctx.rowsOf(card)));
@@ -181,7 +190,7 @@ export function notebookToMarkdown(
 		placeholders: opts.placeholders,
 		charts: opts.charts
 	};
-	const out: string[] = [`# ${detail.notebook.title}`];
+	const out: string[] = [`# ${escapeMarkdown(detail.notebook.title)}`];
 	if (detail.notebook.tags.length) out.push(`Tags: ${detail.notebook.tags.join(', ')}`);
 	for (const card of detail.cards) {
 		const block = cardMarkdown(card, ctx);

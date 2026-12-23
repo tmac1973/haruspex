@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { formatCell, rawCell } from './columns';
 import { columnId, parseCsv, rowsFromCsv, splitHeader, writeCsv } from './csv';
 
 describe('parseCsv / writeCsv', () => {
@@ -56,6 +57,20 @@ describe('rowsFromCsv', () => {
 		]);
 		expect(t.columns.map((c) => c.id)).toEqual(['p', 'n']);
 		expect(t.rows).toEqual([{ p: 5, n: 'x' }]);
+	});
+
+	it('gives back the values it was given', () => {
+		const csv =
+			'Name,ZIP,SKU,Phone,Order\nAnn,02134,INV001,555 010 1234,12345678901234567891\nBob,10001,INV002,555 010 9876,7';
+		const t = rowsFromCsv(csv);
+		const back = t.rows.map((r) => t.columns.map((c) => rawCell(r[c.id])));
+		expect(writeCsv([t.columns.map((c) => c.name), ...back])).toBe(csv);
+	});
+
+	it('takes the currency the prices name', () => {
+		const t = rowsFromCsv('Item,Price,Cost:currency,Fee:currency\nBolt,€5.00,GBP 4,3');
+		expect(t.columns.map((c) => c.currency)).toEqual([undefined, 'EUR', 'GBP', undefined]);
+		expect(formatCell(t.columns[1], t.rows[0].price)).toMatch(/€/);
 	});
 
 	it('leaves empty cells out', () => {
