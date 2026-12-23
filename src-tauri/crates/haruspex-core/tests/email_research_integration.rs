@@ -480,6 +480,38 @@ async fn a_request_waits_for_its_sent_copy_then_is_ignored_and_moved_to_ignored(
 }
 
 #[tokio::test]
+async fn a_sent_copy_found_after_the_hour_still_gets_an_answer() {
+    let f = fixture().await;
+    f.mail.deliver_untrusted("m1@x", "[ask] late", "A question");
+    run_job(&f.h, f.job_id).await;
+    assert_eq!(f.row("m1@x").state, "waiting_sent");
+
+    // The computer slept; meanwhile the phone saved its copy.
+    f.mail.sent_copies.lock().unwrap().insert("m1@x".into());
+    f.first_seen_ago(f.row("m1@x").id, 2 * HOUR_MS);
+    let run = run_job(&f.h, f.job_id).await;
+
+    assert_eq!(f.row("m1@x").state, "answered");
+    assert_eq!(result_of(&run)["ignored"], 0);
+    assert_eq!(f.mail.replies().len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_with_a_deep_heading_is_sent() {
+    let f = fixture_with(
+        Reply::Text("##### Notes\n#1 pick: blue\n\n## Sources\n[1] A — https://a.example".into()),
+        json!({ "accountId": "acct", "phrase": PHRASE }),
+    )
+    .await;
+    f.mail.deliver("m1@x", "[ask] colours", "Which?");
+
+    let run = run_job(&f.h, f.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(f.mail.replies()[0].html.contains("#1 pick: blue"));
+}
+
+#[tokio::test]
 async fn a_waiting_row_over_an_hour_old_that_the_scan_no_longer_returns_is_ignored() {
     let f = fixture().await;
     let id = f.leave_row("gone@x", "waiting_sent", EmailRequestPatch::default());

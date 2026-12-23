@@ -364,7 +364,7 @@ fn triage_checked(f: &CheckedFacts) -> Checked {
     }
 }
 
-/// A waiting row the scan no longer needs to meet: its hour is up.
+/// Whether a row still waits for its Sent copy though its hour is up.
 fn wait_expired(row: &EmailRequestRow, now: i64) -> bool {
     row.state == "waiting_sent" && now - row.first_seen_at > SENT_WAIT_MS
 }
@@ -715,7 +715,7 @@ impl Run<'_> {
 
     /// Finish what an earlier run left open. Returns the rows to research
     /// again: those a run was cut off in, while they have tries left.
-    async fn finish_open(&mut self, now: i64) -> Result<Vec<EmailRequestRow>, String> {
+    async fn finish_open(&mut self) -> Result<Vec<EmailRequestRow>, String> {
         let run_id = Some(self.ctx.run_id);
         let mut again = Vec::new();
         for mut row in self.db().email_requests_open(self.ctx.job.id)? {
@@ -757,7 +757,17 @@ impl Run<'_> {
                     )
                     .await?;
                 }
-            } else if wait_expired(&row, now) {
+            }
+        }
+        Ok(again)
+    }
+
+    /// Ignore the requests whose hour is up and that the scan didn't meet.
+    /// One it met was looked up in Sent once more, however old, and sorted by
+    /// that.
+    fn ignore_expired(&mut self, now: i64) -> Result<(), String> {
+        for row in self.db().email_requests_open(self.ctx.job.id)? {
+            if row.claimed_at.is_none() && wait_expired(&row, now) {
                 self.update(
                     row.id,
                     EmailRequestPatch {
@@ -769,7 +779,7 @@ impl Run<'_> {
                 self.counts.ignored += 1;
             }
         }
-        Ok(again)
+        Ok(())
     }
 
     /// The thread a request belongs to: an earlier request's, when it replies
@@ -946,7 +956,7 @@ impl Run<'_> {
     /// The Check stage: the rows to research, oldest first.
     async fn check(&mut self) -> Result<Vec<EmailRequestRow>, String> {
         let now = now_ms();
-        let mut to_research = self.finish_open(now).await?;
+        let mut to_research = self.finish_open().await?;
         // From when the job was made at the earliest: older mail is never answered.
         let since_ms = self.ctx.job.created_at.max(now - SCAN_WINDOW_MS);
         let mut candidates = self
@@ -969,6 +979,7 @@ impl Run<'_> {
                 to_research.push(claimed);
             }
         }
+        self.ignore_expired(now)?;
         if self.counts.waiting > 0 {
             self.check_log.push(format!(
                 "{} waiting for a copy in Sent.",

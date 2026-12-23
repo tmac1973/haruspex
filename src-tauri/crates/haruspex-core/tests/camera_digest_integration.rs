@@ -264,6 +264,35 @@ async fn leads_with_flagged_entries_and_stores_the_digest() {
 }
 
 #[tokio::test]
+async fn a_flagged_entry_leads_however_many_came_after_it() {
+    let (h, _) = harness(vec![], digest_reply()).await;
+    let flag = |caption: &str, minutes_ago| {
+        let id = log_event(&h, "porch", caption, minutes_ago);
+        h.db.set_camera_event_judgement(id, Some(caption), AlertLevel::Urgent, "A window broke")
+            .unwrap();
+        id
+    };
+    flag("Glass on the floor", 1000);
+    let dismissed = flag("A ball in the hedge", 990);
+    h.db.dismiss_camera_event(dismissed, "", now_ms()).unwrap();
+    for i in 0..200 {
+        log_event(&h, "porch", "A car passes", 900 - i);
+    }
+
+    let job = digest_job(&h, json!({ "period": "last_24h" }));
+    let run = run_job(&h, job).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let prompt = h.llm.prompt(0);
+    let (flagged, rest) = prompt.split_once("Camera log for Porch").unwrap();
+    assert!(flagged.starts_with("Flagged entries"));
+    assert!(flagged.contains("Glass on the floor"));
+    assert!(!rest.contains("Glass on the floor"));
+    assert!(!prompt.contains("A ball in the hedge"));
+    assert_eq!(run.steps[0].output.as_deref(), Some("- Porch: 201 entries"));
+}
+
+#[tokio::test]
 async fn ends_an_empty_period_with_no_model_call_and_no_email() {
     let (h, sent) = harness(vec![], Reply::Error).await;
     // Older than the period.
