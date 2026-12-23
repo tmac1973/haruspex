@@ -20,14 +20,25 @@ use super::body::{self, Content};
 use super::parser::NormalizedMessage;
 use super::parts::{self, PartRef};
 use super::provider::TlsMode;
+use super::text::starts_with_ignoring_case;
 
 /// The limit on each SMTP exchange.
 const SMTP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The limit on a whole send or test. lettre's own timeout covers each
+/// The limit on a whole send or test, before the time a message's size adds
+/// ([`upload_time`]). lettre's own timeout covers each
 /// exchange but not the wait for the server's greeting, so a server that
 /// accepts and never speaks is caught here.
 const CALL_LIMIT: Duration = Duration::from_secs(45);
+
+/// The slowest upload a message is given time for, in bytes a second: about
+/// 0.5 Mbit/s.
+const SLOWEST_UPLOAD: u64 = 64 * 1024;
+
+/// How long `bytes` may take to reach a server.
+pub fn upload_time(bytes: usize) -> Duration {
+    Duration::from_millis(bytes as u64 * 1000 / SLOWEST_UPLOAD)
+}
 
 /// How much of the original a reply quotes.
 const QUOTE_MAX_CHARS: usize = 8_000;
@@ -174,6 +185,20 @@ async fn bounded<T>(
     }
 }
 
+/// Hand `message`, `size` bytes long, to the server within `limit` and the
+/// time its upload may take.
+async fn deliver(
+    t: &AsyncSmtpTransport<Tokio1Executor>,
+    host: &str,
+    limit: Duration,
+    message: Message,
+    size: usize,
+) -> Result<(), String> {
+    bounded(host, limit + upload_time(size), t.send(message))
+        .await
+        .map(|_| ())
+}
+
 fn require_sending(account: &EmailAccount) -> Result<(), String> {
     if !account.send_enabled {
         return Err(format!(
@@ -220,7 +245,7 @@ pub async fn send_message(account: &EmailAccount, msg: &OutgoingMessage) -> Resu
     let message = build_message(&account, msg, &message_id)?;
     let raw = message.formatted();
     let t = transport(&account)?;
-    bounded(&account.smtp_host, CALL_LIMIT, t.send(message)).await?;
+    deliver(&t, &account.smtp_host, CALL_LIMIT, message, raw.len()).await?;
     Ok(Sent { message_id, raw })
 }
 
@@ -248,7 +273,7 @@ pub async fn send_built_with_id(
     let message = build(&account.email_address, &message_id)?;
     let raw = message.formatted();
     let t = transport(&account)?;
-    bounded(&account.smtp_host, CALL_LIMIT, t.send(message)).await?;
+    deliver(&t, &account.smtp_host, CALL_LIMIT, message, raw.len()).await?;
     Ok(Sent { message_id, raw })
 }
 
@@ -278,7 +303,7 @@ fn same_address(a: &str, b: &str) -> bool {
 /// "Re: " once.
 pub fn reply_subject(subject: &str) -> String {
     let s = subject.trim();
-    if s.len() >= 3 && s[..3].eq_ignore_ascii_case("re:") {
+    if starts_with_ignoring_case(s, "re:") {
         s.to_string()
     } else {
         format!("Re: {s}")
@@ -314,10 +339,9 @@ pub fn reply_context(original: &NormalizedMessage, own: &str) -> ReplyContext {
     }
 
     // "2026-04-07T10:14:00Z" → "2026-04-07 10:14 UTC".
-    let when = if original.date.len() >= 16 {
-        format!("{} UTC", original.date[..16].replace('T', " "))
-    } else {
-        original.date.clone()
+    let when = match original.date.get(..16) {
+        Some(minute) => format!("{} UTC", minute.replace('T', " ")),
+        None => original.date.clone(),
     };
     let who = if original.from_name.is_empty() {
         original.from_email.clone()
@@ -444,6 +468,19 @@ mod tests {
     }
 
     #[test]
+    fn a_subject_may_start_with_any_character() {
+        assert_eq!(reply_subject("🚲 Bikes"), "Re: 🚲 Bikes");
+        assert_eq!(
+            reply_subject("Geänderte Rechnung"),
+            "Re: Geänderte Rechnung"
+        );
+        assert_eq!(reply_subject("é"), "Re: é");
+        let mut o = original();
+        o.subject = "🚲 Bikes".into();
+        assert_eq!(reply_context(&o, "me@example.com").subject, "Re: 🚲 Bikes");
+    }
+
+    #[test]
     fn a_reply_goes_to_the_sender_and_reply_all_leaves_the_user_out() {
         let c = reply_context(&original(), "me@example.com");
         assert_eq!(c.to, vec!["alice@example.com"]);
@@ -533,6 +570,62 @@ mod tests {
         let data = server.await.unwrap();
         assert!(data.contains("Message-ID: <id@example.com>"), "{data}");
         assert!(data.contains("To: alice@example.com"), "{data}");
+    }
+
+    #[test]
+    fn the_largest_message_has_time_on_a_slow_upload() {
+        // 18 MB of files, encoded, at 1 Mbit/s.
+        assert!(CALL_LIMIT + upload_time(25_000_000) > Duration::from_secs(200));
+        assert_eq!(upload_time(500), Duration::from_millis(7));
+    }
+
+    #[tokio::test]
+    async fn a_message_has_longer_the_larger_it_is() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Takes the message, then as long as a slow upload would to accept it.
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(b"220 fake ESMTP\r\n").await.unwrap();
+            let mut buf = vec![0u8; 64 * 1024];
+            let (mut in_data, mut tail) = (false, Vec::new());
+            loop {
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let reply: &[u8] = if in_data {
+                    tail.extend_from_slice(&buf[..n]);
+                    if !tail.ends_with(b"\r\n.\r\n") {
+                        continue;
+                    }
+                    in_data = false;
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    b"250 queued\r\n"
+                } else if buf.starts_with(b"EHLO") {
+                    b"250-fake\r\n250 AUTH PLAIN LOGIN\r\n"
+                } else if buf.starts_with(b"AUTH") {
+                    b"235 ok\r\n"
+                } else if buf.starts_with(b"DATA") {
+                    in_data = true;
+                    b"354 go\r\n"
+                } else {
+                    b"250 ok\r\n"
+                };
+                sock.write_all(reply).await.unwrap();
+            }
+        });
+        let account = sample_account();
+        let t = build_transport("127.0.0.1", port, Tls::None, &account);
+        let mut d = draft();
+        d.body = "A line of the message.\n".repeat(10_000);
+        let m = build_message(&account, &d, "id@example.com").unwrap();
+        let size = m.formatted().len();
+        deliver(&t, "127.0.0.1", Duration::from_millis(300), m, size)
+            .await
+            .unwrap();
+        server.abort();
     }
 
     #[tokio::test]

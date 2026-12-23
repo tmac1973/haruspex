@@ -53,6 +53,24 @@
 		});
 	}
 
+	/** As Rust orders a page. Dates are RFC 3339 in UTC, or empty. */
+	function newestFirst(list: EmailListing[]): EmailListing[] {
+		return list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+	}
+
+	/**
+	 * The handle the next page starts below: the lowest UID (`validity:uid`).
+	 * Not the last row, which has the oldest date: an old message moved back
+	 * into the inbox gets the newest UID.
+	 */
+	function lowestHandle(): string | undefined {
+		const uid = (m: EmailListing) => Number(m.messageId.split(':').at(-1));
+		return messages.reduce<EmailListing | undefined>(
+			(low, m) => (low && uid(low) <= uid(m) ? low : m),
+			undefined
+		)?.messageId;
+	}
+
 	async function load(before?: string) {
 		const acct = account;
 		if (!acct) return;
@@ -68,7 +86,7 @@
 				controller.signal
 			);
 			if (controller.signal.aborted) return;
-			messages = before ? [...messages, ...page] : page;
+			messages = before ? newestFirst([...messages, ...page]) : page;
 			more = page.length >= PAGE;
 		} catch (e) {
 			if (!controller.signal.aborted) error = `Couldn't list the inbox: ${errMessage(e)}`;
@@ -233,11 +251,7 @@
 			{:else if messages.length === 0 && !error}
 				<p class="muted">The inbox is empty.</p>
 			{:else if more}
-				<button
-					type="button"
-					class="btn more"
-					onclick={() => void load(messages[messages.length - 1]?.messageId)}
-				>
+				<button type="button" class="btn more" onclick={() => void load(lowestHandle())}>
 					Show more
 				</button>
 			{/if}

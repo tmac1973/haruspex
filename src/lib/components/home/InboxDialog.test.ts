@@ -87,4 +87,29 @@ describe('InboxDialog', () => {
 		await waitFor(() => expect(row.closest('li')?.classList.contains('unread')).toBe(true));
 		warn.mockRestore();
 	});
+
+	it('shows every older message when an old one was moved back into the inbox', async () => {
+		// UIDs 1 to 60 an hour apart; the newest UID belongs to a message from 2020.
+		const inbox = Array.from({ length: 60 }, (_, i) => ({
+			...listing(i + 1, true),
+			date: new Date(Date.UTC(2026, 10, 1, i)).toISOString()
+		}));
+		inbox[59].date = '2020-01-01T00:00:00.000Z';
+		// As Rust pages: the newest 50 UIDs below the handle, then by date.
+		m.emailCall.mockImplementation(async (_command: string, args: { before?: string }) => {
+			const below = args.before ? Number(args.before.split(':')[1]) : Infinity;
+			return inbox
+				.filter((_, i) => i + 1 < below)
+				.slice(-50)
+				.sort((a, b) => b.date.localeCompare(a.date));
+		});
+		openInbox(['w']);
+		render(InboxDialog);
+		await fireEvent.click(await screen.findByText('Show more'));
+		const rows = () =>
+			screen.getAllByRole('button', { name: /^Open Message/ }).map((b) => b.ariaLabel);
+		await waitFor(() => expect(rows()).toHaveLength(60));
+		expect(rows()[0]).toBe('Open Message 59');
+		expect(rows().slice(-2)).toEqual(['Open Message 1', 'Open Message 60']);
+	});
 });
