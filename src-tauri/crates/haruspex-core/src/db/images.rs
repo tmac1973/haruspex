@@ -20,10 +20,26 @@
 
 use super::*;
 use rusqlite::params;
+use std::collections::HashSet;
 
 /// Every column an [`ImageRow`] read needs, in the order [`read_image`] wants.
 const IMAGE_COLUMNS: &str = "hash, source_url, source, mime, width, height, bytes, \
      license, attribution, description_url, embeddable, created_at, last_used_at";
+
+/// The tables [`UserDb::hashes_in_saved_text`] leaves out: the caches' own
+/// rows and links, and copies of other tables' text.
+const NOT_SAVED_TEXT: &[&str] = &[
+    "audio",
+    "code_session_audio",
+    "code_session_images",
+    "conversation_audio",
+    "conversation_images",
+    "image_urls",
+    "images",
+    "messages_fts",
+    "notebook_embeddings",
+    "notebooks_fts",
+];
 
 /// One cached image: the bytes' identity, where it came from, and what may be
 /// done with it.
@@ -79,20 +95,27 @@ impl UserDb {
     /// the eligibility rules when it was first fetched, so an old conversation
     /// can render it again without re-deriving that permission. A miss proves
     /// nothing, which is why rehydration never falls through to a fetch.
+    ///
+    /// The row comes back under the URL asked for, which is how callers match
+    /// it to the message, also when the bytes were first seen at another.
     pub fn image_by_source_url(&self, source_url: &str) -> Result<Option<ImageRow>, String> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {IMAGE_COLUMNS} FROM images WHERE source_url = ?1"
+                "SELECT {IMAGE_COLUMNS} FROM images
+                 WHERE source_url = ?1
+                    OR hash = (SELECT hash FROM image_urls WHERE source_url = ?1)
+                 ORDER BY source_url = ?1 DESC LIMIT 1"
             ))
             .map_err(|e| format!("Failed to prepare image lookup: {}", e))?;
         let mut rows = stmt
             .query_map(params![source_url], read_image)
             .map_err(|e| format!("Failed to query image: {}", e))?;
         match rows.next() {
-            Some(row) => Ok(Some(
-                row.map_err(|e| format!("Failed to read image: {}", e))?,
-            )),
+            Some(row) => Ok(Some(ImageRow {
+                source_url: source_url.to_string(),
+                ..row.map_err(|e| format!("Failed to read image: {}", e))?
+            })),
             None => Ok(None),
         }
     }
@@ -105,7 +128,8 @@ impl UserDb {
     /// REPLACE` so the *first* provenance wins: if the same photograph arrives
     /// once from Commons with a licence and once scraped from a blog with
     /// none, keeping the first preserves the attribution rather than
-    /// overwriting it with the poorer record.
+    /// overwriting it with the poorer record. The second URL is kept beside it
+    /// (`image_urls`), so the chat that showed it can find the picture again.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_image(&self, image: &ImageRow) -> Result<(), String> {
         let now = chrono_now();
@@ -132,6 +156,12 @@ impl UserDb {
             ],
         )
         .map_err(|e| format!("Failed to insert image: {}", e))?;
+        conn.execute(
+            "INSERT OR REPLACE INTO image_urls (source_url, hash)
+             SELECT ?1, hash FROM images WHERE hash = ?2 AND source_url <> ?1",
+            params![image.source_url, image.hash],
+        )
+        .map_err(|e| format!("Failed to keep the image's other address: {}", e))?;
         Ok(())
     }
 
@@ -283,6 +313,47 @@ impl UserDb {
             .map_err(|e| format!("Failed to scan orphans: {}", e))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| format!("Failed to read orphan row: {}", e))
+    }
+
+    /// Those of `hashes` that the user's saved text still names: a message, a
+    /// Code session's thread, a job's report, a card.
+    ///
+    /// The links that keep a cached picture or sound are made as it is stored
+    /// or shown, and one can be missing: a file sent from a browser has none
+    /// until its message is next shown. A sweep asks here before it deletes.
+    /// It reads the whole file's text once, whatever the number of hashes.
+    pub fn hashes_in_saved_text(&self, hashes: &[String]) -> Result<HashSet<String>, String> {
+        let fail = |e: rusqlite::Error| format!("Failed to look for files still in use: {e}");
+        let wanted: HashSet<&[u8]> = hashes.iter().map(|h| h.as_bytes()).collect();
+        let mut named = HashSet::new();
+        if wanted.is_empty() {
+            return Ok(named);
+        }
+        let conn = self.conn();
+        for table in split::USER_TABLES {
+            if NOT_SAVED_TEXT.contains(table) {
+                continue;
+            }
+            let mut stmt = conn
+                .prepare(&format!("SELECT * FROM \"{table}\""))
+                .map_err(fail)?;
+            let columns = stmt.column_count();
+            let mut rows = stmt.query([]).map_err(fail)?;
+            while let Some(row) = rows.next().map_err(fail)? {
+                for i in 0..columns {
+                    let rusqlite::types::ValueRef::Text(text) = row.get_ref(i).map_err(fail)?
+                    else {
+                        continue;
+                    };
+                    for run in text.split(|b| !b.is_ascii_hexdigit()) {
+                        for hash in run.windows(64).filter(|w| wanted.contains(w)) {
+                            named.insert(String::from_utf8_lossy(hash).into_owned());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(named)
     }
 
     /// Every cached hash, for reconciling the table against the files on disk.

@@ -671,53 +671,19 @@ pub fn run() {
             // without releasing or heartbeating.
             inference_queue::spawn_lease_sweeper(app.handle().clone());
 
-            // Reclaim cached images no conversation references any more.
-            // Deleting a conversation cascades its `conversation_images` rows
-            // away but cannot free the bytes — the delete path knows nothing
-            // about the cache directory — so the sweep collects them here, on
-            // the next launch. Off the main thread: it touches the filesystem
-            // and must never delay the window appearing.
+            // Old notebook Trash, and files nothing refers to any more: a
+            // deleted chat's pictures, say, which the delete itself leaves on
+            // disk. Off the main thread: it touches the filesystem and must
+            // never delay the window appearing.
             {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     let user = handle.state::<haruspex_core::db::UserDb>();
-                    match image_cache::cache_dir(&handle) {
+                    match app_paths::data_dir(&handle) {
                         Ok(dir) => {
-                            if let Err(e) = image_cache::sweep_orphans(&user, &dir) {
-                                log::warn!("image cache sweep failed: {}", e);
-                            }
+                            haruspex_services::housekeeping::run(&user, &dir, time_util::now_ms())
                         }
-                        Err(e) => log::warn!("image cache dir unavailable: {}", e),
-                    }
-                    // Notebook Trash older than 30 days, then the files
-                    // nothing refers to any more.
-                    if let Err(e) = user.purge_notebook_trash(time_util::now_ms()) {
-                        log::warn!("notebook trash purge failed: {}", e);
-                    }
-                    match notebook_files::dir(&handle) {
-                        Ok(dir) => {
-                            if let Err(e) = notebook_files::sweep(&user, &dir) {
-                                log::warn!("notebook file sweep failed: {}", e);
-                            }
-                        }
-                        Err(e) => log::warn!("notebook file dir unavailable: {}", e),
-                    }
-                    match notebook_files::work::root(&handle) {
-                        Ok(root) => {
-                            if let Err(e) = notebook_files::work::sweep(&user, &root) {
-                                log::warn!("notebook work folder sweep failed: {}", e);
-                            }
-                        }
-                        Err(e) => log::warn!("notebook work folder unavailable: {}", e),
-                    }
-                    match audio_cache::cache_dir(&handle) {
-                        Ok(dir) => {
-                            let now = time_util::now_ms();
-                            if let Err(e) = audio_cache::sweep_orphans(&user, &dir, now) {
-                                log::warn!("audio cache sweep failed: {}", e);
-                            }
-                        }
-                        Err(e) => log::warn!("audio cache dir unavailable: {}", e),
+                        Err(e) => log::warn!("startup housekeeping skipped: {}", e),
                     }
                 });
                 let srv_app = app.handle().clone();

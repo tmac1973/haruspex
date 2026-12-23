@@ -111,9 +111,12 @@ pub fn evict_to_cap(db: &UserDb, dir: &Path) -> Result<(), String> {
 ///
 /// Run at startup and after a conversation is deleted. The `ON DELETE CASCADE`
 /// on `conversation_images` unlinks; this is what actually frees the bytes,
-/// and it is what makes "delete the chat, delete its images" true.
+/// and it is what makes "delete the chat, delete its images" true. A picture
+/// with no link that some saved text still names is kept.
 pub fn sweep_orphans(db: &UserDb, dir: &Path) -> Result<(), String> {
-    let orphans = db.unreferenced_image_hashes()?;
+    let mut orphans = db.unreferenced_image_hashes()?;
+    let named = db.hashes_in_saved_text(&orphans)?;
+    orphans.retain(|hash| !named.contains(hash));
     if !orphans.is_empty() {
         debug!("sweeping {} unreferenced images", orphans.len());
         blob_cache::remove_files(dir, &orphans, "image");

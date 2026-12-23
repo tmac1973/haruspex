@@ -3787,6 +3787,7 @@ dependencies = [
  "haruspex-services",
  "libc",
  "log",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

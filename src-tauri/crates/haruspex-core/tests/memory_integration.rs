@@ -635,6 +635,119 @@ async fn a_users_extraction_says_whose_memory_changed() {
     assert_eq!(whose, vec![Some("ann".to_string())]);
 }
 
+/// Two facts about one memory in one pass: the review writes each rewrite
+/// from the memory it was shown, so the second is judged again.
+#[tokio::test]
+async fn two_facts_about_one_memory_are_both_kept() {
+    let candidates = json!([
+        { "content": "Is building Haruspex in Tauri.", "category": "project" },
+        { "content": "Builds Haruspex, a Tauri desktop app.", "category": "project" }
+    ]);
+    let (base_url, recorded) = spawn_memory_llm(extraction_model(candidates, |review| {
+        let id = shown_id(review, "  - [");
+        if review.contains("NEW FACT 2") {
+            json!({ "decisions": [
+                { "fact": 1, "action": "update", "memory_id": id,
+                  "content": "Is building Haruspex in Tauri, on Linux." },
+                { "fact": 2, "action": "update", "memory_id": id,
+                  "content": "Is building Haruspex, a Tauri desktop app." }
+            ]})
+        } else {
+            assert!(review.contains("in Tauri, on Linux."), "{review}");
+            json!({ "decisions": [
+                { "fact": 1, "action": "update", "memory_id": id,
+                  "content": "Is building Haruspex in Tauri, a desktop app on Linux." }
+            ]})
+        }
+    }))
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
+    store(&f.user, &embedder, "Is building Haruspex.", "extracted");
+    save_exchanges(&f.user, "conv-two", 2);
+
+    let result = extract_memories(
+        &f.core,
+        descriptor(base_url, 32_768),
+        None,
+        "conv-two",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!((result.added, result.merged), (0, 2), "{result:?}");
+    let all = f.user.list_memories(0, 10, None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        all[0].content,
+        "Is building Haruspex in Tauri, a desktop app on Linux."
+    );
+    // The extraction, the review, and the second fact's own.
+    assert_eq!(recorded.lock().unwrap().len(), 3);
+}
+
+/// An edit while the model reads the chat: what is written after it takes
+/// the old messages' places, and is still read.
+#[tokio::test]
+async fn an_edit_during_a_pass_leaves_the_new_messages_to_read() {
+    let chat: Arc<Mutex<Option<haruspex_core::db::UserDb>>> = Arc::default();
+    let edited = chat.clone();
+    let (base_url, _) = spawn_memory_llm(move |_| {
+        let user = edited.lock().unwrap().clone().unwrap();
+        user.truncate_messages("conv-e", 0).unwrap();
+        sse_tool("x1", "submit_memories", json!({ "memories": [] }))
+    })
+    .await;
+    let f = fixture(base_url.clone(), 32_768, Some(extraction_embedder()));
+    *chat.lock().unwrap() = Some(f.user.clone());
+    save_exchanges(&f.user, "conv-e", 4);
+    let run = || {
+        extract_memories(
+            &f.core,
+            descriptor(base_url.clone(), 32_768),
+            None,
+            "conv-e",
+            CancellationToken::new(),
+        )
+    };
+    run().await;
+    save_exchanges(&f.user, "conv-e", 2);
+    assert_eq!(run().await.skipped, None, "the new messages were read");
+}
+
+/// A server that answers 200 and then fails, or says nothing, is a failed
+/// pass; a model that answers in words found nothing.
+#[tokio::test]
+async fn a_model_that_fails_midway_leaves_the_chat_to_read_again() {
+    for (reply, skipped, mark) in [
+        (
+            "data: {\"error\":{\"message\":\"model crashed\"}}\n\n".to_string(),
+            Some(ExtractionSkip::Failed),
+            -1,
+        ),
+        (
+            "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n".to_string(),
+            Some(ExtractionSkip::Failed),
+            -1,
+        ),
+        (sse_text("Nothing worth keeping."), None, 4),
+    ] {
+        let (base_url, _) = spawn_memory_llm(move |_| reply.clone()).await;
+        let f = fixture(base_url.clone(), 32_768, Some(extraction_embedder()));
+        save_exchanges(&f.user, "conv-s", 2);
+        let result = extract_memories(
+            &f.core,
+            descriptor(base_url, 32_768),
+            None,
+            "conv-s",
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(result.skipped, skipped);
+        let cursor = f.user.get_memory_cursor("conv-s").unwrap();
+        assert_eq!(cursor.memory_extracted_to, mark);
+    }
+}
+
 #[tokio::test]
 async fn a_failed_review_stores_the_facts_as_new() {
     let candidates =

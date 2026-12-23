@@ -14,6 +14,7 @@
 //! repeat threshold. A memory the user saved themselves (`origin: explicit`)
 //! is never rewritten.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -39,6 +40,9 @@ pub const MIN_NEW_MESSAGES: usize = 4;
 /// Transcript ceiling, in characters: roughly 6k tokens, so a long
 /// unextracted backlog cannot build a prompt that overflows.
 pub const MAX_TRANSCRIPT_CHARS: usize = 24_000;
+/// What one message may take of a transcript that doesn't all fit, so that a
+/// very long answer leaves room for what the user said before it.
+const MAX_LONG_MESSAGE_CHARS: usize = MAX_TRANSCRIPT_CHARS / 4;
 pub use crate::memory_embedder::DEDUPE_THRESHOLD;
 /// Stored memories at least this alike are shown to the model to judge.
 pub const REVIEW_SIMILARITY: f32 = 0.7;
@@ -89,6 +93,7 @@ pub fn stored_text(content: &str) -> String {
 /// One message as the extraction prompt sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptMessage {
+    pub id: i64,
     pub role: String,
     pub content: String,
     pub sort_order: i64,
@@ -105,6 +110,7 @@ pub fn collect_new_turns(messages: &[DbMessage], extracted_to: i64) -> Vec<Trans
         .filter(|m| m.sort_order > extracted_to)
         .filter(|m| m.role == "user" || m.role == "assistant")
         .map(|m| TranscriptMessage {
+            id: m.id,
             role: m.role.clone(),
             content: stored_text(&m.content),
             sort_order: m.sort_order,
@@ -113,20 +119,44 @@ pub fn collect_new_turns(messages: &[DbMessage], extracted_to: i64) -> Vec<Trans
         .collect()
 }
 
-/// Render the slice as a transcript, keeping the NEWEST messages when it does
-/// not all fit — the recent end is where a standing fact is most likely to
-/// have been stated, and the older end will have been offered to an earlier
-/// pass.
+/// `line` as its beginning and end, when it is over `max` characters.
+fn shortened(line: String, max: usize) -> String {
+    const CUT: &str = " […] ";
+    let len = line.chars().count();
+    if len <= max {
+        return line;
+    }
+    let half = (max - CUT.chars().count()) / 2;
+    let head: String = line.chars().take(half).collect();
+    let tail: String = line.chars().skip(len - half).collect();
+    format!("{head}{CUT}{tail}")
+}
+
+/// Render the slice as a transcript. When it does not all fit, its long
+/// messages are shortened, and then the NEWEST are kept — the recent end is
+/// where a standing fact is most likely to have been stated, and the older
+/// end will have been offered to an earlier pass.
 pub fn render_transcript(messages: &[TranscriptMessage]) -> String {
+    let all: Vec<String> = messages
+        .iter()
+        .map(|m| {
+            let (who, content) = if m.role == "user" {
+                ("User", typed_text(&m.content))
+            } else {
+                ("Assistant", m.content.as_str())
+            };
+            format!("{who}: {}", content.trim())
+        })
+        .collect();
+    let fits = all.iter().map(|l| l.chars().count()).sum::<usize>() <= MAX_TRANSCRIPT_CHARS;
     let mut lines: Vec<String> = Vec::new();
     let mut total = 0usize;
-    for m in messages.iter().rev() {
-        let (who, content) = if m.role == "user" {
-            ("User", typed_text(&m.content))
+    for line in all.into_iter().rev() {
+        let line = if fits {
+            line
         } else {
-            ("Assistant", m.content.as_str())
+            shortened(line, MAX_LONG_MESSAGE_CHARS)
         };
-        let line = format!("{who}: {}", content.trim());
         let len = line.chars().count();
         if total + len > MAX_TRANSCRIPT_CHARS {
             break;
@@ -336,7 +366,14 @@ async fn run_forced_tool(
         )
         .await
         .map_err(|e| e.to_string())?;
-    Ok(forced_tool_args(&res.messages, &name))
+    let args = forced_tool_args(&res.messages, &name);
+    // A model server that fails partway ends the turn with no call and no
+    // words. That is not a model that found nothing: it says so in one or the
+    // other.
+    if args.is_none() && res.final_answer.trim().is_empty() {
+        return Err("the model gave no answer".into());
+    }
+    Ok(args)
 }
 
 /// Run one extraction pass over a conversation's unextracted turns.
@@ -384,7 +421,9 @@ pub async fn extract_memories(
     if fresh.len() < MIN_NEW_MESSAGES {
         return ExtractionResult::skipped(ExtractionSkip::TooShort);
     }
-    let high_water = fresh.iter().map(|m| m.sort_order).max().unwrap_or(-1);
+    let Some(last_read) = fresh.iter().max_by_key(|m| m.sort_order).map(|m| m.id) else {
+        return ExtractionResult::skipped(ExtractionSkip::TooShort);
+    };
 
     let args = match run_forced_tool(
         core,
@@ -431,8 +470,10 @@ pub async fn extract_memories(
 
     // Only now: a crash before this point re-reads the same turns next time,
     // which dedupe absorbs. A failure here means the same.
-    if let Err(e) = user.set_memory_extracted_to(conversation_id, high_water) {
-        log::warn!("memory extraction: advancing the watermark failed: {e}");
+    match user.mark_memory_read(conversation_id, last_read) {
+        Ok(true) => {}
+        Ok(false) => log::info!("memory extraction: the chat changed while it was read"),
+        Err(e) => log::warn!("memory extraction: advancing the watermark failed: {e}"),
     }
     log::info!(
         "memory extraction pass: {} added, {} deduped, {} merged",
@@ -547,8 +588,43 @@ fn add_candidate(
 
 /// Judge the candidates that read like stored memories, and act on it. If
 /// the review fails they are stored as new.
+///
+/// The review writes each update from the stored memory it was shown. When two
+/// facts update one memory, the second's rewrite doesn't hold the first, so
+/// that fact is judged again beside the memory as it now is.
 #[allow(clippy::too_many_arguments)]
 async fn apply_review(
+    core: &HaruspexCore,
+    user: &UserDb,
+    embedder: &Arc<dyn MemoryEmbedder>,
+    model: &str,
+    descriptor: BackendDescriptor,
+    mut items: Vec<ReviewItem>,
+    conversation_id: &str,
+    cancel: CancellationToken,
+    result: &mut ExtractionResult,
+) {
+    // Each round settles at least its first fact.
+    while !items.is_empty() {
+        items = review_round(
+            core,
+            user,
+            embedder,
+            model,
+            descriptor.clone(),
+            items,
+            conversation_id,
+            cancel.clone(),
+            result,
+        )
+        .await;
+    }
+}
+
+/// One review of `items`; the facts to judge again, whose memory another fact
+/// in this round rewrote.
+#[allow(clippy::too_many_arguments)]
+async fn review_round(
     core: &HaruspexCore,
     user: &UserDb,
     embedder: &Arc<dyn MemoryEmbedder>,
@@ -558,7 +634,7 @@ async fn apply_review(
     conversation_id: &str,
     cancel: CancellationToken,
     result: &mut ExtractionResult,
-) {
+) -> Vec<ReviewItem> {
     let decisions = match run_forced_tool(
         core,
         descriptor,
@@ -577,9 +653,12 @@ async fn apply_review(
             vec![Decision::New; items.len()]
         }
     };
-    for (item, decision) in items.iter().zip(decisions) {
+    let mut rewritten: HashMap<String, String> = HashMap::new();
+    let mut again = Vec::new();
+    for (item, decision) in items.into_iter().zip(decisions) {
         let now = now_ms();
         match decision {
+            Decision::Update { id, .. } if rewritten.contains_key(&id) => again.push(item),
             Decision::Same { id } => match user.touch_memory(&id, now) {
                 Ok(()) => result.deduped += 1,
                 Err(e) => log::warn!("memory extraction: touch failed: {e}"),
@@ -596,7 +675,10 @@ async fn apply_review(
                     .update_memory_content(&id, &content, &vector, model)
                     .and_then(|_| user.touch_memory(&id, now));
                 match updated {
-                    Ok(()) => result.merged += 1,
+                    Ok(()) => {
+                        result.merged += 1;
+                        rewritten.insert(id, content);
+                    }
                     Err(e) => log::warn!("memory extraction: update failed: {e}"),
                 }
             }
@@ -610,6 +692,12 @@ async fn apply_review(
             ),
         }
     }
+    for neighbor in again.iter_mut().flat_map(|item| &mut item.neighbors) {
+        if let Some(content) = rewritten.get(&neighbor.memory.id) {
+            neighbor.memory.content = content.clone();
+        }
+    }
+    again
 }
 
 #[cfg(test)]
@@ -687,30 +775,46 @@ mod tests {
         assert_eq!(orders, vec![2, 5]);
     }
 
+    fn said(role: &str, content: &str) -> TranscriptMessage {
+        TranscriptMessage {
+            id: 0,
+            role: role.into(),
+            content: content.into(),
+            sort_order: 0,
+        }
+    }
+
     #[test]
     fn the_transcript_keeps_the_newest_messages() {
-        let long = "a".repeat(MAX_TRANSCRIPT_CHARS - 30);
-        let messages = vec![
-            TranscriptMessage {
-                role: "user".into(),
-                content: "the oldest".into(),
-                sort_order: 0,
-            },
-            TranscriptMessage {
-                role: "assistant".into(),
-                content: long.clone(),
-                sort_order: 1,
-            },
-            TranscriptMessage {
-                role: "user".into(),
-                content: "newest".into(),
-                sort_order: 2,
-            },
-        ];
+        let answer = "a".repeat(MAX_LONG_MESSAGE_CHARS - 100);
+        let mut messages = vec![said("user", "the oldest")];
+        for _ in 0..4 {
+            messages.push(said("assistant", &answer));
+        }
+        messages.push(said("assistant", &answer));
+        messages.push(said("user", "newest"));
         let t = render_transcript(&messages);
         assert!(t.starts_with("Assistant: aaa"));
         assert!(t.ends_with("\n\nUser: newest"));
         assert!(!t.contains("the oldest"));
+    }
+
+    #[test]
+    fn a_very_long_answer_leaves_room_for_what_the_user_said() {
+        let answer = format!("Opening. {} Closing.", "é".repeat(MAX_TRANSCRIPT_CHARS));
+        let t = render_transcript(&[
+            said("user", "I always use fish, not bash."),
+            said("assistant", &answer),
+        ]);
+        assert!(t.starts_with("User: I always use fish, not bash.\n\nAssistant: Opening. é"));
+        assert!(t.contains("é […] é"));
+        assert!(t.ends_with("é Closing."));
+        assert!(t.chars().count() < MAX_TRANSCRIPT_CHARS);
+
+        // One that fits beside the rest is shown whole.
+        let long = "b".repeat(MAX_TRANSCRIPT_CHARS / 2);
+        let t = render_transcript(&[said("user", &long), said("assistant", "Noted.")]);
+        assert!(t.contains(&long));
     }
 
     #[test]

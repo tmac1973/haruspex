@@ -103,9 +103,14 @@ impl UserDb {
         filter: Option<&str>,
     ) -> Result<Vec<MemoryMeta>, String> {
         let conn = self.conn();
-        let like = filter
-            .map(|f| format!("%{}%", f.trim()))
-            .filter(|f| f.len() > 2);
+        // The filter is text to find, so LIKE's own wildcards are escaped.
+        let like = filter.map(str::trim).filter(|f| !f.is_empty()).map(|f| {
+            let text = f
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            format!("%{text}%")
+        });
         // LEFT JOIN, not JOIN: a memory whose source conversation was deleted
         // must still be listed. It outlives its source by design, and a row
         // vanishing from the manager because the chat was cleared would leave
@@ -116,7 +121,7 @@ impl UserDb {
              {}
              ORDER BY m.created_at DESC LIMIT ?1 OFFSET ?2",
             if like.is_some() {
-                "WHERE m.content LIKE ?3"
+                "WHERE m.content LIKE ?3 ESCAPE '\\'"
             } else {
                 ""
             }
@@ -417,12 +422,32 @@ impl UserDb {
         Ok(())
     }
 
-    /// Advance the watermark, never retreat it.
+    /// Advance the watermark to the message `last_read`, never retreat it.
     ///
     /// Two extraction passes can overlap (an idle timer firing as the user
     /// switches away), and the later-finishing one may hold the older cursor.
     /// Taking the max means a stale writer cannot cause the same turns to be
     /// distilled again.
+    ///
+    /// The message is named by its id, which is never used twice: an edit or
+    /// a compact while the pass ran deletes it, and new messages take its
+    /// `sort_order`. The watermark then stays where that change left it, or
+    /// those would be skipped. Returns whether the message was still there.
+    pub fn mark_memory_read(&self, conversation_id: &str, last_read: i64) -> Result<bool, String> {
+        let conn = self.conn();
+        let n = conn
+            .execute(
+                "UPDATE conversations SET memory_extracted_to = MAX(memory_extracted_to, m.sort_order)
+                 FROM messages m
+                 WHERE conversations.id = ?1 AND m.id = ?2 AND m.conversation_id = ?1",
+                params![conversation_id, last_read],
+            )
+            .map_err(|e| format!("Memory watermark update failed: {}", e))?;
+        Ok(n > 0)
+    }
+
+    /// Put the watermark at `sort_order`, whatever messages there are.
+    #[cfg(test)]
     pub fn set_memory_extracted_to(
         &self,
         conversation_id: &str,
@@ -430,7 +455,7 @@ impl UserDb {
     ) -> Result<(), String> {
         let conn = self.conn();
         conn.execute(
-            "UPDATE conversations SET memory_extracted_to = MAX(memory_extracted_to, ?1)
+            "UPDATE conversations SET memory_extracted_to = ?1
              WHERE id = ?2",
             params![sort_order, conversation_id],
         )
