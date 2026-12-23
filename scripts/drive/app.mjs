@@ -1,6 +1,7 @@
 /**
  * The app under drive: the e2e build started through tauri-driver on a
- * private X display, its backend pointed at a model server, and the
+ * private X display (on macOS, launched directly on the desktop, since it
+ * carries its own WebDriver), its backend pointed at a model server, and the
  * operations `drive` offers on it. Everything a user would press is pressed
  * in the UI; `window.__haruspexDrive` (src/lib/e2e/driveHooks.ts) is only for
  * reading state and for things with no button.
@@ -15,7 +16,15 @@ import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { remote } from 'webdriverio';
+import { choose } from '../../e2e/app/helpers.mjs';
 import { killTestBuild } from '../../e2e/app/leftovers.mjs';
+import {
+	forgetKeychainEntries,
+	isMac,
+	MAC_CAPABILITIES,
+	webDriverEnv,
+	webDriverUp
+} from '../../e2e/app/macos.mjs';
 import { appBinary, E2E_ID, ROOT, STUB_PIDS } from '../../e2e/app/paths.mjs';
 import { seedSavedItems } from '../../e2e/app/storage.mjs';
 import { e2eDataDirs } from '../../e2e/app/wdio.conf.mjs';
@@ -198,7 +207,7 @@ export class App {
 		this.log = log;
 		/** This instance's XDG directories, or null for the usual ones. */
 		this.dirs = instanceDirs(opts.instance ?? null);
-		/** What this instance started: its display and tauri-driver. */
+		/** What this instance started: its display, and tauri-driver or (macOS) the app. */
 		this.own = [];
 		this.browser = null;
 		this.fake = null;
@@ -246,8 +255,7 @@ export class App {
 
 	/** The app's data directory (Tauri's app_data_dir) for this instance. */
 	appDataDir() {
-		const home = this.dirs?.XDG_DATA_HOME ?? process.env.XDG_DATA_HOME;
-		return join(home ?? join(process.env.HOME ?? '', '.local', 'share'), E2E_ID);
+		return this.dirs ? join(this.dirs.XDG_DATA_HOME, E2E_ID) : e2eDataDirs()[0];
 	}
 
 	/**
@@ -297,13 +305,17 @@ export class App {
 			? Object.values(this.dirs).map((d) => join(d, E2E_ID))
 			: e2eDataDirs();
 		if (!keep) for (const dir of dataDirs) rmSync(dir, { recursive: true, force: true });
+		if (!keep && isMac) forgetKeychainEntries();
 		if (!this.dirs) {
 			rmSync(STUB_PIDS, { recursive: true, force: true });
 			mkdirSync(STUB_PIDS, { recursive: true });
 		}
 
 		const env = { ...process.env, ...(this.dirs ?? {}), E2E_STUB_PIDS: STUB_PIDS };
-		if (!o.show) {
+		if (isMac) {
+			// No private display there: the window opens on the desktop.
+			this.log("on this Mac's desktop");
+		} else if (!o.show) {
 			env.DISPLAY = await startDisplay();
 			this.own.push(children.at(-1));
 			delete env.WAYLAND_DISPLAY;
@@ -319,11 +331,13 @@ export class App {
 
 		// Ports of our own, so a test run or another driver can't collide.
 		const port = await freePort();
-		const nativePort = await freePort();
-		const command = [
-			process.env.TAURI_DRIVER ?? 'tauri-driver',
-			...['--port', String(port), '--native-port', String(nativePort)]
-		];
+		const command = isMac
+			? [appBinary()]
+			: [
+					process.env.TAURI_DRIVER ?? 'tauri-driver',
+					...['--port', String(port), '--native-port', String(await freePort())]
+				];
+		if (isMac) Object.assign(env, webDriverEnv(port));
 		// One Haruspex runs per D-Bus session: a second would hand over to the
 		// first and exit. So a named instance gets a session of its own.
 		if (this.dirs) command.unshift('dbus-run-session', '--');
@@ -337,12 +351,12 @@ export class App {
 		driver.stdout.on('data', (d) => this.driverOut.push(d));
 		driver.stderr.on('data', (d) => this.driverOut.push(d));
 
-		await waitForPort(port, driver);
+		await (isMac ? webDriverUp(driver, port) : waitForPort(port, driver));
 		this.browser = await remote({
 			hostname: '127.0.0.1',
 			port,
 			logLevel: 'error',
-			capabilities: { 'tauri:options': { application: appBinary() } }
+			capabilities: isMac ? MAC_CAPABILITIES : { 'tauri:options': { application: appBinary() } }
 		});
 		await this.waitForHooks();
 
@@ -455,7 +469,7 @@ export class App {
 	/** Choose the option shown as `label` in the `<select>` that `selector` finds. */
 	async select(selector, label, nth) {
 		await this.exclusive(async (browser) => {
-			await (await this.#find(browser, selector, nth)).selectByVisibleText(label);
+			await choose(await this.#find(browser, selector, nth), label, browser);
 		});
 		return { selected: label };
 	}
@@ -1015,7 +1029,7 @@ export class App {
 				written.push('screenshot.png');
 			});
 		}
-		save('tauri-driver.log', Buffer.concat(this.driverOut));
+		save(isMac ? 'app.log' : 'tauri-driver.log', Buffer.concat(this.driverOut));
 		return errors.length ? { dir, files: written, errors } : { dir, files: written };
 	}
 

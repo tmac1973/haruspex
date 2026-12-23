@@ -27,6 +27,17 @@ Suites:
 - `e2e-app`, the real-app tests (`e2e/app/`): both machines. On the Mac the
   test build carries its own WebDriver, since Apple ships none for its web
   view.
+- `drive` (Mac): builds the e2e app, then drives it on your desktop: the
+  driver's self-test, and `drive live-pass` against a real model
+  (`docs/testing.md`). Results stay in `~/.haruspex-test/drive-out`.
+
+      DRIVE_BASE_URL=http://compute:3000 DRIVE_MODEL=<id> scripts/ci-runner/remote-test.sh mac drive
+
+  The server is one your Linux box reaches. macOS keeps an app off the local
+  network until someone answers its prompt, once per version of node, so the
+  Mac reaches the server on its own loopback (port 18765, or
+  `DRIVE_TUNNEL_PORT`) through the SSH connection.
+
 - `drive` (Windows): builds the e2e app, then runs `.remote-drive.ps1` from the
   tree, a script of `scripts/drive.mjs` passes against a real model. The
   `release-test` skill keeps one (`.claude/skills/release-test/`).

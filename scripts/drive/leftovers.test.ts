@@ -1,12 +1,19 @@
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { clearTestBuild } from '../../e2e/app/leftovers.mjs';
 
-/** Stand-ins for the test build: `sleep`, copied into a folder of our own. */
-describe.skipIf(process.platform !== 'linux')('clearTestBuild', () => {
+const isMac = process.platform === 'darwin';
+
+/**
+ * Stand-ins for the test build: `sleep` in a folder of our own. A copy on
+ * Linux, where a process is known by the file it runs. A link on macOS, where
+ * it is known by the path it was launched by, and which kills a copy of
+ * Apple's own binaries at once.
+ */
+describe.skipIf(process.platform !== 'linux' && !isMac)('clearTestBuild', () => {
 	const dirs: string[] = [];
 	afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
@@ -14,7 +21,8 @@ describe.skipIf(process.platform !== 'linux')('clearTestBuild', () => {
 		const dir = mkdtempSync(join(tmpdir(), 'haruspex-leftover-'));
 		dirs.push(dir);
 		const bin = join(dir, 'sleep');
-		copyFileSync('/usr/bin/sleep', bin);
+		if (isMac) symlinkSync('/bin/sleep', bin);
+		else copyFileSync('/usr/bin/sleep', bin);
 		const child = spawn(bin, [seconds]);
 		const exited = new Promise<string | null>((r) => child.once('exit', (_c, signal) => r(signal)));
 		return { dir, child, exited, up: new Promise((r) => child.once('spawn', r)) };

@@ -1,4 +1,5 @@
-/** Test-build processes that outlived the run that started them (Linux). */
+/** Test-build processes that outlived the run that started them (Linux and macOS). */
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readlinkSync } from 'node:fs';
 import { BIN_DIR } from './paths.mjs';
 
@@ -7,6 +8,14 @@ import { BIN_DIR } from './paths.mjs';
  * so only ever the test build's and never the user's Haruspex.
  */
 export function testBuildProcesses(dir = BIN_DIR) {
+	if (process.platform === 'darwin') {
+		// comm is the whole path a process was launched by, spaces and all.
+		return execFileSync('ps', ['-axwwo', 'pid=,comm='], { encoding: 'utf8' })
+			.split('\n')
+			.map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+			.filter((m) => m?.[2].startsWith(dir + '/'))
+			.map((m) => ({ pid: Number(m[1]), exe: m[2] }));
+	}
 	if (process.platform !== 'linux') return [];
 	const found = [];
 	for (const pid of readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
