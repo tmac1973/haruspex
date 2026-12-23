@@ -57,7 +57,7 @@ impl PreviewWatches {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn capturing() -> (PreviewWatches, Arc<Mutex<Vec<String>>>) {
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -69,9 +69,18 @@ mod tests {
         (w, got)
     }
 
-    /// Wait for the watcher thread to settle.
+    /// Wait for the first reload. macOS can take a second to report a change,
+    /// even on an idle machine, so the limit is far longer than it should need.
+    fn wait_for_reload(got: &Mutex<Vec<String>>) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while got.lock().unwrap().is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Long enough for a reload that shouldn't happen to show up.
     fn settle() {
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(1200));
     }
 
     #[test]
@@ -86,7 +95,7 @@ mod tests {
         w.watch("s1", &css);
 
         std::fs::write(&css, "a{color:red}").unwrap();
-        settle();
+        wait_for_reload(&got);
         assert_eq!(*got.lock().unwrap(), vec!["preview-s1".to_string()]);
 
         // The same bytes again, and a file the page never loaded: nothing.
