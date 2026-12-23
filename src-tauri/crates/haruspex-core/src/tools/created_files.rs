@@ -83,7 +83,7 @@ pub fn scope_for(profile: ToolModeProfile, session_id: &str) -> Option<String> {
 }
 
 /// The run id in a job turn's session id (`job-<job>-run-<run>`).
-fn job_run_of(session_id: &str) -> Option<i64> {
+pub(crate) fn job_run_of(session_id: &str) -> Option<i64> {
     let rest = session_id.strip_prefix("job-")?;
     let (_, run) = rest.split_once("-run-")?;
     run.parse().ok()

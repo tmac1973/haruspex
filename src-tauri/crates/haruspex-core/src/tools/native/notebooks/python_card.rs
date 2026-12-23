@@ -185,7 +185,7 @@ fn python_settings(settings: Option<&crate::db::InstanceDb>) -> PythonSettings {
         enabled: get("sandboxEnabled").and_then(Value::as_bool) != Some(false),
         approval: get("sandboxApproval")
             .and_then(Value::as_str)
-            .unwrap_or("off")
+            .unwrap_or(crate::tools::native::python::DEFAULT_APPROVAL)
             .to_string(),
         timeout_secs: get("sandboxTimeoutSeconds")
             .and_then(Value::as_u64)
@@ -217,13 +217,10 @@ async fn approve(
     }
     let req = ApprovalRequest {
         session_id: ctx.session_id.clone(),
-        kind: "sandbox_python".into(),
+        kind: "sandbox".into(),
         title: "Run Python code in sandbox".into(),
         detail: code.chars().take(400).collect(),
-        payload: json!({
-            "toolName": "notebook_python",
-            "allowSessionScope": mode == "once-per-chat"
-        }),
+        payload: json!({ "code": code, "mode": mode }),
     };
     match ctx
         .interaction

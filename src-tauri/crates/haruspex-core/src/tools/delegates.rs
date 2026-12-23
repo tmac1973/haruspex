@@ -264,7 +264,8 @@ pub struct FileConflictRequest {
 pub enum FileConflictDecision {
     Overwrite,
     KeepExisting,
-    SaveAs(String),
+    /// Leave the file and write beside it, under a name core picks.
+    KeepBoth,
 }
 
 /// Interactive checkpoint request when the agent loop hits a step limit or stuckness.
@@ -307,6 +308,12 @@ pub trait InteractionDelegate: Send + Sync {
     /// answers reads this to fail before it starts, not partway through.
     fn can_ask(&self) -> bool {
         true
+    }
+
+    /// Whether someone can answer a prompt from `session_id` now: a window
+    /// that asks may have been closed to the tray.
+    fn can_answer(&self, _session_id: &str) -> bool {
+        self.can_ask()
     }
 
     async fn ask_user(

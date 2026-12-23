@@ -1126,7 +1126,10 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
 async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output() {
     use super::python_card::RESULT_MARK;
     let db = Arc::new(InstanceDb::open_in_memory());
-    let ctx = chat(&db);
+    let mut ctx = chat(&db);
+    // Nothing is saved in Settings, so the card asks before it runs.
+    let person = Arc::new(crate::tools::native::python::tests::Approver::default());
+    ctx.interaction = person.clone();
     let nb = db.user().notebook_create("Speakers", &[]).unwrap().id;
     let table = run(
         &add_tool(),
@@ -1145,6 +1148,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     )
     .await;
     assert!(!added.is_error, "{}", added.content);
+    assert_eq!(person.0.lock().unwrap().len(), 1);
     assert!(
         added.content.contains("Stdout:\nmean 129"),
         "{}",

@@ -1,4 +1,5 @@
-//! Resilient find-and-replace for `fs_edit_text` / `fs_edit_text_absolute`.
+//! Resilient find-and-replace for `fs_edit_text`, core's tool and the
+//! window's commands alike.
 //!
 //! Weak local models routinely fail an exact-substring edit because of
 //! invisible drift between what they "see" and the bytes on disk: CRLF vs
@@ -7,8 +8,8 @@
 //! top of the old exact-match-or-error behaviour:
 //!
 //!   1. **LF normalization** of file + `old_str` before matching, so a model
-//!      emitting `\n` still matches a CRLF file. Original line endings (and a
-//!      leading BOM) are restored on write.
+//!      emitting `\n` still matches a CRLF file. Each untouched line gets its
+//!      own ending back on write, and the file its leading BOM.
 //!   2. **A fuzzy fallback** when the exact match misses: retry against a
 //!      per-line normalized view (trailing-ws strip, NFKC, smart quotes →
 //!      ASCII, Unicode dashes → '-', exotic spaces → ' '). The replacement is
@@ -46,6 +47,61 @@ pub struct EditOutcome {
 /// CRLF / lone-CR → LF.
 fn normalize_to_lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// `text`'s lines, each with the ending it has (`""` for the last).
+fn lines_with_endings(text: &str) -> Vec<(&str, &str)> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        let end = at + if rest[at..].starts_with("\r\n") { 2 } else { 1 };
+        lines.push((&rest[..at], &rest[at..end]));
+        rest = &rest[end..];
+    }
+    lines.push((rest, ""));
+    lines
+}
+
+/// `edited` (all LF) in the line endings of `original`: the lines before and
+/// after the edit keep their own, and those it wrote take the ending of the
+/// first line it replaced.
+fn restore_endings(original: &str, edited: &str) -> String {
+    let before = lines_with_endings(original);
+    let after: Vec<&str> = edited.split('\n').collect();
+    let head = before
+        .iter()
+        .zip(&after)
+        .take_while(|(b, a)| b.0 == **a)
+        .count();
+    let tail = before[head..]
+        .iter()
+        .rev()
+        .zip(after[head..].iter().rev())
+        .take_while(|(b, a)| b.0 == **a)
+        .count();
+    let written = before[..before.len().min(head + 1)]
+        .iter()
+        .rev()
+        .map(|line| line.1)
+        .find(|ending| !ending.is_empty())
+        .unwrap_or("\n");
+    let last = after.len() - 1;
+    let mut out = String::with_capacity(original.len() + edited.len());
+    for (i, line) in after.iter().enumerate() {
+        out.push_str(line);
+        if i == last {
+            break;
+        }
+        let own = if i < head {
+            before[i].1
+        } else if i + tail >= after.len() {
+            before[i + before.len() - after.len()].1
+        } else {
+            ""
+        };
+        out.push_str(if own.is_empty() { written } else { own });
+    }
+    out
 }
 
 /// Strip a leading UTF-8 BOM; return (had_bom, rest) so it can be re-prepended.
@@ -91,7 +147,6 @@ pub fn apply_edit(
     path: &str,
 ) -> Result<EditOutcome, String> {
     let (had_bom, body) = strip_bom(raw);
-    let was_crlf = body.contains("\r\n");
     let content = normalize_to_lf(body);
     let old = normalize_to_lf(old_str);
     let new = normalize_to_lf(new_str);
@@ -139,11 +194,7 @@ pub fn apply_edit(
 
     // Restore the file's original line endings + BOM so the edit doesn't
     // silently rewrite every line ending.
-    let mut out = if was_crlf {
-        new_content.replace('\n', "\r\n")
-    } else {
-        new_content
-    };
+    let mut out = restore_endings(body, &new_content);
     if had_bom {
         out.insert(0, '\u{FEFF}');
     }
@@ -481,7 +532,8 @@ mod tests {
 
     #[test]
     fn a_rewrite_keeps_the_files_crlf_and_bom() {
-        let dir = crate::test_util::temp_dir("like_existing");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let crlf = dir.join("crlf.txt");
         std::fs::write(&crlf, "\u{FEFF}a\r\nb\r\n").unwrap();
         assert_eq!(like_existing(&crlf, "x\ny\n".into()), "\u{FEFF}x\r\ny\r\n");
@@ -492,6 +544,21 @@ mod tests {
         assert_eq!(like_existing(&lf, "x\ny\n".into()), "x\ny\n");
         // A new file is written as given.
         assert_eq!(like_existing(&dir.join("new.txt"), "x\n".into()), "x\n");
+    }
+
+    #[test]
+    fn untouched_lines_keep_their_own_endings() {
+        let edit = |raw: &str, old: &str, new: &str| apply_edit(raw, old, new, "f").unwrap();
+        let mixed = "a\r\nb\nc\r\nd\n";
+        assert_eq!(
+            edit(mixed, "c", "C\nC2").new_content,
+            "a\r\nb\nC\r\nC2\r\nd\n"
+        );
+        // A lone CR in an LF file is text the edit has no business changing.
+        assert_eq!(edit("10%\r90%\nx\n", "x", "y").new_content, "10%\r90%\ny\n");
+        // Appending after a last line with no ending.
+        assert_eq!(edit("a\r\nb", "b", "b\nc").new_content, "a\r\nb\r\nc");
+        assert_eq!(edit("a\r\nb\r\nc\r\n", "b\n", "").new_content, "a\r\nc\r\n");
     }
 
     #[test]

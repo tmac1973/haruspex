@@ -32,6 +32,7 @@ import {
 	__emitCoreEventForTest,
 	registerCoreEventListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
+import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
 
 describe('coreEventBridge browser prompt handlers', () => {
 	beforeEach(() => {
@@ -90,6 +91,25 @@ describe('coreEventBridge browser prompt handlers', () => {
 			payload: null,
 			error: expect.stringContaining('Aborted')
 		});
+	});
+
+	it('asks about a file that exists, and sends core the answer', async () => {
+		__emitCoreEventForTest({
+			type: 'promptRequest',
+			session_id: 'chat-1',
+			prompt_id: 'p4',
+			kind: 'resolve_file_conflict',
+			payload: { session_id: 'chat-1', path: 'notes.md', detail: '' }
+		});
+		await vi.waitFor(() => expect(getPendingConflict()?.path).toBe('notes.md'));
+		resolveConflict('counter');
+		await vi.waitFor(() =>
+			expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+				requestId: 'p4',
+				ok: true,
+				payload: 'keepBoth'
+			})
+		);
 	});
 
 	it('maps request_approval allow/deny choices to core_interaction_reply', async () => {

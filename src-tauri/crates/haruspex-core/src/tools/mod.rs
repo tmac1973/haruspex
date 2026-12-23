@@ -3,6 +3,7 @@
 pub mod check3d_history;
 pub mod created_files;
 pub mod delegates;
+pub mod file_conflict;
 pub mod mcp;
 pub mod native;
 pub mod reach;

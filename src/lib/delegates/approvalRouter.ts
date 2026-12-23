@@ -314,13 +314,14 @@ export async function routeCoreCheckpoint(
 	return { action: 'continue', extraSteps: decision.extraSteps, steering };
 }
 
+/** "File already exists", for a chat's write. Core picks the name Keep both writes to. */
 export async function routeCoreFileConflict(
 	payload: Record<string, unknown>,
 	signal?: AbortSignal
-): Promise<string | { saveAs: string }> {
-	const path = str(payload, 'path');
-	const choice = await askFileConflict(path, undefined, { signal });
+): Promise<'overwrite' | 'keepBoth' | 'keepExisting'> {
+	const chatId = str(payload, 'session_id') || null;
+	const choice = await askFileConflict(str(payload, 'path'), chatId, { signal });
 	if (choice === 'overwrite') return 'overwrite';
-	if (choice === 'counter') return { saveAs: `${path}.new` };
+	if (choice === 'counter') return 'keepBoth';
 	return 'keepExisting';
 }

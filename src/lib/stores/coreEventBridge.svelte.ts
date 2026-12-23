@@ -3,7 +3,11 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { routeCoreApproval, routeCoreCheckpoint } from '#lib/delegates/approvalRouter.ts';
+import {
+	routeCoreApproval,
+	routeCoreCheckpoint,
+	routeCoreFileConflict
+} from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -71,6 +75,8 @@ async function handleBrowserPrompt(
 			await replyTo(event.prompt_id, await routeCoreApproval(payload));
 		} else if (event.kind === 'request_checkpoint') {
 			await replyTo(event.prompt_id, await routeCoreCheckpoint(payload));
+		} else if (event.kind === 'resolve_file_conflict') {
+			await replyTo(event.prompt_id, await routeCoreFileConflict(payload));
 		}
 	} catch (e) {
 		await rpc.core_interaction_reply({

@@ -18,16 +18,18 @@
 //! pages, or a deck's slides as LibreOffice draws them, as numbered sheets
 //! drawn by PDFium ([`crate::fs_tools::pdf_pages`]).
 //!
-//! What the window does that this doesn't: ask before replacing a file (a
-//! write here replaces it, as `fs_write_text` does with no window), and
-//! refuse a second write of a path in one turn.
+//! A chat followed from a browser is asked before a file is replaced
+//! ([`file_conflict`]); with nobody to ask, the write replaces it. What the
+//! window does that this doesn't: refuse a second write of a path in one turn.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
-use haruspex_core::tools::{created_files, ToolDefinition, ToolExecContext, ToolMeta, ToolOutput};
+use haruspex_core::tools::{
+    created_files, file_conflict, ToolDefinition, ToolExecContext, ToolMeta, ToolOutput,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -450,8 +452,8 @@ fn deck_preview_text(shown: usize, total: usize, path: &str, can_rewrite: bool) 
     )
 }
 
-/// Write what the builder built with the window's writers, replacing a file
-/// that is there, and answer as the window does; with what was written, for
+/// Write what the builder built with the window's writers, settling first what
+/// happens to a file that is there, and answer as the window does; with what was written, for
 /// its preview.
 async fn write(
     tool: &str,
@@ -475,6 +477,12 @@ async fn write(
     let target = match resolve_in_workdir(workdir, &path) {
         Ok(p) => p,
         Err(e) => return (error_output(&format!("{tool} failed: {e}")), None),
+    };
+    let settled =
+        file_conflict::settle(ctx, &path, target, |name| resolve_in_workdir(workdir, name)).await;
+    let file_conflict::Destination { path, target, note } = match settled {
+        Ok(to) => to,
+        Err(e) => return (error_output(&e), None),
     };
     let mut pdf = None;
     let wd = workdir.to_string_lossy().into_owned();
@@ -519,8 +527,9 @@ async fn write(
         created_files::track_write(ctx.db.as_deref(), scope.as_deref(), &target, writing).await;
     match written {
         Ok(()) => {
+            file_conflict::wrote(ctx, &target);
             let mut out = format!("Wrote: {path}{}", pages_note(pages));
-            for note in notes.iter().filter(|n| !n.is_empty()) {
+            for note in notes.iter().chain(&note).filter(|n| !n.is_empty()) {
                 out.push('\n');
                 out.push_str(note);
             }
@@ -769,6 +778,61 @@ lines.on('line', (line) => {
             external: None,
             cancel: CancellationToken::new(),
         }
+    }
+
+    /// Someone in a browser who keeps both files, and counts the questions.
+    #[derive(Default)]
+    struct KeepsBoth(std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl haruspex_core::tools::InteractionDelegate for KeepsBoth {
+        async fn ask_user(
+            &self,
+            _: haruspex_core::tools::UserQuestionRequest,
+            _: CancellationToken,
+        ) -> Result<String, String> {
+            Err("not asked here".into())
+        }
+
+        async fn request_approval(
+            &self,
+            _: haruspex_core::tools::ApprovalRequest,
+            _: CancellationToken,
+        ) -> Result<haruspex_core::tools::ApprovalDecision, String> {
+            Err("not asked here".into())
+        }
+
+        async fn resolve_file_conflict(
+            &self,
+            _: haruspex_core::tools::FileConflictRequest,
+            _: CancellationToken,
+        ) -> Result<haruspex_core::tools::FileConflictDecision, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(haruspex_core::tools::FileConflictDecision::KeepBoth)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_with_someone_there_is_asked_before_a_document_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let person = std::sync::Arc::new(KeepsBoth::default());
+        let mut c = ctx(tmp.path());
+        c.turn_id = "keeps-both".into();
+        c.interaction = person.clone();
+        std::fs::write(tmp.path().join("r.pdf"), b"old").unwrap();
+        let built: Built = serde_json::from_value(json!({
+            "path": "r.pdf",
+            "ext": "pdf",
+            "bytes": base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7\n"),
+        }))
+        .unwrap();
+        let (out, written) = write("fs_write_document", built, tmp.path(), &c).await;
+        assert!(out
+            .content
+            .starts_with("Wrote: r-2.pdf\nr.pdf already existed"));
+        assert_eq!(written.unwrap().path, "r-2.pdf");
+        assert_eq!(std::fs::read(tmp.path().join("r.pdf")).unwrap(), b"old");
+        assert_eq!(person.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

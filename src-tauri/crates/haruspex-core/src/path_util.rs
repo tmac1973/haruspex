@@ -52,6 +52,39 @@ pub fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+/// `path`, or the first of `name-2.ext`, `name-3.ext`, … beside it that
+/// `taken` says is free: what "Keep both" writes to.
+pub fn free_name(
+    path: &str,
+    taken: impl Fn(&str) -> Result<bool, String>,
+) -> Result<String, String> {
+    if !taken(path)? {
+        return Ok(path.to_string());
+    }
+    let named = Path::new(path);
+    let stem = named.file_stem().and_then(|s| s.to_str()).unwrap_or(path);
+    let ext = named
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    let parent = named
+        .parent()
+        .and_then(|p| p.to_str())
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("{}/", p.trim_end_matches('/')))
+        .unwrap_or_default();
+    for n in 2..=1000 {
+        let candidate = format!("{parent}{stem}-{n}{ext}");
+        if !taken(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "Couldn't find an available filename after trying 999 variants of {path}"
+    ))
+}
+
 tokio::task_local! {
     static UNCONFINED: bool;
 }
