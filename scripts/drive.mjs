@@ -18,6 +18,7 @@ import { parseArgs } from 'node:util';
 import { ROOT } from '../e2e/app/paths.mjs';
 import { App, cleanup } from './drive/app.mjs';
 import { killTestBuild } from '../e2e/app/leftovers.mjs';
+import { livePass } from './drive/live-pass.mjs';
 import { peersCheck } from './drive/peers-check.mjs';
 import { clearInfo, controlPaths, readInfo, request, serve, writeInfo } from './drive/control.mjs';
 
@@ -75,12 +76,17 @@ A long-lived app, driven step by step:
   requests                  what the fake model was asked (--fake or --record)
   stop                      save outputs and stop everything
 
+A scripted pass with a real model:
+  live-pass                 a Code session (approvals, steer, Stop, detach), Chat from the
+                            guide, an MCP prompt and a two-step job; prints each check
+                            (Linux and macOS)
+
 Two apps:
   peers-check               two instances side by side, one following the other as one of
                             its other computers (Settings → Remote control → Other
                             computers); Linux, with its own fake model
 
-Options for run and start:
+Options for run, live-pass and start:
   --base-url URL       the OpenAI-compatible server (env DRIVE_BASE_URL)
   --model ID           the model; default: the first one /v1/models lists (env DRIVE_MODEL)
   --api-key-env NAME   read the API key from this environment variable
@@ -89,7 +95,8 @@ Options for run and start:
                        as e2e/fake-llm/scenarios/NAME.json
   --folder PATH        the first session's project folder (run), or the default (start)
   --out DIR            where outputs go (default e2e/drive-output/<timestamp>)
-  --show               show the window (default: headless, on a private X display)
+  --show               show the window (default: headless, on a private X display;
+                       macOS always shows it)
   --verbose-payloads   log whole request bodies in debug.log, not digests
   --auto-approve / --no-auto-approve
                        Settings → Code → auto-approve (default: on for run, off for start)
@@ -102,7 +109,7 @@ Options for run and start:
 Options for send, steer, cancel and approve:
   --via engine         use the engine operation (as the owner API will), not the UI;
                        the only way to reach a session in a detached window
-Options for run, send and wait:
+Options for run, live-pass, send and wait:
   --timeout SECS       the most one turn may take (default 600)
   send --wait returns "no-turn" (with the note the pane shows) when the message
   starts no turn, as a slash command like /skills does`;
@@ -621,19 +628,36 @@ async function main() {
 		return run(values);
 	}
 	if (cmd === 'start') return start(values);
+	if (cmd === 'live-pass') return livePassCommand(values);
 	if (cmd === 'peers-check') return peersCheckCommand(values);
 	if (CLIENT_COMMANDS.has(cmd)) return client(cmd, values, positionals);
 	fail(`unknown command ${cmd}\n\n${USAGE}`);
 }
 
-/** Two apps, one following the other; prints each step and how long it took. */
-async function peersCheckCommand(values) {
+/** Leave nothing running when a pass of our own is interrupted. */
+function cleanupOnSignals() {
 	for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 		process.on(sig, () => {
 			cleanup();
 			process.exit(130);
 		});
 	}
+}
+
+/** The scripted live pass; exits 1 when the app failed a check, whatever the model did. */
+async function livePassCommand(values) {
+	cleanupOnSignals();
+	const opts = appOptions(values, false);
+	const results = await livePass(opts, { log, timeoutMs: Number(values.timeout) * 1000 });
+	const count = (state) => results.filter((r) => r.state === state).length;
+	log(`live-pass: ${count('ok')} ok, ${count('warn')} to read, ${count('FAIL')} failed`);
+	log(`results in ${opts.outDir}`);
+	if (count('FAIL')) process.exitCode = 1;
+}
+
+/** Two apps, one following the other; prints each step and how long it took. */
+async function peersCheckCommand(values) {
+	cleanupOnSignals();
 	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 	const outDir = values.out
 		? resolve(values.out)
