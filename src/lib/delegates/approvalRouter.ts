@@ -309,9 +309,13 @@ export async function routeCoreCheckpoint(
 				};
 	const decision = await promptSessionCheckpoint(sessionId, event, signal);
 	if (decision.action === 'wrap_up') return { action: 'wrap_up' };
-	const steering = decision.steering?.text?.trim() || undefined;
-	if (decision.action === 'unlimited') return { action: 'unlimited', steering };
-	return { action: 'continue', extraSteps: decision.extraSteps, steering };
+	const pictures = decision.steering?.images ?? [];
+	const said = {
+		steering: decision.steering?.text?.trim() || undefined,
+		...(pictures.length > 0 ? { images: pictures } : {})
+	};
+	if (decision.action === 'unlimited') return { action: 'unlimited', ...said };
+	return { action: 'continue', extraSteps: decision.extraSteps, ...said };
 }
 
 export async function routeCoreFileConflict(

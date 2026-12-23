@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::context_budget::{fit_messages_to_budget, RecallArchive, TokenCalibrationMap};
+use crate::agent::context_budget::{fit_turn_to_budget, RecallArchive, TokenCalibrationMap};
 use crate::agent::heuristics::is_code_context;
 use crate::agent::response_room::ResponseRoom;
 use crate::agent::token_estimate::estimate_messages_tokens;
@@ -39,6 +39,8 @@ pub struct ModelCallDeps<'a> {
     pub bus: &'a EventBus,
     pub redactor: &'a SecretRedactor,
     pub calibrations: &'a TokenCalibrationMap,
+    /// The user message the turn answers, which the context fit keeps.
+    pub asked: Option<String>,
 }
 
 fn build_headers(config: &AgentTurnConfig) -> HashMap<String, String> {
@@ -337,10 +339,20 @@ pub async fn call_model_with_overflow_retry(
         let budget = ctx_size.saturating_sub(reserve);
         if budget > 0 {
             let cal = deps.calibrations.get(cal_key);
-            let report =
-                fit_messages_to_budget(messages, budget, cal, opts.tools, archive.as_deref_mut());
+            let report = fit_turn_to_budget(
+                messages,
+                budget,
+                cal,
+                opts.tools,
+                archive.as_deref_mut(),
+                deps.asked.as_deref(),
+            );
             mark_seen(messages);
-            if report.trimmed_tools || report.truncated_messages > 0 || report.dropped_turns > 0 {
+            if report.trimmed_tools
+                || report.truncated_messages > 0
+                || report.dropped_turns > 0
+                || report.forced
+            {
                 deps.bus.publish(CoreEvent::ContextManaged {
                     session_id: config.session_id.clone(),
                     kind: "fit".into(),
@@ -443,12 +455,13 @@ pub async fn call_model_with_overflow_retry(
                 deps.calibrations
                     .record(raw_est, actual.max(limit), cal_key);
                 let tighter = limit.saturating_sub(reserve).max(512);
-                let _ = fit_messages_to_budget(
+                let _ = fit_turn_to_budget(
                     messages,
                     tighter,
                     deps.calibrations.get(cal_key),
                     opts.tools,
                     archive.as_deref_mut(),
+                    deps.asked.as_deref(),
                 );
                 mark_seen(messages);
                 deps.bus.publish(CoreEvent::Nudge {

@@ -203,6 +203,7 @@ describe('stopReasonOf', () => {
 	it("names core's reasons as the session does", () => {
 		expect(stopReasonOf(outcome([]))).toBe('complete');
 		expect(stopReasonOf(outcome([], { stopReason: 'max_iterations' }))).toBe('max_iterations');
+		expect(stopReasonOf(outcome([], { stopReason: 'length' }))).toBe('length');
 		expect(stopReasonOf(outcome([], { stopReason: 'stuck: the same call five times' }))).toBe(
 			'forced_stop'
 		);

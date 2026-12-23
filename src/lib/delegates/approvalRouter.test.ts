@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import {
 	commandReasons,
 	routeCoreApproval,
+	routeCoreCheckpoint,
 	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
 import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
@@ -168,5 +170,33 @@ describe('routeCoreReviewEditor, for files of the working folder', () => {
 		expect(open?.title).toBe('Project overview');
 		open?.finish({ saved: ['plan/overview.md'] });
 		expect(await asked).toEqual({ accepted: true, payload: { saved: ['plan/overview.md'] } });
+	});
+});
+
+describe('routeCoreCheckpoint', () => {
+	const picture = 'data:image/png;base64,AAAA';
+	let unregister = () => {};
+	afterEach(() => unregister());
+
+	async function answer(action: 'continue' | 'unlimited', text: string, images: string[]) {
+		unregister = registerSessionCheckpointHandler('c1', async () => ({
+			action,
+			steering: { text, images }
+		}));
+		return routeCoreCheckpoint({ sessionId: 'c1', kind: 'step_limit', stepsTaken: 15 });
+	}
+
+	it("sends core the pictures of the user's answer with its words", async () => {
+		expect(await answer('continue', 'like this', [picture])).toMatchObject({
+			action: 'continue',
+			steering: 'like this',
+			images: [picture]
+		});
+		expect(await answer('unlimited', '', [picture])).toEqual({
+			action: 'unlimited',
+			steering: undefined,
+			images: [picture]
+		});
+		expect(await answer('continue', 'go on', [])).not.toHaveProperty('images');
 	});
 });

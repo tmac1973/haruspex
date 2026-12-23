@@ -10,7 +10,10 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
-import type { SearchStep } from '#lib/agent/turnTypes.ts';
+import type { ChatMessage } from '#lib/api.ts';
+import type { AgentStopReason, SearchStep } from '#lib/agent/turnTypes.ts';
+import type { MessageStats } from '#lib/stores/chat/state.svelte.ts';
+import { isSummaryMessage, remapIndexedRecords } from '#lib/agent/compaction.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
@@ -300,6 +303,36 @@ function applyCoreStepChange(steps: SearchStep[], step: CoreToolStepUpdate): Sea
 	return idx >= 0 ? steps.map((x, i) => (i === idx ? { ...x, ...next } : x)) : [...steps, next];
 }
 
+/** A chat's messages, and what the window keeps about each by its index. */
+interface IndexedMessages {
+	messages: ChatMessage[];
+	messageSteps: Record<number, SearchStep[]>;
+	messageStats: Record<number, MessageStats>;
+	messageStops: Record<number, AgentStopReason>;
+}
+
+/**
+ * Put the summaries core saved in the chat (`saved`) where they are there.
+ * Edit and Retry cut the saved chat by a message's index, so the window's
+ * list has to have every message the saved one does.
+ */
+export function adoptSummaries(
+	chat: IndexedMessages,
+	saved: readonly { role: string; content: string }[]
+): void {
+	saved.forEach((row, at) => {
+		const message = { role: row.role, content: row.content } as ChatMessage;
+		if (!isSummaryMessage(message) || at > chat.messages.length) return;
+		const here = chat.messages[at];
+		if (here && isSummaryMessage(here)) return;
+		const next = [...chat.messages.slice(0, at), message, ...chat.messages.slice(at)];
+		chat.messageSteps = remapIndexedRecords(chat.messages, next, chat.messageSteps);
+		chat.messageStats = remapIndexedRecords(chat.messages, next, chat.messageStats);
+		chat.messageStops = remapIndexedRecords(chat.messages, next, chat.messageStops);
+		chat.messages = next;
+	});
+}
+
 export async function runLiveCoreChatTurn(args: {
 	conversationId: string;
 	content: string;
@@ -327,7 +360,14 @@ export async function runLiveCoreChatTurn(args: {
 	onSteeringTaken?: (count: number) => void;
 	/** How the turn ended: core's stop reason, or null (`agentStopReason`). */
 	onComplete?: (stopReason: string | null) => void;
+	/** The chat as saved, once the turn ended, failed or was stopped. */
+	onSaved?: (messages: ConversationWithMessages['messages']) => void;
 }): Promise<string> {
+	const readSaved = async () => {
+		const saved = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
+		if (saved) args.onSaved?.(saved.messages);
+		return saved;
+	};
 	const fullText = await awaitCoreTurn({
 		sessionId: args.conversationId,
 		signal: args.signal,
@@ -357,11 +397,12 @@ export async function runLiveCoreChatTurn(args: {
 		onContextNotice: args.onContextNotice,
 		onSteeringTaken: args.onSteeringTaken,
 		onComplete: args.onComplete
-	}).catch((e: unknown) => {
+	}).catch(async (e: unknown) => {
 		if (e instanceof CoreTurnLostError) return null;
+		await readSaved();
 		throw e;
 	});
-	const reloaded = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
+	const reloaded = await readSaved();
 	const lastMsg = reloaded?.messages.at(-1);
 	if (lastMsg?.role === 'assistant') return lastMsg.content;
 	// A lost turn that saved no answer failed, or gave none.

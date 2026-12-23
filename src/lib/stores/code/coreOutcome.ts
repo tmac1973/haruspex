@@ -121,7 +121,7 @@ export function checkpointMessages(outcome: CodeTurnOutcome): ChatMessage[] {
 export function stopReasonOf(outcome: CodeTurnOutcome | null): AgentStopReason {
 	const reason = outcome?.stopReason;
 	if (!reason) return 'complete';
-	return reason === 'max_iterations' ? 'max_iterations' : 'forced_stop';
+	return reason === 'max_iterations' || reason === 'length' ? reason : 'forced_stop';
 }
 
 /** Steering core never gave the model, for the composer. */

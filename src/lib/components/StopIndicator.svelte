@@ -25,7 +25,9 @@
 	const text = $derived(
 		reason === 'max_iterations'
 			? `Stopped at the turn limit — the agent ran out of steps and was told to wrap up, so this answer may be incomplete. If this happens often, raise ${limitSetting}.`
-			: 'Stopped early — the agent produced malformed output or kept repeating the same action.'
+			: reason === 'length'
+				? 'Cut off at the response limit, so this answer is incomplete. If this happens often, raise Settings → Inference → Model defaults → Max response tokens.'
+				: 'Stopped early — the agent produced malformed output or kept repeating the same action.'
 	);
 </script>
 

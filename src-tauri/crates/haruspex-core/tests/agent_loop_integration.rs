@@ -19,10 +19,10 @@ use haruspex_core::inference::{
 };
 use haruspex_core::tools::native::default_tool_registry;
 use haruspex_core::tools::{
-    ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
-    FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, NativeTool,
-    ReviewEditorRequest, ReviewEditorResponse, ToolDefinition, ToolExecContext, ToolMeta,
-    ToolModeProfile, ToolOutput, ToolRegistry, UserQuestionRequest,
+    ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, ExternalToolDelegate,
+    FileConflictDecision, FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate,
+    NativeTool, ReviewEditorRequest, ReviewEditorResponse, ToolDefinition, ToolExecContext,
+    ToolMeta, ToolModeProfile, ToolOutput, ToolRegistry, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -1123,9 +1123,9 @@ async fn a_result_that_keeps_its_whole_text_names_the_id_that_reads_it_back() {
     assert!(texts
         .iter()
         .any(|t| t == "the start… [recall_result with id \"r1\" reads it all]"));
-    assert!(texts
-        .iter()
-        .any(|t| t.contains("[Recalled result r1 (delegate(callers))]\nthe whole report")));
+    assert!(texts.iter().any(|t| t.contains(
+        "recall_result id=\"r1\" (delegate(callers)), lines 1–1 of 1:\n\nthe whole report"
+    )));
     drop(recorded);
 }
 
@@ -1226,4 +1226,329 @@ async fn a_tool_knows_the_id_of_the_call_it_answers_alone_or_in_a_batch() {
         .collect();
     assert_eq!(lines, want);
     assert!(haruspex_core::agent::iteration::current_step_progress().is_none());
+}
+
+/// Run one turn that asks "go" on `core` with `descriptor`.
+async fn run_turn(
+    core: &HaruspexCore,
+    cfg: AgentTurnConfig,
+    interaction: Arc<dyn InteractionDelegate>,
+    cancel: CancellationToken,
+) -> Result<haruspex_core::agent::AgentTurnResult, haruspex_core::inference::InferenceError> {
+    core.run_agent_turn(
+        cfg,
+        vec![ChatMessage::user("go")],
+        interaction,
+        None,
+        cancel,
+    )
+    .await
+}
+
+fn cut_text(text: &str) -> String {
+    sse_stream(&[text_delta(text)], "length", Some(usage(20, 8192)))
+}
+
+fn medium(base_url: String) -> AgentTurnConfig {
+    AgentTurnConfig::new(
+        "s",
+        "t",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    )
+}
+
+#[tokio::test]
+async fn an_answer_cut_at_the_limit_goes_on_as_one_answer() {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| {
+        (
+            StatusCode::OK,
+            match idx {
+                0 => cut_text("One, tw"),
+                1 => cut_text("o, thr"),
+                _ => sse_text(&["ee."]),
+            },
+        )
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let mut cfg = medium(base_url);
+    let transcript = haruspex_core::agent::TurnTranscript::new();
+    cfg.transcript = Some(transcript.clone());
+    let done = run_turn(
+        &core,
+        cfg,
+        Arc::new(HeadlessInteractionDelegate),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(done.final_answer, "One, two, three.");
+    assert_eq!(done.stop_reason, None);
+    let asked = recorded.lock().unwrap()[1]["messages"].clone();
+    assert_eq!(asked[1]["content"], "One, tw");
+    assert!(asked[2]["content"].as_str().unwrap().contains("cut off"));
+    // Kept as the one answer it is.
+    let said: Vec<String> = done.messages.iter().map(|m| m.text()).collect();
+    assert_eq!(said, ["go", "One, two, three."]);
+    let kept: Vec<String> = transcript.appended().iter().map(|m| m.text()).collect();
+    assert_eq!(kept, ["One, two, three."]);
+    // A view starts a round's text again when one starts.
+    let mut rounds = 0;
+    while let Some(ev) = rx.try_recv() {
+        rounds += usize::from(matches!(ev.event, CoreEvent::ToolRoundStart { .. }));
+    }
+    assert_eq!(rounds, 1);
+}
+
+#[tokio::test]
+async fn an_answer_still_cut_after_five_more_replies_says_so() {
+    let (base_url, recorded) =
+        spawn_scripted_llm_with_status(|_, _| (StatusCode::OK, cut_text("more "))).await;
+    let (_dir, core) = make_core(None);
+    let mut cfg = medium(base_url);
+    let run = |cfg| {
+        run_turn(
+            &core,
+            cfg,
+            Arc::new(HeadlessInteractionDelegate),
+            CancellationToken::new(),
+        )
+    };
+    let done = run(cfg.clone()).await.unwrap();
+    assert_eq!(recorded.lock().unwrap().len(), 6);
+    assert_eq!(done.final_answer, "more ".repeat(6).trim_end());
+    assert_eq!(done.stop_reason.as_deref(), Some("length"));
+
+    // No step left to go on with: what there is, and the reason.
+    cfg.max_iterations = Some(1);
+    let done = run(cfg).await.unwrap();
+    assert_eq!(done.final_answer, "more");
+    assert_eq!(done.stop_reason.as_deref(), Some("length"));
+}
+
+/// Presses Stop when it runs, and counts its runs.
+struct StopTool {
+    name: &'static str,
+    parallel_safe: bool,
+    cancel: CancellationToken,
+    runs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl NativeTool for StopTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(self.name, "stub", json!({ "type": "object" }))
+    }
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: self.name.into(),
+            family: "core".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: self.parallel_safe,
+        }
+    }
+    async fn execute(&self, _args: Value, _ctx: &ToolExecContext) -> ToolOutput {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.cancel.cancel();
+        ToolOutput::ok("ran")
+    }
+}
+
+#[tokio::test]
+async fn stop_keeps_the_rest_of_a_replys_calls_from_running() {
+    for parallel_safe in [false, true] {
+        let (base_url, recorded) = spawn_scripted_llm_with_status(|_, _| {
+            (
+                StatusCode::OK,
+                sse_tool_calls(&[
+                    ("a", "press_stop", json!({})),
+                    ("b", "press_stop", json!({})),
+                ]),
+            )
+        })
+        .await;
+        let cancel = CancellationToken::new();
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register_native(Arc::new(StopTool {
+            name: "press_stop",
+            parallel_safe,
+            cancel: cancel.clone(),
+            runs: runs.clone(),
+        }));
+        let (_dir, core) = make_core(Some(registry));
+        let ended = run_turn(
+            &core,
+            medium(base_url),
+            Arc::new(HeadlessInteractionDelegate),
+            cancel,
+        )
+        .await;
+        assert!(ended.is_err());
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+    }
+}
+
+/// Answers a pause with a picture and no words.
+struct PictureAtPause;
+
+#[async_trait]
+impl InteractionDelegate for PictureAtPause {
+    async fn ask_user(
+        &self,
+        _req: UserQuestionRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Err("not asked".into())
+    }
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+    async fn request_checkpoint(
+        &self,
+        _req: CheckpointRequest,
+        _cancel: CancellationToken,
+    ) -> Result<CheckpointDecision, String> {
+        // As the window's reply arrives.
+        Ok(serde_json::from_value(json!({
+            "action": "continue", "extraSteps": 2, "images": ["data:image/png;base64,AAAA"]
+        }))
+        .unwrap())
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _req: FileConflictRequest,
+        _cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::Overwrite)
+    }
+}
+
+#[tokio::test]
+async fn a_picture_sent_at_a_pause_reaches_the_model() {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| {
+        (
+            StatusCode::OK,
+            match idx {
+                0 => sse_tool_calls(&[("a", "look", json!({}))]),
+                _ => sse_text(&["Like that, then."]),
+            },
+        )
+    })
+    .await;
+    let mut registry = ToolRegistry::new();
+    registry.register_native(Arc::new(StubTool {
+        name: "look",
+        family: "core",
+        deferred: false,
+        skill: None,
+        parallel_safe: false,
+        output: "seen".into(),
+    }));
+    let (_dir, core) = make_core(Some(registry));
+    let mut cfg = medium(base_url);
+    cfg.max_iterations = Some(1);
+    run_turn(
+        &core,
+        cfg,
+        Arc::new(PictureAtPause),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let last = recorded.lock().unwrap()[1]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .cloned()
+        .unwrap();
+    assert_eq!(last["role"], "user");
+    assert_eq!(
+        last["content"],
+        json!([{ "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } }])
+    );
+}
+
+#[tokio::test]
+async fn a_call_with_broken_arguments_is_asked_for_again() {
+    let (base_url, recorded) = spawn_scripted_llm_with_status(|idx, _| {
+        let broken = json!({ "tool_calls": [
+            { "index": 0, "id": "a", "function": { "name": "look", "arguments": "{}" } },
+            { "index": 1, "id": "b", "function": { "name": "look", "arguments": "{\"url\": " } }
+        ] });
+        (
+            StatusCode::OK,
+            match idx {
+                0 => sse_stream(&[broken], "tool_calls", None),
+                1 => sse_tool_calls(&[("c", "look", json!({}))]),
+                _ => sse_text(&["Done."]),
+            },
+        )
+    })
+    .await;
+    let mut registry = ToolRegistry::new();
+    registry.register_native(Arc::new(StubTool {
+        name: "look",
+        family: "core",
+        deferred: false,
+        skill: None,
+        parallel_safe: true,
+        output: "seen".into(),
+    }));
+    let (_dir, core) = make_core(Some(registry));
+    let done = run_turn(
+        &core,
+        medium(base_url),
+        Arc::new(HeadlessInteractionDelegate),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done.final_answer, "Done.");
+    assert_eq!(done.tool_calls_executed, 1);
+    let told = recorded.lock().unwrap()[1]["messages"][1]["content"].to_string();
+    assert!(told.contains("arguments of look"), "{told}");
+}
+
+#[tokio::test]
+async fn lean_mode_is_not_offered_recall_result() {
+    for lean in [false, true] {
+        let (base_url, recorded) =
+            spawn_scripted_llm_with_status(|_, _| (StatusCode::OK, sse_text(&["Hi."]))).await;
+        let (_dir, core) = make_core(None);
+        haruspex_core::settings::put_section_value(
+            &core.db,
+            haruspex_core::settings::SettingsSection::Ui,
+            &json!({ "leanMode": lean }),
+        )
+        .unwrap();
+        run_turn(
+            &core,
+            medium(base_url),
+            Arc::new(HeadlessInteractionDelegate),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let tools = recorded.lock().unwrap()[0]["tools"].to_string();
+        assert_eq!(tools.contains("recall_result"), !lean);
+    }
 }

@@ -22,7 +22,9 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 	}
 }));
 
+import type { ChatMessage } from '#lib/api.ts';
 import {
+	adoptSummaries,
 	agentStopReason,
 	awaitCoreTurn,
 	CoreChatDriver,
@@ -259,6 +261,57 @@ describe('runLiveCoreChatTurn', () => {
 	});
 });
 
+describe('a summary core saved in the chat', () => {
+	const summary = { role: 'system', content: '[Earlier conversation summary]\nIt began.' };
+	const chat = () => ({
+		messages: ['q1', 'a1', 'q2', 'a2'].map((content, i) => ({
+			role: i % 2 ? ('assistant' as const) : ('user' as const),
+			content
+		})) as ChatMessage[],
+		messageSteps: { 1: [], 3: [{ id: 's' }] } as never,
+		messageStats: {},
+		messageStops: { 3: 'length' as const }
+	});
+
+	it('goes in at its place, and each message keeps its steps and stop', () => {
+		const c = chat();
+		const saved = [...c.messages.slice(0, 2), summary, ...c.messages.slice(2)] as never;
+		adoptSummaries(c, saved);
+		expect(c.messages.map((m) => m.content)).toEqual(['q1', 'a1', summary.content, 'q2', 'a2']);
+		expect(c.messageSteps).toEqual({ 1: [], 4: [{ id: 's' }] });
+		expect(c.messageStops).toEqual({ 4: 'length' });
+		adoptSummaries(c, saved);
+		expect(c.messages).toHaveLength(5);
+	});
+
+	it('reaches the window when the turn was stopped too', async () => {
+		mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c11', turnId: 't11' });
+		mocks.db_get_conversation.mockResolvedValue({ id: 'c11', messages: [summary] });
+		const onSaved = vi.fn();
+		const turn = runLiveCoreChatTurn({
+			conversationId: 'c11',
+			content: 'q',
+			workdir: null,
+			thinkingEnabled: null,
+			reasoningEffort: null,
+			customInstructions: null,
+			signal: new AbortController().signal,
+			onDelta: () => {},
+			onContextNotice: () => {},
+			onSaved
+		});
+		await vi.waitFor(() => expect(mocks.chat_send_turn).toHaveBeenCalled());
+		__emitCoreEventForTest({
+			type: 'turnError',
+			session_id: 'c11',
+			turn_id: 't11',
+			message: 'Turn cancelled'
+		});
+		await expect(turn).rejects.toThrow('Turn cancelled');
+		expect(onSaved).toHaveBeenCalledWith([summary]);
+	});
+});
+
 describe('steering a core turn', () => {
 	it('says how many steering messages the turn took', async () => {
 		const taken: number[] = [];
@@ -489,6 +542,7 @@ describe('how a core turn ended', () => {
 		expect(agentStopReason('max_iterations')).toBe('max_iterations');
 		expect(agentStopReason('stuck: repeated run_command 3 times')).toBe('forced_stop');
 		expect(agentStopReason('tool_call_rejected: bad JSON')).toBe('forced_stop');
+		expect(agentStopReason('length')).toBe('length');
 		expect(agentStopReason(null)).toBeNull();
 		expect(agentStopReason('something else')).toBeNull();
 	});

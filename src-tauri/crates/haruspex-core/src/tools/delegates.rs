@@ -290,10 +290,15 @@ pub enum CheckpointDecision {
         extra_steps: Option<u32>,
         #[serde(default)]
         steering: Option<String>,
+        /// Pictures the user sent with it, as data URLs.
+        #[serde(default)]
+        images: Vec<String>,
     },
     Unlimited {
         #[serde(default)]
         steering: Option<String>,
+        #[serde(default)]
+        images: Vec<String>,
     },
     WrapUp,
 }

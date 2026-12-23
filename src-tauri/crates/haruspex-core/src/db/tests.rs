@@ -160,6 +160,62 @@ fn clear_all() {
 }
 
 #[test]
+fn clear_all_keeps_a_notebooks_own_chat() {
+    let db = test_db();
+    let user = db.user();
+    user.create_conversation("c1", "Chat 1").unwrap();
+    user.save_message("c1", "user", "msg", None, None, None)
+        .unwrap();
+    let notebook = user.notebook_create("Trip", &[]).unwrap();
+    let kept = user.conversation_for_notebook(&notebook.id).unwrap();
+    user.save_message(&kept, "user", "plan it", None, None, None)
+        .unwrap();
+
+    user.clear_all_conversations().unwrap();
+
+    assert!(user.get_conversation("c1").is_err());
+    assert_eq!(user.get_conversation(&kept).unwrap().messages.len(), 1);
+}
+
+#[test]
+fn a_summary_goes_in_before_a_message_and_moves_the_memory_watermark() {
+    let db = test_db();
+    let user = db.user();
+    user.create_conversation("c1", "Chat").unwrap();
+    let ids: Vec<i64> = ["q1", "a1", "q2", "a2"]
+        .into_iter()
+        .map(|text| {
+            user.save_message("c1", "user", text, None, None, Some("[1]"))
+                .unwrap()
+        })
+        .collect();
+    let mark = || user.get_memory_cursor("c1").unwrap().memory_extracted_to;
+
+    // Read up to a1, which the summary goes after: nothing to move.
+    user.set_memory_extracted_to("c1", 2).unwrap();
+    user.insert_summary_before("c1", ids[2], "summary").unwrap();
+    assert_eq!(mark(), 2);
+    assert_eq!(contents(&db, "c1"), ["q1", "a1", "summary", "q2", "a2"]);
+
+    // Read to the end: still is, and the next message is not.
+    user.set_memory_extracted_to("c1", 5).unwrap();
+    user.insert_summary_before("c1", ids[3], "again").unwrap();
+    assert_eq!(mark(), 6);
+    let saved = user.get_conversation("c1").unwrap().messages;
+    assert_eq!(
+        saved.iter().map(|m| m.sort_order).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(saved[0].steps.as_deref(), Some("[1]"));
+    assert_eq!(saved[2].role, "system");
+
+    // A message that is gone (Edit, Retry) takes no summary.
+    user.truncate_messages("c1", 1).unwrap();
+    assert!(user.insert_summary_before("c1", ids[3], "late").is_err());
+    assert_eq!(contents(&db, "c1"), ["q1"]);
+}
+
+#[test]
 fn chat_search_finds_what_was_said_not_tool_results() {
     let db = test_db();
     db.user().create_conversation("soup", "Dinner").unwrap();

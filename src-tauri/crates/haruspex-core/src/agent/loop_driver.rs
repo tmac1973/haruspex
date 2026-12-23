@@ -18,12 +18,15 @@ use crate::agent::forced_final::{
 use crate::agent::heuristics::has_non_thinking_content;
 use crate::agent::iteration::{execute_tool_batch, ToolBatchState};
 use crate::agent::model_call::{call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions};
-use crate::agent::nudges::NudgeState;
-use crate::agent::parser::{resolve_tool_calls, ToolCallResolution};
+use crate::agent::nudges::{NudgeState, MAX_MID_ANSWER_LENGTH_CONTINUES};
+use crate::agent::parser::{resolve_tool_calls, strip_think_blocks, ToolCallResolution};
 use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_call};
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
-use crate::agent::types::{AgentTurnConfig, AgentTurnResult, ChatMessage};
+use crate::agent::token_estimate::{estimate_messages_tokens, estimate_tokens};
+use crate::agent::types::{
+    AgentTurnConfig, AgentTurnResult, ChatMessage, MessageContent, ModelResponse,
+};
 use crate::db::InstanceDb;
 use crate::events::{CoreEvent, EventBus};
 use crate::inference::{InferenceClient, InferenceError};
@@ -37,6 +40,9 @@ use crate::tools::{
 
 const STUCK_CONTINUE_NUDGE: &str =
     "The user chose to continue after repeated tool calls or errors. Do not repeat the same failing call — try a meaningfully different approach, or explain clearly what is blocking you.";
+
+/// Why a turn stopped whose answer the output limit cut off.
+pub const CUT_OFF_STOP: &str = "length";
 
 /// Steps a "continue" on a stuck turn adds when the turn has no limit of its own
 /// (the window offers the same, `routeCoreCheckpoint`).
@@ -62,6 +68,9 @@ const THINKING_CUTOFF_NUDGE: &str = "Your last reply ran out of room while you w
 
 /// What a turn ends with when every reply ran out of room while thinking.
 const THINKING_CUTOFF_ERROR: &str = "The model used up its reply thinking and never wrote anything, so the turn stopped. Send \"continue\" to carry on.";
+
+/// What a turn asks after a reply that ran out of room in its answer.
+const CUT_ANSWER_PROMPT: &str = "Your reply was cut off at the output limit. Continue it exactly where it stopped. Do not repeat anything or comment on the cut.";
 
 fn is_blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
@@ -171,11 +180,23 @@ fn without_unloaded_mcp(
         .collect()
 }
 
+/// The tools a turn's first model call offers, for measuring its prompt.
+pub(crate) fn tools_at_start(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    external: Option<Arc<dyn ExternalToolDelegate>>,
+    lean: bool,
+) -> Vec<ToolDefinition> {
+    let external = turn_external(config, external);
+    build_offered_tools(config, registry, &HashSet::new(), external.as_ref(), lean)
+}
+
 fn build_offered_tools(
     config: &AgentTurnConfig,
     registry: &ToolRegistry,
     loaded_families: &HashSet<String>,
     external: Option<&Arc<dyn ExternalToolDelegate>>,
+    lean: bool,
 ) -> Vec<ToolDefinition> {
     let hosted = hosted_tools(config, external);
     if let Some(explicit) = &config.override_tools {
@@ -213,7 +234,8 @@ fn build_offered_tools(
         defs.push(load_tools_definition());
         defs.push(use_tool_definition());
     }
-    if config.tool_allowlist.is_none() || config.is_tool_permitted(RECALL_TOOL) {
+    // Lean mode keeps the tool list short: its stubs say to run the tool again.
+    if !lean && (config.tool_allowlist.is_none() || config.is_tool_permitted(RECALL_TOOL)) {
         defs.push(recall_result_definition());
     }
     defs
@@ -229,6 +251,82 @@ fn push_user_words(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, wo
     if let Some(transcript) = &config.transcript {
         transcript.record_from_user(messages);
     }
+}
+
+/// The user's words and pictures at a pause, or None when they sent neither.
+fn pause_words(steering: Option<String>, images: &[String]) -> Option<ChatMessage> {
+    let text = steering
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_default();
+    (!text.is_empty() || !images.is_empty())
+        .then(|| ChatMessage::user(MessageContent::from_user_input(text, images)))
+}
+
+/// A cut-off reply's next part, as it joins the parts before it: without
+/// reasoning of its own.
+fn next_part(text: String) -> String {
+    if text.to_ascii_lowercase().contains("<think>") {
+        strip_think_blocks(&text).trim_start().to_string()
+    } else {
+        text
+    }
+}
+
+/// Make the parts of a cut-off answer one message again: `messages` ends with
+/// each part but the last and the prompt for the next. Parts the user's own
+/// words came after stay as they are.
+fn join_answer(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, parts: &[String]) {
+    let mut first = parts.len() - 1;
+    while first > 0 {
+        let is_part = messages.len() >= 2
+            && messages[messages.len() - 1].text() == CUT_ANSWER_PROMPT
+            && messages[messages.len() - 2].role == "assistant";
+        if !is_part {
+            break;
+        }
+        if let Some(transcript) = &config.transcript {
+            transcript.record(messages);
+            transcript.take_back(2);
+        }
+        messages.truncate(messages.len() - 2);
+        first -= 1;
+    }
+    messages.push(ChatMessage::assistant(answer_text(
+        &parts[first..].concat(),
+    )));
+}
+
+fn offers_recall(tools: &[ToolDefinition]) -> bool {
+    tools.iter().any(|t| t.function.name == RECALL_TOOL)
+}
+
+/// How many tokens this round's recalls may add before the context fit would
+/// trim again, by the plain estimate. None with no known window.
+fn recall_room(
+    config: &AgentTurnConfig,
+    messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+    response: &ModelResponse,
+    calibration: f64,
+) -> Option<usize> {
+    let context_size = config.descriptor.context_size as usize;
+    if context_size == 0 {
+        return None;
+    }
+    let budget = context_size.saturating_sub(
+        config
+            .response_room
+            .reserve(context_size, config.max_response_tokens as usize),
+    );
+    let calls: usize = response
+        .tool_calls
+        .iter()
+        .map(|c| estimate_tokens(&c.function.arguments) + estimate_tokens(&c.function.name))
+        .sum();
+    let prompt = estimate_messages_tokens(messages, Some(tools))
+        + estimate_tokens(response.content.as_deref().unwrap_or_default())
+        + calls;
+    Some(((budget as f64 / calibration.max(1.0)) as usize).saturating_sub(prompt))
 }
 
 /// A reply as it is saved and shown: without the blank lines a model often
@@ -265,6 +363,7 @@ pub async fn run_agent_loop(
     };
     let asked = messages.iter().rev().find(|m| m.role == "user");
     let user_images = asked.map(|m| m.content.image_urls()).unwrap_or_default();
+    let asked_text = asked.map(|m| m.content.text());
     let user_audio = crate::agent::types::latest_user_audio(&messages);
 
     let mut nudges = NudgeState::new();
@@ -283,6 +382,14 @@ pub async fn run_agent_loop(
     let mut ended_by_caller = false;
     // The last reply ran out of room with only reasoning in it.
     let mut thinking_cut_off = false;
+    // The answer so far, when the output limit cuts it: a part per reply.
+    let mut answer_parts: Vec<String> = Vec::new();
+    // The next reply goes on with a cut answer, in the same round for a view.
+    let mut continues_answer = false;
+    let lean = runtime
+        .db
+        .as_deref()
+        .is_some_and(crate::agent::deferred::lean_mode);
 
     let exec_ctx = ToolExecContext {
         descriptor: Some(config.descriptor.clone()),
@@ -312,6 +419,12 @@ pub async fn run_agent_loop(
         bus: runtime.bus,
         redactor: runtime.redactor,
         calibrations: runtime.calibrations,
+        asked: asked_text,
+    };
+
+    let calibration = || {
+        let key = config.descriptor.calibration_key.as_deref();
+        runtime.calibrations.get(key.unwrap_or(""))
     };
 
     // With no limit the loop runs until the model answers (or gets stuck);
@@ -346,11 +459,13 @@ pub async fn run_agent_loop(
 
         iterations += 1;
         thinking_cut_off = false;
-        runtime.bus.publish(CoreEvent::ToolRoundStart {
-            session_id: config.session_id.clone(),
-            turn_id: config.turn_id.clone(),
-            round: iterations,
-        });
+        if !std::mem::take(&mut continues_answer) {
+            runtime.bus.publish(CoreEvent::ToolRoundStart {
+                session_id: config.session_id.clone(),
+                turn_id: config.turn_id.clone(),
+                round: iterations,
+            });
+        }
 
         let steered = config.steering.drain_all();
         if !steered.is_empty() {
@@ -369,7 +484,9 @@ pub async fn run_agent_loop(
             runtime.registry,
             &loaded_families,
             external.as_ref(),
+            lean,
         );
+        let can_recall = offers_recall(&offered_tools);
         let opts = ModelCallOptions {
             tools: if offered_tools.is_empty() {
                 None
@@ -387,7 +504,7 @@ pub async fn run_agent_loop(
             &mut messages,
             &opts,
             &deps,
-            Some(&mut archive),
+            can_recall.then_some(&mut archive),
             cancel.clone(),
         )
         .await
@@ -412,6 +529,15 @@ pub async fn run_agent_loop(
             ToolCallResolution::Calls(calls) => {
                 nudges.consume_narrate_recovery();
                 nudges.malformed_tool_call_retries = 0;
+                // Those words led to a call: not the answer after all.
+                answer_parts.clear();
+                archive.start_round(recall_room(
+                    &config,
+                    &messages,
+                    &offered_tools,
+                    &response,
+                    calibration(),
+                ));
 
                 let mut batch_state = ToolBatchState {
                     messages: &mut messages,
@@ -472,11 +598,11 @@ pub async fn run_agent_loop(
                             stop_reason = Some(format!("stuck: {}", stuck.detail));
                             break;
                         }
-                        CheckpointDecision::Unlimited { steering } => {
+                        CheckpointDecision::Unlimited { steering, images } => {
                             stuckness.reset_after_continue();
                             max_iters = None;
-                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                push_user_words(&config, &mut messages, ChatMessage::user(s));
+                            if let Some(words) = pause_words(steering, &images) {
+                                push_user_words(&config, &mut messages, words);
                             } else {
                                 messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
                             }
@@ -485,6 +611,7 @@ pub async fn run_agent_loop(
                         CheckpointDecision::Continue {
                             extra_steps,
                             steering,
+                            images,
                         } => {
                             stuckness.reset_after_continue();
                             if let Some(cur) = max_iters {
@@ -493,8 +620,8 @@ pub async fn run_agent_loop(
                                         Some(cur + extra_steps.unwrap_or(initial_budget).max(1));
                                 }
                             }
-                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                push_user_words(&config, &mut messages, ChatMessage::user(s));
+                            if let Some(words) = pause_words(steering, &images) {
+                                push_user_words(&config, &mut messages, words);
                             } else {
                                 messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
                             }
@@ -522,20 +649,21 @@ pub async fn run_agent_loop(
                             .unwrap_or(CheckpointDecision::WrapUp);
                         match decision {
                             CheckpointDecision::WrapUp => {}
-                            CheckpointDecision::Unlimited { steering } => {
+                            CheckpointDecision::Unlimited { steering, images } => {
                                 max_iters = None;
-                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
+                                if let Some(words) = pause_words(steering, &images) {
+                                    push_user_words(&config, &mut messages, words);
                                 }
                             }
                             CheckpointDecision::Continue {
                                 extra_steps,
                                 steering,
+                                images,
                             } => {
                                 max_iters =
                                     Some(limit + extra_steps.unwrap_or(initial_budget).max(1));
-                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
+                                if let Some(words) = pause_words(steering, &images) {
+                                    push_user_words(&config, &mut messages, words);
                                 }
                             }
                         }
@@ -544,6 +672,7 @@ pub async fn run_agent_loop(
                 continue;
             }
             ToolCallResolution::Rejected(reason) => {
+                answer_parts.clear();
                 if try_recover_rejected_tool_call(
                     &reason,
                     &mut messages,
@@ -568,19 +697,52 @@ pub async fn run_agent_loop(
                     continue;
                 }
 
-                let text = response.content.clone().unwrap_or_default();
+                let mut text = response.content.clone().unwrap_or_default();
+                let cut = response.finish_reason == "length";
                 if has_non_thinking_content(Some(&text)) {
+                    if !answer_parts.is_empty() {
+                        text = next_part(text);
+                    }
+                    if cut
+                        && config.force_final_tool.is_none()
+                        && nudges.mid_answer_length_continues < MAX_MID_ANSWER_LENGTH_CONTINUES
+                        && max_iters.is_none_or(|limit| iterations < limit)
+                    {
+                        nudges.mid_answer_length_continues += 1;
+                        continues_answer = true;
+                        messages.push(ChatMessage::assistant(text.clone()));
+                        messages.push(ChatMessage::user(CUT_ANSWER_PROMPT));
+                        answer_parts.push(text);
+                        runtime.bus.publish(CoreEvent::Nudge {
+                            session_id: config.session_id.clone(),
+                            turn_id: config.turn_id.clone(),
+                            reason: "answer_cut_off".into(),
+                        });
+                        continue;
+                    }
+                    let whole = format!("{}{text}", answer_parts.concat());
                     if maybe_nudge_before_final_answer(
                         &config,
-                        &text,
+                        &whole,
                         &mut messages,
                         &mut nudges,
                         runtime.bus,
                     ) {
+                        answer_parts.clear();
                         continue;
                     }
-                    final_answer = answer_text(&runtime.redactor.redact(&text));
-                    messages.push(ChatMessage::assistant(final_answer.clone()));
+                    answer_parts.push(text);
+                    if cut && config.force_final_tool.is_none() {
+                        stop_reason = Some(CUT_OFF_STOP.into());
+                    }
+                    break;
+                }
+                // Asked to go on with a cut answer, it had no more to say.
+                if !answer_parts.is_empty() {
+                    if cut {
+                        stop_reason = Some(CUT_OFF_STOP.into());
+                    }
+                    answer_parts.push(String::new());
                     break;
                 }
 
@@ -637,6 +799,11 @@ pub async fn run_agent_loop(
         }
     }
 
+    if !answer_parts.is_empty() {
+        final_answer = answer_text(&runtime.redactor.redact(&answer_parts.concat()));
+        join_answer(&config, &mut messages, &answer_parts);
+    }
+
     // If `force_final_tool` is configured and wasn't called yet, force it now (preserving `tools`).
     if ended_by_caller {
         // The caller decided the turn is done; its words are in `messages`.
@@ -647,6 +814,7 @@ pub async fn run_agent_loop(
                 runtime.registry,
                 &loaded_families,
                 external.as_ref(),
+                lean,
             );
             if let Ok(Some((call, _wire))) = request_forced_final_tool(
                 &config,
@@ -654,7 +822,7 @@ pub async fn run_agent_loop(
                 &offered_tools,
                 &mut messages,
                 &deps,
-                Some(&mut archive),
+                offers_recall(&offered_tools).then_some(&mut archive),
                 cancel.clone(),
             )
             .await
@@ -688,13 +856,13 @@ pub async fn run_agent_loop(
             &config,
             &mut messages,
             &deps,
-            Some(&mut archive),
+            (!lean).then_some(&mut archive),
             cancel,
             stop_reason.as_deref(),
         )
         .await;
         // A view waits for the turn's end; a failed synthesis is that end.
-        let (synthesized, usage) = match synthesis {
+        let (synthesized, usage, cut) = match synthesis {
             Ok(done) => done,
             Err(e) => {
                 runtime.bus.publish(CoreEvent::TurnError {
@@ -732,6 +900,9 @@ pub async fn run_agent_loop(
                 message: err.to_string(),
             });
             return Err(err);
+        }
+        if cut && stop_reason.is_none() {
+            stop_reason = Some(CUT_OFF_STOP.into());
         }
         final_answer = answer_text(&runtime.redactor.redact(&synthesized));
         messages.push(ChatMessage::assistant(final_answer.clone()));
@@ -867,7 +1038,7 @@ mod tests {
         let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
         let loaded = loaded.iter().map(|f| f.to_string()).collect();
         let mut out: Vec<(String, String)> =
-            build_offered_tools(cfg, &registry, &loaded, Some(&window))
+            build_offered_tools(cfg, &registry, &loaded, Some(&window), false)
                 .into_iter()
                 .filter(|d| d.function.name.starts_with("mcp__"))
                 .map(|d| (d.function.name, d.function.description))

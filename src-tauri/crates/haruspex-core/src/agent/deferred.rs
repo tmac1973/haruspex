@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
+use crate::agent::context_budget::RECALL_TOOL;
 use crate::agent::types::AgentTurnConfig;
 use crate::tools::mcp::families::{connected_families, families_of, family_of};
 use crate::tools::mcp::MCP_TOOL_PREFIX;
@@ -27,19 +27,28 @@ pub fn turn_defers_tools(
     db: &crate::db::InstanceDb,
     descriptor: &crate::inference::BackendDescriptor,
 ) -> bool {
+    if lean_mode(db) {
+        return true;
+    }
     let ui = crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
-    if ui.get("leanMode").and_then(Value::as_bool) == Some(true) {
-        return true;
-    }
     match ui.get("deferTools").and_then(Value::as_str) {
         Some("off") => false,
         Some("on") => true,
         _ => crate::inference::parse_params_b(&descriptor.model_id)
             .is_none_or(|b| b > AUTO_MIN_PARAMS_B),
     }
+}
+
+/// Settings → General → Lean mode.
+pub fn lean_mode(db: &crate::db::InstanceDb) -> bool {
+    crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
+        .ok()
+        .flatten()
+        .and_then(|ui| ui.get("leanMode").and_then(Value::as_bool))
+        .unwrap_or(false)
 }
 
 /// The families a turn on `tier` holds back when it defers (`defer`): what
@@ -160,11 +169,14 @@ pub fn use_tool_definition() -> ToolDefinition {
 pub fn recall_result_definition() -> ToolDefinition {
     ToolDefinition::function(
         RECALL_TOOL,
-        "Read back a previously trimmed tool result verbatim by its archive id (e.g. 'r1').",
+        "Read back the exact text of a trimmed tool result, by the id in its stub, instead of running the tool again.",
         json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "Archive id from the trim stub" }
+                "id": { "type": "string", "description": "From the stub, e.g. \"r3\"." },
+                "offset": { "type": "integer", "description": "1-indexed line to start at." },
+                "limit": { "type": "integer", "description": "Most lines to return." },
+                "pattern": { "type": "string", "description": "Only lines with this (not regex), numbered." }
             },
             "required": ["id"]
         }),
@@ -236,17 +248,6 @@ pub fn execute_load_tools(
         sections.push(block);
     }
     sections.join("\n\n")
-}
-
-/// Handle `recall_result({ id })`.
-pub fn execute_recall_result(args: &Value, archive: &RecallArchive) -> String {
-    let Some(id) = args.get("id").and_then(|v| v.as_str()) else {
-        return "Error: missing required argument 'id'".into();
-    };
-    match archive.get(id) {
-        Some((label, text)) => format!("[Recalled result {id} ({label})]\n{text}"),
-        None => format!("Error: no archived result found with id '{id}'"),
-    }
 }
 
 #[cfg(test)]

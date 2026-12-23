@@ -246,49 +246,162 @@ async fn an_ephemeral_turn_stops_when_cancelled_by_its_request_id() {
     assert!(!svc.cancel_ephemeral("draft-1"), "its entry is gone");
 }
 
-#[tokio::test]
-async fn compaction_persists_to_sqlite() {
-    let (base_url, _) = spawn_scripted_llm(|_, _| sse_text("Summary of earlier turns.")).await;
-
+/// A core on a file with one chat, `conv-c`, of `turns` questions and answers
+/// of about `bytes` each. Every answer has a step.
+fn long_chat(
+    turns: usize,
+    bytes: usize,
+) -> (
+    tempfile::TempDir,
+    Arc<HaruspexCore>,
+    haruspex_core::db::UserDb,
+) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(InstanceDb::open(&dir.path().join("compact.db")).unwrap());
+    let path = dir.path().join("compact.db");
+    let db = Arc::new(InstanceDb::open(&path).unwrap());
     // The desktop user's chats, in the same file.
-    let user = haruspex_core::db::UserDb::open(&dir.path().join("compact.db")).unwrap();
+    let user = haruspex_core::db::UserDb::open(&path).unwrap();
     user.create_conversation("conv-c", "Compact test").unwrap();
-    for i in 0..10 {
-        user.save_message(
-            "conv-c",
-            "user",
-            &format!("u{i} {}", "a".repeat(200)),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        user.save_message(
-            "conv-c",
-            "assistant",
-            &format!("a{i} {}", "b".repeat(200)),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+    for i in 0..turns {
+        for (role, text, steps) in [
+            ("user", format!("question {i} "), None),
+            (
+                "assistant",
+                format!("answer {i} "),
+                Some(r#"[{"id":"s","toolName":"web_search","query":"q","status":"done"}]"#),
+            ),
+        ] {
+            let text = text + &"a ".repeat(bytes / 2);
+            user.save_message("conv-c", role, &text, None, None, steps)
+                .unwrap();
+        }
     }
-
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        db.clone(),
+        db,
         dir.path().join("models"),
     )));
-    let desc = mock_descriptor(base_url);
-    let svc = ChatTurnService::new(core.clone());
-    svc.set_test_descriptor(Some(desc.clone()));
+    (dir, core, user)
+}
+
+#[tokio::test]
+async fn a_summary_joins_the_chat_and_every_message_and_step_stays() {
+    let (dir, core, user) = long_chat(10, 400);
+    let meanwhile = haruspex_core::db::UserDb::open(&dir.path().join("compact.db")).unwrap();
+    let (base_url, _) = spawn_scripted_llm(move |_, _| {
+        // Sent from another window while the summary is written.
+        meanwhile
+            .save_message("conv-c", "user", "one more", None, None, None)
+            .unwrap();
+        sse_text("They talked.")
+    })
+    .await;
+    let svc = ChatTurnService::new(core);
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
 
     let summary = svc.compact_conversation("conv-c", None).await.unwrap();
-    assert!(summary.contains("Summary of earlier turns."));
-    let conv = user.get_conversation("conv-c").unwrap();
-    assert_eq!(conv.messages[0].role, "system");
-    assert!(conv.messages.len() < 20);
+    // As the window recognises one (`agent/summaryMessage.ts`).
+    assert_eq!(summary, "[Earlier conversation summary]\nThey talked.");
+
+    let messages = user.get_conversation("conv-c").unwrap().messages;
+    let (summaries, said): (Vec<_>, Vec<_>) = messages.iter().partition(|m| m.role == "system");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].content, summary);
+    assert_eq!(said.len(), 21);
+    assert_eq!(said[20].content, "one more");
+    assert!(said[..20]
+        .iter()
+        .all(|m| m.steps.is_some() == (m.role == "assistant")));
+}
+
+/// Send "and now?" in `conv-c` and wait for the turn to end.
+async fn send_next(svc: &ChatTurnService) {
+    let req: ChatSendTurnRequest =
+        serde_json::from_value(json!({ "conversationId": "conv-c", "content": "and now?" }))
+            .unwrap();
+    let ack = svc.send_turn(req, None, None).unwrap();
+    while svc.turn_running("conv-c", &ack.turn_id) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn is_summary_request(body: &Value) -> bool {
+    body["messages"][1]["content"]
+        .as_str()
+        .is_some_and(|text| text.contains("<transcript>"))
+}
+
+#[tokio::test]
+async fn a_chat_that_nearly_fills_the_window_is_summarised_before_the_next_answer() {
+    let (_dir, core, user) = long_chat(40, 2_000);
+    let (base_url, recorded) = spawn_scripted_llm(|_, body| {
+        if is_summary_request(body) {
+            sse_text("They asked forty things.")
+        } else {
+            sse_text("Sure.")
+        }
+    })
+    .await;
+    let mut descriptor = mock_descriptor(base_url);
+    descriptor.context_size = 32_768;
+    let svc = ChatTurnService::new(core);
+    svc.set_test_descriptor(Some(descriptor));
+    send_next(&svc).await;
+
+    let calls = recorded.lock().unwrap().clone();
+    let summaries = calls.iter().filter(|b| is_summary_request(b)).count();
+    assert!(summaries > 1, "too long for one request: {summaries}");
+    let asked = calls.last().unwrap()["messages"].as_array().unwrap();
+    let system = asked[0]["content"].as_str().unwrap();
+    assert!(system.contains("[Earlier conversation summary]\nThey asked forty things."));
+    // One system message: some models' templates refuse a second.
+    assert!(asked[1..].iter().all(|m| m["role"] != "system"));
+    assert_eq!(asked[1]["role"], "user");
+    let sent = json!(asked).to_string();
+    assert!(!sent.contains("question 0 ") && sent.contains("question 39 "));
+    assert!(!sent.contains("Older messages were dropped"));
+
+    let messages = user.get_conversation("conv-c").unwrap().messages;
+    assert_eq!(messages.iter().filter(|m| m.role != "system").count(), 82);
+    assert_eq!(messages.last().unwrap().content, "Sure.");
+
+    // The next turn goes on from that summary, without another.
+    send_next(&svc).await;
+    let calls = recorded.lock().unwrap().clone();
+    assert_eq!(calls.len(), summaries + 2);
+    assert!(calls.last().unwrap()["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("They asked forty things."));
+}
+
+#[tokio::test]
+async fn a_chat_answers_without_a_summary_when_there_is_room_or_none_can_be_made() {
+    // Room for all of it.
+    let (_dir, core, _user) = long_chat(6, 400);
+    let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Sure.")).await;
+    let svc = ChatTurnService::new(core);
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    send_next(&svc).await;
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+
+    // The summary's request fails: the turn still answers.
+    let (_dir, core, user) = long_chat(40, 2_000);
+    let (base_url, _) = common::sse::spawn_scripted_llm_with_status(|_, body| {
+        if is_summary_request(body) {
+            (axum::http::StatusCode::BAD_REQUEST, "{}".into())
+        } else {
+            (axum::http::StatusCode::OK, sse_text("Sure."))
+        }
+    })
+    .await;
+    let mut descriptor = mock_descriptor(base_url);
+    descriptor.context_size = 32_768;
+    let svc = ChatTurnService::new(core);
+    svc.set_test_descriptor(Some(descriptor));
+    send_next(&svc).await;
+    let messages = user.get_conversation("conv-c").unwrap().messages;
+    assert_eq!(messages.len(), 82);
+    assert_eq!(messages.last().unwrap().content, "Sure.");
 }
 
 #[tokio::test]
