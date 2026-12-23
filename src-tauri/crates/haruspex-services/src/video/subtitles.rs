@@ -281,6 +281,10 @@ mod tests {
         assert_eq!(within_limits(6.0, long_first), long_first);
         let slow = "That is how it works.";
         assert_eq!(within_limits(13.0, slow), slow);
+        // Two captions would be enough, but not for any two words together.
+        let three = "Right, exactly, right.";
+        assert_eq!(within_limits(13.0, three), three);
+        assert_eq!(cues(&line(0.0, 13.0, three)).len(), 3);
         // One word can't be split: it goes when its time is up.
         assert_eq!(within_limits(20.0, "Aaah."), "Aaah.");
         let address = format!("See https://example.com/{} for it.", "path/".repeat(20));
