@@ -165,10 +165,15 @@ impl Guests {
     pub fn set_link(&self, token: Option<String>) {
         let token = token.filter(|t| !t.trim().is_empty());
         let mut link = self.inner.link.write().unwrap_or_else(|e| e.into_inner());
-        if *link != token {
+        let changed = *link != token;
+        if changed {
             self.inner.sessions.lock_or_recover().clear();
         }
         *link = token;
+        drop(link);
+        if changed {
+            crate::access::changed();
+        }
     }
 
     /// Who may come in without the link, or nobody.
@@ -259,15 +264,7 @@ impl Guests {
     /// with the guest back in the list. A guest coming back after a restart
     /// needs room like a new one.
     pub fn role_from_cookie(&self, value: &str) -> Result<Role, GuestRefusal> {
-        let mut parts = value.trim().splitn(3, '.');
-        let (Some(id), Some(chat), Some(mac)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(GuestRefusal::Off);
-        };
-        let chat: u32 = chat.parse().map_err(|_| GuestRefusal::Off)?;
-        let expected = self.mac(id, chat).ok_or(GuestRefusal::Off)?;
-        if !valid_guest_id(id) || !crate::net_auth::token_matches(&expected, mac) {
-            return Err(GuestRefusal::Off);
-        }
+        let (id, chat) = self.signed_cookie(value)?;
         let now = Instant::now();
         let mut sessions = self.inner.sessions.lock_or_recover();
         if let Some(s) = sessions.get_mut(id) {
@@ -288,6 +285,27 @@ impl Guests {
             },
         );
         Ok(self.role(id, chat, None))
+    }
+
+    /// The guest an open page's cookie names, while its signature holds. Not
+    /// a visit: the guest is neither seen nor put back in the list.
+    pub fn role_still_signed(&self, value: &str) -> Option<Role> {
+        let (id, chat) = self.signed_cookie(value).ok()?;
+        Some(self.role_for(id, chat))
+    }
+
+    /// The guest id and chat in a cookie value, when its signature holds.
+    fn signed_cookie<'a>(&self, value: &'a str) -> Result<(&'a str, u32), GuestRefusal> {
+        let mut parts = value.trim().splitn(3, '.');
+        let (Some(id), Some(chat), Some(mac)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(GuestRefusal::Off);
+        };
+        let chat: u32 = chat.parse().map_err(|_| GuestRefusal::Off)?;
+        let expected = self.mac(id, chat).ok_or(GuestRefusal::Off)?;
+        if !valid_guest_id(id) || !crate::net_auth::token_matches(&expected, mac) {
+            return Err(GuestRefusal::Off);
+        }
+        Ok((id, chat))
     }
 
     fn role(&self, guest_id: &str, chat: u32, name: Option<String>) -> Role {
@@ -489,8 +507,14 @@ mod tests {
         }
         assert_eq!(g.admit(), Err(GuestRefusal::Full));
         let first = g.list()[0].guest_id.clone();
+        // An open page doesn't put a disconnected guest back in the list.
+        let page = g.cookie_value(&first, 0).unwrap();
         assert!(g.disconnect(&first).is_some());
+        assert!(g.role_still_signed(&page).is_some());
+        assert_eq!(g.list().len(), MAX_GUESTS - 1);
         assert!(g.admit().is_ok());
+        g.set_link(Some("another-token".into()));
+        assert!(g.role_still_signed(&page).is_none());
     }
 
     #[test]
