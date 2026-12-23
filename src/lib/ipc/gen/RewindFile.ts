@@ -14,7 +14,7 @@ path: string,
 shown: string, 
 /**
  * `ready`: will be put back. `changed`: someone changed it after the
- * agent's last write; put back only when named in `overwrite`. `same`:
+ * agent wrote it; put back only when named in `overwrite`. `same`:
  * already as it was. `cannot`: not kept (`reason` says why).
  */
 status: string, 

@@ -4,19 +4,20 @@
 	 * it in a markdown editor; changes save a second after typing stops and
 	 * when the editor loses focus.
 	 */
-	import { onDestroy, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { createEditor, type EditorHandle } from '#lib/editor/codemirror.ts';
-	import { getLinkStatuses, saveCard } from '#lib/stores/notebooks.svelte.ts';
+	import EditConflict from '#lib/components/notebooks/cards/EditConflict.svelte';
+	import { getLinkStatuses } from '#lib/stores/notebooks.svelte.ts';
+	import { BodyDraft, hasUnsaved } from '#lib/notebooks/bodyDraft.svelte.ts';
 	import type { CardViewProps } from '#lib/notebooks/cardKinds.ts';
 
 	let { card, readonly = false }: CardViewProps = $props();
 
-	let editing = $state(false);
+	// Typing that couldn't be saved last time opens again.
+	let editing = $state(untrack(() => !readonly && hasUnsaved(card.id)));
 	let host = $state<HTMLDivElement | null>(null);
-	let editor: EditorHandle | null = null;
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let draft = '';
+	let draft = $state.raw<BodyDraft | null>(null);
 
 	const html = $derived(renderMarkdown(card.body));
 	let view = $state<HTMLDivElement | null>(null);
@@ -35,16 +36,6 @@
 		}
 	});
 
-	async function flush() {
-		if (timer) clearTimeout(timer);
-		timer = null;
-		if (draft === card.body) return;
-		const saved = await saveCard(card, { body: draft });
-		// On a conflict the card reloads; the editor keeps the typing so it
-		// can be copied back.
-		if (saved && editor && editor.getValue() !== saved.body) draft = editor.getValue();
-	}
-
 	function startEditing() {
 		if (readonly) return;
 		editing = true;
@@ -52,37 +43,41 @@
 
 	$effect(() => {
 		if (!editing || !host) return;
+		const el = host;
 		// Made once per edit: a save changing card.body must not rebuild it.
-		const body = untrack(() => card.body);
-		draft = body;
-		editor = createEditor(host, {
-			path: 'card.md',
-			doc: body,
-			onChange(value) {
-				draft = value;
-				if (timer) clearTimeout(timer);
-				timer = setTimeout(() => void flush(), 1000);
-			},
-			onSave: () => void flush()
+		return untrack(() => {
+			let editor: EditorHandle | null = null;
+			const typing = new BodyDraft(
+				() => card,
+				(body) => editor?.setValue(body)
+			);
+			editor = createEditor(el, {
+				path: 'card.md',
+				doc: typing.text,
+				onChange: (value) => typing.type(value),
+				onSave: () => void typing.flush()
+			});
+			editor.focus();
+			draft = typing;
+			return () => {
+				draft = null;
+				void typing.stop();
+				editor?.destroy();
+			};
 		});
-		editor.focus();
-		return () => {
-			editor?.destroy();
-			editor = null;
-		};
 	});
 
+	// A change from elsewhere (an agent, History) reaches the editor.
+	$effect(() => {
+		void card.version;
+		const typing = draft;
+		untrack(() => typing?.follow());
+	});
+
+	/** Close the editor once its text is saved; until then the typing stays. */
 	async function done() {
-		await flush();
-		editing = false;
+		if (await draft?.flush()) editing = false;
 	}
-
-	onDestroy(() => {
-		if (timer) {
-			clearTimeout(timer);
-			void flush();
-		}
-	});
 </script>
 
 {#if editing}
@@ -91,7 +86,7 @@
 		class="editor"
 		bind:this={host}
 		onfocusout={(e) => {
-			if (!host?.contains(e.relatedTarget as Node | null)) void flush();
+			if (!host?.contains(e.relatedTarget as Node | null)) void draft?.flush();
 		}}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
@@ -100,9 +95,15 @@
 			}
 		}}
 	></div>
-	<div class="actions">
-		<button class="done" onclick={() => void done()}>Done</button>
-	</div>
+	{#if draft?.conflict}
+		<EditConflict onmine={() => void draft?.keepMine()} onother={() => draft?.takeOther()}>
+			<div class="markdown view readonly">{@html html}</div>
+		</EditConflict>
+	{:else}
+		<div class="actions">
+			<button class="done" onclick={() => void done()}>Done</button>
+		</div>
+	{/if}
 {:else if card.body.trim()}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div

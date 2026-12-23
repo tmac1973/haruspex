@@ -5,7 +5,7 @@
 //!
 //! The snapshot is built in a temporary index (`GIT_INDEX_FILE`) and committed
 //! with `commit-tree`, so the user's index, stash, branches and HEAD are never
-//! read or written. The commit is unreferenced; `git gc` collects it once the
+//! written. The commit is unreferenced; `git gc` collects it once the
 //! worktree is gone. Worktrees are detached (no branch is made) and live in
 //! `<repo>-worktrees/.subtasks/<session_id>-<n>`.
 //!
@@ -283,8 +283,8 @@ async fn run_env(
     }
 }
 
-/// The tree of everything at `top` (tracked, changed and untracked files,
-/// not ignored ones nor the links), built in a temp index that starts from
+/// The tree of everything at `top` (tracked, changed and untracked files, not
+/// the links, nor ignored files unless git tracks them), built in a temp index that starts from
 /// `start` (a commit, or the empty tree when `None`).
 async fn worktree_tree(
     place: &Place,
@@ -306,6 +306,24 @@ async fn worktree_tree(
         WORKTREE_TIMEOUT,
     )
     .await?;
+    // `add -A` leaves out an ignored file the user added with `add -f` and
+    // hasn't committed: only their index knows it is tracked.
+    let forced = ignored_in_index(place, top).await?;
+    if !forced.is_empty() {
+        let out = run_raw(
+            place,
+            top,
+            &["update-index", "--add", "-z", "--stdin"],
+            WORKTREE_TIMEOUT,
+            true,
+            &env,
+            Some(forced.as_slice()),
+        )
+        .await?;
+        if !out.ok {
+            return Err(out.stderr);
+        }
+    }
     // Then take the links back out. Not an `:(exclude)` pathspec on the add:
     // git refuses one that names an ignored path, which is every link whose
     // folder `.gitignore` matches without a trailing slash (`node_modules`).
@@ -320,9 +338,34 @@ async fn worktree_tree(
     run_env(place, top, &["write-tree"], &env, GIT_TIMEOUT).await
 }
 
+/// The files at `top` that are in its own index though an ignore rule matches
+/// them, NUL-ended. One deleted from the folder is left out.
+async fn ignored_in_index(place: &Place, top: &str) -> Result<Vec<u8>, String> {
+    let args = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--ignored",
+        "--exclude-standard",
+    ];
+    let out = run_raw(place, top, &args, GIT_TIMEOUT, false, &[], None).await?;
+    if !out.ok {
+        return Err(out.stderr);
+    }
+    let mut found = Vec::new();
+    for name in out.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let path = place.join(top, &String::from_utf8_lossy(name));
+        if std::fs::symlink_metadata(place.host_path(&path)).is_ok_and(|m| !m.is_dir()) {
+            found.extend_from_slice(name);
+            found.push(0);
+        }
+    }
+    Ok(found)
+}
+
 /// Commit the checkout at `top` as it is now, uncommitted and untracked files
 /// included, with HEAD as the parent. Returns the commit id; nothing refers
-/// to it. The user's index is never read or written.
+/// to it. The user's index is never written.
 async fn snapshot_commit(place: &Place, top: &str, git_dir: &str) -> Result<String, String> {
     let head = run(
         place,
@@ -659,9 +702,7 @@ async fn three_way(
             }
         }
     }
-    let check = run(place, &top, &["diff", "--check", snap], GIT_TIMEOUT, false).await?;
-    let markers = check.stdout.contains("leftover conflict marker");
-    if out.ok && clashing.is_empty() && !markers {
+    if out.ok && clashing.is_empty() {
         let tree = worktree_tree(place, &top, &git_dir, Some(snap)).await?;
         return Ok(Ok(patch_between(place, &top, &git_dir, snap, &tree).await?));
     }
@@ -697,11 +738,10 @@ pub async fn discard_in(place: &Place, path: &str) -> Result<(), String> {
     }
     match locate(place, path).await? {
         Some((top, common, _)) if place.same(&top, path) => {
-            // Run from the main repository: a worktree can't remove itself.
-            let main = place.parent(&common).unwrap_or(common);
+            // Run from the shared git folder: a worktree can't remove itself.
             run_ok(
                 place,
-                &main,
+                &common,
                 &["worktree", "remove", "--force", path],
                 WORKTREE_TIMEOUT,
                 true,
@@ -1216,5 +1256,71 @@ mod tests {
         assert!(diff_in(&Place::Host, &s(&proj), "--output=x")
             .await
             .is_err());
+    }
+
+    /// `super/lib`: a submodule, whose git folder is `super/.git/modules/lib`.
+    fn submodule(name: &str) -> (crate::test_util::TestDir, PathBuf) {
+        let (base, proj) = repo(name);
+        let sup = base.join("super");
+        std::fs::create_dir_all(&sup).unwrap();
+        git(&sup, &["init", "-q", "-b", "main"]);
+        let url = proj.to_string_lossy().into_owned();
+        let add = ["submodule", "add", "-q", &url, "lib"];
+        git(
+            &sup,
+            &[&["-c", "protocol.file.allow=always"], &add[..]].concat(),
+        );
+        let lib = sup.join("lib");
+        (base, lib)
+    }
+
+    #[tokio::test]
+    async fn a_submodules_worktree_is_discarded() {
+        let (_base, lib) = submodule("st_submodule");
+        let wt = create(&lib, "s1").await;
+        assert!(Path::new(&wt.path).join("a.txt").exists());
+        discard_in(&Place::Host, &wt.path).await.unwrap();
+        assert!(!Path::new(&wt.path).exists());
+    }
+
+    #[tokio::test]
+    async fn a_heading_underlined_like_a_conflict_marker_merges() {
+        let (_base, proj) = repo("st_heading");
+        let wt = create(&proj, "s1").await;
+        let heading = format!("{}\nInstall\n=======\n", lines());
+        std::fs::write(Path::new(&wt.path).join("lines.txt"), heading).unwrap();
+        let d = diff(&wt).await;
+        // The folder changes a line of the patch's context meanwhile.
+        let mine = lines().replace("line 8\n", "line 8, mine\n");
+        std::fs::write(proj.join("lines.txt"), mine).unwrap();
+        let done = apply(&proj, &d.patch).await;
+        assert!(matches!(done, SubtaskApply::Applied { .. }), "{done:?}");
+        let now = std::fs::read_to_string(proj.join("lines.txt")).unwrap();
+        assert!(now.contains("line 8, mine\n"), "{now}");
+        assert!(now.contains("Install\n=======\n"), "{now}");
+    }
+
+    #[tokio::test]
+    async fn an_ignored_file_added_by_force_is_in_the_worktree() {
+        let (_base, proj) = repo("st_forced");
+        std::fs::write(proj.join(".gitignore"), "node_modules/\n*.env\n").unwrap();
+        for name in ["kept.env", "gone.env", "never.env"] {
+            std::fs::write(proj.join(name), "A=1\n").unwrap();
+        }
+        git(&proj, &["add", "-f", "kept.env", "gone.env"]);
+        std::fs::write(proj.join("kept.env"), "A=2\n").unwrap();
+        std::fs::remove_file(proj.join("gone.env")).unwrap();
+        let staged = git_out(&proj, &["ls-files", "--stage"]);
+
+        let wt = create(&proj, "s1").await;
+        let top = Path::new(&wt.path);
+        assert_eq!(
+            std::fs::read_to_string(top.join("kept.env")).unwrap(),
+            "A=2\n"
+        );
+        assert!(!top.join("gone.env").exists());
+        assert!(!top.join("never.env").exists());
+        assert_eq!(git_out(&proj, &["ls-files", "--stage"]), staged);
+        assert_eq!(diff(&wt).await.files, Vec::<String>::new());
     }
 }

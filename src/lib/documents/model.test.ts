@@ -65,4 +65,15 @@ describe('documentModel', () => {
 		const [p] = documentModel('See ![the chart](c.png) here.');
 		expect(p.kind === 'paragraph' && runText(p.runs)).toBe('See [the chart] here.');
 	});
+
+	it('reads named characters in text and leaves them as written in code', () => {
+		const text = (md: string) => {
+			const [b] = documentModel(md);
+			return b.kind === 'paragraph' ? runText(b.runs) : '';
+		};
+		expect(text('a &rarr; b &amp; &Eacute;t&eacute; &frac12; &bogus;')).toBe(
+			'a → b & Été ½ &bogus;'
+		);
+		expect(text('Write `&lt;` for <')).toBe('Write &lt; for <');
+	});
 });

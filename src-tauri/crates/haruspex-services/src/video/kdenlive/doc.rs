@@ -371,6 +371,18 @@ impl Doc {
         crate::video::mlt::filters::chain_speed(&self.tree, chain)
     }
 
+    /// `filters::ranges_to_write` for the sound entry `entry`.
+    pub fn ranges_to_write(
+        &self,
+        entry: usize,
+        wanted: Option<&Vec<crate::video::timeline::GainRange>>,
+        speeds: (f64, f64),
+    ) -> Option<Vec<crate::video::timeline::GainRange>> {
+        crate::video::mlt::filters::ranges_to_write(
+            &self.tree, entry, OURS, wanted, speeds, &self.fps,
+        )
+    }
+
     /// The file a chain plays; for one at another speed, the file it warps.
     pub fn resource(&self, chain: &str) -> String {
         crate::video::mlt::filters::chain_resource(&self.tree, chain)

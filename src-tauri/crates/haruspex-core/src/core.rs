@@ -649,8 +649,8 @@ fn python_folders_in_use(users: &[crate::db::UserDb]) -> Vec<std::path::PathBuf>
         .collect()
 }
 
-/// What a panic said, for the turn's error and the log.
-fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+/// What a panic said, for the turn's or the job run's error and the log.
+pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<&str>()
         .map(|s| (*s).to_string())

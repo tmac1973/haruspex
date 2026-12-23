@@ -6,6 +6,7 @@
 pub use haruspex_core::notebook_files::*;
 
 pub mod backup;
+pub mod work;
 
 use crate::blob_cache;
 use crate::db::UserDb;

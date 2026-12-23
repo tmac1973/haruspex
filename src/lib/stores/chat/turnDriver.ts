@@ -1,6 +1,7 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
+import { hasTurn, leaveStoppedTurn, trackTurn } from '#lib/stores/chat/runningTurns.ts';
 import { startChatLiveSync, syncWorkingDirs } from '#lib/stores/chat/liveSync.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -52,6 +53,7 @@ import {
 import {
 	addLocalNote,
 	createConversation,
+	isCurrent,
 	loadConversationMessages,
 	noticeToast,
 	rewindConversation,
@@ -134,21 +136,31 @@ export async function initChatStore(): Promise<void> {
 }
 
 /** Run one agent turn against the conversation's existing history. */
-async function runCurrentTurn(conversation: Conversation): Promise<void> {
+function runCurrentTurn(conversation: Conversation): Promise<void> {
+	return trackTurn(conversation.id, runTurn(conversation));
+}
+
+async function runTurn(conversation: Conversation): Promise<void> {
 	const run = runFor(conversation.id);
 	const signal = resetTurnState(conversation, run);
 	const exhaustive = getExhaustiveResearch();
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
+	let saved: Promise<void> | undefined;
 
 	try {
 		await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
 	} catch (e) {
-		if (isAbortError(e)) {
-			if (!commitPartialOnAbort(conversation, run, turnStats)) {
-				keepUnansweredSteps(conversation, STOPPED_STEP_RESULT);
+		// Core ends a stopped turn with an error like any other; the signal
+		// says that the user stopped it.
+		if (signal.aborted || isAbortError(e)) {
+			// Deleting a chat stops its turn too: then there is nothing to keep.
+			if (getConversations().some((c) => c.id === conversation.id)) {
+				saved =
+					commitPartialOnAbort(conversation, run, turnStats) ??
+					keepUnansweredSteps(conversation, STOPPED_STEP_RESULT);
 			}
 		} else {
-			keepUnansweredSteps(conversation, FAILED_STEP_RESULT);
+			saved = keepUnansweredSteps(conversation, FAILED_STEP_RESULT);
 			handleTurnError(run, e);
 		}
 	} finally {
@@ -158,6 +170,7 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 			run.handBack(run.takeSteering());
 		}
 	}
+	await saved;
 }
 
 registerStartupDispatcher(runCurrentTurn);
@@ -172,6 +185,8 @@ export async function retryLastTurn(id = getActiveConversationId()): Promise<voi
 	const conversation = getConversations().find((c) => c.id === id);
 	if (!conversation || conversation.messages.length === 0) return;
 	const run = runFor(conversation.id);
+	if (run.busy) return;
+	await leaveStoppedTurn(conversation.id);
 	if (run.busy) return;
 	if (!run.lastTurnFailed && conversation.messages.at(-1)?.role !== 'user') return;
 	if (getServerState().status === 'starting') {
@@ -234,8 +249,11 @@ export async function sendMessageTo(
 	if (!conversation) return false;
 	const run = runFor(conversation.id);
 
-	if (conversation.id !== getActiveConversationId() && conversation.messages.length === 0) {
+	if (hasTurn(conversation.id) || !isCurrent(conversation)) {
+		await leaveStoppedTurn(conversation.id);
 		await loadConversationMessages(conversation.id);
+		// Another send may have started a turn meanwhile.
+		if (trySteerRunningChat(id, content, images)) return true;
 	}
 	run.contextNotice = null;
 	finalizeUserTurn(conversation, content, images, skill, false);

@@ -20,6 +20,16 @@ const MARK: &str = "/.haruspex/edits/";
 /// How far a cut reaches past its words, so no breath or click is left.
 pub const CUT_PAD_SECS: f64 = 0.03;
 
+/// How far a cut can reach into the words beside it, on a clip playing at
+/// `speed`: its padding and the whole frame its end is rounded out to, and at
+/// another speed the clip's own frames, which are that many times as long.
+fn edge_slack(speed: f64) -> f64 {
+    // A frame at 24 fps, the slowest preset.
+    const FRAME_SECS: f64 = 0.042;
+    let warped = if speed == 1.0 { 0.0 } else { speed };
+    CUT_PAD_SECS + FRAME_SECS * (1.0 + warped)
+}
+
 /// Within these, span ÷ take is close enough to fit by changing the pace.
 pub const FIT_RANGE: (f64, f64) = (0.85, 1.25);
 
@@ -261,10 +271,14 @@ pub fn map_edits(edits: &SpeechEdits, clip: &str, items: &[SummaryItem]) -> Vec<
         .filter(|e| !done.iter().any(|d| d == e.id()))
         .map(|edit| {
             let (from, to) = edit.span();
-            let eps = 0.02;
-            let holds = pieces
-                .iter()
-                .find(|p| p.source_in_secs <= from + eps && to <= p.source_out_secs + eps);
+            let holds = pieces.iter().find(|p| {
+                let left = to.min(p.source_out_secs) - from.max(p.source_in_secs);
+                let slack = edge_slack(p.speed);
+                p.source_in_secs <= from + slack
+                    && to <= p.source_out_secs + slack
+                    // A word short enough to fit in the slack can be gone.
+                    && left >= (to - from) / 2.0
+            });
             if let Some(p) = holds {
                 let clip_from = from.max(p.source_in_secs);
                 let clip_to = to.min(p.source_out_secs);
@@ -572,6 +586,47 @@ mod tests {
             item(2, "ep/raw/obs.mp4", (10.0, 30.0), 5.0, 1.0),
             item(3, "ep/raw/obs.mp4", (31.0, 60.0), 25.0, 2.0),
         ]
+    }
+
+    #[test]
+    fn a_word_beside_a_cut_word_is_still_found() {
+        let list = |from: f64, to: f64| {
+            SpeechEdits::parse(
+                &json!({
+                    "version": 1, "clip": "raw/obs.mp4", "transcript_hash": "h",
+                    "edits": [{"id": "r", "kind": "replace", "from": from, "to": to}],
+                    "done": []
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let index = |from: f64, to: f64, items: &[SummaryItem]| match map_edits(
+            &list(from, to),
+            "ep/raw/obs.mp4",
+            items,
+        )
+        .remove(0)
+        {
+            Mapped::Placed(p) => Some((p.index, p.clip_from, p.clip_to)),
+            Mapped::Problem { .. } => None,
+        };
+        for fps in [24.0, 30.0, 60.0] {
+            // The word at 1.0–1.4 s is cut out.
+            let ProjectOp::RemoveRanges { ranges, .. } = cut_op(&placed(1.0, 1.4, 0.4), fps) else {
+                panic!("a cut removes a range")
+            };
+            let (a, b) = (ranges[0].start, ranges[0].end);
+            let items = [
+                item(1, "ep/raw/obs.mp4", (0.0, a), 0.0, 1.0),
+                item(2, "ep/raw/obs.mp4", (b, 10.0), a, 1.0),
+            ];
+            assert_eq!(index(1.4, 1.9, &items), Some((2, b, 1.9)), "{fps}");
+            assert_eq!(index(0.6, 1.0, &items), Some((1, 0.6, a)), "{fps}");
+            // The cut word itself is gone, and so is a very short one.
+            assert_eq!(index(1.0, 1.4, &items), None);
+            assert_eq!(index(a, a + 0.05, &items), None);
+        }
     }
 
     #[test]

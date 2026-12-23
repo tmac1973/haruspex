@@ -285,6 +285,27 @@ describe('opening a notebook', () => {
 
 	// Open A (slow), then B (fast): A's read landing last must not put A on
 	// the screen while openId says B.
+	it.each(['read', 'gone'])(
+		'keeps the notebook just opened when a slow refresh of the last one ends (%s)',
+		async (outcome) => {
+			const p = peer({ x: { notebook: summary('x'), cards: [] } });
+			addNotebook(summary('a'));
+			await store.openNotebookOn(p.be, 'x', undefined, undefined, p.client);
+			let end = () => {};
+			p.be.get = (id) =>
+				new Promise((resolve, reject) => {
+					end = () =>
+						outcome === 'read' ? resolve({ notebook: summary(id), cards: [] }) : reject('gone');
+				});
+			p.fire('x');
+			await store.openNotebook('a');
+			end();
+			await settle();
+			expect(store.getOpenNotebookId()).toBe('a');
+			expect(store.getOpenNotebook()?.notebook.id).toBe('a');
+		}
+	);
+
 	it('keeps the later notebook when an earlier open resolves last', async () => {
 		addNotebook(summary('a'));
 		addNotebook(summary('b'));
@@ -297,6 +318,27 @@ describe('opening a notebook', () => {
 		expect(store.getOpenNotebookId()).toBe('b');
 		expect(store.getOpenNotebook()?.notebook.id).toBe('b');
 	});
+});
+
+describe('refreshing the open notebook', () => {
+	it.each(['read', 'failed'])(
+		'keeps a notebook opened while the last one was refreshing (%s)',
+		async (outcome) => {
+			addNotebook(summary('a'));
+			addNotebook(summary('b'));
+			await store.openNotebook('a');
+			await settle();
+			const slow = Promise.withResolvers<NotebookDetail>();
+			routes.notebook_get = (a) => (a!.id === 'a' ? slow.promise : get(a!.id as string));
+			const refresh = store.reloadAllNotebooks();
+			await vi.waitFor(() => expect(sent('notebook_get')).toHaveLength(2));
+			await store.openNotebook('b');
+			if (outcome === 'read') slow.resolve(get('a'));
+			else slow.reject('no such notebook');
+			await refresh;
+			expect(store.getOpenNotebook()?.notebook.id).toBe('b');
+		}
+	);
 });
 
 describe('checking links', () => {
@@ -348,6 +390,27 @@ describe('checking links', () => {
 		expect(messages()).toEqual([{ kind: 'info', message: '1 broken link.' }]);
 	});
 
+	it('checks the links past the rows a table card carries', async () => {
+		const rows = Array.from({ length: 3 }, (_, i) => ({
+			id: `r${i}`,
+			position: i,
+			cells: JSON.stringify({ u: `https://e.com/${i}` })
+		}));
+		routes.notebook_rows_get = rows;
+		routes.notebook_links_check = [];
+		const meta = JSON.stringify({ columns: [{ id: 'u', name: 'Link', type: 'url' }] });
+		addNotebook(summary('a'), [
+			card('t', { kind: 'table', meta, rows: rows.slice(0, 1), row_count: 3 })
+		]);
+		await store.openNotebook('a');
+		await store.checkOpenLinks();
+		expect(sent('notebook_links_check')[0]?.urls).toEqual([
+			'https://e.com/0',
+			'https://e.com/1',
+			'https://e.com/2'
+		]);
+	});
+
 	it('counts broken links in the plural, and says when every link works', async () => {
 		let state = 'broken';
 		routes.notebook_links_check = (a) =>
@@ -384,9 +447,10 @@ describe('checking links', () => {
 		const first = store.checkOpenLinks();
 		expect(store.isCheckingLinks()).toBe(true);
 		await store.checkOpenLinks();
-		expect(sent('notebook_links_check')).toHaveLength(1);
+		await vi.waitFor(() => expect(sent('notebook_links_check')).toHaveLength(1));
 		pending.resolve([]);
 		await first;
+		expect(sent('notebook_links_check')).toHaveLength(1);
 		expect(store.isCheckingLinks()).toBe(false);
 	});
 

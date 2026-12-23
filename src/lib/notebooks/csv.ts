@@ -5,6 +5,7 @@
  */
 import {
 	COLUMN_TYPES,
+	inferCurrency,
 	inferType,
 	parseCell,
 	type Column,
@@ -116,11 +117,13 @@ export function rowsFromCsv(csv: string, columns?: Column[]): TableData {
 			return type && type !== known.type ? { ...known, type } : known;
 		}
 		const sample = body.slice(0, 50).map((r) => r[i] ?? '');
-		return {
+		const col: Column = {
 			id: columnId(name || `Column ${i + 1}`, taken),
 			name,
 			type: type ?? inferType(sample)
 		};
+		const currency = col.type === 'currency' ? inferCurrency(sample) : null;
+		return currency ? { ...col, currency } : col;
 	});
 	const rows = body.map((r) => {
 		const cells: Record<string, unknown> = {};

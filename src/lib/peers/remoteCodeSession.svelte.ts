@@ -143,8 +143,9 @@ export class RemoteCodeSession implements CodeSessionView {
 	}
 	readonly steeringSent: S['steeringSent'] = [];
 	readonly steeringDelivered: S['steeringDelivered'] = [];
-	readonly returnedSteering: string[] = [];
-	readonly returnedImages: string[] = [];
+	/** What a send that failed carried, for the input box to take back. */
+	returnedSteering = $state<string[]>([]);
+	returnedImages = $state<string[]>([]);
 	readonly pendingToolCalls: S['pendingToolCalls'] = [];
 	get lastError(): string | null {
 		return this.opError ?? this.state?.lastError ?? null;
@@ -220,14 +221,22 @@ export class RemoteCodeSession implements CodeSessionView {
 	}
 
 	send = async (text: string, opts: { images?: string[] } = {}): Promise<void> => {
-		const pictures = (opts.images ?? []).slice(0, MAX_SEND_IMAGES);
+		const images = opts.images ?? [];
+		if (await this.deliver(text, images)) return;
+		if (text.trim()) this.returnedSteering = [...this.returnedSteering, text];
+		this.returnedImages = [...this.returnedImages, ...images];
+	};
+
+	/** Send a message there. False when it failed, with the reason in `opError`. */
+	private async deliver(text: string, images: string[]): Promise<boolean> {
+		const pictures = images.slice(0, MAX_SEND_IMAGES);
 		const hashes: string[] = [];
 		this.opError = null;
 		for (const url of pictures) {
 			const bytes = dataUrlBytes(url);
 			if (!bytes) {
 				this.opError = "That picture couldn't be read.";
-				return;
+				return false;
 			}
 			const type = /^data:([^;,]+)/.exec(url)?.[1] ?? 'image/png';
 			try {
@@ -235,7 +244,7 @@ export class RemoteCodeSession implements CodeSessionView {
 				hashes.push(up.hash);
 			} catch (e) {
 				this.opError = errMessage(e);
-				return;
+				return false;
 			}
 		}
 		// A `/name` goes as typed: that computer runs it.
@@ -245,16 +254,20 @@ export class RemoteCodeSession implements CodeSessionView {
 			text,
 			images: hashes
 		});
-		if (!out?.handled) return;
+		if (out === undefined) return false;
+		if (!out?.handled) return true;
 		if (out.note) this.notes = [...this.notes, { text: out.note, at: this.messages.length }];
 		if (out.id) await openRemoteSession(this.view, out.id);
-	};
+		return true;
+	}
 
 	stop = (): void => {
 		void this.op({ type: 'session.stop', id: this.sessionId });
 	};
 
-	continueTurn = (): Promise<void> => this.send(CONTINUE_PROMPT);
+	continueTurn = async (): Promise<void> => {
+		await this.deliver(CONTINUE_PROMPT, []);
+	};
 
 	/** Started there: its divider arrives with the events. */
 	compactNow = async (
@@ -307,8 +320,16 @@ export class RemoteCodeSession implements CodeSessionView {
 		this.prefill = null;
 		return p;
 	};
-	takeReturnedSteering = (): string[] => [];
-	takeReturnedImages = (): string[] => [];
+	takeReturnedSteering = (): string[] => {
+		const back = this.returnedSteering;
+		this.returnedSteering = [];
+		return back;
+	};
+	takeReturnedImages = (): string[] => {
+		const back = this.returnedImages;
+		this.returnedImages = [];
+		return back;
+	};
 	setDraftReader = (): (() => void) => () => {};
 	refreshBackground = async (): Promise<void> => {};
 	checkFolder = async (): Promise<boolean> => !this.folderMissing;

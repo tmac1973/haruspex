@@ -25,7 +25,8 @@ linked: Array<string>,
  */
 remoteHaruspexBranches: Array<string>, 
 /**
- * `haruspex/*` branches checked out in any worktree of the checkout.
+ * `haruspex/*` branches in use here: checked out in a worktree of the
+ * checkout, or with commits that aren't on origin.
  */
 localHaruspexBranches: Array<string>, 
 /**

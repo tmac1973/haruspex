@@ -103,7 +103,8 @@ const MAX_HOLD_SECS: f64 = 60.0;
 
 /// A hold of one frame of `file`, `frames` long, as new media for the cut: a
 /// silent clip in the episode's `.haruspex/stills/`, made from the frame's PNG
-/// beside it. A time past the clip's end takes its true last frame.
+/// beside it. A time is where the project shows the frame; one past the clip's
+/// end takes its true last frame.
 #[allow(clippy::too_many_arguments)]
 async fn hold_media(
     doc: &ProjectDoc,
@@ -124,7 +125,16 @@ async fn hold_media(
     };
     let dir = super::paths::stills_dir(episode_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("can't make the stills folder: {e}"))?;
+    // Clips in different folders can share a name.
+    let stem = format!("{stem}-{}", path_tag(file));
     let png = dir.join(format!("{stem}-{tag}.png"));
+    // MLT shows the source frame nearest a time, the later of two as near;
+    // ffmpeg takes the first one at or after it. From half a source frame
+    // earlier, and a millisecond on for the tie, the two agree.
+    let at = match at {
+        StillAt::Secs(t) => StillAt::Secs(t - half_frame_secs(ffprobe, file).await? + 0.001),
+        end => end,
+    };
     if extract_still(ffmpeg, file, at, &png).await.is_err() {
         extract_still(ffmpeg, file, StillAt::Last, &png).await?;
     }
@@ -139,6 +149,24 @@ async fn hold_media(
         ffprobe,
     )
     .await
+}
+
+/// Eight hex digits that tell one file's path from another's.
+fn path_tag(file: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(file.to_string_lossy().as_bytes())[..4]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Half the time `file` shows each frame.
+async fn half_frame_secs(ffprobe: &str, file: &Path) -> Result<f64, String> {
+    let info = probe::probe_file(ffprobe, file, String::new()).await?;
+    Ok(info
+        .video
+        .filter(|v| v.fps_num > 0)
+        .map_or(0.0, |v| v.fps_den as f64 / v.fps_num as f64 / 2.0))
 }
 
 /// A hold's length in frames, or why it can't be held.
@@ -1127,15 +1155,20 @@ pub async fn cut(
             Some(secs) => {
                 let frames =
                     hold_frames(&doc.fps(), secs).map_err(|e| format!("Item {}: {e}", n + 1))?;
-                let (file, last) = match &source {
+                let (file, last, fit) = match &source {
                     Source::New(m) => (
                         resolve_resource(doc.root_dir(), &m.resource),
                         out_frame.unwrap_or(m.length - 1),
+                        None,
                     ),
-                    Source::Existing(i) | Source::Piece(i) => (
-                        doc.spans()[*i].file.clone(),
-                        out_frame.unwrap_or(doc.clips()[*i].out_frame),
-                    ),
+                    Source::Existing(i) | Source::Piece(i) => {
+                        let clip = &doc.clips()[*i];
+                        (
+                            doc.spans()[*i].file.clone(),
+                            out_frame.unwrap_or(clip.out_frame),
+                            clip.fit,
+                        )
+                    }
                 };
                 let episode_dir = resolve_episode(working_dir, episode)?;
                 let m = hold_media(
@@ -1150,7 +1183,7 @@ pub async fn cut(
                 )
                 .await?;
                 Some(Placement {
-                    fit: item.fit,
+                    fit: item.fit.or(fit),
                     ..Placement::of(Source::New(m))
                 })
             }
@@ -2232,6 +2265,138 @@ mod loudness_end_to_end {
             let red = red_at(&dir.join(&items[1].path), 0.5);
             assert!((red as i32 - 96).abs() <= 6, "mid red {red}");
         }
+    }
+
+    /// The grey a picture or a video's frame at `secs` shows.
+    fn grey_at(file: &Path, secs: f64) -> i32 {
+        let out = crate::test_util::host_command("ffmpeg")
+            .args(["-v", "error", "-ss", &secs.to_string(), "-i"])
+            .arg(file)
+            .args(["-frames:v", "1", "-vf", "scale=1:1,format=gray"])
+            .args(["-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        out.stdout[0] as i32
+    }
+
+    #[tokio::test]
+    async fn a_hold_shows_the_frame_its_clip_ends_on() {
+        let settings = VideoSettings {
+            preset: "720p24".into(),
+            ..Default::default()
+        };
+        let Ok((_, melt, _)) = tools(&settings).await else {
+            eprintln!("skipped: no melt, ffmpeg or ffprobe");
+            return;
+        };
+        for (preset, rate) in [("1080p30", 30.0), ("720p24", 24.0)] {
+            let dir = crate::test_util::temp_dir("hold_frames");
+            std::fs::create_dir_all(dir.join("ep1")).unwrap();
+            // 30 fps; frame n's luma is 16 + 6n.
+            let ok = crate::test_util::host_command("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+                .arg("color=c=black:s=64x36:r=30:d=2,format=yuv420p,geq=lum='16+6*N':cb=128:cr=128")
+                .args(["-c:v", "libx264", "-qp", "0"])
+                .arg(dir.join("ep1/n.mp4"))
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            let wd = dir.to_string_lossy().into_owned();
+            let ends = [0, 1, 10, 22, 28, 29, 31];
+            let spec = CutSpec {
+                preset: Some(preset.into()),
+                normalize: Some(false),
+                items: ends
+                    .iter()
+                    .map(|&f| CutItemSpec {
+                        path: Some("ep1/n.mp4".into()),
+                        fit: Some(Fit::Fill),
+                        out_frame: Some(f),
+                        hold_after_secs: Some(0.5),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let r = cut(&wd, "ep1", spec, &settings).await.unwrap();
+            let out = dir.join("out.mkv");
+            let mut cmd = tokio::process::Command::new(&melt);
+            cmd.arg(dir.join(&r.summary.project))
+                .arg("-consumer")
+                .arg(format!("avformat:{}", out.display()))
+                .args(["vcodec=ffv1", "an=1"])
+                .env("QT_QPA_PLATFORM", "offscreen");
+            crate::video::prepare_child(&mut cmd);
+            assert!(cmd.status().await.unwrap().success());
+            for (k, end) in ends.iter().enumerate() {
+                // The clip's last frame as rendered, and the hold after it.
+                let hold = r.summary.items[2 * k + 1].start_secs;
+                let shown = grey_at(&out, (hold - 1.4 / rate).max(0.0));
+                let held = grey_at(&out, hold + 0.2);
+                assert!(
+                    (shown - held).abs() <= 3,
+                    "{preset}, out frame {end}: the clip ends on {shown}, the hold is {held}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn holds_keep_their_own_clips_picture_and_fit() {
+        let settings = VideoSettings {
+            preset: "720p24".into(),
+            ..Default::default()
+        };
+        if tools(&settings).await.is_err() {
+            eprintln!("skipped: no melt, ffmpeg or ffprobe");
+            return;
+        }
+        let dir = crate::test_util::temp_dir("hold_names");
+        for (folder, color) in [("a", "white"), ("b", "black")] {
+            std::fs::create_dir_all(dir.join("ep1").join(folder)).unwrap();
+            let ok = crate::test_util::host_command("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+                .arg(format!("color=c={color}:s=64x36:r=24:d=2"))
+                .args(["-c:v", "libx264"])
+                .arg(dir.join("ep1").join(folder).join("clip.mp4"))
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        let wd = dir.to_string_lossy().into_owned();
+        let clip = |path: &str| CutItemSpec {
+            path: Some(path.into()),
+            fit: Some(Fit::Fill),
+            ..Default::default()
+        };
+        let spec = CutSpec {
+            normalize: Some(false),
+            items: vec![clip("ep1/a/clip.mp4"), clip("ep1/b/clip.mp4")],
+            ..Default::default()
+        };
+        cut(&wd, "ep1", spec, &settings).await.unwrap();
+        // The clips are filled already; a hold after each says no fit.
+        let held = |index: u32| CutItemSpec {
+            index: Some(index),
+            hold_after_secs: Some(1.0),
+            ..Default::default()
+        };
+        let spec = CutSpec {
+            normalize: Some(false),
+            items: vec![held(1), held(2)],
+            ..Default::default()
+        };
+        let items = cut(&wd, "ep1", spec, &settings)
+            .await
+            .unwrap()
+            .summary
+            .items;
+        assert_eq!(items.len(), 4);
+        assert!(items.iter().all(|i| i.fit == Some(Fit::Fill)), "{items:?}");
+        assert!(grey_at(&dir.join(&items[1].path), 0.5) > 200);
+        assert!(grey_at(&dir.join(&items[3].path), 0.5) < 50);
     }
 
     /// `cargo test -- --ignored a_normalised_cut_renders_at_minus_14 --nocapture`

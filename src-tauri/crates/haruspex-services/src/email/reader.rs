@@ -7,6 +7,7 @@
 //! Pictures on the web are the window's to block.
 
 use base64::Engine as _;
+use mail_parser::decoders::html::text_to_html;
 use mail_parser::{Message, MessageParser, PartKind};
 use serde::Serialize;
 
@@ -52,13 +53,23 @@ pub fn parse_for_reader(
     Ok(ReaderMessage { message, html })
 }
 
-/// The message's own HTML part, not one mail-parser makes from its text.
+/// The message's own HTML, every part of it: a picture in the middle splits
+/// it in two. None for a message with only text; text beside HTML, such as a
+/// mailing list's footer, is put in as HTML.
 fn html_of(parsed: &Message<'_>) -> Option<String> {
-    let root = parsed.root();
-    let part = root
-        .html_body()
-        .find(|p| matches!(p.kind(), PartKind::Html))?;
-    let html = part.html_utf8()?;
+    let parts: Vec<_> = parsed.root().html_body().collect();
+    if !parts.iter().any(|p| matches!(p.kind(), PartKind::Html)) {
+        return None;
+    }
+    let html = parts
+        .iter()
+        .filter_map(|p| match p.kind() {
+            PartKind::Html => p.html_utf8(),
+            PartKind::Text => p.text().map(|t| text_to_html(&t).into()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     if html.trim().is_empty() || html.len() > MAX_HTML_BYTES {
         return None;
     }
@@ -87,7 +98,7 @@ fn inline_cid_pictures(html: &str, parsed: &Message<'_>) -> String {
             continue;
         };
         let needle = format!("cid:{cid}");
-        if cid.is_empty() || !out.contains(&needle) {
+        if cid.is_empty() || whole_ids(&out, &needle).next().is_none() {
             continue;
         }
         let bytes = part.decoded();
@@ -96,8 +107,29 @@ fn inline_cid_pictures(html: &str, parsed: &Message<'_>) -> String {
         };
         budget = left;
         let data = format!("data:{mime};base64,{}", b64.encode(&bytes));
-        out = out.replace(&needle, &data);
+        out = replace_ids(&out, &needle, &data);
     }
+    out
+}
+
+/// Where `needle` (`cid:` and an id) stands in `html` as a whole id: not
+/// `cid:image1` inside `cid:image10`.
+fn whole_ids<'a>(html: &'a str, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let in_id = |c: char| c.is_alphanumeric() || "@.-_+=$%~".contains(c);
+    html.match_indices(needle)
+        .map(|(at, _)| at)
+        .filter(move |at| !html[at + needle.len()..].starts_with(in_id))
+}
+
+fn replace_ids(html: &str, needle: &str, with: &str) -> String {
+    let mut out = String::with_capacity(html.len() + with.len());
+    let mut from = 0;
+    for at in whole_ids(html, needle) {
+        out.push_str(&html[from..at]);
+        out.push_str(with);
+        from = at + needle.len();
+    }
+    out.push_str(&html[from..]);
     out
 }
 
@@ -160,6 +192,41 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
         let html = m.html.unwrap();
         assert!(html.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));
         assert!(html.contains("cid:art@x"));
+    }
+
+    #[test]
+    fn a_picture_is_not_put_in_for_an_id_that_only_starts_like_its_own() {
+        let m = read(
+            "From: a@example.com\r\nSubject: Hi\r\n\
+Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:image1\"><img src=\"cid:image10\"><img src='cid:image11'>\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <image1>\r\n\
+Content-Transfer-Encoding: base64\r\n\r\nAAAA\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <image10>\r\n\
+Content-Transfer-Encoding: base64\r\n\r\nBBBB\r\n\
+--b--\r\n",
+        );
+        assert_eq!(
+            m.html.unwrap().trim(),
+            "<img src=\"data:image/png;base64,AAAA\"><img src=\"data:image/png;base64,BBBB\"><img src='cid:image11'>"
+        );
+    }
+
+    #[test]
+    fn html_and_text_after_a_picture_are_shown() {
+        let m = read(
+            "From: a@example.com\r\nSubject: Hi\r\n\
+Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/html\r\n\r\n<p>The plan.</p>\r\n\
+--b\r\nContent-Type: image/png\r\nContent-Disposition: inline\r\n\r\nx\r\n\
+--b\r\nContent-Type: text/html\r\n\r\n<p>Pay by Friday.</p>\r\n\
+--b\r\nContent-Type: text/plain\r\n\r\nList <footer>\r\n\
+--b--\r\n",
+        );
+        let html = m.html.unwrap();
+        assert!(html.contains("<p>The plan.</p>"), "{html}");
+        assert!(html.contains("<p>Pay by Friday.</p>"), "{html}");
+        assert!(html.contains("List &lt;footer&gt;"), "{html}");
     }
 
     #[test]

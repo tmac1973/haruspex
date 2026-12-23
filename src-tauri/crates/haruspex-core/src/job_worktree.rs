@@ -14,7 +14,8 @@ pub struct JobWorktree {
     pub default_branch: String,
     /// `haruspex/*` branches on origin (as last fetched), without `origin/`.
     pub remote_haruspex_branches: Vec<String>,
-    /// `haruspex/*` branches checked out in any worktree of the checkout.
+    /// `haruspex/*` branches in use here: checked out in a worktree of the
+    /// checkout, or with commits that aren't on origin.
     pub local_haruspex_branches: Vec<String>,
     /// Why the fetch failed, when it did; the worktree then starts from the
     /// last fetched tip.
@@ -39,10 +40,11 @@ pub trait JobWorktreeHost: Send + Sync {
     /// origin's default branch, replacing a left-over one of that name.
     async fn create(&self, checkout: &str, key: &str) -> Result<JobWorktree, String>;
     /// Check out the request branch `branch` in the worktree at `path`,
-    /// starting at `from`, with no upstream.
+    /// starting at `from`, with no upstream. When the local `branch` is in
+    /// use, it stays as it is and the worktree gets a stand-in for it.
     async fn branch(&self, path: &str, branch: &str, from: &str) -> Result<(), String>;
-    /// Push the worktree's request branch for `issue` to origin, which must
-    /// be `repo`: only the commits since `base_ref`, as a fast-forward.
+    /// Push the worktree's request branch for `issue` to origin as `branch`.
+    /// Origin must be `repo`: only the commits since `base_ref`, as a fast-forward.
     async fn push(
         &self,
         path: &str,

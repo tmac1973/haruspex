@@ -25,12 +25,26 @@ function write(which: WhichProxy, patch: { url: string; passwordRef: string | un
 	else updateSearchProxy(patch);
 }
 
+/**
+ * `text` with its percent-escapes decoded. A `%` that starts no escape stays
+ * as typed, as the proxy client reads it.
+ */
+function decodeEscapes(text: string): string {
+	return text.replace(/(?:%[0-9a-f]{2})+/gi, (escapes) => {
+		try {
+			return decodeURIComponent(escapes);
+		} catch {
+			return escapes;
+		}
+	});
+}
+
 /** `raw` without its password, and the password, decoded. */
 export function splitPassword(raw: string): { url: string; password: string } {
 	try {
 		const u = new URL(raw);
 		if (!u.password) return { url: raw, password: '' };
-		const password = decodeURIComponent(u.password);
+		const password = decodeEscapes(u.password);
 		u.password = '';
 		return { url: u.toString().replace(/\/$/, raw.endsWith('/') ? '/' : ''), password };
 	} catch {

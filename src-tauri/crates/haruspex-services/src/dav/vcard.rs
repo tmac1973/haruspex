@@ -373,10 +373,12 @@ fn decode_quoted_printable(value: &str) -> String {
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'=' && i + 2 < bytes.len() {
-            let hex = &value[i + 1..i + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                out.push(byte);
+        // Two bytes, not two characters: a stray `=` before an accented letter
+        // must not be cut in the middle of it.
+        if let [b'=', high, low, ..] = bytes[i..] {
+            let hex = |b: u8| char::from(b).to_digit(16);
+            if let (Some(high), Some(low)) = (hex(high), hex(low)) {
+                out.push((high * 16 + low) as u8);
                 i += 3;
                 continue;
             }
@@ -387,9 +389,9 @@ fn decode_quoted_printable(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Undo vCard's text escaping. Applied to every version: 2.1 does not specify
+/// Undo vCard's text escaping, which iCalendar shares. Applied to every version: 2.1 does not specify
 /// `\n`, but plenty of 2.1 cards in the wild contain it anyway.
-fn unescape(value: &str) -> String {
+pub(super) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -544,7 +546,7 @@ pub fn matches(contact: &Contact, needle: &str) -> bool {
             .any(|p| contains(&p.value) || by_number(p))
 }
 
-fn digits(value: &str) -> String {
+pub(super) fn digits(value: &str) -> String {
     value.chars().filter(|c| c.is_ascii_digit()).collect()
 }
 
@@ -631,6 +633,17 @@ mod tests {
              FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9 Garc=C3=ADa\r\n\
              END:VCARD\r\n");
         assert_eq!(contact.full_name, "José García");
+    }
+
+    #[test]
+    fn a_stray_equals_sign_does_not_stop_the_book() {
+        let found = parse(
+            "BEGIN:VCARD\nVERSION:2.1\nFN:Ann\n\
+             NOTE;ENCODING=QUOTED-PRINTABLE:1+1=2é =+1 =C3=A9\nEND:VCARD\n\
+             BEGIN:VCARD\nVERSION:3.0\nFN:Bea\nEND:VCARD\n",
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].note.as_deref(), Some("1+1=2é =+1 é"));
     }
 
     #[test]

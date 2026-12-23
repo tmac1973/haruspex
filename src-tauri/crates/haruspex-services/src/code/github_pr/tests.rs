@@ -453,6 +453,164 @@ async fn gh_failed_log_is_cut() {
     );
 }
 
+/// A finished check run of the workflow `workflow`'s run `run`.
+fn check_run(id: u64, name: &str, run: u64, workflow: &str, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun", "name": name, "status": "COMPLETED",
+        "conclusion": conclusion, "detailsUrl": null, "databaseId": id,
+        "isRequired": false,
+        "checkSuite": { "app": { "slug": "github-actions" }, "workflowRun": {
+            "databaseId": run, "event": "pull_request",
+            "workflow": { "databaseId": workflow.len(), "name": workflow }
+        } }
+    })
+}
+
+fn states(snap: &PrSnapshot) -> Vec<(&str, CheckState)> {
+    snap.checks
+        .iter()
+        .map(|c| (c.name.as_str(), c.state))
+        .collect()
+}
+
+#[test]
+fn gh_two_workflows_jobs_of_one_name_both_count() {
+    let snap = gh_snapshot_with("gh-open.json", 1402, |pr| {
+        *contexts(pr) = vec![
+            check_run(1, "build", 10, "CI", "FAILURE"),
+            check_run(2, "build", 20, "Docs", "SUCCESS"),
+            check_run(3, "test", 10, "CI", "SUCCESS"),
+        ];
+    });
+    assert_eq!(
+        states(&snap),
+        [
+            ("CI / build", CheckState::Failure),
+            ("Docs / build", CheckState::Success),
+            ("test", CheckState::Success)
+        ]
+    );
+}
+
+#[test]
+fn gh_a_new_run_of_the_same_workflow_replaces_the_old_one() {
+    let snap = gh_snapshot_with("gh-open.json", 1402, |pr| {
+        *contexts(pr) = vec![
+            check_run(1, "build", 10, "CI", "FAILURE"),
+            check_run(2, "build", 11, "CI", "SUCCESS"),
+        ];
+    });
+    assert_eq!(states(&snap), [("build", CheckState::Success)]);
+}
+
+#[test]
+fn gh_a_workflow_that_runs_for_two_events_reports_each() {
+    let snap = gh_snapshot_with("gh-open.json", 1402, |pr| {
+        let mut push = check_run(1, "build", 10, "CI", "FAILURE");
+        push["checkSuite"]["workflowRun"]["event"] = json!("push");
+        *contexts(pr) = vec![push, check_run(2, "build", 11, "CI", "SUCCESS")];
+    });
+    assert_eq!(
+        states(&snap),
+        [
+            ("CI / build (push)", CheckState::Failure),
+            ("CI / build (pull_request)", CheckState::Success)
+        ]
+    );
+}
+
+#[test]
+fn checks_that_nothing_tells_apart_still_get_names_of_their_own() {
+    let found = |id: &str| FoundCheck {
+        id: None,
+        source: CheckSource {
+            id: id.into(),
+            event: String::new(),
+            label: "CI".into(),
+        },
+        check: PrCheck {
+            name: "build".into(),
+            state: CheckState::Failure,
+            required: false,
+            run_id: None,
+            job_id: None,
+            url: None,
+        },
+    };
+    let names: Vec<String> = newest_checks(vec![found("a"), found("b")])
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, ["CI / build #1", "CI / build #2"]);
+}
+
+/// Answers the snapshot query as GitHub does: 100 checks at most, from the
+/// cursor on. The head moves after the first page when `moves`.
+struct PagedGh {
+    checks: Vec<Value>,
+    moves: bool,
+}
+
+impl GhRunner for PagedGh {
+    fn run(&self, args: Vec<String>) -> crate::server_util::BoxFuture<PrResult<GhOutput>> {
+        let from: usize = args
+            .iter()
+            .find_map(|a| a.strip_prefix("cursor="))
+            .map_or(0, |c| c.parse().unwrap());
+        let to = self.checks.len().min(from + 100);
+        let mut reply = fixture_json("gh-open.json");
+        let pr = &mut reply["data"]["repository"]["pullRequest"];
+        *contexts(pr) = self.checks[from..to].to_vec();
+        pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] =
+            json!({ "hasNextPage": to < self.checks.len(), "endCursor": to.to_string() });
+        if self.moves && from > 0 {
+            pr["headRefOid"] = json!("newer");
+        }
+        let stdout = reply.to_string();
+        Box::pin(async move {
+            Ok(GhOutput {
+                stdout,
+                ..Default::default()
+            })
+        })
+    }
+
+    fn available(&self) -> crate::server_util::BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+}
+
+/// 201 checks: three pages, with the last check failed.
+fn matrix() -> Vec<Value> {
+    (1..=201)
+        .map(|n| {
+            let end = if n == 201 { "FAILURE" } else { "SUCCESS" };
+            check_run(n, &format!("test ({n})"), 10, "CI", end)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn gh_reads_every_page_of_checks() {
+    let gh = PagedGh {
+        checks: matrix(),
+        moves: false,
+    };
+    let snap = gh::snapshot(&gh, &haruspex(1402)).await.unwrap();
+    assert_eq!(snap.checks.len(), 201);
+    assert_eq!(check(&snap, "test (201)").state, CheckState::Failure);
+}
+
+#[tokio::test]
+async fn gh_a_push_between_pages_is_an_error_not_a_mix() {
+    let gh = PagedGh {
+        checks: matrix(),
+        moves: true,
+    };
+    let e = gh::snapshot(&gh, &haruspex(1402)).await.unwrap_err();
+    assert!(e.to_string().contains("new push"), "{e}");
+}
+
 #[tokio::test]
 async fn gh_snapshot_passes_names_as_text() {
     let fake = FakeGh::installed().ok(&["api", "graphql"], &fixture("gh-open.json"));
@@ -539,7 +697,8 @@ async fn gh_auto_merge_with_no_method_allowed() {
 fn mcp_replies(get: &str, checks: &str) -> Replies {
     Replies {
         get: fixture(get),
-        check_runs: fixture(checks),
+        check_runs: vec![fixture(checks)],
+        workflow_runs: vec![],
         status: fixture("mcp-status.json"),
         comments: fixture("mcp-comments.json"),
         reviews: fixture("mcp-reviews.json"),
@@ -604,7 +763,7 @@ fn mcp_conflict_and_failures() {
     }
     let mut replies = mcp_replies("mcp-get-open.json", "mcp-checks-open.json");
     replies.get = get.to_string();
-    replies.check_runs = runs.to_string();
+    replies.check_runs = vec![runs.to_string()];
     let snap = mcp::parse_snapshot(&haruspex(1402), &replies).unwrap();
     assert_eq!(snap.mergeable, Mergeable::Conflicting);
     assert_eq!(check(&snap, "backend").state, CheckState::Failure);
@@ -708,6 +867,120 @@ async fn mcp_snapshot_reads_every_method() {
     assert!(calls
         .iter()
         .all(|(_, a)| a["pullNumber"] == 1402 && a["perPage"] == 100));
+}
+
+/// The MCP server with `runs` as the PR's checks, 100 a page, and each
+/// Actions run's workflow by `workflows` (none: it has no `actions_get`).
+struct PagedMcp {
+    rest: FakeMcp,
+    runs: Vec<Value>,
+    workflows: Vec<(u64, &'static str)>,
+}
+
+impl PagedMcp {
+    fn new(runs: Vec<Value>, workflows: Vec<(u64, &'static str)>) -> Self {
+        let rest = FakeMcp::ready()
+            .ok("pull_request_read:get", &fixture("mcp-get-open.json"))
+            .ok("pull_request_read:get_status", &fixture("mcp-status.json"))
+            .ok("pull_request_read:get_comments", "[]")
+            .ok("pull_request_read:get_reviews", "[]")
+            .ok("pull_request_read:get_review_comments", "{}");
+        Self {
+            rest,
+            runs,
+            workflows,
+        }
+    }
+}
+
+impl McpCall for PagedMcp {
+    fn call(&self, tool: String, args: Value) -> crate::server_util::BoxFuture<PrResult<String>> {
+        let reply = match args["method"].as_str() {
+            Some("get_check_runs") => {
+                let from = (args["page"].as_u64().unwrap() as usize - 1) * 100;
+                let to = self.runs.len().min(from + 100);
+                json!({ "total_count": self.runs.len(), "check_runs": self.runs[from..to] })
+            }
+            Some("get_workflow_run") => {
+                let run: u64 = args["resource_id"].as_str().unwrap().parse().unwrap();
+                match self.workflows.iter().find(|(id, _)| *id == run) {
+                    Some((_, name)) => json!({
+                        "id": run, "name": name, "workflow_id": name.len(),
+                        "event": "pull_request"
+                    }),
+                    None => return Box::pin(async { Err(PrError::Github("no tool".into())) }),
+                }
+            }
+            _ => return self.rest.call(tool, args),
+        };
+        Box::pin(async move { Ok(reply.to_string()) })
+    }
+
+    fn ready(&self) -> crate::server_util::BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+}
+
+fn mcp_run(id: u64, name: &str, run: u64, conclusion: &str) -> Value {
+    json!({
+        "id": id, "name": name, "status": "completed", "conclusion": conclusion,
+        "html_url": format!("https://github.com/o/n/actions/runs/{run}/job/{id}")
+    })
+}
+
+#[tokio::test]
+async fn mcp_reads_every_page_of_checks() {
+    let runs = (1..=101)
+        .map(|n| {
+            let end = if n == 101 { "failure" } else { "success" };
+            mcp_run(n, &format!("test ({n})"), 10, end)
+        })
+        .collect();
+    let mcp = PagedMcp::new(runs, vec![]);
+    let snap = mcp::snapshot(&mcp, &haruspex(1402)).await.unwrap();
+    assert_eq!(snap.checks.len(), 101);
+    assert_eq!(check(&snap, "test (101)").state, CheckState::Failure);
+}
+
+#[tokio::test]
+async fn mcp_asks_for_the_workflows_when_a_newer_check_would_hide_a_failure() {
+    let runs = || {
+        vec![
+            mcp_run(1, "build", 10, "failure"),
+            mcp_run(2, "build", 20, "success"),
+        ]
+    };
+    let read = |workflows| async move {
+        let mcp = PagedMcp::new(runs(), workflows);
+        mcp::snapshot(&mcp, &haruspex(1402)).await.unwrap()
+    };
+    let two = read(vec![(10, "CI"), (20, "Docs")]).await;
+    assert_eq!(
+        states(&two),
+        [
+            ("CI / build", CheckState::Failure),
+            ("Docs / build", CheckState::Success)
+        ]
+    );
+    // One workflow run again, and a server without the tool: the newest.
+    for workflows in [vec![(10, "CI"), (20, "CI")], vec![(10, "CI")], vec![]] {
+        let one = read(workflows).await;
+        assert_eq!(states(&one), [("build", CheckState::Success)]);
+    }
+}
+
+#[test]
+fn mcp_statuses_it_does_not_list_still_count() {
+    let mut replies = mcp_replies("mcp-get-open.json", "mcp-checks-open.json");
+    replies.status = json!({
+        "state": "failure", "total_count": 31,
+        "statuses": [{ "context": "lint", "state": "success", "target_url": null }]
+    })
+    .to_string();
+    let snap = mcp::parse_snapshot(&haruspex(1402), &replies).unwrap();
+    assert_eq!(check(&snap, "lint").state, CheckState::Success);
+    let rest = check(&snap, "all commit statuses");
+    assert_eq!(rest.state, CheckState::Failure);
 }
 
 #[tokio::test]

@@ -41,7 +41,7 @@ use async_imap::extensions::idle::IdleResponse;
 use serde::{Deserialize, Serialize};
 
 use super::auth::{self, EmailAccount};
-use super::imap_client::{connect_and_login, within, ImapSession, Timeouts, TIMEOUTS};
+use super::imap_client::{connect_and_login, within, ImapSession, Timeouts, Wire, TIMEOUTS};
 use super::requests;
 
 /// How long one IDLE lasts before it is ended and sent again.
@@ -557,25 +557,11 @@ async fn connection(ctx: &Ctx<'_>, cursor: &mut Option<Cursor>) -> Result<Infall
     let mailbox = within(t.command, &host, "SELECT INBOX", session.select("INBOX")).await?;
     let validity = mailbox.uid_validity.unwrap_or(0);
     let now_next = mailbox.uid_next.unwrap_or(1);
-    let resume = resume(*cursor, validity);
-    let c = cursor.insert(Cursor {
+    let here = Cursor {
         validity,
         next: now_next,
-    });
-    match resume {
-        Resume::Fresh | Resume::Reset => {
-            let since_ms = crate::time_util::now_ms() - LOOK_BACK_MS;
-            if requests::any_candidate(&mut session, &account, &ctx.entry.phrase, since_ms, &t)
-                .await?
-            {
-                ctx.hit();
-            }
-        }
-        Resume::From(next) => {
-            c.next = next;
-            look(ctx, &mut session, &account, c, &t).await?;
-        }
-    }
+    };
+    let c = catch_up(ctx, &mut session, &account, cursor, here, &t).await?;
     if has_idle {
         ctx.report(EmailWatchState::Idle);
         idle_loop(ctx, session, &account, c, &t).await
@@ -585,10 +571,37 @@ async fn connection(ctx: &Ctx<'_>, cursor: &mut Option<Cursor>) -> Result<Infall
     }
 }
 
-/// Check the new messages and announce a request candidate.
-async fn look(
+/// The look a new connection starts with. `here` is where the Inbox stands
+/// now. A first look that fails leaves `cursor` as it was, so the next
+/// connection makes it again.
+async fn catch_up<'c, S: Wire>(
     ctx: &Ctx<'_>,
-    session: &mut ImapSession,
+    session: &mut async_imap::Session<S>,
+    account: &EmailAccount,
+    cursor: &'c mut Option<Cursor>,
+    here: Cursor,
+    t: &Timeouts,
+) -> Result<&'c mut Cursor, String> {
+    match resume(*cursor, here.validity) {
+        Resume::Fresh | Resume::Reset => {
+            let since_ms = crate::time_util::now_ms() - LOOK_BACK_MS;
+            if requests::any_candidate(session, account, &ctx.entry.phrase, since_ms, t).await? {
+                ctx.hit();
+            }
+            Ok(cursor.insert(here))
+        }
+        Resume::From(next) => {
+            let c = cursor.insert(Cursor { next, ..here });
+            look(ctx, session, account, c, t).await?;
+            Ok(c)
+        }
+    }
+}
+
+/// Check the new messages and announce a request candidate.
+async fn look<S: Wire>(
+    ctx: &Ctx<'_>,
+    session: &mut async_imap::Session<S>,
     account: &EmailAccount,
     cursor: &mut Cursor,
     t: &Timeouts,
@@ -735,6 +748,64 @@ mod tests {
         };
         assert_eq!(resume(Some(c), 7), Resume::From(120));
         assert_eq!(resume(Some(c), 8), Resume::Reset);
+    }
+
+    #[tokio::test]
+    async fn a_first_look_that_fails_is_made_again() {
+        use crate::email::imap_client::tests::scripted;
+        let entry = EmailWatchEntry {
+            job_id: 1,
+            account: serde_json::from_value(serde_json::json!({
+                "id": "a", "label": "A", "enabled": true, "sendEnabled": true,
+                "provider": "custom", "emailAddress": "me@example.com", "password": "",
+                "imapHost": "imap.example.com", "imapPort": 993, "imapTls": "implicit",
+                "smtpHost": "smtp.example.com", "smtpPort": 465, "smtpTls": "implicit"
+            }))
+            .unwrap(),
+            phrase: "[ask]".into(),
+        };
+        let host = EmailWatchHost {
+            status: Arc::new(|_| {}),
+            runner: Arc::new(|| None),
+        };
+        let ctx = Ctx {
+            registry: &EmailWatch::default(),
+            host: &host,
+            generation: 0,
+            entry: &entry,
+        };
+        let here = Cursor {
+            validity: 7,
+            next: 120,
+        };
+        let mut cursor = None;
+
+        let (mut session, _) =
+            scripted(|_| Some("TAG NO [UNAVAILABLE] try later\r\n".into())).await;
+        let failed = catch_up(
+            &ctx,
+            &mut session,
+            &entry.account,
+            &mut cursor,
+            here,
+            &TIMEOUTS,
+        )
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(resume(cursor, 7), Resume::Fresh);
+
+        let (mut session, _) = scripted(|_| Some("* SEARCH\r\nTAG OK done\r\n".into())).await;
+        catch_up(
+            &ctx,
+            &mut session,
+            &entry.account,
+            &mut cursor,
+            here,
+            &TIMEOUTS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(cursor, Some(here));
     }
 
     #[test]

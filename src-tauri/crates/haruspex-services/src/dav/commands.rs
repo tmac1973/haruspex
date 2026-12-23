@@ -209,8 +209,8 @@ pub async fn dav_list_events(
     time_zone: Option<String>,
     proxy: Option<ProxyConfig>,
 ) -> Result<CalendarQueryResult, String> {
-    let (from, to) = window(start.as_deref(), end.as_deref())?;
     let local = resolve_zone(time_zone.as_deref());
+    let (from, to) = window(start.as_deref(), end.as_deref(), local)?;
 
     let mut events = Vec::new();
     let mut problems = Vec::new();
@@ -223,6 +223,7 @@ pub async fn dav_list_events(
             calendar.as_deref(),
             local,
             proxy.as_ref(),
+            &mut problems,
         )
         .await
         {
@@ -260,7 +261,7 @@ pub async fn dav_search_events(
 #[serde(rename_all = "camelCase")]
 pub struct CalendarQueryResult {
     pub events: Vec<CalendarEvent>,
-    /// Accounts that failed, named. The model relays these rather than
+    /// Accounts and calendars that failed, named. The model relays these rather than
     /// reporting an empty calendar as though it were an empty week.
     pub problems: Vec<String>,
 }
@@ -303,7 +304,7 @@ pub struct ContactQueryResult {
     /// How many matched before the list was cut to a readable length, so the
     /// model can say "and 40 others" rather than imply it saw everyone.
     pub total_matched: usize,
-    /// Accounts that failed, named. Relayed rather than swallowed: an empty
+    /// Accounts and address books that failed, named. Relayed rather than swallowed: an empty
     /// address book and an unreachable one are different answers.
     pub problems: Vec<String>,
 }
@@ -317,7 +318,7 @@ pub(super) async fn collect_contacts(
     let mut problems = Vec::new();
 
     for account in accounts.iter().filter(|a| a.serves_contacts()) {
-        match fetch_account_contacts(account, proxy).await {
+        match fetch_account_contacts(account, proxy, &mut problems).await {
             Ok(mut found) => contacts.append(&mut found),
             Err(e) => problems.push(format!("{}: {e}", account.label)),
         }
@@ -329,9 +330,17 @@ pub(super) async fn collect_contacts(
     }
 }
 
+/// How a calendar or address book that cannot be read is reported.
+fn unreadable(account: &DavAccount, collection: &str, error: &str) -> String {
+    format!("{}, {collection}: {error}", account.label)
+}
+
+/// One account's contacts. An address book that cannot be read is named in
+/// `problems`; an account that cannot be is the error.
 async fn fetch_account_contacts(
     account: &DavAccount,
     proxy: Option<&ProxyConfig>,
+    problems: &mut Vec<String>,
 ) -> Result<Vec<Contact>, String> {
     let account = &account.resolved(proxy).await?;
     let client = DavClient::new(account, proxy)?;
@@ -347,13 +356,16 @@ async fn fetch_account_contacts(
         // One unreadable address book does not fail the others, for the same
         // reason one unreadable calendar does not: a shared collection whose
         // permissions changed should cost that collection, not the answer.
-        if let Ok(mut found) = carddav::fetch_contacts(&client, book, &source).await {
-            contacts.append(&mut found);
+        match carddav::fetch_contacts(&client, book, &source).await {
+            Ok(mut found) => contacts.append(&mut found),
+            Err(e) => problems.push(unreadable(account, &book.name, &e)),
         }
     }
     Ok(contacts)
 }
 
+/// One account's events. A calendar that cannot be read is named in
+/// `problems`; an account that cannot be is the error.
 async fn fetch_account(
     account: &DavAccount,
     from: &DateTime<Utc>,
@@ -361,6 +373,7 @@ async fn fetch_account(
     calendar_filter: Option<&str>,
     local: Tz,
     proxy: Option<&ProxyConfig>,
+    problems: &mut Vec<String>,
 ) -> Result<Vec<CalendarEvent>, String> {
     let account = &account.resolved(proxy).await?;
     if account.is_link() {
@@ -382,10 +395,9 @@ async fn fetch_account(
         // One unreachable calendar does not fail the others: a shared calendar
         // whose permissions changed is common, and it should cost that
         // calendar rather than the whole answer.
-        if let Ok(mut found) =
-            caldav::fetch_events(&client, collection, &source, *from, *to, local).await
-        {
-            events.append(&mut found);
+        match caldav::fetch_events(&client, collection, &source, *from, *to, local).await {
+            Ok(mut found) => events.append(&mut found),
+            Err(e) => problems.push(unreadable(account, &collection.name, &e)),
         }
     }
     Ok(events)
@@ -432,18 +444,20 @@ fn name_matches(name: &str, filter: Option<&str>) -> bool {
     }
 }
 
-/// The window to query, defaulting around now.
+/// The window to query, defaulting around now. A plain date is a day in
+/// `local`, the user's zone.
 pub fn window(
     start: Option<&str>,
     end: Option<&str>,
+    local: Tz,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
     let now = Utc::now();
     let from = match start {
-        Some(s) => parse_boundary(s)?,
+        Some(s) => parse_boundary(s, local)?,
         None => now - Duration::days(DEFAULT_PAST),
     };
     let to = match end {
-        Some(s) => parse_boundary(s)?,
+        Some(s) => parse_boundary(s, local)?,
         None => now + Duration::days(DEFAULT_FUTURE),
     };
     if to <= from {
@@ -457,16 +471,14 @@ pub fn window(
 /// A model asked for "next Tuesday" produces `2026-09-15`; code produces a full
 /// RFC 3339 timestamp. Refusing the first would push date arithmetic back onto
 /// the model, which is what the defaults exist to avoid.
-fn parse_boundary(value: &str) -> Result<DateTime<Utc>, String> {
+fn parse_boundary(value: &str, local: Tz) -> Result<DateTime<Utc>, String> {
     let value = value.trim();
     if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
         return Ok(dt.with_timezone(&Utc));
     }
     if let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-        return Ok(DateTime::from_naive_utc_and_offset(
-            date.and_hms_opt(0, 0, 0).expect("midnight is a valid time"),
-            Utc,
-        ));
+        return super::ical_zone::start_of_day(date, local)
+            .ok_or_else(|| format!("'{value}' is out of range."));
     }
     Err(format!(
         "'{value}' is not a date. Use YYYY-MM-DD or a full timestamp."
@@ -478,8 +490,27 @@ fn parse_boundary(value: &str) -> Result<DateTime<Utc>, String> {
 /// Passed from the frontend, which knows the browser's zone, rather than read
 /// from the process environment — a Tauri backend's `TZ` is whatever launched
 /// it, which on a desktop is frequently not what the user's clock shows.
+///
+/// A turn with no window has nobody to ask, so it uses this computer's zone,
+/// as the "Current local date" in its prompt does.
 fn resolve_zone(name: Option<&str>) -> Tz {
-    name.and_then(|n| n.parse().ok()).unwrap_or(chrono_tz::UTC)
+    zone_or_computers(name, std::env::var("TZ").ok().as_deref(), || {
+        iana_time_zone::get_timezone().ok()
+    })
+}
+
+/// `name`, else `TZ`, else the system's zone, else UTC: the first that names
+/// a zone.
+fn zone_or_computers(
+    name: Option<&str>,
+    tz: Option<&str>,
+    system: impl FnOnce() -> Option<String>,
+) -> Tz {
+    let parse = |n: &str| n.trim_start_matches(':').parse().ok();
+    name.and_then(parse)
+        .or_else(|| tz.and_then(parse))
+        .or_else(|| system().as_deref().and_then(parse))
+        .unwrap_or(chrono_tz::UTC)
 }
 
 #[cfg(test)]
@@ -499,7 +530,7 @@ mod tests {
     fn the_default_window_reaches_backwards_as_well_as_forwards() {
         // "What's coming up" is the common question, but "when did I last meet
         // Sarah" should be answerable without the model computing dates.
-        let (from, to) = window(None, None).unwrap();
+        let (from, to) = window(None, None, chrono_tz::UTC).unwrap();
         let now = Utc::now();
         assert!(from < now, "the window starts in the past");
         assert!(to > now + Duration::days(20), "and reaches well ahead");
@@ -507,27 +538,35 @@ mod tests {
 
     #[test]
     fn a_plain_date_is_accepted_because_that_is_what_a_model_writes() {
-        let (from, to) = window(Some("2026-09-07"), Some("2026-09-08")).unwrap();
-        assert_eq!(from.to_rfc3339(), "2026-09-07T00:00:00+00:00");
-        assert_eq!(to.to_rfc3339(), "2026-09-08T00:00:00+00:00");
+        // A day where the user is: Thursday evening in New York is already
+        // Friday in UTC.
+        let new_york = chrono_tz::America::New_York;
+        let (from, to) = window(Some("2026-09-07"), Some("2026-09-08"), new_york).unwrap();
+        assert_eq!(from.to_rfc3339(), "2026-09-07T04:00:00+00:00");
+        assert_eq!(to.to_rfc3339(), "2026-09-08T04:00:00+00:00");
     }
 
     #[test]
     fn a_full_timestamp_is_accepted_too() {
-        let (from, _) = window(Some("2026-09-07T09:30:00Z"), Some("2026-09-08")).unwrap();
+        let (from, _) = window(
+            Some("2026-09-07T09:30:00Z"),
+            Some("2026-09-08"),
+            chrono_tz::UTC,
+        )
+        .unwrap();
         assert_eq!(from.to_rfc3339(), "2026-09-07T09:30:00+00:00");
     }
 
     #[test]
     fn an_unparseable_date_says_what_it_wanted() {
-        let err = window(Some("next tuesday"), None).unwrap_err();
+        let err = window(Some("next tuesday"), None, chrono_tz::UTC).unwrap_err();
         assert!(err.contains("YYYY-MM-DD"), "got {err}");
     }
 
     #[test]
     fn a_backwards_range_is_refused_rather_than_silently_empty() {
         // Returning nothing would read as "you have no events that week".
-        let err = window(Some("2026-09-08"), Some("2026-09-07")).unwrap_err();
+        let err = window(Some("2026-09-08"), Some("2026-09-07"), chrono_tz::UTC).unwrap_err();
         assert!(err.contains("after its start"), "got {err}");
     }
 
@@ -545,13 +584,212 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_zone_falls_back_rather_than_failing_the_query() {
+    fn a_zone_nobody_named_is_the_computers() {
         // A wrong zone shifts times; a failed query answers nothing.
-        assert_eq!(
-            resolve_zone(Some("Europe/London")),
-            chrono_tz::Europe::London
+        let london = chrono_tz::Europe::London;
+        let paris = || Some("Europe/Paris".to_string());
+        let zone = |name, tz| zone_or_computers(name, tz, paris);
+        assert_eq!(zone(Some("Europe/London"), Some("Asia/Tokyo")), london);
+        assert_eq!(zone(None, Some("Europe/London")), london);
+        assert_eq!(zone(Some("Mars/Olympus"), Some(":Europe/London")), london);
+        assert_eq!(zone(None, None), chrono_tz::Europe::Paris);
+        assert_eq!(zone(None, Some("")), chrono_tz::Europe::Paris);
+        assert_eq!(zone_or_computers(None, None, || None), chrono_tz::UTC);
+    }
+
+    use axum::http::StatusCode;
+
+    /// Serve `answer(method, path, body)` on loopback; its base URL.
+    async fn serve(
+        answer: impl Fn(&str, &str, &str) -> (u16, String) + Clone + Send + Sync + 'static,
+    ) -> String {
+        let app = axum::Router::new().fallback(
+            move |method: axum::http::Method, uri: axum::http::Uri, body: String| {
+                let (code, text) = answer(method.as_str(), uri.path(), &body);
+                async move { (StatusCode::from_u16(code).unwrap(), text) }
+            },
         );
-        assert_eq!(resolve_zone(Some("Mars/Olympus")), chrono_tz::UTC);
-        assert_eq!(resolve_zone(None), chrono_tz::UTC);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        base
+    }
+
+    fn account(address: &str, calendar_url: Option<String>) -> DavAccount {
+        serde_json::from_value(serde_json::json!({
+            "id": "a", "label": "Work", "enabled": true, "address": address,
+            "username": "u", "password": "test", "calendarUrl": calendar_url
+        }))
+        .unwrap()
+    }
+
+    fn multistatus(entries: &[(&str, &str)]) -> (u16, String) {
+        let entries: String = entries
+            .iter()
+            .map(|(href, prop)| {
+                format!(
+                    "<d:response><d:href>{href}</d:href><d:propstat><d:prop>{prop}</d:prop>\
+                     </d:propstat></d:response>"
+                )
+            })
+            .collect();
+        (
+            207,
+            format!(
+                r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="urn:ietf:params:xml:ns:carddav">{entries}</d:multistatus>"#
+            ),
+        )
+    }
+
+    const EVENT: &str = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nSUMMARY:Standup\n\
+         DTSTART:20260907T140000Z\nEND:VEVENT\nEND:VCALENDAR\n";
+    const CARD: &str = "BEGIN:VCARD\nUID:c1\nFN:Ann Lee\nEND:VCARD\n";
+
+    /// A server with two calendars and two address books, of which "Broken"
+    /// answers 503. `home` starts the paths discovery gives.
+    fn server(home: String) -> impl Fn(&str, &str, &str) -> (u16, String) + Clone {
+        move |method, path, body| {
+            match (method, path) {
+            ("REPORT", "/cal/team/") => multistatus(&[(
+                "/cal/team/1.ics",
+                &format!("<c:calendar-data>{EVENT}</c:calendar-data>"),
+            )]),
+            ("REPORT", "/card/people/") => multistatus(&[(
+                "/card/people/1.vcf",
+                &format!("<a:address-data>{CARD}</a:address-data>"),
+            )]),
+            (_, "/cal/") => multistatus(&[
+                (
+                    "/cal/team/",
+                    "<d:displayname>Team</d:displayname><d:resourcetype><c:calendar/></d:resourcetype>",
+                ),
+                (
+                    "/cal/broken/",
+                    "<d:displayname>Broken</d:displayname><d:resourcetype><c:calendar/></d:resourcetype>",
+                ),
+            ]),
+            (_, "/card/") => multistatus(&[
+                (
+                    "/card/people/",
+                    "<d:displayname>People</d:displayname><d:resourcetype><a:addressbook/></d:resourcetype>",
+                ),
+                (
+                    "/card/broken/",
+                    "<d:displayname>Broken</d:displayname><d:resourcetype><a:addressbook/></d:resourcetype>",
+                ),
+            ]),
+            (_, "/cal/broken/" | "/card/broken/") => (503, "busy".into()),
+            _ if body.contains("calendar-home-set") => multistatus(&[(
+                "/me/",
+                &format!("<c:calendar-home-set><d:href>{home}/cal/</d:href></c:calendar-home-set>"),
+            )]),
+            _ if body.contains("addressbook-home-set") => multistatus(&[(
+                "/me/",
+                &format!(
+                    "<a:addressbook-home-set><d:href>{home}/card/</d:href></a:addressbook-home-set>"
+                ),
+            )]),
+            _ => multistatus(&[(
+                "/",
+                "<d:current-user-principal><d:href>/me/</d:href></d:current-user-principal>",
+            )]),
+        }
+        }
+    }
+
+    async fn day(account: DavAccount) -> CalendarQueryResult {
+        dav_list_events(
+            vec![account],
+            Some("2026-09-07".into()),
+            Some("2026-09-08".into()),
+            None,
+            Some("UTC".into()),
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_calendar_that_cannot_be_read_is_named_beside_the_others_events() {
+        let base = serve(server(String::new())).await;
+        let result = day(account(&base, None)).await;
+        assert_eq!(result.events.len(), 1);
+        assert_eq!(result.problems.len(), 1, "{:?}", result.problems);
+        assert!(
+            result.problems[0].starts_with("Work, Broken: "),
+            "{:?}",
+            result.problems
+        );
+        assert!(result.problems[0].contains("503"), "{:?}", result.problems);
+    }
+
+    #[tokio::test]
+    async fn an_address_book_that_cannot_be_read_is_named_beside_the_others_contacts() {
+        let base = serve(server(String::new())).await;
+        let result = dav_search_contacts(vec![account(&base, None)], "ann".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.contacts.len(), 1);
+        assert_eq!(result.problems.len(), 1, "{:?}", result.problems);
+        assert!(
+            result.problems[0].starts_with("Work, Broken: "),
+            "{:?}",
+            result.problems
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_short_is_not_an_empty_calendar() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0u8; 2048]).await;
+            let cut = b"HTTP/1.1 207 Multi-Status\r\nContent-Length: 500\r\n\r\n<d:multi";
+            socket.write_all(cut).await.unwrap();
+        });
+        let client = DavClient::new(&account(&base, None), None).unwrap();
+        assert!(client.report(&base, "1", "").await.is_err());
+    }
+
+    /// `base`, by another name for the same computer, so it is another host.
+    fn other_host(base: &str) -> String {
+        base.replace("127.0.0.1", "localhost")
+    }
+
+    #[tokio::test]
+    async fn a_calendar_url_on_another_host_is_read_there() {
+        let calendars = other_host(&serve(server(String::new())).await);
+        let mail = serve(|_, _, _| (404, String::new())).await;
+        let result = day(account(&mail, Some(format!("{calendars}/cal/")))).await;
+        assert_eq!(result.events.len(), 1, "{:?}", result.problems);
+    }
+
+    #[tokio::test]
+    async fn a_home_on_another_server_is_read_there_when_it_may_be() {
+        // Another port of the host the user typed.
+        let calendars = serve(server(String::new())).await;
+        let front = serve(server(calendars.clone())).await;
+        let result = day(account(&front, None)).await;
+        assert_eq!(result.events.len(), 1, "{:?}", result.problems);
+
+        // Another host, named without HTTPS: refused before anything is sent.
+        let (asked, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let other = serve(move |_, path, _| {
+            let _ = asked.send(path.to_string());
+            (404, String::new())
+        })
+        .await;
+        let front = serve(server(other_host(&other))).await;
+        let result = day(account(&front, None)).await;
+        assert!(result.events.is_empty());
+        assert!(
+            result.problems[0].contains("localhost is not the server you entered"),
+            "{:?}",
+            result.problems
+        );
+        assert!(requests.try_recv().is_err(), "the other host was asked");
     }
 }

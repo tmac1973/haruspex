@@ -199,6 +199,25 @@ struct Inner {
     dirty: bool,
 }
 
+impl Inner {
+    /// Where the device `token` belongs to is. Every stored hash is compared,
+    /// in constant time, so how far a guess matched never shows in the timing.
+    fn position(&self, token: &str) -> Option<usize> {
+        let token = token.trim();
+        if !token.starts_with(TOKEN_PREFIX) {
+            return None;
+        }
+        let presented = hash(token);
+        let mut found = None;
+        for (i, c) in self.clients.iter().enumerate() {
+            if token_matches(&c.token_hash, &presented) {
+                found = Some(i);
+            }
+        }
+        found
+    }
+}
+
 fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
@@ -337,6 +356,7 @@ impl Clients {
             .ok_or("no such device")?;
         c.token_hash = hash(&token);
         let client = c.public();
+        haruspex_core::access::changed();
         self.save(&mut inner)?;
         Ok((client, token))
     }
@@ -348,6 +368,7 @@ impl Clients {
         inner.clients.retain(|c| c.id != id);
         let removed = inner.clients.len() != before;
         if removed {
+            haruspex_core::access::changed();
             self.save(&mut inner)?;
         }
         Ok(removed)
@@ -363,6 +384,7 @@ impl Clients {
             bound += 1;
         }
         if bound > 0 {
+            haruspex_core::access::changed();
             self.save(&mut inner)?;
         }
         Ok(bound)
@@ -377,34 +399,29 @@ impl Clients {
             .retain(|c| c.user_id.as_deref() != Some(user_id));
         let removed = before - inner.clients.len();
         if removed > 0 {
+            haruspex_core::access::changed();
             self.save(&mut inner)?;
         }
         Ok(removed)
     }
 
-    /// The device a token belongs to, noting that it was seen. Every stored
-    /// hash is compared, in constant time, so how far a guess matched never
-    /// shows in the timing.
+    /// The device a token belongs to, noting that it was seen.
     pub fn authenticate(&self, token: &str) -> Option<OwnerClient> {
-        let token = token.trim();
-        if !token.starts_with(TOKEN_PREFIX) {
-            return None;
-        }
-        let presented = hash(token);
         let mut inner = self.inner.lock_or_recover();
-        let mut found = None;
-        for (i, c) in inner.clients.iter().enumerate() {
-            if token_matches(&c.token_hash, &presented) {
-                found = Some(i);
-            }
-        }
-        let i = found?;
+        let i = inner.position(token)?;
         inner.clients[i].last_seen = Some(now_secs());
         inner.dirty = true;
         if inner.last_save.elapsed() >= SEEN_SAVE_INTERVAL {
             let _ = self.save(&mut inner);
         }
         Some(inner.clients[i].public())
+    }
+
+    /// [`Self::authenticate`] without noting it: for a stream that stays
+    /// open, which nobody may be looking at.
+    pub fn still_valid(&self, token: &str) -> Option<OwnerClient> {
+        let inner = self.inner.lock_or_recover();
+        inner.position(token).map(|i| inner.clients[i].public())
     }
 
     /// Write any `last_seen` not yet on disk (the server is stopping).

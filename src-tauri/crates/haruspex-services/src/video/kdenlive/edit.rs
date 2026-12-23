@@ -37,7 +37,10 @@ struct Laid {
     gain_db: Option<f64>,
     limiter: bool,
     fit: Option<Fit>,
+    /// The gain ranges to write on its sound; `None` leaves the filters there.
     gain_ranges: Option<Vec<GainRange>>,
+    /// How fast it will play.
+    speed: f64,
     /// The speed new chains or copies are made at, when it isn't the one
     /// they have: 1 takes a copy's speed off.
     warp: Option<f64>,
@@ -240,6 +243,12 @@ fn layout(
             }
             (Some(prev), Source::New(_) | Source::Piece(_)) => prev.end(),
         };
+        let gain_ranges = match &source {
+            Source::Existing(i) | Source::Piece(i) => items[*i].audio.as_ref().and_then(|a| {
+                doc.ranges_to_write(a.node, p.gain_ranges.as_ref(), (old_speed, speed))
+            }),
+            Source::New(_) => p.gain_ranges.clone(),
+        };
         laid.push(Laid {
             source: source.clone(),
             warp,
@@ -256,7 +265,8 @@ fn layout(
             gain_db: p.gain_db,
             limiter: p.limiter,
             fit: p.fit,
-            gain_ranges: p.gain_ranges.clone(),
+            gain_ranges,
+            speed,
         });
     }
     assign_lanes(&mut laid, &mixes)?;
@@ -327,7 +337,7 @@ fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
 }
 
 /// Haruspex's gain-range filters, as Kdenlive writes a keyframed Volume.
-fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: Fps) -> String {
+fn range_filters(next_filter: &mut i64, ranges: &[GainRange], speed: f64, fps: Fps) -> String {
     crate::video::mlt::filters::range_filters(
         &KDENLIVE_FILTER_STYLE,
         || {
@@ -336,6 +346,7 @@ fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: Fps) -> Strin
             id
         },
         ranges,
+        speed,
         &fps,
     )
 }
@@ -877,8 +888,7 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
                 .gain_ranges
                 .as_ref()
                 .filter(|_| is_audio)
-                .filter(|r| old.is_none_or(|e| doc.our_gain_ranges(e.node) != **r))
-                .map(|r| range_filters(&mut next_filter, r, fps));
+                .map(|r| range_filters(&mut next_filter, r, l.speed, fps));
             let gain = l.gain_db.filter(|_| is_audio).map(|db| {
                 let volume_id = format!("filter{next_filter}");
                 next_filter += 1;
