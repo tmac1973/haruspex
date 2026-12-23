@@ -142,6 +142,11 @@ carry on with the conversation.",
             Ok(v) => v,
             Err(e) => return ToolOutput::err(format!("Error: could not save that memory: {e}")),
         };
+        // The approval and the embedding take time: the user may have switched
+        // memory off meanwhile.
+        if !memory_enabled_setting(db, user) {
+            return ToolOutput::err(format!("Error: {MEMORY_OFF}"));
+        }
         let now = now_ms();
         // A near-duplicate bumps the existing memory rather than adding
         // another, so asking twice doesn't let one fact dominate recall.
