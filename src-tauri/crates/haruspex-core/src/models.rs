@@ -3,10 +3,12 @@ use crate::sync_util::LockExt;
 use futures_util::StreamExt;
 use log::info;
 use serde::Serialize;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::fs;
-use tokio::sync::Mutex;
+use tokio::sync::watch;
 
 const GGUF_MAGIC: [u8; 4] = [0x47, 0x47, 0x55, 0x46]; // "GGUF"
                                                       // Reserved for future use when implementing chunked progress
@@ -1132,7 +1134,7 @@ pub fn wizard_mtp_with(model_id: &str, vram_bytes: u64, context: u32, base: FitO
 
 pub struct ModelManager {
     models_dir: PathBuf,
-    cancel_flag: Arc<Mutex<bool>>,
+    cancel_flag: watch::Sender<bool>,
     /// What is downloading now, if anything. See [`ModelManager::begin_download`].
     active: Arc<std::sync::Mutex<Option<String>>>,
     bus: EventBus,
@@ -1227,6 +1229,37 @@ fn download_speed_bps(downloaded: u64, existing_size: u64, elapsed_secs: f64) ->
     }
 }
 
+/// How long a download waits for the server before it gives up. What has
+/// arrived stays on disk, so the next try goes on from there.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Wait for the server's next answer, but no longer than [`STALL_TIMEOUT`],
+/// and stop at once on Cancel.
+async fn next_or_cancel<T>(
+    next: impl Future<Output = T>,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<T, String> {
+    tokio::select! {
+        biased;
+        Ok(_) = cancel.wait_for(|c| *c) => Err("Download cancelled".to_string()),
+        got = tokio::time::timeout(STALL_TIMEOUT, next) => {
+            got.map_err(|_| "Download stalled: the server stopped sending.".to_string())
+        }
+    }
+}
+
+/// The file's full size as a 416 answer states it (`Content-Range: bytes */N`).
+fn size_from_unsatisfied_range(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?
+        .strip_prefix("bytes */")?
+        .parse()
+        .ok()
+}
+
 /// One file of a [`ModelManager::download_set`]: where it comes from, where
 /// it goes, and what it must hash to.
 pub struct VerifiedFile<'a> {
@@ -1314,7 +1347,7 @@ impl ModelManager {
     pub fn new(models_dir: PathBuf, bus: EventBus) -> Self {
         Self {
             models_dir,
-            cancel_flag: Arc::new(Mutex::new(false)),
+            cancel_flag: watch::Sender::new(false),
             active: Arc::new(std::sync::Mutex::new(None)),
             bus,
         }
@@ -1493,17 +1526,31 @@ impl ModelManager {
 
         info!("{}: resume from {} bytes", stage_label, existing_size);
 
+        let mut cancel = self.cancel_flag.subscribe();
         let mut request = client.get(url);
         if existing_size > 0 {
             request = request.header("Range", format!("bytes={}-", existing_size));
         }
-
-        let response = request
-            .send()
-            .await
+        let mut response = next_or_cancel(request.send(), &mut cancel)
+            .await?
             .map_err(|e| format!("Download failed: {}", e))?;
 
-        if !response.status().is_success() && response.status().as_u16() != 206 {
+        // 416: nothing follows the bytes on disk. Either the partial is the
+        // whole file (the app closed before the rename), or it isn't this
+        // file's beginning and the download starts again.
+        let mut whole = false;
+        if existing_size > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let full_size = size_from_unsatisfied_range(&response).unwrap_or(expected_size);
+            whole = existing_size == full_size;
+            info!("{stage_label}: 416 at {existing_size} of {full_size} bytes");
+            if !whole {
+                response = next_or_cancel(client.get(url).send(), &mut cancel)
+                    .await?
+                    .map_err(|e| format!("Download failed: {}", e))?;
+            }
+        }
+
+        if !whole && !response.status().is_success() {
             return Err(format!(
                 "Download failed with status: {}",
                 response.status()
@@ -1514,7 +1561,7 @@ impl ModelManager {
         // Range header (206). A 200 means it's sending the whole file —
         // appending that to the partial would silently corrupt it (and the
         // corrupt file would pass the 4-byte GGUF magic check).
-        let resumed = existing_size > 0 && response.status().as_u16() == 206;
+        let resumed = whole || (existing_size > 0 && response.status().as_u16() == 206);
         if existing_size > 0 && !resumed {
             info!(
                 "{}: server ignored Range (status {}), restarting from zero",
@@ -1524,7 +1571,11 @@ impl ModelManager {
         }
         let base_offset = if resumed { existing_size } else { 0 };
 
-        let total_size = resume_total_size(base_offset, response.content_length(), expected_size);
+        let total_size = if whole {
+            existing_size
+        } else {
+            resume_total_size(base_offset, response.content_length(), expected_size)
+        };
 
         let mut open_opts = tokio::fs::OpenOptions::new();
         open_opts.create(true);
@@ -1552,16 +1603,15 @@ impl ModelManager {
         use tokio::io::AsyncWriteExt;
         let mut stream = response.bytes_stream();
 
-        while let Some(chunk_result) = StreamExt::next(&mut stream).await {
-            {
-                let cancel = self.cancel_flag.lock().await;
-                if *cancel {
-                    drop(file);
-                    info!("{}: cancelled", stage_label);
-                    return Err("Download cancelled".to_string());
-                }
+        loop {
+            // A 416's body is an error page, not the file.
+            if whole {
+                break;
             }
-
+            let next = next_or_cancel(StreamExt::next(&mut stream), &mut cancel)
+                .await
+                .inspect_err(|e| info!("{stage_label}: {e}"))?;
+            let Some(chunk_result) = next else { break };
             let chunk = chunk_result.map_err(|e| format!("Download error: {}", e))?;
             file.write_all(&chunk)
                 .await
@@ -1797,7 +1847,7 @@ impl ModelManager {
     }
 
     pub async fn reset_cancel(&self) {
-        *self.cancel_flag.lock().await = false;
+        self.cancel_flag.send_replace(false);
     }
 
     pub async fn download_set(
@@ -1861,8 +1911,7 @@ impl ModelManager {
     }
 
     pub async fn cancel_download(&self) {
-        let mut cancel = self.cancel_flag.lock().await;
-        *cancel = true;
+        self.cancel_flag.send_replace(true);
     }
 
     pub async fn import_model(&self, source_path: &str) -> Result<ModelInfo, String> {
@@ -1884,10 +1933,30 @@ impl ModelManager {
         self.ensure_models_dir().await?;
         let dest = self.models_dir.join(&filename);
 
-        // Copy file to models dir
-        fs::copy(source, &dest)
-            .await
-            .map_err(|e| format!("Failed to copy model: {}", e))?;
+        // The picked file may already be the one in the models folder, by its
+        // own path or through a link: copying it onto itself would empty it.
+        let in_place = match (
+            fs::canonicalize(source).await,
+            fs::canonicalize(&dest).await,
+        ) {
+            (Ok(from), Ok(to)) => from == to,
+            _ => false,
+        };
+        if !in_place {
+            // Copy beside it and rename: a hard link to the source is replaced
+            // rather than written through, and a copy that fails leaves a
+            // model of the same name as it was.
+            let copying = self.models_dir.join(format!("{filename}.importing"));
+            let _ = fs::remove_file(&copying).await;
+            let copied = match fs::copy(source, &copying).await {
+                Ok(_) => fs::rename(&copying, &dest).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = copied {
+                let _ = fs::remove_file(&copying).await;
+                return Err(format!("Failed to copy model: {}", e));
+            }
+        }
 
         info!("Imported model: {}", filename);
 
@@ -2428,7 +2497,7 @@ mod tests {
         let dir = temp_dir("projector_by_name");
         let mgr = ModelManager {
             models_dir: dir.clone(),
-            cancel_flag: Arc::new(Mutex::new(false)),
+            cancel_flag: watch::Sender::new(false),
             bus: EventBus::default(),
             active: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -2457,7 +2526,7 @@ mod tests {
         let dir = temp_dir("ngram_table");
         let mgr = ModelManager {
             models_dir: dir.clone(),
-            cancel_flag: Arc::new(Mutex::new(false)),
+            cancel_flag: watch::Sender::new(false),
             bus: EventBus::default(),
             active: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -3093,7 +3162,7 @@ mod tests {
         let dir = temp_dir("delete_model_companions");
         let mgr = ModelManager {
             models_dir: dir.clone(),
-            cancel_flag: Arc::new(Mutex::new(false)),
+            cancel_flag: watch::Sender::new(false),
             bus: EventBus::default(),
             active: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -3185,5 +3254,218 @@ mod tests {
             ceil_q4 > ceil_f16,
             "q4_0 should unlock strictly larger context than f16 on 24 GB ({ceil_q4:?} vs {ceil_f16:?})"
         );
+    }
+
+    const MODEL: &[u8] = b"GGUF-the-users-own-weights";
+
+    #[tokio::test]
+    async fn importing_a_file_already_in_the_models_folder_keeps_it() {
+        let models = tempfile::tempdir().unwrap();
+        let mgr = ModelManager::new(models.path().into(), EventBus::default());
+        let own = models.path().join("own.gguf");
+        std::fs::write(&own, MODEL).unwrap();
+
+        let info = mgr.import_model(own.to_str().unwrap()).await.unwrap();
+        assert_eq!(info.size_bytes, MODEL.len() as u64);
+        assert_eq!(std::fs::read(&own).unwrap(), MODEL);
+
+        // The same file, by another spelling of its path.
+        let roundabout = models.path().join(".").join("own.gguf");
+        mgr.import_model(roundabout.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&own).unwrap(), MODEL);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn importing_what_a_link_in_the_models_folder_points_at_keeps_it() {
+        let (models, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mgr = ModelManager::new(models.path().into(), EventBus::default());
+        for name in ["symlink.gguf", "hardlink.gguf"] {
+            let source = other.path().join(name);
+            std::fs::write(&source, MODEL).unwrap();
+            let link = models.path().join(name);
+            if name == "symlink.gguf" {
+                std::os::unix::fs::symlink(&source, &link).unwrap();
+            } else {
+                std::fs::hard_link(&source, &link).unwrap();
+            }
+
+            mgr.import_model(source.to_str().unwrap()).await.unwrap();
+            assert_eq!(std::fs::read(&source).unwrap(), MODEL, "{name}: source");
+            assert_eq!(std::fs::read(&link).unwrap(), MODEL, "{name}: model");
+
+            // The other way round: the link itself is picked.
+            mgr.import_model(link.to_str().unwrap()).await.unwrap();
+            assert_eq!(std::fs::read(&link).unwrap(), MODEL, "{name}: picked link");
+        }
+    }
+
+    #[tokio::test]
+    async fn importing_replaces_a_model_of_the_same_name_and_leaves_no_copy_behind() {
+        let (models, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mgr = ModelManager::new(models.path().into(), EventBus::default());
+        let source = other.path().join("m.gguf");
+        std::fs::write(&source, MODEL).unwrap();
+        std::fs::write(models.path().join("m.gguf"), b"GGUF-older").unwrap();
+        // What an import cut short left.
+        std::fs::write(models.path().join("m.gguf.importing"), b"GG").unwrap();
+
+        mgr.import_model(source.to_str().unwrap()).await.unwrap();
+        let names: Vec<_> = std::fs::read_dir(models.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["m.gguf"]);
+        assert_eq!(std::fs::read(models.path().join("m.gguf")).unwrap(), MODEL);
+        assert_eq!(std::fs::read(&source).unwrap(), MODEL);
+    }
+
+    fn served_file() -> Vec<u8> {
+        "GGUF".repeat(25_000).into_bytes()
+    }
+
+    async fn serve(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/m.gguf", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    /// A file server that honours `Range`: 206, or 416 past the end, which
+    /// names the full size when `states_size`.
+    async fn serve_ranges(states_size: bool) -> String {
+        use axum::http::{header, HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        serve(axum::Router::new().route(
+            "/m.gguf",
+            axum::routing::get(move |headers: HeaderMap| async move {
+                let all = served_file();
+                let from: Option<usize> = headers
+                    .get(header::RANGE)
+                    .and_then(|v| v.to_str().ok()?.strip_prefix("bytes=")?.strip_suffix('-'))
+                    .and_then(|v| v.parse().ok());
+                match from {
+                    None => all.into_response(),
+                    Some(n) if n < all.len() => {
+                        (StatusCode::PARTIAL_CONTENT, all[n..].to_vec()).into_response()
+                    }
+                    Some(_) => {
+                        let mut r =
+                            (StatusCode::RANGE_NOT_SATISFIABLE, "past the end").into_response();
+                        if states_size {
+                            let range = format!("bytes */{}", all.len());
+                            r.headers_mut()
+                                .insert(header::CONTENT_RANGE, range.parse().unwrap());
+                        }
+                        r
+                    }
+                }
+            }),
+        ))
+        .await
+    }
+
+    /// Download [`served_file`] over a `.partial` that already holds
+    /// `partial`; what ends up at the final path.
+    async fn download_over(partial: &[u8], states_size: bool, expected: u64) -> Vec<u8> {
+        use sha2::Digest;
+        let url = serve_ranges(states_size).await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("m.gguf.partial"), partial).unwrap();
+        let sha: String = sha2::Sha256::digest(served_file())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let path = ModelManager::new(dir.path().into(), EventBus::default())
+            .download_into(
+                &reqwest::Client::new(),
+                None,
+                &url,
+                dir.path(),
+                "m.gguf",
+                expected,
+                &sha,
+                "Downloading",
+                "Verifying",
+            )
+            .await
+            .unwrap();
+        assert!(!dir.path().join("m.gguf.partial").exists());
+        std::fs::read(path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_on_from_whatever_partial_file_is_there() {
+        let all = served_file();
+        let size = all.len() as u64;
+        // Half of it: resumed.
+        assert_eq!(download_over(&all[..50_000], true, size).await, all);
+        // All of it: the app closed while the file was being checked.
+        assert_eq!(download_over(&all, true, size).await, all);
+        assert_eq!(download_over(&all, false, size).await, all);
+        // The catalogue's size is off, but the server's isn't.
+        assert_eq!(download_over(&all, true, size + 7).await, all);
+        // More than all of it: something else, so it starts again.
+        let mut longer = all.clone();
+        longer.extend_from_slice(b"more");
+        assert_eq!(download_over(&longer, true, size).await, all);
+        assert_eq!(download_over(&longer, false, size).await, all);
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_a_download_the_server_has_stopped_sending() {
+        use axum::body::{Body, Bytes};
+        let url = serve(axum::Router::new().route(
+            "/m.gguf",
+            axum::routing::get(|| async {
+                let first =
+                    futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from("GGUF"))]);
+                Body::from_stream(first.chain(futures_util::stream::pending()))
+            }),
+        ))
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join("m.gguf.partial");
+        let mgr = Arc::new(ModelManager::new(dir.path().into(), EventBus::default()));
+        let job = tokio::spawn({
+            let (mgr, dir) = (mgr.clone(), dir.path().to_path_buf());
+            async move {
+                let _slot = mgr.begin_download("llm:x").unwrap();
+                mgr.download_into(
+                    &reqwest::Client::new(),
+                    None,
+                    &url,
+                    &dir,
+                    "m.gguf",
+                    1000,
+                    "00",
+                    "Downloading",
+                    "Verifying",
+                )
+                .await
+            }
+        });
+        while std::fs::metadata(&partial).map_or(0, |m| m.len()) < 4 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        mgr.cancel_download().await;
+        let ended = tokio::time::timeout(Duration::from_secs(10), job)
+            .await
+            .expect("cancel ends the download")
+            .unwrap();
+        assert_eq!(ended.unwrap_err(), "Download cancelled");
+        assert_eq!(mgr.active_download(), None);
+        assert!(partial.exists(), "kept, to go on from");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_server_is_given_up_on() {
+        let (_cancel, mut rx) = watch::channel(false);
+        let stalled = next_or_cancel(std::future::pending::<()>(), &mut rx).await;
+        assert!(stalled.unwrap_err().contains("stalled"));
+        let slow = tokio::time::sleep(STALL_TIMEOUT - Duration::from_secs(1));
+        assert_eq!(next_or_cancel(slow, &mut rx).await, Ok(()));
     }
 }
