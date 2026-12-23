@@ -911,7 +911,9 @@ they left mean nothing here: set those in Settings → Users. Their
 workspace folder isn't in the export: copy it across yourself (`rsync -a
 /srv/haruspex/bob/ newserver:/srv/haruspex/bob/`). An export from an older
 release imports, and the server upgrades their database when it starts;
-one from a newer release is refused.
+one from a newer release is refused. If their data or secrets can't be
+saved, the new user is taken away again, so you can fix the cause and run
+it again.
 
 One of their own MCP servers whose id another server here already has
 doesn't start, and says so in the log; they add it again under another
