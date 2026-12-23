@@ -1,32 +1,102 @@
-//! A write whose file is already there.
+//! A write whose file is already there, and a second write of one file.
 //!
 //! In a chat the user is asked: overwrite it, keep both, or cancel. Code
 //! sessions, the Shell and jobs replace it, and so does a chat with nobody to
 //! ask (the window closed to the tray). A file the same answer wrote is
 //! replaced without asking.
+//!
+//! In a Code session a second whole write of a file in one turn is refused
+//! ([`repeat_refusal`]): a model that sends a long file as several writes
+//! would keep only the last one. Once a command has run since, or the turn
+//! has edited the file, writing it whole again is a fix, and goes through.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::path_util::free_name;
 use crate::sync_util::LockExt;
+use crate::tools::created_files::job_run_of;
 use crate::tools::delegates::{FileConflictDecision, FileConflictRequest};
 use crate::tools::registry::{ToolExecContext, ToolModeProfile};
+use crate::tools::settings_gates::subtask_parent;
 
 /// Turns remembered before all but the newest are dropped.
 const TURNS_KEPT: usize = 256;
 
 type Turn = (String, String);
 
-/// The files each chat turn wrote, by session and turn.
-fn written() -> &'static Mutex<HashMap<Turn, HashSet<PathBuf>>> {
-    static WRITTEN: OnceLock<Mutex<HashMap<Turn, HashSet<PathBuf>>>> = OnceLock::new();
+/// The files a turn wrote; true for one it may write whole again.
+type Written = HashMap<PathBuf, bool>;
+
+/// The files each chat and Code turn wrote, by session and turn.
+fn written() -> &'static Mutex<HashMap<Turn, Written>> {
+    static WRITTEN: OnceLock<Mutex<HashMap<Turn, Written>>> = OnceLock::new();
     WRITTEN.get_or_init(Default::default)
 }
 
 fn turn_of(ctx: &ToolExecContext) -> Turn {
     (ctx.session_id.clone(), ctx.turn_id.clone())
+}
+
+/// Whether `ctx` is a Code session's turn, or one of its subtasks'. A job's
+/// Code turns are not.
+fn in_code_session(ctx: &ToolExecContext) -> bool {
+    let session = subtask_parent(&ctx.session_id).unwrap_or(&ctx.session_id);
+    ctx.profile == ToolModeProfile::Code && job_run_of(session).is_none()
+}
+
+/// Change what is kept of the files this Code turn wrote, if it wrote any.
+fn change(ctx: &ToolExecContext, f: impl FnOnce(&mut Written)) {
+    if !in_code_session(ctx) {
+        return;
+    }
+    if let Some(files) = written().lock_or_recover().get_mut(&turn_of(ctx)) {
+        f(files);
+    }
+}
+
+/// Why this Code turn may not write `target` whole: it already did, and has
+/// neither run a command nor edited the file since.
+pub fn repeat_refusal(ctx: &ToolExecContext, path: &str, target: &Path) -> Option<String> {
+    let mut refused = false;
+    change(ctx, |files| refused = files.get(target) == Some(&false));
+    refused.then(|| {
+        format!(
+            "\"{path}\" was already written in this turn, so this write was refused and the file is \
+             unchanged: a second write would replace the first rather than add to it. Write each \
+             file whole in one call. To change it, use fs_edit_text, copying old_str from the file \
+             as it is on disk now, not from this write. To replace it whole, first test what is \
+             there with run_command, then write it again."
+        )
+    })
+}
+
+/// A command ran, or a subtask reported: the files this Code turn wrote were
+/// tested or reviewed, so each may be written whole once more.
+pub fn checked(ctx: &ToolExecContext) {
+    change(ctx, |files| {
+        files.values_mut().for_each(|again| *again = true)
+    });
+}
+
+/// This turn edited `target`: if it also wrote it, it may write it whole
+/// once more.
+pub fn edited(ctx: &ToolExecContext, target: &Path) {
+    change(ctx, |files| {
+        if let Some(again) = files.get_mut(target) {
+            *again = true;
+        }
+    });
+}
+
+/// `from` is gone: deleted, or moved to `to`.
+pub fn moved(ctx: &ToolExecContext, from: &Path, to: Option<&Path>) {
+    change(ctx, |files| {
+        if let (Some(again), Some(to)) = (files.remove(from), to) {
+            files.insert(to.to_path_buf(), again);
+        }
+    });
 }
 
 /// Where a write goes.
@@ -56,7 +126,7 @@ pub async fn settle(
         written()
             .lock_or_recover()
             .get(&turn_of(ctx))
-            .is_some_and(|files| files.contains(&target))
+            .is_some_and(|files| files.contains_key(&target))
     };
     if ctx.profile != ToolModeProfile::Chat
         || !target.is_file()
@@ -105,9 +175,9 @@ pub async fn settle(
     }
 }
 
-/// Remember that this chat turn wrote `target`.
+/// Remember that this chat or Code turn wrote `target`.
 pub fn wrote(ctx: &ToolExecContext, target: &Path) {
-    if ctx.profile != ToolModeProfile::Chat {
+    if ctx.profile != ToolModeProfile::Chat && !in_code_session(ctx) {
         return;
     }
     let turn = turn_of(ctx);
@@ -115,7 +185,10 @@ pub fn wrote(ctx: &ToolExecContext, target: &Path) {
     if turns.len() > TURNS_KEPT {
         turns.retain(|t, _| *t == turn);
     }
-    turns.entry(turn).or_default().insert(target.to_path_buf());
+    turns
+        .entry(turn)
+        .or_default()
+        .insert(target.to_path_buf(), false);
 }
 
 #[cfg(test)]

@@ -11,17 +11,17 @@
 //! shape the Notebooks tab shows.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
 use super::table::{cells_of, columns_of};
 use crate::db::notebooks::NotebookCard;
 use crate::db::UserDb;
-use crate::sync_util::LockExt;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest};
 use crate::tools::native::python::{
-    PythonExecutionRequest, PythonSandboxRunner, MAX_PYTHON_TIMEOUT_SECS,
+    allow_for_chat, allowed_for_chat, PythonExecutionRequest, PythonSandboxRunner,
+    MAX_PYTHON_TIMEOUT_SECS,
 };
 use crate::tools::registry::{ToolExecContext, ToolModeProfile};
 
@@ -215,23 +215,12 @@ fn python_settings(settings: Option<&crate::db::InstanceDb>) -> PythonSettings {
     }
 }
 
-/// The notebook sandboxes the user allowed for the rest of the chat.
-fn approved_sandboxes() -> &'static Mutex<HashSet<String>> {
-    static APPROVED: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
-    APPROVED.get_or_init(Default::default)
-}
-
 /// Ask to run `code` when Settings say to; `Err` when the user says no.
-async fn approve(
-    ctx: &ToolExecContext,
-    mode: &str,
-    code: &str,
-    sandbox: &str,
-) -> Result<(), String> {
+async fn approve(ctx: &ToolExecContext, mode: &str, code: &str) -> Result<(), String> {
     let ask = ctx.profile != ToolModeProfile::Job
         && match mode {
             "every-run" => true,
-            "once-per-chat" => !approved_sandboxes().lock_or_recover().contains(sandbox),
+            "once-per-chat" => !allowed_for_chat(ctx),
             _ => false,
         };
     if !ask {
@@ -249,11 +238,10 @@ async fn approve(
         .request_approval(req, ctx.cancel.clone())
         .await
     {
-        Ok(ApprovalDecision::Approved) => {
+        Ok(ApprovalDecision::Approved) => Ok(()),
+        Ok(ApprovalDecision::ApprovedForChat) => {
             if mode == "once-per-chat" {
-                approved_sandboxes()
-                    .lock_or_recover()
-                    .insert(sandbox.to_string());
+                allow_for_chat(ctx);
             }
             Ok(())
         }
@@ -331,7 +319,7 @@ pub async fn run_for_agent(
         );
     }
     let sandbox = sandbox_id_for(&card.notebook_id);
-    if let Err(why) = approve(ctx, &settings.approval, &card.body, &sandbox).await {
+    if let Err(why) = approve(ctx, &settings.approval, &card.body).await {
         return (format!("Saved, not run: {why}."), None);
     }
     match run_card(runner, db, card, ctx, &sandbox, settings.timeout_secs).await {

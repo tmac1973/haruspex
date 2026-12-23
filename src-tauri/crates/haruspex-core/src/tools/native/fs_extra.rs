@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::db::InstanceDb;
 use crate::tools::created_files::{self, Deleted};
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
+use crate::tools::file_conflict;
 use crate::tools::native::fs::{resolve_path, shown};
 use crate::tools::registry::{
     NativeTool, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile,
@@ -87,7 +88,7 @@ impl NativeTool for FsDeleteTool {
             )
             .await;
         match decision {
-            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => {}
             Ok(ApprovalDecision::Denied { reason }) => {
                 return ToolOutput::err(format!(
                     "Error: delete denied ({})",
@@ -238,14 +239,18 @@ fn delete_made_here(db: &InstanceDb, scope: &str, raw: &str, ctx: &ToolExecConte
             "{raw} is a folder. fs_delete removes only files you made."
         ));
     }
-    match created_files::delete(
+    let deleted = created_files::delete(
         db,
         scope,
         &path,
         raw,
         &set_aside_dir(&path, ctx),
         created_files::system_trash,
-    ) {
+    );
+    if deleted.is_ok() {
+        file_conflict::moved(ctx, &path, None);
+    }
+    match deleted {
         Ok(Deleted::Trash) => ToolOutput::ok(format!("Moved {raw} to the trash.")),
         Ok(Deleted::Folder(to)) => {
             let to = shown(&to, ctx.workdir.as_deref());
@@ -274,7 +279,10 @@ fn move_made_here(
         Err(e) => return ToolOutput::err(e),
     };
     match created_files::rename(db, scope, &from, &to, (from_raw, to_raw)) {
-        Ok(()) => ToolOutput::ok(format!("Moved {from_raw} -> {to_raw}")),
+        Ok(()) => {
+            file_conflict::moved(ctx, &from, Some(&to));
+            ToolOutput::ok(format!("Moved {from_raw} -> {to_raw}"))
+        }
         Err(e) => ToolOutput::err(e),
     }
 }
@@ -365,6 +373,22 @@ mod tests {
             .execute(json!({ "path": path, "content": "draft" }), ctx)
             .await;
         assert!(!out.is_error, "{}", out.content);
+    }
+
+    #[tokio::test]
+    async fn a_code_turn_may_write_a_name_again_once_its_file_moved_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), ToolModeProfile::Code, "code-move");
+        write(&ctx, "a.md").await;
+        let out = FsMoveTool
+            .execute(json!({ "from": "a.md", "to": "b.md" }), &ctx)
+            .await;
+        assert!(!out.is_error, "{}", out.content);
+        write(&ctx, "a.md").await;
+        let again = FsWriteTextTool::default()
+            .execute(json!({ "path": "b.md", "content": "other" }), &ctx)
+            .await;
+        assert!(again.is_error, "the moved file is still this turn's");
     }
 
     #[tokio::test]

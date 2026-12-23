@@ -843,6 +843,9 @@ pub async fn execute_delegate(
         ));
     }
     let end = run_job(job).await;
+    if !end.failed {
+        crate::tools::file_conflict::checked(ctx);
+    }
     let mut out = if end.failed {
         ToolOutput::err(end.text)
     } else {

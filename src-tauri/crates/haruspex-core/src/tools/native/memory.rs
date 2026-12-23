@@ -123,7 +123,7 @@ one self-contained sentence about the user."
                 )
                 .await;
             match decision {
-                Ok(ApprovalDecision::Approved) => {}
+                Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => {}
                 Ok(ApprovalDecision::Denied { .. }) => {
                     return ToolOutput::ok(
                         "The user declined to save that. Do not try again for the same fact; \

@@ -272,7 +272,7 @@ impl JobTurnScope {
             )
             .await;
         match decision {
-            Ok(ApprovalDecision::Approved) => Ok(()),
+            Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(()),
             Ok(ApprovalDecision::Denied { reason }) => Err(ToolOutput::err(format!(
                 "Command denied by the user{}",
                 reason.map(|r| format!(": {r}")).unwrap_or_default()

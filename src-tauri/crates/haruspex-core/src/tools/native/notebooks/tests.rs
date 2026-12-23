@@ -1202,7 +1202,10 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     let db = Arc::new(InstanceDb::open_in_memory());
     let mut ctx = chat(&db);
     // Nothing is saved in Settings, so the card asks before it runs.
-    let person = Arc::new(crate::tools::native::python::tests::Approver::default());
+    let person = Arc::new(crate::tools::native::python::tests::Approver {
+        once: true,
+        ..Default::default()
+    });
     ctx.interaction = person.clone();
     let nb = db.user().notebook_create("Speakers", &[]).unwrap().id;
     let table = run(
@@ -1222,7 +1225,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     )
     .await;
     assert!(!added.is_error, "{}", added.content);
-    assert_eq!(person.0.lock().unwrap().len(), 1);
+    assert_eq!(person.asked.lock().unwrap().len(), 1);
     assert!(
         added.content.contains("Stdout:\nmean 129"),
         "{}",
@@ -1270,6 +1273,16 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     assert!(changed.content.contains("Stdout:"), "{}", changed.content);
     run(&edit, json!({"card": card.id, "title": "Average"}), &ctx).await;
     assert_eq!(python.scripts.lock().unwrap().len(), 2);
+    assert_eq!(person.asked.lock().unwrap().len(), 2, "allowed once each");
+
+    // Allowed for the chat, the next card runs without asking.
+    let person = Arc::new(crate::tools::native::python::tests::Approver::default());
+    ctx.interaction = person.clone();
+    for code in ["print(2)", "print(3)"] {
+        run(&edit, json!({"card": card.id, "code": code}), &ctx).await;
+    }
+    assert_eq!(python.scripts.lock().unwrap().len(), 4);
+    assert_eq!(person.asked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

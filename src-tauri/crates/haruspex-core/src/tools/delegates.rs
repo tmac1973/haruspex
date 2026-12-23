@@ -232,8 +232,13 @@ pub struct ApprovalRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApprovalDecision {
+    /// This once. Also what a client that doesn't say for how long sends.
     Approved,
-    Denied { reason: Option<String> },
+    /// For the rest of the chat: "Allow for this chat" on the Python prompt.
+    ApprovedForChat,
+    Denied {
+        reason: Option<String>,
+    },
     TimedOut,
 }
 

@@ -132,7 +132,7 @@ impl NativeTool for CaptureScreenTool {
             )
             .await;
         match decision {
-            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => {}
             Ok(ApprovalDecision::Denied { reason }) => {
                 return ToolOutput::err(format!(
                     "Error: Screen capture denied by user ({})",
@@ -310,7 +310,7 @@ async fn approve_command(
         )
         .await;
     match decision {
-        Ok(ApprovalDecision::Approved) => Ok(()),
+        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(()),
         Ok(ApprovalDecision::Denied { reason }) => Err(ToolOutput::err(format!(
             "Command denied by the user{}",
             reason.map(|r| format!(": {r}")).unwrap_or_default()
@@ -639,7 +639,10 @@ pub async fn execute_shell_command(
         None => run_without_host(&cmd, ctx).await,
     };
     match outcome {
-        Ok(outcome) => format_outcome(&outcome, &ctx.redactor),
+        Ok(outcome) => {
+            crate::tools::file_conflict::checked(ctx);
+            format_outcome(&outcome, &ctx.redactor)
+        }
         Err(e) => ToolOutput::err(format!("Error: run_command failed: {e}")),
     }
 }
@@ -917,6 +920,23 @@ mod tests {
 
         fn save(f: &Fixture, key: &str, value: Value) {
             put_section_value(&f.db, section_for_app_key(key), &json!({ key: value })).unwrap();
+        }
+
+        #[tokio::test]
+        async fn only_a_command_that_ran_lets_a_file_be_written_whole_again() {
+            use crate::tools::file_conflict::{repeat_refusal, wrote};
+            let mut f = fixture(ToolModeProfile::Code, false);
+            f.ctx.session_id = "code-checked".into();
+            let file = f.ctx.workdir.clone().unwrap().join("a.py");
+            wrote(&f.ctx, &file);
+            let refused = |f: &Fixture| repeat_refusal(&f.ctx, "a.py", &file).is_some();
+            assert!(refused(&f));
+            // Denied, or only started: nothing was tested.
+            assert!(run(&f, json!({ "command": "rm -rf build" })).await.is_error);
+            run(&f, json!({ "command": "npm run dev", "background": true })).await;
+            assert!(refused(&f));
+            run(&f, json!({ "command": "python a.py" })).await;
+            assert!(!refused(&f));
         }
 
         #[tokio::test]

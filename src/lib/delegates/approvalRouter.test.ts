@@ -18,6 +18,13 @@ import {
 	SHELL_APPROVAL_KEY,
 	type CommandApprovalChoice
 } from '#lib/stores/codeCommandApproval.svelte.ts';
+import {
+	approveChatSandbox,
+	forgetChatSandboxApproval,
+	getPendingApproval,
+	resolveApproval,
+	type SandboxApprovalChoice
+} from '#lib/stores/sandboxApproval.svelte.ts';
 
 describe('commandReasons', () => {
 	it("lists core's reasons, naming a reach into the app apart from a risky command", () => {
@@ -38,6 +45,36 @@ describe('commandReasons', () => {
 		expect(commandReasons({ detail: 'ls' })).toEqual([]);
 		expect(commandReasons({ payload: { reasons: 'nope' } })).toEqual([]);
 		expect(commandReasons({ payload: { reasons: [3, ''] } })).toEqual([]);
+	});
+});
+
+describe('routeCoreApproval, for Python', () => {
+	const python = (mode = 'once-per-chat') => ({
+		kind: 'sandbox',
+		session_id: 'chat-1',
+		detail: 'print(1)',
+		payload: { code: 'print(1)', mode }
+	});
+
+	async function answer(choice: SandboxApprovalChoice, request = python()) {
+		const reply = routeCoreApproval(request);
+		await vi.waitFor(() => expect(getPendingApproval()).not.toBeNull());
+		resolveApproval(choice);
+		return reply;
+	}
+
+	it('tells core which button was pressed', async () => {
+		expect(await answer('allow_once')).toBe('approved');
+		expect(await answer('allow_chat')).toBe('approvedForChat');
+		expect(await answer('allow_once', python('every-run'))).toBe('approved');
+		expect(await answer('deny')).toEqual({ denied: { reason: 'User denied Python run' } });
+	});
+
+	it('asks whenever core does, even in a chat whose Python was restored', async () => {
+		// Reopening a chat runs its earlier Python again, and marks it allowed here.
+		approveChatSandbox('chat-1');
+		expect(await answer('allow_once')).toBe('approved');
+		forgetChatSandboxApproval('chat-1');
 	});
 });
 

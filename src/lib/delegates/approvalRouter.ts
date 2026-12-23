@@ -25,18 +25,14 @@ import {
 	askMemoryApproval,
 	isMemorySessionApproved
 } from '#lib/stores/memoryApproval.svelte.ts';
-import {
-	approveChatSandbox,
-	askApproval as askSandboxApproval,
-	isChatSandboxApproved
-} from '#lib/stores/sandboxApproval.svelte.ts';
+import { askApproval as askSandboxApproval } from '#lib/stores/sandboxApproval.svelte.ts';
 import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
 import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
 import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
 import { hostedTurnContext } from '#lib/delegates/hostedTools.ts';
 
-type ApprovalReply = 'approved' | { denied: { reason: string } };
+type ApprovalReply = 'approved' | 'approvedForChat' | { denied: { reason: string } };
 
 function str(obj: Record<string, unknown>, key: string, fallback = ''): string {
 	return typeof obj[key] === 'string' ? (obj[key] as string) : fallback;
@@ -75,6 +71,11 @@ async function routeMcpApproval(
 	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied MCP tool' } };
 }
 
+/**
+ * "Allow code execution?". Core remembers "Allow for this chat", for every
+ * window and browser, and asks only when it needs an answer. So this always
+ * asks, and says which button was pressed.
+ */
 async function routeSandboxApproval(
 	payload: Record<string, unknown>,
 	sessionId: string | null,
@@ -82,15 +83,11 @@ async function routeSandboxApproval(
 ): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
 	const mode = str(inner, 'mode') === 'every-run' ? 'every-run' : 'once-per-chat';
-	if (mode === 'once-per-chat' && isChatSandboxApproved(sessionId)) return 'approved';
 	const choice = await askSandboxApproval(
 		{ code: str(inner, 'code', str(payload, 'detail')), mode, chatId: sessionId },
 		signal
 	);
-	if (choice === 'allow_chat') {
-		approveChatSandbox(sessionId);
-		return 'approved';
-	}
+	if (choice === 'allow_chat') return 'approvedForChat';
 	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied Python run' } };
 }
 

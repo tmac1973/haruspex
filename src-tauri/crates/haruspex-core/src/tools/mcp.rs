@@ -475,7 +475,7 @@ async fn approved(info: &McpToolInfo, args: &Value, ctx: &ToolExecContext) -> Re
         )
     };
     match decision {
-        Ok(ApprovalDecision::Approved) => Ok(()),
+        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(()),
         Ok(ApprovalDecision::Denied { .. }) => Err(declined()),
         Ok(ApprovalDecision::TimedOut) => Err(format!(
             "Nobody answered whether {} may run. Continue without it.",
