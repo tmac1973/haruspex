@@ -7,8 +7,11 @@
 //!   does: an owner's credential never becomes a guest's.
 //! - **Identity.** The cookie is `<guest id>.<chat>.<mac>`, signed with the
 //!   link token, so it survives a restart of the app and rotating the link
-//!   ends every one. Each guest id and chat number is a conversation of its
-//!   own (`guest-<id>-<chat>`); **New chat** moves the cookie on one.
+//!   ends every one. The id also says how the guest came in ([`CameBy`]): a
+//!   cookie given to a trusted address works only while it is still trusted,
+//!   one given for the link from anywhere. Each guest id and chat number is a
+//!   conversation of its own (`guest-<id>-<chat>`); **New chat** moves the
+//!   cookie on one.
 //! - **Limits.** At most [`MAX_GUESTS`] at once, [`TURNS_PER_MINUTE`] turns a
 //!   minute between them, one turn at a time each, and messages up to
 //!   [`MAX_MESSAGE_BYTES`].
@@ -67,6 +70,20 @@ pub trait GuestTrust: Send + Sync {
     fn trusted(&self, peer_ip: IpAddr, headers: &HeaderMap) -> bool;
 }
 
+/// How a guest came in, which decides how long its cookie works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameBy {
+    /// With the link: until it is rotated.
+    Link,
+    /// Without it, from a computer [`GuestTrust`] allows: only while it does.
+    Computer,
+}
+
+/// Starts the id of a guest let in by [`CameBy::Computer`]. In the id, it is
+/// signed with it and goes along to each new chat. A cookie from before ids
+/// said this has none and counts as the link's, which it may well be.
+const COMPUTER_ID: char = 't';
+
 /// Why a guest was turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuestRefusal {
@@ -114,6 +131,7 @@ pub fn conversation_id(guest_id: &str, chat: u32) -> String {
 }
 
 fn valid_guest_id(id: &str) -> bool {
+    let id = id.strip_prefix(COMPUTER_ID).unwrap_or(id);
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -179,6 +197,7 @@ impl Guests {
     /// Who may come in without the link, or nobody.
     pub fn set_trust(&self, trust: Option<Arc<dyn GuestTrust>>) {
         *self.inner.trust.write().unwrap_or_else(|e| e.into_inner()) = trust;
+        crate::access::changed();
     }
 
     pub fn enabled(&self) -> bool {
@@ -217,7 +236,7 @@ impl Guests {
     }
 
     /// A new guest, if there is room: its id and first chat.
-    pub fn admit(&self) -> Result<(String, u32), GuestRefusal> {
+    pub fn admit(&self, by: CameBy) -> Result<(String, u32), GuestRefusal> {
         if !self.enabled() {
             return Err(GuestRefusal::Off);
         }
@@ -227,7 +246,11 @@ impl Guests {
         if sessions.len() >= MAX_GUESTS {
             return Err(GuestRefusal::Full);
         }
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = uuid::Uuid::new_v4().simple();
+        let id = match by {
+            CameBy::Link => id.to_string(),
+            CameBy::Computer => format!("{COMPUTER_ID}{id}"),
+        };
         sessions.insert(
             id.clone(),
             Session {
@@ -260,11 +283,16 @@ impl Guests {
         format!("{GUEST_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}")
     }
 
-    /// The guest a cookie value names, when its signature holds: its role,
-    /// with the guest back in the list. A guest coming back after a restart
-    /// needs room like a new one.
-    pub fn role_from_cookie(&self, value: &str) -> Result<Role, GuestRefusal> {
-        let (id, chat) = self.signed_cookie(value)?;
+    /// The guest a cookie value names, when it still lets the request that
+    /// brought it in ([`Self::good_cookie`]): its role, with the guest back in
+    /// the list. A guest coming back after a restart needs room like a new one.
+    pub fn role_from_cookie(
+        &self,
+        value: &str,
+        peer_ip: Option<IpAddr>,
+        headers: &HeaderMap,
+    ) -> Result<Role, GuestRefusal> {
+        let (id, chat) = self.good_cookie(value, peer_ip, headers)?;
         let now = Instant::now();
         let mut sessions = self.inner.sessions.lock_or_recover();
         if let Some(s) = sessions.get_mut(id) {
@@ -287,11 +315,32 @@ impl Guests {
         Ok(self.role(id, chat, None))
     }
 
-    /// The guest an open page's cookie names, while its signature holds. Not
-    /// a visit: the guest is neither seen nor put back in the list.
-    pub fn role_still_signed(&self, value: &str) -> Option<Role> {
-        let (id, chat) = self.signed_cookie(value).ok()?;
+    /// The guest an open page's cookie names, while it still lets the page's
+    /// request in. Not a visit: the guest is neither seen nor put back in the
+    /// list.
+    pub fn role_still_good(
+        &self,
+        value: &str,
+        peer_ip: Option<IpAddr>,
+        headers: &HeaderMap,
+    ) -> Option<Role> {
+        let (id, chat) = self.good_cookie(value, peer_ip, headers).ok()?;
         Some(self.role_for(id, chat))
+    }
+
+    /// [`Self::signed_cookie`], from a computer that is still allowed if that
+    /// is how the guest came in.
+    fn good_cookie<'a>(
+        &self,
+        value: &'a str,
+        peer_ip: Option<IpAddr>,
+        headers: &HeaderMap,
+    ) -> Result<(&'a str, u32), GuestRefusal> {
+        let (id, chat) = self.signed_cookie(value)?;
+        if id.starts_with(COMPUTER_ID) && !peer_ip.is_some_and(|ip| self.trusted(ip, headers)) {
+            return Err(GuestRefusal::Off);
+        }
+        Ok((id, chat))
     }
 
     /// The guest id and chat in a cookie value, when its signature holds.
@@ -462,11 +511,14 @@ mod tests {
     #[test]
     fn a_cookie_names_its_guest_and_survives_a_restart() {
         let g = on();
-        let (id, chat) = g.admit().unwrap();
+        let (id, chat) = g.admit(CameBy::Link).unwrap();
         let cookie = g.cookie_value(&id, chat).unwrap();
         // A new registry with the same link: the app restarted.
         let after = on();
-        match after.role_from_cookie(&cookie).unwrap() {
+        match after
+            .role_from_cookie(&cookie, None, &HeaderMap::new())
+            .unwrap()
+        {
             Role::Guest {
                 conversation_id: conv,
                 allowed_tools,
@@ -484,37 +536,105 @@ mod tests {
     #[test]
     fn a_forged_or_old_cookie_is_refused() {
         let g = on();
-        let (id, _) = g.admit().unwrap();
+        let (id, _) = g.admit(CameBy::Link).unwrap();
         let good = g.cookie_value(&id, 0).unwrap();
         // Another chat number with the first one's signature.
         let (_, mac) = good.rsplit_once('.').unwrap();
-        assert!(g.role_from_cookie(&format!("{id}.5.{mac}")).is_err());
-        assert!(g.role_from_cookie("not-a-cookie").is_err());
+        assert!(g
+            .role_from_cookie(&format!("{id}.5.{mac}"), None, &HeaderMap::new())
+            .is_err());
+        assert!(g
+            .role_from_cookie("not-a-cookie", None, &HeaderMap::new())
+            .is_err());
         // A rotated link ends it.
         g.set_link(Some("another-token".into()));
-        assert!(g.role_from_cookie(&good).is_err());
+        assert!(g.role_from_cookie(&good, None, &HeaderMap::new()).is_err());
         // Off ends it too.
         g.set_link(None);
-        assert!(g.role_from_cookie(&good).is_err());
-        assert_eq!(g.admit(), Err(GuestRefusal::Off));
+        assert!(g.role_from_cookie(&good, None, &HeaderMap::new()).is_err());
+        assert_eq!(g.admit(CameBy::Link), Err(GuestRefusal::Off));
+    }
+
+    /// Trusts one address, as "These computers" does.
+    struct Only(IpAddr);
+
+    impl GuestTrust for Only {
+        fn trusted(&self, peer_ip: IpAddr, _: &HeaderMap) -> bool {
+            peer_ip == self.0
+        }
+    }
+
+    #[test]
+    fn a_computers_cookie_works_only_while_it_is_allowed() {
+        let g = on();
+        let (phone, other) = (
+            IpAddr::from([192, 168, 1, 5]),
+            IpAddr::from([192, 168, 1, 6]),
+        );
+        let none = HeaderMap::new();
+        g.set_trust(Some(Arc::new(Only(phone))));
+        let (id, chat) = g.admit(CameBy::Computer).unwrap();
+        let next = g.new_chat(&id, chat);
+        let (link_id, _) = g.admit(CameBy::Link).unwrap();
+        let linked = g.cookie_value(&link_id, 0).unwrap();
+        let cookies = [chat, next].map(|c| g.cookie_value(&id, c).unwrap());
+        for cookie in &cookies {
+            assert!(g.role_from_cookie(cookie, Some(phone), &none).is_ok());
+            assert!(g.role_still_good(cookie, Some(phone), &none).is_some());
+            // Not from another computer, nor from who knows where.
+            for from in [Some(other), None] {
+                assert!(g.role_from_cookie(cookie, from, &none).is_err());
+                assert!(g.role_still_good(cookie, from, &none).is_none());
+            }
+            // Its signature is for how it came in, too.
+            let passed_off = cookie.strip_prefix(COMPUTER_ID).unwrap();
+            assert!(g.role_from_cookie(passed_off, Some(phone), &none).is_err());
+        }
+        assert!(g.role_from_cookie(&linked, Some(other), &none).is_ok());
+        for trust in [Some(Arc::new(Only(other)) as Arc<dyn GuestTrust>), None] {
+            g.set_trust(trust);
+            for cookie in &cookies {
+                assert!(g.role_from_cookie(cookie, Some(phone), &none).is_err());
+                assert!(g.role_still_good(cookie, Some(phone), &none).is_none());
+            }
+            assert!(g.role_from_cookie(&linked, Some(phone), &none).is_ok());
+        }
+        // Allowed again: the same guest, in the same chat.
+        g.set_trust(Some(Arc::new(Only(phone))));
+        assert!(g.role_from_cookie(&cookies[1], Some(phone), &none).is_ok());
+    }
+
+    #[test]
+    fn a_cookie_from_before_ids_said_how_a_guest_came_in_counts_as_the_links() {
+        let g = Guests::new();
+        g.set_link(Some("link-token-123".into()));
+        // As an earlier version signed it, for the link or a computer alike.
+        let id = "0123456789abcdef0123456789abcdef";
+        let mac = hmac_hex(b"haruspex-guest:link-token-123", &format!("{id}:3"));
+        let cookie = format!("{id}.3.{mac}");
+        let from = Some(IpAddr::from([192, 168, 1, 5]));
+        let role = g.role_from_cookie(&cookie, from, &HeaderMap::new());
+        assert!(role
+            .unwrap()
+            .can_drive_conversation(&conversation_id(id, 3)));
     }
 
     #[test]
     fn eight_guests_at_once() {
         let g = on();
         for _ in 0..MAX_GUESTS {
-            g.admit().unwrap();
+            g.admit(CameBy::Link).unwrap();
         }
-        assert_eq!(g.admit(), Err(GuestRefusal::Full));
+        assert_eq!(g.admit(CameBy::Link), Err(GuestRefusal::Full));
         let first = g.list()[0].guest_id.clone();
         // An open page doesn't put a disconnected guest back in the list.
         let page = g.cookie_value(&first, 0).unwrap();
         assert!(g.disconnect(&first).is_some());
-        assert!(g.role_still_signed(&page).is_some());
+        assert!(g.role_still_good(&page, None, &HeaderMap::new()).is_some());
         assert_eq!(g.list().len(), MAX_GUESTS - 1);
-        assert!(g.admit().is_ok());
+        assert!(g.admit(CameBy::Link).is_ok());
         g.set_link(Some("another-token".into()));
-        assert!(g.role_still_signed(&page).is_none());
+        assert!(g.role_still_good(&page, None, &HeaderMap::new()).is_none());
     }
 
     #[test]
@@ -529,7 +649,7 @@ mod tests {
     #[test]
     fn new_chat_moves_on_and_names_are_cleaned() {
         let g = on();
-        let (id, chat) = g.admit().unwrap();
+        let (id, chat) = g.admit(CameBy::Link).unwrap();
         assert_eq!(g.new_chat(&id, chat), 1);
         assert_eq!(g.new_chat(&id, 0), 2);
         assert_eq!(g.set_name(&id, "  Ana\u{7}\n  "), Some("Ana".to_string()));

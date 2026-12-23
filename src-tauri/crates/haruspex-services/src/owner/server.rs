@@ -141,9 +141,6 @@ pub struct Services {
     /// Off, the server is there for guest chat only, and no owner credential
     /// or trusted address makes an owner.
     pub owner_access: bool,
-    /// The owner API's own routes answer this computer only: Remote control
-    /// listens locally while guest chat opens the port.
-    pub owner_local_only: bool,
     /// The server's users (`users.rs`); none in the desktop app. Once there
     /// is one, everyone signs in as somebody: a device belongs to a user, and
     /// a trusted computer, which is nobody, gets nothing.
@@ -177,8 +174,20 @@ struct AppState {
     identity: Arc<InstanceIdentity>,
     users: Option<Arc<super::users::Users>>,
     tasks: Option<crate::tasks::BackgroundTasks>,
+    /// Core's access settings, read at each request: where owners may come
+    /// from. None without core's API.
+    auth: Option<haruspex_core::http_api::AuthConfig>,
     /// Turns true on shutdown, which ends every event stream.
     stopping: watch::Receiver<bool>,
+}
+
+impl AppState {
+    /// Whether owners may come in from `ip` now.
+    fn owners_from(&self, ip: IpAddr) -> bool {
+        self.auth
+            .as_ref()
+            .is_none_or(|auth| auth.owner_may_come_from(ip))
+    }
 }
 
 pub struct Running {
@@ -217,7 +226,6 @@ pub async fn start(
 ) -> Result<Running, String> {
     let core_api = services.core_api;
     let owner_access = services.owner_access;
-    let owner_local_only = services.owner_local_only;
     let proxies = services.trusted_proxies;
     let metrics = services.metrics;
     let preview = services.preview;
@@ -236,6 +244,7 @@ pub async fn start(
             identity: services.identity,
             users: services.users,
             tasks: services.tasks,
+            auth: core_api.as_ref().map(|core| core.auth.clone()),
         };
         if let Some(core_state) = core_api {
             let core_state = core_state.with_stopping(state.stopping.clone());
@@ -438,6 +447,20 @@ pub async fn start(
                 next.run(req).await
             }
 
+            // The owner API's own routes are for owners only, and from this
+            // computer only while Remote control asks for that.
+            async fn where_owners_may(
+                State(state): State<AppState>,
+                req: axum::extract::Request,
+                next: axum::middleware::Next,
+            ) -> Response {
+                let from = req.extensions().get::<ConnectInfo<PeerAddr>>();
+                if from.is_none_or(|ConnectInfo(PeerAddr(addr))| state.owners_from(addr.ip())) {
+                    next.run(req).await
+                } else {
+                    StatusCode::UNAUTHORIZED.into_response()
+                }
+            }
             let legacy_meta = Router::new()
                 .route("/api/v1/health", get(health))
                 .route("/api/v1/pair", post(pair))
@@ -451,34 +474,16 @@ pub async fn start(
                 .route("/api/v1/upload", post(upload))
                 .route("/api/v1/audio/{hash}", get(audio))
                 .route("/api/v1/task/{id}/file", get(task_file))
+                .layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    where_owners_may,
+                ))
                 .with_state(state);
             let router = haruspex_core::http_api::build_router(core_state);
-            // The owner API's own routes are for owners only, and from this
-            // computer only when Remote control asks for that.
-            async fn local_only(
-                req: axum::extract::Request,
-                next: axum::middleware::Next,
-            ) -> Response {
-                let local = req.extensions().get::<ConnectInfo<PeerAddr>>().is_none_or(
-                    |ConnectInfo(PeerAddr(addr))| match addr.ip() {
-                        IpAddr::V6(v6) => v6
-                            .to_ipv4_mapped()
-                            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
-                        IpAddr::V4(v4) => v4.is_loopback(),
-                    },
-                );
-                if local {
-                    next.run(req).await
-                } else {
-                    StatusCode::UNAUTHORIZED.into_response()
-                }
-            }
-            let router = match (owner_access, owner_local_only) {
-                (true, true) => {
-                    router.merge(legacy_meta.layer(axum::middleware::from_fn(local_only)))
-                }
-                (true, false) => router.merge(legacy_meta),
-                (false, _) => router,
+            let router = if owner_access {
+                router.merge(legacy_meta)
+            } else {
+                router
             };
             // A browser's OAuth sign-in comes back here (oauth_redirect.rs):
             // a provider's redirect carries no session, so this answers any
@@ -651,6 +656,10 @@ async fn authorise_with(
             "too many wrong tokens; wait a minute",
         ));
     }
+    // Again, after the routes' own check: a stream's watch has started by now.
+    if !state.owners_from(ip) {
+        return Err((StatusCode::UNAUTHORIZED, "only this computer may connect"));
+    }
     let has_header = !need_header || headers.get(CSRF_HEADER).is_some_and(|v| v == "1");
     let bearer = headers
         .get(AUTHORIZATION)
@@ -702,6 +711,9 @@ async fn authorise_with(
 /// Whether an open event stream's request would still be let in to read.
 /// Neither a use of its token nor an attempt: nothing is noted or counted.
 fn may_still_read(state: &AppState, ip: IpAddr, headers: &HeaderMap) -> bool {
+    if !state.owners_from(ip) {
+        return false;
+    }
     let token = headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -1609,7 +1621,6 @@ mod tests {
             identity: identity.clone(),
             core_api: None,
             owner_access: true,
-            owner_local_only: false,
             users,
             trusted_proxies,
             metrics: None,
@@ -2654,7 +2665,6 @@ mod tests {
             identity: h.identity.clone(),
             core_api: None,
             owner_access: true,
-            owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
             metrics: None,
@@ -2695,7 +2705,6 @@ mod tests {
             identity: h.identity.clone(),
             core_api: None,
             owner_access: true,
-            owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
             metrics: Some(Arc::new(metrics)),

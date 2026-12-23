@@ -397,52 +397,48 @@ pub const DEFAULT_PORT: u16 = 8788;
 /// - letting owners in only while Remote control is on;
 /// - guest chat's link and trust handed to core (`http_api::guests`).
 ///
-/// Changes that need no restart (who's trusted, the link's token) are made in
-/// place, with nobody dropped.
+/// Changes that need no restart (who's trusted, the link's token, whether
+/// owners may come from other computers) are made in place, and end only the
+/// access they take away.
 pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiStatus, String> {
     let _one_at_a_time = api.reconciling.lock().await;
     let owner = api.wanted_owner.lock_or_recover().clone();
     let guest = api.wanted_guest.lock_or_recover().clone();
     let owner_on = owner.as_ref().is_some_and(|c| c.enabled);
 
-    if let Some(c) = &owner {
-        api.trust.set(c.access.clone());
-    }
+    // Remote control asked for this computer only: owners stay local even
+    // while guest chat opens the port to the network. Every route reads it
+    // at each request, so no restart cuts the guests off.
+    let owners_anywhere = owner.as_ref().is_some_and(|c| c.enabled && c.bind_all);
+    host.auth().set_owner_local_only(!owners_anywhere);
     let guests = host.auth().guests();
+    guests.set_link(guest.as_ref().map(|g| g.token.clone()));
+
+    // A trusted computer named by its hostname is found before its first
+    // visit, not on it, and one that stays allowed isn't cut off meanwhile.
+    tokio::join!(
+        async {
+            match &owner {
+                Some(c) if c.enabled => api.trust.look_up_and_set(c.access.clone()).await,
+                Some(c) => api.trust.set(c.access.clone()),
+                None => {}
+            }
+        },
+        async {
+            if let Some(g) = &guest {
+                api.guest_trust.look_up_and_set(g.access.clone()).await;
+            }
+        }
+    );
     match &guest {
-        Some(g) => {
-            api.guest_trust.set(g.access.clone());
-            guests.set_link(Some(g.token.clone()));
+        Some(_) => {
             guests.set_trust(Some(Arc::new(GuestTrustCheck {
                 trust: api.guest_trust.clone(),
                 own_name: trust::system_hostname(),
             })));
         }
-        None => {
-            guests.set_link(None);
-            guests.set_trust(None);
-        }
+        None => guests.set_trust(None),
     }
-
-    // Remote control asked for this computer only: owners stay local even
-    // while guest chat opens the port to the network.
-    let owner_local_only = owner_on && !owner.as_ref().is_some_and(|c| c.bind_all);
-    host.auth().set_owner_local_only(owner_local_only);
-
-    // A trusted computer named by its hostname is found before its first
-    // visit, not on it.
-    tokio::join!(
-        async {
-            if owner_on {
-                api.trust.look_up_names().await;
-            }
-        },
-        async {
-            if guest.is_some() {
-                api.guest_trust.look_up_names().await;
-            }
-        }
-    );
 
     let enabled = owner_on || guest.is_some();
     let port = owner.as_ref().map_or(DEFAULT_PORT, |c| c.port);
@@ -512,7 +508,6 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         identity: api.identity(),
         core_api: Some(core_api_state),
         owner_access: owner_on,
-        owner_local_only,
         users: host.users(),
         trusted_proxies: api.trusted_proxies.lock_or_recover().clone(),
         metrics: api.metrics.lock_or_recover().clone(),
@@ -756,7 +751,6 @@ mod tests {
             identity: api.identity(),
             core_api: None,
             owner_access: true,
-            owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
             metrics: None,

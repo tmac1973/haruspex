@@ -405,19 +405,16 @@ impl AuthConfig {
     /// computer is refused while [`Self::set_owner_local_only`] is on. A
     /// request with no known address (an in-process caller) is let in.
     fn owner_from_here(&self, role: &Role, peer_ip: Option<IpAddr>) -> bool {
-        if !role.is_owner()
+        !role.is_owner() || peer_ip.is_none_or(|ip| self.owner_may_come_from(ip))
+    }
+
+    /// Whether owners get in from `ip` now: this computer always, others
+    /// unless [`Self::set_owner_local_only`] is on.
+    pub fn owner_may_come_from(&self, ip: IpAddr) -> bool {
+        ip.to_canonical().is_loopback()
             || !self
                 .owner_local_only
                 .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return true;
-        }
-        peer_ip.is_none_or(|ip| match ip {
-            IpAddr::V6(v6) => v6
-                .to_ipv4_mapped()
-                .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
-            IpAddr::V4(v4) => v4.is_loopback(),
-        })
     }
 
     pub fn set_peer_trust(&self, checker: Option<Arc<dyn PeerTrustChecker>>) {
@@ -725,10 +722,10 @@ impl AuthConfig {
                     .and_then(|v| v.strip_prefix('='))
                 {
                     let guest = if in_use {
-                        self.guests.role_from_cookie(val)
+                        self.guests.role_from_cookie(val, peer_ip, headers)
                     } else {
                         self.guests
-                            .role_still_signed(val)
+                            .role_still_good(val, peer_ip, headers)
                             .ok_or(crate::http_api::guests::GuestRefusal::Off)
                     };
                     match guest {
@@ -741,7 +738,8 @@ impl AuthConfig {
                         Err(crate::http_api::guests::GuestRefusal::Full) => {
                             return Err(StatusCode::SERVICE_UNAVAILABLE);
                         }
-                        // A cookie from an old link is no credential.
+                        // A cookie from an old link is no credential, nor is
+                        // one a computer got that is no longer allowed.
                         Err(crate::http_api::guests::GuestRefusal::Off) => {}
                     }
                 }
