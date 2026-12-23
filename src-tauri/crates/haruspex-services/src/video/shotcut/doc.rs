@@ -388,6 +388,23 @@ impl Doc {
         self.tree.by_id(id)
     }
 
+    /// `filters::ranges_to_write` for `chain`.
+    pub fn ranges_to_write(
+        &self,
+        chain: &str,
+        wanted: Option<&Vec<crate::video::timeline::GainRange>>,
+        speeds: (f64, f64),
+    ) -> Option<Vec<crate::video::timeline::GainRange>> {
+        crate::video::mlt::filters::ranges_to_write(
+            &self.tree,
+            self.chain(chain)?,
+            OURS,
+            wanted,
+            speeds,
+            &self.fps,
+        )
+    }
+
     /// The file a chain plays; for one at another speed, the file it warps.
     pub fn resource(&self, chain: &str) -> String {
         crate::video::mlt::filters::chain_resource(&self.tree, chain)

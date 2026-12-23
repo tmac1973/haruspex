@@ -52,7 +52,10 @@ struct Laid {
     gain_db: Option<f64>,
     limiter: bool,
     fit: Option<Fit>,
+    /// The gain ranges to write on its sound; `None` leaves the filters there.
     gain_ranges: Option<Vec<GainRange>>,
+    /// How fast it will play.
+    speed: f64,
     /// The speed a new chain or a copy is made at, when it isn't the one it
     /// has: 1 takes a copy's speed off.
     warp: Option<f64>,
@@ -264,6 +267,12 @@ fn layout(
             },
             _ => 0,
         };
+        let gain_ranges = match &source {
+            Source::Existing(i) | Source::Piece(i) => {
+                doc.ranges_to_write(&items[*i].chain, p.gain_ranges.as_ref(), (old_speed, speed))
+            }
+            Source::New(_) => p.gain_ranges.clone(),
+        };
         laid.push(Laid {
             source: source.clone(),
             warp,
@@ -276,7 +285,8 @@ fn layout(
             gain_db: p.gain_db,
             limiter: p.limiter,
             fit: p.fit,
-            gain_ranges: p.gain_ranges.clone(),
+            gain_ranges,
+            speed,
         });
     }
     // A clip can't give more than its length to the crossfades at its sides.
@@ -331,7 +341,7 @@ pub fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
 }
 
 /// Haruspex's gain-range filters, as Shotcut writes a keyframed Gain / Volume.
-pub fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &Fps) -> String {
+pub fn range_filters(next_filter: &mut i64, ranges: &[GainRange], speed: f64, fps: &Fps) -> String {
     crate::video::mlt::filters::range_filters(
         &SHOTCUT_FILTER_STYLE,
         || {
@@ -339,6 +349,7 @@ pub fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &Fps) -> 
             format!("filter{next_filter}")
         },
         ranges,
+        speed,
         fps,
     )
 }
@@ -437,7 +448,7 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
                     c = c.replacen("  </chain>\n", &format!("{f}  </chain>\n"), 1);
                 }
                 if let Some(ranges) = &l.gain_ranges {
-                    let f = range_filters(&mut next_filter, ranges, &fps);
+                    let f = range_filters(&mut next_filter, ranges, l.speed, &fps);
                     c = c.replacen("  </chain>\n", &format!("{f}  </chain>\n"), 1);
                 }
                 if let Some(speed) = l.warp {
@@ -495,7 +506,7 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
                     c.insert_str(line, &f);
                 }
                 if let Some(ranges) = &l.gain_ranges {
-                    let f = range_filters(&mut next_filter, ranges, &fps);
+                    let f = range_filters(&mut next_filter, ranges, l.speed, &fps);
                     let at = c.rfind("</chain>").unwrap_or(c.len());
                     let line = c[..at].rfind('\n').map_or(at, |n| n + 1);
                     c.insert_str(line, &f);
@@ -585,9 +596,6 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
         let (Source::Existing(_), Some(ranges)) = (&l.source, &l.gain_ranges) else {
             continue;
         };
-        if doc.our_gain_ranges(&l.chain) == *ranges {
-            continue;
-        }
         for f in doc.our_range_filters(&l.chain) {
             splices.replace(
                 whole_line(text, doc.tree.node(f).span.clone()),
@@ -600,7 +608,7 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
             let line = text[..n.inner_end]
                 .rfind('\n')
                 .map_or(n.inner_end, |i| i + 1);
-            splices.insert(line, range_filters(&mut next_filter, ranges, &fps));
+            splices.insert(line, range_filters(&mut next_filter, ranges, l.speed, &fps));
         }
     }
 
