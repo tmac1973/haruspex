@@ -152,6 +152,26 @@ pub struct FitReport {
     pub after_est: usize,
 }
 
+impl FitReport {
+    /// What the fit did, in one sentence for the user. None when it changed
+    /// nothing.
+    pub fn notice(&self) -> Option<String> {
+        if self.dropped_turns > 0 {
+            return Some("Left out the oldest messages to fit the model's context.".into());
+        }
+        let what = match (
+            self.truncated_messages > 0 || self.forced,
+            self.trimmed_tools,
+        ) {
+            (true, true) => "long messages and older tool results",
+            (true, false) => "long messages",
+            (false, true) => "older tool results",
+            (false, false) => return None,
+        };
+        Some(format!("Shortened {what} to fit the model's context."))
+    }
+}
+
 fn already_cut(text: &str) -> bool {
     text.starts_with("[Trimmed") || text.starts_with("[Removed to fit context")
 }
@@ -656,6 +676,36 @@ mod tests {
         assert!((map.get("k") - 2.5).abs() < 1e-6);
         map.record(100, 100, "k");
         assert!(map.get("k") > 1.5 && map.get("k") < 2.5);
+    }
+
+    #[test]
+    fn the_notice_says_in_plain_words_what_the_fit_did() {
+        let notice = |trimmed_tools, truncated_messages, dropped_turns, forced| {
+            FitReport {
+                trimmed_tools,
+                truncated_messages,
+                dropped_turns,
+                forced,
+                ..Default::default()
+            }
+            .notice()
+        };
+        assert_eq!(notice(false, 0, 0, false), None);
+        for (said, expected) in [
+            (notice(true, 0, 0, false), "Shortened older tool results"),
+            (notice(false, 2, 0, false), "Shortened long messages"),
+            (notice(false, 0, 0, true), "Shortened long messages"),
+            (
+                notice(true, 1, 0, false),
+                "Shortened long messages and older tool results",
+            ),
+            (notice(true, 1, 3, true), "Left out the oldest messages"),
+        ] {
+            assert_eq!(
+                said.unwrap(),
+                format!("{expected} to fit the model's context.")
+            );
+        }
     }
 
     #[test]

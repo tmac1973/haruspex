@@ -538,6 +538,7 @@ impl ChatTurnService {
             build_recall_query(&latest, &user_texts)
         };
         let history: Vec<ChatMessage> = conv.messages.iter().map(model_message).collect();
+        let unanswered = follows_unanswered(&history);
         // The message this turn answers is never summarised.
         let earlier = &conv.messages[..conv.messages.len().saturating_sub(1)];
         let older = OlderMessages::of(earlier, descriptor.context_size as usize).map(|older| {
@@ -638,6 +639,9 @@ impl ChatTurnService {
                 None => Vec::new(),
             };
             append_to_latest_user_message(&mut messages, &render_memory_section(&recalled));
+            if unanswered {
+                note_before_last_message(&mut messages, UNANSWERED_NOTICE);
+            }
             if !recalled.is_empty() {
                 // Shown while the answer streams; the saved answer carries
                 // the same step.
@@ -947,6 +951,31 @@ fn append_to_latest_user_message(messages: &mut [ChatMessage], text: &str) {
     }
 }
 
+/// Said ahead of a message when the turn before it ended without an answer:
+/// the model otherwise takes up the request that turn left standing. As Code
+/// and the Shell say it (`UNANSWERED_NOTICE` in `src/lib/api.ts`).
+const UNANSWERED_NOTICE: &str = "Your previous turn ended before you answered: the user stopped it, or it failed. Do not pick up that request again unless this message asks you to.";
+
+/// Whether a chat's last message, which opens a turn, follows one that got no
+/// answer. A finished turn always saves one.
+fn follows_unanswered(history: &[ChatMessage]) -> bool {
+    matches!(history, [.., before, last]
+        if last.role == "user" && matches!(before.role.as_str(), "user" | "tool"))
+}
+
+/// Put `notice` ahead of the message that opens the turn, in the copy the
+/// model is sent; the chat keeps what was typed (`withNotice`).
+fn note_before_last_message(messages: &mut [ChatMessage], notice: &str) {
+    let Some(last) = messages.last_mut().filter(|m| m.role == "user") else {
+        return;
+    };
+    let note = format!("[Note from Haruspex] {notice}");
+    match &mut last.content {
+        MessageContent::Text(text) => *text = format!("{note}\n\n{text}"),
+        MessageContent::Parts(parts) => parts.insert(0, MessageContentPart::Text { text: note }),
+    }
+}
+
 /// The recall step as a live step event, so it shows before the answer is
 /// saved. The same id, label and memories as [`recall_step`].
 fn recall_step_event(
@@ -1055,6 +1084,24 @@ mod tests {
         assert_eq!(
             messages[0].content,
             MessageContent::Parts(vec![image("data:a"), text(NOTE.trim_start())])
+        );
+    }
+
+    #[test]
+    fn a_note_goes_ahead_of_the_opening_message_and_its_pictures() {
+        let mut messages = vec![
+            ChatMessage::user("first"),
+            ChatMessage::user(MessageContent::Parts(vec![image("data:a"), text("this?")])),
+        ];
+        note_before_last_message(&mut messages, "Stopped.");
+        assert_eq!(messages[0].content, MessageContent::Text("first".into()));
+        assert_eq!(
+            messages[1].content,
+            MessageContent::Parts(vec![
+                text("[Note from Haruspex] Stopped."),
+                image("data:a"),
+                text("this?"),
+            ])
         );
     }
 

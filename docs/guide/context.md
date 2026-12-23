@@ -7,7 +7,9 @@ description: What happens when one turn's tool results fill the model's context 
 
 ## Why results get trimmed
 
-A turn that reads many files or long pages can fill the model's context before it is done. When the prompt reaches about 70% of the context size, Haruspex replaces older tool results with short stubs until it is back near 55%. The three newest results are never trimmed.
+A turn that reads many files or long pages can fill the model's context before it is done. When the next prompt no longer fits, Haruspex replaces older tool results with short stubs until it does. Part of the context is kept free for the answer, so this starts before the context is full. The three newest results are not replaced.
+
+If that isn't enough, Haruspex shortens long messages and results, keeping their start and end, then leaves out the oldest messages. In Chat and the Shell, a line says what was done.
 
 ## What a stub keeps
 
