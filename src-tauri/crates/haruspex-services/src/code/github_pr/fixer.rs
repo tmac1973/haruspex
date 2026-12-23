@@ -21,7 +21,7 @@ use haruspex_core::sync_util::LockExt;
 
 use super::commands::{api_for, session_place};
 use super::fix::{take_fix, FixTake};
-use super::watch::{mcp_for, PrEvent, PrSink, PrWatcher};
+use super::watch::{mcp_for, try_again, PrEvent, PrSink, PrWatcher};
 use super::PrApiFactory;
 use crate::db::{CodeSessionPr, CodeSessionPrPatch, InstanceDb, UserDb};
 use crate::host_tools::command_watch::CoreNoticeTurns;
@@ -40,6 +40,8 @@ pub trait FixTurns: Send + Sync + 'static {
     fn busy(&self, session: &str) -> bool;
     /// Hand `body` to the turn running in the session. False when none runs.
     fn steer(&self, session: &str, body: String) -> bool;
+    /// Whether the session's last turn is over because someone stopped it.
+    fn stopped(&self, session: &str) -> bool;
     /// What `user`'s turn may use and where its commands run.
     fn policy(&self, user: Option<&str>) -> (HashSet<String>, CommandReach);
     async fn run(
@@ -59,6 +61,10 @@ impl FixTurns for CoreNoticeTurns {
 
     fn steer(&self, session: &str, body: String) -> bool {
         self.code.steer_turn(session, body)
+    }
+
+    fn stopped(&self, session: &str) -> bool {
+        self.code.last_turn_stopped(session)
     }
 
     fn policy(&self, user: Option<&str>) -> (HashSet<String>, CommandReach) {
@@ -237,9 +243,16 @@ impl AutoFixer {
                 false
             }
             Ok((FixTake::Run { message }, _)) => {
-                self.give(user, session, message).await;
-                // The turn likely pushed: look at the PR again now.
-                poll_soon(&scope.db, &self.0.watcher, session);
+                // The turn likely pushed: look at the PR again now. What is
+                // still wrong then is another try, unless someone stopped it.
+                if self.give(user, session, message).await {
+                    match try_again(&scope.db, session) {
+                        Ok(_) => self.0.watcher.nudge(),
+                        Err(e) => log::warn!("[auto-fix] {session}: {e}"),
+                    }
+                } else {
+                    poll_soon(&scope.db, &self.0.watcher, session);
+                }
                 true
             }
         }
@@ -256,36 +269,40 @@ impl AutoFixer {
         !self.0.stop.is_cancelled()
     }
 
-    /// Run the turn that opens with `message`, or steer the one that runs.
-    async fn give(&self, user: &Option<String>, session: &str, message: String) {
+    /// Run the turn that opens with `message`, or steer the one that runs,
+    /// and wait for its end. False when someone stopped it, or the session
+    /// is gone: Auto-fix then leaves it at that.
+    async fn give(&self, user: &Option<String>, session: &str, message: String) -> bool {
         let turns = &self.0.turns;
         for _ in 0..GIVE_TRIES {
             if turns.busy(session) && turns.steer(session, message.clone()) {
-                return;
+                self.idle(session).await;
+                return !turns.stopped(session);
             }
             let policy = turns.policy(user.as_deref());
             match turns
                 .run(user.clone(), session.to_string(), message.clone(), policy)
                 .await
             {
-                NoticeEnd::Saved => return,
+                NoticeEnd::Saved => return !turns.stopped(session),
                 NoticeEnd::Busy => {
                     if self.0.stop.is_cancelled() {
-                        return;
+                        return true;
                     }
                     tokio::time::sleep(self.0.idle_poll).await;
                 }
                 NoticeEnd::Gone(why) => {
                     log::debug!("[auto-fix] no session {session} to fix: {why}");
-                    return;
+                    return false;
                 }
                 NoticeEnd::Failed(why) => {
                     log::warn!("[auto-fix] the turn in {session} did not start: {why}");
-                    return;
+                    return true;
                 }
             }
         }
         log::warn!("[auto-fix] {session} stayed busy; its message was not given");
+        true
     }
 }
 

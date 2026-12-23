@@ -146,9 +146,11 @@ impl Run<'_> {
         Ok((state == PullState::Open).then(|| prior.clone()))
     }
 
-    /// Remove the kept worktree another row of this issue has `branch` checked out in.
+    /// Remove the kept worktree another row of this issue has `branch`
+    /// checked out in. One with work in it, which may be the user's, stays
+    /// that row's: the host then gives this request a stand-in for the branch.
     async fn free_branch(
-        &self,
+        &mut self,
         rows: &[GitHubRequestRow],
         row: &GitHubRequestRow,
         branch: &str,
@@ -161,7 +163,13 @@ impl Run<'_> {
                 continue;
             };
             if let Some(host) = &self.worktrees {
-                host.remove(path).await?;
+                if !host.remove_if_unused(path).await? {
+                    self.work_log.push(format!(
+                        "- {}: kept the earlier request's worktree {path}, which has changes in it.",
+                        label(row)
+                    ));
+                    continue;
+                }
             }
             self.patch(
                 r,

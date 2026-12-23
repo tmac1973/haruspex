@@ -781,6 +781,37 @@ pub async fn add_fork_worktree_in(
     })
 }
 
+/// What removing the worktree at `path`, whose status is `st`, would lose.
+async fn work_in(
+    place: &Place,
+    path: &str,
+    st: &GitStatus,
+) -> Result<Option<&'static str>, String> {
+    Ok(if st.changed > 0 || st.untracked > 0 {
+        Some("it has uncommitted changes.")
+    } else if st.branch.is_none() && !head_is_kept(place, path).await? {
+        Some("it has commits that are on no branch.")
+    } else {
+        None
+    })
+}
+
+/// Whether removing the worktree at `path` would lose work: uncommitted or
+/// untracked files, or commits on no branch. What is at `except`, names in
+/// its top folder, doesn't count.
+pub async fn has_work(place: &Place, path: &str, except: &[&str]) -> Result<bool, String> {
+    let except: Vec<String> = except
+        .iter()
+        .map(|name| format!(":(top,exclude){name}"))
+        .collect();
+    let mut flags = vec!["--untracked-files=normal", "--", "."];
+    flags.extend(except.iter().map(String::as_str));
+    let st = status_with(place, path, &flags)
+        .await?
+        .ok_or_else(|| format!("{path} is not a git worktree."))?;
+    Ok(work_in(place, path, &st).await?.is_some())
+}
+
 /// Remove the linked worktree at `path`, but only when it has no
 /// uncommitted or untracked files, and no commits that are on no branch. The
 /// branch stays, so committed work is never lost. A folder that is already gone counts as removed (and its
@@ -811,14 +842,9 @@ pub async fn remove_worktree_in(place: &Place, path: &str) -> Result<WorktreeRem
             reason: "it is not a linked worktree.".to_string(),
         });
     }
-    if st.changed > 0 || st.untracked > 0 {
+    if let Some(reason) = work_in(place, path, &st).await? {
         return Ok(WorktreeRemoval::Kept {
-            reason: "it has uncommitted changes.".to_string(),
-        });
-    }
-    if st.branch.is_none() && !head_is_kept(place, path).await? {
-        return Ok(WorktreeRemoval::Kept {
-            reason: "it has commits that are on no branch.".to_string(),
+            reason: reason.to_string(),
         });
     }
     let Some((_, common, _)) = locate(place, path).await? else {

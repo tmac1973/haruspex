@@ -227,6 +227,18 @@ export class SessionPr {
 		return rpc.code_pr_take_fix({ sessionId: this.sessionId, maxTries });
 	}
 
+	/**
+	 * An Auto-fix turn ended, and nobody stopped it: what is still wrong with
+	 * the PR is another try, pushed or not. Best-effort, like `afterTurn`.
+	 */
+	async fixEnded(): Promise<void> {
+		try {
+			await rpc.code_pr_fix_ended({ sessionId: this.sessionId });
+		} catch (e) {
+			logDebug('code', 'could not go on with Auto-fix', { error: errMessage(e) });
+		}
+	}
+
 	async unlink(): Promise<void> {
 		await rpc.code_pr_unlink({ sessionId: this.sessionId });
 		this.row = null;

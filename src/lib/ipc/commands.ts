@@ -138,6 +138,7 @@ export const IPC = {
 	code_notices_take: 'code_notices_take',
 	code_powershell: 'code_powershell',
 	code_pr_find: 'code_pr_find',
+	code_pr_fix_ended: 'code_pr_fix_ended',
 	code_pr_get: 'code_pr_get',
 	code_pr_link: 'code_pr_link',
 	code_pr_poll_now: 'code_pr_poll_now',

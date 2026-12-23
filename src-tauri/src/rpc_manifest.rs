@@ -1753,6 +1753,7 @@ typed_commands! {
     code_pr_set_auto_merge(CodePrSwitchArgs) -> CodeSessionPr;
     code_pr_set_auto_fix(CodePrSwitchArgs) -> CodeSessionPr;
     code_pr_take_fix(CodePrTakeFixArgs) -> FixTake;
+    code_pr_fix_ended(CodePrSessionArgs) -> ();
     code_pr_poll_now(CodePrSessionArgs) -> ();
     preview_frame(PreviewFrameArgs) -> ();
     preview_snapshot(PreviewSessionArgs) -> crate::preview::snapshot::PreviewShot;

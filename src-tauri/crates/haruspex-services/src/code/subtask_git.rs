@@ -221,7 +221,7 @@ pub async fn link_dependencies(place: &Place, source_top: &str, worktree_top: &s
 }
 
 /// The dependency links at `top`, by name.
-async fn links_at(place: &Place, top: &str) -> Vec<&'static str> {
+pub(super) async fn links_at(place: &Place, top: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     for name in DEPENDENCY_DIRS {
         if is_link(place, &place.join(top, name)).await {

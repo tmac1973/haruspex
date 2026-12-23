@@ -283,6 +283,7 @@ export const CODE_DB: Record<string, Handler> = {
 		return pr;
 	},
 	code_pr_take_fix: () => ({ kind: 'nothing' }),
+	code_pr_fix_ended: () => null,
 	code_git_switch: (a) => {
 		if (git.changed > 0)
 			throw new Error('error: Your local changes would be overwritten by checkout');

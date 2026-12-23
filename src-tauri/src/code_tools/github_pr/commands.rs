@@ -93,6 +93,12 @@ pub async fn code_pr_take_fix(
     ops::take(&pr_host(&app), ME, &session_id, max_tries).await
 }
 
+/// An Auto-fix turn in the session ended, and nobody stopped it.
+#[tauri::command]
+pub async fn code_pr_fix_ended(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
+    ops::fix_ended(&pr_host(&app), ME, &session_id)
+}
+
 /// Stop watching the session's PR and forget it.
 #[tauri::command]
 pub async fn code_pr_unlink(app: tauri::AppHandle, session_id: String) -> Result<(), String> {

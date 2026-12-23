@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 
 use crate::agent::CommandReach;
 use crate::agent::HostTurnOptions;
-use crate::code::turn::{history_from_stored_thread, TurnHistoryMessage};
+use crate::code::turn::{history_from_stored_thread, was_stopped, TurnHistoryMessage};
 use crate::code::{CodeSendTurnRequest, CodeTurnService};
 use crate::events::CoreEvent;
 use crate::sync_util::LockExt;
@@ -120,7 +120,7 @@ impl CodeTurnService {
             Some(outcome) if !superseded => {
                 let ending = match &outcome.error {
                     None => Ending::Complete,
-                    Some(e) if e.to_lowercase().contains("cancel") => Ending::Stopped,
+                    Some(e) if was_stopped(e) => Ending::Stopped,
                     Some(_) => Ending::Failed,
                 };
                 let kept = kept_messages(&outcome.added, &outcome.from_user, ending);
