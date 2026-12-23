@@ -17,6 +17,7 @@ import type { ShellWait } from '#lib/code/shellBridge.ts';
 import type { Prefill } from '#lib/code/fork.ts';
 import type { GitStatus } from '#lib/code/git.ts';
 import type { TurnWriteGuard } from '#lib/code/folders.ts';
+import type { SyncedThread } from '#lib/stores/code/sync.ts';
 import type { SessionPr } from '#lib/code/pr.svelte.ts';
 import type { MessageStats } from '#lib/stores/chat.svelte.ts';
 
@@ -150,6 +151,8 @@ export interface CodeSessionHost {
 	abortController: AbortController | null;
 	turnGuard: TurnWriteGuard | null;
 	saving: Promise<void>;
+	/** The stored thread this one is based on (`sync.ts`). */
+	synced: SyncedThread;
 	pendingCheckpoint: ChatMessage[] | null;
 	turnDone: Promise<void> | null;
 	cutCleanup: (() => void) | null;

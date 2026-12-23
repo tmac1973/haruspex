@@ -69,6 +69,8 @@ struct ChatSteerArgs {
     conversation_id: String,
     #[serde(alias = "message")]
     content: String,
+    #[serde(default)]
+    images: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -484,7 +486,10 @@ async fn dispatch(
             if !role.can_drive_conversation(&parsed.conversation_id) {
                 return forbidden();
             }
-            let cancelled = state.chat.cancel_turn(&parsed.conversation_id);
+            let cancelled = state
+                .chat
+                .turn_belongs_to(role.user_id(), &parsed.conversation_id)
+                && state.chat.cancel_turn(&parsed.conversation_id);
             (StatusCode::OK, Json(json!(cancelled))).into_response()
         }
         "chat_turn_running" => {
@@ -497,7 +502,10 @@ async fn dispatch(
             }
             let running = state
                 .chat
-                .turn_running(&parsed.conversation_id, &parsed.turn_id);
+                .turn_belongs_to(role.user_id(), &parsed.conversation_id)
+                && state
+                    .chat
+                    .turn_running(&parsed.conversation_id, &parsed.turn_id);
             (StatusCode::OK, Json(json!(running))).into_response()
         }
         "chat_steer_turn" => {
@@ -510,7 +518,12 @@ async fn dispatch(
             }
             let steered = state
                 .chat
-                .steer_turn(&parsed.conversation_id, parsed.content);
+                .turn_belongs_to(role.user_id(), &parsed.conversation_id)
+                && state.chat.steer_turn_with_images(
+                    &parsed.conversation_id,
+                    parsed.content,
+                    &parsed.images.unwrap_or_default(),
+                );
             (StatusCode::OK, Json(json!(steered))).into_response()
         }
         // The credit a song's model asks to show where it plays, the score

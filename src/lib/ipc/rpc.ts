@@ -80,6 +80,7 @@ import type { CodeSessionIdArgs } from '#lib/ipc/gen/CodeSessionIdArgs.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
 import type { CodeSessionSaveArgs } from '#lib/ipc/gen/CodeSessionSaveArgs.ts';
+import type { CodeSessionSaved } from '#lib/ipc/gen/CodeSessionSaved.ts';
 import type { CodeSessionSetRootArgs } from '#lib/ipc/gen/CodeSessionSetRootArgs.ts';
 import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMetaArgs.ts';
@@ -481,8 +482,8 @@ export const rpc = {
 	code_session_load(args: CodeSessionIdArgs): Promise<CodeSessionRow> {
 		return callRpc<CodeSessionRow>(IPC.code_session_load, { ...args });
 	},
-	code_session_save(args: CodeSessionSaveArgs): Promise<void> {
-		return callRpc<void>(IPC.code_session_save, { ...args });
+	code_session_save(args: CodeSessionSaveArgs): Promise<CodeSessionSaved> {
+		return callRpc<CodeSessionSaved>(IPC.code_session_save, { ...args });
 	},
 	code_session_set_root(args: CodeSessionSetRootArgs): Promise<CodeSessionRow> {
 		return callRpc<CodeSessionRow>(IPC.code_session_set_root, { ...args });

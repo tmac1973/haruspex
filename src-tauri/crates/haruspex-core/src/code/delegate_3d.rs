@@ -1226,7 +1226,7 @@ pub async fn execute_delegate_3d(
         guard,
         background,
     };
-    let _running = Running::register(&id, job.stop.clone());
+    let _running = Running::register(&id, &ctx.session_id, job.stop.clone());
     if background {
         tokio::spawn(async move {
             let _running = _running;

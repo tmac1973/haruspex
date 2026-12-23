@@ -864,7 +864,7 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         parent_reach,
     } = job;
     let id = card.card.lock_or_recover().id.clone();
-    let _running = Running::register(&id, stop.clone());
+    let _running = Running::register(&id, &session_id, stop.clone());
     let _slot = tokio::select! {
         permit = slots.acquire_owned() => match permit {
             Ok(p) => p,
@@ -1027,9 +1027,15 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
     }
 }
 
-/// The stop handles of running subtasks, by their call id.
-fn running() -> &'static Mutex<HashMap<String, CancellationToken>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
+/// A running subtask: the session that started it, and its stop handle.
+struct RunningSubtask {
+    session: String,
+    stop: CancellationToken,
+}
+
+/// The running subtasks, by their call id.
+fn running() -> &'static Mutex<HashMap<String, RunningSubtask>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, RunningSubtask>>> = OnceLock::new();
     RUNNING.get_or_init(Default::default)
 }
 
@@ -1037,8 +1043,12 @@ fn running() -> &'static Mutex<HashMap<String, CancellationToken>> {
 pub(crate) struct Running(String);
 
 impl Running {
-    pub(crate) fn register(id: &str, stop: CancellationToken) -> Self {
-        running().lock_or_recover().insert(id.to_string(), stop);
+    /// Subtask `id`, which session `session` started.
+    pub(crate) fn register(id: &str, session: &str, stop: CancellationToken) -> Self {
+        let session = subtask_parent(session).unwrap_or(session).to_string();
+        running()
+            .lock_or_recover()
+            .insert(id.to_string(), RunningSubtask { session, stop });
         Self(id.to_string())
     }
 }
@@ -1053,12 +1063,20 @@ impl Drop for Running {
 /// none is running under it.
 pub fn stop_subtask(id: &str) -> bool {
     match running().lock_or_recover().remove(id) {
-        Some(stop) => {
-            stop.cancel();
+        Some(subtask) => {
+            subtask.stop.cancel();
             true
         }
         None => false,
     }
+}
+
+/// The session that started running subtask `id`.
+pub(crate) fn subtask_session(id: &str) -> Option<String> {
+    running()
+        .lock_or_recover()
+        .get(id)
+        .map(|subtask| subtask.session.clone())
 }
 
 #[derive(Clone, Default)]
@@ -1130,10 +1148,34 @@ mod tests {
         let manager = SubtaskManager::new();
         let ids = vec!["live-1790".to_string(), "gone-1790".to_string()];
         assert!(manager.live_subtasks(&ids).is_empty());
-        let running = Running::register("live-1790", CancellationToken::new());
+        let running = Running::register("live-1790", "s1", CancellationToken::new());
         assert_eq!(manager.live_subtasks(&ids), vec!["live-1790".to_string()]);
         drop(running);
         assert!(manager.live_subtasks(&ids).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_subtask_is_stopped_by_its_sessions_user_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::InstanceDb::open(&dir.path().join("i.db")).unwrap();
+        let cfg = crate::HaruspexCoreConfig::headless(Arc::new(db), dir.path().join("models"));
+        let code = crate::code::CodeTurnService::new(Arc::new(crate::HaruspexCore::new(cfg)));
+        let req = json!({
+            "sessionId": "owned-1790", "content": "hi",
+            "repoRoot": dir.path().to_string_lossy()
+        });
+        code.send_turn(serde_json::from_value(req).unwrap(), None, None)
+            .unwrap();
+        let stop = CancellationToken::new();
+        let _running = Running::register("sub-1790", "owned-1790", stop.clone());
+        let ids = ["sub-1790".to_string()];
+
+        assert!(code.live_subtasks_of(Some("bob"), &ids).is_empty());
+        assert!(!code.cancel_subtask_of(Some("bob"), "sub-1790"));
+        assert!(!stop.is_cancelled());
+        assert_eq!(code.live_subtasks_of(None, &ids), ids);
+        assert!(code.cancel_subtask_of(None, "sub-1790"));
+        assert!(stop.is_cancelled());
     }
 
     #[test]

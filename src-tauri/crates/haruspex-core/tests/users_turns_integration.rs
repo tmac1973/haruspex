@@ -1,0 +1,331 @@
+//! The browser's chat and Code calls on a server with users: a turn is
+//! steered, watched and stopped by its own user only, and what a page sends
+//! with a call is used or refused, never dropped.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::{extract::State, routing::post, Json, Router};
+use haruspex_core::chat::ChatTurnService;
+use haruspex_core::code::CodeTurnService;
+use haruspex_core::db::InstanceDb;
+use haruspex_core::http_api::{build_router, AuthConfig, HttpApiState, Role, TokenValidator};
+use haruspex_core::inference::{
+    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
+};
+use haruspex_core::jobs::JobRunner;
+use haruspex_core::scope::UserFilesMode;
+use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+/// Name and id: a user's name is their token.
+struct Users(Vec<(String, String)>);
+
+impl TokenValidator for Users {
+    fn validate(&self, candidate: &str) -> Option<Role> {
+        let (_, id) = self.0.iter().find(|(name, _)| name == candidate)?;
+        Some(Role::owner_all().for_user(Some(id.clone())))
+    }
+}
+
+/// A model that holds each answer until `gate` lets it go. With
+/// `tool_first` its first answer calls a tool, so the turn asks it again.
+#[derive(Clone)]
+struct Model {
+    requests: Arc<Mutex<Vec<Value>>>,
+    gate: Arc<Semaphore>,
+    tool_first: Arc<AtomicBool>,
+}
+
+async fn answer(
+    State(m): State<Model>,
+    Json(body): Json<Value>,
+) -> impl axum::response::IntoResponse {
+    let first = {
+        let mut requests = m.requests.lock().unwrap();
+        requests.push(body);
+        requests.len() == 1
+    };
+    m.gate.acquire().await.unwrap().forget();
+    let tool = first && m.tool_first.load(Ordering::SeqCst);
+    let (delta, finish) = if tool {
+        let call = json!({ "index": 0, "id": "t1", "type": "function",
+            "function": { "name": "no_such_tool", "arguments": "{}" } });
+        (json!({ "tool_calls": [call] }), "tool_calls")
+    } else {
+        (json!({ "content": "the answer" }), "stop")
+    };
+    let chunk = json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
+    let last = json!({ "choices": [{ "delta": {}, "finish_reason": finish }] });
+    (
+        [("content-type", "text/event-stream")],
+        format!("data: {chunk}\n\ndata: {last}\n\ndata: [DONE]\n\n"),
+    )
+}
+
+struct Server {
+    dir: tempfile::TempDir,
+    url: String,
+    code: Arc<CodeTurnService>,
+    model: Model,
+}
+
+async fn serve(app: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    url
+}
+
+/// A server with the users `ann` and `bob`, each with a file and a folder
+/// of their own.
+async fn server() -> Server {
+    let model = Model {
+        requests: Default::default(),
+        gate: Arc::new(Semaphore::new(0)),
+        tool_first: Default::default(),
+    };
+    let llm = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(answer))
+            .with_state(model.clone()),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let db = Arc::new(InstanceDb::open(&data.join("haruspex.db")).unwrap());
+    let mut users = Vec::new();
+    for name in ["ann", "bob"] {
+        let id = db.create_user(name, "h", false, 0).unwrap().id;
+        users.push((name.to_string(), id));
+        std::fs::create_dir_all(dir.path().join("ws").join(name)).unwrap();
+    }
+    let mut cfg = HaruspexCoreConfig::headless(db, data.join("models"));
+    cfg.user_files = UserFilesMode::PerUser {
+        prepare: None,
+        workspaces: Some(dir.path().join("ws")),
+    };
+    let core = Arc::new(HaruspexCore::new(cfg));
+    let descriptor = BackendDescriptor {
+        kind: BackendKind::Remote,
+        capability_tier: ModelCapabilityTier::Medium,
+        base_url: llm,
+        api_key: None,
+        api_key_error: None,
+        model_id: "mock".into(),
+        calibration_key: Some("mock".into()),
+        context_size: 32_768,
+        vision: true,
+        qwen_tuning: false,
+        sampling_family: None,
+        discovered_sampling: None,
+        reasoning_mode: ReasoningMode::None,
+        reasoning_supported: false,
+        reasoning_effort: None,
+        allow_parallel: true,
+        parallel_slots: Some(4),
+        model_reasoning: Default::default(),
+        lane_model: None,
+    };
+    let chat = Arc::new(ChatTurnService::new(core.clone()));
+    chat.set_test_descriptor(Some(descriptor.clone()));
+    let code = Arc::new(CodeTurnService::new(core.clone()));
+    code.set_test_descriptor(Some(descriptor));
+    let auth = AuthConfig::new();
+    auth.set_token_validator(Some(Arc::new(Users(users))));
+    let jobs = Arc::new(JobRunner::new(core.clone()));
+    let state = HttpApiState::new(core, chat, jobs, auth).with_code(code.clone());
+    let url = serve(build_router(state)).await;
+    Server {
+        dir,
+        url,
+        code,
+        model,
+    }
+}
+
+impl Server {
+    async fn post(&self, who: &str, path: &str, args: Value) -> Result<Value, String> {
+        let res = reqwest::Client::new()
+            .post(format!("{}{path}", self.url))
+            .header("X-Haruspex", "1")
+            .bearer_auth(who)
+            .json(&args)
+            .send()
+            .await
+            .unwrap();
+        let ok = res.status().is_success();
+        let body: Value = res.json().await.unwrap();
+        if ok {
+            Ok(body)
+        } else {
+            Err(body["error"].as_str().unwrap_or("?").to_string())
+        }
+    }
+
+    async fn rpc(&self, who: &str, cmd: &str, args: Value) -> Result<Value, String> {
+        self.post(who, &format!("/api/v1/rpc/{cmd}"), args).await
+    }
+
+    async fn ok(&self, who: &str, cmd: &str, args: Value) -> Value {
+        self.rpc(who, cmd, args)
+            .await
+            .unwrap_or_else(|e| panic!("{who} {cmd}: {e}"))
+    }
+
+    /// What the model was asked, once it has been asked `n` times.
+    async fn asked(&self, n: usize) -> Vec<Value> {
+        for _ in 0..500 {
+            let all = self.model.requests.lock().unwrap().clone();
+            if all.len() >= n {
+                return all;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the model was not asked {n} times");
+    }
+
+    fn folder(&self, who: &str) -> String {
+        let folder = self.dir.path().join("ws").join(who);
+        folder.to_string_lossy().into_owned()
+    }
+
+    /// `ann`'s chat `c1`, answering.
+    async fn anns_chat(&self) {
+        let req = json!({ "req": { "conversationId": "c1", "content": "hi" } });
+        self.ok("ann", "chat_send_turn", req).await;
+        self.asked(1).await;
+    }
+
+    /// A Code session of `ann`'s with a turn running; returns its id.
+    async fn anns_session(&self) -> String {
+        let root = self.folder("ann");
+        let row = self
+            .ok("ann", "code_session_create", json!({ "root": root }))
+            .await;
+        let id = row["id"].as_str().unwrap().to_string();
+        let req = json!({ "sessionId": id, "repoRoot": root, "content": "hi" });
+        self.ok("ann", "code_send_turn", json!({ "req": req }))
+            .await;
+        self.asked(1).await;
+        id
+    }
+}
+
+const PICTURE: &str = "data:image/png;base64,STEERED";
+
+#[tokio::test]
+async fn a_chat_turn_answers_to_its_own_user() {
+    let s = server().await;
+    s.anns_chat().await;
+    let steer = json!({ "conversationId": "c1", "message": "x" });
+    let id = json!({ "conversationId": "c1" });
+
+    let steered = s.ok("bob", "chat_steer_turn", steer.clone()).await;
+    assert_eq!(steered, false);
+    assert_eq!(s.ok("bob", "chat_cancel_turn", id.clone()).await, false);
+    let web = s.post("bob", "/api/v1/chat/cancel", id.clone()).await;
+    assert_ne!(web.unwrap_or_default()["cancelled"], true);
+    let send = json!({ "req": { "conversationId": "c1", "content": "mine" } });
+    assert!(s.rpc("bob", "chat_send_turn", send).await.is_err());
+
+    assert_eq!(s.ok("ann", "chat_steer_turn", steer).await, true);
+    assert_eq!(s.ok("ann", "chat_cancel_turn", id).await, true);
+}
+
+#[tokio::test]
+async fn a_code_turn_answers_to_its_own_user() {
+    let s = server().await;
+    let id = s.anns_session().await;
+    let session = json!({ "sessionId": id });
+    let steer = json!({ "sessionId": id, "message": "x" });
+
+    assert_eq!(s.ok("bob", "code_steer_turn", steer.clone()).await, false);
+    assert_eq!(
+        s.ok("bob", "code_cancel_turn", session.clone()).await,
+        false
+    );
+    let seen = s.ok("bob", "code_turn_outcome", session.clone()).await;
+    assert_eq!(seen, Value::Null);
+    let send = json!({ "req": {
+        "sessionId": id, "repoRoot": s.folder("bob"), "content": "mine" } });
+    assert!(s.rpc("bob", "code_send_turn", send).await.is_err());
+
+    assert_eq!(s.ok("ann", "code_steer_turn", steer).await, true);
+    assert_eq!(s.ok("ann", "code_cancel_turn", session.clone()).await, true);
+    for _ in 0..500 {
+        if !s.code.session_busy(&id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Over, it is still only hers to read.
+    let seen = s.ok("ann", "code_turn_outcome", session.clone()).await;
+    assert_eq!(seen["finished"], true);
+    assert_eq!(s.ok("bob", "code_turn_outcome", session).await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_picture_steered_into_a_turn_reaches_the_model() {
+    for code in [false, true] {
+        let s = server().await;
+        s.model.tool_first.store(true, Ordering::SeqCst);
+        let taken = if code {
+            let id = s.anns_session().await;
+            let steer = json!({ "sessionId": id, "message": "look", "images": [PICTURE] });
+            s.ok("ann", "code_steer_turn", steer).await
+        } else {
+            s.anns_chat().await;
+            let steer = json!({ "conversationId": "c1", "message": "look", "images": [PICTURE] });
+            s.ok("ann", "chat_steer_turn", steer).await
+        };
+        assert_eq!(taken, true);
+        s.model.gate.add_permits(10);
+        let asked = s.asked(2).await[1].to_string();
+        assert!(asked.contains("look") && asked.contains("STEERED"));
+    }
+}
+
+#[tokio::test]
+async fn a_code_save_says_when_the_session_was_saved_elsewhere() {
+    let s = server().await;
+    let root = json!({ "root": s.folder("ann") });
+    let row = s.ok("ann", "code_session_create", root).await;
+    let save = |text: &str| {
+        json!({ "id": row["id"], "base": row["updated_at"], "thread":
+            json!({ "version": 1, "messages": [{ "role": "user", "content": text }] }).to_string() })
+    };
+    let first = s.ok("ann", "code_session_save", save("one")).await;
+    assert_eq!(first["saved"], true);
+    let second = s.ok("ann", "code_session_save", save("two")).await;
+    assert_eq!(second["saved"], false);
+    assert_eq!(second["updated_at"], first["updated_at"]);
+    let kept = s
+        .ok("ann", "code_session_load", json!({ "id": row["id"] }))
+        .await;
+    assert!(kept["thread"].as_str().unwrap().contains("one"));
+}
+
+/// Core can't make a worktree, and a session or a fork in the folder itself
+/// isn't what was asked for.
+#[tokio::test]
+async fn asking_for_a_worktree_is_refused() {
+    let s = server().await;
+    let root = s.folder("ann");
+    let args = json!({ "root": root, "worktree": true });
+    let refused = s.rpc("ann", "code_session_create", args).await;
+    assert!(refused.unwrap_err().contains("worktree"));
+
+    let args = json!({ "root": root, "worktree": false });
+    let row = s.ok("ann", "code_session_create", args).await;
+    let fork = |mode: &str| json!({ "id": row["id"], "at": 0, "mode": mode });
+    let refused = s.rpc("ann", "code_session_fork", fork("worktree")).await;
+    assert!(refused.unwrap_err().contains("worktree"));
+    s.ok("ann", "code_session_fork", fork("readOnly")).await;
+    let all = s.ok("ann", "code_session_list", json!({})).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+}

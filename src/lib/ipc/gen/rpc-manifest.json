@@ -370,9 +370,10 @@
       "name": "code_session_save",
       "args": "CodeSessionSaveArgs",
       "channel": null,
-      "ret": "void",
+      "ret": "CodeSessionSaved",
       "imports": [
-        "CodeSessionSaveArgs"
+        "CodeSessionSaveArgs",
+        "CodeSessionSaved"
       ]
     },
     {

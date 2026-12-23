@@ -54,6 +54,7 @@ import type {
 	CodeSessionStatus,
 	DeliveredSteering
 } from '#lib/stores/code/types.ts';
+import { syncedFrom, type SyncedThread } from '#lib/stores/code/sync.ts';
 import {
 	compactSessionNow,
 	enqueueSessionSave,
@@ -163,6 +164,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	turnGuard: TurnWriteGuard | null = null;
 	private draftReader: (() => Prefill) | null = null;
 	saving: Promise<void> = Promise.resolve();
+	synced: SyncedThread;
 	pendingCheckpoint: ChatMessage[] | null = null;
 	turnDone: Promise<void> | null = null;
 	cutCleanup: (() => void) | null = null;
@@ -197,6 +199,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.mcpServers = record.mcpServers;
 		this.outsideFolder = record.outside_folder ?? null;
 		const thread = decodeCodeSession(record.thread);
+		this.synced = syncedFrom(record.updated_at, thread);
 		if (thread) {
 			this.messages = thread.messages;
 			this.messageSteps = thread.messageSteps;

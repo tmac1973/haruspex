@@ -576,7 +576,10 @@ async fn chat_cancel(
     if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
-    let cancelled = state.chat.cancel_turn(&body.conversation_id);
+    let cancelled = state
+        .chat
+        .turn_belongs_to(role.user_id(), &body.conversation_id)
+        && state.chat.cancel_turn(&body.conversation_id);
     (StatusCode::OK, Json(json!({ "cancelled": cancelled }))).into_response()
 }
 

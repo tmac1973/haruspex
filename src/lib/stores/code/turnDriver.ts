@@ -29,6 +29,7 @@ import {
 	type CodeSessionHost,
 	type ToldState
 } from '#lib/stores/code/types.ts';
+import { catchUp } from '#lib/stores/code/sync.ts';
 import { takeSessionAutoFix, takeSessionNotice } from '#lib/stores/code/worktrees.ts';
 import { buildTurnCallbacks, type TurnTracking } from '#lib/stores/code/turnCallbacks.ts';
 
@@ -277,11 +278,13 @@ async function executeSessionTurn(
 	clearLive(host);
 	host.returnedSteering = [];
 	host.returnedImages = [];
-	const openingAt = host.messages.length;
 	host.messages = [...host.messages, opening];
 
 	const abort = new AbortController();
 	host.abortController = abort;
+	// Core's own turn is in the stored thread already: its save sorts that out.
+	if (!attach) await catchUp(host, opening);
+	const openingAt = host.messages.length - 1;
 	const startedAt = Date.now();
 	const guard = createWriteGuard({
 		sessionId: host.id,

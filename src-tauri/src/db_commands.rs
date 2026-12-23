@@ -549,6 +549,8 @@ pub async fn code_session_load(
 
 /// Write the thread after a turn. `notices_seen_at` and `agent_branch` are
 /// what the turn told the agent (see `CodeSessionRow`); absent leaves them.
+/// With `base`, only while the session is still at that version (see
+/// `UserDb::save_code_session_from`).
 #[tauri::command]
 pub async fn code_session_save(
     state: tauri::State<'_, haruspex_core::db::UserDb>,
@@ -557,11 +559,15 @@ pub async fn code_session_save(
     title: Option<String>,
     notices_seen_at: Option<i64>,
     agent_branch: Option<String>,
-) -> Result<(), String> {
+    base: Option<i64>,
+) -> Result<CodeSessionSaved, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| {
-        db.save_code_session(&id, &thread, title.as_deref())?;
-        db.set_code_session_seen(&id, notices_seen_at, agent_branch.as_deref())
+        let saved = db.save_code_session_from(&id, &thread, title.as_deref(), base)?;
+        if saved.saved {
+            db.set_code_session_seen(&id, notices_seen_at, agent_branch.as_deref())?;
+        }
+        Ok(saved)
     })
     .await
 }
