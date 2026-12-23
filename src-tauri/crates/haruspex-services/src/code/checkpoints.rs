@@ -9,10 +9,12 @@
 //!
 //! Rewinding to message `at` takes every turn that began there or later. Each
 //! file goes back to what the earliest of those turns found, but only while
-//! it still holds what the latest of them left: a file you, another session
-//! or a command changed since is not overwritten unless asked by name
-//! (`overwrite`). Commands' own changes are never recorded, so they are not
-//! undone. Folders, and files over [`MAX_KEPT`], are not kept.
+//! nobody else changed it: each of the agent's writes must have found what
+//! the one before it left, and the file must still hold what the last one
+//! left. A file you, another session or a command changed, after the agent's
+//! last write or between two of them, is not overwritten unless asked by
+//! name (`overwrite`). Commands' own changes are never recorded, so they are
+//! not undone. Folders, and files over [`MAX_KEPT`], are not kept.
 //!
 //! The rows live in the database (`code_checkpoints`), so they survive a
 //! restart and go when the session is deleted.
@@ -32,6 +34,9 @@ pub const MAX_KEPT: u64 = 16 * 1024 * 1024;
 const ABSENT: &str = "absent";
 /// And of a folder.
 const FOLDER: &str = "folder";
+/// A row's `after` once the file changed between two writes of its turn.
+/// It equals no file's state, so a rewind sees the file as changed.
+const CHANGED: &str = "changed";
 
 /// What is at `path` now: the sha256 of a file's bytes, [`ABSENT`] or
 /// [`FOLDER`].
@@ -91,7 +96,8 @@ fn resolve(workdir: &str, rel: &str) -> Option<PathBuf> {
 }
 
 /// Save the files a write may change, as they are now, unless this turn
-/// already has them. A path that can't be resolved or read is skipped: a
+/// already has them: then only note whether someone else changed the file
+/// since the turn's last write. A path that can't be resolved or read is skipped: a
 /// checkpoint must never stop a write.
 pub fn save_before(db: &UserDb, session: &str, turn_at: i64, workdir: &str, paths: &[String]) {
     for rel in paths {
@@ -99,7 +105,13 @@ pub fn save_before(db: &UserDb, session: &str, turn_at: i64, workdir: &str, path
             continue;
         };
         let key = path.to_string_lossy();
-        if matches!(db.code_checkpoint(session, turn_at, &key), Ok(Some(_))) {
+        if let Ok(Some(row)) = db.code_checkpoint(session, turn_at, &key) {
+            let left = row.after.as_deref();
+            if left.is_some() && state_of(&path).ok().as_deref() != left {
+                if let Err(e) = db.set_code_checkpoint_after(session, turn_at, &key, CHANGED) {
+                    log::warn!("code checkpoint: {e}");
+                }
+            }
             continue;
         }
         let before = match read_before(&path) {
@@ -135,6 +147,7 @@ pub fn record_after(db: &UserDb, session: &str, turn_at: i64, workdir: &str, pat
             Ok(Some(row)) if before_state(&row.before).as_deref() == Some(now.as_str()) => {
                 db.delete_code_checkpoint(session, turn_at, &key)
             }
+            Ok(Some(row)) if row.after.as_deref() == Some(CHANGED) => Ok(()),
             Ok(Some(_)) => db.set_code_checkpoint_after(session, turn_at, &key, &now),
             Ok(None) => db.insert_code_checkpoint(
                 session,
@@ -160,7 +173,7 @@ pub struct RewindFile {
     /// Relative to the session's folder when inside it.
     pub shown: String,
     /// `ready`: will be put back. `changed`: someone changed it after the
-    /// agent's last write; put back only when named in `overwrite`. `same`:
+    /// agent wrote it; put back only when named in `overwrite`. `same`:
     /// already as it was. `cannot`: not kept (`reason` says why).
     pub status: String,
     /// For `cannot`: `folder`, `large`, `unknown` or `outside`; or an error.
@@ -203,16 +216,21 @@ struct Planned {
 
 fn plan_rows(rows: Vec<CheckpointRow>, workdir: &str) -> Vec<Planned> {
     // Per path, in the order first touched: the earliest turn's before, the
-    // latest turn's after.
+    // latest turn's after, or none once a turn found something other than
+    // what the turn before it left.
     let mut order: Vec<String> = Vec::new();
     let mut first: std::collections::HashMap<String, CheckpointBefore> = Default::default();
     let mut last: std::collections::HashMap<String, Option<String>> = Default::default();
     for row in rows {
+        let after = match last.get(&row.path) {
+            Some(left) if left.is_none() || *left != before_state(&row.before) => None,
+            _ => row.after,
+        };
         if !first.contains_key(&row.path) {
             order.push(row.path.clone());
             first.insert(row.path.clone(), row.before);
         }
-        last.insert(row.path, row.after);
+        last.insert(row.path, after);
     }
     order
         .into_iter()
@@ -455,6 +473,45 @@ mod tests {
         let r = f.rewind(0, &["a.txt"]);
         assert_eq!(r.restored, vec!["a.txt"]);
         assert_eq!(f.read("a.txt").as_deref(), Some("yours"));
+    }
+
+    #[test]
+    fn a_file_changed_between_two_turns_is_left_unless_named() {
+        let f = Fixture::new();
+        f.write("a.txt", "one");
+        f.agent_write(0, "a.txt", Some("two"));
+        f.agent_write(0, "new.txt", Some("made"));
+        f.write("a.txt", "two, yours");
+        f.write("new.txt", "made, yours");
+        f.agent_write(2, "a.txt", Some("two, yours, three"));
+        f.agent_write(2, "new.txt", Some("made, yours, more"));
+        // A later turn that found what the one before it left changes nothing.
+        f.agent_write(4, "a.txt", Some("two, yours, three, four"));
+        let changed = vec![pair("a.txt", "changed"), pair("new.txt", "changed")];
+        assert_eq!(f.plan(0), changed);
+        // From after your edit on, only the agent wrote it.
+        assert_eq!(
+            f.plan(2),
+            vec![pair("a.txt", "ready"), pair("new.txt", "ready")]
+        );
+        let r = f.rewind(0, &["new.txt"]);
+        assert_eq!(r.restored, vec!["new.txt"]);
+        assert_eq!(r.skipped.len(), 1);
+        assert_eq!(f.read("a.txt").as_deref(), Some("two, yours, three, four"));
+        assert_eq!(f.read("new.txt"), None);
+    }
+
+    #[test]
+    fn a_file_changed_between_two_writes_of_one_turn_is_left() {
+        let f = Fixture::new();
+        f.write("a.txt", "one");
+        f.agent_write(0, "a.txt", Some("two"));
+        f.write("a.txt", "two, yours");
+        f.agent_write(0, "a.txt", Some("two, yours, three"));
+        f.agent_write(0, "a.txt", Some("two, yours, three, four"));
+        assert_eq!(f.plan(0), vec![pair("a.txt", "changed")]);
+        f.rewind(0, &[]);
+        assert_eq!(f.read("a.txt").as_deref(), Some("two, yours, three, four"));
     }
 
     #[test]
