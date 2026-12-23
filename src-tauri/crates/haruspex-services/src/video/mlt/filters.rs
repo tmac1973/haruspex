@@ -119,6 +119,39 @@ pub fn our_gain_ranges(
         .collect()
 }
 
+/// Whether a gain range of ours inside `parent`, whose chain plays at `speed`,
+/// sits where it would at the clip's own speed. Haruspex wrote them so until
+/// they followed the speed, and the projects are still about.
+fn ranges_ignore_speed(tree: &Tree, parent: usize, ours: &str, speed: f64, fps: &Fps) -> bool {
+    use crate::video::mlt::gain_range::{extent, read};
+    our_range_filters(tree, parent, ours).into_iter().any(|f| {
+        let at = |k: &str| tree.node(f).attr(k).and_then(|v| fps.parse(v));
+        let (Some(from), Some(to)) = (at("in"), at("out")) else {
+            return false;
+        };
+        read(|k| tree.property(f, k).map(str::to_string))
+            .is_some_and(|r| (from, to) == extent(&r, 1.0) && (from, to) != extent(&r, speed))
+    })
+}
+
+/// The gain ranges to write on a kept or copied clip, or `None` to leave its
+/// filters as they are. `parent` holds them now, on a chain at `old_speed`;
+/// `wanted` is what its placement asks for, and `speed` how fast it will play.
+pub fn ranges_to_write(
+    tree: &Tree,
+    parent: usize,
+    ours: &str,
+    wanted: Option<&Vec<GainRange>>,
+    (old_speed, speed): (f64, f64),
+    fps: &Fps,
+) -> Option<Vec<GainRange>> {
+    let now = our_gain_ranges(tree, parent, ours);
+    let ranges = wanted.unwrap_or(&now);
+    let moved = !crate::video::mlt::warp::same(old_speed, speed)
+        || ranges_ignore_speed(tree, parent, ours, old_speed, fps);
+    (*ranges != now || (moved && !now.is_empty())).then(|| ranges.clone())
+}
+
 /// Haruspex's crop filter inside `parent`, which sets its fit.
 pub fn our_fit_filter(tree: &Tree, parent: usize, ours: &str) -> Option<usize> {
     our_filters(tree, parent, ours)
@@ -213,16 +246,18 @@ pub fn fit_filter(style: &FilterStyle, id: &str, fit: Fit, width: u32, height: u
     render_filter(style, &format!("id=\"{id}\""), props)
 }
 
-/// Haruspex's gain-range filters, allocating each filter's id via `alloc_id`.
+/// Haruspex's gain-range filters for a chain playing at `speed`, allocating
+/// each filter's id via `alloc_id`.
 pub fn range_filters(
     style: &FilterStyle,
     mut alloc_id: impl FnMut() -> String,
     ranges: &[GainRange],
+    speed: f64,
     fps: &Fps,
 ) -> String {
     let mut out = String::new();
     for r in ranges {
-        let (start, end, base) = crate::video::mlt::gain_range::filter(r, fps);
+        let (start, end, base) = crate::video::mlt::gain_range::filter(r, speed, fps);
         let id = alloc_id();
         let attrs = format!(
             "id=\"{id}\" in=\"{}\" out=\"{}\"",
@@ -367,6 +402,7 @@ mod tests {
                 format!("r{n}")
             },
             &[range],
+            1.0,
             &fps(),
         );
         let gain = gain_filter(&STYLE, "g", 3.0, None);
@@ -399,6 +435,7 @@ mod tests {
                 format!("r{n}")
             },
             &ranges,
+            1.0,
             &fps(),
         );
         let gain = gain_filter(&STYLE, "g", 3.0, None);
