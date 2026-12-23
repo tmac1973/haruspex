@@ -5,16 +5,13 @@
 	 * the last run's output kept. Output reads "stale" once a table it read
 	 * has changed. A DataFrame left in `result` can become a table card.
 	 */
-	import { onDestroy, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { createEditor, type EditorHandle } from '#lib/editor/codemirror.ts';
 	import ArtifactFrame from '#lib/components/ArtifactFrame.svelte';
+	import EditConflict from '#lib/components/notebooks/cards/EditConflict.svelte';
 	import { openImageViewer } from '#lib/stores/imageViewer.svelte.ts';
-	import {
-		addCard,
-		getOpenBackend,
-		getOpenNotebook,
-		saveCard
-	} from '#lib/stores/notebooks.svelte.ts';
+	import { addCard, getOpenBackend, getOpenNotebook } from '#lib/stores/notebooks.svelte.ts';
+	import { BodyDraft } from '#lib/notebooks/bodyDraft.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { cancelRun, resetSandbox } from '#lib/sandbox/sandbox.ts';
 	import {
@@ -34,9 +31,7 @@
 	let { card, readonly = false }: CardViewProps = $props();
 
 	let host = $state<HTMLDivElement | null>(null);
-	let editor: EditorHandle | null = null;
-	let draft = '';
-	let timer: ReturnType<typeof setTimeout> | null = null;
+	let draft = $state.raw<BodyDraft | null>(null);
 	let running = $state(false);
 
 	const output = $derived(outputOf(card));
@@ -47,52 +42,48 @@
 			: `Python runs on ${getOpenBackend().peerName ?? 'the computer'} this notebook is on.`
 	);
 
-	async function flush(): Promise<typeof card> {
-		if (timer) clearTimeout(timer);
-		timer = null;
-		if (draft === card.body) return card;
-		return (await saveCard(card, { body: draft })) ?? card;
-	}
-
 	$effect(() => {
 		if (!host) return;
+		const el = host;
 		// Made once per mount: a save changing card.body must not rebuild it.
-		const body = untrack(() => card.body);
-		draft = body;
-		editor = createEditor(host, {
-			path: 'card.py',
-			doc: body,
-			readonly: untrack(() => readonly),
-			onChange(value) {
-				draft = value;
-				if (timer) clearTimeout(timer);
-				timer = setTimeout(() => void flush(), 1000);
-			},
-			onSave: () => void run()
+		return untrack(() => {
+			let editor: EditorHandle | null = null;
+			const typing = new BodyDraft(
+				() => card,
+				(body) => editor?.setValue(body)
+			);
+			editor = createEditor(el, {
+				path: 'card.py',
+				doc: typing.text,
+				readonly,
+				onChange: (value) => typing.type(value),
+				onSave: () => void run()
+			});
+			draft = typing;
+			return () => {
+				draft = null;
+				void typing.stop();
+				editor?.destroy();
+			};
 		});
-		return () => {
-			editor?.destroy();
-			editor = null;
-		};
 	});
 
-	// A change from elsewhere (an agent, History) reaches an editor not
-	// being typed in.
+	// A change from elsewhere (an agent, History) reaches the editor.
 	$effect(() => {
-		const body = card.body;
-		if (editor && !timer && editor.getValue() !== body) {
-			editor.setValue(body);
-			draft = body;
-		}
+		void card.version;
+		const typing = draft;
+		untrack(() => typing?.follow());
 	});
 
 	async function run() {
-		if (running || readonly) return;
+		const typing = draft;
+		if (running || readonly || !typing) return;
 		running = true;
 		try {
-			const current = await flush();
-			const out = await runPythonCard(current, getOpenNotebook()?.cards ?? [], draft);
-			await saveCard(current, { meta: withOutput(current, out) });
+			const current = await typing.flush();
+			if (!current) return;
+			const out = await runPythonCard(current, getOpenNotebook()?.cards ?? []);
+			await typing.saveMeta((c) => withOutput(c, out));
 		} catch (e) {
 			showToast(errMessage(e), { kind: 'error' });
 		} finally {
@@ -132,16 +123,14 @@
 			{ kind: 'python', ref: card.id, label: card.title || 'Python card' }
 		);
 	}
-
-	onDestroy(() => {
-		if (timer) {
-			clearTimeout(timer);
-			void flush();
-		}
-	});
 </script>
 
 <div class="editor" bind:this={host}></div>
+{#if draft?.conflict}
+	<EditConflict onmine={() => void draft?.keepMine()} onother={() => draft?.takeOther()}>
+		<pre>{card.body}</pre>
+	</EditConflict>
+{/if}
 {#if !readonly}
 	<div class="bar">
 		{#if running}
