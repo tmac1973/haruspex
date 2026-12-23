@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,8 +19,13 @@ use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES};
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::tools::native::email::{EmailListingSummary, EmailService};
 use haruspex_core::tools::native::web::{WebFetchedPage, WebResearchService, WebSearchHit};
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, CancellationToken, InteractionDelegate, UserQuestionRequest,
+};
 
-use common::{harness_with, job_input, result_of, wait_for_run, Harness, Reply};
+use common::{
+    harness_with, job_input, make_job, result_of, wait_for_run, wait_until, Harness, Reply,
+};
 
 /// A harness whose core has an inbox and a web, and whose model echoes once
 /// its script runs out.
@@ -523,6 +528,130 @@ async fn one_at_a_time_never_overlaps_and_a_manual_run_jumps_a_scheduled_one() {
         run3.started_at.unwrap() <= run2.started_at.unwrap(),
         "the run started by hand goes ahead of the scheduled one"
     );
+}
+
+fn status_of(h: &Harness, run_id: i64) -> String {
+    h.user.get_job_run(run_id).unwrap().status
+}
+
+/// A second run of a busy job waits for the first; a run of another job doesn't
+/// wait behind it.
+#[tokio::test]
+async fn a_blocked_run_does_not_hold_back_another_job() {
+    let h = harness(vec![], 800).await;
+    let busy = research_job(&h.user, "Busy", &[("One", false)]);
+    let other = research_job(&h.user, "Other", &[("Two", false)]);
+
+    let first = h.runner.run_now(&h.scope(), busy, "scheduled").unwrap();
+    wait_until("the first run starts", || status_of(&h, first) == "running").await;
+    let again = h.runner.run_now(&h.scope(), busy, "manual").unwrap();
+    let beside = h.runner.run_now(&h.scope(), other, "scheduled").unwrap();
+    wait_until("the other job starts", || {
+        status_of(&h, beside) == "running"
+    })
+    .await;
+
+    assert_eq!(status_of(&h, first), "running");
+    assert_eq!(status_of(&h, again), "queued");
+    for run in [first, again, beside] {
+        assert_eq!(wait_for_run(&h.user, run).await.status, "succeeded");
+    }
+}
+
+/// Someone who never answers, and how often they were asked.
+#[derive(Default)]
+struct SilentUser(AtomicUsize);
+
+#[async_trait]
+impl InteractionDelegate for SilentUser {
+    async fn ask_user(
+        &self,
+        _req: UserQuestionRequest,
+        cancel: CancellationToken,
+    ) -> Result<String, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        cancel.cancelled().await;
+        Err("cancelled".into())
+    }
+
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+}
+
+#[tokio::test]
+async fn a_second_interview_waits_for_the_first_and_then_starts() {
+    let question = json!({ "question": "Which shape?", "options": ["CLI", "GUI"] });
+    let ask = Reply::ToolCall("ask_user_question", question.to_string());
+    let h = harness_with(vec![], ask, 0, |_| {}).await;
+    let user = Arc::new(SilentUser::default());
+    let asked = || user.0.load(Ordering::SeqCst);
+    let plan = |name: &str| {
+        let dir = h.workspace(name);
+        let config = json!({ "plan_output_dir": "plan", "web_research": false });
+        let job = make_job(&h.user, "guided_planning", Some(&dir), Some(config), &[]);
+        h.runner
+            .run_now_with_delegate(&h.scope(), job, "manual", user.clone())
+            .unwrap()
+    };
+    let first = plan("one");
+    wait_until("the first interview asks", || asked() == 1).await;
+    let second = plan("two");
+    // A run that asks nothing starts beside the interview, past the queued one.
+    let research = research_job(&h.user, "Quiet", &[("One", false)]);
+    let quiet = h.runner.run_now(&h.scope(), research, "scheduled").unwrap();
+    wait_until("the research starts", || status_of(&h, quiet) != "queued").await;
+    assert_eq!((status_of(&h, second).as_str(), asked()), ("queued", 1));
+
+    assert!(h.runner.cancel_run(None, first));
+    wait_until("the second interview asks", || asked() == 2).await;
+    assert_eq!(wait_for_run(&h.user, first).await.status, "cancelled");
+    assert!(h.runner.cancel_run(None, second));
+    wait_for_run(&h.user, second).await;
+}
+
+/// A mailbox whose code panics.
+struct PanickingInbox;
+
+#[async_trait]
+impl EmailService for PanickingInbox {
+    async fn list_recent(
+        &self,
+        _account: Value,
+        _hours: Option<u32>,
+        _max_results: Option<u32>,
+        _unseen_only: bool,
+        _folder: Option<String>,
+    ) -> Result<Vec<EmailListingSummary>, String> {
+        panic!("byte index 3 is not a char boundary");
+    }
+
+    async fn read_message(&self, _account: Value, _message_id: &str) -> Result<String, String> {
+        Err("not used".into())
+    }
+}
+
+#[tokio::test]
+async fn a_run_whose_pipeline_panics_fails_and_its_job_can_run_again() {
+    let h = harness_with(vec![], Reply::Echo, 0, |config| {
+        config.email = Some(Arc::new(PanickingInbox));
+    })
+    .await;
+    add_email_account(&h.db);
+    let job = digest_job(&h.user, "email_digest", json!({ "accountIds": ["acct"] }));
+
+    for _ in 0..2 {
+        let run = common::run_job(&h, job).await;
+        assert_eq!(run.status, "failed");
+        let error = run.error.unwrap();
+        assert!(error.contains("internal error") && error.contains("byte index 3"));
+        assert_eq!(run.steps[0].status, "failed");
+    }
+    assert!(!h.runner.is_busy(&h.scope(), job));
 }
 
 #[tokio::test]

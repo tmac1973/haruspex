@@ -16,7 +16,7 @@
 //! An empty period ends with "Nothing was logged." and no model turn, and no
 //! email. The same pipeline as `src/lib/agent/jobs/types/camera-digest/`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 use crate::tools::native::email::configured_email_accounts;
 
-/// Entries read from each camera's log, newest first.
+/// Entries read from each camera's log, newest first, besides older flagged ones.
 const PER_CAMERA: u32 = 200;
 /// Flagged entries per camera that always reach the prompt.
 const FLAGGED_PER_CAMERA: usize = 50;
@@ -372,12 +372,17 @@ fn gather(ctx: &PipelineContext, config: &Config) -> Result<Gathered, String> {
     let since = period_start(config.period, last_run, until);
     let mut events = Vec::new();
     for c in &cameras {
-        let read = db.list_camera_events(&CameraEventFilter {
+        let newest = |limit| CameraEventFilter {
             camera_id: Some(c.id.clone()),
             since: Some(since),
             until: Some(until),
-            limit: PER_CAMERA,
-        })?;
+            limit,
+        };
+        let mut read = db.list_camera_events(&newest(PER_CAMERA))?;
+        // A flagged entry leads the digest however many came after it.
+        let known: HashSet<i64> = read.iter().map(|e| e.id).collect();
+        let flagged = db.list_flagged_camera_events(&newest(FLAGGED_PER_CAMERA as u32))?;
+        read.extend(flagged.into_iter().filter(|e| !known.contains(&e.id)));
         notes.push(format!("- {}: {} entries", c.name, read.len()));
         events.extend(read);
     }
