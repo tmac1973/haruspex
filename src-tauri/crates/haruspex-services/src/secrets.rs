@@ -907,8 +907,8 @@ pub fn import_all(secrets: &std::collections::BTreeMap<String, String>) -> Resul
     Ok(secrets.len())
 }
 
-/// Set every one of `secrets` in `store`. When one fails, those set before
-/// it go back to what they were.
+/// Set every one of `secrets` in `store`. When one fails, it and those set
+/// before it go back to what they were.
 fn set_all(
     store: &dyn Store,
     secrets: &std::collections::BTreeMap<String, String>,
@@ -917,6 +917,10 @@ fn set_all(
     for (key, value) in secrets {
         let old = store.get(key);
         if let Err(e) = store.set(key, value) {
+            // It may have been kept all the same.
+            if matches!(store.get(key), Ok(Some(v)) if v == *value) {
+                before.push((key, old));
+            }
             for (key, old) in before {
                 let undone = match old {
                     Ok(Some(v)) => store.set(key, &v),
@@ -1826,6 +1830,33 @@ mod tests {
         let backup = ["a", "b", "c"].map(|k| (k.to_string(), "backup".to_string()));
         assert!(set_all(&s, &backup.into()).is_err());
         assert_eq!(s.get("a").unwrap().as_deref(), Some("mine"));
+        assert_eq!(s.get("b").unwrap(), None);
+    }
+
+    /// A store can keep a value and still report an error, as when a
+    /// keychain takes it but an older copy in the file can't be cleared.
+    #[test]
+    fn a_secret_saved_with_an_error_is_put_back_too() {
+        struct SavesAndFails(Memory);
+        impl Store for SavesAndFails {
+            fn set(&self, key: &str, value: &str) -> Result<(), String> {
+                self.0.set(key, value)?;
+                if key == "b" {
+                    return Err("could not clear the older copy".into());
+                }
+                Ok(())
+            }
+            fn get(&self, key: &str) -> Result<Option<String>, String> {
+                self.0.get(key)
+            }
+            fn delete(&self, key: &str) -> Result<(), String> {
+                self.0.delete(key)
+            }
+        }
+        let s = SavesAndFails(Memory::default());
+        let backup = ["a", "b"].map(|k| (k.to_string(), "backup".to_string()));
+        assert!(set_all(&s, &backup.into()).is_err());
+        assert_eq!(s.get("a").unwrap(), None);
         assert_eq!(s.get("b").unwrap(), None);
     }
 }

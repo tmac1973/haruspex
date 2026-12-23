@@ -197,8 +197,8 @@ fn user_named(data: &Path, name: &str) -> Result<crate::db::User, String> {
 /// Add the user `file` holds to the stopped server in `data`, as `name`
 /// (the archive's when `None`) with `password`, an admin if `admin`.
 /// `passphrase` opens their secrets; without it they're left out. The
-/// archive is read through before anything changes, and a failed unpack
-/// takes the new user away again.
+/// archive is read through before anything changes, and when the data can't
+/// be unpacked or the secrets saved, the new user is taken away again.
 pub fn import(
     data: &Path,
     file: &Path,
@@ -206,6 +206,23 @@ pub fn import(
     password: impl FnOnce(&str) -> Result<String, String>,
     admin: bool,
     passphrase: Option<&str>,
+) -> Result<ImportReport, String> {
+    import_with(data, file, name, password, admin, passphrase, |secrets| {
+        crate::secrets::init(data.to_path_buf());
+        crate::secrets::import_all(secrets)
+    })
+}
+
+/// [`import`], with `save` to put their secrets, prefix and all, in the
+/// store: all of them or none.
+fn import_with(
+    data: &Path,
+    file: &Path,
+    name: Option<&str>,
+    password: impl FnOnce(&str) -> Result<String, String>,
+    admin: bool,
+    passphrase: Option<&str>,
+    save: impl FnOnce(&BTreeMap<String, String>) -> Result<usize, String>,
 ) -> Result<ImportReport, String> {
     let _held = lock(data)?;
     let db = InstanceDb::open(&data.join(DATABASE))
@@ -238,18 +255,27 @@ pub fn import(
     let pass = password(&name)?;
     let user = users.add(&name, &pass, admin)?;
     let folder = user_dir(data, &user.id)?;
-    let unpacked = unpack(file, passphrase, &folder);
-    if let Err(e) = unpacked {
-        let _ = std::fs::remove_dir_all(&folder);
-        let _ = users.remove(&user.id);
-        return Err(format!("{e}. Nothing was added."));
-    }
-    let imported = match &secrets {
-        Some(s) => {
-            crate::secrets::init(data.to_path_buf());
-            Some(crate::secrets::import_all(&prefixed(s, &user.id))?)
+    let ours = !folder.exists();
+    let added = unpack(file, passphrase, &folder).and_then(|()| {
+        secrets
+            .as_ref()
+            .map(|s| save(&prefixed(s, &user.id)))
+            .transpose()
+    });
+    let imported = match added {
+        Ok(imported) => imported,
+        Err(e) => {
+            let folder = if ours && folder.exists() {
+                std::fs::remove_dir_all(&folder)
+                    .map_err(|e| format!("Can't delete {}: {e}", folder.display()))
+            } else {
+                Ok(())
+            };
+            return Err(match users.remove(&user.id).and(folder) {
+                Ok(()) => format!("{e}. Nothing was added."),
+                Err(left) => format!("{e}. {name} could not be taken away again: {left}"),
+            });
         }
-        None => None,
     };
     Ok(ImportReport {
         name: user.name,
@@ -466,6 +492,54 @@ mod tests {
         // A second import of the same person needs another name.
         let again = import(to.path(), &file, None, |_| Ok("x".into()), false, None);
         assert!(again.unwrap_err().contains("--name"));
+    }
+
+    #[test]
+    fn a_user_whose_secrets_cant_be_saved_is_taken_away_again() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        let bob = add_user(from.path(), "bob", false);
+        give_data(from.path(), &bob);
+        let file = from.path().join("bob.tar.gz");
+        let all = BTreeMap::from([(format!("u:{bob}:email:e1"), "bob's".to_string())]);
+        export(from.path(), "bob", &file, Some((&all, "pass phrase"))).unwrap();
+        let cat = add_user(to.path(), "cat", true);
+        give_data(to.path(), &cat);
+
+        let import_bob = |save: &dyn Fn(&BTreeMap<String, String>) -> Result<usize, String>| {
+            import_with(
+                to.path(),
+                &file,
+                None,
+                |_| Ok("bob's new password".into()),
+                false,
+                Some("pass phrase"),
+                save,
+            )
+        };
+        let folders = || {
+            let mut names: Vec<String> = std::fs::read_dir(to.path().join("users"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let err = import_bob(&|_| Err("the keychain is locked".into())).unwrap_err();
+        assert!(err.contains("the keychain is locked"), "{err}");
+        assert!(err.contains("Nothing was added"), "{err}");
+        // Only who was there before, with their data.
+        assert_eq!(folders(), [cat.clone()]);
+        assert!(user_dir(to.path(), &cat)
+            .unwrap()
+            .join("images/a.png")
+            .is_file());
+
+        // The name is free for a second try.
+        let report = import_bob(&|secrets| Ok(secrets.len())).unwrap();
+        assert_eq!((report.name.as_str(), report.secrets), ("bob", Some(1)));
+        assert_eq!(folders().len(), 2);
     }
 
     #[test]
