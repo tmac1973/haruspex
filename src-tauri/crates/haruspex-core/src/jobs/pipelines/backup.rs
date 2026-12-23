@@ -594,7 +594,8 @@ mod tests {
         assert!(with("port", json!(70000)).contains("isn't a port"));
         assert!(with("user", json!("")).contains("User"));
         assert!(with("keyFile", json!("id_ed25519")).contains("isn't a full path"));
-        assert!(with("keyFile", json!("/gone/key")).starts_with("Can't use"));
+        let gone = tmp.path().join("gone");
+        assert!(with("keyFile", json!(gone)).starts_with("Can't use"));
         assert!(with("hostKey", json!("")).contains("Test connection"));
         assert!(with("keyPassphraseRef", json!("gone")).contains("key passphrase is gone"));
         assert!(target(&core, None, &json!({ "target": "dropbox" }), "")

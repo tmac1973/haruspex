@@ -936,9 +936,11 @@ mod tests {
     fn a_path_from_the_environment_must_be_absolute() {
         assert_eq!(env_path("HARUSPEX_CONFIG", None), Ok(None));
         assert_eq!(env_path("HARUSPEX_CONFIG", Some("".into())), Ok(None));
+        // `/etc/h.toml` has no drive, so Windows doesn't call it absolute.
+        let full = std::env::temp_dir().join("h.toml");
         assert_eq!(
-            env_path("HARUSPEX_CONFIG", Some("/etc/h.toml".into())),
-            Ok(Some(PathBuf::from("/etc/h.toml")))
+            env_path("HARUSPEX_CONFIG", Some(full.clone().into())),
+            Ok(Some(full))
         );
         let err = env_path("HARUSPEX_DATA_DIR", Some("data".into())).unwrap_err();
         assert!(

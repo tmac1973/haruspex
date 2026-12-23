@@ -149,7 +149,9 @@ mod tests {
             relative_to(root, &inside.to_string_lossy()).as_deref(),
             Some("site/index.html")
         );
-        assert_eq!(relative_to(root, "/elsewhere/x.html"), None);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = elsewhere.path().join("x.html");
+        assert_eq!(relative_to(root, &outside.to_string_lossy()), None);
         assert_eq!(relative_to(root, &root.to_string_lossy()), None);
     }
 

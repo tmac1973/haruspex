@@ -704,7 +704,7 @@ mod tests {
                     todo.push(e.path());
                 } else {
                     let rel = e.path().strip_prefix(dir).unwrap().to_owned();
-                    let rel = rel.to_string_lossy().into_owned();
+                    let rel = rel.to_string_lossy().replace('\\', "/");
                     if !rel.starts_with(".bucket-") {
                         out.push(rel);
                     }

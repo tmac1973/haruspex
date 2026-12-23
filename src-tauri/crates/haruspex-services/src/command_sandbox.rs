@@ -2621,7 +2621,7 @@ pub async fn command_sandbox_grant_toolchains() -> Result<SandboxProbe, String> 
 mod tests {
     use super::*;
 
-    fn getter(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+    fn getter<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
         |name: &str| {
             pairs
                 .iter()
@@ -2649,49 +2649,79 @@ mod tests {
         }
     }
 
+    /// `path` as this system writes an absolute one: on Windows it needs a
+    /// drive, or it isn't absolute.
+    fn abs(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\"))
+        } else {
+            path.into()
+        }
+    }
+
     #[test]
     fn program_files_toolchains_are_each_folder_below_program_files() {
-        let get = getter(&[
-            ("ProgramFiles", "/pf"),
-            ("ProgramFiles(x86)", "/pf86"),
-            (
-                "PATH",
-                "/pf/nodejs:/pf/Git/cmd:/pf/Git/usr/bin:/win/system32:/pf/WindowsApps/x:/pf:/pf/bin:/pf86/VS/BuildTools/VC/Tools/bin:/home/t/.cargo/bin",
-            ),
-        ]);
-        assert_eq!(
-            program_files_toolchains(get),
+        let path = std::env::join_paths(
             [
-                PathBuf::from("/pf/nodejs"),
-                PathBuf::from("/pf/Git"),
-                PathBuf::from("/pf/bin"),
-                PathBuf::from("/pf86/VS/BuildTools/VC/Tools"),
+                "/pf/nodejs",
+                "/pf/Git/cmd",
+                "/pf/Git/usr/bin",
+                "/win/system32",
+                "/pf/WindowsApps/x",
+                "/pf",
+                "/pf/bin",
+                "/pf86/VS/BuildTools/VC/Tools/bin",
+                "/home/t/.cargo/bin",
             ]
+            .map(abs),
+        )
+        .unwrap();
+        let (pf, pf86) = (abs("/pf"), abs("/pf86"));
+        let vars = [
+            ("ProgramFiles", pf.as_str()),
+            ("ProgramFiles(x86)", pf86.as_str()),
+            ("PATH", path.to_str().unwrap()),
+        ];
+        assert_eq!(
+            program_files_toolchains(getter(&vars)),
+            [
+                "/pf/nodejs",
+                "/pf/Git",
+                "/pf/bin",
+                "/pf86/VS/BuildTools/VC/Tools"
+            ]
+            .map(|p| PathBuf::from(abs(p)))
         );
     }
 
     #[test]
     fn the_elevated_grant_takes_only_folders_inside_program_files() {
-        let get = getter(&[("ProgramFiles", "/pf"), ("ProgramW6432", "/pf")]);
-        assert!(grantable(Path::new("/pf/nodejs"), &get));
-        assert!(grantable(Path::new("/PF/NodeJS"), &get));
-        assert!(!grantable(Path::new("/pf"), &get));
-        assert!(!grantable(Path::new("/pf/../Users/t"), &get));
-        assert!(!grantable(Path::new("pf/nodejs"), &get));
-        assert!(!grantable(Path::new("/pfx/nodejs"), &get));
-        assert!(!grantable(Path::new("/Users/t/.ssh"), &get));
+        let pf = abs("/pf");
+        let vars = [("ProgramFiles", pf.as_str()), ("ProgramW6432", pf.as_str())];
+        let get = getter(&vars);
+        let grants = |p: &str| grantable(Path::new(p), &get);
+        assert!(grants(&abs("/pf/nodejs")));
+        assert!(grants(&abs("/PF/NodeJS")));
+        assert!(!grants(&abs("/pf")));
+        assert!(!grants(&abs("/pf/../Users/t")));
+        assert!(!grants("pf/nodejs"));
+        assert!(!grants(&abs("/pfx/nodejs")));
+        assert!(!grants(&abs("/Users/t/.ssh")));
     }
 
     #[test]
     fn the_elevated_grant_shows_only_a_root_or_the_profiles_folder() {
-        let get = getter(&[("PUBLIC", "/Users/Public"), ("USERPROFILE", "/Users/tim")]);
-        assert!(see_grantable(Path::new("/"), &get));
-        assert!(see_grantable(Path::new("/Users"), &get));
-        assert!(see_grantable(Path::new("/users"), &get));
-        assert!(!see_grantable(Path::new("/Users/tim"), &get));
-        assert!(!see_grantable(Path::new("/Users/../etc"), &get));
-        assert!(!see_grantable(Path::new("Users"), &get));
-        assert!(!see_grantable(Path::new("/etc"), &get));
+        let (public, tim) = (abs("/Users/Public"), abs("/Users/tim"));
+        let vars = [("PUBLIC", public.as_str()), ("USERPROFILE", tim.as_str())];
+        let get = getter(&vars);
+        let shows = |p: &str| see_grantable(Path::new(p), &get);
+        assert!(shows(&abs("/")));
+        assert!(shows(&abs("/Users")));
+        assert!(shows(&abs("/users")));
+        assert!(!shows(&abs("/Users/tim")));
+        assert!(!shows(&abs("/Users/../etc")));
+        assert!(!shows("Users"));
+        assert!(!shows(&abs("/etc")));
     }
 
     #[test]

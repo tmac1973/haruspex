@@ -823,12 +823,15 @@ async fn a_finished_fix_is_checked_offline_pushed_and_opened_as_a_draft() {
     assert_eq!(row.worktree, None);
     assert!(!worktree.exists(), "the worktree goes once the PR is open");
 
+    // PowerShell runs each line by itself; `sh` takes the block as one script.
+    let check = if cfg!(windows) {
+        "cargo test"
+    } else {
+        "sh -e -c 'cargo test'"
+    };
     assert_eq!(
         *commands.ran.lock().unwrap(),
-        vec![(
-            "sh -e -c 'cargo test'".to_string(),
-            Some(CommandSandbox::NoNetwork)
-        )]
+        vec![(check.to_string(), Some(CommandSandbox::NoNetwork))]
     );
     assert_eq!(
         *s.git.pushes.lock().unwrap(),

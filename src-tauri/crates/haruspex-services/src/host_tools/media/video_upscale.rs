@@ -969,7 +969,7 @@ mod tests {
         assert_eq!((made.frames, made.fps, made.seed), (81, 16.0, 7));
         assert_eq!(made.model, "relayvsr-x2");
         assert!(!made.has_audio);
-        assert!(made.url.starts_with("haruspex-video://"));
+        assert!(hash_of(&made.url).is_some(), "{}", made.url);
         assert_eq!(*fake.fetched.lock().unwrap(), ["video"]);
         assert_eq!(
             super::super::video_toolchest::fake::deleted(&fake).await,
