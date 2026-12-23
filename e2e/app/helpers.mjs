@@ -113,10 +113,13 @@ export function byRole(role, name, match = 'exact') {
  */
 const syntheticEvents = process.platform === 'darwin';
 
-/** Picks the option of `select` whose text is `text`, and fires its change. */
-export async function choose(select, text) {
+/**
+ * Picks the option of `select` whose text is `text`, and fires its change.
+ * `b` is the browser, for a caller outside WebdriverIO's runner.
+ */
+export async function choose(select, text, b = browser) {
 	if (!syntheticEvents) return select.selectByVisibleText(text);
-	const found = await browser.execute(
+	const found = await b.execute(
 		(el, want) => {
 			const option = [...el.options].find((o) => o.text.trim() === want);
 			if (!option) return false;

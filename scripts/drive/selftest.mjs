@@ -375,9 +375,10 @@ try {
 			headers: { 'Content-Type': 'application/json', ...headers },
 			body: JSON.stringify({ type: 'sessions.list' })
 		});
-	const { lan } = drive('access', 'lan');
+	// On macOS too: there it puts a Local Network prompt on the desktop.
+	const { lan } = process.platform === 'darwin' ? {} : drive('access', 'lan');
 	if (!lan) {
-		console.log('skip - no network address: the access modes are not checked');
+		console.log('skip - no network address, or macOS: the access modes are not checked');
 	} else {
 		const ip = new URL(lan).hostname;
 		const port = new URL(lan).port;
