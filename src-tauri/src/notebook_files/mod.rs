@@ -19,7 +19,7 @@ use tauri::AppHandle;
 pub use haruspex_core::notebook_files::{
     is_runnable, mime_for_name, path_of, safe_name, store_bytes, store_named_path, StoredFile,
 };
-pub use haruspex_services::notebook_files::{load_in, sweep};
+pub use haruspex_services::notebook_files::load_in;
 
 pub fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     let data = crate::app_paths::data_dir(app)?;
@@ -224,7 +224,7 @@ mod tests {
             r#"{"kind":"user"}"#,
         )
         .unwrap();
-        sweep(&db, &dir).unwrap();
+        haruspex_services::notebook_files::sweep(&db, &dir).unwrap();
         assert!(path_of(&dir, &kept).is_ok());
         assert!(path_of(&dir, &newer).is_ok());
         assert!(path_of(&dir, &stray).is_err());
