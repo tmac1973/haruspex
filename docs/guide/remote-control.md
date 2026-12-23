@@ -5,9 +5,9 @@ description: Use your Code sessions and chats from your other computers' browser
 
 # Remote control
 
-Remote control lets your other computers use this one's Code sessions and chats, from a browser, from their own Haruspex (see `other-computers`), or from a script (see `remote-control-api`). Turns run here, with this computer's files and models. Off by default, and needs Haruspex open.
+Your other computers can use this one's Code sessions and chats from a browser, their own Haruspex (see `other-computers`) or a script (see `remote-control-api`). Turns run here, with this computer's files and models. Off by default, and needs Haruspex open.
 
-It is not the same as Guest chat (see the `guest-chat` page), which lets other people chat with your Haruspex. Remote control is for you.
+For other people to chat with your Haruspex, see `guest-chat`.
 
 ## Turn it on
 
@@ -35,7 +35,7 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 ## Use it from a browser
 
-The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes and whether to use a repo's instructions. **New session** starts one in a folder on this computer, in a new worktree if you tick it; on Windows, pick This PC or a WSL distro first.
+The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes and whether to use a repo's instructions. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: turns from both are kept, and a note says when some came from elsewhere.
 
 Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). File names in a session are links: click one to read the file (not edit it). Click a picture in a message for full size. A picture, song or clip made in the background shows its card, with Stop; its chat or session hears when it ends.
 
@@ -60,7 +60,8 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 
 - Change who connects or what this computer runs: Remote control, accounts, custom MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
-- Open file pickers: folder pickers browse this computer's folders and make new ones; files upload or download.
+- Start or fork a session in a new worktree.
+- Open file pickers: folder pickers browse this computer's folders; files upload or download.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
 
 ## Security notes

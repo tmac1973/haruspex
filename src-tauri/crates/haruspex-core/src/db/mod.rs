@@ -1740,7 +1740,9 @@ pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, 
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};
 pub use code_notices::StoredNotice;
 pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
-pub use code_sessions::{CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary};
+pub use code_sessions::{
+    CodeSessionMetaPatch, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
+};
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
 pub use github_requests::{
     GitHubRequestPatch, GitHubRequestPruned, GitHubRequestRow, NewGitHubRequest,

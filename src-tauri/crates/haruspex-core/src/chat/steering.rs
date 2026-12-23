@@ -8,8 +8,14 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::{MessageContent, SteeringQueue};
 use crate::sync_util::LockExt;
 
+/// Why a turn is refused under an id another user's turn has.
+pub(crate) const NOT_YOURS: &str = "That id is already in use.";
+
 struct ActiveTurn {
     turn_id: String,
+    /// The server user whose turn it is; None on a server with no users, on
+    /// the desktop and in a guest's chat.
+    user: Option<String>,
     cancel: CancellationToken,
     steering: SteeringQueue,
 }
@@ -29,12 +35,52 @@ impl ActiveChatTurns {
         conversation_id: &str,
         turn_id: String,
     ) -> (CancellationToken, SteeringQueue) {
+        Self::insert(
+            &mut self.inner.lock_or_recover(),
+            None,
+            conversation_id,
+            turn_id,
+        )
+    }
+
+    /// [`Self::register`] for `user`. Refused while another user's turn runs
+    /// under this id: it is theirs, and would be cancelled.
+    pub fn register_for(
+        &self,
+        user: Option<&str>,
+        conversation_id: &str,
+        turn_id: String,
+    ) -> Result<(CancellationToken, SteeringQueue), String> {
+        let mut guard = self.inner.lock_or_recover();
+        if guard
+            .get(conversation_id)
+            .is_some_and(|a| a.user.as_deref() != user)
+        {
+            return Err(NOT_YOURS.to_string());
+        }
+        Ok(Self::insert(&mut guard, user, conversation_id, turn_id))
+    }
+
+    /// Whether the turn running in the conversation is `user`'s.
+    pub fn belongs_to(&self, user: Option<&str>, conversation_id: &str) -> bool {
+        self.inner
+            .lock_or_recover()
+            .get(conversation_id)
+            .is_some_and(|a| a.user.as_deref() == user)
+    }
+
+    fn insert(
+        turns: &mut HashMap<String, ActiveTurn>,
+        user: Option<&str>,
+        conversation_id: &str,
+        turn_id: String,
+    ) -> (CancellationToken, SteeringQueue) {
         let cancel = CancellationToken::new();
         let steering = SteeringQueue::new();
-        let mut guard = self.inner.lock_or_recover();
-        if let Some(prev) = guard.insert(
+        if let Some(prev) = turns.insert(
             conversation_id.to_string(),
             ActiveTurn {
+                user: user.map(str::to_string),
                 turn_id,
                 cancel: cancel.clone(),
                 steering: steering.clone(),
@@ -120,6 +166,22 @@ impl ActiveChatTurns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_turn_is_its_users_alone() {
+        let active = ActiveChatTurns::new();
+        let (cancel, _) = active.register_for(Some("ann"), "c1", "t1".into()).unwrap();
+        assert!(active.belongs_to(Some("ann"), "c1"));
+        assert!(!active.belongs_to(Some("bob"), "c1"));
+        assert!(!active.belongs_to(None, "c1"));
+        assert!(active.register_for(Some("bob"), "c1", "t2".into()).is_err());
+        assert!(!cancel.is_cancelled());
+        assert!(active.is_running("c1", "t1"));
+
+        active.register_for(Some("ann"), "c1", "t3".into()).unwrap();
+        assert!(cancel.is_cancelled(), "her own next turn replaces it");
+        assert!(!active.belongs_to(Some("ann"), "c2"), "none runs there");
+    }
 
     #[test]
     fn a_turn_runs_until_it_finishes_or_a_newer_one_replaces_it() {

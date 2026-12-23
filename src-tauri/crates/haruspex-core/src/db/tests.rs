@@ -4913,3 +4913,98 @@ fn a_backups_own_run_is_settled_in_its_copy_and_left_alone_elsewhere() {
     assert_eq!(other.status, "failed");
     assert_eq!(other.error.as_deref(), Some("no"));
 }
+
+/// A session open in two places: the one that saves second, from the thread
+/// as it was before the first one's turn, is refused.
+#[test]
+fn a_code_session_save_from_an_older_version_is_refused() {
+    let db = test_db();
+    let dir = TempDir::new("save-base");
+    let user = db.user();
+    let row = user.create_code_session(dir.path(), None, None).unwrap();
+    let save = |n, base| {
+        user.save_code_session_from(&row.id, &snapshot(n), None, base)
+            .unwrap()
+    };
+
+    let first = save(2, Some(row.updated_at));
+    assert!(first.saved);
+    assert!(first.updated_at > row.updated_at, "also within one ms");
+
+    let stale = save(1, Some(row.updated_at));
+    assert!(!stale.saved);
+    assert_eq!(stale.updated_at, first.updated_at);
+    let kept = user.load_code_session(&row.id).unwrap();
+    assert_eq!(kept.thread, snapshot(2));
+    assert_eq!(kept.updated_at, first.updated_at);
+
+    assert!(save(3, Some(first.updated_at)).saved);
+    assert!(save(4, None).saved, "no version given: written as before");
+    assert!(user
+        .save_code_session_from("gone", "{}", None, Some(1))
+        .is_err());
+}
+
+/// A session with two songs, the second made after message 1.
+fn session_with_songs(db: &InstanceDb, dir: &TempDir) -> String {
+    let user = db.user();
+    let id = user.create_code_session(dir.path(), None, None).unwrap().id;
+    for hash in ["song-one", "song-two"] {
+        user.insert_audio(&AudioRow {
+            hash: hash.into(),
+            mime: "audio/mpeg".into(),
+            bytes: 1,
+            duration_ms: None,
+            title: None,
+            source: "generated".into(),
+            created_at: 0,
+            last_used_at: 0,
+        })
+        .unwrap();
+        user.link_audio_to_code_session(&id, hash).unwrap();
+    }
+    let answer = |hash: &str| {
+        let content = format!("![s](haruspex-audio://localhost/{hash})");
+        serde_json::json!({ "role": "assistant", "content": content })
+    };
+    let thread = serde_json::json!({
+        "version": 1,
+        "messages": [answer("song-one"), answer("song-two")]
+    });
+    user.save_code_session(&id, &thread.to_string(), None)
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_fork_keeps_the_songs_it_shows_when_its_source_is_deleted() {
+    let db = test_db();
+    let dir = TempDir::new("fork-songs");
+    let id = session_with_songs(&db, &dir);
+    let user = db.user();
+    let fork = user.fork_code_session(&id, 1).unwrap().id;
+    user.delete_code_session(&id).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap(), ["song-two"]);
+    user.delete_code_session(&fork).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap().len(), 2);
+}
+
+/// A fork made by a version that didn't copy the links.
+#[test]
+fn an_older_forks_songs_are_kept_when_its_source_is_deleted() {
+    let db = test_db();
+    let dir = TempDir::new("old-fork-songs");
+    let id = session_with_songs(&db, &dir);
+    let user = db.user();
+    let fork = user.fork_code_session(&id, 2).unwrap().id;
+    user.conn()
+        .execute(
+            "DELETE FROM code_session_audio WHERE code_session_id = ?1",
+            params![fork],
+        )
+        .unwrap();
+    user.delete_code_session(&id).unwrap();
+    assert!(user.unlinked_audio_before(i64::MAX).unwrap().is_empty());
+    user.delete_code_session(&fork).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap().len(), 2);
+}

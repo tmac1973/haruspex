@@ -36,6 +36,12 @@ struct NoticeFollowArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SubtaskIdArgs {
+    subtask_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SubtaskIdsArgs {
     subtask_ids: Vec<String>,
 }
@@ -46,6 +52,8 @@ struct CodeSteerArgs {
     session_id: String,
     #[serde(alias = "content")]
     message: String,
+    #[serde(default)]
+    images: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +66,8 @@ struct CreateSessionArgs {
     backend: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    #[serde(default)]
+    worktree: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +81,9 @@ struct SaveSessionArgs {
     notices_seen_at: Option<i64>,
     #[serde(default)]
     agent_branch: Option<String>,
+    /// The version the page's thread is based on (`updated_at`).
+    #[serde(default)]
+    base: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +107,14 @@ struct UpdateMetaArgs {
 struct ForkArgs {
     id: String,
     at: usize,
+    #[serde(default)]
+    mode: Option<String>,
 }
+
+/// Core has no git of its own to make a worktree with, and a session in the
+/// folder itself isn't what was asked for.
+const NO_WORKTREES: &str =
+    "A new worktree can't be made from a browser yet. Start this session in the Haruspex window, or without a worktree.";
 
 /// Dispatch Code Owner RPCs. Returns `None` if `cmd` is not a code command.
 pub fn dispatch(
@@ -129,6 +149,12 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            if a.worktree == Some(true) {
+                return Some(
+                    redacted_error(&state.core, StatusCode::BAD_REQUEST, NO_WORKTREES)
+                        .into_response(),
+                );
+            }
             let safe_root = match state.core.folder_for(role.user_id(), &a.root) {
                 Ok(p) => p.to_string_lossy().into_owned(),
                 Err(msg) => {
@@ -160,10 +186,17 @@ pub fn dispatch(
                 Some(code) => code.thread_to_save(&a.id, &a.thread),
                 None => std::borrow::Cow::Borrowed(a.thread.as_str()),
             };
-            if let Err(e) =
-                user_db!(state, role, some).save_code_session(&a.id, &thread, a.title.as_deref())
-            {
-                return Some(err_500(state, &e));
+            let saved = match user_db!(state, role, some).save_code_session_from(
+                &a.id,
+                &thread,
+                a.title.as_deref(),
+                a.base,
+            ) {
+                Ok(saved) => saved,
+                Err(e) => return Some(err_500(state, &e)),
+            };
+            if !saved.saved {
+                return Some(ok_json(saved));
             }
             if a.notices_seen_at.is_some() || a.agent_branch.is_some() {
                 if let Err(e) = user_db!(state, role, some).set_code_session_seen(
@@ -174,7 +207,7 @@ pub fn dispatch(
                     return Some(err_500(state, &e));
                 }
             }
-            ok_json(Value::Null)
+            ok_json(saved)
         }
         "code_session_set_root" => {
             let a: SetRootArgs = match serde_json::from_value(args) {
@@ -227,6 +260,12 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            if a.mode.as_deref() == Some("worktree") {
+                return Some(
+                    redacted_error(&state.core, StatusCode::BAD_REQUEST, NO_WORKTREES)
+                        .into_response(),
+                );
+            }
             match user_db!(state, role, some).fork_code_session(&a.id, a.at) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
@@ -279,7 +318,10 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            ok_json(code_svc.cancel_turn(&a.session_id))
+            ok_json(
+                code_svc.turn_belongs_to(role.user_id(), &a.session_id)
+                    && code_svc.cancel_turn(&a.session_id),
+            )
         }
         "code_notice_follow" => {
             let Some(code_svc) = state.code.as_ref() else {
@@ -306,7 +348,12 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            ok_json(code_svc.turn_outcome(&a.session_id))
+            ok_json(
+                code_svc
+                    .turn_belongs_to(role.user_id(), &a.session_id)
+                    .then(|| code_svc.turn_outcome(&a.session_id))
+                    .flatten(),
+            )
         }
         "code_subtasks_live" => {
             let Some(code_svc) = state.code.as_ref() else {
@@ -316,7 +363,17 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            ok_json(code_svc.live_subtasks(&a.subtask_ids))
+            ok_json(code_svc.live_subtasks_of(role.user_id(), &a.subtask_ids))
+        }
+        "code_cancel_subtask" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: SubtaskIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(code_svc.cancel_subtask_of(role.user_id(), &a.subtask_id))
         }
         "code_steer_turn" => {
             let Some(code_svc) = state.code.as_ref() else {
@@ -326,7 +383,14 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            ok_json(code_svc.steer_turn(&a.session_id, a.message))
+            ok_json(
+                code_svc.turn_belongs_to(role.user_id(), &a.session_id)
+                    && code_svc.steer_turn_with_images(
+                        &a.session_id,
+                        a.message,
+                        &a.images.unwrap_or_default(),
+                    ),
+            )
         }
         _ => return None,
     };

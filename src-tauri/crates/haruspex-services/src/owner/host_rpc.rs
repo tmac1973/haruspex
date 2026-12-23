@@ -33,8 +33,10 @@ use haruspex_core::models::DownloadProgress;
 use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
+use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
+use crate::db::code_sessions::CodeSessionRow;
 use crate::db::{InstanceDb, RestoreMode, UserDb};
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
@@ -225,6 +227,23 @@ fn comfy_err(e: crate::comfy::ComfyError) -> String {
 /// The ffmpeg and melt Settings → Video editing chose, from the stored settings.
 fn stored_overrides(db: &InstanceDb) -> BinaryOverrides {
     crate::host_tools::media::job_media::video_overrides(db)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckpointPlanArgs {
+    session_id: String,
+    at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckpointRewindArgs {
+    session_id: String,
+    at: i64,
+    restore: bool,
+    #[serde(default)]
+    overwrite: Vec<String>,
 }
 
 /// A conversation's generated pictures by hash (`image_rehydrate_local`).
@@ -637,6 +656,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("code_pr_set_auto_merge", HostRpcAccess::Drive),
     ("code_pr_set_auto_fix", HostRpcAccess::Drive),
     ("code_pr_poll_now", HostRpcAccess::Drive),
+    // Rewind to here: what it would put back, and doing it.
+    ("code_checkpoint_plan", HostRpcAccess::Drive),
+    ("code_checkpoint_rewind", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for EnvHostRpc {
@@ -655,6 +677,48 @@ impl HostRpc for EnvHostRpc {
 fn pr_host(env: &dyn HostRpcEnv) -> Result<PrHost, String> {
     env.pr()
         .ok_or_else(|| "Pull requests are watched in the Haruspex window on that computer.".into())
+}
+
+/// The caller's session `id` and its folder on this computer. The folder is
+/// the one saved with the session, never one the browser names.
+fn session_folder(user: &UserDb, id: &str) -> Result<(CodeSessionRow, String), String> {
+    let session = user
+        .load_code_session(id)
+        .map_err(|_| "That Code session isn't here.".to_string())?;
+    let folder =
+        haruspex_core::wsl_path::session_folder(&session.root, session.wsl_distro.as_deref())?;
+    let folder = folder.to_string_lossy().into_owned();
+    Ok((session, folder))
+}
+
+fn checkpoint_plan(user: &UserDb, a: &CheckpointPlanArgs) -> Result<Value, String> {
+    let (session, folder) = session_folder(user, &a.session_id)?;
+    to_json(checkpoints::plan(user, &session.id, a.at, &folder)?)
+}
+
+fn checkpoint_rewind(user: &UserDb, a: &CheckpointRewindArgs) -> Result<Value, String> {
+    let (session, folder) = session_folder(user, &a.session_id)?;
+    if session.read_only {
+        return Err("A read-only session can't rewind; fork it instead.".into());
+    }
+    to_json(checkpoints::rewind(
+        user,
+        &session.id,
+        a.at,
+        &folder,
+        a.restore,
+        &a.overwrite,
+    )?)
+}
+
+/// `f` on the caller's tables, off the async threads.
+async fn blocking(
+    user: UserDb,
+    f: impl FnOnce(&UserDb) -> Result<Value, String> + Send + 'static,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || f(&user))
+        .await
+        .map_err(|e| format!("The task stopped: {e}"))?
 }
 
 /// The background task registry, once it is set up.
@@ -905,6 +969,14 @@ async fn call(
         "code_pr_poll_now" => {
             let a: pr_ops::CodePrSessionArgs = parse(args)?;
             to_json(pr_ops::poll_now(&pr_host(e)?, who, &a.session_id)?)
+        }
+        "code_checkpoint_plan" => {
+            let a: CheckpointPlanArgs = parse(args)?;
+            blocking(user()?, move |db| checkpoint_plan(db, &a)).await
+        }
+        "code_checkpoint_rewind" => {
+            let a: CheckpointRewindArgs = parse(args)?;
+            blocking(user()?, move |db| checkpoint_rewind(db, &a)).await
         }
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
@@ -1547,6 +1619,35 @@ mod tests {
         let outside = preview_serve(&preview, &user, Some("u1"), &args(&id, "../x.html"));
         assert!(outside.unwrap_err().starts_with("Not inside"));
         assert!(COMMANDS.contains(&("preview_serve", HostRpcAccess::Drive)));
+    }
+
+    #[test]
+    fn a_rewind_is_of_the_callers_own_session() {
+        let site = tempfile::tempdir().unwrap();
+        let folder = site.path().to_string_lossy().into_owned();
+        let user = UserDb::open_in_memory();
+        let id = user.create_code_session(&folder, None, None).unwrap().id;
+        let file = site.path().join("a.txt");
+        std::fs::write(&file, "before").unwrap();
+        checkpoints::save_before(&user, &id, 0, &folder, &["a.txt".into()]);
+        std::fs::write(&file, "after").unwrap();
+        checkpoints::record_after(&user, &id, 0, &folder, &["a.txt".into()]);
+
+        let plan = |db: &UserDb| {
+            let args = json!({ "sessionId": id, "at": 0, "workdir": "/elsewhere" });
+            checkpoint_plan(db, &parse(args).unwrap())
+        };
+        assert_eq!(plan(&user).unwrap()[0]["status"], "ready");
+        let rewind = |db: &UserDb| {
+            let args = json!({ "sessionId": id, "at": 0, "restore": true, "overwrite": [] });
+            checkpoint_rewind(db, &parse(args).unwrap())
+        };
+        let other = UserDb::open_in_memory();
+        assert!(plan(&other).is_err());
+        assert!(rewind(&other).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert_eq!(rewind(&user).unwrap()["restored"], json!(["a.txt"]));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
     }
 
     #[test]

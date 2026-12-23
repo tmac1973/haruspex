@@ -161,3 +161,25 @@ export function catalogPrices(
 	if (!Number.isFinite(prompt) || !Number.isFinite(completion)) return null;
 	return { prompt, completion };
 }
+
+/** `stored` with what `local` counted since `base`, which both started from. */
+export function mergeUsage(
+	base: SessionUsage | null | undefined,
+	local: SessionUsage | null | undefined,
+	stored: SessionUsage | null | undefined
+): SessionUsage {
+	const from = base ?? emptyUsage();
+	const mine = local ?? from;
+	const total = stored ?? emptyUsage();
+	const since = (a: number, b: number) => Math.max(0, a - b);
+	const cost = since(mine.costUsd ?? 0, from.costUsd ?? 0);
+	return {
+		promptTokens: total.promptTokens + since(mine.promptTokens, from.promptTokens),
+		completionTokens: total.completionTokens + since(mine.completionTokens, from.completionTokens),
+		calls: total.calls + since(mine.calls, from.calls),
+		costUsd: total.costUsd === null && mine.costUsd === null ? null : (total.costUsd ?? 0) + cost,
+		estimated: total.estimated || mine.estimated,
+		subagentTokens: total.subagentTokens + since(mine.subagentTokens, from.subagentTokens),
+		subagentCalls: total.subagentCalls + since(mine.subagentCalls, from.subagentCalls)
+	};
+}

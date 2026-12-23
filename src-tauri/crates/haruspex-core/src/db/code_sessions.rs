@@ -136,6 +136,19 @@ pub struct CodeSessionMetaPatch {
     pub outside_folder: Option<Option<bool>>,
 }
 
+/// How a save based on a stated version went (see
+/// [`UserDb::save_code_session_from`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CodeSessionSaved {
+    /// False: the session was saved from somewhere else since, and nothing
+    /// was written.
+    pub saved: bool,
+    /// The session's version now: what the next save is based on.
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
 /// Marks a field that was present in the payload, `null` included, so
 /// `#[serde(default)]` alone is what an absent field produces.
 fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -451,19 +464,55 @@ impl UserDb {
         thread: &str,
         title: Option<&str>,
     ) -> Result<(), String> {
+        self.save_code_session_from(id, thread, title, None)
+            .map(|_| ())
+    }
+
+    /// [`Self::save_code_session`], only while the session is still at
+    /// version `base`, the `updated_at` the thread was read or last saved
+    /// at. A session open in two places would otherwise lose the turns the
+    /// other one saved. Every save makes a later version, also within one
+    /// millisecond or after the clock went back.
+    pub fn save_code_session_from(
+        &self,
+        id: &str,
+        thread: &str,
+        title: Option<&str>,
+        base: Option<i64>,
+    ) -> Result<CodeSessionSaved, String> {
         let conn = self.conn();
-        let changed = conn
-            .execute(
+        let failed = |e: rusqlite::Error| format!("Code session save failed: {e}");
+        let written = conn
+            .query_row(
                 "UPDATE code_sessions
-                 SET thread = ?2, title = COALESCE(?3, title), updated_at = ?4
-                 WHERE id = ?1",
-                params![id, thread, title, chrono_now()],
+                 SET thread = ?2, title = COALESCE(?3, title),
+                     updated_at = MAX(?4, updated_at + 1)
+                 WHERE id = ?1 AND (?5 IS NULL OR updated_at = ?5)
+                 RETURNING updated_at",
+                params![id, thread, title, chrono_now(), base],
+                |row| row.get(0),
             )
-            .map_err(|e| format!("Code session save failed: {e}"))?;
-        if changed == 0 {
-            return Err(format!("Code session {id} not found"));
+            .optional()
+            .map_err(failed)?;
+        if let Some(updated_at) = written {
+            return Ok(CodeSessionSaved {
+                saved: true,
+                updated_at,
+            });
         }
-        Ok(())
+        let updated_at = conn
+            .query_row(
+                "SELECT updated_at FROM code_sessions WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?
+            .ok_or_else(|| format!("Code session {id} not found"))?;
+        Ok(CodeSessionSaved {
+            saved: false,
+            updated_at,
+        })
     }
 
     /// Header edits (rename, per-session model) without rewriting the thread.
@@ -570,8 +619,40 @@ impl UserDb {
         self.load_code_session(id)
     }
 
-    /// Deleting a session that is already gone is not an error.
+    /// Give `to` the songs and sounds of `from` that its thread shows, so
+    /// they stay when `from` is deleted.
+    fn copy_code_session_audio(&self, from: &str, to: &str) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "INSERT OR IGNORE INTO code_session_audio (code_session_id, audio_hash)
+                 SELECT s.id, a.audio_hash
+                 FROM code_session_audio a JOIN code_sessions s ON s.id = ?2
+                 WHERE a.code_session_id = ?1 AND instr(s.thread, a.audio_hash) > 0",
+                params![from, to],
+            )
+            .map_err(|e| format!("Failed to copy the Code session's audio: {e}"))?;
+        Ok(())
+    }
+
+    /// The sessions forked from `id`.
+    fn code_session_forks(&self, id: &str) -> Result<Vec<String>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT id FROM code_sessions WHERE forked_from = ?1")
+            .map_err(|e| format!("Code session forks failed: {e}"))?;
+        let ids = stmt
+            .query_map(params![id], |row| row.get(0))
+            .and_then(|rows| rows.collect())
+            .map_err(|e| format!("Code session forks failed: {e}"))?;
+        Ok(ids)
+    }
+
+    /// Deleting a session that is already gone is not an error. Its forks
+    /// keep the songs they show, also those made before a fork took them.
     pub fn delete_code_session(&self, id: &str) -> Result<(), String> {
+        for fork in self.code_session_forks(id)? {
+            self.copy_code_session_audio(id, &fork)?;
+        }
         let conn = self.conn();
         conn.execute("DELETE FROM code_sessions WHERE id = ?1", params![id])
             .map_err(|e| format!("Code session delete failed: {e}"))?;
@@ -625,6 +706,7 @@ impl UserDb {
         };
         self.insert_code_session(&row)?;
         self.copy_code_session_images(id, &row.id)?;
+        self.copy_code_session_audio(id, &row.id)?;
         Ok(row)
     }
 }

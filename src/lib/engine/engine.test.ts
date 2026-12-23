@@ -43,7 +43,8 @@ const db = vi.hoisted(() => {
 				case 'code_session_save': {
 					const row = rows.get(args.id as string)!;
 					row.thread = args.thread;
-					return undefined;
+					row.updated_at = (row.updated_at as number) + 1;
+					return { saved: true, updated_at: row.updated_at };
 				}
 				case 'code_session_list':
 					return [...rows.values()].map((r) => ({

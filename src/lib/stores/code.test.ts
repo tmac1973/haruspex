@@ -96,11 +96,16 @@ const db = vi.hoisted(() => {
 				}
 				case 'code_session_save': {
 					const row = rows.get(args.id as string)!;
+					const version = row.updated_at as number;
+					if (args.base != null && args.base !== version) {
+						return { saved: false, updated_at: version };
+					}
+					row.updated_at = version + 1;
 					row.thread = args.thread;
 					if (args.title != null) row.title = args.title;
 					if (args.noticesSeenAt != null) row.notices_seen_at = args.noticesSeenAt;
 					if (args.agentBranch != null) row.agent_branch = args.agentBranch;
-					return undefined;
+					return { saved: true, updated_at: row.updated_at };
 				}
 				case 'code_session_update_meta': {
 					const row = rows.get(args.id as string)!;

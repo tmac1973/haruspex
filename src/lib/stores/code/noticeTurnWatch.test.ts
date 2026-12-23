@@ -63,7 +63,7 @@ describe('a turn core started in an open session', () => {
 
 		// Its end: the page has the turn, and doesn't read core's copy over it.
 		h.status = 'running';
-		const load = vi.fn(() => Promise.resolve({ thread: saved }));
+		const load = vi.fn(() => Promise.resolve({ thread: saved, updated_at: 7 }));
 		await noteTurnFinished(h, 't1', load);
 		expect(load).not.toHaveBeenCalled();
 		expect(h.externalTurn).toBeNull();
@@ -76,7 +76,7 @@ describe('a turn core started in an open session', () => {
 		noteTurnStarted(h, 't1', NOTICE, follow);
 		expect(follow).not.toHaveBeenCalled();
 
-		const load = vi.fn(() => Promise.resolve({ thread: saved }));
+		const load = vi.fn(() => Promise.resolve({ thread: saved, updated_at: 7 }));
 		await noteTurnFinished(h, 't1', load);
 		expect(load).not.toHaveBeenCalled();
 		expect(h.messages).toHaveLength(1);
@@ -84,8 +84,9 @@ describe('a turn core started in an open session', () => {
 
 	it('reads the thread again for a turn it did not follow', async () => {
 		const h = host();
-		await noteTurnFinished(h, 't9', () => Promise.resolve({ thread: saved }));
+		await noteTurnFinished(h, 't9', () => Promise.resolve({ thread: saved, updated_at: 7 }));
 		expect(h.messages).toHaveLength(3);
+		expect(h.synced.version).toBe(7);
 		expect(h.flushWatchNotifications).toHaveBeenCalled();
 	});
 });

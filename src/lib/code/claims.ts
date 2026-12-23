@@ -1,7 +1,8 @@
 /**
  * The single-owner rule for Code sessions: a session is open in one window
  * at a time. Rust keeps the map (`code_tools/claims.rs`); this is the
- * frontend's side of it.
+ * frontend's side of it. A browser claims nothing: it can have a session open
+ * that a window has too, and their saves are merged (`stores/code/sync.ts`).
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';

@@ -215,20 +215,38 @@ pub fn put_personal_keys(
             "settings section payload must be a JSON object".into(),
         ));
     };
+    let base = if user.same_file_as(instance) {
+        Map::new()
+    } else {
+        section_map(instance, section)?
+    };
+    put_personal_keys_over(&base, user, section, incoming)
+}
+
+/// The instance's `section`, empty when nothing is saved there.
+fn section_map(
+    instance: &InstanceDb,
+    section: SettingsSection,
+) -> Result<Map<String, Value>, RemoteSettingsError> {
+    Ok(get_section_value(instance, section)
+        .map_err(RemoteSettingsError::Internal)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default())
+}
+
+/// [`put_personal_keys`], where the user was shown the instance's `base`.
+fn put_personal_keys_over(
+    base: &Map<String, Value>,
+    user: &UserDb,
+    section: SettingsSection,
+    incoming: &Map<String, Value>,
+) -> Result<(), RemoteSettingsError> {
     let internal = RemoteSettingsError::Internal;
     let file = user.settings_file();
     let mut own = get_section_value(&file, section)
         .map_err(internal)?
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    let base = if user.same_file_as(instance) {
-        Map::new()
-    } else {
-        get_section_value(instance, section)
-            .map_err(internal)?
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
-    };
     for (key, value) in incoming {
         if !is_personal_key(key) || section_for_app_key(key) != section {
             continue;
@@ -258,7 +276,10 @@ pub fn put_personal_keys(
 
 /// An admin's change on a server where each user has their own file: the
 /// instance's keys go to the instance, their personal keys to their own,
-/// and the [`HOUSE_DEFAULTS`] and [`ADMIN_PARTS`] to both.
+/// and the [`HOUSE_DEFAULTS`] and [`ADMIN_PARTS`] to both. The window sends a
+/// section whole, so a house default moves only when the admin changed it,
+/// not when theirs already differed. What they chose is kept as their own,
+/// so another admin's choice doesn't replace it.
 pub fn put_section_value_split(
     instance: &InstanceDb,
     user: &UserDb,
@@ -273,20 +294,24 @@ pub fn put_section_value_split(
             "settings section payload must be a JSON object".into(),
         ));
     };
-    let current = get_section_value(instance, section)
+    let current = section_map(instance, section)?;
+    let shown = get_section_value_for(instance, user, section)
         .map_err(RemoteSettingsError::Internal)?
-        .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let mut shared = Map::new();
     for (key, value) in object {
-        if !is_personal_key(key) || HOUSE_DEFAULTS.contains(&key.as_str()) {
+        if !is_personal_key(key) {
             shared.insert(key.clone(), value.clone());
+        } else if HOUSE_DEFAULTS.contains(&key.as_str()) {
+            if shown.get(key) != Some(value) {
+                shared.insert(key.clone(), value.clone());
+            }
         } else if let Some(parts) = admin_parts_into(key, value, current.get(key)) {
             shared.insert(key.clone(), parts);
         }
     }
     put_section_value_admin(instance, section, &Value::Object(shared))?;
-    put_personal_keys(instance, user, section, incoming)
+    put_personal_keys_over(&current, user, section, object)
 }
 
 /// Forget `user`'s own personal settings, so they read the instance's
@@ -514,6 +539,43 @@ mod tests {
         assert_eq!(value_for(&instance, &ann, "theme"), Some(json!("calm")));
         // The theme is a house default: Bob, who never chose one, has it.
         assert_eq!(value_for(&instance, &bob, "theme"), Some(json!("calm")));
+    }
+
+    #[test]
+    fn an_admins_own_choice_survives_another_admins() {
+        let (instance, ann) = server();
+        let cat = UserDb::open_in_memory();
+        let ui = SettingsSection::Ui;
+        put_section_value(&instance, ui, &json!({ "theme": "dark", "uiScale": 1 })).unwrap();
+        let pick = |who: &UserDb, theme: &str| {
+            let whole = json!({ "theme": theme, "uiScale": 1 });
+            put_section_value_split(&instance, who, ui, &whole).unwrap();
+        };
+        pick(&ann, "calm");
+        pick(&cat, "warm");
+        assert_eq!(value_for(&instance, &ann, "theme"), Some(json!("calm")));
+        assert_eq!(value_for(&instance, &cat, "theme"), Some(json!("warm")));
+        let bob = UserDb::open_in_memory();
+        assert_eq!(value_for(&instance, &bob, "theme"), Some(json!("warm")));
+        // What Ann left alone she still follows.
+        put_section_value_split(&instance, &cat, ui, &json!({ "uiScale": 2 })).unwrap();
+        assert_eq!(value_for(&instance, &ann, "uiScale"), Some(json!(2)));
+    }
+
+    #[test]
+    fn an_admins_unrelated_change_leaves_the_house_defaults() {
+        let (instance, ann) = server();
+        let cat = UserDb::open_in_memory();
+        let ui = SettingsSection::Ui;
+        // Cat chose hers before she was an admin.
+        put_personal_keys(&instance, &cat, ui, &json!({ "theme": "warm" })).unwrap();
+        put_section_value_split(&instance, &ann, ui, &json!({ "theme": "dark" })).unwrap();
+        let whole = json!({ "theme": "warm", "leanMode": true });
+        put_section_value_split(&instance, &cat, ui, &whole).unwrap();
+        let bob = UserDb::open_in_memory();
+        assert_eq!(value_for(&instance, &bob, "leanMode"), Some(json!(true)));
+        assert_eq!(value_for(&instance, &bob, "theme"), Some(json!("dark")));
+        assert_eq!(value_for(&instance, &cat, "theme"), Some(json!("warm")));
     }
 
     #[test]
