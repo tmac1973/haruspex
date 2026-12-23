@@ -2330,7 +2330,8 @@ mod loudness_end_to_end {
             cmd.arg(dir.join(&r.summary.project))
                 .arg("-consumer")
                 .arg(format!("avformat:{}", out.display()))
-                .args(["vcodec=ffv1", "an=1"])
+                // Lossless, and an encoder the media bundle has (it has no ffv1).
+                .args(["vcodec=libx264", "qp=0", "an=1"])
                 .env("QT_QPA_PLATFORM", "offscreen");
             crate::video::prepare_child(&mut cmd);
             assert!(cmd.status().await.unwrap().success());

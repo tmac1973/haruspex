@@ -73,7 +73,8 @@ copy_dir() {
     local from="$tauri/$1"
     [ -d "$from" ] || return 0
     mkdir -p "$stage/$(dirname "$1")"
-    cp -a "$from" "$stage/$1"
+    # -L: a worktree links its sidecars to the main checkout.
+    cp -aL "$from" "$stage/$1"
 }
 for dir in binaries/libs binaries/sd-libs binaries/media binaries/espeak-ng-data \
     binaries/node-modules resources/shell-integration; do
