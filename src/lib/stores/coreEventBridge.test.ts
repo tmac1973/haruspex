@@ -33,6 +33,7 @@ import {
 	registerCoreEventListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
+import { getPendingApproval, resolveApproval } from '#lib/stores/sandboxApproval.svelte.ts';
 
 describe('coreEventBridge browser prompt handlers', () => {
 	beforeEach(() => {
@@ -108,6 +109,32 @@ describe('coreEventBridge browser prompt handlers', () => {
 				requestId: 'p4',
 				ok: true,
 				payload: 'keepBoth'
+			})
+		);
+	});
+
+	it.each([
+		['allow_once', 'approved'],
+		['allow_chat', 'approvedForChat']
+	] as const)('sends core %s for Python as %s', async (choice, payload) => {
+		__emitCoreEventForTest({
+			type: 'promptRequest',
+			session_id: 'chat-1',
+			prompt_id: 'p5',
+			kind: 'request_approval',
+			payload: {
+				session_id: 'chat-1',
+				kind: 'sandbox',
+				payload: { code: 'print(1)', mode: 'once-per-chat' }
+			}
+		});
+		await vi.waitFor(() => expect(getPendingApproval()?.code).toBe('print(1)'));
+		resolveApproval(choice);
+		await vi.waitFor(() =>
+			expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+				requestId: 'p5',
+				ok: true,
+				payload
 			})
 		);
 	});

@@ -988,11 +988,34 @@ fn in_job(ctx: &ToolExecContext) -> bool {
     }
 }
 
+/// The chats whose user chose "Allow for this chat" for Python, until the app
+/// closes.
+fn allowed_chats() -> &'static Mutex<HashSet<String>> {
+    static ALLOWED: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+    ALLOWED.get_or_init(Default::default)
+}
+
+/// The chat `ctx`'s Python is allowed for: a subtask's is its parent's.
+fn chat_of(ctx: &ToolExecContext) -> &str {
+    crate::tools::settings_gates::subtask_parent(&ctx.session_id).unwrap_or(&ctx.session_id)
+}
+
+/// Whether Python in this chat runs without asking under "once per chat".
+pub(crate) fn allowed_for_chat(ctx: &ToolExecContext) -> bool {
+    allowed_chats().lock_or_recover().contains(chat_of(ctx))
+}
+
+/// The user allowed Python for the rest of this chat.
+pub(crate) fn allow_for_chat(ctx: &ToolExecContext) {
+    allowed_chats()
+        .lock_or_recover()
+        .insert(chat_of(ctx).to_string());
+}
+
 /// Native `run_python` tool executing inside [`PythonSandboxRunner`].
 pub struct RunPythonTool {
     runner: Arc<dyn PythonSandboxRunner>,
     lint: crate::python_lint::PythonLinterSlot,
-    approved_sessions: Mutex<HashSet<String>>,
 }
 
 impl RunPythonTool {
@@ -1000,11 +1023,7 @@ impl RunPythonTool {
         runner: Arc<dyn PythonSandboxRunner>,
         lint: crate::python_lint::PythonLinterSlot,
     ) -> Self {
-        Self {
-            runner,
-            lint,
-            approved_sessions: Mutex::new(HashSet::new()),
-        }
+        Self { runner, lint }
     }
 }
 
@@ -1056,10 +1075,7 @@ impl NativeTool for RunPythonTool {
         let needs_approval = !in_job(ctx)
             && match approval_mode {
                 "every-run" => true,
-                "once-per-chat" => !self
-                    .approved_sessions
-                    .lock_or_recover()
-                    .contains(&ctx.session_id),
+                "once-per-chat" => !allowed_for_chat(ctx),
                 _ => false,
             };
         if needs_approval {
@@ -1075,11 +1091,10 @@ impl NativeTool for RunPythonTool {
                 .request_approval(req, ctx.cancel.clone())
                 .await
             {
-                Ok(ApprovalDecision::Approved) => {
+                Ok(ApprovalDecision::Approved) => {}
+                Ok(ApprovalDecision::ApprovedForChat) => {
                     if approval_mode == "once-per-chat" {
-                        self.approved_sessions
-                            .lock_or_recover()
-                            .insert(ctx.session_id.clone());
+                        allow_for_chat(ctx);
                     }
                 }
                 Ok(ApprovalDecision::Denied { reason }) => {
@@ -1290,7 +1305,7 @@ impl NativeTool for InstallPackageTool {
             )
             .await;
         match decision {
-            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => {}
             Ok(ApprovalDecision::Denied { reason }) => {
                 return ToolOutput::err(format!(
                     "Error: package installation denied ({})",
@@ -1477,9 +1492,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// Approves everything, and keeps what it was asked.
+    /// Approves everything, for the chat unless `once`, and keeps what it was
+    /// asked.
     #[derive(Default)]
-    pub(crate) struct Approver(pub Mutex<Vec<ApprovalRequest>>);
+    pub(crate) struct Approver {
+        pub asked: Mutex<Vec<ApprovalRequest>>,
+        pub once: bool,
+    }
 
     #[async_trait]
     impl crate::tools::InteractionDelegate for Approver {
@@ -1496,9 +1515,44 @@ pub(crate) mod tests {
             req: ApprovalRequest,
             _: CancellationToken,
         ) -> Result<ApprovalDecision, String> {
-            self.0.lock().unwrap().push(req);
-            Ok(ApprovalDecision::Approved)
+            self.asked.lock().unwrap().push(req);
+            // As a client's reply is read.
+            let reply = if self.once {
+                "approved"
+            } else {
+                "approvedForChat"
+            };
+            serde_json::from_value(json!(reply)).map_err(|e| e.to_string())
         }
+    }
+
+    #[tokio::test]
+    async fn python_allowed_once_asks_again_and_allowed_for_the_chat_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = RunPythonTool::new(Arc::new(CountingRunner::default()), Arc::default());
+        let run = |session: &'static str, once: bool| {
+            let person = Arc::new(Approver {
+                once,
+                ..Approver::default()
+            });
+            let mut ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+            ctx.session_id = session.into();
+            ctx.interaction = person.clone();
+            let tool = &tool;
+            async move {
+                let out = tool.execute(json!({ "code": "print(1)" }), &ctx).await;
+                assert_eq!(out.content, "ran");
+                let asked = person.asked.lock().unwrap().len();
+                asked == 1
+            }
+        };
+        assert!(run("allow-once", true).await);
+        assert!(run("allow-once", true).await, "once is one run");
+        assert!(run("allow-once", false).await);
+        assert!(!run("allow-once", false).await, "the chat is allowed");
+        // A subtask's Python is its session's; another chat's is not.
+        assert!(!run("allow-once#subtask-1", true).await);
+        assert!(run("allow-other", true).await);
     }
 
     #[tokio::test]
@@ -1521,7 +1575,7 @@ pub(crate) mod tests {
                 let out = tool.execute(json!({ "code": "print(1)" }), &ctx).await;
                 assert_eq!(out.content, "ran");
             }
-            let asked = person.0.lock().unwrap();
+            let asked = person.asked.lock().unwrap();
             assert_eq!(asked.len(), asks, "{profile:?} {session}");
             if let Some(req) = asked.first() {
                 assert_eq!(req.kind, "sandbox");

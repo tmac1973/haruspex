@@ -1235,7 +1235,13 @@ async fn a_writer_that_changed_nothing_is_told_once_to_make_the_change() {
         _ => writer_script(idx - 1, body),
     })
     .await;
-    let (_dir, core, _git, folder, ctx) = writing_setup(base_url);
+    let (_dir, core, _git, folder, mut ctx) = writing_setup(base_url);
+    ctx.turn_id = "code-turn-reviewed".into();
+    let wrote = folder.join("notes.md");
+    haruspex_core::tools::file_conflict::wrote(&ctx, &wrote);
+    let refused =
+        || haruspex_core::tools::file_conflict::repeat_refusal(&ctx, "notes.md", &wrote).is_some();
+    assert!(refused());
     let out = haruspex_core::code::subtasks::execute_delegate(
         &core,
         &json!({ "task": "Keep the top ten scores.", "mode": "write" }),
@@ -1243,6 +1249,7 @@ async fn a_writer_that_changed_nothing_is_told_once_to_make_the_change() {
     )
     .await;
     assert!(!out.is_error, "{}", out.content);
+    assert!(!refused(), "a subtask's report counts as a check");
     let calls = recorded.lock().unwrap().clone();
     let nudge = calls[1]["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()

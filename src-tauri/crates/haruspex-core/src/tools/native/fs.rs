@@ -272,6 +272,9 @@ impl NativeTool for FsWriteTextTool {
             Ok(p) => p,
             Err(e) => return ToolOutput::err(e),
         };
+        if let Some(why) = file_conflict::repeat_refusal(ctx, path_str, &path) {
+            return ToolOutput::err(format!("Error: {why}"));
+        }
         let file_conflict::Destination {
             target: path, note, ..
         } = match file_conflict::settle(ctx, path_str, path, |name| {
@@ -409,6 +412,7 @@ impl NativeTool for FsEditTextTool {
         .await;
         match written {
             Ok(()) => {
+                file_conflict::edited(ctx, &path);
                 let shown = shown(&path, ctx.workdir.as_deref());
                 let diags = diagnostics_for(&self.lint, &path, &shown).await;
                 ToolOutput::ok(format!("Edited {path_str}{diags}"))
@@ -590,6 +594,51 @@ pub(crate) mod tests {
                 assert_eq!(person.asked.lock().unwrap().len(), 2);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_code_turn_writes_a_file_whole_again_only_after_a_check_or_an_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = ctx_for(dir.path());
+        ctx.profile = crate::tools::ToolModeProfile::Code;
+        ctx.session_id = "code-rewrite".into();
+        std::fs::write(dir.path().join("a.py"), "theirs\n").unwrap();
+        async fn write(ctx: &ToolExecContext, text: &str) -> bool {
+            let args = json!({ "path": "a.py", "content": text });
+            let out = FsWriteTextTool::default().execute(args, ctx).await;
+            let on_disk = std::fs::read_to_string(ctx.workdir.as_ref().unwrap().join("a.py"));
+            assert_eq!(on_disk.unwrap() == text, !out.is_error, "{}", out.content);
+            if out.is_error {
+                assert!(out.content.contains("already written in this turn"));
+                assert!(out.content.contains("fs_edit_text"), "{}", out.content);
+                assert!(out.content.contains("run_command"), "{}", out.content);
+            }
+            !out.is_error
+        }
+        // A command before the first write earns nothing.
+        file_conflict::checked(&ctx);
+        assert!(write(&ctx, "1\n").await, "the first may replace a file");
+        assert!(!write(&ctx, "2\n").await);
+
+        file_conflict::checked(&ctx);
+        assert!(write(&ctx, "3\n").await);
+        assert!(
+            !write(&ctx, "4\n").await,
+            "each rewrite needs its own check"
+        );
+
+        let edit = json!({ "path": "a.py", "old_str": "3", "new_str": "5" });
+        FsEditTextTool::default().execute(edit, &ctx).await;
+        assert!(write(&ctx, "6\n").await);
+        assert!(!write(&ctx, "7\n").await);
+
+        ctx.turn_id = "next".into();
+        assert!(write(&ctx, "8\n").await);
+
+        // A job's coding turn has nobody to steer it, and keeps its own rules.
+        ctx.session_id = "job-1-run-2".into();
+        assert!(write(&ctx, "9\n").await);
+        assert!(write(&ctx, "10\n").await);
     }
 
     #[tokio::test]

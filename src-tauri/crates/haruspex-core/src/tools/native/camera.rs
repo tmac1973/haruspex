@@ -37,7 +37,7 @@ async fn ask(ctx: &ToolExecContext, cameras: &[&Camera], action: &str) -> bool {
         ctx.interaction
             .request_approval(request, ctx.cancel.clone())
             .await,
-        Ok(ApprovalDecision::Approved)
+        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat)
     )
 }
 

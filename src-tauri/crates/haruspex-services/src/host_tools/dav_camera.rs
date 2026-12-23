@@ -85,7 +85,7 @@ async fn approve_camera(
         )
         .await?;
     match decision {
-        ApprovalDecision::Approved => Ok(()),
+        ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat => Ok(()),
         ApprovalDecision::Denied { reason } => Err(format!(
             "Camera access denied ({})",
             reason.unwrap_or_else(|| "denied".into())

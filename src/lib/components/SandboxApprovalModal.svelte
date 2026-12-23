@@ -31,7 +31,7 @@
 			{#if pending.mode === 'once-per-chat'}
 				<ModalButton onclick={() => resolveApproval('allow_chat')}>
 					{#snippet title()}Allow for this chat{/snippet}
-					{#snippet subtitle()}Don't ask again until I switch chats{/snippet}
+					{#snippet subtitle()}Don't ask again in this chat{/snippet}
 				</ModalButton>
 				<ModalButton onclick={() => resolveApproval('allow_once')}>
 					{#snippet title()}Allow once{/snippet}
