@@ -9,6 +9,7 @@ import { Marked, type Token } from 'marked';
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard, NotebookSummary } from '#lib/notebooks/api.ts';
 import { columnsOf } from '#lib/notebooks/columns.ts';
+import { allRows, type RowReader } from '#lib/notebooks/tableRows.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { LinkStatus } from '#lib/ipc/gen/LinkStatus.ts';
 
@@ -62,9 +63,18 @@ export function collectLinks(cards: NotebookCard[]): string[] {
 	return [...out];
 }
 
+/** `collectLinks`, with the rows of a long table the card doesn't carry. */
+export async function collectAllLinks(cards: NotebookCard[], read: RowReader): Promise<string[]> {
+	const full = cards.map(async (c) => {
+		const linked =
+			c.kind === 'table' && columnsOf(api.parseMeta(c.meta)).some((col) => col.type === 'url');
+		return linked ? { ...c, rows: await allRows(c, read) } : c;
+	});
+	return collectLinks(await Promise.all(full));
+}
+
 /** Whether opening `nb` should check its links: never checked, or a week ago or more. */
-export function shouldAutoCheck(nb: NotebookSummary, hasLinks: boolean, now = Date.now()): boolean {
-	if (!hasLinks) return false;
+export function shouldAutoCheck(nb: NotebookSummary, now = Date.now()): boolean {
 	return nb.links_checked_at === null || now - nb.links_checked_at >= RECHECK_MS;
 }
 

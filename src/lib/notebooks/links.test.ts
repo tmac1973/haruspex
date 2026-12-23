@@ -46,9 +46,8 @@ describe('notebook links', () => {
 	it('checks on open when never checked or a week has passed', () => {
 		const nb = (at: number | null) => ({ links_checked_at: at }) as NotebookSummary;
 		const now = 10 * RECHECK_MS;
-		expect(shouldAutoCheck(nb(null), true, now)).toBe(true);
-		expect(shouldAutoCheck(nb(now - RECHECK_MS + 1000), true, now)).toBe(false);
-		expect(shouldAutoCheck(nb(now - RECHECK_MS), true, now)).toBe(true);
-		expect(shouldAutoCheck(nb(null), false, now)).toBe(false);
+		expect(shouldAutoCheck(nb(null), now)).toBe(true);
+		expect(shouldAutoCheck(nb(now - RECHECK_MS + 1000), now)).toBe(false);
+		expect(shouldAutoCheck(nb(now - RECHECK_MS), now)).toBe(true);
 	});
 });
