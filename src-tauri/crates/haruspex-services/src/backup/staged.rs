@@ -205,11 +205,13 @@ pub fn staged(data: &Path) -> Option<PathBuf> {
 /// Run the restore staged in `data`, if there is one, and keep how it went.
 /// Call it before anything opens the data folder, once `secrets::init` has
 /// run. The marker and the passphrase go first, so a restore that crashes
-/// the app isn't tried again at every start.
+/// the app isn't tried again at every start: the next one undoes it, and
+/// says so.
 pub fn run_staged(data: &Path) -> Option<Outcome> {
+    let interrupted = undo_interrupted(data);
     let marker = data.join(PENDING);
     if std::fs::symlink_metadata(&marker).is_err() {
-        return None;
+        return interrupted.map(|outcome| keep(data, outcome));
     }
     let file = staged(data);
     if let Err(e) = std::fs::remove_file(&marker) {
@@ -239,6 +241,24 @@ pub fn run_staged(data: &Path) -> Option<Outcome> {
             Err(e) => Outcome::failed(file.display().to_string(), e),
         },
     };
+    Some(keep(data, outcome))
+}
+
+/// Put back what a restore was changing when the computer stopped, unless
+/// another process is at that restore now.
+fn undo_interrupted(data: &Path) -> Option<Outcome> {
+    if !super::interrupted::is_noted(data) {
+        return None;
+    }
+    let _held = super::try_lock(data)
+        .map_err(|e| log::warn!("[restore] {e}"))
+        .ok()?;
+    let was = super::interrupted::undo(data)?;
+    Some(Outcome::failed(was.file.display().to_string(), was.message))
+}
+
+/// Leave `outcome` for the window to show, and tidy up after the restore.
+fn keep(data: &Path, outcome: Outcome) -> Outcome {
     // A backup fetched for this restore has done its job.
     let fetched = downloads(data);
     if fetched.exists() {
@@ -255,7 +275,7 @@ pub fn run_staged(data: &Path) -> Option<Outcome> {
             log::warn!("[restore] can't keep the outcome: {e}");
         }
     }
-    Some(outcome)
+    outcome
 }
 
 /// How the last staged restore went, once: the file goes when it is read.

@@ -1015,6 +1015,11 @@ impl DriveRun {
         })
     }
 
+    /// The job's newest backup when the run began, by its name.
+    pub fn newest(&self) -> Option<&str> {
+        self.names.last().map(String::as_str)
+    }
+
     /// Whether a backup named `name` was there when the run began.
     pub fn exists(&self, name: &str) -> bool {
         self.names.iter().any(|n| n == name)
