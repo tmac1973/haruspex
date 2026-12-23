@@ -166,10 +166,13 @@ pub async fn memory_extract_now(
     Ok(())
 }
 
-/// Memory was switched off: drop every pending extraction pass, and stop the
-/// one that is running.
-pub async fn memory_extract_cancel(service: &Arc<ChatTurnService>) -> Result<(), String> {
-    service.memory_scheduler().cancel_all();
+/// `user_id` switched memory off: drop their pending extraction passes, and
+/// stop the one that is running if it is theirs.
+pub async fn memory_extract_cancel(
+    service: &Arc<ChatTurnService>,
+    user_id: Option<&str>,
+) -> Result<(), String> {
+    service.memory_scheduler().cancel_for(user_id);
     Ok(())
 }
 

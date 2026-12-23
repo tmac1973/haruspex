@@ -38,8 +38,8 @@ struct State {
     next_timer: u64,
     queued: VecDeque<ConvKey>,
     running: bool,
-    /// Cancels the pass that is running, when memory is switched off.
-    current: Option<CancellationToken>,
+    /// Whose pass is running, and what cancels it when they switch memory off.
+    current: Option<(Option<String>, CancellationToken)>,
 }
 
 struct Inner {
@@ -132,16 +132,26 @@ impl MemoryExtractionScheduler {
         self.enqueue(key);
     }
 
-    /// Stop everything pending, and the pass that is running. Called when
-    /// memory is switched off, so nothing runs afterwards and records from a
-    /// chat the user has since decided should not be remembered.
-    pub fn cancel_all(&self) {
+    /// Stop everything pending for `user_id`, and the pass that is running if
+    /// it is theirs. Called when they switch memory off, so nothing runs
+    /// afterwards and records from a chat they have since decided should not
+    /// be remembered. Other users' passes go on.
+    pub fn cancel_for(&self, user_id: Option<&str>) {
         let mut state = self.inner.state.lock_or_recover();
-        for (_, (_, timer)) in state.timers.drain() {
-            timer.cancel();
-        }
-        state.queued.clear();
-        if let Some(current) = state.current.take() {
+        state.timers.retain(|(owner, _), (_, timer)| {
+            let theirs = owner.as_deref() == user_id;
+            if theirs {
+                timer.cancel();
+            }
+            !theirs
+        });
+        state
+            .queued
+            .retain(|(owner, _)| owner.as_deref() != user_id);
+        if let Some((_, current)) = state
+            .current
+            .take_if(|(owner, _)| owner.as_deref() == user_id)
+        {
             current.cancel();
         }
     }
@@ -179,7 +189,7 @@ impl MemoryExtractionScheduler {
                     return;
                 };
                 let cancel = CancellationToken::new();
-                state.current = Some(cancel.clone());
+                state.current = Some((next.0.clone(), cancel.clone()));
                 (next, cancel)
             };
             let descriptor = (self.inner.descriptor)();

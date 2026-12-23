@@ -43,7 +43,7 @@
 	import { serverLog, worthReporting } from '#lib/reportLogs.ts';
 	import { createCopyAction } from '#lib/utils/clipboard.svelte.ts';
 	import { createPendingImages } from '#lib/utils/pendingImages.svelte.ts';
-	import { createPendingAudio } from '#lib/utils/pendingAudio.svelte.ts';
+	import { createPendingAudio, type PendingAudioList } from '#lib/utils/pendingAudio.svelte.ts';
 	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
 	import {
 		splitAttachedAudio,
@@ -75,8 +75,24 @@
 	let showScrollButton = $state(false);
 	// Images the user has attached (drag-drop / paste) for the next message.
 	const pendingImages = createPendingImages();
-	// Audio files dropped for the next message, already in the audio cache.
-	const pendingAudio = createPendingAudio(() => ({ conversationId: activeConversation?.id }));
+	// Audio for the next message, already in the audio cache. A message names it
+	// by its place in one computer's cache, so each computer has its own list:
+	// what was attached here doesn't follow the user into another's chat.
+	const audioLists: Record<string, PendingAudioList> = {};
+	const pendingAudio = $derived(audioListFor(source.peer?.id ?? 'here'));
+	function audioListFor(computer: string): PendingAudioList {
+		return (audioLists[computer] ??= createPendingAudio(() => ({
+			conversationId: activeConversation?.id
+		})));
+	}
+
+	function attachAudio(paths: string[]) {
+		if (source.peer) {
+			showToast(`Audio can't be sent to ${source.peer.name}.`, { kind: 'error' });
+			return;
+		}
+		void pendingAudio.addPaths(paths);
+	}
 	let dragOver = $state(false);
 
 	let slashMenu = $state<SlashMenu>();
@@ -96,7 +112,9 @@
 	 *  turn runs, the store queues the message as steering for its next step. */
 	async function doSend(text: string) {
 		const images = pendingImages.urls;
-		const audio = pendingAudio.audio;
+		// Held here: the user can open another computer's chat while this waits.
+		const audioList = pendingAudio;
+		const audio = audioList.audio;
 		if (!text.trim() && images.length === 0 && audio.length === 0) return;
 		let slash;
 		try {
@@ -124,13 +142,13 @@
 		// the turn), the restore below puts the text back untouched.
 		inputText = '';
 		pendingImages.clear();
-		pendingAudio.clear();
+		audioList.clear();
 		autoScroll = true;
 		const accepted = await source.sendMessage(withAttachedAudio(text, audio), images, slash.skill);
 		if (!accepted) {
 			inputText = text;
 			pendingImages.set(images);
-			pendingAudio.set(audio);
+			audioList.set(audio);
 		}
 	}
 
@@ -718,7 +736,7 @@
 			class:drag-over={dragOver}
 			use:imageDropTarget={{
 				onImages: pendingImages.addUrls,
-				onAudio: (paths) => void pendingAudio.addPaths(paths),
+				onAudio: attachAudio,
 				onDragChange: (over) => (dragOver = over)
 			}}
 		>

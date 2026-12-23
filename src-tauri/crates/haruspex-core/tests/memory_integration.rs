@@ -403,7 +403,7 @@ async fn recall_keeps_to_its_budget_and_skips_incognito_and_guest_turns() {
     assert!(!last_user_text(&recorded.lock().unwrap()[1]).contains("MEMORY"));
 
     // A guest's turn is never given the owner's memories, nor read for new ones.
-    f.svc.memory_scheduler().cancel_all();
+    f.svc.memory_scheduler().cancel_for(None);
     f.svc
         .send_turn_with_allowlist(
             chat_request("conv-g", "A chart please"),
@@ -1070,10 +1070,74 @@ async fn a_chat_is_distilled_after_its_quiet_delay_or_when_left() {
         .unwrap();
     wait_for_answers(&f.user, "conv-c", 2).await;
     assert!(!f.svc.memory_scheduler().is_idle());
-    f.svc.memory_scheduler().cancel_all();
+    f.svc.memory_scheduler().cancel_for(None);
     assert!(f.svc.memory_scheduler().is_idle());
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(extraction_calls(&recorded), 2);
+}
+
+/// On a server, one user switching memory off leaves the others' passes alone.
+#[tokio::test]
+async fn switching_memory_off_cancels_only_that_users_passes() {
+    let candidates = json!([{ "content": "Speaks French fluently.", "category": "fact" }]);
+    let answer = extraction_model(candidates, |_| json!({}));
+    let answer = Arc::new(answer);
+    // Each pass's model call waits here until the test lets it answer.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let held = gate.clone();
+    let (base_url, recorded) = common::sse::spawn_scripted_llm_async(move |_, body| {
+        let (held, reply) = (held.clone(), answer(&body));
+        let extracts = system_text(&body).contains("memory extractor");
+        async move {
+            if extracts {
+                held.acquire().await.unwrap().forget();
+            }
+            (axum::http::StatusCode::OK, reply)
+        }
+    })
+    .await;
+    let f = fixture(base_url, 32_768, Some(extraction_embedder()));
+    let ann = f.core.scopes.get(Some("ann")).unwrap();
+    let bob = f.core.scopes.get(Some("bob")).unwrap();
+    for conv in ["bob-1", "bob-2", "bob-3"] {
+        save_exchanges(&bob.db, conv, 2);
+    }
+    for conv in ["ann-1", "ann-2"] {
+        save_exchanges(&ann.db, conv, 2);
+    }
+    let read = |scope: &haruspex_core::db::UserDb, conv: &str| {
+        scope.get_memory_cursor(conv).unwrap().memory_extracted_to > 0
+    };
+    let sched = f.svc.memory_scheduler().clone();
+    sched.set_quiet_delay(Duration::from_secs(600));
+
+    // Bob's first pass runs; both have one queued and one on its timer.
+    sched.extract_now(Some("bob"), "bob-1");
+    wait_until(|| !recorded.lock().unwrap().is_empty(), "bob's pass").await;
+    sched.extract_now(Some("ann"), "ann-1");
+    sched.extract_now(Some("bob"), "bob-2");
+    sched.note_turn_finished(Some("ann"), "ann-2");
+    sched.note_turn_finished(Some("bob"), "bob-3");
+
+    sched.cancel_for(Some("ann"));
+    gate.add_permits(2);
+    wait_until(
+        || read(&bob.db, "bob-1") && read(&bob.db, "bob-2"),
+        "bob's running and queued passes",
+    )
+    .await;
+    assert!(!read(&ann.db, "ann-1"));
+    assert!(!sched.is_idle(), "bob's quiet timer still runs");
+
+    // A user's own switch stops the pass that is running, and their timers.
+    let before = recorded.lock().unwrap().len();
+    sched.extract_now(Some("ann"), "ann-1");
+    wait_until(|| recorded.lock().unwrap().len() > before, "ann's pass").await;
+    sched.cancel_for(Some("bob"));
+    sched.cancel_for(Some("ann"));
+    gate.add_permits(1);
+    wait_until(|| sched.is_idle(), "nothing left to run").await;
+    assert!(!read(&ann.db, "ann-1"));
 }
 
 #[tokio::test]
