@@ -1440,7 +1440,11 @@ async fn call(
             Ok(Value::Null)
         }
         "memory_extract_cancel" => {
-            crate::memory::commands::memory_extract_cancel(e.chat_turns()).await?;
+            crate::memory::commands::memory_extract_cancel(
+                e.chat_turns(),
+                caller.user_id.as_deref(),
+            )
+            .await?;
             Ok(Value::Null)
         }
         "memory_update" => {

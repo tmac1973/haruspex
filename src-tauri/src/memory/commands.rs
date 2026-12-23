@@ -119,7 +119,7 @@ pub async fn memory_extract_now(
 pub async fn memory_extract_cancel(
     service: tauri::State<'_, Arc<ChatTurnService>>,
 ) -> Result<(), String> {
-    haruspex_services::memory::commands::memory_extract_cancel(&service).await
+    haruspex_services::memory::commands::memory_extract_cancel(&service, None).await
 }
 
 /// Record that a memory was seen again — bumps recency and use count.

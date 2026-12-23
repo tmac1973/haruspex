@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import ChatView from './ChatView.svelte';
 import {
@@ -14,6 +15,19 @@ import {
 	sendMessage,
 	takeConversationDraft
 } from '#lib/stores/chat.svelte.ts';
+import { getToasts } from '#lib/stores/toasts.svelte.ts';
+import { invokeRouter } from '#lib/testing/invoke.ts';
+
+type DropEvent = { payload: { type: string; position: { x: number; y: number }; paths: string[] } };
+const drag = vi.hoisted(() => ({ drop: null as ((e: DropEvent) => void) | null }));
+vi.mock('@tauri-apps/api/webview', () => ({
+	getCurrentWebview: () => ({
+		onDragDropEvent: async (handler: (e: DropEvent) => void) => {
+			drag.drop = handler;
+			return () => {};
+		}
+	})
+}));
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({}, () => {
@@ -461,6 +475,47 @@ describe('ChatView with another source', () => {
 		screen.getByText('Runs on desk-pc');
 		expect(container.querySelector('.workingdir-btn')).toBeNull();
 		expect(container.querySelector('.research-toggle')).toBeNull();
+	});
+
+	describe('dropped audio', () => {
+		const HASH = 'a'.repeat(64);
+		const dropSong = () =>
+			drag.drop!({
+				payload: { type: 'drop', position: { x: 0, y: 0 }, paths: ['/music/song.mp3'] }
+			});
+		const desk = (send = vi.fn(async () => true)) =>
+			Object.assign(remoteSource(send), { peer: { id: 'desk', name: 'desk-pc' } });
+
+		it("is refused for another computer's chat", () => {
+			vi.mocked(invoke).mockClear();
+			render(ChatView, { source: desk() });
+			dropSong();
+			expect(getToasts().at(-1)?.message).toBe("Audio can't be sent to desk-pc.");
+			expect(invoke).not.toHaveBeenCalledWith('audio_store_dropped', expect.anything());
+			expect(screen.queryByText('song.mp3')).toBeNull();
+		});
+
+		it("attached here stays here when another computer's chat is opened", async () => {
+			vi.mocked(invoke).mockImplementation(
+				invokeRouter({ audio_store_dropped: { hash: HASH } }, null)
+			);
+			const here = remoteSource();
+			const send = vi.fn(async () => true);
+			const { rerender } = render(ChatView, { source: here });
+			dropSong();
+			await screen.findByText('song.mp3');
+
+			await rerender({ source: desk(send) });
+			expect(screen.queryByText('song.mp3')).toBeNull();
+			const box = screen.getByRole('textbox');
+			await fireEvent.input(box, { target: { value: 'hello there' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+			await vi.waitFor(() => expect(send).toHaveBeenCalled());
+			expect((send.mock.calls[0] as unknown[])[0]).toBe('hello there');
+
+			await rerender({ source: here });
+			screen.getByText('song.mp3');
+		});
 	});
 
 	it('shows them for this computer', () => {
