@@ -1794,6 +1794,7 @@ mod home_cards;
 mod images;
 mod jobs;
 mod memories;
+pub use memories::Learned;
 mod notebook_backup;
 pub mod notebook_revisions;
 pub mod notebook_rows;

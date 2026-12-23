@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::stored::{decode_stored_message_content, forced_tool_args};
 use crate::agent::AgentTurnConfig;
 use crate::core::HaruspexCore;
-use crate::db::{DbMessage, MemoryHit, UserDb};
+use crate::db::{DbMessage, Learned, MemoryHit, UserDb};
 use crate::inference::BackendDescriptor;
 use crate::memory_embedder::{embed_one, MemoryEmbedder};
 use crate::memory_pipeline::prompts::{
@@ -308,7 +308,8 @@ pub enum ExtractionSkip {
     Incognito,
     /// Fewer than `MIN_NEW_MESSAGES` new messages.
     TooShort,
-    /// Memory was switched off while the pass ran.
+    /// Memory was switched off, for everything or for this chat, or the chat
+    /// was deleted, while the pass ran. What was stored before that stays.
     Cancelled,
     Failed,
 }
@@ -441,9 +442,15 @@ pub async fn extract_memories(
             return ExtractionResult::skipped(ExtractionSkip::Failed);
         }
     };
-    // Memory may have been switched off while the model ran: nothing from
-    // this conversation is stored after that.
-    if cancel.is_cancelled() || core.active_memory_embedder_for(user).is_none() {
+    let pass = Pass {
+        core,
+        user,
+        embedder: &embedder,
+        descriptor,
+        conversation_id,
+        cancel,
+    };
+    if !pass.memory_on() {
         return ExtractionResult::skipped(ExtractionSkip::Cancelled);
     }
     let candidates: Vec<SubmittedMemory> = parse_submitted_memories(args.as_ref())
@@ -457,23 +464,23 @@ pub async fn extract_memories(
         })
         .collect();
 
-    let result = store_candidates(
-        core,
-        user,
-        &embedder,
-        descriptor,
-        candidates,
-        conversation_id,
-        cancel,
-    )
-    .await;
-
-    // Only now: a crash before this point re-reads the same turns next time,
-    // which dedupe absorbs. A failure here means the same.
-    match user.mark_memory_read(conversation_id, last_read) {
-        Ok(true) => {}
-        Ok(false) => log::info!("memory extraction: the chat changed while it was read"),
-        Err(e) => log::warn!("memory extraction: advancing the watermark failed: {e}"),
+    let mut result = ExtractionResult::default();
+    if pass
+        .store_candidates(candidates, &mut result)
+        .await
+        .is_err()
+    {
+        // The chat is not marked as read: memory switched on again reads it
+        // then, and what was stored before the switch is matched, not repeated.
+        result.skipped = Some(ExtractionSkip::Cancelled);
+    } else {
+        // Only now: a crash before this point re-reads the same turns next
+        // time, which dedupe absorbs. A failure here means the same.
+        match user.mark_memory_read(conversation_id, last_read) {
+            Ok(true) => {}
+            Ok(false) => log::info!("memory extraction: the chat changed while it was read"),
+            Err(e) => log::warn!("memory extraction: advancing the watermark failed: {e}"),
+        }
     }
     log::info!(
         "memory extraction pass: {} added, {} deduped, {} merged",
@@ -489,215 +496,198 @@ pub async fn extract_memories(
     result
 }
 
-/// Store the candidates that are actually new.
-async fn store_candidates(
-    core: &HaruspexCore,
-    user: &UserDb,
-    embedder: &Arc<dyn MemoryEmbedder>,
+/// Memory was switched off while a pass ran, so it stores nothing more.
+struct SwitchedOff;
+
+/// One pass, once the model has read the chat.
+struct Pass<'a> {
+    core: &'a HaruspexCore,
+    user: &'a UserDb,
+    embedder: &'a Arc<dyn MemoryEmbedder>,
     descriptor: BackendDescriptor,
-    candidates: Vec<SubmittedMemory>,
-    conversation_id: &str,
+    conversation_id: &'a str,
     cancel: CancellationToken,
-) -> ExtractionResult {
-    let model = embedder.model_name().to_string();
-    let mut result = ExtractionResult::default();
-    let mut to_review: Vec<ReviewItem> = Vec::new();
-    for candidate in candidates {
-        // One bad candidate must not abandon the rest of the batch.
-        let vector = match embed_one(embedder.clone(), candidate.content.clone()).await {
-            Ok(v) => v,
+}
+
+impl Pass<'_> {
+    /// Whether this chat may still be remembered: memory can be switched off,
+    /// for everything or for the chat, and the chat deleted, at any wait.
+    fn memory_on(&self) -> bool {
+        !self.cancel.is_cancelled()
+            && self.core.active_memory_embedder_for(self.user).is_some()
+            && self
+                .user
+                .get_memory_cursor(self.conversation_id)
+                .is_ok_and(|c| c.memory_enabled)
+    }
+
+    /// Store `learned` if memory is still on, and add one to `count`. Every
+    /// write of a pass goes through here, with no wait between the check and
+    /// the write.
+    fn store(&self, learned: Learned<'_>, count: &mut usize) -> Result<(), SwitchedOff> {
+        if !self.memory_on() {
+            return Err(SwitchedOff);
+        }
+        match self.user.store_from_chat(
+            self.conversation_id,
+            learned,
+            self.embedder.model_name(),
+            now_ms(),
+        ) {
+            Ok(true) => *count += 1,
+            Ok(false) => return Err(SwitchedOff),
+            Err(e) => log::warn!("memory extraction: storing a fact failed: {e}"),
+        }
+        Ok(())
+    }
+
+    fn add(
+        &self,
+        item: &SubmittedMemory,
+        vector: &[f32],
+        added: &mut usize,
+    ) -> Result<(), SwitchedOff> {
+        let learned = Learned::New {
+            content: &item.content,
+            category: &item.category,
+            embedding: vector,
+        };
+        self.store(learned, added)
+    }
+
+    /// Store the candidates that are actually new.
+    async fn store_candidates(
+        &self,
+        candidates: Vec<SubmittedMemory>,
+        result: &mut ExtractionResult,
+    ) -> Result<(), SwitchedOff> {
+        let model = self.embedder.model_name();
+        let mut to_review: Vec<ReviewItem> = Vec::new();
+        for candidate in candidates {
+            // One bad candidate must not abandon the rest of the batch.
+            let vector = match embed_one(self.embedder.clone(), candidate.content.clone()).await {
+                Ok(v) => v,
+                Err(e) => {
+                    log::warn!("memory extraction: embedding a candidate failed: {e}");
+                    continue;
+                }
+            };
+            let now = now_ms();
+            match self
+                .user
+                .find_similar(&vector, model, DEDUPE_THRESHOLD, now)
+            {
+                Ok(Some(existing)) => {
+                    let id = &existing.memory.id;
+                    self.store(Learned::Repeat { id }, &mut result.deduped)?;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::warn!("memory extraction: duplicate check failed: {e}");
+                    continue;
+                }
+            }
+            let neighbors = self
+                .user
+                .neighbors(&vector, model, NEIGHBORS, REVIEW_SIMILARITY, now)
+                .unwrap_or_default();
+            if neighbors.is_empty() {
+                self.add(&candidate, &vector, &mut result.added)?;
+            } else {
+                to_review.push(ReviewItem {
+                    candidate,
+                    vector,
+                    neighbors,
+                });
+            }
+        }
+        self.apply_review(to_review, result).await
+    }
+
+    /// Judge the candidates that read like stored memories, and act on it. If
+    /// the review fails they are stored as new.
+    ///
+    /// The review writes each update from the stored memory it was shown. When
+    /// two facts update one memory, the second's rewrite doesn't hold the
+    /// first, so that fact is judged again beside the memory as it now is.
+    async fn apply_review(
+        &self,
+        mut items: Vec<ReviewItem>,
+        result: &mut ExtractionResult,
+    ) -> Result<(), SwitchedOff> {
+        // Each round settles at least its first fact.
+        while !items.is_empty() {
+            items = self.review_round(items, result).await?;
+        }
+        Ok(())
+    }
+
+    /// One review of `items`; the facts to judge again, whose memory another
+    /// fact in this round rewrote.
+    async fn review_round(
+        &self,
+        items: Vec<ReviewItem>,
+        result: &mut ExtractionResult,
+    ) -> Result<Vec<ReviewItem>, SwitchedOff> {
+        if !self.memory_on() {
+            return Err(SwitchedOff);
+        }
+        let decisions = match run_forced_tool(
+            self.core,
+            self.descriptor.clone(),
+            review_system_prompt(),
+            review_message(&items),
+            resolve_memories_tool(),
+            self.cancel.clone(),
+        )
+        .await
+        {
+            Ok(args) => parse_decisions(args.as_ref(), &items),
             Err(e) => {
-                log::warn!("memory extraction: embedding a candidate failed: {e}");
-                continue;
+                log::warn!(
+                    "memory duplicate review ({RESOLVE_MEMORIES_TOOL}) failed; storing as new: {e}"
+                );
+                vec![Decision::New; items.len()]
             }
         };
-        let now = now_ms();
-        match user.find_similar(&vector, &model, DEDUPE_THRESHOLD, now) {
-            Ok(Some(existing)) => {
-                match user.touch_memory(&existing.memory.id, now) {
-                    Ok(()) => result.deduped += 1,
-                    Err(e) => log::warn!("memory extraction: touch failed: {e}"),
+        let mut rewritten: HashMap<String, String> = HashMap::new();
+        let mut again = Vec::new();
+        for (item, decision) in items.into_iter().zip(decisions) {
+            match decision {
+                Decision::Update { id, .. } if rewritten.contains_key(&id) => again.push(item),
+                Decision::Same { id } => {
+                    self.store(Learned::Repeat { id: &id }, &mut result.deduped)?;
                 }
-                continue;
-            }
-            Ok(None) => {}
-            Err(e) => {
-                log::warn!("memory extraction: duplicate check failed: {e}");
-                continue;
-            }
-        }
-        let neighbors = user
-            .neighbors(&vector, &model, NEIGHBORS, REVIEW_SIMILARITY, now)
-            .unwrap_or_default();
-        if neighbors.is_empty() {
-            add_candidate(
-                user,
-                &model,
-                &candidate,
-                &vector,
-                conversation_id,
-                &mut result,
-            );
-        } else {
-            to_review.push(ReviewItem {
-                candidate,
-                vector,
-                neighbors,
-            });
-        }
-    }
-    if !to_review.is_empty() {
-        apply_review(
-            core,
-            user,
-            embedder,
-            &model,
-            descriptor,
-            to_review,
-            conversation_id,
-            cancel,
-            &mut result,
-        )
-        .await;
-    }
-    result
-}
-
-fn add_candidate(
-    user: &UserDb,
-    model: &str,
-    candidate: &SubmittedMemory,
-    vector: &[f32],
-    conversation_id: &str,
-    result: &mut ExtractionResult,
-) {
-    match user.insert_memory(
-        &candidate.content,
-        &candidate.category,
-        vector,
-        model,
-        Some(conversation_id),
-        // This pass inferred it; remember_this is the other origin.
-        "extracted",
-        now_ms(),
-    ) {
-        Ok(_) => result.added += 1,
-        Err(e) => log::warn!("memory extraction: storing a candidate failed: {e}"),
-    }
-}
-
-/// Judge the candidates that read like stored memories, and act on it. If
-/// the review fails they are stored as new.
-///
-/// The review writes each update from the stored memory it was shown. When two
-/// facts update one memory, the second's rewrite doesn't hold the first, so
-/// that fact is judged again beside the memory as it now is.
-#[allow(clippy::too_many_arguments)]
-async fn apply_review(
-    core: &HaruspexCore,
-    user: &UserDb,
-    embedder: &Arc<dyn MemoryEmbedder>,
-    model: &str,
-    descriptor: BackendDescriptor,
-    mut items: Vec<ReviewItem>,
-    conversation_id: &str,
-    cancel: CancellationToken,
-    result: &mut ExtractionResult,
-) {
-    // Each round settles at least its first fact.
-    while !items.is_empty() {
-        items = review_round(
-            core,
-            user,
-            embedder,
-            model,
-            descriptor.clone(),
-            items,
-            conversation_id,
-            cancel.clone(),
-            result,
-        )
-        .await;
-    }
-}
-
-/// One review of `items`; the facts to judge again, whose memory another fact
-/// in this round rewrote.
-#[allow(clippy::too_many_arguments)]
-async fn review_round(
-    core: &HaruspexCore,
-    user: &UserDb,
-    embedder: &Arc<dyn MemoryEmbedder>,
-    model: &str,
-    descriptor: BackendDescriptor,
-    items: Vec<ReviewItem>,
-    conversation_id: &str,
-    cancel: CancellationToken,
-    result: &mut ExtractionResult,
-) -> Vec<ReviewItem> {
-    let decisions = match run_forced_tool(
-        core,
-        descriptor,
-        review_system_prompt(),
-        review_message(&items),
-        resolve_memories_tool(),
-        cancel,
-    )
-    .await
-    {
-        Ok(args) => parse_decisions(args.as_ref(), &items),
-        Err(e) => {
-            log::warn!(
-                "memory duplicate review ({RESOLVE_MEMORIES_TOOL}) failed; storing as new: {e}"
-            );
-            vec![Decision::New; items.len()]
-        }
-    };
-    let mut rewritten: HashMap<String, String> = HashMap::new();
-    let mut again = Vec::new();
-    for (item, decision) in items.into_iter().zip(decisions) {
-        let now = now_ms();
-        match decision {
-            Decision::Update { id, .. } if rewritten.contains_key(&id) => again.push(item),
-            Decision::Same { id } => match user.touch_memory(&id, now) {
-                Ok(()) => result.deduped += 1,
-                Err(e) => log::warn!("memory extraction: touch failed: {e}"),
-            },
-            Decision::Update { id, content } => {
-                let vector = match embed_one(embedder.clone(), content.clone()).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        log::warn!("memory extraction: embedding an update failed: {e}");
-                        continue;
-                    }
-                };
-                let updated = user
-                    .update_memory_content(&id, &content, &vector, model)
-                    .and_then(|_| user.touch_memory(&id, now));
-                match updated {
-                    Ok(()) => {
-                        result.merged += 1;
+                Decision::Update { id, content } => {
+                    let vector = match embed_one(self.embedder.clone(), content.clone()).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            log::warn!("memory extraction: embedding an update failed: {e}");
+                            continue;
+                        }
+                    };
+                    let merged = result.merged;
+                    let learned = Learned::Detail {
+                        id: &id,
+                        content: &content,
+                        embedding: &vector,
+                    };
+                    self.store(learned, &mut result.merged)?;
+                    if result.merged > merged {
                         rewritten.insert(id, content);
                     }
-                    Err(e) => log::warn!("memory extraction: update failed: {e}"),
                 }
+                Decision::New => self.add(&item.candidate, &item.vector, &mut result.added)?,
             }
-            Decision::New => add_candidate(
-                user,
-                model,
-                &item.candidate,
-                &item.vector,
-                conversation_id,
-                result,
-            ),
         }
-    }
-    for neighbor in again.iter_mut().flat_map(|item| &mut item.neighbors) {
-        if let Some(content) = rewritten.get(&neighbor.memory.id) {
-            neighbor.memory.content = content.clone();
+        for neighbor in again.iter_mut().flat_map(|item| &mut item.neighbors) {
+            if let Some(content) = rewritten.get(&neighbor.memory.id) {
+                neighbor.memory.content = content.clone();
+            }
         }
+        Ok(again)
     }
-    again
 }
 
 #[cfg(test)]

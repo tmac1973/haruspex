@@ -58,4 +58,4 @@ One limit: finding facts in a chat is done by the model that Chat uses. With the
 
 ## Turn memory off
 
-Untick Settings → Memory → **Carry facts and preferences from one conversation into the next**. Nothing new is remembered or recalled, and the incognito button disappears. Stored memories are kept until you delete them.
+Untick Settings → Memory → **Carry facts and preferences from one conversation into the next**. Nothing new is remembered or recalled, and the incognito button disappears. If Haruspex is reading a chat at that moment, it saves nothing more from it; making a chat incognito or deleting it does the same for that chat. Stored memories are kept until you delete them.

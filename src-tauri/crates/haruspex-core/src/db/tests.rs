@@ -2318,6 +2318,32 @@ fn memory_cursor_of_a_missing_conversation_reads_as_disabled() {
 }
 
 #[test]
+fn a_chat_that_is_incognito_or_gone_stores_no_memory() {
+    let db = test_db();
+    let user = db.user();
+    user.create_conversation("conv-1", "Chat").unwrap();
+    let vector = blend(0.0);
+    let learned = || Learned::New {
+        content: "Speaks French.",
+        category: "fact",
+        embedding: &vector,
+    };
+    let store = |id: &str| user.store_from_chat(id, learned(), MODEL, 1_000).unwrap();
+
+    user.set_memory_enabled("conv-1", false).unwrap();
+    assert!(!store("conv-1"));
+    assert!(!store("conv-gone"));
+    assert_eq!(user.count_memories().unwrap(), 0);
+
+    user.set_memory_enabled("conv-1", true).unwrap();
+    assert!(store("conv-1"));
+    let all = user.list_memories(0, 10, None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].source_conversation_id.as_deref(), Some("conv-1"));
+    assert_eq!(all[0].origin, "extracted");
+}
+
+#[test]
 fn memory_enabled_flag_persists_both_ways() {
     let db = test_db();
     db.user().create_conversation("conv-1", "Chat").unwrap();

@@ -52,7 +52,12 @@ struct TableEmbedder {
     rows: Vec<(&'static str, Vec<f32>)>,
     present: AtomicBool,
     calls: AtomicUsize,
+    /// Run once, when a text that contains the key is embedded.
+    during: Mutex<Option<(&'static str, Switch)>>,
 }
+
+/// Something that happens while a pass is under way.
+type Switch = Box<dyn FnOnce() + Send>;
 
 impl TableEmbedder {
     fn new(rows: Vec<(&'static str, Vec<f32>)>) -> Arc<Self> {
@@ -60,6 +65,7 @@ impl TableEmbedder {
             rows,
             present: AtomicBool::new(true),
             calls: AtomicUsize::new(0),
+            during: Mutex::default(),
         })
     }
 
@@ -77,6 +83,14 @@ impl MemoryEmbedder for TableEmbedder {
     }
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let switch = self
+            .during
+            .lock()
+            .unwrap()
+            .take_if(|(key, _)| texts.iter().any(|t| t.contains(*key)));
+        if let Some((_, switch)) = switch {
+            switch();
+        }
         texts
             .iter()
             .map(|t| {
@@ -748,6 +762,153 @@ async fn a_model_that_fails_midway_leaves_the_chat_to_read_again() {
     }
 }
 
+/// When, in a pass, memory is switched off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum During {
+    Extraction,
+    EmbeddingAFact,
+    Review,
+    EmbeddingARewrite,
+}
+
+/// How memory is switched off for a chat.
+#[derive(Clone, Copy, Debug)]
+enum Off {
+    Setting,
+    Incognito,
+    Deleted,
+    Cancelled,
+}
+
+/// Memory switched off partway through a pass, whichever way and at whatever
+/// point: what the pass had not stored yet is not stored.
+#[tokio::test]
+async fn nothing_is_stored_once_memory_is_off() {
+    let moments = [
+        During::Extraction,
+        During::EmbeddingAFact,
+        During::Review,
+        During::EmbeddingARewrite,
+    ];
+    let ways = [Off::Setting, Off::Incognito, Off::Deleted, Off::Cancelled];
+    for (during, off) in moments
+        .into_iter()
+        .flat_map(|during| ways.map(|off| (during, off)))
+    {
+        let what = format!("{off:?} during {during:?}");
+        let candidates = if during == During::EmbeddingAFact {
+            json!([{ "content": "Speaks French fluently.", "category": "fact" }])
+        } else {
+            json!([
+                { "content": "Has a dog named Rex.", "category": "fact" },
+                { "content": "Is building Haruspex in Tauri.", "category": "project" },
+                { "content": "Deploys every Friday afternoon.", "category": "fact" }
+            ])
+        };
+        let switch: Arc<Mutex<Option<Switch>>> = Arc::default();
+        let pull = switch.clone();
+        let (base_url, recorded) = spawn_memory_llm(move |body| {
+            let reviewing = system_text(body).contains("free of duplicates");
+            if (during == During::Extraction && !reviewing)
+                || (during == During::Review && reviewing)
+            {
+                if let Some(switch) = pull.lock().unwrap().take() {
+                    switch();
+                }
+            }
+            if !reviewing {
+                return sse_tool("x1", "submit_memories", json!({ "memories": candidates }));
+            }
+            let review = last_user_text(body);
+            sse_tool(
+                "r1",
+                "resolve_memories",
+                json!({ "decisions": [
+                    { "fact": 1, "action": "update", "memory_id": shown_id(&review, "Owns a cat."),
+                      "content": "Owns a cat. Has a dog too." },
+                    { "fact": 2, "action": "new" },
+                    { "fact": 3, "action": "same",
+                      "memory_id": shown_id(&review, "Deploys on Fridays.") }
+                ]}),
+            )
+        })
+        .await;
+        let embedder = extraction_embedder();
+        let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
+        for content in [
+            "Is building Haruspex.",
+            "Deploys on Fridays.",
+            "Owns a cat.",
+        ] {
+            store(&f.user, &embedder, content, "extracted");
+        }
+        save_exchanges(&f.user, "conv-off", 2);
+        let stored = || format!("{:?}", f.user.list_memories(0, 50, None).unwrap());
+        let before = stored();
+
+        let cancel = CancellationToken::new();
+        let (db, user, token) = (f.db.clone(), f.user.clone(), cancel.clone());
+        let turn_off: Switch = Box::new(move || match off {
+            Off::Setting => put_section_value(
+                &db,
+                SettingsSection::Integrations,
+                &json!({ "memoryEnabled": false }),
+            )
+            .unwrap(),
+            Off::Incognito => user.set_memory_enabled("conv-off", false).unwrap(),
+            Off::Deleted => user.delete_conversation("conv-off").unwrap(),
+            Off::Cancelled => token.cancel(),
+        });
+        match during {
+            During::Extraction | During::Review => *switch.lock().unwrap() = Some(turn_off),
+            During::EmbeddingAFact => {
+                *embedder.during.lock().unwrap() = Some(("Speaks French", turn_off));
+            }
+            During::EmbeddingARewrite => {
+                *embedder.during.lock().unwrap() = Some(("Has a dog too", turn_off));
+            }
+        }
+
+        let result = extract_memories(
+            &f.core,
+            descriptor(base_url, 32_768),
+            None,
+            "conv-off",
+            cancel,
+        )
+        .await;
+        assert_eq!(stored(), before, "{what}");
+        // A model turn that is stopped counts as failed.
+        let skipped = match (off, during) {
+            (Off::Cancelled, During::Extraction) => ExtractionSkip::Failed,
+            _ => ExtractionSkip::Cancelled,
+        };
+        assert_eq!(
+            result,
+            ExtractionResult {
+                skipped: Some(skipped),
+                ..Default::default()
+            },
+            "{what}"
+        );
+        // Not marked as read: memory switched on again reads it then.
+        assert_eq!(
+            f.user
+                .get_memory_cursor("conv-off")
+                .unwrap()
+                .memory_extracted_to,
+            -1,
+            "{what}"
+        );
+        // Nor is the chat sent to the model again.
+        let turns = match during {
+            During::Extraction | During::EmbeddingAFact => 1,
+            During::Review | During::EmbeddingARewrite => 2,
+        };
+        assert_eq!(recorded.lock().unwrap().len(), turns, "{what}");
+    }
+}
+
 #[tokio::test]
 async fn a_failed_review_stores_the_facts_as_new() {
     let candidates =
@@ -1031,4 +1192,52 @@ async fn remember_this_is_not_offered_or_run_while_memory_is_off() {
     assert!(!tool_names(&first).contains(&"remember_this".to_string()));
     assert_eq!(f.user.count_memories().unwrap(), 0);
     assert_eq!(embedder.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn remember_this_saves_nothing_once_memory_is_off() {
+    let (base_url, recorded) = spawn_memory_llm(|body| {
+        if body["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .is_some_and(|m| m["role"] == "tool")
+        {
+            return sse_text("Memory is off.");
+        }
+        sse_tool(
+            "m1",
+            "remember_this",
+            json!({ "content": "Speaks French fluently.", "category": "fact" }),
+        )
+    })
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url, 32_768, Some(embedder.clone()));
+    let db = f.db.clone();
+    let turn_off: Switch = Box::new(move || {
+        put_section_value(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "memoryEnabled": false }),
+        )
+        .unwrap();
+    });
+    *embedder.during.lock().unwrap() = Some(("Speaks French", turn_off));
+
+    f.svc
+        .send_turn(
+            chat_request("conv-m", "Remember that I speak French"),
+            None,
+            None,
+        )
+        .unwrap();
+    wait_for_answers(&f.user, "conv-m", 1).await;
+    assert_eq!(f.user.count_memories().unwrap(), 0);
+    let told = recorded.lock().unwrap().last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"]
+        .to_string();
+    assert!(told.contains("Long-term memory is off"), "{told}");
 }

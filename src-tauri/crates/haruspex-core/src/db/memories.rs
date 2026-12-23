@@ -46,6 +46,101 @@ fn read_meta_with_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryMeta
     })
 }
 
+/// What the extraction pass has to store about one fact.
+pub enum Learned<'a> {
+    New {
+        content: &'a str,
+        category: &'a str,
+        embedding: &'a [f32],
+    },
+    /// Memory `id`, rewritten to hold a detail the fact added.
+    Detail {
+        id: &'a str,
+        content: &'a str,
+        embedding: &'a [f32],
+    },
+    /// The fact is memory `id`, seen again.
+    Repeat { id: &'a str },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_on(
+    conn: &Connection,
+    content: &str,
+    category: &str,
+    embedding: &[f32],
+    embedding_model: &str,
+    source_conversation_id: Option<&str>,
+    origin: &str,
+    now: i64,
+) -> Result<String, String> {
+    let id = format!("mem-{}-{}", now, fastrand_suffix());
+    conn.execute(
+        "INSERT INTO memories
+            (id, content, category, embedding, embedding_model,
+             source_conversation_id, origin, created_at, last_seen_at, use_count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0)",
+        params![
+            id,
+            content,
+            category,
+            encode_embedding(embedding),
+            embedding_model,
+            source_conversation_id,
+            origin,
+            now
+        ],
+    )
+    .map_err(|e| format!("Memory insert failed: {}", e))?;
+    Ok(id)
+}
+
+fn update_on(
+    conn: &Connection,
+    id: &str,
+    content: &str,
+    embedding: &[f32],
+    embedding_model: &str,
+) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            "UPDATE memories SET content = ?1, embedding = ?2, embedding_model = ?3
+             WHERE id = ?4",
+            params![content, encode_embedding(embedding), embedding_model, id],
+        )
+        .map_err(|e| format!("Memory update failed: {}", e))?;
+    Ok(n > 0)
+}
+
+fn touch_on(conn: &Connection, id: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE memories SET last_seen_at = ?1, use_count = use_count + 1 WHERE id = ?2",
+        params![now, id],
+    )
+    .map_err(|e| format!("Memory touch failed: {}", e))?;
+    Ok(())
+}
+
+fn cursor_on(conn: &Connection, conversation_id: &str) -> Result<MemoryCursor, String> {
+    conn.query_row(
+        "SELECT memory_enabled, memory_extracted_to FROM conversations WHERE id = ?1",
+        params![conversation_id],
+        |row| {
+            Ok(MemoryCursor {
+                memory_enabled: row.get::<_, i64>(0)? != 0,
+                memory_extracted_to: row.get(1)?,
+            })
+        },
+    )
+    .or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(MemoryCursor {
+            memory_enabled: false,
+            memory_extracted_to: -1,
+        }),
+        other => Err(format!("Memory cursor read failed: {}", other)),
+    })
+}
+
 impl UserDb {
     /// Store one fact. Returns its id.
     ///
@@ -63,26 +158,62 @@ impl UserDb {
         origin: &str,
         now: i64,
     ) -> Result<String, String> {
-        let id = format!("mem-{}-{}", now, fastrand_suffix());
+        insert_on(
+            &self.conn(),
+            content,
+            category,
+            embedding,
+            embedding_model,
+            source_conversation_id,
+            origin,
+            now,
+        )
+    }
+
+    /// Store what the extraction pass learned from a chat, unless that chat
+    /// is incognito or gone. The chat's switch is read under the same lock as
+    /// the write, so nothing is stored once it is off. Returns whether the
+    /// chat still had memory on.
+    pub fn store_from_chat(
+        &self,
+        conversation_id: &str,
+        learned: Learned<'_>,
+        embedding_model: &str,
+        now: i64,
+    ) -> Result<bool, String> {
         let conn = self.conn();
-        conn.execute(
-            "INSERT INTO memories
-                (id, content, category, embedding, embedding_model,
-                 source_conversation_id, origin, created_at, last_seen_at, use_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0)",
-            params![
-                id,
+        if !cursor_on(&conn, conversation_id)?.memory_enabled {
+            return Ok(false);
+        }
+        match learned {
+            Learned::New {
                 content,
                 category,
-                encode_embedding(embedding),
-                embedding_model,
-                source_conversation_id,
-                origin,
-                now
-            ],
-        )
-        .map_err(|e| format!("Memory insert failed: {}", e))?;
-        Ok(id)
+                embedding,
+            } => {
+                insert_on(
+                    &conn,
+                    content,
+                    category,
+                    embedding,
+                    embedding_model,
+                    Some(conversation_id),
+                    // The pass inferred it; remember_this is the other origin.
+                    "extracted",
+                    now,
+                )?;
+            }
+            Learned::Detail {
+                id,
+                content,
+                embedding,
+            } => {
+                update_on(&conn, id, content, embedding, embedding_model)?;
+                touch_on(&conn, id, now)?;
+            }
+            Learned::Repeat { id } => touch_on(&conn, id, now)?,
+        }
+        Ok(true)
     }
 
     pub fn count_memories(&self) -> Result<i64, String> {
@@ -151,15 +282,7 @@ impl UserDb {
         embedding: &[f32],
         embedding_model: &str,
     ) -> Result<bool, String> {
-        let conn = self.conn();
-        let n = conn
-            .execute(
-                "UPDATE memories SET content = ?1, embedding = ?2, embedding_model = ?3
-                 WHERE id = ?4",
-                params![content, encode_embedding(embedding), embedding_model, id],
-            )
-            .map_err(|e| format!("Memory update failed: {}", e))?;
-        Ok(n > 0)
+        update_on(&self.conn(), id, content, embedding, embedding_model)
     }
 
     pub fn delete_memory(&self, id: &str) -> Result<bool, String> {
@@ -266,13 +389,7 @@ impl UserDb {
     /// evidence the fact is still current, which is exactly what the recency
     /// rerank should reward.
     pub fn touch_memory(&self, id: &str, now: i64) -> Result<(), String> {
-        let conn = self.conn();
-        conn.execute(
-            "UPDATE memories SET last_seen_at = ?1, use_count = use_count + 1 WHERE id = ?2",
-            params![now, id],
-        )
-        .map_err(|e| format!("Memory touch failed: {}", e))?;
-        Ok(())
+        touch_on(&self.conn(), id, now)
     }
 
     /// Score every stored memory against `query`, keeping those at or above
@@ -392,24 +509,7 @@ impl UserDb {
     /// "process this vanished chat" is the wrong default for a privacy
     /// feature.
     pub fn get_memory_cursor(&self, conversation_id: &str) -> Result<MemoryCursor, String> {
-        let conn = self.conn();
-        conn.query_row(
-            "SELECT memory_enabled, memory_extracted_to FROM conversations WHERE id = ?1",
-            params![conversation_id],
-            |row| {
-                Ok(MemoryCursor {
-                    memory_enabled: row.get::<_, i64>(0)? != 0,
-                    memory_extracted_to: row.get(1)?,
-                })
-            },
-        )
-        .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(MemoryCursor {
-                memory_enabled: false,
-                memory_extracted_to: -1,
-            }),
-            other => Err(format!("Memory cursor read failed: {}", other)),
-        })
+        cursor_on(&self.conn(), conversation_id)
     }
 
     pub fn set_memory_enabled(&self, conversation_id: &str, enabled: bool) -> Result<(), String> {
