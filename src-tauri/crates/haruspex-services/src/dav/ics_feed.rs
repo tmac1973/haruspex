@@ -95,16 +95,11 @@ pub async fn fetch_feed(raw_url: &str, proxy: Option<&ProxyConfig>) -> Result<St
 
 /// The calendar's own name, from `X-WR-CALNAME`, when the feed gives one.
 pub fn feed_name(ics: &str) -> Option<String> {
-    let reader = ical::IcalParser::new(std::io::Cursor::new(ics.as_bytes()));
-    reader.flatten().find_map(|calendar| {
-        calendar
-            .properties
-            .into_iter()
-            .find(|p| p.name.eq_ignore_ascii_case("X-WR-CALNAME"))
-            .and_then(|p| p.value)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    })
+    super::ical::read_calendars(ics)
+        .iter()
+        .filter_map(|calendar| calendar.value("X-WR-CALNAME"))
+        .map(|name| super::vcard::unescape(name).trim().to_string())
+        .find(|name| !name.is_empty())
 }
 
 /// The host, for messages. Never the path, which is where the secret is.
@@ -170,6 +165,9 @@ mod tests {
         let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Family\r\nEND:VCALENDAR\r\n";
         assert_eq!(feed_name(ics).as_deref(), Some("Family"));
         assert_eq!(feed_name("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"), None);
+        // Escaped, and in a calendar with a line that cannot be read.
+        let ics = "BEGIN:VCALENDAR\r\nno colon\r\nX-WR-CALNAME:Sam\\, Alex\r\nEND:VCALENDAR\r\n";
+        assert_eq!(feed_name(ics).as_deref(), Some("Sam, Alex"));
     }
 
     /// Serve one HTTP response on loopback and hand back the URL.

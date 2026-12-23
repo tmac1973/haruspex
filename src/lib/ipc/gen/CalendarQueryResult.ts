@@ -6,7 +6,7 @@ import type { CalendarEvent } from "./CalendarEvent";
  */
 export type CalendarQueryResult = { events: Array<CalendarEvent>, 
 /**
- * Accounts that failed, named. The model relays these rather than
+ * Accounts and calendars that failed, named. The model relays these rather than
  * reporting an empty calendar as though it were an empty week.
  */
 problems: Array<string>, };

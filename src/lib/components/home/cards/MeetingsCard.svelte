@@ -3,9 +3,8 @@
 	import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
 	import {
 		DEFAULT_MEETING_HOURS,
-		groupOf,
+		groupMeetings,
 		type Meeting,
-		type MeetingGroup,
 		type MeetingsResult
 	} from '#lib/home/meetings.ts';
 	import { getCardError } from '#lib/home/fetchedCardState.svelte.ts';
@@ -31,13 +30,28 @@
 	});
 	const error = $derived(getCardError(card.id));
 
-	const ORDER: MeetingGroup[] = ['Now', 'Later today', 'Tomorrow', 'Later'];
-	const groups = $derived.by(() => {
-		const now = new Date();
-		const by: Partial<Record<MeetingGroup, Meeting[]>> = {};
-		for (const m of result?.events ?? []) (by[groupOf(m, now)] ??= []).push(m);
-		return ORDER.filter((g) => by[g]).map((g) => ({ name: g, events: by[g]! }));
+	// Meetings start and end while the card is open, and a reading that can't
+	// be renewed stays on it.
+	let now = $state(new Date());
+	$effect(() => {
+		const timer = setInterval(() => (now = new Date()), 60_000);
+		return () => clearInterval(timer);
 	});
+
+	/** One invitation has the same UID in every calendar that holds it, so
+	 *  repeats are numbered to keep each row's key its own. */
+	function keyed(events: Meeting[]): { key: string; m: Meeting }[] {
+		const seen: Record<string, number> = {};
+		return events.map((m) => {
+			const id = JSON.stringify([m.accountId, m.uid, m.start]);
+			seen[id] = (seen[id] ?? 0) + 1;
+			return { key: `${id}${seen[id]}`, m };
+		});
+	}
+
+	const groups = $derived(
+		groupMeetings(result?.events ?? [], now).map((g) => ({ ...g, events: keyed(g.events) }))
+	);
 
 	function time(m: Meeting): string {
 		if (m.allDay) return 'All day';
@@ -51,16 +65,16 @@
 	<p class="error" title={error}>{error}</p>
 {/if}
 {#if result}
-	{#each result.problems as problem (problem)}
+	{#each result.problems as problem, i (i)}
 		<p class="error" title={problem}>{problem}</p>
 	{/each}
-	{#if groups.length === 0}
+	{#if groups.length === 0 && !error}
 		<p class="muted">Nothing in the next {hours} hours.</p>
 	{/if}
 	{#each groups as group (group.name)}
 		<h4>{group.name}</h4>
 		<ul>
-			{#each group.events as m (m.uid + m.start)}
+			{#each group.events as { key, m } (key)}
 				<li>
 					<div class="text">
 						<span class="title">{m.summary || '(no title)'}</span>
