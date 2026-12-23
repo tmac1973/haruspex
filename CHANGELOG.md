@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.3.4](https://github.com/tmac1973/haruspex/compare/v0.3.3...v0.3.4) (2026-12-23)
+
+
+### Features
+
+* **code:** make sprites and preview pages from a browser ([#2074](https://github.com/tmac1973/haruspex/issues/2074)) ([b8bbf88](https://github.com/tmac1973/haruspex/commit/b8bbf882f543348fa1bbcb56cf43439346fae12c)), refs [#2073](https://github.com/tmac1973/haruspex/issues/2073)
+* **code:** switch textures and sprites off per session in Extras ([#2061](https://github.com/tmac1973/haruspex/issues/2061)) ([d9af20f](https://github.com/tmac1973/haruspex/commit/d9af20f0ebbcf15c48039857c5ee5f15930e1748))
+* **textures:** an expression layer over inputs that always tile ([#2069](https://github.com/tmac1973/haruspex/issues/2069)) ([ff033a8](https://github.com/tmac1973/haruspex/commit/ff033a886de69a252745d8967f7716a3fec75126))
+* **textures:** mix layers, natural ground, and a check for spots that repeat ([#2067](https://github.com/tmac1973/haruspex/issues/2067)) ([5ce0bd8](https://github.com/tmac1973/haruspex/commit/5ce0bd8836049adf1dbce606465c3cb6b61a8423))
+* **textures:** presets, small edits, and the recipe guide on request ([#2064](https://github.com/tmac1973/haruspex/issues/2064)) ([26adde5](https://github.com/tmac1973/haruspex/commit/26adde52109f677c9c0e7d75426fe08f957d4a00))
+* **textures:** smooth materials with PBR maps for 3D models ([#2070](https://github.com/tmac1973/haruspex/issues/2070)) ([66304d4](https://github.com/tmac1973/haruspex/commit/66304d49674d0e1a328895a58fa84bd981e5632e))
+
+
+### Bug Fixes
+
+* **agent:** follow the response token settings and stop claiming a spent tool budget ([#2066](https://github.com/tmac1973/haruspex/issues/2066)) ([55561dd](https://github.com/tmac1973/haruspex/commit/55561ddbbb7712c70848308478b085786a5805df))
+* **agent:** keep your request, summarise long chats and finish cut answers ([#2109](https://github.com/tmac1973/haruspex/issues/2109)) ([80d7efd](https://github.com/tmac1973/haruspex/commit/80d7efda723d952697b7813711e7a8c4625b12ad))
+* **backup:** keep folders a failed restore had not moved ([#2090](https://github.com/tmac1973/haruspex/issues/2090)) ([649cf1d](https://github.com/tmac1973/haruspex/commit/649cf1d48306d97f104a9584f69814752b1a1167))
+* **backup:** make backups whole, private and safe to restore ([#2105](https://github.com/tmac1973/haruspex/issues/2105)) ([9d10fde](https://github.com/tmac1973/haruspex/commit/9d10fde2217cb26544c421399d47c85f447ddfa1))
+* **chat:** keep audio off another computer's chat, and cancel only the caller's memory passes ([#2117](https://github.com/tmac1973/haruspex/issues/2117)) ([ca282e7](https://github.com/tmac1973/haruspex/commit/ca282e71cdf78f7e66fe3682a4d38688c56094c8))
+* **chat:** keep history, stopped answers and prompts when turns run in core ([#2098](https://github.com/tmac1973/haruspex/issues/2098)) ([7274dee](https://github.com/tmac1973/haruspex/commit/7274dee547a08a5ac5a9e9154ab18b4aff90c9ee))
+* **chat:** tell the assistant an answer was stopped, and refuse audio it can't send ([#2111](https://github.com/tmac1973/haruspex/issues/2111)) ([3277ac4](https://github.com/tmac1973/haruspex/commit/3277ac42ce4242cc6f447605eee6a47fe1419163))
+* **code:** count every pull request check, and let Auto-fix retry ([#2099](https://github.com/tmac1973/haruspex/issues/2099)) ([bbbbd24](https://github.com/tmac1973/haruspex/commit/bbbbd24ea7382a4ef16f1e303187c5326fec0733))
+* **code:** grey out sprites in a browser, and close Extras on Escape ([#2072](https://github.com/tmac1973/haruspex/issues/2072)) ([f314b65](https://github.com/tmac1973/haruspex/commit/f314b65aabc15d17e4e5f93fed77bc1cd7bd7bf3))
+* **code:** keep work in a kept worktree, and count auto-fix turns that push nothing ([#2115](https://github.com/tmac1973/haruspex/issues/2115)) ([b9bd12d](https://github.com/tmac1973/haruspex/commit/b9bd12d43c6df24622ceefad852913f5f4438913)), refs [#2100](https://github.com/tmac1973/haruspex/issues/2100)
+* **code:** keep your own commits, edits and files when Haruspex uses git ([#2093](https://github.com/tmac1973/haruspex/issues/2093)) ([5a8d544](https://github.com/tmac1973/haruspex/commit/5a8d544e07ac912b719fac1201634df5b3c8e93f))
+* **code:** show what Claude calls cost in a session's meter ([#2063](https://github.com/tmac1973/haruspex/issues/2063)) ([be58e16](https://github.com/tmac1973/haruspex/commit/be58e16fd6e4afcdb8a631e7cf5a9bd74abbcc49))
+* **dav:** show running, all-day and unreadable calendar entries ([#2097](https://github.com/tmac1973/haruspex/issues/2097)) ([5ca7d04](https://github.com/tmac1973/haruspex/commit/5ca7d042ddfc5401db0cecf7ac6bcc0ea31af8a1))
+* **db:** keep memories, chat search and pictures right, and empty Trash on the server ([#2108](https://github.com/tmac1973/haruspex/issues/2108)) ([5aa75a3](https://github.com/tmac1973/haruspex/commit/5aa75a3970996f471d59b45ae2b8577f0976dd8d))
+* **email:** keep all of a message when reading, listing, searching and sending ([#2096](https://github.com/tmac1973/haruspex/issues/2096)) ([64e0824](https://github.com/tmac1973/haruspex/commit/64e08244bbd9b10b7b690c62e1e4dff0b51be9c1))
+* follow other computers' sessions again, and test the whole workspace on macOS and Windows ([#2119](https://github.com/tmac1973/haruspex/issues/2119)) ([cb90635](https://github.com/tmac1973/haruspex/commit/cb90635873e4e744db724124ab781918909a673e))
+* **inference:** give Claude 5.6 models the refusal fallback and medium effort ([#2065](https://github.com/tmac1973/haruspex/issues/2065)) ([bdff34d](https://github.com/tmac1973/haruspex/commit/bdff34d96340fd003f3801016eb6446c01f48932))
+* **inference:** send a saved server's key with a session's own model ([#2060](https://github.com/tmac1973/haruspex/issues/2060)) ([ef0f813](https://github.com/tmac1973/haruspex/commit/ef0f8135f75d189877084292beb692022398d3ed))
+* **jobs:** keep runs from hanging, and queue them by the guide's rules ([#2092](https://github.com/tmac1973/haruspex/issues/2092)) ([7a18105](https://github.com/tmac1973/haruspex/commit/7a1810542a5e1e7f5decebe783c6b82690e22797))
+* **jobs:** keep the materials a 3D models request names ([#2071](https://github.com/tmac1973/haruspex/issues/2071)) ([f9969d8](https://github.com/tmac1973/haruspex/commit/f9969d81482b1bd936dc744ac628e42903343db4))
+* **memory:** save nothing more once memory is off ([#2113](https://github.com/tmac1973/haruspex/issues/2113)) ([f9f89d7](https://github.com/tmac1973/haruspex/commit/f9f89d758a0a523c0e19af8689ce34a2cc218795))
+* **models:** keep a model picked from the models folder, and let stuck downloads finish or stop ([#2091](https://github.com/tmac1973/haruspex/issues/2091)) ([bbe03d6](https://github.com/tmac1973/haruspex/commit/bbe03d6d5e61523fab3c198b777a7e3d2ab698c3))
+* **notebooks:** keep every value when importing and exporting ([#2101](https://github.com/tmac1973/haruspex/issues/2101)) ([b0923da](https://github.com/tmac1973/haruspex/commit/b0923da6759bde900af4bc07f27d5f55a00a2de6))
+* **notebooks:** keep typing and agent changes when both edit a card ([#2103](https://github.com/tmac1973/haruspex/issues/2103)) ([0476b37](https://github.com/tmac1973/haruspex/commit/0476b374df748edcd5ca7eaffac5704c0734675c))
+* **remote:** keep every turn, song and setting a browser touches ([#2104](https://github.com/tmac1973/haruspex/issues/2104)) ([38b0054](https://github.com/tmac1973/haruspex/commit/38b00540f5a5379b90ac79d58ed852097a9ce0fe))
+* **server:** end access from other computers when it is turned off ([#2114](https://github.com/tmac1973/haruspex/issues/2114)) ([d95a5c4](https://github.com/tmac1973/haruspex/commit/d95a5c4f707a36c7a2c069235e93c88a3ef96b5a))
+* **server:** end access when it is taken away, and keep it until then ([#2095](https://github.com/tmac1973/haruspex/issues/2095)) ([7105e62](https://github.com/tmac1973/haruspex/commit/7105e629d9802458ee1aa7fe7099f454335874ad))
+* **server:** take an imported user away again when their secrets can't be saved ([#2116](https://github.com/tmac1973/haruspex/issues/2116)) ([f6523ee](https://github.com/tmac1973/haruspex/commit/f6523ee61ff9292a0e28e698e5c2bdb0d01fdc89)), refs [#2106](https://github.com/tmac1973/haruspex/issues/2106)
+* test video holds with the bundled ffmpeg, and pack real sidecars from a worktree ([#2122](https://github.com/tmac1973/haruspex/issues/2122)) ([8560660](https://github.com/tmac1973/haruspex/commit/85606601fb4d9510291ca44656e6f971cc1bb24f))
+* **tools:** ask before python runs and before chat replaces a file ([#2107](https://github.com/tmac1973/haruspex/issues/2107)) ([9279cbc](https://github.com/tmac1973/haruspex/commit/9279cbca3453f76da72d3e7acc56cb5bfed20b31))
+* **tools:** make allow once cover one python run and refuse a blind second rewrite ([#2112](https://github.com/tmac1973/haruspex/issues/2112)) ([953e31f](https://github.com/tmac1973/haruspex/commit/953e31f89c8d8380d2fb7bc8428e2b72f35e82cf)), refs [#2078](https://github.com/tmac1973/haruspex/issues/2078)
+* **video:** mute the right part of a sped-up clip, and exact holds and captions ([#2102](https://github.com/tmac1973/haruspex/issues/2102)) ([a6f6b86](https://github.com/tmac1973/haruspex/commit/a6f6b86f310d540d0771704362209c71e1f27908))
+
 ## [0.3.3](https://github.com/tmac1973/haruspex/compare/v0.3.2...v0.3.3) (2026-12-22)
 
 
