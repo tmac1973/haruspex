@@ -88,6 +88,9 @@
 		addNote: (text) => source.addLocalNote(text)
 	};
 
+	/** Why an edit or a retry was refused: the chat is busy, or showed an old version. */
+	const NOT_CUT = 'Check the latest messages, then try again.';
+
 	/** Single send path for the button, Enter, and voice — folds in any
 	 *  attached images and clears the composer. While this conversation's
 	 *  turn runs, the store queues the message as steering for its next step. */
@@ -110,9 +113,7 @@
 		}
 		if (editing) {
 			if (!(await source.rewind(editing.index))) {
-				showToast("Couldn't edit that message. Wait for the reply to finish, then send again.", {
-					kind: 'error'
-				});
+				showToast(`Couldn't edit that message. ${NOT_CUT}`, { kind: 'error' });
 				return;
 			}
 			editing = null;
@@ -324,6 +325,7 @@
 	/** Retry: cut the last answer and run its turn again. */
 	async function retryAnswer(index: number) {
 		if (await source.rewind(index)) await source.retryLastTurn();
+		else showToast(`Couldn't retry that answer. ${NOT_CUT}`, { kind: 'error' });
 	}
 
 	const turnBusy = $derived(isGenerating || isCompacting || queuedForStartup);

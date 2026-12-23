@@ -27,6 +27,18 @@ describe('splitPassword', () => {
 		});
 	});
 
+	it.each([
+		['50%off', '50%off'],
+		['100%', '100%'],
+		['a%20b%', 'a b%'],
+		['%ff', '%ff']
+	])('keeps a percent sign that starts no escape: %s', (typed, password) => {
+		expect(splitPassword(`http://bob:${typed}@proxy:3128`)).toEqual({
+			url: 'http://bob@proxy:3128',
+			password
+		});
+	});
+
 	it('leaves a URL without one, or not a URL, alone', () => {
 		expect(splitPassword('http://proxy:3128')).toEqual({ url: 'http://proxy:3128', password: '' });
 		expect(splitPassword('not a url')).toEqual({ url: 'not a url', password: '' });
