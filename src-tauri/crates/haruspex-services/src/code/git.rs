@@ -434,20 +434,24 @@ pub async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
 
 /// [`status`] in `place`. A WSL session's `repo_root` is a Linux path.
 pub async fn status_in(place: &Place, dir: &str) -> Result<Option<GitStatus>, String> {
+    status_with(place, dir, &[]).await
+}
+
+/// [`status_in`], with more flags for `git status`.
+async fn status_with(
+    place: &Place,
+    dir: &str,
+    flags: &[&str],
+) -> Result<Option<GitStatus>, String> {
     if !place.available().await {
         return Ok(None);
     }
     let Some((top, common, git_dir)) = locate(place, dir).await? else {
         return Ok(None);
     };
-    let out = run_ok(
-        place,
-        &top,
-        &["status", "--porcelain=v2", "--branch", "-z"],
-        GIT_TIMEOUT,
-        false,
-    )
-    .await?;
+    let mut args = vec!["status", "--porcelain=v2", "--branch", "-z"];
+    args.extend(flags);
+    let out = run_ok(place, &top, &args, GIT_TIMEOUT, false).await?;
     let mut st = parse_status(&out);
     st.linked_worktree = !place.same(&common, &git_dir);
     st.default_branch = default_branch(place, &top).await;
@@ -631,6 +635,44 @@ async fn branch_exists(place: &Place, dir: &str, branch: &str) -> Result<bool, S
     .ok)
 }
 
+/// Can no new branch be called `branch`: it exists, or it is the folder of
+/// one that does (`session/login` leaves no room for `session`)?
+async fn branch_taken(place: &Place, dir: &str, branch: &str) -> Result<bool, String> {
+    let r = format!("refs/heads/{branch}");
+    let out = run_ok(
+        place,
+        dir,
+        &["for-each-ref", "--count=1", "--format=%(refname)", &r],
+        GIT_TIMEOUT,
+        false,
+    )
+    .await?;
+    Ok(!out.trim().is_empty())
+}
+
+/// Is the commit checked out at `dir` on a branch or a tag, here or on a
+/// remote? Refs of the worktree's own (`refs/bisect/…`) don't count: they go
+/// with it.
+async fn head_is_kept(place: &Place, dir: &str) -> Result<bool, String> {
+    let out = run_ok(
+        place,
+        dir,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains=HEAD",
+            "refs/heads/",
+            "refs/remotes/",
+            "refs/tags/",
+        ],
+        GIT_TIMEOUT,
+        false,
+    )
+    .await?;
+    Ok(!out.trim().is_empty())
+}
+
 /// A branch name from a fork's title: lower-case letters, digits and dashes.
 pub fn slug(title: &str) -> String {
     let mut out = String::new();
@@ -701,8 +743,7 @@ pub async fn add_fork_worktree_in(
     let base = slug(title);
     let mut branch = base.clone();
     let mut n = 1;
-    while branch_exists(place, &top, &branch).await?
-        || place.exists(&place.join(&base_dir, &branch))
+    while branch_taken(place, &top, &branch).await? || place.exists(&place.join(&base_dir, &branch))
     {
         n += 1;
         branch = format!("{base}-{n}");
@@ -741,8 +782,8 @@ pub async fn add_fork_worktree_in(
 }
 
 /// Remove the linked worktree at `path`, but only when it has no
-/// uncommitted or untracked files. The branch stays, so committed work is
-/// never lost. A folder that is already gone counts as removed (and its
+/// uncommitted or untracked files, and no commits that are on no branch. The
+/// branch stays, so committed work is never lost. A folder that is already gone counts as removed (and its
 /// entry is pruned).
 #[cfg(test)]
 pub async fn remove_worktree(path: &Path) -> Result<WorktreeRemoval, String> {
@@ -759,7 +800,8 @@ pub async fn remove_worktree_in(place: &Place, path: &str) -> Result<WorktreeRem
         remove_empty_worktrees_dir(place, path);
         return Ok(WorktreeRemoval::Removed);
     }
-    let Some(st) = status_in(place, path).await? else {
+    // Asked for by flag: `status.showUntrackedFiles=no` would hide them.
+    let Some(st) = status_with(place, path, &["--untracked-files=normal"]).await? else {
         return Ok(WorktreeRemoval::Kept {
             reason: "it is not a git worktree.".to_string(),
         });
@@ -774,16 +816,22 @@ pub async fn remove_worktree_in(place: &Place, path: &str) -> Result<WorktreeRem
             reason: "it has uncommitted changes.".to_string(),
         });
     }
+    if st.branch.is_none() && !head_is_kept(place, path).await? {
+        return Ok(WorktreeRemoval::Kept {
+            reason: "it has commits that are on no branch.".to_string(),
+        });
+    }
     let Some((_, common, _)) = locate(place, path).await? else {
         return Ok(WorktreeRemoval::Kept {
             reason: "it is not a git worktree.".to_string(),
         });
     };
-    // Run from the main repository: a worktree can't remove itself from inside.
-    let main = place.parent(&common).unwrap_or(common);
+    // Run from the shared git folder: a worktree can't remove itself from
+    // inside, and the main checkout isn't always that folder's parent (a
+    // submodule's is in `<super>/.git/modules`).
     match run_ok(
         place,
-        &main,
+        &common,
         &["worktree", "remove", path],
         GIT_TIMEOUT,
         true,
@@ -829,10 +877,9 @@ pub async fn discard_fork_worktree(wt: &ForkWorktree) {
 pub async fn discard_worktree(wt: &WorktreeMade) {
     let place = &wt.place;
     if let Ok(Some((_, common, _))) = locate(place, &wt.path).await {
-        let main = place.parent(&common).unwrap_or(common);
         let _ = run(
             place,
-            &main,
+            &common,
             &["worktree", "remove", "--force", &wt.path],
             GIT_TIMEOUT,
             true,
@@ -840,7 +887,7 @@ pub async fn discard_worktree(wt: &WorktreeMade) {
         .await;
         let _ = run(
             place,
-            &main,
+            &common,
             &["branch", "-D", &wt.branch],
             GIT_TIMEOUT,
             true,
@@ -1213,5 +1260,81 @@ mod tests {
     async fn a_fork_worktree_outside_a_repo_is_refused() {
         let dir = temp_dir("wt_norepo");
         assert!(add_fork_worktree(&dir, "x").await.is_err());
+    }
+
+    /// `super/lib`: a submodule, whose git folder is `super/.git/modules/lib`.
+    fn submodule(name: &str) -> (crate::test_util::TestDir, PathBuf) {
+        let (base, proj) = repo(name);
+        let sup = base.join("super");
+        std::fs::create_dir_all(&sup).unwrap();
+        git(&sup, &["init", "-q", "-b", "main"]);
+        let url = proj.to_string_lossy().into_owned();
+        let add = ["submodule", "add", "-q", &url, "lib"];
+        git(
+            &sup,
+            &[&["-c", "protocol.file.allow=always"], &add[..]].concat(),
+        );
+        let lib = sup.join("lib");
+        (base, lib)
+    }
+
+    #[tokio::test]
+    async fn a_submodules_worktree_is_removed_and_discarded() {
+        let (_base, lib) = submodule("wt_submodule");
+        let wt = add_fork_worktree(&lib, "one").await.unwrap();
+        assert_eq!(
+            remove_worktree(&wt.path).await.unwrap(),
+            WorktreeRemoval::Removed
+        );
+        assert!(!wt.path.exists());
+
+        let wt = add_fork_worktree(&lib, "two").await.unwrap();
+        discard_fork_worktree(&wt).await;
+        assert!(!wt.path.exists());
+        assert!(!branches(&lib).await.unwrap().contains(&"two".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_worktree_with_commits_on_no_branch_is_kept() {
+        let (_base, proj) = repo("wt_detached");
+        let wt = add_fork_worktree(&proj, "fork").await.unwrap();
+        git(&wt.path, &["switch", "-q", "--detach"]);
+        std::fs::write(wt.path.join("a.txt"), "work\n").unwrap();
+        git(&wt.path, &["commit", "-qam", "work"]);
+        assert_eq!(
+            remove_worktree(&wt.path).await.unwrap(),
+            WorktreeRemoval::Kept {
+                reason: "it has commits that are on no branch.".into()
+            }
+        );
+        assert!(wt.path.exists());
+
+        // On a branch, the commit outlives the worktree.
+        git(&wt.path, &["branch", "saved"]);
+        assert_eq!(
+            remove_worktree(&wt.path).await.unwrap(),
+            WorktreeRemoval::Removed
+        );
+    }
+
+    #[tokio::test]
+    async fn an_untracked_file_keeps_a_worktree_when_git_hides_them() {
+        let (_base, proj) = repo("wt_hidden");
+        git(&proj, &["config", "status.showUntrackedFiles", "no"]);
+        let wt = add_fork_worktree(&proj, "fork").await.unwrap();
+        std::fs::write(wt.path.join("notes.md"), "x").unwrap();
+        assert!(matches!(
+            remove_worktree(&wt.path).await.unwrap(),
+            WorktreeRemoval::Kept { .. }
+        ));
+        assert!(wt.path.join("notes.md").exists());
+    }
+
+    #[tokio::test]
+    async fn a_branch_folder_of_the_forks_name_counts_as_taken() {
+        let (_base, proj) = repo("wt_prefix");
+        git(&proj, &["branch", "session/login"]);
+        let wt = add_fork_worktree(&proj, "session").await.unwrap();
+        assert_eq!(wt.branch, "session-2");
     }
 }
