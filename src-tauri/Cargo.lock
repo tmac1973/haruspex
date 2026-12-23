@@ -3813,6 +3813,7 @@ dependencies = [
  "futures-util",
  "haruspex-core",
  "hyper-util",
+ "iana-time-zone",
  "ical",
  "if-addrs",
  "image",

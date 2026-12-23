@@ -27,7 +27,7 @@
 
 use super::client::DavClient;
 use super::discovery::AddressBook;
-use super::vcard::{parse_contacts, Contact, ContactSource};
+use super::vcard::{digits, parse_contacts, Contact, ContactSource};
 
 /// A REPORT asking for every card with its data.
 ///
@@ -146,8 +146,8 @@ fn sort_key(contact: &Contact) -> (String, String) {
 /// Find the one contact an identifier names.
 ///
 /// Tried in order of how specific each is: the UID a previous search returned,
-/// then an exact email, then an exact name, then a substring of the name. The
-/// ladder exists because a model passes back whatever it has — usually the name
+/// then an exact email, then a phone number, then an exact name, then a
+/// substring of the name. The ladder exists because a model passes back whatever it has — usually the name
 /// the *user* said, not the id it was given.
 pub fn find(contacts: &[Contact], identifier: &str) -> Option<Contact> {
     let needle = identifier.trim().to_lowercase();
@@ -158,8 +158,35 @@ pub fn find(contacts: &[Contact], identifier: &str) -> Option<Contact> {
 
     by(&|c| c.uid.to_lowercase() == needle)
         .or_else(|| by(&|c| c.emails.iter().any(|e| e.value.to_lowercase() == needle)))
+        .or_else(|| by_phone(contacts, &needle))
         .or_else(|| by(&|c| c.full_name.to_lowercase() == needle))
         .or_else(|| by(&|c| c.full_name.to_lowercase().contains(&needle)))
+}
+
+/// The fewest digits that name one person's phone without its country code.
+const LOCAL_NUMBER_DIGITS: usize = 7;
+
+/// Find a contact by phone number, however either side punctuates it.
+///
+/// The whole number first. Then one that ends the other, because a card says
+/// `+44 161 496 0000` and people say `0161 496 0000`.
+fn by_phone(contacts: &[Contact], identifier: &str) -> Option<Contact> {
+    let wanted = digits(identifier);
+    if wanted.is_empty() || identifier.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    let find = |same: &dyn Fn(&str) -> bool| {
+        contacts
+            .iter()
+            .find(|c| c.phones.iter().any(|p| same(&digits(&p.value))))
+            .cloned()
+    };
+    let ends = |long: &str, short: &str| {
+        let short = short.trim_start_matches('0');
+        short.len() >= LOCAL_NUMBER_DIGITS && long.ends_with(short)
+    };
+    find(&|have| have == wanted)
+        .or_else(|| find(&|have| ends(have, &wanted) || ends(&wanted, have)))
 }
 
 #[cfg(test)]
@@ -225,6 +252,26 @@ mod tests {
     fn a_partial_name_still_finds_someone() {
         // The model passes back whatever the user said.
         assert_eq!(find(&people(), "turing").unwrap().uid, "uid-2");
+    }
+
+    #[test]
+    fn a_phone_number_finds_its_owner_however_it_is_written() {
+        let mut all = people();
+        let phone = |value: &str| TypedValue {
+            kind: None,
+            value: value.into(),
+        };
+        all[0].phones = vec![phone("+1 (555) 123-4567")];
+        all[1].phones = vec![phone("+44 161 496 0000"), phone("4567")];
+        let uid = |id: &str| find(&all, id).map(|c| c.uid);
+        for number in ["+1 (555) 123-4567", "5551234567", "555-123-4567"] {
+            assert_eq!(uid(number).as_deref(), Some("uid-1"), "{number}");
+        }
+        assert_eq!(uid("0161 496 0000").as_deref(), Some("uid-2"));
+        // A short number is only ever a whole one, and a word is not a number.
+        assert_eq!(uid("4567").as_deref(), Some("uid-2"));
+        assert_eq!(uid("567"), None);
+        assert_eq!(uid("agent 4567"), None);
     }
 
     #[test]
