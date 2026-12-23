@@ -211,7 +211,8 @@ describe('Auto-fix', () => {
 	it('switches and takes through Rust', async () => {
 		route({
 			code_pr_set_auto_fix: { ...row(), auto_fix: true },
-			code_pr_take_fix: { kind: 'nothing' }
+			code_pr_take_fix: { kind: 'nothing' },
+			code_pr_fix_ended: null
 		});
 		const pr = new SessionPr('s1');
 		await pr.setAutoFix(true);
@@ -221,6 +222,8 @@ describe('Auto-fix', () => {
 			sessionId: 's1',
 			maxTries: 4
 		});
+		await pr.fixEnded();
+		expect(vi.mocked(invoke)).toHaveBeenCalledWith('code_pr_fix_ended', { sessionId: 's1' });
 	});
 });
 

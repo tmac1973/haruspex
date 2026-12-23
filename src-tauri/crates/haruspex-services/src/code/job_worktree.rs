@@ -14,11 +14,11 @@
 
 use super::checkout::github_repo;
 use super::git::{
-    locate, remove_empty_worktrees_dir, run, run_ok, worktrees_dir, Place, GIT_TIMEOUT,
+    has_work, locate, remove_empty_worktrees_dir, run, run_ok, worktrees_dir, Place, GIT_TIMEOUT,
     WORKTREE_TIMEOUT,
 };
 use super::subtask_git::{
-    link_dependencies, locate_repo, remove_link, require_git, DEPENDENCY_DIRS,
+    link_dependencies, links_at, locate_repo, remove_link, require_git, DEPENDENCY_DIRS,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -476,6 +476,21 @@ pub async fn remove_in(place: &Place, path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// [`remove_in`], unless the worktree has work in it that would go too (see
+/// [`has_work`]; the dependency links made with it don't count). False when
+/// it was kept.
+pub async fn remove_if_unused_in(place: &Place, path: &str) -> Result<bool, String> {
+    check_job_path(place, path)?;
+    if place.exists(path) {
+        require_git(place).await?;
+        if has_work(place, path, &links_at(place, path).await).await? {
+            return Ok(false);
+        }
+    }
+    remove_in(place, path).await?;
+    Ok(true)
+}
+
 /// Every URL a push to origin goes to, after the user's URL rewrites.
 async fn push_urls(place: &Place, top: &str) -> Result<Vec<String>, String> {
     let out = run_ok(
@@ -721,6 +736,10 @@ impl haruspex_core::job_worktree::JobWorktreeHost for OsJobWorktreeHost {
 
     async fn remove(&self, path: &str) -> Result<(), String> {
         remove_in(&Place::new(None), path).await
+    }
+
+    async fn remove_if_unused(&self, path: &str) -> Result<bool, String> {
+        remove_if_unused_in(&Place::new(None), path).await
     }
 }
 
@@ -1023,6 +1042,68 @@ mod tests {
         assert!(!git_out(&r.proj, &["worktree", "list"]).contains("haruspex-"));
         // Removing it again is fine.
         remove_in(&Place::Host, &wt.path).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worktree_with_work_in_it_is_kept_and_its_branch_gets_a_stand_in() {
+        let r = repo("jwt_used");
+        let detach = |dir: &Path| git(dir, &["checkout", "-q", "--detach"]);
+        // (what someone did there, whether it is still there)
+        type Work<'a> = &'a dyn Fn(&Path);
+        let works: [(&str, Work); 3] = [
+            ("edit", &|dir| {
+                std::fs::write(dir.join("a.txt"), "mine\n").unwrap()
+            }),
+            ("new-file", &|dir| {
+                std::fs::write(dir.join("mine.txt"), "mine\n").unwrap()
+            }),
+            ("loose-commit", &|dir| {
+                detach(dir);
+                commit(dir, "mine.txt", "mine");
+            }),
+        ];
+        for (key, work) in works {
+            let branch = "haruspex/issue-7";
+            let wt = on_branch(&r, key, branch, "origin/main").await;
+            let path = PathBuf::from(&wt.path);
+            work(&path);
+            let before = git_out(&path, &["status", "--porcelain"]);
+            assert!(!remove_if_unused_in(&Place::Host, &wt.path).await.unwrap());
+            assert_eq!(git_out(&path, &["status", "--porcelain"]), before, "{key}");
+            assert!(path.join("node_modules/pkg/index.js").exists());
+
+            if key != "loose-commit" {
+                let next = on_branch(&r, "next", branch, "origin/main").await;
+                assert_eq!(
+                    git_out(Path::new(&next.path), &["branch", "--show-current"]),
+                    "haruspex/issue-7-local-1"
+                );
+                remove_in(&Place::Host, &next.path).await.unwrap();
+            }
+            remove_in(&Place::Host, &wt.path).await.unwrap();
+        }
+    }
+
+    /// The dependency links and the request's notes are Haruspex's own, and
+    /// commits on a branch outlive the worktree.
+    #[tokio::test]
+    async fn a_worktree_with_no_work_in_it_is_removed() {
+        let r = repo("jwt_unused");
+        let branch = "haruspex/issue-7";
+        let wt = on_branch(&r, "proj-7-1", branch, "origin/main").await;
+        let path = PathBuf::from(&wt.path);
+        assert!(path.join("node_modules/pkg/index.js").exists());
+        std::fs::write(path.join(REQUEST_DIR).join("plan.md"), "plan\n").unwrap();
+        commit(&path, "a.txt", "fix");
+        assert!(remove_if_unused_in(&Place::Host, &wt.path).await.unwrap());
+        assert!(!path.exists());
+        assert!(r.proj.join("node_modules/pkg/index.js").exists());
+        assert_eq!(
+            git_out(&r.proj, &["log", "-1", "--format=%s", branch]),
+            "fix"
+        );
+        // Gone already is fine.
+        assert!(remove_if_unused_in(&Place::Host, &wt.path).await.unwrap());
     }
 
     #[tokio::test]

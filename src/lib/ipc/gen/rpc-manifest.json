@@ -1506,6 +1506,15 @@
       ]
     },
     {
+      "name": "code_pr_fix_ended",
+      "args": "CodePrSessionArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodePrSessionArgs"
+      ]
+    },
+    {
       "name": "code_pr_poll_now",
       "args": "CodePrSessionArgs",
       "channel": null,

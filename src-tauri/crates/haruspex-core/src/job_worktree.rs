@@ -55,6 +55,9 @@ pub trait JobWorktreeHost: Send + Sync {
     ) -> Result<JobWorktreePush, String>;
     /// Remove the worktree at `path`. Fine when it is already gone.
     async fn remove(&self, path: &str) -> Result<(), String>;
+    /// [`Self::remove`], unless that would lose work: uncommitted or
+    /// untracked files, or commits on no branch. False when it was kept.
+    async fn remove_if_unused(&self, path: &str) -> Result<bool, String>;
 }
 
 /// The worktree key for one request: `<repo-name>-<issue>-<request id>`,

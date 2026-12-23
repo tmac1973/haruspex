@@ -282,6 +282,11 @@ struct TurnRecord {
     done: tokio::sync::watch::Receiver<bool>,
 }
 
+/// Whether a turn's `error` says it was stopped, rather than that it failed.
+pub(crate) fn was_stopped(error: &str) -> bool {
+    error.to_lowercase().contains("cancel")
+}
+
 impl TurnRecord {
     fn outcome(&self) -> CodeTurnOutcome {
         let end = self.end.lock_or_recover().clone();
@@ -511,6 +516,16 @@ impl CodeTurnService {
             .lock_or_recover()
             .get(session_id)
             .is_some_and(|r| r.turn_id == turn_id)
+    }
+
+    /// Whether the latest turn `session_id` has had is over because someone
+    /// stopped it.
+    pub fn last_turn_stopped(&self, session_id: &str) -> bool {
+        self.turns
+            .lock_or_recover()
+            .get(session_id)
+            .and_then(|r| r.end.lock_or_recover().as_ref()?.error.clone())
+            .is_some_and(|e| was_stopped(&e))
     }
 
     pub fn steer_turn(&self, session_id: &str, message: String) -> bool {

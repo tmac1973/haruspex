@@ -11,7 +11,7 @@ use super::commands::{
     api_for, find, link, origin_repo, session_place, set_auto_fix, set_auto_merge,
 };
 use super::fix::{take_fix, FixTake};
-use super::watch::{mcp_for, PrHost};
+use super::watch::{mcp_for, try_again, PrHost};
 use super::PrApiFactory;
 use crate::code::git;
 use crate::db::{CodeSessionPr, CodeSessionPrPatch};
@@ -214,6 +214,16 @@ pub async fn take(
         (host.sink)(&scope).changed(&saved, None);
     }
     Ok(take)
+}
+
+/// An Auto-fix turn in the session ended, and nobody stopped it: look at the
+/// PR now, and count what is still wrong as another try.
+pub fn fix_ended(host: &PrHost, user: Option<&str>, session_id: &str) -> Result<(), String> {
+    let scope = host.scopes.get(user)?;
+    if try_again(&scope.db, session_id)? {
+        host.watcher.nudge();
+    }
+    Ok(())
 }
 
 /// Stop watching the session's PR and forget it.

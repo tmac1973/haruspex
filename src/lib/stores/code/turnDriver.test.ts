@@ -352,10 +352,16 @@ describe('runSessionTurn', () => {
 
 describe('flushPrEventsOn', () => {
 	const row = { auto_fix: true, pending: [{ kind: 'ci' }] };
+	const pr = () => ({
+		loaded: Promise.resolve(),
+		row,
+		afterTurn: vi.fn(),
+		fixEnded: vi.fn(async () => {})
+	});
 
 	it("opens an Auto-fix turn with Auto-fix's message", async () => {
 		mocks.takeAutoFix.mockResolvedValue('CI failed: fix it');
-		const h = host({ pr: { loaded: Promise.resolve(), row, afterTurn: vi.fn() } });
+		const h = host({ pr: pr() });
 		await flushPrEventsOn(h);
 		expect(mocks.buildCallbacks.mock.calls[0][3]).toBe(true);
 		expect(h.messages[0]).toEqual({ role: 'user', content: 'CI failed: fix it' });
@@ -382,15 +388,35 @@ describe('flushPrEventsOn', () => {
 		expect(mocks.runLive).not.toHaveBeenCalled();
 	});
 
-	it('steers a turn that started while it took them', async () => {
-		const h = host({ pr: { loaded: Promise.resolve(), row } });
+	it('says when its turn has ended, but not one the user stopped', async () => {
+		mocks.takeAutoFix.mockResolvedValue('CI failed: fix it');
+		const h = host({ pr: pr() });
+		await flushPrEventsOn(h);
+		expect(h.pr.fixEnded).toHaveBeenCalledTimes(1);
+
+		mocks.runLive.mockResolvedValue(answered({ outcome: 'aborted', added: [] }));
+		const stopped = host({ pr: pr() });
+		await flushPrEventsOn(stopped);
+		expect(stopped.pr.fixEnded).not.toHaveBeenCalled();
+	});
+
+	it('steers a turn that started while it took them, and waits for its end', async () => {
+		let end = () => {};
+		const h = host({
+			pr: pr(),
+			turnDone: new Promise<void>((resolve) => (end = resolve))
+		});
 		mocks.takeAutoFix.mockImplementation(async () => {
 			h.status = 'running';
 			return 'CI failed: fix it';
 		});
-		await flushPrEventsOn(h);
-		expect(h.steering).toEqual([{ text: 'CI failed: fix it', images: [] }]);
+		const flushed = flushPrEventsOn(h);
+		await vi.waitFor(() => expect(h.steering).toEqual([{ text: 'CI failed: fix it', images: [] }]));
 		expect(mocks.runLive).not.toHaveBeenCalled();
+		expect(h.pr.fixEnded).not.toHaveBeenCalled();
+		end();
+		await flushed;
+		expect(h.pr.fixEnded).toHaveBeenCalledTimes(1);
 	});
 });
 

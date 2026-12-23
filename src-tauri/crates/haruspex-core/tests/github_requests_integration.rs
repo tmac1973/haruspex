@@ -208,6 +208,8 @@ struct FakeGit {
     branches: Mutex<Vec<(String, String)>>,
     /// `(branch, issue, base ref, repo)` of every push.
     pushes: Mutex<Vec<(String, i64, String, String)>>,
+    /// The request branches in use here.
+    local: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -226,7 +228,7 @@ impl JobWorktreeHost for FakeGit {
             path,
             default_branch: "main".into(),
             remote_haruspex_branches: Vec::new(),
-            local_haruspex_branches: Vec::new(),
+            local_haruspex_branches: self.local.lock().unwrap().clone(),
             warning: None,
         })
     }
@@ -260,6 +262,17 @@ impl JobWorktreeHost for FakeGit {
         let _ = std::fs::remove_dir_all(path);
         self.made.lock().unwrap().insert(path.into(), false);
         Ok(())
+    }
+
+    /// Any file but the request's own is someone's work.
+    async fn remove_if_unused(&self, path: &str) -> Result<bool, String> {
+        let used = std::fs::read_dir(path)
+            .unwrap()
+            .any(|e| e.unwrap().file_name() != ".haruspex-request");
+        if !used {
+            self.remove(path).await?;
+        }
+        Ok(!used)
     }
 }
 
@@ -895,4 +908,73 @@ async fn a_coding_run_still_going_is_waited_for_and_a_failed_one_fails_the_fix()
         note.contains("Couldn't finish: the coding run failed: the build broke"),
         "{note}"
     );
+}
+
+/// A failed follow-up kept its worktree on the pull request's branch, and
+/// `/haruspex fix` was asked again. The kept row's id and its worktree.
+async fn follow_up_after_a_failure(s: &Setup) -> (i64, PathBuf) {
+    let (id, worktree) = fixing_row(s, "failed", Some("the build broke"));
+    s.h.user
+        .github_request_update(
+            id,
+            &GitHubRequestPatch {
+                state: Some("failed".into()),
+                pr_number: Some(42),
+                pr_url: Some("https://github.com/o/r/pull/42".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    s.git.local.lock().unwrap().push("haruspex/issue-7".into());
+    s.gh.add(OWNER, "/haruspex fix try again", now() + 1_000);
+    (id, worktree)
+}
+
+/// Stop the coding run a request started, so the test leaves nothing going.
+async fn stop_coding_run(s: &Setup, row: &GitHubRequestRow) {
+    let runs = s.h.user.list_job_runs(row.chained_job_id.unwrap()).unwrap();
+    s.h.runner.cancel_run(None, runs[0].id);
+    wait_for_run(&s.h.user, runs[0].id).await;
+}
+
+#[tokio::test]
+async fn a_follow_up_keeps_a_kept_worktree_someone_worked_in() {
+    let (s, _) = fix_setup(vec![Reply::Text(PLAN.into())], 0).await;
+    let (id, worktree) = follow_up_after_a_failure(&s).await;
+    std::fs::write(worktree.join("mine.txt"), "my edit").unwrap();
+
+    let run = run_job(&s.h, s.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(worktree.join("mine.txt").exists(), "the edit is kept");
+    let kept = s.h.user.github_request_get(id).unwrap().unwrap();
+    assert_eq!(
+        kept.worktree.as_deref(),
+        Some(&*worktree.to_string_lossy()),
+        "the card still opens it"
+    );
+    let log = run.steps[1].output.clone().unwrap();
+    assert!(log.contains(&*worktree.to_string_lossy()), "{log}");
+    // The follow-up goes on, in a worktree of its own.
+    let row = rows(&s).pop().unwrap();
+    assert_eq!(row.state, "fixing", "{:?}", row.reason);
+    assert_eq!(row.branch.as_deref(), Some("haruspex/issue-7"));
+    assert_ne!(row.worktree, kept.worktree);
+    stop_coding_run(&s, &row).await;
+}
+
+#[tokio::test]
+async fn a_follow_up_removes_a_kept_worktree_with_nothing_in_it() {
+    let (s, _) = fix_setup(vec![Reply::Text(PLAN.into())], 0).await;
+    let (id, worktree) = follow_up_after_a_failure(&s).await;
+
+    let run = run_job(&s.h, s.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(!worktree.exists());
+    let old = s.h.user.github_request_get(id).unwrap().unwrap();
+    assert_eq!(old.worktree, None);
+    let row = rows(&s).pop().unwrap();
+    assert_eq!(row.state, "fixing", "{:?}", row.reason);
+    stop_coding_run(&s, &row).await;
 }

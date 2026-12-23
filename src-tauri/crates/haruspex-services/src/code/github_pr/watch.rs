@@ -69,6 +69,9 @@ pub struct WatchMemory {
     pub conflict_head: String,
     /// Comment ids seen, newest last.
     pub comment_ids: Vec<String>,
+    /// An Auto-fix turn has ended since the last poll: what is still wrong is
+    /// another try, though it isn't news.
+    pub retry: bool,
 }
 
 impl WatchMemory {
@@ -157,6 +160,7 @@ pub fn diff(prev: &WatchMemory, now: &PrSnapshot, me: &str) -> (Vec<PrEvent>, Wa
             _ => prev.conflict_head.clone(),
         },
         comment_ids,
+        retry: false,
     };
     (events, memory)
 }
@@ -312,7 +316,7 @@ pub async fn poll_one(
     };
 
     let prev = WatchMemory::from_row(&row);
-    let (events, memory) = diff(&prev, &snap, &row.login);
+    let (events, mut memory) = diff(&prev, &snap, &row.login);
     let changed = !events.is_empty() || prev.head_sha != snap.head_sha;
     let quiet_since = if changed {
         now
@@ -321,7 +325,6 @@ pub async fn poll_one(
     };
     let next = later(now, next_delay(&snap, quiet_since, now));
     let base = CodeSessionPrPatch {
-        seen: Some(serde_json::to_value(&memory).unwrap_or_default()),
         quiet_since: Some(Some(rfc3339(quiet_since))),
         next_poll_at: Some(Some(rfc3339(next))),
         ..Default::default()
@@ -333,7 +336,8 @@ pub async fn poll_one(
             snapshot: Some(snap.clone()),
             ..base
         };
-        auto_fix_after(cur, &events, &prev, &snap, &mut patch);
+        auto_fix_after(cur, &events, &prev, &snap, &mut memory, &mut patch);
+        patch.seen = Some(serde_json::to_value(&memory).unwrap_or_default());
         (patch, ())
     });
     let saved = match edited {
@@ -354,12 +358,13 @@ pub async fn poll_one(
 
 /// Auto-fix's part of a poll, onto `patch`: hold the new events while it
 /// is on, drop held ones that went away, and stop on a merged or closed PR.
-/// `prev` is what was seen before this poll.
+/// `prev` is what was seen before this poll, `memory` what is kept of it.
 fn auto_fix_after(
     cur: &CodeSessionPr,
     events: &[PrEvent],
     prev: &WatchMemory,
     snap: &PrSnapshot,
+    memory: &mut WatchMemory,
     patch: &mut CodeSessionPrPatch,
 ) {
     if snap.state != PrState::Open {
@@ -375,6 +380,17 @@ fn auto_fix_after(
     if cur.auto_fix {
         for e in events {
             autofix::hold(&mut pending, e);
+        }
+        // Read from `cur`, since the turn may have ended while this poll ran.
+        if WatchMemory::from_row(cur).retry {
+            for e in autofix::current_problems(snap) {
+                autofix::hold(&mut pending, &e);
+            }
+            // GitHub is still working out whether it conflicts: ask again
+            // when it has.
+            if snap.mergeable == Mergeable::Unknown {
+                memory.conflict_head.clear();
+            }
         }
         // A conflict is news once, but one that is still there on a new head
         // is another try, as a check that fails again is.
@@ -439,6 +455,26 @@ pub async fn poll_due(
         }
     }
     next
+}
+
+/// Have the watcher poll the session's PR on its next pass, and take what is
+/// still wrong then as another try for Auto-fix: one of its turns has ended.
+/// The next poll reads it, so that a push the turn made is seen. False when
+/// the session has no PR.
+pub fn try_again(db: &UserDb, session_id: &str) -> Result<bool, String> {
+    let edited = db.edit_code_session_pr(session_id, |cur| {
+        let memory = WatchMemory {
+            retry: true,
+            ..WatchMemory::from_row(cur)
+        };
+        let patch = CodeSessionPrPatch {
+            seen: Some(serde_json::to_value(&memory).unwrap_or_default()),
+            next_poll_at: Some(None),
+            ..Default::default()
+        };
+        (patch, ())
+    })?;
+    Ok(edited.is_some())
 }
 
 // ── The loop ────────────────────────────────────────────────────────────
@@ -1107,6 +1143,44 @@ mod tests {
             ["run", "nothing", "run", "nothing", "run", "nothing", "gave up", "nothing"]
         );
         assert!(!db.code_session_pr(&id).unwrap().unwrap().auto_fix);
+    }
+
+    /// After a turn that pushed nothing, a conflict is held again: at once, or
+    /// when GitHub has worked out that it is still there.
+    #[tokio::test]
+    async fn a_conflict_on_the_same_push_is_held_again_after_a_turn() {
+        let db = UserDb::open_in_memory();
+        let id = bound(&db, 1, None);
+        auto_fix_on(&db, &id);
+        let (api, _) = fake(Ok(snap("a", vec![])));
+        let sink: Arc<dyn PrSink> = Arc::new(Sink::default());
+        let f = factory(api.clone());
+        let mut held = Vec::new();
+        for (ended, mergeable) in [
+            (false, Mergeable::Conflicting),
+            (false, Mergeable::Conflicting),
+            (true, Mergeable::Conflicting),
+            (true, Mergeable::Unknown),
+            (false, Mergeable::Conflicting),
+            (false, Mergeable::Conflicting),
+            (true, Mergeable::Clean),
+        ] {
+            if ended {
+                assert!(try_again(&db, &id).unwrap());
+            }
+            let mut s = snap("a", vec![]);
+            s.mergeable = mergeable;
+            *api.gh.lock().unwrap() = Ok(s);
+            poll_due(&db, &f, &sink, at("2026-11-28T12:00:00Z"), true).await;
+            let row = db.code_session_pr(&id).unwrap().unwrap();
+            held.push(row.pending.len());
+            let taken = CodeSessionPrPatch {
+                pending: Some(Vec::new()),
+                ..Default::default()
+            };
+            db.patch_code_session_pr(&id, &taken).unwrap();
+        }
+        assert_eq!(held, [1, 0, 1, 0, 1, 0, 0]);
     }
 
     #[tokio::test]

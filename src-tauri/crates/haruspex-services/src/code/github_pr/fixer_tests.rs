@@ -1,6 +1,7 @@
 use super::*;
 use crate::code::github_pr::commands::set_auto_fix;
 use crate::code::github_pr::commands::tests::{check, failed, linked_in, FakeApi};
+use crate::code::github_pr::watch::poll_due;
 use crate::code::github_pr::{CheckState, PrApi};
 use haruspex_core::events::EventBus;
 
@@ -14,6 +15,8 @@ struct FakeTurns {
     answers: Mutex<Vec<NoticeEnd>>,
     runs: Mutex<Vec<Run>>,
     steered: Mutex<Vec<(String, String)>>,
+    /// The user stops every turn.
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 impl FakeTurns {
@@ -39,6 +42,10 @@ impl FixTurns for FakeTurns {
         }
         self.steered.lock().unwrap().push((session.into(), body));
         true
+    }
+
+    fn stopped(&self, _session: &str) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn policy(&self, _user: Option<&str>) -> (HashSet<String>, CommandReach) {
@@ -74,6 +81,7 @@ type Notes = Arc<Mutex<Vec<(String, String)>>>;
 
 struct Setup {
     fixer: AutoFixer,
+    factory: PrApiFactory,
     turns: Arc<FakeTurns>,
     notes: Notes,
     db: UserDb,
@@ -102,7 +110,7 @@ async fn setup(api: FakeApi) -> Setup {
     let seen = notes.clone();
     let fixer = AutoFixer::new(
         scopes,
-        factory,
+        factory.clone(),
         turns.clone(),
         Arc::new(PrWatcher::default()),
         Arc::new(move |title: &str, body: &str| {
@@ -112,6 +120,7 @@ async fn setup(api: FakeApi) -> Setup {
     .with_idle_poll(Duration::from_millis(5));
     Setup {
         fixer,
+        factory,
         turns,
         notes,
         db,
@@ -123,6 +132,26 @@ fn failing_ci() -> FakeApi {
     FakeApi {
         checks: vec![check("ci", CheckState::Failure, Some(2))],
         ..FakeApi::open()
+    }
+}
+
+struct Quiet;
+impl PrSink for Quiet {
+    fn changed(&self, _: &CodeSessionPr, _: Option<String>) {}
+    fn event(&self, _: &CodeSessionPr, _: &PrEvent) {}
+    fn pending(&self, _: &CodeSessionPr) {}
+}
+
+/// The watcher's next `n` passes over the PRs that are due, each with the
+/// turn it starts. The clock stands still, so a PR is due again only when a
+/// turn asked for it.
+async fn passes(s: &Setup, n: usize) {
+    let sink = s.fixer.sink(Arc::new(Quiet), None);
+    for _ in 0..n {
+        poll_due(&s.db, &s.factory, &sink, chrono::Utc::now(), false).await;
+        while !s.fixer.0.delivering.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 }
 
@@ -181,8 +210,13 @@ async fn it_waits_for_the_running_turn() {
 async fn a_turn_that_starts_meanwhile_is_steered() {
     let s = setup(failing_ci()).await;
     s.turns.answers.lock().unwrap().push(NoticeEnd::Busy);
-    wake(&s).await;
+    let handle = s.fixer.wake(None, s.session.clone()).unwrap();
     let turns = &s.turns;
+    while turns.steered.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    turns.set_busy(&s.session, false);
+    handle.await.unwrap();
     let steered = turns.steered.lock().unwrap().clone();
     assert_eq!(steered.len(), 1);
     assert!(steered[0].1.starts_with("[Auto-fix]"));
@@ -226,12 +260,6 @@ async fn a_fixed_check_needs_no_turn() {
 /// catch-up finds rows held from before; neither runs once stopped.
 #[tokio::test]
 async fn the_sink_and_the_catch_up_start_it() {
-    struct Quiet;
-    impl PrSink for Quiet {
-        fn changed(&self, _: &CodeSessionPr, _: Option<String>) {}
-        fn event(&self, _: &CodeSessionPr, _: &PrEvent) {}
-        fn pending(&self, _: &CodeSessionPr) {}
-    }
     let s = setup(failing_ci()).await;
     let started = s.fixer.catch_up();
     assert_eq!(started.len(), 1);
@@ -257,4 +285,32 @@ async fn the_sink_and_the_catch_up_start_it() {
     s.fixer.stop();
     s.db.patch_code_session_pr(&s.session, &patch).unwrap();
     assert!(s.fixer.catch_up().is_empty());
+}
+
+/// A turn that pushes nothing leaves the PR as it was: that is a try too, so
+/// the failure gets its other turns, and then Auto-fix gives up.
+#[tokio::test]
+async fn turns_that_push_nothing_are_tries() {
+    let s = setup(failing_ci()).await;
+    passes(&s, 6).await;
+    assert_eq!(s.turns.runs.lock().unwrap().len(), DEFAULT_TRIES as usize);
+    let notes = s.notes.lock().unwrap().clone();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].1, "Auto-fix gave up on ci after 3 tries.");
+    assert!(!s.db.code_session_pr(&s.session).unwrap().unwrap().auto_fix);
+}
+
+/// A turn the user stopped is not started again, whether Auto-fix ran it or
+/// handed its message to a turn of theirs. The next push is news as before.
+#[tokio::test]
+async fn a_stopped_turn_is_not_started_again() {
+    let s = setup(failing_ci()).await;
+    s.turns
+        .stopped
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    passes(&s, 4).await;
+    assert_eq!(s.turns.runs.lock().unwrap().len(), 1);
+    assert!(s.notes.lock().unwrap().is_empty());
+    let row = s.db.code_session_pr(&s.session).unwrap().unwrap();
+    assert!(row.auto_fix && row.pending.is_empty());
 }

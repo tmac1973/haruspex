@@ -23,7 +23,7 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-use common::sse::{spawn_scripted_llm, sse_text, sse_tool};
+use common::sse::{spawn_scripted_llm, spawn_scripted_llm_async, sse_text, sse_tool};
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -1862,6 +1862,47 @@ async fn a_notice_turn_runs_from_the_saved_thread_and_is_saved_into_it() {
         )
         .await;
     assert!(matches!(end, haruspex_core::code::NoticeEnd::Gone(_)));
+}
+
+/// Auto-fix asks after its turn whether someone stopped it.
+#[tokio::test]
+async fn a_stopped_code_turn_is_told_from_one_that_ended() {
+    let (base_url, recorded) = spawn_scripted_llm_async(|n, _| async move {
+        if n > 0 {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        (axum::http::StatusCode::OK, sse_text("Done."))
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("code.db")).unwrap());
+    let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    let id = user
+        .create_code_session(&repo_dir.path().to_string_lossy(), None, None)
+        .unwrap()
+        .id;
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = CodeTurnService::new(core);
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let run = || svc.run_notice_turn(None, &id, ("Fix it.".into(), vec![]), Default::default());
+
+    assert!(!svc.last_turn_stopped(&id), "no turn yet");
+    run().await;
+    assert!(!svc.last_turn_stopped(&id));
+
+    let stop = async {
+        while recorded.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!svc.last_turn_stopped(&id), "still running");
+        assert!(svc.cancel_turn(&id));
+    };
+    tokio::join!(run(), stop);
+    assert!(svc.last_turn_stopped(&id));
 }
 
 /// A notice turn has no window to name the session's model, so core reads

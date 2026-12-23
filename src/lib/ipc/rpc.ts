@@ -443,6 +443,9 @@ export const rpc = {
 	code_pr_find(args: CodePrFindArgs): Promise<CodeSessionPr | null> {
 		return callRpc<CodeSessionPr | null>(IPC.code_pr_find, { ...args });
 	},
+	code_pr_fix_ended(args: CodePrSessionArgs): Promise<void> {
+		return callRpc<void>(IPC.code_pr_fix_ended, { ...args });
+	},
 	code_pr_get(args: CodePrSessionArgs): Promise<CodeSessionPr | null> {
 		return callRpc<CodeSessionPr | null>(IPC.code_pr_get, { ...args });
 	},

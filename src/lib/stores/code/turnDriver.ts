@@ -196,8 +196,12 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 		host.flushing = false;
 	}
 	if (!content) return;
-	if (host.busy) steerOrQueue(host, { text: content, images: [] });
-	else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
+	if (host.busy) {
+		steerOrQueue(host, { text: content, images: [] });
+		await host.turnDone;
+	} else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
+	// A turn the user stopped is theirs to go on with.
+	if (!host.noticesHeld) await host.pr.fixEnded();
 }
 
 /**

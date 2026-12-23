@@ -1824,6 +1824,7 @@ mod tests {
         }
         // The window or the server's Auto-fix takes what it holds, once.
         assert!(!names.contains(&"code_pr_take_fix"));
+        assert!(!names.contains(&"code_pr_fix_ended"));
     }
 
     #[test]
