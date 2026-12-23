@@ -4,7 +4,7 @@ The Mac and the Windows PC are your own machines, and tests run as **you**, in
 your session. Your Haruspex data is never touched:
 
 - the `unit` suite never launches the app;
-- the UI suites (phase 14) will run a test build with its own app identifier,
+- the UI suites run a test build with its own app identifier,
   `com.haruspex.app.e2e`, so it keeps its data in its own folder.
 
 There are two ways to run tests on them. They share one lock
@@ -16,12 +16,14 @@ There are two ways to run tests on them. They share one lock
   - `unit` runs over SSH, so the machine can be locked or nobody signed in.
   - UI suites run on your desktop, so you must be logged in and unlocked, and
     windows will pop up while they run.
-- **From GitHub:** a self-hosted Actions runner, for the nightly live suite
-  and `gh workflow run` on pushed code (`plan/misc_futures/` phase 14).
+- **From GitHub:** a self-hosted Actions runner, for a nightly live suite.
+  No workflow uses it yet (`plan/misc_futures/` phase 14).
 
 Suites:
 
-- `unit`, what CI runs: both machines.
+- `unit`, the frontend and Rust checks CI runs on Linux: both machines. It
+  tests the whole Rust workspace, which CI's own `windows` and `macos` jobs
+  don't: they test the app without its crates.
 - `e2e-app`, the real-app tests (`e2e/app/`): both machines. On the Mac the
   test build carries its own WebDriver, since Apple ships none for its web
   view.
@@ -36,9 +38,9 @@ Suites:
 - `live`: not written yet; it says so.
 
 These machines are separate from CI's hosted `windows` and `macos` jobs.
-Those compile and unit-test on GitHub's machines, and run only on a PR
-labelled `windows-ci` / `macos-ci`, on a manual dispatch, and after a merge
-to main.
+Those compile the app and run its unit tests on GitHub's machines, and run
+only on a PR labelled `windows-ci` / `macos-ci`, on a manual dispatch, and
+after a merge to main.
 
 ## Setup: one script per machine, run once, as yourself
 
@@ -89,8 +91,8 @@ Linux box (`haruspex-mac`, `haruspex-win`). Then, from Linux:
 **The runner runs workflow code as you,** with your files and signed-in
 tools. Only code in this repo reaches it:
 
-- Only `nightly.yml` will use the `haruspex-live` label, and it has no
-  `pull_request` trigger.
+- No workflow uses the `haruspex-live` label yet. The planned `nightly.yml`
+  is to be the only one, with no `pull_request` trigger.
 - No outside contributor's PR runs any workflow until you approve it. The
   fork-PR approval policy is `all_external_contributors`.
 

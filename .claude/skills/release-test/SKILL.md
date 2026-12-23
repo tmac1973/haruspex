@@ -22,15 +22,23 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
   the last runs on main: `gh run list --branch main --limit 12`. A failing
   `Platforms` run is the first thing to look into.
 - Open an issue, `Release test: <version>`, with a checklist of the stages
-  below; tick boxes and add comments as you go.
+  below; tick boxes and add comments as you go. Close it when the release is
+  published and stage 4 is done; if an older one is still open, ask Tim.
 - In the worktree: `npm ci`; sidecars from the main checkout with
-  `cp -as <main checkout>/src-tauri/binaries/. src-tauri/binaries/`;
+  `cp -asf <main checkout>/src-tauri/binaries/. src-tauri/binaries/`. The
+  `-f` matters: without it the placeholders `ci-placeholder-sidecars.sh` left
+  (10-byte files) stay, and look like broken sidecars later.
   `npx playwright install chromium chromium-headless-shell` if a run says the
   browser is missing. If port 1430 is taken (another worktree's preview),
   change `APP_PORT` in `playwright.config.ts` for the run and put it back.
 - The test machines' node must satisfy every dev dependency's `engines`
   (`npm ci` stops on EBADENGINE): `brew upgrade node@22` on the Mac,
   `winget install --id OpenJS.NodeJS.LTS --version <v>` on Windows.
+- **Room on the test machines.** A workspace build takes tens of GB. Look
+  first (`df -h ~` on the Mac, `Get-PSDrive C` on Windows). When it is short,
+  delete old build folders only: `~/.haruspex-test/cache/target*` on both, and
+  `src-tauri/target` in the checkouts on Windows. Check no suite is running
+  (`~/.haruspex-test/busy`). The next build is then a cold one.
 - **An installed Haruspex on a test machine** holds port 8765 with its own
   model server, and the e2e app rightly won't kill a server that isn't its
   own: Mac `smoke` says "the app never started its model server" and Windows
@@ -43,9 +51,14 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
 - **The Mac's screen must be unlocked** for `mac e2e-app`: behind the lock
   screen WebKit stops the page's timers, so the suite refuses to start. Ask
   Tim to unlock it; never type a password.
-- **A private display.** Everything below runs headless. With `Xvfb` installed
-  there is nothing to do. Without it (Tim's KDE box), start a virtual KWin
-  and put an `Xvfb` stand-in on `PATH` that runs a rootful Xwayland inside it:
+- **A private session.** `private-session.sh` in this folder runs a command on
+  a display, D-Bus session, network and home folders of its own, so Tim's
+  running Haruspex and desktop aren't touched. Use it for everything that runs
+  on the fake model. It needs `kwin_wayland` and `Xwayland`, not `Xvfb`.
+- **A display for the live passes.** They need the network, so they can't use
+  that script. With `Xvfb` installed there is nothing to do. Without it, start
+  a virtual KWin and put an `Xvfb` stand-in on `PATH` that runs a rootful
+  Xwayland inside it:
 
   ```bash
   env -u DISPLAY WAYLAND_DISPLAY= kwin_wayland --virtual --no-lockscreen \
@@ -54,27 +67,49 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
   exec env WAYLAND_DISPLAY=wl-hx-live Xwayland "$1" -nolisten tcp -geometry 1400x900
   ```
 
-  The wdio suite needs the app on that display too: run it as
-  `kwin_wayland --virtual … --exit-with-session "npm run e2e:app"` with
-  `DISPLAY` unset and `GDK_BACKEND=wayland`.
-
 ## 1. Automated suites
 
-Start the remote ones first, in the background; they take 10–25 minutes.
+Start the remote ones first, in the background; they take 10–25 minutes, and
+about twice that after the build folders were cleared. `P` is
+`.claude/skills/release-test/private-session.sh`.
 
-| Where   | Command                                                                                                                | Covers                                                                                                                                                                            |
-| ------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux   | `npm run check`, `lint`, `format:check`, `test`; `cargo fmt --check`, `clippy --all-targets -D warnings`, `cargo test` | what CI runs                                                                                                                                                                      |
-| Linux   | `CI=1 npx playwright test`                                                                                             | UI flows (screenshots run only in CI's container)                                                                                                                                 |
-| Linux   | `npm run e2e:app:build`, then `npm run e2e:app` on the private display                                                 | the real app, sidecars stubbed                                                                                                                                                    |
-| Linux   | `PATH=$SCRATCH/bin:$PATH node scripts/drive/selftest.mjs`                                                              | the driver, against the fake model                                                                                                                                                |
-| Windows | `scripts/ci-runner/remote-test.sh windows unit`, then `windows e2e-app`                                                | the same, in WebView2                                                                                                                                                             |
-| Mac     | `scripts/ci-runner/remote-test.sh mac unit`, then `mac smoke`, then `mac e2e-app`                                      | unit; the app launches and starts its model server, and after a `kill -9` a relaunch clears the orphan; the real-app tests in WKWebView (the e2e build carries its own WebDriver) |
+| Where   | Command                                                                           | Covers                                                                                                                                                                            |
+| ------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `npm run check`, `lint`, `format:check`, `test`                                   | the frontend, as CI does                                                                                                                                                          |
+| Linux   | the Rust commands and small checks below                                          | the app and its three crates, as CI does                                                                                                                                          |
+| Linux   | `CI=1 npx playwright test`                                                        | UI flows (screenshots run only in CI's container)                                                                                                                                 |
+| Linux   | `npm run e2e:app:build`, then `$P npm run e2e:app`                                | the real app, sidecars stubbed                                                                                                                                                    |
+| Linux   | `$P node scripts/drive/selftest.mjs`                                              | the driver, against the fake model                                                                                                                                                |
+| Linux   | `$P npm run drive -- peers-check`                                                 | two apps, one following the other as another computer; CI doesn't run it                                                                                                          |
+| Windows | `scripts/ci-runner/remote-test.sh windows unit`, then `windows e2e-app`           | the same, in WebView2                                                                                                                                                             |
+| Windows | `scripts/ci-runner/remote-test.sh windows sandbox`                                | the Python sandbox's AppContainer; needs Tim signed in, and no other suite runs these tests                                                                                       |
+| Mac     | `scripts/ci-runner/remote-test.sh mac unit`, then `mac smoke`, then `mac e2e-app` | unit; the app launches and starts its model server, and after a `kill -9` a relaunch clears the orphan; the real-app tests in WKWebView (the e2e build carries its own WebDriver) |
+
+The Rust commands run from `src-tauri/`. Without `--workspace` cargo tests the
+app alone, which leaves out most of the tests:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+The small checks run from the repo root:
+
+```bash
+node scripts/check-ipc.mjs && node scripts/check-constants.mjs
+node scripts/check-sidecar-coverage.mjs && node scripts/check-rust-cycles.mjs
+node scripts/build-guide.mjs $SCRATCH/guide && node scripts/build-showcase.mjs $SCRATCH/showcase
+scripts/export-ipc-types.sh && git diff --exit-code -- src/lib/ipc
+```
+
+A test count far below the last pass's is a failure too: a suite that finds
+nothing passes. The `Platforms` workflow doesn't use `--workspace`, so the
+test machines are the only place the crates' tests run on Windows and macOS.
 
 `remote-test.sh` sends the working tree as it is, uncommitted changes
-included, so a fix can be tested on all three before it is pushed. The
-machines run their installed copies of `scripts/ci-runner/agent/*`: after
-changing one, `scp` it to `~/.haruspex-test/` on that machine.
+included, so a fix can be tested on all three before it is pushed. It sends
+`scripts/ci-runner/agent/*` too, so a changed suite needs no copying by hand.
 `E2E_SPEC=<name> scripts/ci-runner/remote-test.sh <host> e2e-app` reruns one
 spec (`e2e/app/specs/<name>.e2e.mjs`): a spec that fails in the full run but
 passes alone is a race worth an issue, not a pass. On the Mac, `sidecar.e2e`
@@ -159,6 +194,28 @@ counts from 1. For anything else (a list row, a checkbox by its label),
 `window-exec main "(() => { … })()"`: WebDriver's script runs as a function
 body, so a bare `const` at the top is refused.
 
+### haruspex-server
+
+The server has users, a web client and backups of its own, and no suite
+drives it live. `server-check.mjs` in this folder does, on a scratch data
+folder and port 8790 (Tim's app has 8788):
+
+```bash
+npm run build && (cd src-tauri && cargo build -p haruspex-server)
+node .claude/skills/release-test/server-check.mjs --base-url http://compute:3000 --model <id>
+```
+
+It checks sign-in, a chat turn, that one user can't see another's chats, the
+refusals for someone who isn't an admin, the audit log, and a backup and
+restore. A model the server lists may still not load; the script says so.
+
+Then the page by hand: add `--keep`, open the address it prints in
+Playwright's Chromium with `ignoreHTTPSErrors` (the browser pane refuses the
+certificate), sign in as each user, and send a Chat and a Code prompt. Stop
+the pid it prints and delete its folder afterwards. Don't save an API key
+there: a server run on Tim's desktop puts it in the real keychain, under
+`com.haruspex.server`.
+
 ## 3. Packaging
 
 `npm run tauri build` on Linux with the real sidecars, with the Release
@@ -180,15 +237,48 @@ open Settings → Video editing, check all three tools say **bundled**, and
 render `scripts/fixtures/qtblend-smoke.mlt` with the installed melt through
 `video_render` or `scripts/media-smoke.sh` pointed at `/usr`. On mactest and
 wintest, after the Release workflow, the same from the installed app.
-Installers for Windows and macOS are built by the Release workflow from the
-tag; they can't be checked before it.
 
-## 4. Report
+The server's tarball and image, from the same sidecars (`docs/server.md`):
+
+```bash
+npm run build && scripts/package-server.sh --version <version> --out $SCRATCH/dist
+scripts/server-image.sh $SCRATCH/dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz --tag hx-release-test
+```
+
+Start both and open the page. `install.sh` changes the system, so it needs a
+VM or Tim.
+
+## 4. After the Release workflow
+
+The Windows and macOS installers exist only once the Release workflow has
+built them, as a draft release. Before it is published, on wintest and
+mactest (ask Tim before replacing an installed Haruspex):
+
+- Install the real package. Windows: the installer and the installed
+  `haruspex.exe` are signed (`Get-AuthenticodeSignature`). Mac: it opens with
+  no Gatekeeper refusal (`spctl -a -vv /Applications/Haruspex.app`).
+- Settings → Video editing says **bundled** for all three tools.
+- A Code session's `check_3d` returns pictures.
+- Settings → Remote control: the pairing link opens the web client from
+  another computer, and a reload of `/chat` still shows the app.
+- The hand-test issue's Mac and Windows boxes that the release touches.
+
+After it is published:
+
+- Update from the previous version with the notice in the window (Windows,
+  Mac, AppImage).
+- `aur`, `server-image` and `pages` run on `released`, so not for a
+  pre-release until it is promoted. Check that they passed.
+
+Editing the draft through the API detaches its tag unless the request also
+sends `tag_name`: send it each time, and check the tag before publishing.
+
+## 5. Report
 
 - Fix what you can in a PR (CI-only failures, harness bugs). Ask before
   committing or pushing.
-- A comment on the release-test issue: a table of stages with pass/fail and
-  evidence, the bugs found (filed as issues, or fixed in the PR), and what
-  still needs Tim — at least: the Mac UI, screen capture, voice, image
+- A comment on the release-test issue: a table of stages with pass/fail,
+  evidence and test counts; the bugs found (filed as issues, or fixed in the
+  PR); and what still needs Tim — at least: the Mac UI, screen capture, voice, image
   generation on his ComfyUI, mail and calendar, local inference on a real
   GPU, and anything left in the hand-test issue.
