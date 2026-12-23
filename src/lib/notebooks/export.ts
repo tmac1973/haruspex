@@ -25,6 +25,7 @@ import { imageDimensions } from '#lib/slides/images.ts';
 import { bytesToBase64 } from '#lib/utils/base64.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { escapeMarkdown } from '#lib/utils/markdownEscape.ts';
 import { allRows } from '#lib/notebooks/tableRows.ts';
 import { chartImages, type ChartImages } from '#lib/notebooks/chartExport.ts';
 
@@ -112,6 +113,29 @@ ${body}
 `;
 }
 
+/**
+ * `markdown` with each picture `images` lacks (one from the web, or one that
+ * couldn't be read) as its name, linked to its web address: the document
+ * writers place only pictures they are given.
+ */
+async function nameMissingPictures(
+	markdown: string,
+	images: Map<string, SlideImage>
+): Promise<string> {
+	const { lex, placedImages } = await import('#lib/documents/content.ts');
+	return lex(markdown)
+		.map((block) =>
+			placedImages([block])
+				.filter((img) => !images.has(img.href))
+				.reduce((raw, img) => {
+					const name = `[Picture: ${img.text || 'untitled'}]`;
+					const link = /^https?:/i.test(img.href) ? `(<${img.href}>)` : '';
+					return raw.replace(img.raw, () => name + link);
+				}, block.raw)
+		)
+		.join('');
+}
+
 const lines = (s: string) => s.split(/(?<=\n)/);
 const mdCell = (source: string) => ({ cell_type: 'markdown', metadata: {}, source: lines(source) });
 
@@ -135,7 +159,7 @@ function codeCell(c: NotebookCard): unknown {
 
 /** A chart card as a Markdown cell with its picture attached. */
 function chartCell(c: NotebookCard, charts: ChartImages | undefined): unknown {
-	const head = `## ${c.title || 'Chart'}\n\n`;
+	const head = `## ${escapeMarkdown(c.title || 'Chart')}\n\n`;
 	const got = charts?.get(c.id);
 	if (typeof got === 'string') return mdCell(`${head}_${got}_`);
 	if (!got?.dataUrl) return mdCell(`${head}_A chart, drawn in Haruspex._`);
@@ -148,7 +172,7 @@ function chartCell(c: NotebookCard, charts: ChartImages | undefined): unknown {
 
 /** Any other card as a Markdown cell. */
 function markdownCell(c: NotebookCard, rowsOf: (c: NotebookCard) => NotebookRow[]): unknown {
-	const head = c.title ? `## ${c.title}\n\n` : '';
+	const head = c.title ? `## ${escapeMarkdown(c.title)}\n\n` : '';
 	if (c.kind === 'text') return mdCell(head + c.body);
 	if (c.kind === 'table')
 		return mdCell(head + tableMarkdown(columnsOf(api.parseMeta(c.meta)), rowsOf(c)));
@@ -163,10 +187,10 @@ export function toIpynb(
 	rowsOf: (c: NotebookCard) => NotebookRow[],
 	charts?: ChartImages
 ): string {
-	const cells: unknown[] = [mdCell(`# ${detail.notebook.title}`)];
+	const cells: unknown[] = [mdCell(`# ${escapeMarkdown(detail.notebook.title)}`)];
 	for (const c of detail.cards) {
 		if (c.kind === 'python') {
-			if (c.title) cells.push(mdCell(`## ${c.title}`));
+			if (c.title) cells.push(mdCell(`## ${escapeMarkdown(c.title)}`));
 			cells.push(codeCell(c));
 		} else if (c.kind === 'chart') {
 			cells.push(chartCell(c, charts));
@@ -269,12 +293,13 @@ async function buildDocument(
 	format: 'pdf' | 'docx' | 'odt'
 ): Promise<Built> {
 	const ref = (f: ExportFile) => `files/${encodeURI(f.name)}`;
-	const { markdown, files } = notebookToMarkdown(detail, {
+	const { markdown: source, files } = notebookToMarkdown(detail, {
 		rowsOf,
 		charts,
 		embeddable: (f) => EMBEDDABLE.test(f.mime)
 	});
 	const images = await imagesFor(files, ref);
+	const markdown = await nameMissingPictures(source, images);
 	const { buildPdf, DEFAULT_OPTIONS } = await import('#lib/documents/pdf.ts');
 	if (format === 'pdf') {
 		const { gifToPng } = await import('#lib/documents/images.ts');

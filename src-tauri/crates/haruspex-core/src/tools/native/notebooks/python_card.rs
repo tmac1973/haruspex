@@ -40,6 +40,25 @@ pub fn sandbox_id_for(notebook_id: &str) -> String {
     format!("notebook-{notebook_id}")
 }
 
+/// Column names made unique (`Price`, `Price (2)`), as the window's
+/// `uniqueNames` does: pandas gives two of one name as a table.
+fn unique_names(names: &[&str]) -> Vec<String> {
+    let mut used: HashSet<String> = HashSet::new();
+    names
+        .iter()
+        .map(|name| {
+            let mut unique = name.to_string();
+            let mut n = 2;
+            while used.contains(&unique) || (unique != *name && names.contains(&unique.as_str())) {
+                unique = format!("{name} ({n})");
+                n += 1;
+            }
+            used.insert(unique.clone());
+            unique
+        })
+        .collect()
+}
+
 /// The notebook's tables, every row, named uniquely by card title.
 pub fn table_specs(db: &UserDb, cards: &[NotebookCard]) -> Result<Value, String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -59,9 +78,12 @@ pub fn table_specs(db: &UserDb, cards: &[NotebookCard]) -> Result<Value, String>
         } else {
             format!("{base} ({n})")
         };
-        let columns: Vec<Value> = columns_of(&card.meta)
+        let columns = columns_of(&card.meta);
+        let names = unique_names(&columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
+        let columns: Vec<Value> = columns
             .iter()
-            .map(|c| json!({ "id": c.id, "name": c.name, "type": c.kind }))
+            .zip(names)
+            .map(|(c, name)| json!({ "id": c.id, "name": name, "type": c.kind }))
             .collect();
         let mut rows = Vec::new();
         let mut offset = 0;
@@ -427,6 +449,15 @@ mod tests {
         assert_eq!(
             split_result(&format!("a{RESULT_MARK}")),
             ("a".to_string(), None)
+        );
+    }
+
+    #[test]
+    fn columns_that_share_a_name_are_numbered() {
+        // The same case is in the window's `pythonRun.test.ts`.
+        assert_eq!(
+            unique_names(&["Price", "Price", "Price (2)", "Name"]),
+            ["Price", "Price (3)", "Price (2)", "Name"]
         );
     }
 

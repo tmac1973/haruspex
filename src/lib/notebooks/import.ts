@@ -14,6 +14,7 @@ import { checklistCells } from '#lib/notebooks/checklist.ts';
 import { rowsFromCsv, writeCsv } from '#lib/notebooks/csv.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { unescapeMarkdown } from '#lib/utils/markdownEscape.ts';
 
 /** A table card from rows of text, the first its header. */
 export function tableCard(title: string, rows: string[][]): NewCard {
@@ -31,7 +32,39 @@ function cellText(cell: Tokens.TableCell): string {
 	// A cell that is only a link becomes its address, so URL columns are found.
 	const only = cell.tokens.length === 1 ? cell.tokens[0] : null;
 	if (only?.type === 'link') return (only as Tokens.Link).href;
-	return cell.text.replace(/\\\|/g, '|').trim();
+	return unescapeMarkdown(cell.text).trim();
+}
+
+const isTaskList = (t: Token): t is Tokens.List =>
+	t.type === 'list' && (t as Tokens.List).items.every((i) => i.task);
+
+/**
+ * A task list's rows, in order. A checklist has one level, so a task nested
+ * in another follows it as an item of its own; anything else under an item
+ * is its note.
+ */
+function taskRows(list: Tokens.List): string[] {
+	return list.items.flatMap((item) => {
+		const [first, ...rest] = item.tokens.filter((t) => t.type !== 'checkbox');
+		const own = first && first.type !== 'list' ? first : null;
+		const under = own ? rest : first ? [first, ...rest] : [];
+		const note = under
+			.filter((t) => !isTaskList(t))
+			.map((t) => t.raw)
+			.join('')
+			.split('\n')
+			.map((l) => l.trim())
+			.join('\n');
+		const text = (own?.raw ?? '').replace(/^\[[ xX]\]\s*/, '');
+		return [
+			checklistCells({
+				text: unescapeMarkdown(text).trim(),
+				done: !!item.checked,
+				note: unescapeMarkdown(note)
+			}),
+			...under.filter(isTaskList).flatMap(taskRows)
+		];
+	});
 }
 
 /** A notebook's title and cards from Markdown. */
@@ -46,7 +79,9 @@ export function cardsFromMarkdown(
 	let text: string[] = [];
 	const flush = () => {
 		const body = text.join('').trim();
-		if (body) cards.push({ kind: 'text', title: cardTitle, body, meta: '{}', rows: null });
+		// A heading with nothing under it is a card still to be written.
+		if (body || cardTitle)
+			cards.push({ kind: 'text', title: cardTitle, body, meta: '{}', rows: null });
 		text = [];
 		cardTitle = '';
 	};
@@ -58,14 +93,14 @@ export function cardsFromMarkdown(
 	let first = true;
 	for (const tok of tokens as Token[]) {
 		if (tok.type === 'heading' && (tok as Tokens.Heading).depth === 1 && first) {
-			title = (tok as Tokens.Heading).text.trim() || title;
+			title = unescapeMarkdown((tok as Tokens.Heading).text).trim() || title;
 			first = false;
 			continue;
 		}
 		first = false;
 		if (tok.type === 'heading' && (tok as Tokens.Heading).depth === 2) {
 			flush();
-			cardTitle = (tok as Tokens.Heading).text.trim();
+			cardTitle = unescapeMarkdown((tok as Tokens.Heading).text).trim();
 			continue;
 		}
 		if (tok.type === 'table') {
@@ -82,8 +117,7 @@ export function cardsFromMarkdown(
 			);
 			continue;
 		}
-		if (tok.type === 'list' && (tok as Tokens.List).items.every((i) => i.task)) {
-			const l = tok as Tokens.List;
+		if (isTaskList(tok)) {
 			if (text.join('').trim()) {
 				const keep = cardTitle;
 				cardTitle = '';
@@ -95,17 +129,7 @@ export function cardsFromMarkdown(
 				title: titled(),
 				body: '',
 				meta: '{}',
-				rows: l.items.map((i) => {
-					// A paragraph after the item's first is its note.
-					const [first, ...rest] = i.text.replace(/^\[[ xX]\]\s*/, '').split(/\n[ \t]*\n/);
-					const note = rest
-						.join('\n\n')
-						.split('\n')
-						.map((l) => l.trim())
-						.join('\n')
-						.trim();
-					return checklistCells({ text: first.trim(), done: !!i.checked, note });
-				})
+				rows: taskRows(tok)
 			});
 			continue;
 		}
