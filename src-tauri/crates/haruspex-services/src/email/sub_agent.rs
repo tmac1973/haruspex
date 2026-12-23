@@ -12,6 +12,7 @@
 //! `text.rs`.
 
 use super::parser::{strip_quoted_replies, NormalizedMessage};
+use super::text::starts_with_ignoring_case;
 
 /// Hard ceiling on the number of characters we hand to the
 /// summarizer. Keeps a runaway mailing-list digest from eating the
@@ -31,10 +32,22 @@ pub struct SummarizerInput {
     pub body: String,
 }
 
+/// What mail apps put before the subject of a forwarded message.
+const FORWARD_PREFIXES: &[&str] = &["fw:", "fwd:", "wg:", "tr:", "rv:"];
+
 /// Strip quoted replies and hard-truncate the body, then package
-/// the result into a `SummarizerInput`. Pure, no I/O.
+/// the result into a `SummarizerInput`. A forward keeps the message it
+/// carries: Outlook heads it as it heads a reply's quote. Pure, no I/O.
 pub fn prepare(msg: &NormalizedMessage) -> SummarizerInput {
-    let stripped = strip_quoted_replies(&msg.body);
+    let subject = msg.subject.trim();
+    let forward = FORWARD_PREFIXES
+        .iter()
+        .any(|p| starts_with_ignoring_case(subject, p));
+    let stripped = if forward {
+        msg.body.trim().to_string()
+    } else {
+        strip_quoted_replies(&msg.body)
+    };
     let body = crate::text_util::truncate_chars(
         stripped,
         SUMMARIZER_INPUT_CAP,
@@ -79,6 +92,15 @@ mod tests {
         let prepared = prepare(&msg);
         assert!(prepared.body.contains("real content"));
         assert!(!prepared.body.contains("old"));
+    }
+
+    #[test]
+    fn a_forward_keeps_the_message_under_its_note() {
+        let mut msg =
+            msg_with_body("FYI\n\n-----Original Message-----\nFrom: Bob\n\nThe rent goes up.");
+        assert_eq!(prepare(&msg).body, "FYI");
+        msg.subject = "FW: Rent".into();
+        assert!(prepare(&msg).body.contains("The rent goes up."));
     }
 
     #[test]
