@@ -154,8 +154,9 @@ fn why(e: russh_sftp::client::error::Error) -> String {
 
 /// `dir/name` on the server: `name` alone when the folder is the home one.
 pub fn remote_path(dir: &str, name: &str) -> String {
-    let dir = dir.trim().trim_end_matches('/');
-    if dir.is_empty() || dir == "." {
+    let given = dir.trim();
+    let dir = given.trim_end_matches('/');
+    if given.is_empty() || dir == "." {
         name.to_string()
     } else {
         format!("{dir}/{name}")
@@ -441,6 +442,11 @@ impl SftpRun {
         })
     }
 
+    /// The job's newest backup there, by its name.
+    pub fn newest(&self) -> Result<Option<String>, String> {
+        Ok(self.rt.block_on(names(&self.conn, &self.dir))?.pop())
+    }
+
     /// Whether a backup named `name` is there already.
     pub fn exists(&self, name: &str) -> bool {
         self.rt
@@ -482,6 +488,7 @@ mod tests {
         assert_eq!(remote_path(" . ", "b.tar.gz"), "b.tar.gz");
         assert_eq!(remote_path("backups/", "b.tar.gz"), "backups/b.tar.gz");
         assert_eq!(remote_path("/srv/b", "b.tar.gz"), "/srv/b/b.tar.gz");
+        assert_eq!(remote_path("/", "b.tar.gz"), "/b.tar.gz");
     }
 
     /// A private OpenSSH server on 127.0.0.1, serving this user, with a new

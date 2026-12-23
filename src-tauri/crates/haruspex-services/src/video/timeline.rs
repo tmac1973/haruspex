@@ -324,10 +324,119 @@ pub struct Line {
 /// Shorter than this, a stretch of speech left by a cut is a sliver, not a line.
 const MIN_LINE_SECS: f64 = 0.3;
 
+/// Pieces this close in the cut follow on from each other.
+const FOLLOWS_SECS: f64 = 0.05;
+
+/// The pieces that play some of `s`, in the cut's order, together while each
+/// carries on from the one before: later in the source, with no gap between
+/// them in the cut.
+fn runs<'a>(pieces: &[&'a Span], s: &crate::whisper::Segment) -> Vec<Vec<&'a Span>> {
+    let mut playing: Vec<&Span> = pieces
+        .iter()
+        .copied()
+        .filter(|p| s.end.min(p.source_out) > s.start.max(p.source_in))
+        .collect();
+    playing.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<Vec<&Span>> = Vec::new();
+    for p in playing {
+        let follows = |q: &&Span| {
+            p.source_in >= q.source_out - FOLLOWS_SECS
+                && p.start <= q.start + (q.source_out - q.source_in) / q.speed + FOLLOWS_SECS
+        };
+        match out.last_mut() {
+            Some(run) if run.last().is_some_and(follows) => run.push(p),
+            _ => out.push(vec![p]),
+        }
+    }
+    out
+}
+
+/// What `run` plays of `s` as one line, or `None` for a sliver or no words.
+fn line_of_words(run: &[&Span], s: &crate::whisper::Segment) -> Option<Line> {
+    // The stretch of the source a piece plays of it.
+    let part = |p: &Span| (s.start.max(p.source_in), s.end.min(p.source_out));
+    let secs = |p: &Span| part(p).1 - part(p).0;
+    if run.iter().map(|p| secs(p)).sum::<f64>() < MIN_LINE_SECS {
+        return None;
+    }
+    let cut = |p: &Span, t: f64| {
+        let (from, to) = part(p);
+        p.start + (t.clamp(from, to) - p.source_in) / p.speed
+    };
+    let mut kept = vec![false; s.words.len()];
+    let mut words = Vec::new();
+    for (k, w) in s.words.iter().enumerate() {
+        // A word belongs to the piece its middle plays in.
+        let middle = (w.start + w.end) / 2.0;
+        let piece = run
+            .iter()
+            .find(|p| (part(p).0..=part(p).1).contains(&middle));
+        if let Some(p) = piece {
+            kept[k] = true;
+            words.push(crate::whisper::Word {
+                start: cut(p, w.start),
+                end: cut(p, w.end),
+                text: w.text.clone(),
+            });
+        }
+    }
+    let text = text_of(s, &kept);
+    if text.is_empty() {
+        return None;
+    }
+    let (first, last) = (run.first()?, run.last()?);
+    let most = run.iter().max_by(|a, b| secs(a).total_cmp(&secs(b)))?;
+    Some(Line {
+        start: cut(first, s.start),
+        end: cut(last, s.end),
+        text,
+        index: most.index,
+        audio: most.audio,
+        words,
+    })
+}
+
+/// The segment's text with only its `kept` words, spaced as it was.
+fn text_of(s: &crate::whisper::Segment, kept: &[bool]) -> String {
+    if kept.iter().all(|&k| k) {
+        return s.text.clone();
+    }
+    // Where each word starts in the text; what follows it, up to the next one,
+    // goes with it.
+    let mut starts = Vec::with_capacity(s.words.len());
+    let mut at = 0;
+    for w in &s.words {
+        let word = w.text.trim();
+        let Some(found) = s.text[at..].find(word) else {
+            // Not the text's own words: the ones left, with spaces.
+            let left: Vec<&str> = s
+                .words
+                .iter()
+                .zip(kept)
+                .filter(|(_, &k)| k)
+                .map(|(w, _)| w.text.trim())
+                .collect();
+            return left.join(" ");
+        };
+        starts.push(at + found);
+        at += found + word.len();
+    }
+    let mut out = String::new();
+    for (k, &start) in starts.iter().enumerate() {
+        if kept[k] {
+            let end = starts.get(k + 1).copied().unwrap_or(s.text.len());
+            out.push_str(&s.text[start..end]);
+        }
+    }
+    out.trim().to_string()
+}
+
 /// Each span's transcribed speech, mapped into the cut. Main-track and
-/// audio-track spans of one file are told apart. A segment shows once,
-/// in the piece that plays most of it (a clip split by a cut would otherwise
-/// say its sentence twice), clipped to that piece; slivers are left out.
+/// audio-track spans of one file are told apart. With word times, a segment
+/// says the words its pieces play: one line for pieces that follow on in the
+/// cut, one each for pieces apart. Without them it shows once, in the piece
+/// that plays most of it (a clip split by a cut would otherwise say its
+/// sentence twice), clipped to that piece. Slivers are left out.
 pub fn lines(
     spans: &[Span],
     transcript_for: impl Fn(&Path) -> Option<Vec<crate::whisper::Segment>>,
@@ -355,6 +464,12 @@ pub fn lines(
                 .filter(|s| &s.file == file && s.audio == audio)
                 .collect();
             for s in segments {
+                if !s.words.is_empty() {
+                    for run in runs(&pieces, s) {
+                        out.extend(line_of_words(&run, s));
+                    }
+                    continue;
+                }
                 let best = pieces
                     .iter()
                     .filter(|p| overlap(p, s) > 0.0)
@@ -366,24 +481,13 @@ pub fn lines(
                 let from = s.start.max(span.source_in);
                 let to = s.end.min(span.source_out);
                 let cut = |t: f64| span.start + (t.clamp(from, to) - span.source_in) / span.speed;
-                // A word belongs to this piece when its middle plays in it.
-                let words = s
-                    .words
-                    .iter()
-                    .filter(|w| (from..=to).contains(&((w.start + w.end) / 2.0)))
-                    .map(|w| crate::whisper::Word {
-                        start: cut(w.start),
-                        end: cut(w.end),
-                        text: w.text.clone(),
-                    })
-                    .collect();
                 out.push(Line {
                     start: cut(from),
                     end: cut(to),
                     text: s.text.clone(),
                     index: span.index,
                     audio,
-                    words,
+                    words: Vec::new(),
                 });
             }
         }
@@ -546,8 +650,75 @@ mod tests {
             .iter()
             .map(|w| (w.start, w.end, w.text.as_str()))
             .collect();
-        // "one" plays in the first piece and "two" was cut out with 2–4 s.
-        assert_eq!(got, [(2.5, 3.0, "three"), (3.5, 4.0, "four")]);
+        // "two" was cut out with 2–4 s, and isn't said.
+        assert_eq!(
+            got,
+            [(0.5, 1.0, "one"), (2.5, 3.0, "three"), (3.5, 4.0, "four")]
+        );
+        assert_eq!(lines[0].text, "one three four");
+        assert_eq!((lines[0].start, lines[0].end), (0.5, 4.0));
+    }
+
+    /// A segment of one-second words, from 0 s.
+    fn said(text: &str, words: &[&str]) -> Segment {
+        Segment {
+            start: 0.0,
+            end: words.len() as f64,
+            text: text.into(),
+            words: words
+                .iter()
+                .enumerate()
+                .map(|(i, w)| crate::whisper::Word {
+                    start: i as f64,
+                    end: i as f64 + 1.0,
+                    text: (*w).into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn words_cut_out_leave_the_text_too() {
+        let texts = |spans: &[Span], s: &Segment| -> Vec<(f64, f64, String)> {
+            lines(spans, |_| Some(vec![s.clone()]))
+                .0
+                .into_iter()
+                .map(|l| (l.start, l.end, l.text))
+                .collect()
+        };
+        let s = said(
+            "Well, open the, um, file.",
+            &["Well,", "open", "the,", "um,", "file."],
+        );
+        let whole = [span(1, "/a.mp4", 0.0, 0.0, 5.0)];
+        assert_eq!(texts(&whole, &s), [(0.0, 5.0, s.text.clone())]);
+        let cut = [
+            span(1, "/a.mp4", 0.0, 0.0, 3.0),
+            span(2, "/a.mp4", 3.0, 4.0, 5.0),
+        ];
+        assert_eq!(
+            texts(&cut, &s),
+            [(0.0, 4.0, "Well, open the, file.".into())]
+        );
+        // The end of it moved elsewhere in the cut is a line of its own.
+        let apart = [
+            span(1, "/a.mp4", 0.0, 0.0, 3.0),
+            span(3, "/a.mp4", 9.0, 4.0, 5.0),
+        ];
+        assert_eq!(
+            texts(&apart, &s),
+            [
+                (0.0, 3.0, "Well, open the,".into()),
+                (9.0, 10.0, "file.".into())
+            ]
+        );
+        // Text with no spaces stays without them.
+        let s = said("動画を編集します", &["動画", "を", "編集", "します"]);
+        let cut = [
+            span(1, "/a.mp4", 0.0, 0.0, 1.0),
+            span(2, "/a.mp4", 1.0, 2.0, 4.0),
+        ];
+        assert_eq!(texts(&cut, &s), [(0.0, 3.0, "動画編集します".into())]);
     }
 
     #[test]

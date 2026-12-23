@@ -287,6 +287,103 @@ fn chat_search_indexes_chats_saved_before_it_existed() {
     assert_eq!(db.user().search_conversations("kayak").unwrap(), ["old"]);
 }
 
+/// A message with a picture, as chats store it.
+fn with_picture(text: &str) -> String {
+    let picture = "data:image/png;base64,iVBORw0KGgo=".to_string();
+    crate::agent::stored::encode_stored_message_content(text, &[picture])
+}
+
+#[test]
+fn chat_search_reads_only_the_words_of_a_message_with_a_picture() {
+    let db = test_db();
+    let user = db.user();
+    user.create_conversation("c1", "Chat").unwrap();
+    user.save_message(
+        "c1",
+        "user",
+        &with_picture("What \"plant\" is this?\nGrowing by the shed"),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    // Only a picture, a stored form that isn't JSON, and parts that aren't
+    // objects are all saved.
+    for odd in [
+        with_picture(""),
+        "\u{0}MM\u{0}[broken".to_string(),
+        "\u{0}MM\u{0}[\"loose\", 3, null]".to_string(),
+    ] {
+        user.save_message("c1", "user", &odd, None, None, None)
+            .unwrap();
+    }
+    for said in ["plant", "growing", "shed"] {
+        assert_eq!(user.search_conversations(said).unwrap(), ["c1"], "{said}");
+    }
+    for unsaid in ["image", "text", "type", "url", "base64", "ngrowing"] {
+        assert!(
+            user.search_conversations(unsaid).unwrap().is_empty(),
+            "{unsaid}"
+        );
+    }
+}
+
+#[test]
+fn an_older_databases_chat_search_is_put_right_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("haruspex.db");
+    {
+        // As schema 8 left it: the trigger indexed the stored form.
+        let db = InstanceDb::open(&path).unwrap();
+        db.conn()
+            .execute_batch(
+                "DROP TRIGGER messages_fts_insert;
+                 CREATE TRIGGER messages_fts_insert
+                 AFTER INSERT ON messages WHEN new.role IN ('user', 'assistant') BEGIN
+                     INSERT INTO messages_fts(rowid, content, conversation_id)
+                     VALUES (new.id, new.content, new.conversation_id);
+                 END;
+                 DROP TABLE image_urls;
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
+        let user = db.user();
+        for (id, role, text) in [
+            ("picture", "user", with_picture("Look\nGrowing by the shed")),
+            ("plain", "user", "a kayak route".to_string()),
+            ("tool", "tool", with_picture("a secret page")),
+        ] {
+            user.create_conversation(id, id).unwrap();
+            user.save_message(id, role, &text, None, None, None)
+                .unwrap();
+        }
+        assert_eq!(user.search_conversations("base64").unwrap(), ["picture"]);
+        assert!(user.search_conversations("growing").unwrap().is_empty());
+    }
+    for _ in 0..2 {
+        let db = InstanceDb::open(&path).unwrap();
+        let user = db.user();
+        assert_eq!(user.search_conversations("growing").unwrap(), ["picture"]);
+        assert_eq!(user.search_conversations("kayak").unwrap(), ["plain"]);
+        assert!(user.search_conversations("base64").unwrap().is_empty());
+        assert!(user.search_conversations("secret").unwrap().is_empty());
+        let indexed: i64 = db
+            .conn()
+            .query_row("SELECT count(*) FROM messages_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(indexed, 2);
+        // Deleting a chat still takes its words out.
+        assert_eq!(user.list_conversations().unwrap().len(), 3);
+    }
+    let db = InstanceDb::open(&path).unwrap();
+    db.user().delete_conversation("picture").unwrap();
+    assert!(db
+        .user()
+        .search_conversations("growing")
+        .unwrap()
+        .is_empty());
+}
+
 #[test]
 fn stats_upsert_creates_row_then_accumulates() {
     let db = test_db();
@@ -2248,34 +2345,67 @@ fn memory_enabled_flag_persists_both_ways() {
 #[test]
 fn the_watermark_advances_but_never_retreats() {
     let db = test_db();
-    db.user().create_conversation("conv-1", "Chat").unwrap();
-
-    db.user().set_memory_extracted_to("conv-1", 12).unwrap();
-    assert_eq!(
-        db.user()
-            .get_memory_cursor("conv-1")
+    let user = db.user();
+    user.create_conversation("conv-1", "Chat").unwrap();
+    for text in ["q1", "a1", "q2"] {
+        user.save_message("conv-1", "user", text, None, None, None)
+            .unwrap();
+    }
+    let ids: Vec<i64> = user
+        .get_conversation("conv-1")
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| m.id)
+        .collect();
+    let mark = || {
+        user.get_memory_cursor("conv-1")
             .unwrap()
-            .memory_extracted_to,
-        12
-    );
+            .memory_extracted_to
+    };
 
-    db.user().set_memory_extracted_to("conv-1", 4).unwrap();
-    assert_eq!(
-        db.user()
-            .get_memory_cursor("conv-1")
-            .unwrap()
-            .memory_extracted_to,
-        12
-    );
+    assert!(user.mark_memory_read("conv-1", ids[1]).unwrap());
+    assert_eq!(mark(), 2);
+    assert!(user.mark_memory_read("conv-1", ids[0]).unwrap());
+    assert_eq!(mark(), 2);
+    assert!(user.mark_memory_read("conv-1", ids[2]).unwrap());
+    assert_eq!(mark(), 3);
 
-    db.user().set_memory_extracted_to("conv-1", 30).unwrap();
-    assert_eq!(
+    // Cut while a pass was reading it: the new message has the old one's
+    // place, and is still to be read.
+    user.truncate_messages("conv-1", 2).unwrap();
+    user.save_message("conv-1", "user", "q2 again", None, None, None)
+        .unwrap();
+    assert!(!user.mark_memory_read("conv-1", ids[2]).unwrap());
+    assert_eq!(mark(), 2);
+}
+
+#[test]
+fn the_memory_filter_finds_percent_signs_and_underscores_as_typed() {
+    let db = test_db();
+    for (i, text) in [
+        "Wants 100% test coverage",
+        "Weighs 1000 g parcels",
+        "Writes snake_case names",
+        "Keeps a snakeskin",
+        "Shares C:\\work with Bob",
+    ]
+    .iter()
+    .enumerate()
+    {
         db.user()
-            .get_memory_cursor("conv-1")
-            .unwrap()
-            .memory_extracted_to,
-        30
-    );
+            .insert_memory(text, "fact", &[1.0], "m", None, "explicit", i as i64)
+            .unwrap();
+    }
+    let found = |filter: &str| -> Vec<String> {
+        let all = db.user().list_memories(0, 50, Some(filter)).unwrap();
+        all.into_iter().map(|m| m.content).collect()
+    };
+    assert_eq!(found("100%"), ["Wants 100% test coverage"]);
+    assert_eq!(found("snake_"), ["Writes snake_case names"]);
+    assert_eq!(found(" c:\\ "), ["Shares C:\\work with Bob"]);
+    assert_eq!(found("%").len(), 1);
+    assert_eq!(found("  ").len(), 5);
 }
 
 // ---------------------------------------------------------------------------
@@ -2311,6 +2441,30 @@ fn set_used_at(db: &InstanceDb, hash: &str, at: i64) {
         params![at, hash],
     )
     .unwrap();
+}
+
+#[test]
+fn a_picture_is_found_at_every_address_it_was_seen_at() {
+    let db = test_db();
+    let user = db.user();
+    let hash = "a".repeat(64);
+    let mut first = img(&hash, "https://e.com/a.png?w=800", 100);
+    first.attribution = Some("Ann".into());
+    user.insert_image(&first).unwrap();
+    user.insert_image(&img(&hash, "https://e.com/a.png", 100))
+        .unwrap();
+    for url in ["https://e.com/a.png?w=800", "https://e.com/a.png"] {
+        let row = user.image_by_source_url(url).unwrap().unwrap();
+        assert_eq!(row.hash, hash);
+        // Callers match rows to a message by the address they asked for.
+        assert_eq!(row.source_url, url);
+        assert_eq!(row.attribution.as_deref(), Some("Ann"));
+    }
+    user.delete_images(std::slice::from_ref(&hash)).unwrap();
+    assert!(user
+        .image_by_source_url("https://e.com/a.png")
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -4968,4 +5122,99 @@ fn a_backups_own_run_is_settled_in_its_copy_and_left_alone_elsewhere() {
     let other = db.user().get_job_run(done).unwrap();
     assert_eq!(other.status, "failed");
     assert_eq!(other.error.as_deref(), Some("no"));
+}
+
+/// A session open in two places: the one that saves second, from the thread
+/// as it was before the first one's turn, is refused.
+#[test]
+fn a_code_session_save_from_an_older_version_is_refused() {
+    let db = test_db();
+    let dir = TempDir::new("save-base");
+    let user = db.user();
+    let row = user.create_code_session(dir.path(), None, None).unwrap();
+    let save = |n, base| {
+        user.save_code_session_from(&row.id, &snapshot(n), None, base)
+            .unwrap()
+    };
+
+    let first = save(2, Some(row.updated_at));
+    assert!(first.saved);
+    assert!(first.updated_at > row.updated_at, "also within one ms");
+
+    let stale = save(1, Some(row.updated_at));
+    assert!(!stale.saved);
+    assert_eq!(stale.updated_at, first.updated_at);
+    let kept = user.load_code_session(&row.id).unwrap();
+    assert_eq!(kept.thread, snapshot(2));
+    assert_eq!(kept.updated_at, first.updated_at);
+
+    assert!(save(3, Some(first.updated_at)).saved);
+    assert!(save(4, None).saved, "no version given: written as before");
+    assert!(user
+        .save_code_session_from("gone", "{}", None, Some(1))
+        .is_err());
+}
+
+/// A session with two songs, the second made after message 1.
+fn session_with_songs(db: &InstanceDb, dir: &TempDir) -> String {
+    let user = db.user();
+    let id = user.create_code_session(dir.path(), None, None).unwrap().id;
+    for hash in ["song-one", "song-two"] {
+        user.insert_audio(&AudioRow {
+            hash: hash.into(),
+            mime: "audio/mpeg".into(),
+            bytes: 1,
+            duration_ms: None,
+            title: None,
+            source: "generated".into(),
+            created_at: 0,
+            last_used_at: 0,
+        })
+        .unwrap();
+        user.link_audio_to_code_session(&id, hash).unwrap();
+    }
+    let answer = |hash: &str| {
+        let content = format!("![s](haruspex-audio://localhost/{hash})");
+        serde_json::json!({ "role": "assistant", "content": content })
+    };
+    let thread = serde_json::json!({
+        "version": 1,
+        "messages": [answer("song-one"), answer("song-two")]
+    });
+    user.save_code_session(&id, &thread.to_string(), None)
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_fork_keeps_the_songs_it_shows_when_its_source_is_deleted() {
+    let db = test_db();
+    let dir = TempDir::new("fork-songs");
+    let id = session_with_songs(&db, &dir);
+    let user = db.user();
+    let fork = user.fork_code_session(&id, 1).unwrap().id;
+    user.delete_code_session(&id).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap(), ["song-two"]);
+    user.delete_code_session(&fork).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap().len(), 2);
+}
+
+/// A fork made by a version that didn't copy the links.
+#[test]
+fn an_older_forks_songs_are_kept_when_its_source_is_deleted() {
+    let db = test_db();
+    let dir = TempDir::new("old-fork-songs");
+    let id = session_with_songs(&db, &dir);
+    let user = db.user();
+    let fork = user.fork_code_session(&id, 2).unwrap().id;
+    user.conn()
+        .execute(
+            "DELETE FROM code_session_audio WHERE code_session_id = ?1",
+            params![fork],
+        )
+        .unwrap();
+    user.delete_code_session(&id).unwrap();
+    assert!(user.unlinked_audio_before(i64::MAX).unwrap().is_empty());
+    user.delete_code_session(&fork).unwrap();
+    assert_eq!(user.unlinked_audio_before(i64::MAX).unwrap().len(), 2);
 }

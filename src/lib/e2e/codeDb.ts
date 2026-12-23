@@ -137,12 +137,15 @@ export const CODE_DB: Record<string, Handler> = {
 	code_session_load: (a) => ({ ...row(a?.id) }),
 	code_session_save: (a) => {
 		const r = row(a?.id);
+		if (typeof a?.base === 'number' && a.base !== r.updated_at) {
+			return { saved: false, updated_at: r.updated_at };
+		}
 		r.thread = String(a?.thread ?? '');
 		if (typeof a?.title === 'string') r.title = a.title;
 		if (typeof a?.noticesSeenAt === 'number') r.notices_seen_at = a.noticesSeenAt;
 		if (typeof a?.agentBranch === 'string') r.agent_branch = a.agentBranch;
-		r.updated_at = now();
-		return null;
+		r.updated_at = Math.max(now(), r.updated_at + 1);
+		return { saved: true, updated_at: r.updated_at };
 	},
 	code_session_set_root: (a) => {
 		const r = row(a?.id);

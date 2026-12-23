@@ -199,6 +199,19 @@ export function editAt(list: Edit[], words: Word[], i: number): Edit | undefined
 	return list.find((e) => mid >= e.from - 1e-6 && mid <= e.to + 1e-6);
 }
 
+/** How far a cut reaches past its words, so no breath or click is left. */
+export const CUT_PAD_SECS = 0.03;
+
+/** A frame at 24 fps, the slowest preset. */
+const FRAME_SECS = 0.042;
+
+/**
+ * How far a cut can reach into the words beside it, on a clip playing at
+ * `speed`: its padding and the whole frame its end is rounded out to, and at
+ * another speed the clip's own frames, which are that many times as long.
+ */
+const edgeSlack = (speed: number) => CUT_PAD_SECS + FRAME_SECS * (1 + (speed === 1 ? 0 : speed));
+
 /** Where an edit sits in the project now. */
 export type MappedEdit =
 	| {
@@ -240,10 +253,16 @@ export function mapEdits(edits: SpeechEdits, clip: string, items: PlacedClip[]):
 	return edits.edits
 		.filter((e) => !edits.done.includes(e.id))
 		.map((edit): MappedEdit => {
-			const eps = 0.02;
-			const holds = pieces.find(
-				(p) => p.sourceInSecs <= edit.from + eps && edit.to <= p.sourceOutSecs + eps
-			);
+			const holds = pieces.find((p) => {
+				const left = Math.min(edit.to, p.sourceOutSecs) - Math.max(edit.from, p.sourceInSecs);
+				const slack = edgeSlack(p.speed);
+				return (
+					p.sourceInSecs <= edit.from + slack &&
+					edit.to <= p.sourceOutSecs + slack &&
+					// A word short enough to fit in the slack can be gone.
+					left >= (edit.to - edit.from) / 2
+				);
+			});
 			if (holds) {
 				const clipFrom = Math.max(edit.from, holds.sourceInSecs);
 				const clipTo = Math.min(edit.to, holds.sourceOutSecs);

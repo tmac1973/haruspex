@@ -190,6 +190,9 @@ impl Store for OtherService {
     }
 }
 
+/// What every entry [`probe`] writes is named, before its number.
+const PROBE_PREFIX: &str = "haruspex:probe:";
+
 /// Whether a store works here: write a probe, read it back, delete it. A
 /// Secret Service with no unlocked collection, or a headless session with
 /// none at all, fails one of the three.
@@ -202,7 +205,7 @@ impl Store for OtherService {
 pub fn probe(store: &dyn Store) -> bool {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let key = format!(
-        "haruspex:probe:{}-{}",
+        "{PROBE_PREFIX}{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
@@ -222,6 +225,10 @@ pub fn keychain_available() -> bool {
                 "No usable {}; secrets go to an encrypted file instead",
                 store_name()
             );
+        } else if let Some(dir) = DATA_DIR.get() {
+            if let Err(e) = apply_pending(&EncryptedFile::new(dir.clone()), &Keychain) {
+                log::warn!("could not bring {} up to date: {e}", store_name());
+            }
         }
         ok
     })
@@ -244,18 +251,57 @@ pub struct EncryptedFile {
     /// then, rather than to a folder in the shared temp dir that another user
     /// could make first.
     dir: Option<PathBuf>,
-    /// One writer at a time: every write rewrites the whole file.
-    lock: Mutex<()>,
+    /// One writer at a time: every write rewrites the whole file. Shared by
+    /// every store on the same folder ([`folder_lock`]), since each call
+    /// opens its own.
+    lock: Arc<Mutex<()>>,
 }
 
 const SECRETS_FILE: &str = "secrets.bin";
 const KEY_FILE: &str = "secrets.key";
 
+/// The lock for the secrets file and its key in `dir`, one per folder.
+fn folder_lock(dir: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS
+        .get_or_init(Default::default)
+        .lock_or_recover()
+        .entry(dir.to_path_buf())
+        .or_default()
+        .clone()
+}
+
+/// What was done to a secret while the keychain couldn't be reached, so the
+/// keychain's own copy is the older one. Kept in the secrets file beside the
+/// secrets, under [`PENDING_PREFIX`] and the secret's name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pending {
+    Set,
+    Deleted,
+}
+
+const PENDING_PREFIX: &str = "haruspex:pending:";
+const PENDING_SET: &str = "set";
+const PENDING_DELETED: &str = "deleted";
+
+fn pending_key(key: &str) -> String {
+    format!("{PENDING_PREFIX}{key}")
+}
+
+fn pending_in(map: &HashMap<String, String>, key: &str) -> Option<Pending> {
+    match map.get(&pending_key(key))?.as_str() {
+        PENDING_SET => Some(Pending::Set),
+        PENDING_DELETED => Some(Pending::Deleted),
+        _ => None,
+    }
+}
+
 impl EncryptedFile {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
         Self {
-            dir: Some(dir.into()),
-            lock: Mutex::new(()),
+            lock: folder_lock(&dir),
+            dir: Some(dir),
         }
     }
 
@@ -263,7 +309,7 @@ impl EncryptedFile {
     fn unplaced() -> Self {
         Self {
             dir: None,
-            lock: Mutex::new(()),
+            lock: Arc::default(),
         }
     }
 
@@ -330,14 +376,44 @@ impl EncryptedFile {
         write_private(&self.dir()?.join(SECRETS_FILE), &out)
     }
 
-    /// Every key the file holds, for a backup. Empty before [`init`].
-    pub fn keys(&self) -> Result<Vec<String>, String> {
+    /// What the file holds, read under the lock. Empty when there is none.
+    fn read(&self) -> Result<HashMap<String, String>, String> {
         let _guard = self.lock.lock_or_recover();
         if !self.exists() {
-            return Ok(Vec::new());
+            return Ok(HashMap::new());
         }
         let k = self.key()?;
-        Ok(self.load(&k)?.into_keys().collect())
+        self.load(&k)
+    }
+
+    /// Every key the file holds, for a backup. Empty before [`init`].
+    pub fn keys(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .read()?
+            .into_keys()
+            .filter(|k| !k.starts_with(PENDING_PREFIX))
+            .collect())
+    }
+
+    /// Whether `key` was changed here while the keychain couldn't be.
+    fn pending(&self, key: &str) -> Result<Option<Pending>, String> {
+        Ok(pending_in(&self.read()?, key))
+    }
+
+    /// Set `key`, newer than what the keychain may hold.
+    fn set_pending(&self, key: &str, value: &str) -> Result<(), String> {
+        self.update(|m| {
+            m.insert(key.to_string(), value.to_string());
+            m.insert(pending_key(key), PENDING_SET.to_string());
+        })
+    }
+
+    /// Delete `key`, and remember to delete the keychain's copy.
+    fn delete_pending(&self, key: &str) -> Result<(), String> {
+        self.update(|m| {
+            m.remove(key);
+            m.insert(pending_key(key), PENDING_DELETED.to_string());
+        })
     }
 
     fn update(&self, f: impl FnOnce(&mut HashMap<String, String>)) -> Result<(), String> {
@@ -467,12 +543,7 @@ impl Store for EncryptedFile {
     }
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        let _guard = self.lock.lock_or_recover();
-        if !self.exists() {
-            return Ok(None);
-        }
-        let k = self.key()?;
-        Ok(self.load(&k)?.get(key).cloned())
+        Ok(self.read()?.remove(key))
     }
 
     fn delete(&self, key: &str) -> Result<(), String> {
@@ -481,31 +552,80 @@ impl Store for EncryptedFile {
         }
         self.update(|m| {
             m.remove(key);
+            m.remove(&pending_key(key));
         })
     }
+}
+
+/// Make in `keychain` the changes `file` took while it couldn't be reached.
+/// A secret's copy stays in the file, as one saved there always has: another
+/// process on this folder may have no keychain. What isn't applied stays
+/// pending, and reads go by it.
+fn apply_pending(file: &EncryptedFile, keychain: &dyn Store) -> Result<(), String> {
+    let map = file.read()?;
+    for name in map.keys().filter_map(|k| k.strip_prefix(PENDING_PREFIX)) {
+        match (pending_in(&map, name), map.get(name)) {
+            (Some(Pending::Set), Some(value)) => keychain.set(name, value)?,
+            (Some(Pending::Deleted), _) => keychain.delete(name)?,
+            _ => {}
+        }
+        file.update(|m| {
+            // Not when it changed again meanwhile.
+            if m.get(name) == map.get(name) {
+                m.remove(&pending_key(name));
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// The keychain where it works, the encrypted file otherwise, and memory for
 /// the session where neither can be written. Reads look in all three, so a
 /// secret written while the keychain was locked is still found once it
-/// opens; deletes clear all three.
-pub struct Layered<K: Store, F: Store> {
+/// opens; deletes clear all three. A change made while it was locked is
+/// marked in the file ([`Pending`]) and wins over the keychain's older copy.
+pub struct Layered<K: Store> {
     keychain: Option<K>,
-    file: F,
+    file: EncryptedFile,
     session: Option<&'static Memory>,
 }
 
-impl<K: Store, F: Store> Store for Layered<K, F> {
+impl<K: Store> Layered<K> {
+    /// `key`'s value for a backup: an error when the store that may hold it
+    /// can't be read, where [`Store::get`] makes do with what it finds.
+    fn get_or_say_why(&self, key: &str) -> Result<Option<String>, String> {
+        let pending = self.file.pending(key);
+        match (&self.keychain, pending) {
+            (_, Ok(Some(Pending::Deleted))) => Ok(None),
+            (_, Ok(Some(Pending::Set))) => self.file.get(key),
+            (Some(k), _) => match k.get(key)? {
+                Some(v) => Ok(Some(v)),
+                None => self.file.get(key),
+            },
+            (None, _) => self.file.get(key)?.map(Some).ok_or_else(|| {
+                format!(
+                    "{} isn't available. Unlock it and restart Haruspex, or enter the secret again",
+                    store_name()
+                )
+            }),
+        }
+    }
+}
+
+impl<K: Store> Store for Layered<K> {
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         match &self.keychain {
             Some(k) => {
                 k.set(key, value)?;
                 // An older copy in the file would otherwise outlive this one
                 // as soon as the keychain fails a read.
-                let _ = self.file.delete(key);
-                Ok(())
+                // One marked newer than the keychain's would win at once.
+                match self.file.delete(key) {
+                    Err(e) if matches!(self.file.pending(key), Ok(Some(_))) => Err(e),
+                    _ => Ok(()),
+                }
             }
-            None => match (self.file.set(key, value), self.session) {
+            None => match (self.file.set_pending(key, value), self.session) {
                 (Ok(()), _) => Ok(()),
                 // Nowhere that lasts: keep it for this session rather than
                 // anywhere a setting would put it. `secret_store_kind` says
@@ -521,8 +641,14 @@ impl<K: Store, F: Store> Store for Layered<K, F> {
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
         if let Some(k) = &self.keychain {
-            if let Ok(Some(v)) = k.get(key) {
-                return Ok(Some(v));
+            match self.file.pending(key) {
+                Ok(Some(Pending::Deleted)) => return Ok(None),
+                Ok(Some(Pending::Set)) => {}
+                _ => {
+                    if let Ok(Some(v)) = k.get(key) {
+                        return Ok(Some(v));
+                    }
+                }
             }
         }
         let from_file = self.file.get(key);
@@ -541,8 +667,19 @@ impl<K: Store, F: Store> Store for Layered<K, F> {
         }
         if let Some(k) = &self.keychain {
             k.delete(key)?;
+            return self.file.delete(key);
         }
-        self.file.delete(key)
+        if key.starts_with(PROBE_PREFIX) {
+            return self.file.delete(key);
+        }
+        match self.file.delete_pending(key) {
+            // Nowhere to write at all: there is no file copy to delete.
+            Err(e) if !self.file.exists() => {
+                log::warn!("secret {key} may still be in {}: {e}", store_name());
+                Ok(())
+            }
+            deleted => deleted,
+        }
     }
 }
 
@@ -587,7 +724,7 @@ impl KeyIndex {
 
     /// Record that `key` is (or no longer is) stored. Writes only on a change.
     pub fn note(&self, key: &str, present: bool) {
-        if key.starts_with("haruspex:probe:") {
+        if key.starts_with(PROBE_PREFIX) {
             return;
         }
         self.with_keys(|keys| {
@@ -685,7 +822,8 @@ fn copy_missing(
 
 /// Every secret this machine's store holds that Haruspex knows the name of
 /// (the index and the encrypted file's own keys), with its value, for an
-/// instance backup. Blocking: call it off the async runtime.
+/// instance backup. An error when one of them can't be read, rather than a
+/// backup without it. Blocking: call it off the async runtime.
 pub fn export_all() -> Result<std::collections::BTreeMap<String, String>, String> {
     export_prefixed("")
 }
@@ -703,7 +841,7 @@ pub fn export_prefixed(prefix: &str) -> Result<std::collections::BTreeMap<String
     }
     let store = lasting_store();
     for name in names {
-        match store.get(&name) {
+        match store.get_or_say_why(&name) {
             Ok(Some(v)) => {
                 out.insert(name, v);
             }
@@ -759,16 +897,41 @@ pub fn delete_prefixed(prefix: &str) -> Result<usize, String> {
 }
 
 /// Put secrets from a backup into this machine's store, where it keeps
-/// what lasts. Blocking: call it off the async runtime.
+/// what lasts: all of them, or none when one can't be saved. Blocking: call
+/// it off the async runtime.
 pub fn import_all(secrets: &std::collections::BTreeMap<String, String>) -> Result<usize, String> {
-    let store = lasting_store();
-    for (key, value) in secrets {
-        store
-            .set(key, value)
-            .map_err(|e| format!("Could not save the secret {key}: {e}"))?;
+    set_all(&lasting_store(), secrets)?;
+    for key in secrets.keys() {
         note_key(key, true);
     }
     Ok(secrets.len())
+}
+
+/// Set every one of `secrets` in `store`. When one fails, those set before
+/// it go back to what they were.
+fn set_all(
+    store: &dyn Store,
+    secrets: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut before: Vec<(&String, Result<Option<String>, String>)> = Vec::new();
+    for (key, value) in secrets {
+        let old = store.get(key);
+        if let Err(e) = store.set(key, value) {
+            for (key, old) in before {
+                let undone = match old {
+                    Ok(Some(v)) => store.set(key, &v),
+                    Ok(None) => store.delete(key),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = undone {
+                    log::warn!("could not put the secret {key} back: {e}");
+                }
+            }
+            return Err(format!("Could not save the secret {key}: {e}"));
+        }
+        before.push((key, old));
+    }
+    Ok(())
 }
 
 /// Secrets kept for this run only, where nothing that lasts can be written.
@@ -778,7 +941,7 @@ fn session() -> &'static Memory {
 }
 
 /// The store every secret goes through.
-pub fn store() -> Layered<Keychain, EncryptedFile> {
+pub fn store() -> Layered<Keychain> {
     Layered {
         session: Some(session()),
         ..lasting_store()
@@ -788,7 +951,7 @@ pub fn store() -> Layered<Keychain, EncryptedFile> {
 /// [`store`] without the session tier: only what survives a restart. What
 /// [`available`] and [`store_kind`] probe, so moving a secret out
 /// of the settings never moves it somewhere a restart would lose it.
-fn lasting_store() -> Layered<Keychain, EncryptedFile> {
+fn lasting_store() -> Layered<Keychain> {
     Layered {
         session: None,
         keychain: keychain_available().then_some(Keychain),
@@ -1372,7 +1535,7 @@ mod tests {
     #[test]
     fn layered_without_a_keychain_uses_the_file() {
         let dir = temp_dir("nokeychain");
-        let s: Layered<Memory, EncryptedFile> = Layered {
+        let s: Layered<Memory> = Layered {
             keychain: None,
             file: EncryptedFile::new(&dir),
             session: None,
@@ -1439,7 +1602,7 @@ mod tests {
         std::fs::write(&dir, b"x").unwrap();
         static SESSION: OnceLock<Memory> = OnceLock::new();
         let session = SESSION.get_or_init(Memory::default);
-        let s: Layered<Memory, EncryptedFile> = Layered {
+        let s: Layered<Memory> = Layered {
             keychain: None,
             file: EncryptedFile::new(dir.join("secrets")),
             session: Some(session),
@@ -1451,7 +1614,7 @@ mod tests {
         assert_eq!(session.get("email:a").unwrap(), None);
         // Without the session tier the same write fails, which is what
         // [`available`] probes.
-        let lasting: Layered<Memory, EncryptedFile> = Layered {
+        let lasting: Layered<Memory> = Layered {
             keychain: None,
             file: EncryptedFile::new(dir.join("secrets")),
             session: None,
@@ -1464,7 +1627,7 @@ mod tests {
         let dir = temp_dir("session-not-needed");
         static SESSION: OnceLock<Memory> = OnceLock::new();
         let session = SESSION.get_or_init(Memory::default);
-        let s: Layered<Memory, EncryptedFile> = Layered {
+        let s: Layered<Memory> = Layered {
             keychain: None,
             file: EncryptedFile::new(&dir),
             session: Some(session),
@@ -1527,5 +1690,142 @@ mod tests {
         let mut keys = file.keys().unwrap();
         keys.sort();
         assert_eq!(keys, vec!["dav:y".to_string(), "mcp:x".to_string()]);
+    }
+
+    #[test]
+    fn stores_opened_at_once_share_one_key_and_keep_every_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let dir = dir.path().join(round.to_string());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for i in 0..8 {
+                    let (dir, start) = (&dir, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        EncryptedFile::new(dir)
+                            .set(&format!("email:{i}"), "pw")
+                            .unwrap();
+                    });
+                }
+            });
+            assert_eq!(EncryptedFile::new(&dir).keys().unwrap().len(), 8);
+        }
+    }
+
+    /// A keychain that opened when the app started and is locked now.
+    struct Locked;
+    impl Store for Locked {
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("locked".into())
+        }
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("locked".into())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Err("locked".into())
+        }
+    }
+
+    /// The store at one start of the app on `dir`.
+    fn started<K: Store>(keychain: Option<K>, dir: &Path) -> Layered<K> {
+        Layered {
+            keychain,
+            file: EncryptedFile::new(dir),
+            session: None,
+        }
+    }
+
+    #[test]
+    fn a_change_made_while_the_keychain_was_locked_wins_once_it_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = started(Some(Memory::default()), dir.path());
+        for key in ["apikey:changed", "apikey:deleted", "apikey:same"] {
+            s.set(key, "old").unwrap();
+        }
+        let chain = s.keychain.unwrap();
+
+        let s = started(None::<Memory>, dir.path());
+        s.set("apikey:changed", "new").unwrap();
+        s.delete("apikey:deleted").unwrap();
+        assert!(probe(&s));
+
+        // Before the keychain has caught up, and after.
+        let s = started(Some(chain), dir.path());
+        for caught_up in [false, true] {
+            if caught_up {
+                apply_pending(&s.file, s.keychain.as_ref().unwrap()).unwrap();
+            }
+            let value = |key| s.get(key).unwrap();
+            assert_eq!(value("apikey:changed").as_deref(), Some("new"));
+            assert_eq!(value("apikey:deleted"), None);
+            assert_eq!(value("apikey:same").as_deref(), Some("old"));
+            assert_eq!(s.file.keys().unwrap(), ["apikey:changed"]);
+        }
+        let chain = s.keychain.as_ref().unwrap();
+        assert_eq!(chain.get("apikey:changed").unwrap().as_deref(), Some("new"));
+        assert_eq!(chain.get("apikey:deleted").unwrap(), None);
+        // Nothing is left to do, the probe's own entry included.
+        assert_eq!(s.file.read().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_later_save_in_the_keychain_ends_a_pending_change() {
+        let dir = tempfile::tempdir().unwrap();
+        started(None::<Memory>, dir.path())
+            .set("apikey:k", "while locked")
+            .unwrap();
+        let s = started(Some(Memory::default()), dir.path());
+        s.set("apikey:k", "latest").unwrap();
+        assert_eq!(s.get("apikey:k").unwrap().as_deref(), Some("latest"));
+        assert_eq!(s.file.pending("apikey:k").unwrap(), None);
+    }
+
+    #[test]
+    fn a_backup_is_told_when_a_saved_secret_cant_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = started(None::<Memory>, dir.path());
+        s.set("apikey:here", "x").unwrap();
+        s.delete("apikey:gone").unwrap();
+        let read = |key| s.get_or_say_why(key);
+        assert_eq!(read("apikey:here").unwrap().as_deref(), Some("x"));
+        assert_eq!(read("apikey:gone").unwrap(), None);
+        let err = read("apikey:in-keychain").unwrap_err();
+        assert!(err.contains("isn't available"), "{err}");
+
+        let s = started(Some(Locked), dir.path());
+        assert_eq!(
+            s.get_or_say_why("apikey:in-keychain").unwrap_err(),
+            "locked"
+        );
+        // One removed from a keychain that works is only gone.
+        let s = started(Some(Memory::default()), dir.path());
+        assert_eq!(s.get_or_say_why("apikey:in-keychain").unwrap(), None);
+    }
+
+    #[test]
+    fn secrets_are_all_set_or_put_back() {
+        /// Refuses to save one name.
+        struct Refuses(Memory);
+        impl Store for Refuses {
+            fn set(&self, key: &str, value: &str) -> Result<(), String> {
+                if key == "c" {
+                    return Err("refused".into());
+                }
+                self.0.set(key, value)
+            }
+            fn get(&self, key: &str) -> Result<Option<String>, String> {
+                self.0.get(key)
+            }
+            fn delete(&self, key: &str) -> Result<(), String> {
+                self.0.delete(key)
+            }
+        }
+        let s = Refuses(Memory::default());
+        s.set("a", "mine").unwrap();
+        let backup = ["a", "b", "c"].map(|k| (k.to_string(), "backup".to_string()));
+        assert!(set_all(&s, &backup.into()).is_err());
+        assert_eq!(s.get("a").unwrap().as_deref(), Some("mine"));
+        assert_eq!(s.get("b").unwrap(), None);
     }
 }

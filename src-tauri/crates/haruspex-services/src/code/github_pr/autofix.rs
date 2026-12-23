@@ -106,8 +106,10 @@ pub fn current_problems(snap: &PrSnapshot) -> Vec<PrEvent> {
 ///
 /// A failure held for an older head is dropped: the watcher reports the new
 /// head's own failures. A check is kept only while it still fails. A
-/// conflict is dropped once GitHub says the PR merges cleanly, but kept
-/// while it is still working that out. Comments stay.
+/// conflict is dropped once GitHub says the PR merges cleanly. While GitHub
+/// is still working that out, one held for this head is kept, and one for an
+/// older head dropped: the watcher holds it again if it is still there.
+/// Comments stay.
 pub fn settle(pending: &mut Vec<PrEvent>, tries: &mut BTreeMap<String, u32>, snap: &PrSnapshot) {
     let failing = |name: &str| {
         snap.checks
@@ -119,7 +121,14 @@ pub fn settle(pending: &mut Vec<PrEvent>, tries: &mut BTreeMap<String, u32>, sna
             checks.retain(|c| failing(&c.name));
             *head_sha == snap.head_sha && !checks.is_empty()
         }
-        PrEvent::Conflict { .. } => snap.mergeable != Mergeable::Clean,
+        PrEvent::Conflict { head_sha } => match snap.mergeable {
+            Mergeable::Clean => false,
+            Mergeable::Conflicting => {
+                *head_sha = snap.head_sha.clone();
+                true
+            }
+            Mergeable::Unknown => *head_sha == snap.head_sha,
+        },
         _ => true,
     });
     for c in &snap.checks {
@@ -381,6 +390,14 @@ mod tests {
         let t = take(&held[1..], &BTreeMap::new(), &s, 3);
         assert!(matches!(t.result, TakeResult::Run { .. }));
         assert_eq!(t.tries, BTreeMap::from([("conflict".into(), 1)]));
+
+        // One held for the head before a push waits for GitHub's answer.
+        s.head_sha = "b".into();
+        let t = take(&held[1..], &BTreeMap::new(), &s, 3);
+        assert_eq!(t.result, TakeResult::Nothing);
+        s.mergeable = Mergeable::Conflicting;
+        let t = take(&held[1..], &BTreeMap::new(), &s, 3);
+        assert!(matches!(t.result, TakeResult::Run { .. }));
     }
 
     #[test]

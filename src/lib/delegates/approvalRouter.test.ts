@@ -3,10 +3,12 @@ import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import {
 	commandReasons,
 	routeCoreApproval,
+	routeCoreFileConflict,
 	routeCoreCheckpoint,
 	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
 import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
+import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
@@ -153,6 +155,20 @@ describe('routeCoreApproval, for a command', () => {
 		expect(await answer(intoTheApp('s1'), 'allow_session')).toBe('approved');
 		// "For the session" did not stick for it.
 		expect(await answer(intoTheApp('s1'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+});
+
+describe('routeCoreFileConflict', () => {
+	it.each([
+		['overwrite', 'overwrite'],
+		['counter', 'keepBoth'],
+		['cancel', 'keepExisting']
+	] as const)('sends core %s as %s', async (choice, reply) => {
+		const asked = routeCoreFileConflict({ session_id: 'chat-1', path: 'notes.md' });
+		await vi.waitFor(() => expect(getPendingConflict()).not.toBeNull());
+		expect(getPendingConflict()).toMatchObject({ path: 'notes.md', chatId: 'chat-1' });
+		resolveConflict(choice);
+		expect(await asked).toBe(reply);
 	});
 });
 

@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 
 const MAX_DIR_ENTRIES: usize = 500;
 
@@ -52,8 +53,9 @@ pub async fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     // have refused. Preserve the old refusal: a read-only file is the user
     // saying "don't change this", and a write tool driven by a model should not
     // quietly acquire the power to ignore that.
-    if let Ok(meta) = fs::metadata(target).await {
-        if meta.permissions().readonly() {
+    let existing = fs::metadata(target).await.ok().map(|m| m.permissions());
+    if let Some(permissions) = &existing {
+        if permissions.readonly() {
             return Err(format!(
                 "Failed to write file: {} is read-only",
                 target.display()
@@ -72,7 +74,7 @@ pub async fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
         TMP_WRITE_PREFIX, stem, seq, TMP_WRITE_SUFFIX
     ));
 
-    if let Err(e) = fs::write(&tmp, bytes).await {
+    if let Err(e) = stage(&tmp, bytes, existing).await {
         // Best-effort cleanup; report the original failure, not the cleanup's.
         let _ = fs::remove_file(&tmp).await;
         return Err(format!("Failed to write file: {}", e));
@@ -82,6 +84,27 @@ pub async fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("Failed to write file: {}", e));
     }
     Ok(())
+}
+
+/// Write `bytes` to the new file `tmp`, which takes the permissions of the
+/// file it will replace: a script stays runnable and a private file private.
+/// They are set before there is anything in it to read. A filesystem without
+/// Unix modes may refuse them, which is no reason to lose the write.
+async fn stage(
+    tmp: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    let mut file = fs::File::create(tmp).await?;
+    if cfg!(unix) {
+        if let Some(permissions) = permissions {
+            if let Err(e) = file.set_permissions(permissions).await {
+                log::debug!("could not keep the permissions of {}: {e}", tmp.display());
+            }
+        }
+    }
+    file.write_all(bytes).await?;
+    file.flush().await
 }
 
 #[derive(Serialize)]
@@ -533,45 +556,9 @@ pub async fn fs_path_exists(workdir: String, rel_path: String) -> Result<bool, S
 /// this helper can solve.
 pub async fn fs_find_available_path(workdir: String, rel_path: String) -> Result<String, String> {
     let workdir = workdir_path(&workdir)?;
-
-    // Quick path: the original name is free.
-    let original = resolve_in_workdir(&workdir, &rel_path)?;
-    if !original.exists() {
-        return Ok(rel_path);
-    }
-
-    // Split "report.pdf" into ("report", ".pdf") so we can insert the
-    // counter before the extension. Extension-less files get the
-    // counter appended at the end.
-    let path = std::path::Path::new(&rel_path);
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&rel_path);
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(|e| format!(".{}", e))
-        .unwrap_or_default();
-    // Parent directory as a string, with trailing slash if present.
-    let parent_prefix = path
-        .parent()
-        .and_then(|p| p.to_str())
-        .filter(|p| !p.is_empty())
-        .map(|p| format!("{}/", p))
-        .unwrap_or_default();
-
-    for n in 2..=1000 {
-        let candidate = format!("{}{}-{}{}", parent_prefix, stem, n, ext);
-        let resolved = resolve_in_workdir(&workdir, &candidate)?;
-        if !resolved.exists() {
-            return Ok(candidate);
-        }
-    }
-    Err(format!(
-        "Couldn't find an available filename after trying {} variants of {}",
-        999, rel_path
-    ))
+    haruspex_core::path_util::free_name(&rel_path, |name| {
+        Ok(resolve_in_workdir(&workdir, name)?.exists())
+    })
 }
 
 /// Why a read of `resolved` (shown as `shown`) found no file there: it is
@@ -641,6 +628,22 @@ mod tests {
     use crate::test_util::temp_dir;
     use std::fs;
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_save_keeps_the_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("write_atomic_mode");
+        for mode in [0o755, 0o600, 0o644] {
+            let file = dir.join("run.sh");
+            fs::write(&file, "old").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            write_atomic(&file, b"new").await.unwrap();
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+            let now = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now, mode, "{now:o} is not {mode:o}");
+        }
+    }
 
     #[test]
     fn a_missing_file_says_so_and_names_near_ones() {

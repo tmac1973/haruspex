@@ -99,6 +99,11 @@ pub trait PeerTrustChecker: Send + Sync {
 /// persisted device tokens work across restarts and revocations take effect immediately).
 pub trait TokenValidator: Send + Sync {
     fn validate(&self, candidate: &str) -> Option<Role>;
+    /// [`Self::validate`] for an open event stream's token: whether it still
+    /// works, without counting as a use of it.
+    fn still_valid(&self, candidate: &str) -> Option<Role> {
+        self.validate(candidate)
+    }
 }
 
 /// Pluggable one-time pairing-code redeemer (e.g. `#pair=<code>` links from
@@ -379,6 +384,7 @@ impl AuthConfig {
     pub fn set_owner_local_only(&self, on: bool) {
         self.owner_local_only
             .store(on, std::sync::atomic::Ordering::Relaxed);
+        crate::access::changed();
     }
 
     /// Make a paired device with Settings this computer's administrator. A
@@ -454,10 +460,9 @@ impl AuthConfig {
     }
 
     pub fn remove_owner_token(&self, token: &str) -> bool {
-        if let Ok(mut g) = self.owner_tokens.write() {
-            return g.remove(token);
-        }
-        false
+        let removed = self.owner_tokens.write().is_ok_and(|mut g| g.remove(token));
+        crate::access::changed();
+        removed
     }
 
     pub fn add_guest_token(
@@ -480,10 +485,12 @@ impl AuthConfig {
     }
 
     pub fn remove_guest_token(&self, token: &str) -> bool {
-        if let Ok(mut g) = self.guest_tokens.write() {
-            return g.remove(token).is_some();
-        }
-        false
+        let removed = self
+            .guest_tokens
+            .write()
+            .is_ok_and(|mut g| g.remove(token).is_some());
+        crate::access::changed();
+        removed
     }
 
     /// Write the audit log through `sink` (`audit.rs`), or stop writing it.
@@ -536,6 +543,12 @@ impl AuthConfig {
     }
 
     pub fn authenticate_token(&self, candidate: &str) -> Option<Role> {
+        self.token_role(candidate, true)
+    }
+
+    /// The role `candidate` gives. Not `in_use`, it is only looked at: an
+    /// open stream's, checked again.
+    fn token_role(&self, candidate: &str, in_use: bool) -> Option<Role> {
         if candidate.is_empty() {
             return None;
         }
@@ -553,8 +566,13 @@ impl AuthConfig {
         }
         if let Ok(val) = self.token_validator.read() {
             if let Some(v) = val.as_ref() {
-                if let Some(role) = v.validate(candidate) {
-                    return Some(role);
+                let role = if in_use {
+                    v.validate(candidate)
+                } else {
+                    v.still_valid(candidate)
+                };
+                if role.is_some() {
+                    return role;
                 }
             }
         }
@@ -617,10 +635,26 @@ impl AuthConfig {
         peer_ip: Option<IpAddr>,
         require_csrf_header: bool,
     ) -> Result<Role, StatusCode> {
-        match self.authenticate_any(headers, peer_ip, require_csrf_header) {
+        if cross_site(headers) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if self.is_throttled(peer_ip) {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        match self.authenticate_any(headers, peer_ip, require_csrf_header, true) {
             Ok(role) if !self.owner_from_here(&role, peer_ip) => Err(StatusCode::UNAUTHORIZED),
             other => other,
         }
+    }
+
+    /// What an open event stream's request would be let in as now, or `None`
+    /// when it no longer would. Neither a use of its credentials nor an
+    /// attempt: nothing is extended, noted or counted, and someone else's
+    /// wrong guesses from the same address don't end it.
+    pub fn still_allowed(&self, headers: &HeaderMap, peer_ip: Option<IpAddr>) -> Option<Role> {
+        self.authenticate_any(headers, peer_ip, false, false)
+            .ok()
+            .filter(|role| self.owner_from_here(role, peer_ip))
     }
 
     fn authenticate_any(
@@ -628,13 +662,8 @@ impl AuthConfig {
         headers: &HeaderMap,
         peer_ip: Option<IpAddr>,
         require_csrf_header: bool,
+        in_use: bool,
     ) -> Result<Role, StatusCode> {
-        if cross_site(headers) {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        if self.is_throttled(peer_ip) {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
         let has_csrf_header =
             !require_csrf_header || headers.get(CSRF_HEADER).is_some_and(|v| v == "1");
 
@@ -647,7 +676,7 @@ impl AuthConfig {
                 .strip_prefix("Bearer ")
                 .or_else(|| auth.strip_prefix("bearer "))
             {
-                if let Some(role) = self.authenticate_token(tok.trim()) {
+                if let Some(role) = self.token_role(tok.trim(), in_use) {
                     return Ok(role);
                 }
                 saw_invalid_bearer = true;
@@ -656,7 +685,7 @@ impl AuthConfig {
         if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
             for part in cookie_hdr.split(';') {
                 if let Some(val) = part.trim().strip_prefix("haruspex_session=") {
-                    if let Some(role) = self.authenticate_token(val.trim()) {
+                    if let Some(role) = self.token_role(val.trim(), in_use) {
                         if !has_csrf_header {
                             return Err(StatusCode::FORBIDDEN);
                         }
@@ -695,7 +724,14 @@ impl AuthConfig {
                     .strip_prefix(crate::http_api::guests::GUEST_COOKIE)
                     .and_then(|v| v.strip_prefix('='))
                 {
-                    match self.guests.role_from_cookie(val) {
+                    let guest = if in_use {
+                        self.guests.role_from_cookie(val)
+                    } else {
+                        self.guests
+                            .role_still_signed(val)
+                            .ok_or(crate::http_api::guests::GuestRefusal::Off)
+                    };
+                    match guest {
                         Ok(role) => {
                             if !has_csrf_header {
                                 return Err(StatusCode::FORBIDDEN);
@@ -753,11 +789,27 @@ pub fn build_session_cookie(token: &str, secure: bool) -> String {
 /// browser's cookie is set again for as long whenever the page loads.
 pub const LOGIN_LIFETIME_SECS: i64 = 30 * 86_400;
 
+/// How long a paired browser keeps its device's token: a year, and again from
+/// each page load. The token itself lasts until the device is revoked.
+pub const DEVICE_COOKIE_SECS: i64 = 365 * 86_400;
+
 /// A password sign-in's token starts with this; a device's with `hsx_`.
 pub const LOGIN_TOKEN_PREFIX: &str = "hsu_";
 
-/// The `Set-Cookie` value for a password sign-in: it lasts `max_age`
-/// seconds in the browser, as the sign-in does on the server.
+/// The `Set-Cookie` value that keeps an owner's browser signed in after it
+/// closes: as long as a password sign-in lasts on the server, or a device's
+/// [`DEVICE_COOKIE_SECS`].
+pub fn build_owner_cookie(token: &str, secure: bool) -> String {
+    let max_age = if token.starts_with(LOGIN_TOKEN_PREFIX) {
+        LOGIN_LIFETIME_SECS
+    } else {
+        DEVICE_COOKIE_SECS
+    };
+    build_login_cookie(token, secure, max_age)
+}
+
+/// The `Set-Cookie` value for a session that lasts `max_age` seconds in the
+/// browser.
 pub fn build_login_cookie(token: &str, secure: bool, max_age: i64) -> String {
     format!("{}; Max-Age={max_age}", build_session_cookie(token, secure))
 }
@@ -857,6 +909,41 @@ mod tests {
         assert!(!auth.is_throttled(ip));
         auth.record_auth_failure(ip);
         assert!(auth.is_throttled(ip));
+    }
+
+    #[test]
+    fn an_open_streams_access_is_looked_at_without_using_it() {
+        #[derive(Default)]
+        struct Uses(std::sync::atomic::AtomicUsize);
+        impl TokenValidator for Uses {
+            fn validate(&self, candidate: &str) -> Option<Role> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.still_valid(candidate)
+            }
+            fn still_valid(&self, candidate: &str) -> Option<Role> {
+                (candidate == "good").then(Role::owner_all)
+            }
+        }
+        let auth = AuthConfig::new();
+        let uses = Arc::new(Uses::default());
+        auth.set_token_validator(Some(uses.clone()));
+        let ip = Some(IpAddr::from([192, 168, 1, 9]));
+        let good = with(header::COOKIE, "haruspex_session=good");
+        let bad = with(header::COOKIE, "haruspex_session=bad");
+        // Another browser at the address guesses itself out.
+        for _ in 0..THROTTLE_MAX_FAILURES {
+            auth.record_auth_failure(ip);
+        }
+        assert!(auth.is_throttled(ip));
+        assert_eq!(auth.still_allowed(&good, ip), Some(Role::owner_all()));
+        assert_eq!(auth.still_allowed(&bad, ip), None);
+        assert_eq!(auth.still_allowed(&HeaderMap::new(), ip), None);
+        assert_eq!(uses.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // Owners from this computer only: the address counts here too.
+        auth.set_owner_local_only(true);
+        assert_eq!(auth.still_allowed(&good, ip), None);
+        let here = Some(IpAddr::from([127, 0, 0, 1]));
+        assert!(auth.still_allowed(&good, here).is_some());
     }
 
     #[test]

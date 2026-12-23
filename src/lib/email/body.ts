@@ -8,10 +8,11 @@
  * when the mail is opened, unless `cidPictures` is set: then a picture
  * whose source is `cid:` (one sent inside the message) is kept, and any
  * other is still dropped. The plain text is the Markdown with each link's
- * URL written out.
+ * URL written out and its backslash escapes undone.
  */
 import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
+import { unescapeMarkdown } from '#lib/utils/markdownEscape.ts';
 
 const ALLOWED_TAGS = [
 	'p',
@@ -62,9 +63,10 @@ export function plainText(markdown: string, cidPictures = false): string {
 				alt.trim() ? `[Picture: ${alt.trim()}]` : '[Picture]'
 			)
 		: markdown;
-	return md.replace(/\[([^\]\n]+)\]\((\S+?)\)/g, (_m, label: string, url: string) =>
+	const links = md.replace(/(?<!\\)\[([^\]\n]+)\]\((\S+?)\)/g, (_m, label: string, url: string) =>
 		label === url ? url : `${label} (${url})`
 	);
+	return unescapeMarkdown(links);
 }
 
 /** Inline styles: mail clients drop `<style>`, but keep these. */

@@ -3,6 +3,8 @@
 //! token. The desktop app wires it to its caches and its window
 //! (`src-tauri/src/owner/`); a server binary can wire the same pieces.
 
+#[cfg(test)]
+mod access_tests;
 pub mod api;
 pub mod audit;
 pub mod clients;

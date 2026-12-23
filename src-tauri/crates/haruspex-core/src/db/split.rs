@@ -41,6 +41,7 @@ pub const USER_TABLES: &[&str] = &[
     "github_request_cursors",
     "github_requests",
     "home_cards",
+    "image_urls",
     "images",
     "job_run_steps",
     "job_runs",

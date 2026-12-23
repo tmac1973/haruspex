@@ -29,6 +29,7 @@ pub mod feedback;
 pub mod fs_tools;
 pub mod hardware;
 pub mod host_tools;
+pub mod housekeeping;
 pub mod http_util;
 pub mod image_cache;
 pub mod image_engine;

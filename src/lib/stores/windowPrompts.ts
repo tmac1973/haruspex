@@ -13,6 +13,7 @@
  * stream instead (`stores/coreEventBridge.svelte.ts`): the window never lists them.
  */
 import { hookPromptSource, type PromptClient } from '#lib/peers/promptBridge.svelte.ts';
+import { PromptListReads } from '#lib/engine/promptList.ts';
 import type { EngineOp, Prompt } from '#lib/engine/types.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -43,6 +44,7 @@ export class WindowPrompts implements PromptClient {
 	prompts: Record<string, Prompt> = {};
 	private added = new Set<Listener<Prompt>>();
 	private removed = new Set<Listener<string>>();
+	private reads = new PromptListReads();
 
 	constructor(private fetcher: typeof fetch = fetch) {}
 
@@ -64,9 +66,11 @@ export class WindowPrompts implements PromptClient {
 	event(e: Record<string, unknown>): void {
 		if (e.type === 'prompt') {
 			const p = e.prompt as Prompt;
+			this.reads.noteEvent(p.promptId);
 			this.prompts[p.promptId] = p;
 			for (const cb of this.added) cb(p);
 		} else if (e.type === 'prompt-cleared') {
+			this.reads.noteEvent(String(e.promptId));
 			this.cleared(String(e.promptId));
 		} else if (e.type === 'ready' || e.type === 'resync-all') {
 			void this.refresh();
@@ -75,17 +79,22 @@ export class WindowPrompts implements PromptClient {
 
 	/** Read the whole list again: say what came and went meanwhile. */
 	async refresh(): Promise<void> {
-		let list: Prompt[];
+		let open: Record<string, Prompt> | undefined;
 		try {
-			list = (await windowOp<Prompt[]>({ type: 'prompts.list' }, this.fetcher)) ?? [];
+			open = await this.reads.read(
+				async () => (await windowOp<Prompt[]>({ type: 'prompts.list' }, this.fetcher)) ?? [],
+				() => this.prompts
+			);
 		} catch (e) {
 			console.warn('Window prompts: listing', errMessage(e));
 			return;
 		}
+		if (!open) return;
 		const before = this.prompts;
-		this.prompts = Object.fromEntries(list.map((p) => [p.promptId, p]));
-		for (const id of Object.keys(before)) if (!(id in this.prompts)) this.cleared(id, false);
-		for (const p of list) if (!(p.promptId in before)) for (const cb of this.added) cb(p);
+		this.prompts = open;
+		for (const id of Object.keys(before)) if (!(id in open)) this.cleared(id, false);
+		for (const p of Object.values(open))
+			if (!(p.promptId in before)) for (const cb of this.added) cb(p);
 	}
 
 	private cleared(id: string, drop = true): void {

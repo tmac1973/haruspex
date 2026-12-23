@@ -24,7 +24,9 @@ use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::native::python_proxy::{
     read_bounded_stream, ProxyEndpoint, PythonNetMode, PythonNetProxy,
 };
-use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
+use crate::tools::registry::{
+    NativeTool, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile,
+};
 
 /// Pinned core scientific packages installed lazily when `uv` bootstraps the
 /// managed sandbox venv at `<app_data>/python-sandbox/`.
@@ -970,6 +972,22 @@ fn strip_proxy_userinfo(url: &str) -> String {
     )
 }
 
+/// Settings → Chat → Python Sandbox's Approval prompt and Network access when
+/// nothing is saved: the window saves only what the user changed. As
+/// `defaults.ts` has them.
+pub(crate) const DEFAULT_APPROVAL: &str = "once-per-chat";
+const DEFAULT_NET_ACCESS: &str = "lan";
+
+/// Whether this call is a job run's, which never asks: writing the job
+/// approved its tools. A coding run's turns have the Code profile.
+fn in_job(ctx: &ToolExecContext) -> bool {
+    match ctx.profile {
+        ToolModeProfile::Job => true,
+        ToolModeProfile::Code => crate::tools::created_files::job_run_of(&ctx.session_id).is_some(),
+        _ => false,
+    }
+}
+
 /// Native `run_python` tool executing inside [`PythonSandboxRunner`].
 pub struct RunPythonTool {
     runner: Arc<dyn PythonSandboxRunner>,
@@ -1034,26 +1052,23 @@ impl NativeTool for RunPythonTool {
             .as_ref()
             .and_then(|v| v.get("sandboxApproval"))
             .and_then(|v| v.as_str())
-            .unwrap_or("off");
-        let needs_approval = match approval_mode {
-            "every-run" => true,
-            "once-per-chat" => !self
-                .approved_sessions
-                .lock_or_recover()
-                .contains(&ctx.session_id),
-            _ => false,
-        };
+            .unwrap_or(DEFAULT_APPROVAL);
+        let needs_approval = !in_job(ctx)
+            && match approval_mode {
+                "every-run" => true,
+                "once-per-chat" => !self
+                    .approved_sessions
+                    .lock_or_recover()
+                    .contains(&ctx.session_id),
+                _ => false,
+            };
         if needs_approval {
-            let preview: String = code.chars().take(400).collect();
             let req = ApprovalRequest {
                 session_id: ctx.session_id.clone(),
-                kind: "sandbox_python".into(),
+                kind: "sandbox".into(),
                 title: "Run Python code in sandbox".into(),
-                detail: preview,
-                payload: json!({
-                    "toolName": "run_python",
-                    "allowSessionScope": approval_mode == "once-per-chat"
-                }),
+                detail: code.chars().take(400).collect(),
+                payload: json!({ "code": code, "mode": approval_mode }),
             };
             match ctx
                 .interaction
@@ -1082,7 +1097,7 @@ impl NativeTool for RunPythonTool {
             .as_ref()
             .and_then(|v| v.get("sandboxNetAccess"))
             .and_then(|v| v.as_str())
-            .unwrap_or("internet")
+            .unwrap_or(DEFAULT_NET_ACCESS)
             .to_string();
         let allow_network = !matches!(PythonNetMode::parse(&net_mode_str), PythonNetMode::None);
         let configured_timeout = integrations
@@ -1299,7 +1314,7 @@ impl NativeTool for InstallPackageTool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     thread_local! {
@@ -1435,16 +1450,17 @@ mod tests {
 
     /// Counts runs and gives back an empty success.
     #[derive(Default)]
-    struct CountingRunner(std::sync::atomic::AtomicUsize);
+    struct CountingRunner(std::sync::atomic::AtomicUsize, Mutex<Option<String>>);
 
     #[async_trait]
     impl PythonSandboxRunner for CountingRunner {
         async fn run(
             &self,
-            _req: PythonExecutionRequest,
+            req: PythonExecutionRequest,
             _redactor: &SecretRedactor,
             _cancel: CancellationToken,
         ) -> Result<PythonExecutionResult, String> {
+            *self.1.lock().unwrap() = req.net_mode;
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(PythonExecutionResult {
                 ok: true,
@@ -1461,11 +1477,67 @@ mod tests {
         }
     }
 
+    /// Approves everything, and keeps what it was asked.
+    #[derive(Default)]
+    pub(crate) struct Approver(pub Mutex<Vec<ApprovalRequest>>);
+
+    #[async_trait]
+    impl crate::tools::InteractionDelegate for Approver {
+        async fn ask_user(
+            &self,
+            _: crate::tools::UserQuestionRequest,
+            _: CancellationToken,
+        ) -> Result<String, String> {
+            Err("not asked here".into())
+        }
+
+        async fn request_approval(
+            &self,
+            req: ApprovalRequest,
+            _: CancellationToken,
+        ) -> Result<ApprovalDecision, String> {
+            self.0.lock().unwrap().push(req);
+            Ok(ApprovalDecision::Approved)
+        }
+    }
+
+    #[tokio::test]
+    async fn with_nothing_saved_python_asks_once_per_chat_and_a_job_never_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(CountingRunner::default());
+        let tool = RunPythonTool::new(runner.clone(), Arc::default());
+        for (profile, session, asks) in [
+            (ToolModeProfile::Chat, "chat-1", 1),
+            (ToolModeProfile::Code, "code-1", 1),
+            (ToolModeProfile::Job, "job-1-run-2", 0),
+            (ToolModeProfile::Code, "job-1-run-2", 0),
+        ] {
+            let person = Arc::new(Approver::default());
+            let mut ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+            ctx.profile = profile;
+            ctx.session_id = session.into();
+            ctx.interaction = person.clone();
+            for _ in 0..2 {
+                let out = tool.execute(json!({ "code": "print(1)" }), &ctx).await;
+                assert_eq!(out.content, "ran");
+            }
+            let asked = person.0.lock().unwrap();
+            assert_eq!(asked.len(), asks, "{profile:?} {session}");
+            if let Some(req) = asked.first() {
+                assert_eq!(req.kind, "sandbox");
+                let want = json!({ "code": "print(1)", "mode": "once-per-chat" });
+                assert_eq!(req.payload, want);
+            }
+        }
+        assert_eq!(runner.1.lock().unwrap().as_deref(), Some("lan"));
+    }
+
     #[tokio::test]
     async fn code_the_linter_refuses_never_runs() {
         use crate::python_lint::tests::{diag, slot_with};
         let dir = tempfile::tempdir().unwrap();
-        let ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+        let mut ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+        ctx.interaction = Arc::new(Approver::default());
         let runner = Arc::new(CountingRunner::default());
         let code = json!({ "code": "print(x)" });
 

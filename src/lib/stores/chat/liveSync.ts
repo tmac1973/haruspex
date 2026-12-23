@@ -6,9 +6,12 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { DbConversationSummary } from '#lib/stores/db.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import {
+	registerCoreEventListener,
+	registerResyncListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
 import { getActiveConversationId, setWorkingDirState } from '#lib/stores/session.svelte.ts';
-import { loadConversationMessages } from '#lib/stores/chat/conversations.ts';
+import { loadConversationMessages, savedConversationIds } from '#lib/stores/chat/conversations.ts';
 import {
 	getConversations,
 	runs,
@@ -40,13 +43,20 @@ function isChatSessionId(id: string): boolean {
  * copied: a running turn holds that object and writes its steps and answer
  * to it. A copy would leave the turn writing to an object nothing shows,
  * and the chat would stop on screen mid-turn.
+ *
+ * With `expected`, the chats that were saved when the list was asked for, a
+ * chat the list leaves out is dropped only when it is one of them. Any other
+ * was made here meanwhile, and stays on top.
  */
 export function mergeConversationSummaries(
 	existing: Conversation[],
-	summaries: Pick<DbConversationSummary, 'id' | 'title' | 'created_at' | 'updated_at' | 'unread'>[]
+	summaries: Pick<DbConversationSummary, 'id' | 'title' | 'created_at' | 'updated_at' | 'unread'>[],
+	expected?: ReadonlySet<string>
 ): Conversation[] {
 	const existingById = new Map(existing.map((c) => [c.id, c]));
-	return summaries.map((s) => {
+	const listed = new Set(summaries.map((s) => s.id));
+	const made = expected ? existing.filter((c) => !listed.has(c.id) && !expected.has(c.id)) : [];
+	const saved = summaries.map((s) => {
 		const prev = existingById.get(s.id);
 		if (prev) {
 			prev.title = s.title;
@@ -71,6 +81,7 @@ export function mergeConversationSummaries(
 			unread: s.unread
 		};
 	});
+	return [...made, ...saved];
 }
 
 /** Each chat's folder as the database last gave it here. */
@@ -101,8 +112,9 @@ async function refreshConversationList(reloadId?: string): Promise<void> {
 	}
 	refreshing = true;
 	try {
+		const expected = savedConversationIds();
 		const summaries = await rpc.db_list_conversations();
-		setConversations(mergeConversationSummaries(getConversations(), summaries));
+		setConversations(mergeConversationSummaries(getConversations(), summaries, expected));
 		syncWorkingDirs(summaries);
 		const activeId = getActiveConversationId();
 		// The open chat is kept, not copied (see above), so its messages are
@@ -134,10 +146,22 @@ function scheduleRefresh(reloadId?: string): void {
 	}, 250);
 }
 
+/** The database has messages of this chat that this client hasn't read. */
+function markStale(id: string): void {
+	const conv = getConversations().find((c) => c.id === id);
+	if (conv) conv.stale = true;
+}
+
 function handleCoreEvent(event: CoreEvent): void {
 	if (event.type === 'turnComplete') {
 		if (!isChatSessionId(event.session_id)) return;
+		markStale(event.session_id);
 		scheduleRefresh(event.session_id);
+		return;
+	}
+	if (event.type === 'toolRoundStart') {
+		// Another client's turn, or core's own: its message is saved already.
+		if (!runs.get(event.session_id)?.generating) markStale(event.session_id);
 		return;
 	}
 	if (event.type === 'tokenDelta' || event.type === 'toolStep') {
@@ -152,4 +176,9 @@ export function startChatLiveSync(): void {
 	if (started) return;
 	started = true;
 	registerCoreEventListener((event) => handleCoreEvent(event));
+	// Events were missed, and a turn's end may be among them.
+	registerResyncListener(() => {
+		for (const conv of getConversations()) conv.stale = true;
+		scheduleRefresh(getActiveConversationId() ?? undefined);
+	});
 }

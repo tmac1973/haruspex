@@ -442,25 +442,83 @@ fn failure_blocks(lines: &[&str]) -> Vec<(usize, usize)> {
     blocks
 }
 
-/// One check per name, the newest: the highest id wins, and among checks
-/// without one (commit statuses) the last. Keeps first-seen order.
-pub fn newest_per_name(checks: Vec<(Option<u64>, PrCheck)>) -> Vec<PrCheck> {
-    let mut out: Vec<(Option<u64>, PrCheck)> = Vec::new();
-    for (id, check) in checks {
-        match out.iter_mut().find(|(_, c)| c.name == check.name) {
+/// What reports a check, so that two with jobs of one name are told apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckSource {
+    /// The workflow, else the app; empty when it isn't known.
+    pub id: String,
+    /// The event a workflow ran for: one that runs on `push` and on
+    /// `pull_request` reports each.
+    pub event: String,
+    /// Its name, as GitHub's page shows it.
+    pub label: String,
+}
+
+impl CheckSource {
+    /// Commit statuses, which no workflow or app run stands behind.
+    pub fn status() -> Self {
+        Self {
+            id: "status".into(),
+            event: String::new(),
+            label: "status".into(),
+        }
+    }
+}
+
+/// A check as a backend read it.
+pub struct FoundCheck {
+    /// The check run's id, higher for a newer one; a commit status has none.
+    pub id: Option<u64>,
+    pub source: CheckSource,
+    pub check: PrCheck,
+}
+
+/// One check per source and name, the newest: the highest id wins, and among
+/// checks without one (commit statuses) the last. Keeps first-seen order.
+/// Everything after this knows a check by its name, so names that two
+/// sources share get the source's in front: `CI / build`.
+pub fn newest_checks(checks: Vec<FoundCheck>) -> Vec<PrCheck> {
+    let mut out: Vec<FoundCheck> = Vec::new();
+    for found in checks {
+        let same = |f: &&mut FoundCheck| {
+            f.check.name == found.check.name
+                && f.source.id == found.source.id
+                && f.source.event == found.source.event
+        };
+        match out.iter_mut().find(same) {
             Some(slot) => {
-                let newer = match (slot.0, id) {
+                let newer = match (slot.id, found.id) {
                     (Some(old), Some(new)) => new > old,
                     _ => true,
                 };
                 if newer {
-                    *slot = (id, check);
+                    *slot = found;
                 }
             }
-            None => out.push((id, check)),
+            None => out.push(found),
         }
     }
-    out.into_iter().map(|(_, c)| c).collect()
+    let plain: Vec<String> = out.iter().map(|f| f.check.name.clone()).collect();
+    rename_shared(&mut out, |i, f| match f.source.label.as_str() {
+        "" => plain[i].clone(),
+        label => format!("{label} / {}", plain[i]),
+    });
+    rename_shared(&mut out, |_, f| match f.source.event.as_str() {
+        "" => f.check.name.clone(),
+        event => format!("{} ({event})", f.check.name),
+    });
+    rename_shared(&mut out, |i, f| format!("{} #{}", f.check.name, i + 1));
+    out.into_iter().map(|f| f.check).collect()
+}
+
+/// Rename each of `checks` whose name another one has too.
+fn rename_shared(checks: &mut [FoundCheck], name: impl Fn(usize, &FoundCheck) -> String) {
+    let names: Vec<String> = checks.iter().map(|f| f.check.name.clone()).collect();
+    for (i, f) in checks.iter_mut().enumerate() {
+        if names.iter().filter(|n| **n == names[i]).count() > 1 {
+            f.check.name = name(i, f);
+        }
+    }
 }
 
 /// The run and job ids in an Actions job URL

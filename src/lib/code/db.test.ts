@@ -112,7 +112,8 @@ describe('code session wrappers', () => {
 			thread: '{"v":1}',
 			title: null,
 			noticesSeenAt: null,
-			agentBranch: null
+			agentBranch: null,
+			base: null
 		});
 		await saveCodeSession('s1', '{"v":1}', 'Named');
 		expect(invoke).toHaveBeenLastCalledWith(

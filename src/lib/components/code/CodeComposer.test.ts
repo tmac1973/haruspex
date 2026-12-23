@@ -8,6 +8,8 @@ vi.mock('@tauri-apps/api/window', () => ({
 
 import CodeComposer from './CodeComposer.svelte';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
+import { RemoteCodeSession } from '#lib/peers/remoteCodeSession.svelte.ts';
+import type { PeerView } from '#lib/peers/store.svelte.ts';
 import type { SlashHost } from '#lib/slash/slash.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
@@ -95,6 +97,35 @@ describe('CodeComposer steering', () => {
 		const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
 		expect(box.value).toBe('fix it');
 		expect(screen.getByAltText('attachment').getAttribute('src')).toBe('data:image/png;base64,x');
+	});
+});
+
+describe("CodeComposer on another computer's session", () => {
+	async function sendWith(op: () => Promise<unknown>) {
+		const view = {
+			id: 'desk',
+			config: { name: 'desk-pc' },
+			client: { mirrors: {}, sessions: [], op },
+			online: true
+		} as unknown as PeerView;
+		render(CodeComposer, { session: new RemoteCodeSession(view, 's1'), slashHost: host });
+		const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+		await fireEvent.input(box, { target: { value: 'a long, careful request' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+		return box;
+	}
+
+	it('puts a message that could not be sent back in the box', async () => {
+		const box = await sendWith(async () => {
+			throw new Error('the folder is missing');
+		});
+		await waitFor(() => expect(box.value).toBe('a long, careful request'));
+	});
+
+	it('leaves the box empty once it was sent', async () => {
+		const box = await sendWith(async () => ({ started: true }));
+		await new Promise((r) => setTimeout(r));
+		expect(box.value).toBe('');
 	});
 });
 

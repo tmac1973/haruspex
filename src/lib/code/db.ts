@@ -15,6 +15,7 @@ import { rpc } from '#lib/ipc/rpc.ts';
 import type { CodeSessionMetaPatch as WireCodeSessionMetaPatch } from '#lib/ipc/gen/CodeSessionMetaPatch.ts';
 import type { BackendOverride } from '#lib/api.ts';
 import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
+import type { CodeSessionSaved } from '#lib/ipc/gen/CodeSessionSaved.ts';
 import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { CodeLocation } from '#lib/ipc/gen/CodeLocation.ts';
@@ -168,20 +169,23 @@ function encodeAgentBranch(branch: string | null | undefined): string | null {
 
 /**
  * Write the thread after a turn; pass `title` when the turn named the session,
- * and `seen` for what the turn told the agent.
+ * and `seen` for what the turn told the agent. With `base`, the version the
+ * thread is based on, it is written only while that is still the stored one.
  */
 export function saveCodeSession(
 	id: string,
 	thread: string,
 	title?: string,
-	seen?: CodeSessionSeen
-): Promise<void> {
+	seen?: CodeSessionSeen,
+	base?: number
+): Promise<CodeSessionSaved> {
 	return rpc.code_session_save({
 		id,
 		thread,
 		title: title ?? null,
 		noticesSeenAt: seen?.noticesSeenAt ?? null,
-		agentBranch: seen ? encodeAgentBranch(seen.agentBranch) : null
+		agentBranch: seen ? encodeAgentBranch(seen.agentBranch) : null,
+		base: base ?? null
 	});
 }
 

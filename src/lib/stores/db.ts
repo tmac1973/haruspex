@@ -132,8 +132,12 @@ export async function dbLoadMessageSteps(id: string): Promise<Record<number, unk
 		ctx: { id },
 		fallback: null
 	});
+	return stepsByIndex(full?.messages ?? []);
+}
+
+function stepsByIndex(messages: DbMessage[]): Record<number, unknown[]> {
 	const out: Record<number, unknown[]> = {};
-	full?.messages.forEach((m, i) => {
+	messages.forEach((m, i) => {
 		if (m.steps) {
 			try {
 				const parsed = JSON.parse(m.steps);
@@ -275,6 +279,29 @@ export async function dbLoadMessages(id: string): Promise<ChatMessage[]> {
 		fallback: null
 	});
 	return full ? full.messages.map(dbMessageToChatMessage) : [];
+}
+
+/**
+ * A conversation's messages and their steps, from one read. Null when it
+ * could not be read, which `dbLoadMessages` can't tell from an empty one.
+ */
+export async function dbLoadConversation(
+	id: string
+): Promise<{ messages: ChatMessage[]; steps: Record<number, unknown[]> } | null> {
+	if (!available) return null;
+	const full = await dbQuery<DbConversation | null>({
+		cmd: 'db_get_conversation',
+		args: { id },
+		category: 'db',
+		onError: 'dbLoadConversation failed',
+		ctx: { id },
+		fallback: null
+	});
+	if (!full) return null;
+	return {
+		messages: full.messages.map(dbMessageToChatMessage),
+		steps: stepsByIndex(full.messages)
+	};
 }
 
 /**

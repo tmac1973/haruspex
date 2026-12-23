@@ -18,8 +18,8 @@ use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
-    CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSummary, ConversationSummary,
-    ConversationWithMessages, ImageRow, MessageInput,
+    CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
+    ConversationSummary, ConversationWithMessages, ImageRow, MessageInput,
 };
 use haruspex_core::generation_spend::{
     GenerationSpend, GenerationSpendAdoptArgs, GenerationSpendRecordArgs,
@@ -322,6 +322,10 @@ pub struct CodeSessionSaveArgs {
     pub notices_seen_at: Option<i64>,
     #[ts(optional = nullable)]
     pub agent_branch: Option<String>,
+    /// The version the thread is based on: the `updated_at` it was read or
+    /// last saved at.
+    #[ts(optional = nullable, type = "number | null")]
+    pub base: Option<i64>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -1628,7 +1632,7 @@ typed_commands! {
     code_session_list() -> Vec<CodeSessionSummary>;
     code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;
     code_session_load(CodeSessionIdArgs) -> CodeSessionRow;
-    code_session_save(CodeSessionSaveArgs) -> ();
+    code_session_save(CodeSessionSaveArgs) -> CodeSessionSaved;
     code_session_set_root(CodeSessionSetRootArgs) -> CodeSessionRow;
     code_session_update_meta(CodeSessionUpdateMetaArgs) -> ();
     code_session_delete(CodeSessionIdArgs) -> ();

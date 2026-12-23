@@ -277,6 +277,12 @@ impl ChatTurnService {
         )
     }
 
+    /// Whether the turn running in the conversation is `user`'s: what a
+    /// caller who isn't the host must be to watch, steer or stop it.
+    pub fn turn_belongs_to(&self, user: Option<&str>, conversation_id: &str) -> bool {
+        self.active.belongs_to(user, conversation_id)
+    }
+
     pub fn cancel_turn(&self, conversation_id: &str) -> bool {
         self.active.cancel(conversation_id)
     }
@@ -430,7 +436,9 @@ impl ChatTurnService {
         }
 
         let turn_id = format!("turn-{}", uuid::Uuid::new_v4());
-        let (cancel, steering) = self.active.register(&conv_id, turn_id.clone());
+        let (cancel, steering) =
+            self.active
+                .register_for(req.user_id.as_deref(), &conv_id, turn_id.clone())?;
 
         let descriptor = self.descriptor_for(&host);
         // Memory is the owner's: a guest's turn (one held to a tool

@@ -272,6 +272,8 @@ struct TurnEnd {
 #[derive(Clone)]
 struct TurnRecord {
     turn_id: String,
+    /// The server user whose turn it is.
+    user: Option<String>,
     transcript: TurnTranscript,
     guard: Arc<TurnWriteGuard>,
     /// Set when the turn is over.
@@ -479,6 +481,15 @@ impl CodeTurnService {
         Some(record.outcome())
     }
 
+    /// Whether `session_id`'s latest turn, running or over, is `user`'s: what
+    /// a caller who isn't the host must be to read, steer or stop it.
+    pub fn turn_belongs_to(&self, user: Option<&str>, session_id: &str) -> bool {
+        self.turns
+            .lock_or_recover()
+            .get(session_id)
+            .is_some_and(|r| r.user.as_deref() == user)
+    }
+
     /// What turn `turn_id` of `session_id` left, once it is over. None when
     /// the session's latest turn is another one.
     pub async fn wait_for_turn(&self, session_id: &str, turn_id: &str) -> Option<CodeTurnOutcome> {
@@ -530,6 +541,27 @@ impl CodeTurnService {
 
     pub fn cancel_subtask(&self, subtask_id: &str) -> bool {
         self.subtasks.cancel_subtask(subtask_id)
+    }
+
+    /// Which of `ids` are running subtasks of a session whose turn is
+    /// `user`'s.
+    pub fn live_subtasks_of(&self, user: Option<&str>, ids: &[String]) -> Vec<String> {
+        self.live_subtasks(ids)
+            .into_iter()
+            .filter(|id| {
+                crate::code::subtasks::subtask_session(id)
+                    .is_some_and(|session| self.turn_belongs_to(user, &session))
+            })
+            .collect()
+    }
+
+    /// Stop a subtask of one of `user`'s sessions. False when they have none
+    /// running under this id.
+    pub fn cancel_subtask_of(&self, user: Option<&str>, subtask_id: &str) -> bool {
+        !self
+            .live_subtasks_of(user, &[subtask_id.to_string()])
+            .is_empty()
+            && self.cancel_subtask(subtask_id)
     }
 
     /// Which of `ids` are subtasks that still run.
@@ -600,7 +632,19 @@ impl CodeTurnService {
     ) -> Result<CodeTurnAck, String> {
         let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let turn_id = format!("code-turn-{}", uuid::Uuid::new_v4());
-        let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
+        let user = req.user_id.as_deref();
+        let others = |r: &TurnRecord| r.user.as_deref() != user;
+        if self
+            .turns
+            .lock_or_recover()
+            .get(&req.session_id)
+            .is_some_and(others)
+        {
+            return Err(crate::chat::steering::NOT_YOURS.to_string());
+        }
+        let (cancel, steering) =
+            self.active
+                .register_for(user, &req.session_id, turn_id.clone())?;
 
         let mut denied_tools = denied_tools;
         // A session that only reads has no tool that writes a file. It keeps
@@ -842,6 +886,7 @@ impl CodeTurnService {
             req.session_id.clone(),
             TurnRecord {
                 turn_id: turn_id.clone(),
+                user: req.user_id.clone(),
                 transcript,
                 guard: guard.clone(),
                 end: end.clone(),

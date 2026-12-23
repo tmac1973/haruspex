@@ -111,11 +111,24 @@ const NOT_SECRETS: &[&str] = &[
 ];
 
 /// Fields whose whole value is secret: an MCP server's `secrets` map and its
-/// `args` (`--api-key=…`), and a reference to a stored password.
-const SECRET_CONTAINERS: &[&str] = &["secrets", "args", "passwordRef"];
+/// `args` (`--api-key=…`).
+const SECRET_CONTAINERS: &[&str] = &["secrets", "args"];
+
+/// The name a stored password is kept under (`dav:<account id>`), not the
+/// password: a client reads it, since it names it to use or delete the
+/// password, but may not point it at another one.
+const PASSWORD_REF: &str = "passwordRef";
+
+/// Whether a write may not set or change `key`.
+fn is_fixed_key(key: &str) -> bool {
+    key == PASSWORD_REF || is_secret_key(key)
+}
 
 fn is_secret_key(key: &str) -> bool {
     static LOOKS_SECRET: OnceLock<Regex> = OnceLock::new();
+    if key == PASSWORD_REF {
+        return false;
+    }
     if SECRET_FIELDS.contains(&key) || SECRET_CONTAINERS.contains(&key) {
         return true;
     }
@@ -153,7 +166,7 @@ pub fn refused_change(existing: Option<&Value>, incoming: &Value, path: &str) ->
             for (key, value) in fields {
                 let at = format!("{path}.{key}");
                 let before = stored.and_then(|m| m.get(key));
-                if is_secret_key(key) {
+                if is_fixed_key(key) {
                     if !same_value(before, Some(value)) {
                         return Some(format!(
                             "{at} is a secret: set it in Settings on the computer"
@@ -321,14 +334,7 @@ mod tests {
 
     #[test]
     fn secret_names_are_recognised_and_token_counts_are_not() {
-        for key in [
-            "apiKey",
-            "password",
-            "clientSecret",
-            "authToken",
-            "args",
-            "passwordRef",
-        ] {
+        for key in ["apiKey", "password", "clientSecret", "authToken", "args"] {
             assert!(is_secret_key(key), "{key}");
         }
         for key in ["maxResponseTokens", "maxTokens", "hasSecret", "url", "auth"] {
@@ -397,6 +403,21 @@ mod tests {
                 "maxResponseTokens": 4096
             })
         );
+    }
+
+    #[test]
+    fn a_saved_passwords_name_is_read_but_not_changed() {
+        let stored = json!({ "password": "typed", "passwordRef": "dav:cal-1" });
+        let mut read = stored.clone();
+        redact_for_remote(&mut read, &SecretRedactor::new());
+        assert_eq!(
+            read,
+            json!({ "password": "[REDACTED]", "passwordRef": "dav:cal-1" })
+        );
+        let kept = json!({ "passwordRef": "dav:cal-1" });
+        assert_eq!(refused_change(Some(&stored), &kept, "x"), None);
+        let moved = json!({ "passwordRef": "dav:cal-2" });
+        assert!(refused_change(Some(&stored), &moved, "x").is_some());
     }
 
     #[test]

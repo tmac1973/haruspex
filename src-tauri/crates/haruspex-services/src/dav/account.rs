@@ -229,13 +229,14 @@ impl DavAccount {
         super::discovery::base_url(&self.address)
     }
 
+    /// The calendar home to use instead of discovering one.
+    pub fn calendar_home(&self) -> Option<String> {
+        typed(&self.calendar_url)
+    }
+
     /// The address-book home to use instead of discovering one.
     pub fn contacts_home(&self) -> Option<String> {
-        self.contacts_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|u| !u.is_empty())
-            .map(str::to_string)
+        typed(&self.contacts_url)
     }
 
     /// Whether this is a Google account, saved before Sign in with Google was
@@ -271,6 +272,15 @@ impl DavAccount {
     pub fn needs_oauth(&self) -> bool {
         self.kind.unwrap_or_default() == DavKind::Dav && oauth_only_host(&self.address)
     }
+}
+
+/// An optional field's text, when the user typed any.
+fn typed(field: &Option<String>) -> Option<String> {
+    field
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
 }
 
 /// Hosts whose CalDAV is OAuth-only.

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use globset::Glob;
 use grep::regex::RegexMatcher;
-use grep::searcher::sinks::UTF8;
-use grep::searcher::Searcher;
+use grep::searcher::sinks::Lossy;
+use grep::searcher::{BinaryDetection, SearcherBuilder};
 use ignore::WalkBuilder;
 use serde_json::{json, Value};
 
@@ -26,10 +26,15 @@ fn search_root(args: &Value, ctx: &ToolExecContext) -> Result<PathBuf, String> {
     }
 }
 
-/// `path` relative to the search's `root`; with `/` on a WSL share, where
-/// the model works in Linux paths.
+/// `path` relative to the search's `root`, or its name when the search is of
+/// that one file; with `/` on a WSL share, where the model works in Linux paths.
 fn shown_rel(path: &Path, root: &Path) -> String {
-    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel = match path.file_name() {
+        Some(name) if rel.as_os_str().is_empty() => Path::new(name),
+        _ => rel,
+    }
+    .to_string_lossy();
     if crate::wsl_path::parse_wsl_unc(&root.to_string_lossy()).is_some() {
         rel.replace('\\', "/")
     } else {
@@ -84,7 +89,10 @@ impl NativeTool for CodeGrepTool {
         let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
             let matcher = RegexMatcher::new(&pattern)
                 .map_err(|e| format!("Invalid regex '{pattern}': {e}"))?;
-            let mut searcher = Searcher::new();
+            // Text that isn't UTF-8 is searched too; a file with a NUL is no text.
+            let mut searcher = SearcherBuilder::new()
+                .binary_detection(BinaryDetection::quit(0))
+                .build();
             let mut hits = Vec::new();
             for entry in WalkBuilder::new(&root).build().flatten() {
                 if hits.len() >= max_matches {
@@ -97,7 +105,7 @@ impl NativeTool for CodeGrepTool {
                 let _ = searcher.search_path(
                     &matcher,
                     entry.path(),
-                    UTF8(|line_num, line| {
+                    Lossy(|line_num, line| {
                         if hits.len() < max_matches {
                             hits.push(format!("{rel}:{line_num}:{}", line.trim_end()));
                         }
@@ -263,9 +271,13 @@ impl NativeTool for SearchCodeTool {
                 if meta.len() > 512 * 1024 {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                let Ok(bytes) = std::fs::read(entry.path()) else {
                     continue;
                 };
+                if bytes.contains(&0) {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&bytes);
                 let rel = shown_rel(entry.path(), &root);
                 let rel_lower = rel.to_ascii_lowercase();
                 let mut score: usize = 0;
@@ -350,6 +362,33 @@ mod tests {
                 assert!(out.is_error, "{outside}: {}", out.content);
                 assert!(out.content.contains("outside"), "{}", out.content);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_utf8_is_searched_and_one_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        // Latin-1: \xE9 is é.
+        std::fs::write(
+            dir.path().join("legacy.c"),
+            b"/* total caf\xE9 */\nint total;\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("app.bin"), b"\0\xFFtotal\n").unwrap();
+        let ctx = ctx_for(dir.path());
+        for path in [".", "legacy.c"] {
+            let out = CodeGrepTool
+                .execute(json!({ "pattern": "total", "path": path }), &ctx)
+                .await;
+            assert_eq!(
+                out.content,
+                "legacy.c:1:/* total caf\u{FFFD} */\nlegacy.c:2:int total;"
+            );
+            let ranked = SearchCodeTool
+                .execute(json!({ "query": "total", "path": path }), &ctx)
+                .await;
+            assert!(ranked.content.starts_with("legacy.c (score"));
+            assert!(!ranked.content.contains("app.bin"), "{}", ranked.content);
         }
     }
 

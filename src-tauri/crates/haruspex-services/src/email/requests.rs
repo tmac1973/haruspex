@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use super::auth::{self, EmailAccount};
 use super::auth_results::{self, AuthResults};
 use super::imap_client::{
-    checkin, checkout, fetch, handle, move_selected, sanitize_search_value, select_inbox,
+    checkin, checkout, fetch, handle, move_selected, sanitize_search_value, search, select_inbox,
     special_mailbox, uid_from_handle, uid_set, unix_to_imap_date, within, ImapSession, Timeouts,
-    SENT_NAMES, TIMEOUTS,
+    Wire, SENT_NAMES, TIMEOUTS,
 };
 
 /// Marks every reply Haruspex sends, so a scan never takes one for a request.
@@ -280,8 +280,8 @@ fn request_terms(address: &str, phrase: &str) -> String {
 /// For the inbox watcher's first look: whether the Inbox holds a request
 /// candidate that arrived since `since_ms`. A handled request has been moved
 /// out of the Inbox, so one still there is new, or waiting for its Sent copy.
-pub async fn any_candidate(
-    session: &mut ImapSession,
+pub async fn any_candidate<S: Wire>(
+    session: &mut async_imap::Session<S>,
     account: &EmailAccount,
     phrase: &str,
     since_ms: i64,
@@ -325,8 +325,8 @@ fn at_or_above(found: impl IntoIterator<Item = u32>, next: u32) -> Vec<u32> {
 /// For the inbox watcher: whether any message in the selected Inbox at or
 /// above UID `next` is a request candidate, checked as exactly as a scan
 /// checks it. Only a hint; the job's run decides. Nothing is marked read.
-pub async fn arrivals(
-    session: &mut ImapSession,
+pub async fn arrivals<S: Wire>(
+    session: &mut async_imap::Session<S>,
     account: &EmailAccount,
     phrase: &str,
     next: u32,
@@ -414,16 +414,15 @@ async fn mailboxes(
 
 /// Headers of the newest `cap` messages matching `query` in the mailbox
 /// already selected or examined.
-async fn search_views(
-    session: &mut ImapSession,
+async fn search_views<S: Wire>(
+    session: &mut async_imap::Session<S>,
     host: &str,
     t: &Timeouts,
     query: &str,
     cap: usize,
     fields: &str,
 ) -> Result<Vec<(u32, Option<i64>, bool, HeaderView)>, String> {
-    let found = within(t.command, host, "SEARCH", session.uid_search(query)).await?;
-    let mut uids: Vec<u32> = found.into_iter().collect();
+    let mut uids = search(session, host, t, query).await?;
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.truncate(cap);
     if uids.is_empty() {

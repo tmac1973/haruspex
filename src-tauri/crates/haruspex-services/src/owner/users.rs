@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
+use haruspex_core::access;
 use sha2::{Digest, Sha256};
 
 use crate::db::{InstanceDb, User};
@@ -108,15 +109,21 @@ impl Users {
     pub fn add(&self, name: &str, password: &str, admin: bool) -> Result<User, String> {
         check_password(password)?;
         let admin = admin || !self.any();
-        self.db
-            .create_user(name, &hash_password(password)?, admin, now_secs())
+        let user = self
+            .db
+            .create_user(name, &hash_password(password)?, admin, now_secs())?;
+        // The first user ends what a trusted computer may do.
+        access::changed();
+        Ok(user)
     }
 
     /// Give a user a new password, signing out every browser they had.
     pub fn set_password(&self, id: &str, password: &str) -> Result<(), String> {
         check_password(password)?;
         self.db
-            .set_user_password(id, &hash_password(password)?, now_secs())
+            .set_user_password(id, &hash_password(password)?, now_secs())?;
+        access::changed();
+        Ok(())
     }
 
     /// Make a user an admin or not. Refused when it would leave no admin.
@@ -125,16 +132,19 @@ impl Users {
             admin: Some(admin),
             ..Default::default()
         };
-        self.db.update_user(id, &patch)
+        let user = self.db.update_user(id, &patch)?;
+        access::changed();
+        Ok(user)
     }
 
     /// Remove a user, signing out their browsers. Refused for the last
     /// admin. Their devices are the caller's to revoke.
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        match self.db.delete_user(id)? {
-            true => Ok(()),
-            false => Err("No such user".into()),
+        if !self.db.delete_user(id)? {
+            return Err("No such user".into());
         }
+        access::changed();
+        Ok(())
     }
 
     /// A user by name, ignoring case.
@@ -159,8 +169,19 @@ impl Users {
         Some((token, user))
     }
 
-    /// Who a signed-in browser's token belongs to, while it lasts.
+    /// Who a signed-in browser's token belongs to, while it lasts. Counts as
+    /// a use of it, which extends it.
     pub fn signed_in(&self, token: &str) -> Option<User> {
+        self.token_user(token, REFRESH_AFTER)
+    }
+
+    /// [`Self::signed_in`] without extending the sign-in: for a stream that
+    /// stays open, which nobody may be looking at.
+    pub fn still_signed_in(&self, token: &str) -> Option<User> {
+        self.token_user(token, i64::MAX)
+    }
+
+    fn token_user(&self, token: &str, refresh_after: i64) -> Option<User> {
         if !token.starts_with(LOGIN_PREFIX) {
             return None;
         }
@@ -169,7 +190,7 @@ impl Users {
                 &token_hash(token),
                 now_secs(),
                 LOGIN_LIFETIME,
-                REFRESH_AFTER,
+                refresh_after,
             )
             .ok()
             .flatten()
@@ -179,6 +200,7 @@ impl Users {
     pub fn sign_out(&self, token: &str) {
         if token.starts_with(LOGIN_PREFIX) {
             let _ = self.db.delete_user_login(&token_hash(token));
+            access::changed();
         }
     }
 }
@@ -269,6 +291,26 @@ mod tests {
         assert!(u.signed_in(&token).is_none());
         assert!(u.sign_in("ann", "long enough").is_none());
         assert!(u.sign_in("ann", "another one").is_some());
+    }
+
+    #[test]
+    fn an_open_stream_does_not_keep_a_sign_in_going() {
+        let u = users();
+        let ann = u.add("ann", "long enough", true).unwrap();
+        let ends = now_secs() + 60;
+        // Last used long ago, and about to run out.
+        u.db.create_user_login(&token_hash("hsu_t"), &ann.id, 0, ends)
+            .unwrap();
+        let expires_after = |at| {
+            u.db.user_for_login_token(&token_hash("hsu_t"), at, 0, i64::MAX)
+                .unwrap()
+                .is_none()
+        };
+        assert_eq!(u.still_signed_in("hsu_t").unwrap().id, ann.id);
+        assert!(expires_after(ends));
+        // A request does.
+        assert!(u.signed_in("hsu_t").is_some());
+        assert!(!expires_after(ends));
     }
 
     #[test]

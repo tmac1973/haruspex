@@ -58,6 +58,12 @@ describe('joinUrl', () => {
 		);
 	});
 
+	it('stops at a backslash, which no link contains', () => {
+		expect(joinUrl(null, 'https://us02web.zoom.us/j/123\\nMeeting ID: 123')).toBe(
+			'https://us02web.zoom.us/j/123'
+		);
+	});
+
 	it('ignores plain locations, other sites, and http links', () => {
 		expect(joinUrl('Café on Main St', null)).toBeNull();
 		expect(joinUrl('https://example.com/agenda', 'http://meet.google.com/a')).toBeNull();
@@ -78,6 +84,11 @@ describe('groupOf', () => {
 		expect(groupOf(at(15, 0), now)).toBe('Later today');
 		expect(groupOf(at(9, 1), now)).toBe('Tomorrow');
 		expect(groupOf(at(9, 2), now)).toBe('Later');
+	});
+
+	it('gives no heading to a meeting that has ended', () => {
+		expect(groupOf(at(9, 0), now)).toBeNull();
+		expect(groupOf(at(15, -1), now)).toBeNull();
 	});
 });
 

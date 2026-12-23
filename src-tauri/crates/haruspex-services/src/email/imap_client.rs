@@ -20,7 +20,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use async_imap::imap_proto::SectionPath;
+use async_imap::imap_proto::{MailboxDatum, Response, SectionPath, Status};
 use async_imap::types::{Fetch, Flag};
 use futures_util::stream::StreamExt;
 use rustls::pki_types::ServerName;
@@ -36,6 +36,7 @@ use super::parser::{
 };
 use super::provider::TlsMode;
 use super::reader::{parse_for_reader, ReaderMessage};
+use super::smtp_client::upload_time;
 use super::structure::{self, Part};
 use crate::time_util::{now_secs, now_secs_u64};
 
@@ -80,9 +81,17 @@ const PREVIEW_BYTES: u32 = 4096;
 const WHOLE_MESSAGE_MAX: u32 = 5 * 1024 * 1024;
 /// How much text a read of such a message fetches.
 const LARGE_TEXT_BYTES: u32 = 512 * 1024;
+const LARGE_TEXT_PARTS: usize = 50;
 
 /// A logged-in session, over TLS from the start or after STARTTLS.
 pub type ImapSession = async_imap::Session<TlsStream<TcpStream>>;
+
+/// What a session runs over: TLS in the app, a pipe in tests.
+pub trait Wire:
+    tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send
+{
+}
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send> Wire for S {}
 
 /// The limits on each network step.
 #[derive(Clone, Copy, Debug)]
@@ -336,8 +345,8 @@ async fn open_folder(
 
 /// A UID FETCH, collected. One message the server could not send is
 /// skipped, not fatal.
-pub async fn fetch(
-    session: &mut ImapSession,
+pub async fn fetch<S: Wire>(
+    session: &mut async_imap::Session<S>,
     host: &str,
     t: &Timeouts,
     set: &str,
@@ -357,6 +366,59 @@ pub async fn fetch(
     within(t.command, host, "FETCH", collect).await
 }
 
+/// A UID SEARCH in the open mailbox. `query` is the command as it goes on the
+/// wire: a line that ends in a literal's length (`{7}`) waits for the server
+/// to ask for the rest. Unlike async-imap's own, a search the server refuses,
+/// or never finishes, is an error and not an empty result.
+pub async fn search<S: Wire>(
+    session: &mut async_imap::Session<S>,
+    host: &str,
+    t: &Timeouts,
+    query: &str,
+) -> Result<Vec<u32>, String> {
+    let run = async {
+        let mut lines = query.split("\r\n");
+        let first = lines.next().unwrap_or_default();
+        let id = session
+            .run_command(format!("UID SEARCH {first}"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut found = Vec::new();
+        loop {
+            let response = session
+                .read_response()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("the connection was closed")?;
+            match response.parsed() {
+                Response::Continue { .. } => {
+                    let line = lines.next().ok_or("the server asked for more")?;
+                    session
+                        .run_command_untagged(line)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Response::MailboxData(MailboxDatum::Search(uids)) => found.extend(uids),
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == id => {
+                    return match status {
+                        Status::Ok => Ok(found),
+                        _ => Err(format!(
+                            "the server refused it ({})",
+                            outcome.information.as_deref().unwrap_or("no reason given")
+                        )),
+                    };
+                }
+                _ => {}
+            }
+        }
+    };
+    within(t.command, host, "SEARCH", run).await
+}
+
 /// Build an IMAP SEARCH query string from the filter set.
 ///
 /// RFC 3501 SEARCH uses a space-separated list of criteria that are
@@ -365,6 +427,9 @@ pub async fn fetch(
 /// - `hours` / `since_date` → `SINCE <DD-Mon-YYYY>`
 /// - `from`                 → `FROM "<substring>"`
 /// - `subject_contains`     → `SUBJECT "<substring>"`
+///
+/// A value that isn't ASCII goes as a literal, with the character set named
+/// first: a quoted string may hold only ASCII. [`search`] sends one.
 ///
 /// When no criteria are supplied we default to `ALL` (which the
 /// caller then bounds by `max_results`).
@@ -383,15 +448,15 @@ fn build_search_query(filters: &ListFilters) -> String {
     }
 
     if let Some(f) = filters.from.as_ref() {
-        parts.push(format!("FROM \"{}\"", sanitize_search_value(f)));
+        parts.push(format!("FROM {}", search_string(f)));
     }
 
     if let Some(s) = filters.subject_contains.as_ref() {
-        parts.push(format!("SUBJECT \"{}\"", sanitize_search_value(s)));
+        parts.push(format!("SUBJECT {}", search_string(s)));
     }
 
     if let Some(to) = filters.to.as_ref() {
-        parts.push(format!("TO \"{}\"", sanitize_search_value(to)));
+        parts.push(format!("TO {}", search_string(to)));
     }
 
     if filters.unseen_only {
@@ -399,9 +464,23 @@ fn build_search_query(filters: &ListFilters) -> String {
     }
 
     if parts.is_empty() {
-        "ALL".to_string()
+        return "ALL".to_string();
+    }
+    let query = parts.join(" ");
+    if query.is_ascii() {
+        query
     } else {
-        parts.join(" ")
+        format!("CHARSET UTF-8 {query}")
+    }
+}
+
+/// `v` as a SEARCH string: quoted, or a literal when it isn't ASCII.
+fn search_string(v: &str) -> String {
+    let v = sanitize_search_value(v);
+    if v.is_ascii() {
+        format!("\"{v}\"")
+    } else {
+        format!("{{{}}}\r\n{v}", v.len())
     }
 }
 
@@ -568,8 +647,7 @@ async fn list_in(
     let validity = open_folder(session, host, t, folder).await?;
 
     let query = build_search_query(filters);
-    let found = within(t.command, host, "SEARCH", session.uid_search(&query)).await?;
-    let mut uids: Vec<u32> = found.into_iter().collect();
+    let mut uids = search(session, host, t, &query).await?;
     if let Some(before) = &filters.before {
         let (_, rest) = split_handle(before);
         let below = uid_from_handle(rest, validity)?;
@@ -689,7 +767,8 @@ fn within_hours(timestamp: Option<i64>, floor: Option<i64>) -> bool {
 
 /// Fetch one message by handle. Used by `email_read_full` and the
 /// summarizer. A message over [`WHOLE_MESSAGE_MAX`] is read without its
-/// attachments: its headers and up to [`LARGE_TEXT_BYTES`] of its text.
+/// attachments: its headers and up to [`LARGE_TEXT_BYTES`] of its text, from
+/// at most [`LARGE_TEXT_PARTS`] parts.
 pub async fn fetch_full(
     account: &EmailAccount,
     message_id: &str,
@@ -766,23 +845,7 @@ async fn read_in(
         .and_then(|f| f.header())
         .ok_or_else(missing)?
         .to_vec();
-    let mut body = match structure::text_part(&parts) {
-        Some(part) => {
-            let got = fetch(
-                session,
-                host,
-                t,
-                &set,
-                &part_query(&part.section(), LARGE_TEXT_BYTES),
-            )
-            .await?;
-            got.first()
-                .and_then(|f| section_bytes(f, part, LARGE_TEXT_BYTES))
-                .map(|(bytes, cut)| structure::decode(bytes, part, cut))
-                .unwrap_or_default()
-        }
-        None => String::new(),
-    };
+    let mut body = large_text(session, host, t, &set, &parts).await?;
     body.push_str(&format!(
         "\n\n[The message is {} MB; its attachments were not downloaded.]",
         shape.size.unwrap_or(0) / (1024 * 1024)
@@ -797,6 +860,34 @@ async fn read_in(
         handle,
     )
     .map(ReaderMessage::from)
+}
+
+/// The text of a message too large to download whole, a blank line between
+/// its parts.
+async fn large_text<S: Wire>(
+    session: &mut async_imap::Session<S>,
+    host: &str,
+    t: &Timeouts,
+    set: &str,
+    parts: &[Part],
+) -> Result<String, String> {
+    let mut left = LARGE_TEXT_BYTES;
+    let mut texts: Vec<String> = Vec::new();
+    for part in structure::text_parts(parts).take(LARGE_TEXT_PARTS) {
+        if left == 0 {
+            break;
+        }
+        let got = fetch(session, host, t, set, &part_query(&part.section(), left)).await?;
+        let Some((bytes, cut)) = got.first().and_then(|f| section_bytes(f, part, left)) else {
+            continue;
+        };
+        left = left.saturating_sub(bytes.len() as u32);
+        let text = structure::decode(bytes, part, cut);
+        if !text.trim().is_empty() {
+            texts.push(text.trim().to_string());
+        }
+    }
+    Ok(texts.join("\n\n"))
 }
 
 /// Names a Sent folder goes by on servers that do not flag one `\Sent`.
@@ -944,7 +1035,7 @@ async fn append_in(
     let names = mailboxes(session, host, t, |a| matches!(a, NameAttribute::Sent)).await?;
     let mailbox = sent_mailbox(&names).ok_or_else(|| "no Sent mailbox was found".to_string())?;
     within(
-        t.command,
+        t.command + upload_time(raw.len()),
         host,
         "APPEND",
         session.append(&mailbox, Some("(\\Seen)"), None, raw),
@@ -1069,7 +1160,7 @@ pub async fn move_selected(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1136,6 +1227,125 @@ mod tests {
         assert!(!q.contains('\\'));
         assert!(q.contains("FROM \"aA1 DELETE INBOX\""));
         assert!(q.contains("SINCE 01-Jan-2026A2 LOGOUT"));
+    }
+
+    /// A session over a pipe with a server that answers each line as `answer`
+    /// says (`TAG` stands for the command's tag), and closes on `None`.
+    pub async fn scripted(
+        answer: impl Fn(&str) -> Option<String> + Send + 'static,
+    ) -> (
+        async_imap::Session<tokio::io::DuplexStream>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(theirs);
+            let mut lines = BufReader::new(r).lines();
+            w.write_all(b"* OK hi\r\n").await.unwrap();
+            let mut tag = String::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let reply = if line.contains("LOGIN") {
+                    Some("TAG OK in\r\n".to_string())
+                } else {
+                    log.lock().unwrap().push(line.clone());
+                    answer(&line)
+                };
+                let Some(reply) = reply else { return };
+                // A literal's second line has no tag of its own.
+                let start = line.split(' ').next().unwrap();
+                if start.len() > 1 && start[1..].chars().all(|c| c.is_ascii_digit()) {
+                    tag = start.to_string();
+                }
+                w.write_all(reply.replace("TAG", &tag).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let mut client = async_imap::Client::new(ours);
+        client.read_response().await.unwrap();
+        let session = client.login("u", "p").await.map_err(|e| e.0).unwrap();
+        (session, seen)
+    }
+
+    #[tokio::test]
+    async fn a_search_for_a_name_with_an_accent_is_sent_as_a_literal() {
+        let (mut session, seen) = scripted(|line| {
+            Some(if line.ends_with('}') {
+                "+ go on\r\n".into()
+            } else {
+                "* SEARCH 4 9\r\nTAG OK done\r\n".into()
+            })
+        })
+        .await;
+        let q = build_search_query(&ListFilters {
+            from: Some("M\u{fc}ller".into()),
+            subject_contains: Some("Gr\u{fc}\u{df}e\r\nA1 LOGOUT".into()),
+            to: Some("bob".into()),
+            ..Default::default()
+        });
+        let found = search(&mut session, "h", &TIMEOUTS, &q).await.unwrap();
+        assert_eq!(found, [4, 9]);
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[0].ends_with(" UID SEARCH CHARSET UTF-8 FROM {7}"),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen[1..],
+            [
+                "M\u{fc}ller SUBJECT {16}",
+                "Gr\u{fc}\u{df}eA1 LOGOUT TO \"bob\""
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_or_unfinished_search_is_an_error() {
+        let (mut session, _) =
+            scripted(|_| Some("TAG NO [BADCHARSET (US-ASCII)] not supported\r\n".into())).await;
+        let err = search(&mut session, "mail.example.com", &TIMEOUTS, "ALL")
+            .await
+            .unwrap_err();
+        assert!(err.contains("SEARCH on mail.example.com failed"), "{err}");
+        assert!(err.contains("not supported"), "{err}");
+
+        let (mut session, _) = scripted(|_| None).await;
+        let err = search(&mut session, "h", &TIMEOUTS, "ALL")
+            .await
+            .unwrap_err();
+        assert!(err.contains("closed"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_large_message_is_read_on_both_sides_of_its_picture() {
+        let part = |section: u32, mime: &str| Part {
+            path: vec![section],
+            mime: mime.into(),
+            charset: None,
+            encoding: structure::Encoding::Identity,
+            attachment: false,
+            body: mime.starts_with("text/"),
+        };
+        let parts = [
+            part(1, "text/plain"),
+            part(2, "image/png"),
+            part(3, "text/plain"),
+        ];
+        let (mut session, seen) = scripted(|line| {
+            let section = if line.contains("[1]") { 1 } else { 3 };
+            Some(format!(
+                "* 1 FETCH (UID 5 BODY[{section}]<0> {{6}}\r\nText {section})\r\nTAG OK done\r\n"
+            ))
+        })
+        .await;
+        let text = large_text(&mut session, "h", &TIMEOUTS, "5", &parts)
+            .await
+            .unwrap();
+        assert_eq!(text, "Text 1\n\nText 3");
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]

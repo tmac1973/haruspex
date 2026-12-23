@@ -1,6 +1,7 @@
 //! The job runner inside `haruspex-core`: a run's lifecycle, its rows in the
 //! database, the queue (one run of a job at a time, one run per working
-//! folder, and one run in all under One run at a time or lean mode), the
+//! folder, one run that may ask its user things, and one run in all under One
+//! run at a time or lean mode), the
 //! keep-awake hold, cancellation, and `CoreEvent::JobProgress`.
 //!
 //! It runs the types in `RUST_OWNED_JOB_TYPES` and refuses any other.
@@ -10,12 +11,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::HaruspexCore;
+use crate::core::{panic_text, HaruspexCore};
 use crate::db::{InstanceDb, JobWithSteps};
 use crate::events::CoreEvent;
 use crate::inference::{BackendDescriptor, BackendOverride, ModelCapabilityTier};
@@ -80,6 +82,8 @@ struct ActiveEntry {
     cancel: CancellationToken,
     running: bool,
     priority: u8,
+    /// Whether this run may stop to ask its user something.
+    asks_user: bool,
     /// Whether this run keeps the computer awake while it is queued or running.
     holds_awake: bool,
 }
@@ -107,6 +111,19 @@ fn is_background_job_type(job_type: &str) -> bool {
             | "camera_digest"
             | "github_requests"
             | "notebook_refresh"
+    )
+}
+
+/// The job types that stop to ask the user things (`supportsSchedule: false`
+/// in their definition in `src/lib/agent/jobs/types/`).
+fn interviews_the_user(job_type: &str) -> bool {
+    matches!(
+        job_type,
+        "guided_planning"
+            | "autonomous_coding"
+            | "asset_generation"
+            | "model_generation"
+            | "video_sequence"
     )
 }
 
@@ -434,6 +451,7 @@ impl JobRunner {
                 cancel: cancel.clone(),
                 running: false,
                 priority: trigger_priority(trigger),
+                asks_user: interaction.can_ask() && interviews_the_user(&job.job_type),
                 holds_awake: holds_awake(&ui_settings(db), &job.job_type),
             },
         );
@@ -556,31 +574,41 @@ enum Serial {
     All,
 }
 
-/// Whether run `me` may start now, beside the runs already there. It waits
-/// behind a queued run of higher priority, and, when runs go one at a time,
-/// behind every running run and every earlier run of its own priority.
-/// Side by side, it waits for a running run of the same job or the same
-/// working folder. Priority and [`Serial::PerUser`] weigh only its owner's
-/// runs; a folder is in use whoever uses it.
+/// Whether runs `a` and `b` can't run side by side, whatever the settings: one
+/// person's runs of one job, or two that may both ask them something, or two
+/// in one working folder, whoever's they are.
+fn clash(a: &ActiveEntry, b: &ActiveEntry) -> bool {
+    let same_user = a.user == b.user;
+    (same_user && (a.job_id == b.job_id || (a.asks_user && b.asks_user)))
+        || (a.working_dir.is_some() && a.working_dir == b.working_dir)
+}
+
+/// Whether run `me` may start now, beside the runs already there.
+///
+/// It waits for a running run it can't run beside: one it clashes with, or any
+/// at all when runs go one at a time. It also waits behind a queued run that
+/// goes first: one of higher priority, or an earlier one of its own priority
+/// that it can't run beside. A queued run that itself waits for a running one
+/// doesn't hold `me` back, unless `me` would then be in its way too.
+///
+/// Priority and [`Serial::PerUser`] weigh only its owner's runs; a folder is
+/// in use whoever uses it. Queued runs wait only for ones before them in
+/// (priority, run id) order, so no two ever wait for each other.
 fn can_start_now(active: &HashMap<RunKey, ActiveEntry>, me: &ActiveEntry, serial: Serial) -> bool {
-    let same_run = |e: &ActiveEntry| e.run_id == me.run_id && e.user == me.user;
-    active.values().filter(|e| !same_run(e)).all(|e| {
-        let theirs_too = serial == Serial::All || e.user == me.user;
-        let one_at_a_time = serial != Serial::No && theirs_too;
-        if !e.running {
-            let ahead = theirs_too
-                && (e.priority < me.priority
-                    || (one_at_a_time && e.priority == me.priority && e.run_id < me.run_id));
-            return !ahead;
-        }
-        if one_at_a_time || (e.job_id == me.job_id && e.user == me.user) {
-            return false;
-        }
-        match (&me.working_dir, &e.working_dir) {
-            (Some(mine), Some(theirs)) => mine != theirs,
-            _ => true,
-        }
-    })
+    let weighs = |a: &ActiveEntry, b: &ActiveEntry| serial == Serial::All || a.user == b.user;
+    let apart =
+        |a: &ActiveEntry, b: &ActiveEntry| (serial != Serial::No && weighs(a, b)) || clash(a, b);
+    let waits_for_a_running_run =
+        |run: &ActiveEntry| active.values().any(|e| e.running && apart(run, e));
+    let goes_first = |e: &ActiveEntry| {
+        weighs(e, me)
+            && (e.priority < me.priority
+                || (e.priority == me.priority && e.run_id < me.run_id && apart(e, me)))
+    };
+    !waits_for_a_running_run(me)
+        && !active
+            .values()
+            .any(|e| !e.running && goes_first(e) && (apart(e, me) || !waits_for_a_running_run(e)))
 }
 
 impl Shared {
@@ -723,7 +751,19 @@ impl Shared {
         .with_runner(JobRunner {
             shared: self.clone(),
         });
-        match dispatch_pipeline(&ctx).await {
+        // A panic must still end the run: else it stays running for good, and
+        // its job can't run again until a restart.
+        let outcome = std::panic::AssertUnwindSafe(dispatch_pipeline(&ctx))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| {
+                let what = panic_text(panic.as_ref());
+                log::error!("jobs: run {run_id} panicked: {what}");
+                Err(format!(
+                    "Haruspex hit an internal error, so the run stopped ({what})."
+                ))
+            });
+        match outcome {
             Ok(outcome) => {
                 if let Some(result) = &outcome.result {
                     let stored = with_notebook_save(core, &scope, &job, run_id, result.clone());
@@ -826,6 +866,7 @@ mod tests {
             cancel: CancellationToken::new(),
             running,
             priority,
+            asks_user: false,
             holds_awake: true,
         }
     }
@@ -933,6 +974,107 @@ mod tests {
         ]);
         assert!(!can_start_now(&runs, at(&runs, 2), Serial::No));
         assert!(can_start_now(&runs, at(&runs, 1), Serial::No));
+    }
+
+    fn asking(mut run: ActiveEntry) -> ActiveEntry {
+        run.asks_user = true;
+        run
+    }
+
+    #[test]
+    fn one_run_at_a_time_asks_a_person_things() {
+        let mut bobs = asking(entry(1, 20, None, false, 0));
+        bobs.user = Some("bob".into());
+        let runs = active(vec![
+            asking(entry(1, 10, Some("/a"), true, 0)),
+            asking(entry(2, 11, Some("/b"), false, 0)),
+            entry(3, 12, Some("/c"), false, 0),
+            bobs,
+        ]);
+        assert!(!can_start_now(&runs, at(&runs, 2), Serial::No));
+        assert!(can_start_now(&runs, at(&runs, 3), Serial::No));
+        let bobs = &runs[&RunKey::new(Some("bob"), 1)];
+        assert!(can_start_now(&runs, bobs, Serial::No), "asked elsewhere");
+    }
+
+    #[test]
+    fn a_blocked_run_holds_back_only_runs_in_its_way() {
+        // Runs 2 and 3 wait for run 1: its job, and another interview.
+        let runs = active(vec![
+            asking(entry(1, 10, None, true, 3)),
+            entry(2, 10, Some("/repo"), false, 0),
+            asking(entry(3, 11, None, false, 0)),
+            entry(4, 12, None, false, 3),
+            entry(5, 13, Some("/repo"), false, 3),
+        ]);
+        assert!(can_start_now(&runs, at(&runs, 4), Serial::No));
+        assert!(
+            !can_start_now(&runs, at(&runs, 5), Serial::No),
+            "run 2 would wait for it next"
+        );
+    }
+
+    #[test]
+    fn runs_that_cannot_run_together_go_in_queue_order() {
+        let runs = active(vec![
+            asking(entry(1, 10, None, false, 0)),
+            asking(entry(2, 11, None, false, 0)),
+            entry(3, 12, None, false, 0),
+        ]);
+        assert!(can_start_now(&runs, at(&runs, 1), Serial::No));
+        assert!(!can_start_now(&runs, at(&runs, 2), Serial::No));
+        assert!(can_start_now(&runs, at(&runs, 3), Serial::No));
+    }
+
+    /// Whatever is queued, starting every run that may start and ending the
+    /// oldest one running gets through them all, and never runs two together
+    /// that can't be.
+    #[test]
+    fn every_queued_run_gets_its_turn() {
+        const RUNS: usize = 4;
+        // Each run is one of these: user, job, folder, asks, priority.
+        let kinds = [
+            (None, 1, None, true, 0),
+            (None, 1, Some("/a"), false, 3),
+            (None, 2, Some("/a"), true, 3),
+            (None, 3, None, false, 0),
+            (Some("bob"), 1, Some("/a"), true, 0),
+            (Some("bob"), 2, None, true, 3),
+        ];
+        for serial in [Serial::No, Serial::PerUser, Serial::All] {
+            for combination in 0..kinds.len().pow(RUNS as u32) {
+                let mut runs = active(
+                    (0..RUNS)
+                        .map(|n| {
+                            let pick = combination / kinds.len().pow(n as u32) % kinds.len();
+                            let (user, job, dir, asks, priority) = kinds[pick];
+                            let mut run = entry(n as i64, job, dir, false, priority);
+                            run.user = user.map(String::from);
+                            run.asks_user = asks;
+                            run
+                        })
+                        .collect(),
+                );
+                while !runs.is_empty() {
+                    while let Some(key) = runs
+                        .iter()
+                        .find(|(_, e)| !e.running && can_start_now(&runs, e, serial))
+                        .map(|(key, _)| key.clone())
+                    {
+                        let me = &runs[&key];
+                        assert!(!runs.values().any(|e| e.running && clash(e, me)));
+                        runs.get_mut(&key).unwrap().running = true;
+                    }
+                    let oldest = runs
+                        .iter()
+                        .filter(|(_, e)| e.running)
+                        .min_by_key(|(_, e)| e.run_id)
+                        .map(|(key, _)| key.clone())
+                        .unwrap_or_else(|| panic!("{serial:?} {combination}: all wait"));
+                    runs.remove(&oldest);
+                }
+            }
+        }
     }
 
     #[test]

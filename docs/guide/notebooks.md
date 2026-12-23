@@ -59,7 +59,7 @@ A card an agent changed shows where the change came from, such as "From Chat: Bl
 
 ## If someone else changed a card
 
-If a card changed elsewhere while you edited it, Haruspex reloads it and says so. What you typed stays in the editor to copy back.
+If a card changed elsewhere while you typed in it, Haruspex says so and shows both versions: **Save mine** or **Use the other**.
 
 ## Notebooks on your other computers
 

@@ -12,6 +12,7 @@ import { decodeCodeSession } from '#lib/code/session.ts';
 import { loadCodeSession } from '#lib/code/db.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getOpenSessions } from '#lib/stores/code/registry.svelte.ts';
+import { syncedFrom } from '#lib/stores/code/sync.ts';
 import { runSessionTurn } from '#lib/stores/code/turnDriver.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -39,6 +40,7 @@ export type NoticeTurnHost = Pick<
 	| 'messageHistorySent'
 	| 'compaction'
 	| 'totals'
+	| 'synced'
 	| 'flushWatchNotifications'
 >;
 
@@ -66,7 +68,7 @@ export function noteTurnStarted(
 export async function noteTurnFinished(
 	host: NoticeTurnHost,
 	turnId: string,
-	load: (id: string) => Promise<{ thread: string | null }> = loadCodeSession
+	load: (id: string) => Promise<{ thread: string | null; updated_at: number }> = loadCodeSession
 ): Promise<void> {
 	if (host.closed) return;
 	if (host.externalTurn === turnId) {
@@ -75,8 +77,10 @@ export async function noteTurnFinished(
 	}
 	if (host.busy) return;
 	try {
-		const thread = decodeCodeSession((await load(host.id)).thread);
+		const row = await load(host.id);
+		const thread = decodeCodeSession(row.thread);
 		if (thread && !host.closed) {
+			host.synced = syncedFrom(row.updated_at, thread);
 			host.messages = thread.messages;
 			host.messageSteps = thread.messageSteps;
 			host.messageStats = thread.messageStats;

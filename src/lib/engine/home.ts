@@ -27,7 +27,7 @@ import { GITHUB_EMPTY, githubConfigOf, scopeLine, type GitHubResult } from '#lib
 import { currentRunLine, runProgress, runStatusLabel } from '#lib/home/jobsCard.ts';
 import { finalOutput } from '#lib/home/latestRun.svelte.ts';
 import { isTrashed } from '#lib/home/trashedEmails.svelte.ts';
-import { groupOf, type MeetingGroup, type MeetingsResult } from '#lib/home/meetings.ts';
+import { groupMeetings, type MeetingsResult } from '#lib/home/meetings.ts';
 import { weatherLabel, type DayForecast, type WeatherResult } from '#lib/home/weather.ts';
 import { dbQuery } from '#lib/stores/dbCall.ts';
 import { getHomeCards, loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
@@ -229,8 +229,6 @@ async function githubRequestsPayload(card: HomeCard): Promise<HomeCardPayload> {
 	};
 }
 
-const MEETING_ORDER: MeetingGroup[] = ['Now', 'Later today', 'Tomorrow', 'Later'];
-
 function meetingsPayload(card: HomeCard, now: Date): HomeCardPayload {
 	const result = parse<MeetingsResult>(card.last_result);
 	const time = (start: string, end: string, allDay: boolean) => {
@@ -239,13 +237,11 @@ function meetingsPayload(card: HomeCard, now: Date): HomeCardPayload {
 			new Date(s).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 		return `${fmt(start)}–${fmt(end)}`;
 	};
-	let groups = null;
-	if (result) {
-		const by: Partial<Record<MeetingGroup, typeof result.events>> = {};
-		for (const m of result.events) (by[groupOf(m, now)] ??= []).push(m);
-		groups = MEETING_ORDER.filter((g) => by[g]).map((g) => ({
-			name: g,
-			events: by[g]!.map((m) => ({
+	const groups =
+		result &&
+		groupMeetings(result.events, now).map((g) => ({
+			name: g.name,
+			events: g.events.map((m) => ({
 				summary: m.summary,
 				time: time(m.start, m.end, m.allDay),
 				location: m.location,
@@ -255,7 +251,6 @@ function meetingsPayload(card: HomeCard, now: Date): HomeCardPayload {
 				allDay: m.allDay
 			}))
 		}));
-	}
 	return {
 		type: 'upcoming_meetings',
 		groups,

@@ -17,6 +17,7 @@ import {
 } from '#lib/code/checkpoints.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { mergeStored, turnHoldsThread } from '#lib/stores/code/sync.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
 
 /** Where a rewind at the message at `index` cuts, or why it can't. */
@@ -77,6 +78,37 @@ export async function rewindSession(
 	return { ...report, prefill };
 }
 
+/** Times a save is merged with another page's and tried again. */
+const MERGE_TRIES = 3;
+
+/**
+ * Write `snap`, merged first with what another page saved since this one
+ * last read or saved the thread.
+ */
+async function saveMerged(host: CodeSessionHost, snap: CodeSessionState): Promise<void> {
+	let state = snap;
+	for (let tries = 0; ; tries++) {
+		const { version } = host.synced;
+		const res = await saveCodeSession(
+			host.id,
+			encodeCodeSession(state),
+			undefined,
+			{ noticesSeenAt: host.noticesSince, agentBranch: host.branchSeenByAgent },
+			version
+		);
+		if (res.saved) {
+			if (res.updated_at >= host.synced.version) {
+				host.synced = { version: res.updated_at, state };
+			}
+			return;
+		}
+		if (tries === MERGE_TRIES) throw new Error('Another window or browser keeps saving it.');
+		// A running turn's progress waits for the save at its end.
+		if (turnHoldsThread(host) || !(await mergeStored(host))) return;
+		state = host.snapshot();
+	}
+}
+
 /** Queue a thread save behind any in flight. */
 export function enqueueSessionSave(
 	host: CodeSessionHost,
@@ -86,10 +118,7 @@ export function enqueueSessionSave(
 		const snap = state();
 		if (!snap) return;
 		try {
-			await saveCodeSession(host.id, encodeCodeSession(snap), undefined, {
-				noticesSeenAt: host.noticesSince,
-				agentBranch: host.branchSeenByAgent
-			});
+			await saveMerged(host, snap);
 			host.saveError = null;
 		} catch (e) {
 			host.saveError = errMessage(e);

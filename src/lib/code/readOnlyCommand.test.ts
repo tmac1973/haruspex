@@ -29,7 +29,15 @@ describe('isReadOnlyCommand', () => {
 		"echo '$(not run)'",
 		'find . -name "*.ts" | xargs grep -l foo',
 		'git ls-files | xargs -n 1 wc -l',
-		'(cd sub && ls)'
+		'(cd sub && ls)',
+		'sort -u in.txt',
+		'sort -t o -k2,2n in.txt',
+		'sort -to -k 2 in.txt',
+		'uniq -c in.txt',
+		'uniq -cf 1 in.txt',
+		'sort a.txt | uniq -c | sort -rn',
+		'tree -L 2 src',
+		'tree --noreport src'
 	])('reads: %s', (cmd) => {
 		expect(isReadOnlyCommand(cmd)).toBe(true);
 	});
@@ -46,6 +54,15 @@ describe('isReadOnlyCommand', () => {
 		'git branch new-thing',
 		'git tag v1',
 		'sort -o out.txt in.txt',
+		'sort -uo notes.txt notes.txt',
+		'sort in.txt -onotes.txt',
+		'sort --outp=o.txt in.txt',
+		'sort --compress-program=./x in.txt',
+		'uniq in.txt notes.txt',
+		'uniq -c -f 1 in.txt notes.txt',
+		'tree -o out.txt',
+		'tree -ao out.txt',
+		'tree -R -L 2 -H .',
 		'ls $(touch x)',
 		'sed -i s/a/b/ f',
 		'sed -ni p f',

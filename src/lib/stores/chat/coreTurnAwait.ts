@@ -184,6 +184,75 @@ export function logCoreTurnEvent(event: CoreEvent, sessionId: string, calls: { n
 	}
 }
 
+/** For each session whose turn is waited on here, how to stop waiting. */
+const waits = new Map<string, () => void>();
+
+/**
+ * Stop waiting for `sessionId`'s turn, when the user has stopped it: it ends
+ * here with an `AbortError` as soon as core has taken the stop, though a tool
+ * of it may still be finishing there. Its later events are ignored.
+ */
+export function endStoppedTurn(sessionId: string): void {
+	waits.get(sessionId)?.();
+}
+
+/**
+ * A turn's own events, in order. A turn stopped before it can still be ending
+ * in core, so an event that names another turn is left out, and those that
+ * come before `start` says which turn this one is wait for it.
+ */
+function followTurnEvents(
+	sessionId: string,
+	onEvent: (event: CoreEvent) => void
+): { start: (turnId: string) => void; stop: () => void } {
+	let turnId: string | null = null;
+	const early: CoreEvent[] = [];
+	const deliver = (event: CoreEvent) => {
+		if (!('turn_id' in event) || event.turn_id === turnId) onEvent(event);
+	};
+	const stop = registerCoreEventListener((event) => {
+		if (!('session_id' in event) || event.session_id !== sessionId) return;
+		if (turnId === null) early.push(event);
+		else deliver(event);
+	});
+	return {
+		stop,
+		start: (id) => {
+			turnId = id;
+			for (const event of early.splice(0)) deliver(event);
+		}
+	};
+}
+
+/**
+ * Stop, for one turn. A turn core still runs ends with `turnError`; one it no
+ * longer knows (its end was lost, or never sent) ends here, through `end`.
+ * Before the ack core may not have the turn yet, so the ack asks again.
+ */
+function turnStopper(opts: AwaitCoreTurnOptions, started: () => boolean, end: () => void) {
+	/** Core has answered a stop asked for after it had the turn. */
+	let taken = false;
+	let leaving = false;
+	const cancel = () => {
+		const hadTurn = started();
+		void opts
+			.cancelTurn()
+			.catch(() => false)
+			.then((cancelled) => {
+				if (!hadTurn) return;
+				taken = true;
+				if (!cancelled || leaving) end();
+			});
+	};
+	/** Not before core took the stop: it names only the session, so one still on its way would stop the turn that comes next. */
+	const leave = () => {
+		if (!opts.signal.aborted) return;
+		leaving = true;
+		if (taken) end();
+	};
+	return { cancel, leave };
+}
+
 /**
  * Execute a single Rust-core turn and resolve when `turnComplete` or
  * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
@@ -196,72 +265,52 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 		let settled = false;
 		let turnId: string | null = null;
 		let resyncPending = false;
-		const cleanup = () => {
-			unsub();
+		/** End the wait, once: false when it had ended. */
+		const settle = (): boolean => {
+			if (settled) return false;
+			settled = true;
+			if (waits.get(opts.sessionId) === stopper.leave) waits.delete(opts.sessionId);
+			events.stop();
 			unsubResync();
-			opts.signal.removeEventListener('abort', onAbort);
+			opts.signal.removeEventListener('abort', stopper.cancel);
+			return true;
 		};
-		// Stop. A turn core still runs ends with `turnError`; one it no longer
-		// knows (its end was lost, or never sent) ends here. Before the ack,
-		// core may not have the turn yet: the ack asks again.
-		const cancel = () => {
-			void opts
-				.cancelTurn()
-				.catch(() => false)
-				.then((cancelled) => {
-					if (cancelled || settled || turnId === null) return;
-					settled = true;
-					cleanup();
-					reject(new DOMException('Aborted', 'AbortError'));
-				});
+		const fail = (error: unknown) => {
+			if (settle()) reject(error);
 		};
-		const onAbort = () => cancel();
-		opts.signal.addEventListener('abort', onAbort, { once: true });
+		const stopper = turnStopper(
+			opts,
+			() => turnId !== null,
+			() => fail(new DOMException('Aborted', 'AbortError'))
+		);
+		waits.set(opts.sessionId, stopper.leave);
+		opts.signal.addEventListener('abort', stopper.cancel, { once: true });
 		const checkStillRunning = (id: string) => {
-			const isRunning = opts.isRunning;
-			if (!isRunning) return;
-			void isRunning(id)
+			void opts
+				.isRunning?.(id)
 				.catch(() => true)
 				.then((running) => {
-					if (running || settled) return;
-					settled = true;
-					cleanup();
-					reject(new CoreTurnLostError());
+					if (!running) fail(new CoreTurnLostError());
 				});
 		};
 		const unsubResync = registerResyncListener(() => {
-			if (settled) return;
 			if (turnId) checkStillRunning(turnId);
 			else resyncPending = true;
 		});
-		const unsub = registerCoreEventListener((event) => {
-			if (settled || !('session_id' in event) || event.session_id !== opts.sessionId) return;
+		const events = followTurnEvents(opts.sessionId, (event) => {
+			if (settled) return;
 			logCoreTurnEvent(event, opts.sessionId, calls);
 			const outcome = applyStreamEvent(event, opts, acc);
 			if (outcome === 'done') {
-				settled = true;
-				cleanup();
-				resolve(acc.fullText);
-			} else if (outcome !== null) {
-				settled = true;
-				cleanup();
-				reject(new Error(outcome));
-			}
+				if (settle()) resolve(acc.fullText);
+			} else if (outcome !== null) fail(new Error(outcome));
 		});
-		void opts.startTurn().then(
-			(id) => {
-				turnId = id;
-				if (settled) return;
-				if (opts.signal.aborted) cancel();
-				else if (resyncPending) checkStillRunning(id);
-			},
-			(err) => {
-				if (!settled) {
-					settled = true;
-					cleanup();
-					reject(err);
-				}
-			}
-		);
+		void opts.startTurn().then((id) => {
+			turnId = id;
+			events.start(id);
+			if (settled) return;
+			if (opts.signal.aborted) stopper.cancel();
+			else if (resyncPending) checkStillRunning(id);
+		}, fail);
 	});
 }

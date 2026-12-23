@@ -25,5 +25,6 @@ pub mod contact_book;
 pub mod discovery;
 pub mod google;
 pub mod ical;
+mod ical_zone;
 pub mod ics_feed;
 pub mod vcard;

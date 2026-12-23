@@ -493,6 +493,10 @@ impl WebViewInteractionDelegate {
 
 #[async_trait]
 impl InteractionDelegate for WebViewInteractionDelegate {
+    fn can_answer(&self, session_id: &str) -> bool {
+        window_for_session(&self.app, session_id).is_some()
+    }
+
     /// The window's file editor (`editWorkdirFiles`).
     fn can_edit_files(&self) -> bool {
         true

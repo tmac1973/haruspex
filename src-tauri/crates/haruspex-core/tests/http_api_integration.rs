@@ -1684,6 +1684,77 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
     );
 }
 
+/// The first frame of an event stream opened with `last_id`: its event name
+/// and id.
+async fn first_frame(api_url: &str, last_id: Option<&str>) -> (String, String) {
+    let mut req = reqwest::Client::new()
+        .get(format!("{api_url}/api/v1/events"))
+        .bearer_auth("owner-tok-123");
+    if let Some(id) = last_id {
+        req = req.header("Last-Event-ID", id);
+    }
+    let mut resp = req.send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let frame = String::from_utf8(resp.chunk().await.unwrap().unwrap().to_vec()).unwrap();
+    let field = |name: &str| {
+        frame
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .unwrap_or_else(|| panic!("no {name} in {frame}"))
+            .trim()
+            .to_string()
+    };
+    (field("event:"), field("id:"))
+}
+
+#[tokio::test]
+async fn a_page_that_missed_events_or_a_restart_is_told_to_read_again() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, core, _auth) = spawn_api_node(&llm_url).await;
+    let publish = |core: &HaruspexCore| {
+        core.events
+            .publish(haruspex_core::events::CoreEvent::SettingsChanged {
+                section: "ui".into(),
+            });
+    };
+    publish(&core);
+    let (event, id) = first_frame(&api_url, None).await;
+    assert_eq!(event, "ready");
+    // Nothing missed.
+    assert_eq!(first_frame(&api_url, Some(&id)).await.0, "ready");
+    publish(&core);
+    let (event, later) = first_frame(&api_url, Some(&id)).await;
+    assert_eq!(event, "resync");
+    assert_ne!(later, id);
+
+    // After a restart the count starts again: behind it, level with it and
+    // past it, the page's number is from another run.
+    let (_dir2, restarted, core2, _auth2) = spawn_api_node(&llm_url).await;
+    for _ in 0..3 {
+        assert_eq!(first_frame(&restarted, Some(&later)).await.0, "resync");
+        publish(&core2);
+    }
+    // As are the plain numbers pages had before an update.
+    assert_eq!(first_frame(&restarted, Some("3")).await.0, "resync");
+}
+
+#[tokio::test]
+async fn signing_out_removes_every_cookie_that_lets_a_browser_in() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, _auth) = spawn_api_node(&llm_url).await;
+    let out = reqwest::Client::new()
+        .post(format!("{api_url}/api/v1/auth/logout"))
+        .header("Cookie", "haruspex_session=owner-tok-123")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(out.status(), StatusCode::OK);
+    for name in ["haruspex_session", "haruspex_guest"] {
+        let set = set_cookie(&out, name).unwrap_or_else(|| panic!("{name} stays"));
+        assert!(set.contains("Max-Age=0"), "{set}");
+    }
+}
+
 /// Keeps what would go in the audit log.
 #[derive(Default)]
 struct Recorded(std::sync::Mutex<Vec<haruspex_core::http_api::AuditEvent>>);

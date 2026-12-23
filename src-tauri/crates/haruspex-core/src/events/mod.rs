@@ -35,6 +35,9 @@ pub struct EventBus {
 struct EventBusInner {
     tx: broadcast::Sender<SequencedEvent>,
     seq: AtomicU64,
+    /// Which run of Haruspex these numbers belong to: they start again at 0
+    /// with each.
+    run: String,
 }
 
 impl Default for EventBus {
@@ -51,6 +54,7 @@ impl EventBus {
             inner: Arc::new(EventBusInner {
                 tx,
                 seq: AtomicU64::new(0),
+                run: uuid::Uuid::new_v4().simple().to_string(),
             }),
             user: None,
         }
@@ -84,6 +88,12 @@ impl EventBus {
     /// Latest sequence number published so far (0 if nothing has been published).
     pub fn last_seq(&self) -> u64 {
         self.inner.seq.load(Ordering::Acquire)
+    }
+
+    /// `seq` as a stream's event id: with the run it was counted in, so an id
+    /// from before a restart never passes for one of this run's.
+    pub fn event_id(&self, seq: u64) -> String {
+        format!("{}-{seq}", self.inner.run)
     }
 
     /// Subscribe to future events published on this bus.

@@ -6,8 +6,10 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::python_lint::{diagnostics_for, PythonLinterSlot};
+use crate::text_edit::{apply_edit, like_existing};
 use crate::tools::created_files;
 use crate::tools::delegates::ToolOutput;
+use crate::tools::file_conflict;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 /// System directories no remote client works in.
@@ -270,6 +272,17 @@ impl NativeTool for FsWriteTextTool {
             Ok(p) => p,
             Err(e) => return ToolOutput::err(e),
         };
+        let file_conflict::Destination {
+            target: path, note, ..
+        } = match file_conflict::settle(ctx, path_str, path, |name| {
+            resolve_path(name, ctx.workdir.as_deref())
+        })
+        .await
+        {
+            Ok(to) => to,
+            Err(e) => return ToolOutput::err(format!("Error: {e}")),
+        };
+        let content = like_existing(&path, content.to_string());
         if let Some(parent) = path.parent() {
             if let Err(e) = tokio::fs::create_dir_all(parent).await {
                 return ToolOutput::err(format!(
@@ -288,9 +301,14 @@ impl NativeTool for FsWriteTextTool {
         .await;
         match written {
             Ok(()) => {
+                file_conflict::wrote(ctx, &path);
                 let shown = shown(&path, ctx.workdir.as_deref());
                 let diags = diagnostics_for(&self.lint, &path, &shown).await;
-                ToolOutput::ok(format!("Wrote {} bytes to {shown}{diags}", content.len()))
+                let note = note.map(|n| format!("\n{n}")).unwrap_or_default();
+                ToolOutput::ok(format!(
+                    "Wrote {} bytes to {shown}{diags}{note}",
+                    content.len()
+                ))
             }
             Err(e) => ToolOutput::err(format!(
                 "Error writing {}: {e}",
@@ -318,12 +336,12 @@ impl NativeTool for FsEditTextTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "fs_edit_text",
-            "Replace an exact target snippet in an existing text file.",
+            "Replace a snippet in an existing text file. old_str must match exactly one place in it.",
             json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "File path to edit" },
-                    "old_str": { "type": "string", "description": "Exact text to replace" },
+                    "old_str": { "type": "string", "description": "Exact text to replace, with enough around it to be unique" },
                     "new_str": { "type": "string", "description": "Replacement text" },
                     "old_text": { "type": "string", "description": "Alias for old_str" },
                     "new_text": { "type": "string", "description": "Alias for new_str" }
@@ -377,13 +395,10 @@ impl NativeTool for FsEditTextTool {
                 ))
             }
         };
-        if !existing.contains(old_text) {
-            return ToolOutput::err(format!(
-                "Error: target text not found in {}",
-                shown(&path, ctx.workdir.as_deref())
-            ));
-        }
-        let updated = existing.replacen(old_text, new_text, 1);
+        let updated = match apply_edit(&existing, old_text, new_text, path_str) {
+            Ok(edit) => edit.new_content,
+            Err(e) => return ToolOutput::err(format!("Error: {e}")),
+        };
         let scope = created_files::scope_for(ctx.profile, &ctx.session_id);
         let written = created_files::track_write(
             ctx.db.as_deref(),
@@ -536,6 +551,99 @@ pub(crate) mod tests {
             md.content
         );
         assert!(!md.content.contains("<diagnostics"), "{}", md.content);
+    }
+
+    #[tokio::test]
+    async fn a_chat_asks_before_it_replaces_a_file() {
+        use crate::tools::delegates::FileConflictDecision::{KeepBoth, KeepExisting, Overwrite};
+        use crate::tools::file_conflict::tests::Person;
+        for (turn, answer, old, beside) in [
+            ("cancel", KeepExisting, "mine\n", None),
+            ("both", KeepBoth, "mine\n", Some("new\n")),
+            ("over", Overwrite, "new\n", None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("sub")).unwrap();
+            let file = dir.path().join("sub/notes.md");
+            std::fs::write(&file, "mine\n").unwrap();
+            let person = Person::who(answer.clone());
+            let mut ctx = ctx_for(dir.path());
+            ctx.turn_id = turn.into();
+            ctx.interaction = person.clone();
+            let args = json!({ "path": "sub/notes.md", "content": "new\n" });
+            let write = FsWriteTextTool::default();
+
+            let out = write.execute(args.clone(), &ctx).await;
+            assert_eq!(out.is_error, answer == KeepExisting, "{}", out.content);
+            assert_eq!(*person.asked.lock().unwrap(), ["sub/notes.md"]);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+            let copy = std::fs::read_to_string(dir.path().join("sub/notes-2.md")).ok();
+            assert_eq!(copy.as_deref(), beside);
+            assert_eq!(out.content.contains("Keep both"), answer == KeepBoth);
+
+            // What this answer wrote, it may write again; the next one asks.
+            if answer == Overwrite {
+                write.execute(args.clone(), &ctx).await;
+                assert_eq!(person.asked.lock().unwrap().len(), 1);
+                ctx.turn_id = "next".into();
+                write.execute(args, &ctx).await;
+                assert_eq!(person.asked.lock().unwrap().len(), 2);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_fits_several_places_changes_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.ini");
+        let text = "[staging]\ndebug = true\n[production]\ndebug = true\n";
+        std::fs::write(&file, text).unwrap();
+        let ctx = ctx_for(dir.path());
+        let edit = |old: &'static str| {
+            let ctx = &ctx;
+            async move {
+                let args = json!({ "path": "app.ini", "old_str": old, "new_str": "debug = false" });
+                FsEditTextTool::default().execute(args, ctx).await
+            }
+        };
+        let twice = edit("debug = true").await;
+        assert!(twice.is_error && twice.content.contains("appears 2 times"));
+        assert!(edit("").await.is_error);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let one = edit("[production]\ndebug = true").await;
+        assert!(!one.is_error, "{}", one.content);
+    }
+
+    #[tokio::test]
+    async fn writes_and_edits_keep_windows_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        let mut ctx = ctx_for(dir.path());
+        ctx.profile = crate::tools::ToolModeProfile::Code;
+        let on_disk = || std::fs::read_to_string(&file).unwrap();
+
+        std::fs::write(&file, "\u{FEFF}one\r\ntwo\r\n").unwrap();
+        FsWriteTextTool::default()
+            .execute(json!({ "path": "a.txt", "content": "one\n2\n" }), &ctx)
+            .await;
+        assert_eq!(on_disk(), "\u{FEFF}one\r\n2\r\n");
+
+        // The text a ranged read shows is what an edit is given.
+        std::fs::write(&file, "one\r\ntwo\r\nend\r\n").unwrap();
+        let seen = FsReadTextTool
+            .execute(
+                json!({ "path": "a.txt", "start_line": 1, "end_line": 2 }),
+                &ctx,
+            )
+            .await;
+        let out = FsEditTextTool::default()
+            .execute(
+                json!({ "path": "a.txt", "old_str": seen.content, "new_str": "1\n2\n3" }),
+                &ctx,
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(on_disk(), "1\r\n2\r\n3\r\nend\r\n");
     }
 
     #[tokio::test]

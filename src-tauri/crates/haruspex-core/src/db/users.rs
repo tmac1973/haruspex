@@ -164,17 +164,30 @@ impl InstanceDb {
     /// A user by the name they sign in with, ignoring case, and their
     /// password's hash.
     pub fn user_for_login(&self, name: &str) -> Result<Option<(User, String)>, String> {
-        self.conn()
-            .query_row(
+        let name = name.trim();
+        let conn = self.conn();
+        let find = |name: &str| {
+            conn.query_row(
                 &format!(
                     "SELECT {USER_COLUMNS}, password_hash FROM users
                      WHERE name = ?1 COLLATE NOCASE"
                 ),
-                params![name.trim()],
+                params![name],
                 |r| Ok((user_row(r)?, r.get::<_, String>(USER_COLUMN_COUNT)?)),
             )
             .optional()
             .map_err(|e| format!("User query failed: {e}"))
+        };
+        if let Some(found) = find(name)? {
+            return Ok(Some(found));
+        }
+        // NOCASE knows only ASCII's cases. Names that differ in another
+        // letter's case could both be added once: each still signs in as it
+        // is written, and a spelling that could be either is nobody's.
+        match names_like(&conn, name)?.as_slice() {
+            [only] => find(only),
+            _ => Ok(None),
+        }
     }
 
     /// Add a user. Refused when the name is taken (ignoring case) or not one
@@ -202,15 +215,7 @@ impl InstanceDb {
             created_at: now,
         };
         let conn = self.conn();
-        let taken: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM users WHERE name = ?1 COLLATE NOCASE)",
-                params![name],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n != 0)
-            .map_err(|e| format!("User query failed: {e}"))?;
-        if taken {
+        if !names_like(&conn, name)?.is_empty() {
             return Err(format!("There is already a user called {name}"));
         }
         conn.execute(
@@ -396,6 +401,22 @@ impl InstanceDb {
     }
 }
 
+/// The users' names that are `name`, ignoring case in every alphabet.
+fn names_like(conn: &rusqlite::Connection, name: &str) -> Result<Vec<String>, String> {
+    let wanted = name.to_lowercase();
+    let mut stmt = conn
+        .prepare("SELECT name FROM users")
+        .map_err(|e| format!("Users query failed: {e}"))?;
+    let names = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("Users query failed: {e}"))?;
+    Ok(names
+        .into_iter()
+        .filter(|n| n.to_lowercase() == wanted)
+        .collect())
+}
+
 /// Fail when users exist and none is an admin: nobody could manage them.
 fn refuse_no_admin(conn: &rusqlite::Connection) -> Result<(), String> {
     let (users, admins): (i64, i64) = conn
@@ -432,6 +453,57 @@ mod tests {
         assert_eq!(found, ann);
         assert_eq!(hash, "h1");
         assert!(db.user_for_login("bob").unwrap().is_none());
+    }
+
+    #[test]
+    fn case_is_ignored_in_letters_with_accents_too() {
+        let db = db();
+        let elodie = db.create_user("Élodie", "h1", true, 1).unwrap();
+        assert!(db.create_user("élodie", "h2", false, 2).is_err());
+        for typed in ["Élodie", "élodie", " ÉLODIE "] {
+            let (found, _) = db.user_for_login(typed).unwrap().unwrap();
+            assert_eq!(found, elodie, "{typed}");
+        }
+        // Another letter is another name.
+        assert!(db.user_for_login("elodie").unwrap().is_none());
+        db.create_user("Elodie", "h3", false, 3).unwrap();
+    }
+
+    #[test]
+    fn users_whose_names_differ_only_in_an_accented_letters_case_keep_their_own() {
+        let db = db();
+        let small = db.create_user("émile", "h1", true, 1).unwrap();
+        // As one could be added before: past the check, not the index.
+        db.conn()
+            .execute(
+                "INSERT INTO users (id, name, password_hash, created_at, password_changed_at)
+                 VALUES ('big', 'Émile', 'h2', 2, 2)",
+                [],
+            )
+            .unwrap();
+        let find = |typed: &str| db.user_for_login(typed).unwrap();
+        assert_eq!(find("émile").unwrap(), (small, "h1".into()));
+        let (big, hash) = find("Émile").unwrap();
+        assert_eq!((big.id.as_str(), hash.as_str()), ("big", "h2"));
+        // The rest in either case still finds its own, as it always did.
+        assert_eq!(find("ÉMILE").unwrap().0.id, "big");
+        assert_eq!(db.list_users().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_name_that_could_be_two_users_is_neither() {
+        let db = db();
+        for (id, name) in [("a", "éÉ"), ("b", "Éé")] {
+            db.conn()
+                .execute(
+                    "INSERT INTO users (id, name, password_hash, created_at, password_changed_at)
+                     VALUES (?1, ?2, 'h', 1, 1)",
+                    params![id, name],
+                )
+                .unwrap();
+        }
+        assert!(db.user_for_login("éé").unwrap().is_none());
+        assert_eq!(db.user_for_login("Éé").unwrap().unwrap().0.id, "b");
     }
 
     #[test]
