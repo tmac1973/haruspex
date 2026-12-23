@@ -67,10 +67,49 @@ pub struct Other {
     pub clients: Arc<Clients>,
     trust: Arc<Trust>,
     tls: Arc<rustls::ServerConfig>,
+    /// Its core, as the app serves it; `None` for a Haruspex from before 0.3,
+    /// whose engine events were at `/api/v1/events`.
+    core: Option<Core>,
+}
+
+/// A core with an empty database, and the folder that is in.
+struct Core {
+    core: Arc<haruspex_core::HaruspexCore>,
+    _dir: tempfile::TempDir,
+}
+
+impl Core {
+    fn new() -> Core {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(haruspex_core::db::InstanceDb::open(&dir.path().join("i.db")).unwrap());
+        let config = haruspex_core::HaruspexCoreConfig::headless(db, dir.path().join("models"));
+        Core {
+            core: Arc::new(haruspex_core::HaruspexCore::new(config)),
+            _dir: dir,
+        }
+    }
+
+    fn api(&self) -> haruspex_core::http_api::HttpApiState {
+        haruspex_core::http_api::HttpApiState::new(
+            self.core.clone(),
+            Arc::new(haruspex_core::chat::ChatTurnService::new(self.core.clone())),
+            Arc::new(haruspex_core::jobs::JobRunner::new(self.core.clone())),
+            haruspex_core::http_api::AuthConfig::new(),
+        )
+    }
 }
 
 impl Other {
     pub async fn new(mode: AccessMode) -> Other {
+        Self::with_core(mode, Some(Core::new())).await
+    }
+
+    /// One that runs a Haruspex from before 0.3.
+    pub async fn older(mode: AccessMode) -> Other {
+        Self::with_core(mode, None).await
+    }
+
+    async fn with_core(mode: AccessMode, core: Option<Core>) -> Other {
         let names = crate::owner::tls::names_for(Some("desk-pc"), &[]);
         let ips = ["127.0.0.1".parse().unwrap()];
         let identity =
@@ -91,6 +130,7 @@ impl Other {
             clients: Arc::new(Clients::in_memory()),
             trust,
             tls: crate::owner::tls::server_config(&identity).unwrap(),
+            core,
         };
         other.start().await;
         other
@@ -110,7 +150,7 @@ impl Other {
                 id: ID.into(),
                 name: "desk-pc".into(),
             }),
-            core_api: None,
+            core_api: self.core.as_ref().map(Core::api),
             owner_access: true,
             users: None,
             trusted_proxies: Default::default(),

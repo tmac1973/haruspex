@@ -126,4 +126,12 @@ else
     PROMPT_COMMAND="__hsp_precmd;${PROMPT_COMMAND:+$PROMPT_COMMAND;}__hsp_arm"
 fi
 
+# Haruspex pastes commands between the bracketed-paste codes. Bash before 4.4
+# (macOS ships 3.2) doesn't know them and types what is left of each into the
+# line (`00~ls01~`), so there they are bound to nothing.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+    bind '"\e[200~": ""' 2>/dev/null
+    bind '"\e[201~": ""' 2>/dev/null
+fi
+
 trap '__hsp_preexec' DEBUG

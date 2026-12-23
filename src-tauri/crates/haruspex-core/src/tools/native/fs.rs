@@ -16,8 +16,24 @@ use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMe
 #[cfg(unix)]
 const SYSTEM_DIRS: &[&str] = &[
     "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/run", "/bin", "/sbin", "/lib", "/lib64",
-    "/usr", "/var",
+    "/usr", "/var", // macOS's own.
+    "/System", "/Library",
 ];
+
+/// `canon` as the folder rules name it. On macOS `/etc`, `/var` and `/tmp`
+/// are links into `/private`, so a canonical path never starts with them;
+/// and each user's temp folder, where a project may be as in `/tmp`, is
+/// `/var/folders/<x>/<y>/T`.
+fn as_ruled(canon: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Ok(rest) = canon.strip_prefix("/private") {
+        return match rest.strip_prefix("var/folders") {
+            Ok(temp) if temp.components().count() > 3 => Path::new("/tmp").join(temp),
+            _ => Path::new("/").join(rest),
+        };
+    }
+    canon.to_path_buf()
+}
 
 /// Folders under the home directory that hold credentials.
 const CREDENTIAL_DIRS: &[&str] = &[
@@ -64,12 +80,13 @@ pub fn validate_remote_workdir(raw: &str, data_dir: &Path) -> Result<PathBuf, St
     if !canon.is_dir() {
         return refuse("it is not a directory");
     }
+    let ruled = as_ruled(&canon);
     // `/`, `C:\`, and one level down: `/home`, `/tmp`, `C:\Users`.
-    if canon.parent().and_then(Path::parent).is_none() {
+    if ruled.parent().and_then(Path::parent).is_none() {
         return refuse("pick a project folder, not a top-level one");
     }
     #[cfg(unix)]
-    if SYSTEM_DIRS.iter().any(|dir| canon.starts_with(dir)) {
+    if SYSTEM_DIRS.iter().any(|dir| ruled.starts_with(dir)) {
         return refuse("it is a system directory");
     }
     if let Some(home) = std::env::var_os("HOME")
@@ -893,15 +910,27 @@ pub(crate) mod tests {
         assert!(validate_remote_workdir(&project.path().to_string_lossy(), data.path()).is_ok());
         for top_level in ["/", "/tmp", "/home", "/opt"] {
             if Path::new(top_level).is_dir() {
-                assert!(
-                    refused(Path::new(top_level)).contains("top-level"),
-                    "{top_level}"
-                );
+                // macOS keeps `/home` in `/System/Volumes/Data`.
+                let why = if cfg!(target_os = "macos") && top_level == "/home" {
+                    "system directory"
+                } else {
+                    "top-level"
+                };
+                assert!(refused(Path::new(top_level)).contains(why), "{top_level}");
             }
         }
         // The system folders are Unix ones (`SYSTEM_DIRS`).
         #[cfg(unix)]
         assert!(refused(Path::new("/usr/bin")).contains("system directory"));
+        #[cfg(target_os = "macos")]
+        for link in ["/etc/ssh", "/var/log", "/var/folders", "/private/etc/ssh"] {
+            assert!(
+                refused(Path::new(link)).contains("system directory"),
+                "{link}"
+            );
+        }
+        #[cfg(target_os = "macos")]
+        assert!(refused(Path::new("/etc")).contains("top-level"));
         // The app's own data, a folder inside it, and a folder holding it.
         assert!(refused(data.path()).contains("own data"));
         let inside = data.path().join("python");

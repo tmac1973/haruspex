@@ -270,7 +270,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_trusted_peer_streams_its_events() {
-        let o = Other::new(AccessMode::Lan).await;
+        streams_its_events(Other::new(AccessMode::Lan).await).await;
+    }
+
+    #[tokio::test]
+    async fn an_older_peer_streams_its_events() {
+        streams_its_events(Other::older(AccessMode::Lan).await).await;
+    }
+
+    async fn streams_its_events(o: Other) {
         let m = PeerManager::default();
         let rec = Arc::new(Recorder::default());
         m.apply(
