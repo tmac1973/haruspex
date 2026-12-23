@@ -15,6 +15,11 @@ fn configured_dav_accounts(ctx: &ToolExecContext) -> Vec<DavAccount> {
         .collect()
 }
 
+/// Settings → Network's proxy, which calendars and contacts go through.
+fn dav_proxy(ctx: &ToolExecContext) -> Option<crate::proxy::ProxyConfig> {
+    ctx.db.as_deref().and_then(crate::proxy::network_proxy)
+}
+
 fn configured_cameras(ctx: &ToolExecContext) -> Vec<CameraConfig> {
     let Some(db) = ctx.db.as_ref() else {
         return Vec::new();
@@ -114,7 +119,12 @@ pub async fn execute_dav_or_camera(
                 .map(String::from);
             Some(
                 match crate::dav::commands::dav_list_events(
-                    accounts, start, end, calendar, tz, None,
+                    accounts,
+                    start,
+                    end,
+                    calendar,
+                    tz,
+                    dav_proxy(ctx),
                 )
                 .await
                 {
@@ -142,8 +152,15 @@ pub async fn execute_dav_or_camera(
                 .and_then(Value::as_str)
                 .map(String::from);
             Some(
-                match crate::dav::commands::dav_search_events(accounts, query, start, end, tz, None)
-                    .await
+                match crate::dav::commands::dav_search_events(
+                    accounts,
+                    query,
+                    start,
+                    end,
+                    tz,
+                    dav_proxy(ctx),
+                )
+                .await
                 {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
@@ -163,7 +180,9 @@ pub async fn execute_dav_or_camera(
                 return Some(ToolOutput::err("Error: missing required argument 'query'"));
             };
             Some(
-                match crate::dav::commands::dav_search_contacts(accounts, query, None).await {
+                match crate::dav::commands::dav_search_contacts(accounts, query, dav_proxy(ctx))
+                    .await
+                {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
                     ),
@@ -188,7 +207,7 @@ pub async fn execute_dav_or_camera(
                 ));
             };
             Some(
-                match crate::dav::commands::dav_get_contact(accounts, id, None).await {
+                match crate::dav::commands::dav_get_contact(accounts, id, dav_proxy(ctx)).await {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
                     ),
@@ -274,5 +293,83 @@ pub async fn execute_dav_or_camera(
             )
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haruspex_core::secrets::SecretRedactor;
+    use std::sync::{Arc, Mutex};
+
+    fn ctx(dir: &std::path::Path, integrations: Value) -> ToolExecContext {
+        let db = haruspex_core::db::InstanceDb::open(&dir.join("t.db")).unwrap();
+        haruspex_core::settings::put_section_value(
+            &db,
+            SettingsSection::Integrations,
+            &integrations,
+        )
+        .unwrap();
+        ToolExecContext {
+            descriptor: None,
+            user_images: Vec::new(),
+            user_audio: Vec::new(),
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            profile: haruspex_core::tools::ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: None,
+            db: Some(Arc::new(db)),
+            user_db: None,
+            user_paths: None,
+            bus: Default::default(),
+            redactor: SecretRedactor::new(),
+            screen: Arc::new(haruspex_core::tools::NoopScreenCaptureService),
+            interaction: Arc::new(haruspex_core::tools::HeadlessInteractionDelegate),
+            external: None,
+            cancel: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_calendar_and_contact_tool_goes_through_the_network_proxy() {
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = asked.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            seen.lock().unwrap().push(uri.to_string());
+            async { axum::http::StatusCode::NOT_FOUND }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let dir = tempfile::tempdir().unwrap();
+        // A host that only the proxy could reach.
+        let ctx = ctx(
+            dir.path(),
+            json!({
+                "integrations": { "dav": { "accounts": [{
+                    "id": "a", "label": "Work", "enabled": true,
+                    "address": "http://dav.invalid", "username": "u", "password": "test"
+                }] } },
+                "proxy": { "mode": "manual", "url": proxy, "bypass": "" }
+            }),
+        );
+        for (tool, args) in [
+            ("calendar_list_events", json!({})),
+            ("calendar_search", json!({ "query": "x" })),
+            ("contacts_search", json!({ "query": "x" })),
+            ("contacts_get", json!({ "identifier": "x" })),
+        ] {
+            asked.lock().unwrap().clear();
+            execute_dav_or_camera(tool, args, &ctx).await.unwrap();
+            let asked = asked.lock().unwrap();
+            assert!(
+                asked.iter().any(|url| url.contains("dav.invalid")),
+                "{tool}: {asked:?}"
+            );
+        }
     }
 }

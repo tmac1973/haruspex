@@ -412,9 +412,6 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
     match &guest {
         Some(g) => {
             api.guest_trust.set(g.access.clone());
-            // A trusted computer named by its hostname is found before its
-            // first visit, not on it.
-            api.guest_trust.resolve_all().await;
             guests.set_link(Some(g.token.clone()));
             guests.set_trust(Some(Arc::new(GuestTrustCheck {
                 trust: api.guest_trust.clone(),
@@ -431,6 +428,21 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
     // while guest chat opens the port to the network.
     let owner_local_only = owner_on && !owner.as_ref().is_some_and(|c| c.bind_all);
     host.auth().set_owner_local_only(owner_local_only);
+
+    // A trusted computer named by its hostname is found before its first
+    // visit, not on it.
+    tokio::join!(
+        async {
+            if owner_on {
+                api.trust.look_up_names().await;
+            }
+        },
+        async {
+            if guest.is_some() {
+                api.guest_trust.look_up_names().await;
+            }
+        }
+    );
 
     let enabled = owner_on || guest.is_some();
     let port = owner.as_ref().map_or(DEFAULT_PORT, |c| c.port);
@@ -508,6 +520,13 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         tasks: host.tasks(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
+    let mut trusts = Vec::new();
+    if owner_on {
+        trusts.push(api.trust.clone());
+    }
+    // Always: guest chat may be turned on without a restart.
+    trusts.push(api.guest_trust.clone());
+    tokio::spawn(trust::keep_looking_up(trusts, running.stopping()));
     *api.running.lock_or_recover() = Some(running);
     *api.served.lock_or_recover() = Some((identity.fingerprint, identity.cert_pem));
     *api.serving_owner.lock_or_recover() = owner_on;

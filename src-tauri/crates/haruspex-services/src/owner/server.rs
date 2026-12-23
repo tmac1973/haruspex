@@ -56,6 +56,7 @@ const THROTTLE_WINDOW: Duration = Duration::from_secs(60);
 
 /// The web client's cookie: a device token, set by `/api/v1/pair`.
 pub const OWNER_COOKIE: &str = "haruspex_owner";
+use haruspex_core::access::AccessWatch;
 use haruspex_core::http_api::auth::{CSRF_HEADER, SESSION_COOKIE};
 
 /// The web client's pages: nothing but its own files, and no framing.
@@ -193,6 +194,11 @@ impl Running {
         let _ = self.shutdown.send(true);
     }
 
+    /// Turns true when the server is asked to stop.
+    pub fn stopping(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
     /// Stop, and return once the port is free: Settings restarts the server
     /// on the same port when another setting changes, and binding before the
     /// old one let go failed with "address already in use".
@@ -232,6 +238,7 @@ pub async fn start(
             tasks: services.tasks,
         };
         if let Some(core_state) = core_api {
+            let core_state = core_state.with_stopping(state.stopping.clone());
             /// A device's role: its scopes, and its id for the log. With
             /// `administers` (a server with no window), Settings makes it
             /// the administrator. On a server with users it is its user's,
@@ -321,6 +328,14 @@ pub async fn start(
                         return Some(super::users::user_role(&user, self.administers));
                     }
                     let client = self.clients.authenticate(candidate)?;
+                    role_of_client(&client, self.administers, self.users.as_deref())
+                }
+                fn still_valid(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+                    let user = self.users.as_ref();
+                    if let Some(user) = user.and_then(|u| u.still_signed_in(candidate)) {
+                        return Some(super::users::user_role(&user, self.administers));
+                    }
+                    let client = self.clients.still_valid(candidate)?;
                     role_of_client(&client, self.administers, self.users.as_deref())
                 }
             }
@@ -654,7 +669,7 @@ async fn authorise_with(
     let users = state.users.as_deref().filter(|u| u.any());
     if let Some(client) = token
         .as_deref()
-        .and_then(|t| signed_in_client(state, users, t))
+        .and_then(|t| signed_in_client(state, users, t, true))
     {
         return Ok(client);
     }
@@ -684,17 +699,58 @@ async fn authorise_with(
     Err((StatusCode::UNAUTHORIZED, "a device token is needed"))
 }
 
+/// Whether an open event stream's request would still be let in to read.
+/// Neither a use of its token nor an attempt: nothing is noted or counted.
+fn may_still_read(state: &AppState, ip: IpAddr, headers: &HeaderMap) -> bool {
+    let token = headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_string)
+        .or_else(|| cookie(headers, OWNER_COOKIE))
+        .or_else(|| cookie(headers, SESSION_COOKIE));
+    let users = state.users.as_deref().filter(|u| u.any());
+    if let Some(client) = token.and_then(|t| signed_in_client(state, users, &t, false)) {
+        return client.scopes.contains(&Scope::Read);
+    }
+    let host = headers
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    users.is_none()
+        && state.trust.trusts_cached(ip)
+        && host_is_ours(
+            host,
+            state.own_name.as_deref(),
+            state.trust.access().extra_host.as_deref(),
+        )
+}
+
 /// The device, or signed-in user, a token is. On a server with users a
-/// device is its user's, with Settings only for an admin's.
+/// device is its user's, with Settings only for an admin's. Not `in_use`,
+/// the token is only looked at.
 fn signed_in_client(
     state: &AppState,
     users: Option<&super::users::Users>,
     token: &str,
+    in_use: bool,
 ) -> Option<OwnerClient> {
-    let Some(users) = users else {
-        return state.clients.authenticate(token);
+    let device = || {
+        if in_use {
+            state.clients.authenticate(token)
+        } else {
+            state.clients.still_valid(token)
+        }
     };
-    if let Some(user) = users.signed_in(token) {
+    let Some(users) = users else {
+        return device();
+    };
+    let user = if in_use {
+        users.signed_in(token)
+    } else {
+        users.still_signed_in(token)
+    };
+    if let Some(user) = user {
         let scopes = super::users::user_scopes(&user, true);
         return Some(OwnerClient {
             id: format!("user:{}", user.id),
@@ -708,7 +764,7 @@ fn signed_in_client(
             user_id: Some(user.id),
         });
     }
-    let mut client = state.clients.authenticate(token)?;
+    let mut client = device()?;
     let user = client.user_id.as_deref().and_then(|id| users.get(id));
     client.scopes = super::users::device_scopes(&client.scopes, user.as_ref())?;
     Some(client)
@@ -938,6 +994,8 @@ async fn events(
     ConnectInfo(peer): ConnectInfo<PeerAddr>,
     headers: HeaderMap,
 ) -> Response {
+    // Before the check, so no change after it is missed.
+    let access = AccessWatch::start();
     let client = match authorise(&state, peer.ip(), &headers).await {
         Ok(c) => c,
         Err((status, why)) => return refuse(status, why),
@@ -948,12 +1006,12 @@ async fn events(
     if !state.dispatch.has_window() {
         return refuse(StatusCode::NOT_FOUND, "This Haruspex runs with no window.");
     }
-    let mut response = Sse::new(event_stream(
-        state.dispatch.subscribe(),
-        state.stopping.clone(),
-    ))
-    .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
-    .into_response();
+    let session = cookie(&headers, SESSION_COOKIE);
+    let (events, stopping) = (state.dispatch.subscribe(), state.stopping.clone());
+    let allowed = move || may_still_read(&state, peer.ip(), &headers);
+    let mut response = Sse::new(event_stream(events, stopping, access, session, allowed))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response();
     response
         .headers_mut()
         .insert(CACHE_CONTROL, "no-store".parse().expect("static header"));
@@ -1281,33 +1339,38 @@ async fn task_file(
 /// A reader that falls behind is told `resync-all` and asks for snapshots of
 /// the sessions it follows (`session.resync`). The stream ends when the
 /// server stops, so an open page never holds a stopping server up; the page
-/// reconnects to whatever starts next.
+/// reconnects to whatever starts next. It ends too when its browser, holding
+/// the session cookie `session`, signs out, or `allowed` says no after a
+/// change to who may connect.
 fn event_stream(
     rx: broadcast::Receiver<Value>,
     stopping: watch::Receiver<bool>,
+    access: AccessWatch,
+    session: Option<String>,
+    allowed: impl FnMut() -> bool + Send + 'static,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let ready = Some(json!({ "type": "ready" }));
     futures_util::stream::unfold(
-        (rx, stopping, ready),
-        |(mut rx, mut stopping, mut pending)| async move {
-            if let Some(first) = pending.take() {
-                return Some((Ok(sse(&first)), (rx, stopping, pending)));
-            }
-            if *stopping.borrow() {
-                return None;
-            }
-            let next = tokio::select! {
-                next = rx.recv() => next,
-                _ = stopping.wait_for(|stop| *stop) => return None,
+        (rx, stopping, access, session, allowed, ready),
+        |(mut rx, mut stopping, mut access, session, mut allowed, mut pending)| async move {
+            let event = match pending.take() {
+                Some(first) => first,
+                // In this order: nothing sent after access ended goes out.
+                None => tokio::select! {
+                    biased;
+                    _ = stopping.wait_for(|stop| *stop) => return None,
+                    () = access.ended(session.as_deref(), &mut allowed) => return None,
+                    next = rx.recv() => match next {
+                        Ok(event) => event,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            json!({ "type": "resync-all" })
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                },
             };
-            match next {
-                Ok(event) => Some((Ok(sse(&event)), (rx, stopping, pending))),
-                Err(broadcast::error::RecvError::Lagged(_)) => Some((
-                    Ok(sse(&json!({ "type": "resync-all" }))),
-                    (rx, stopping, pending),
-                )),
-                Err(broadcast::error::RecvError::Closed) => None,
-            }
+            let state = (rx, stopping, access, session, allowed, pending);
+            Some((Ok(sse(&event)), state))
         },
     )
 }

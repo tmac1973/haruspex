@@ -26,3 +26,4 @@ libc = "0.2.183"
 haruspex-core = { path = "../haruspex-core", features = ["test-util"] }
 tempfile = "3"
 haruspex-services = { path = "../haruspex-services", features = ["test-util"] }
+rusqlite = { version = "0.43", features = ["bundled"] }

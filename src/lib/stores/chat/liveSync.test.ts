@@ -8,12 +8,16 @@ const h = vi.hoisted(() => ({
 	setDir: vi.fn()
 }));
 
-vi.mock('#lib/stores/chat/conversations.ts', () => ({ loadConversationMessages: h.load }));
+vi.mock('#lib/stores/chat/conversations.ts', () => ({
+	loadConversationMessages: h.load,
+	savedConversationIds: () => new Set()
+}));
 vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
 	registerCoreEventListener: (fn: (e: unknown) => void) => {
 		h.listener = fn;
 		return () => {};
-	}
+	},
+	registerResyncListener: () => () => {}
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: { db_list_conversations: h.list } }));
 vi.mock('#lib/stores/session.svelte.ts', () => ({

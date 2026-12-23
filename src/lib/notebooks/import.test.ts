@@ -122,6 +122,49 @@ Bring cash.
 		]);
 	});
 
+	it('makes a nested task an item of its own, and keeps other text under an item as its note', () => {
+		const { cards } = cardsFromMarkdown(
+			'- [ ] Pack\n  - [x] Passport\n  - [ ] Socks\n    - wool\n- [x] Book\n',
+			'f'
+		);
+		expect(cards).toHaveLength(1);
+		expect(cards[0].rows!.map((r) => JSON.parse(r))).toEqual([
+			{ text: 'Pack', done: false },
+			{ text: 'Passport', done: true },
+			{ text: 'Socks', done: false, note: '- wool' },
+			{ text: 'Book', done: true }
+		]);
+	});
+
+	it('keeps a heading with nothing under it', () => {
+		const { cards } = cardsFromMarkdown('# T\n\n## Ideas\n\n## Notes\n\nHi\n\n## Last\n', 'f');
+		expect(cards.map((c) => [c.title, c.body])).toEqual([
+			['Ideas', ''],
+			['Notes', 'Hi'],
+			['Last', '']
+		]);
+	});
+
+	it('reads back text that looks like markup as export wrote it', () => {
+		const odd = ['Vec<String>', '2*3*4', '__init__.py', '[x](y)', 'C:\\_tmp', '1. a | b', '&lt;'];
+		const table = tableCard(odd[0], [['*A*'], ...odd.map((o) => [o])]);
+		const rows = (cells: string[]) => cells.map((c, i) => ({ id: `r${i}`, position: i, cells: c }));
+		const items = odd.map((text) => JSON.stringify({ text, done: false, note: text }));
+		const detail = {
+			notebook: { id: 'n', title: '_T_', tags: [] },
+			cards: [
+				{ ...table, id: 'a', rows: rows(table.rows!) },
+				{ id: 'c', kind: 'checklist', title: '', body: '', meta: '{}', rows: rows(items) }
+			] as unknown as NotebookCard[]
+		} as unknown as NotebookDetail;
+		const back = cardsFromMarkdown(notebookToMarkdown(detail).markdown, 'x');
+		expect(back.title).toBe('_T_');
+		expect(back.cards[0].title).toBe('Vec<String>');
+		expect(JSON.parse(back.cards[0].meta).columns[0].name).toBe('*A*');
+		expect(back.cards[0].rows).toEqual(table.rows);
+		expect(back.cards[1].rows!.map((r) => JSON.parse(r))).toEqual(items.map((i) => JSON.parse(i)));
+	});
+
 	it('names a notebook after its file', () => {
 		expect(baseName('/home/u/Trip notes.md')).toBe('Trip notes');
 		expect(baseName('C:\\x\\prices.csv')).toBe('prices');

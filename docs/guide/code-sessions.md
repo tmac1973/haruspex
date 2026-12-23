@@ -9,11 +9,11 @@ For what a session does, see the `code` page.
 
 ## Find and reopen sessions
 
-The list on the left holds every saved session, newest first, with folder and last activity; **Search sessions** keeps those whose title or folder has every word. Sessions sharing a folder sit under a folder row; click it to fold. Click a session to open it as a tab. Right-click a session to **Rename** or **Delete** it (double-click renames); deleting keeps your files (but see worktrees below). Closing its tab (**×**) keeps it listed. The **‹** button hides the list. Extra tabs scroll sideways; **←** **→** move between them.
+The list on the left holds every saved session, newest first, with folder and last activity; **Search sessions** keeps those whose title or folder has every word. Sessions sharing a folder sit under a folder row; click it to fold. Click a session to open it. Right-click a session to **Rename** or **Delete** it (double-click renames); deleting keeps your files (but see worktrees below). Closing its tab (**×**) keeps it listed. The **‹** button hides the list. Extra tabs scroll sideways; **←** **→** move between them.
 
 **Select** puts a checkbox on each row, other computers' too: click rows (shift-click for a range) or **Select all shown**, then **Delete N**. Files and worktrees stay.
 
-Long sessions show their last 20 turns; **Show earlier** loads more.
+Long sessions show 20 turns; **Show earlier** loads more.
 
 If Haruspex closes mid-turn, the session keeps your message and each finished step; send one to go on.
 
@@ -49,7 +49,7 @@ It offers to put back what the agent's write and edit tools changed since. A fil
 
 ## Read-only sessions
 
-A **Read-only** badge in the header marks a fork that shares its folder. Its agent can read, search and look things up, but can't write or edit files, every command asks you first (even with Settings → Code → Auto-approve commands on), and nothing runs in the background. To make changes, fork into a new worktree.
+A **Read-only** header badge marks a fork that shares its folder. Its agent can read, search and look things up, but can't write or edit files, every command asks you first (even with Settings → Code → Auto-approve commands on), and nothing runs in the background. To make changes, fork into a new worktree.
 
 ## Sessions sharing a folder
 
@@ -66,7 +66,7 @@ If a session's folder was deleted, moved or is on an unmounted drive, it shows *
 
 ## Delete a worktree session
 
-Deleting a session that has its own worktree offers **Also remove its worktree**. It is removed only when it has no uncommitted or untracked files; otherwise it is kept and you're told why. Its branch is always kept.
+Deleting a session that has its own worktree offers **Also remove its worktree**. It is removed only when it has no uncommitted or untracked files and no commits outside a branch; otherwise it stays and you're told why. Its branch is always kept.
 
 ## Move a session to its own window
 

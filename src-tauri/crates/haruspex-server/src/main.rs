@@ -547,6 +547,21 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         .await
         .map_err(|e| e.to_string())??;
     }
+    {
+        // Each user's old Trash and unused files, as the app clears them at
+        // its start. Waited for: nothing may be saving a file meanwhile.
+        let scopes = core.scopes.clone();
+        let cleared = tokio::task::spawn_blocking(move || {
+            let now = haruspex_core::time_util::now_ms();
+            for scope in scopes.all() {
+                haruspex_services::housekeeping::run(&scope.db, &scope.paths.root, now);
+            }
+        })
+        .await;
+        if let Err(e) = cleared {
+            log::warn!("startup housekeeping failed: {e}");
+        }
+    }
     haruspex_core::jobs::recover_orphan_runs(&core.scopes);
     let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
     let scheduler = Arc::new(haruspex_core::jobs::JobScheduler::new(
@@ -854,6 +869,56 @@ mod tests {
         // Remote control still serves.
         assert!(api::status(&owner).running);
         owner.shutdown().await;
+        server.code_bg.stop_all().await;
+    }
+
+    /// Every user's Trash is emptied at the start, by the 30 days the guide
+    /// gives it, from their own file.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_users_old_trash_goes_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = host::Folders {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            resources: None,
+            web: None,
+            workspaces: dir.path().join("workspaces"),
+        };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        std::fs::create_dir_all(&folders.cache).unwrap();
+        let db = InstanceDb::open(&folders.data.join("haruspex.db")).unwrap();
+        let users = [
+            db.create_user("ann", "h", true, 1).unwrap().id,
+            db.create_user("bob", "h", false, 2).unwrap().id,
+        ];
+        haruspex_core::user_files::prepare(&db, &folders.data).unwrap();
+        drop(db);
+        let day = 24 * 60 * 60 * 1000;
+        let now = haruspex_core::time_util::now_ms();
+        for id in &users {
+            let root = haruspex_core::user_files::user_dir(&folders.data, id).unwrap();
+            let path = root.join(haruspex_core::user_files::USER_DB);
+            let user = haruspex_core::db::UserDb::open(&path).unwrap();
+            for (title, days) in [("old", 40), ("recent", 5)] {
+                let nb = user.notebook_create(title, &[]).unwrap();
+                user.notebook_set_deleted(&nb.id, true).unwrap();
+                rusqlite::Connection::open(&path)
+                    .unwrap()
+                    .execute(
+                        "UPDATE notebooks SET deleted_at = ?1 WHERE id = ?2",
+                        rusqlite::params![now - days * day, nb.id],
+                    )
+                    .unwrap();
+            }
+        }
+
+        let (server, _owner) = build(folders).await.unwrap();
+        for id in &users {
+            let trash = server.core.scopes.get(Some(id)).unwrap().db;
+            let trash = trash.notebook_trash_list().unwrap().notebooks;
+            let titles: Vec<_> = trash.iter().map(|n| n.title.as_str()).collect();
+            assert_eq!(titles, ["recent"], "{id}");
+        }
         server.code_bg.stop_all().await;
     }
 }

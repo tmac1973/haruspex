@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{AppendHeaders, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -16,11 +16,13 @@ use crate::agent::AgentTurnConfig;
 use crate::chat::{ChatSendTurnRequest, ChatTurnService};
 use crate::code::CodeTurnService;
 use crate::core::HaruspexCore;
-use crate::http_api::auth::{build_clear_session_cookie, build_session_cookie, AuthConfig};
+use crate::http_api::auth::{
+    build_clear_session_cookie, build_owner_cookie, build_session_cookie, AuthConfig,
+};
 use crate::http_api::media::{get_media, EmptyMediaResolver, MediaResolver};
 use crate::http_api::rpc_dispatch::handle_rpc;
 use crate::http_api::rpc_shell::ShellPtyBridge;
-use crate::http_api::sse::event_stream;
+use crate::http_api::sse::{event_stream, StreamAccess};
 use crate::http_api::web_interaction::WebInteractionDelegate;
 use crate::jobs::JobRunner;
 use crate::services::home::build_home_snapshot;
@@ -43,6 +45,8 @@ pub struct HttpApiState {
     pub speech: Arc<dyn crate::http_api::speech::Speech>,
     pub secure_cookies: bool,
     pub spa: Option<Arc<dyn crate::http_api::static_spa::SpaAssets>>,
+    /// Turns true when the server stops, which ends every event stream.
+    pub stopping: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl HttpApiState {
@@ -68,6 +72,7 @@ impl HttpApiState {
             speech: Arc::new(crate::http_api::speech::NoSpeech),
             secure_cookies: false,
             spa: None,
+            stopping: None,
         }
     }
 
@@ -115,6 +120,12 @@ impl HttpApiState {
 
     pub fn with_secure_cookies(mut self, secure: bool) -> Self {
         self.secure_cookies = secure;
+        self
+    }
+
+    /// End every event stream once `stopping` turns true.
+    pub fn with_stopping(mut self, stopping: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.stopping = Some(stopping);
         self
     }
 
@@ -184,7 +195,11 @@ async fn auth_create_session(
                 action,
                 crate::db::AuditOutcome::Ok,
             ));
-            let cookie = build_session_cookie(&session_token, state.secure_cookies);
+            let cookie = if role.is_owner() {
+                build_owner_cookie(&session_token, state.secure_cookies)
+            } else {
+                build_session_cookie(&session_token, state.secure_cookies)
+            };
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
@@ -273,11 +288,7 @@ async fn auth_login(
     );
     match signed_in {
         Some((token, role)) => {
-            let cookie = crate::http_api::auth::build_login_cookie(
-                &token,
-                state.secure_cookies,
-                crate::http_api::auth::LOGIN_LIFETIME_SECS,
-            );
+            let cookie = build_owner_cookie(&token, state.secure_cookies);
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
@@ -305,20 +316,22 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
             .into_response();
     }
     // A password sign-in ends on the server too, not only in this browser.
-    if let (Some(token), Some(login)) = (
-        crate::http_api::auth::session_cookie(&headers),
-        state.auth.password_login(),
-    ) {
-        login.sign_out(&token);
+    if let Some(token) = crate::http_api::auth::session_cookie(&headers) {
+        if let Some(login) = state.auth.password_login() {
+            login.sign_out(&token);
+        }
+        // A device's token stays good, but not in this browser's other tabs.
+        crate::access::signed_out(&token);
     }
     let cookie = build_clear_session_cookie(state.secure_cookies);
     let guest = crate::http_api::guests::Guests::clear_cookie(state.secure_cookies);
     (
         StatusCode::OK,
-        [
+        // Appended: in a plain array the second would replace the first.
+        AppendHeaders([
             (axum::http::header::SET_COOKIE, cookie),
             (axum::http::header::SET_COOKIE, guest),
-        ],
+        ]),
         Json(json!({ "ok": true })),
     )
         .into_response()
@@ -350,22 +363,22 @@ async fn get_session(
 ) -> impl IntoResponse {
     let ip = peer_ip.map(|e| e.0 .0);
     match state.auth.authenticate_request_quiet(&headers, ip, true) {
-        // A password sign-in's cookie runs for another 30 days from each
-        // page load, as the sign-in does on the server.
-        Ok(role) if role.user_id().is_some() => {
-            let body = Json(with_shell(&state, &role));
-            match crate::http_api::auth::session_cookie(&headers)
-                .filter(|t| t.starts_with(crate::http_api::auth::LOGIN_TOKEN_PREFIX))
-            {
+        Ok(role) => {
+            let body = Json(if role.user_id().is_some() {
+                with_shell(&state, &role)
+            } else {
+                json!(role)
+            });
+            // A signed-in browser's cookie runs on from each page load: a
+            // password sign-in's as it does on the server, a device's for
+            // another year.
+            let signed_in = role.user_id().is_some() || role.device_id().is_some();
+            match crate::http_api::auth::session_cookie(&headers).filter(|_| signed_in) {
                 Some(token) => (
                     StatusCode::OK,
                     [(
                         axum::http::header::SET_COOKIE,
-                        crate::http_api::auth::build_login_cookie(
-                            &token,
-                            state.secure_cookies,
-                            crate::http_api::auth::LOGIN_LIFETIME_SECS,
-                        ),
+                        build_owner_cookie(&token, state.secure_cookies),
                     )],
                     body,
                 )
@@ -373,7 +386,6 @@ async fn get_session(
                 None => (StatusCode::OK, body).into_response(),
             }
         }
-        Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
         // Guest chat's "These computers" / "My whole network": a browser that
         // comes in without the link gets a guest's cookie here, the page's
         // first call. Not a failed sign-in, so not counted as one.
@@ -773,22 +785,28 @@ async fn sse_events(
     peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let role = match state
-        .auth
-        .authenticate_request_opts(&headers, peer_ip.map(|e| e.0 .0), false)
-    {
+    // Before the check, so no change after it is missed.
+    let watch = crate::access::AccessWatch::start();
+    let ip = peer_ip.map(|e| e.0 .0);
+    let role = match state.auth.authenticate_request_opts(&headers, ip, false) {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
     let last_id = headers
         .get("last-event-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok());
+        .map(|v| v.to_str().unwrap_or_default().trim().to_string());
+    let access = StreamAccess {
+        watch,
+        token: crate::http_api::auth::session_cookie(&headers),
+        role_now: Box::new(move || state.auth.still_allowed(&headers, ip)),
+        stopping: state.stopping,
+    };
     event_stream(
         state.core.events.clone(),
         role,
-        last_id,
+        last_id.as_deref(),
         Some(state.core.db.clone()),
+        access,
     )
     .into_response()
 }

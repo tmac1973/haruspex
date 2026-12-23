@@ -10,6 +10,7 @@ import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { dbRenameConversation, dbSaveMessage, dbUpdateLastMessageSteps } from '#lib/stores/db.ts';
 import { unansweredSteps } from '#lib/agent/steps.ts';
+import { hasStreamingAnswer } from '#lib/agent/thinkStream.ts';
 import {
 	computeMessageStats,
 	getConversations,
@@ -98,13 +99,16 @@ export function resetTurnState(conversation: Conversation, run: ChatRun): AbortS
 	return run.begin(beginTurn({ id: conversation.id, title: conversation.title }));
 }
 
-/** Persist a completed assistant message, snapshot steps & stats, and clear live steps. */
+/**
+ * Add a completed assistant message, snapshot steps & stats, and clear live
+ * steps. Resolves once it is saved.
+ */
 export function commitMessage(
 	conversation: Conversation,
 	content: string,
 	stats: TurnStats,
 	stopReason?: AgentStopReason
-): void {
+): Promise<void> {
 	const assistantMsg: ChatMessage = { role: 'assistant', content };
 	const messageIndex = conversation.messages.length;
 	if (stopReason && stopReason !== 'complete') {
@@ -122,38 +126,44 @@ export function commitMessage(
 	}
 	conversation.messages.push(assistantMsg);
 	const stepsJson = stepsForThisTurn.length > 0 ? JSON.stringify(stepsForThisTurn) : null;
-	void dbSaveMessage(conversation.id, assistantMsg, stepsJson);
 	conversation.searchSteps = [];
+	return dbSaveMessage(conversation.id, assistantMsg, stepsJson);
 }
 
-/** Persist whatever content streamed before an AbortError; false when none had. */
+/**
+ * Keep the answer a stopped turn had written; null when it had written none
+ * (reasoning alone is not an answer). Resolves once it is saved.
+ */
 export function commitPartialOnAbort(
 	conversation: Conversation,
 	run: ChatRun,
 	stats: TurnStats
-): boolean {
-	if (!run.streamingContent) return false;
+): Promise<void> | null {
+	if (!hasStreamingAnswer(run.streamingContent)) return null;
 	const fetched = extractUrlsFromSteps(conversation.searchSteps);
 	const { content, citedUrls } = processCitations(run.streamingContent, fetched);
-	commitMessage(conversation, content, stats);
+	const saved = commitMessage(conversation, content, stats);
 	conversation.sourceUrls = citedUrls;
-	return true;
+	return saved;
 }
 
 /**
  * Keep the steps of a turn that ended with no answer on the user message it
  * answered, in the database too, so the chat still shows the work it did
  * after a reload. Core saves a turn's steps only with its answer. `result`
- * is what a step still running says it ended with.
+ * is what a step still running says it ended with. Resolves once saved.
  */
-export function keepUnansweredSteps(conversation: Conversation, result: string): void {
+export async function keepUnansweredSteps(
+	conversation: Conversation,
+	result: string
+): Promise<void> {
 	const kept = unansweredSteps(conversation.messages, conversation.searchSteps, result);
 	if (!kept) return;
 	conversation.messageSteps[kept.at] = kept.steps;
 	conversation.searchSteps = [];
 	// The user's message is the last saved: core saves nothing for a turn
 	// that did not answer.
-	void dbUpdateLastMessageSteps(conversation.id, JSON.stringify(kept.steps));
+	await dbUpdateLastMessageSteps(conversation.id, JSON.stringify(kept.steps));
 }
 
 /** Text of the most recent user message — the turn being (re)run. */

@@ -171,10 +171,13 @@ fn evict_to(db: &UserDb, dir: &Path, cap: i64) -> Result<(), String> {
     db.delete_audio(&doomed)
 }
 
-/// Free unlinked audio older than the grace period, then delete files that
-/// have no row (crash leftovers, `.part` files). Run at startup.
+/// Free unlinked audio older than the grace period that no saved text names,
+/// then delete files that have no row (crash leftovers, `.part` files). Run
+/// at startup.
 pub fn sweep_orphans(db: &UserDb, dir: &Path, now_ms: i64) -> Result<(), String> {
-    let orphans = db.unlinked_audio_before(now_ms - UNLINKED_GRACE_MS)?;
+    let mut orphans = db.unlinked_audio_before(now_ms - UNLINKED_GRACE_MS)?;
+    let named = db.hashes_in_saved_text(&orphans)?;
+    orphans.retain(|hash| !named.contains(hash));
     if !orphans.is_empty() {
         debug!("sweeping {} unlinked audio files", orphans.len());
         blob_cache::remove_files(dir, &orphans, "audio");

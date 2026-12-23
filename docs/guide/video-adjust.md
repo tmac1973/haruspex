@@ -23,6 +23,7 @@ Ask "mute 0:12.4 to 0:13 of clip 2" or "lower clip 3 by 10 dB from 1:05 to 1:20"
 
 - Each stretch is a Gain / Volume effect on the clip that covers only that stretch. Its level eases in and out over one frame at each edge, so the cut doesn't click.
 - A gain goes from -70 dB (mute) to +20 dB. A new stretch that overlaps an old one replaces it.
+- A stretch stays on the same words when the clip's speed changes. Older versions put it in the wrong place on a clip played faster or slower: ask for any change to that project and it is put right, then render again.
 - Ask to "clear the muted parts of clip 2" to take them all off. The clip's own gain, from evening out the sound, stays as it is.
 - The project summary lists each stretch on its clip.
 

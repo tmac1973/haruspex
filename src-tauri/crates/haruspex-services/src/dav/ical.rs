@@ -17,8 +17,12 @@
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use ical::property::Property;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use super::ical_zone::{Zone, Zones};
+use super::vcard::unescape;
 
 /// One concrete occurrence of an event, in the window that was requested.
 ///
@@ -79,7 +83,7 @@ pub struct EventSource {
 /// hostile one (`FREQ=SECONDLY`) is unbounded. The cap is high enough that no
 /// realistic calendar hits it and low enough that a bad rule cannot exhaust
 /// memory answering "what's on this week".
-const MAX_OCCURRENCES_PER_EVENT: usize = 1000;
+const MAX_OCCURRENCES_PER_EVENT: u16 = 1000;
 
 /// Parse an iCalendar document into concrete occurrences within `[from, to)`.
 ///
@@ -93,29 +97,169 @@ pub fn parse_events(
     to: DateTime<Utc>,
     local: Tz,
 ) -> Vec<CalendarEvent> {
-    let reader = ical::IcalParser::new(std::io::Cursor::new(ics.as_bytes()));
-    let calendars: Vec<_> = reader.flatten().collect();
-    let events = || calendars.iter().flat_map(|c| &c.events);
+    let calendars = read_calendars(ics);
+    let named = |name: &'static str| {
+        calendars
+            .iter()
+            .flat_map(|c| &c.children)
+            .filter(move |c| c.name == name)
+    };
+    let zones = Zones::read(named("VTIMEZONE"), local);
+    let events: Vec<RawEvent> = named("VEVENT").filter_map(read_raw).collect();
 
     // A moved or edited occurrence of a series is its own VEVENT with the same
     // UID and a RECURRENCE-ID naming the slot it replaces. Those slots come out
     // of the series' expansion, or the meeting shows twice: once where it was,
     // once where it went.
-    let mut replaced: HashMap<String, Vec<DateTime<Utc>>> = HashMap::new();
-    for raw in events().filter_map(read_raw) {
-        if let Some(slot) = recurrence_slot(&raw, local) {
-            replaced.entry(raw.uid).or_default().push(slot);
+    let mut replaced: HashMap<&str, Vec<DateTime<Utc>>> = HashMap::new();
+    for raw in &events {
+        if let Some(slot) = raw
+            .recurrence_id
+            .as_ref()
+            .and_then(|r| r.instant(&zones, None))
+        {
+            replaced.entry(&raw.uid).or_default().push(slot);
         }
     }
 
-    let mut out = Vec::new();
-    for event in events() {
-        // A single bad VEVENT is skipped; the rest of the calendar still
-        // answers the question.
-        out.extend(expand_event(event, source, from, to, local, &replaced));
-    }
+    // A single bad VEVENT is skipped; the rest of the calendar still answers
+    // the question.
+    let mut out: Vec<CalendarEvent> = events
+        .iter()
+        .flat_map(|raw| expand_event(raw, source, from, to, &zones, &replaced))
+        .collect();
     out.sort_by(|a, b| a.start.cmp(&b.start));
     out
+}
+
+/// One `BEGIN`…`END` block: its own lines, and the blocks inside it.
+#[derive(Debug, Default)]
+pub(super) struct Component {
+    pub(super) name: String,
+    pub(super) children: Vec<Component>,
+    properties: Vec<Property>,
+}
+
+impl Component {
+    /// Every line called `name`, with its value.
+    pub(super) fn all<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = (&'a Property, &'a str)> {
+        self.properties
+            .iter()
+            .filter(move |p| p.name.eq_ignore_ascii_case(name))
+            .filter_map(|p| Some((p, p.value.as_deref()?)))
+    }
+
+    /// The value of the first line called `name`.
+    pub(super) fn value(&self, name: &str) -> Option<&str> {
+        self.properties
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .and_then(|p| p.value.as_deref())
+    }
+}
+
+/// The `VCALENDAR`s in a document.
+///
+/// Built from `ical`'s line reader rather than its `IcalParser`, which gives
+/// up on the whole calendar at the first line it cannot read or block it does
+/// not know. Here an unreadable line costs that line, and a block with no
+/// `END` closes when its parent does or when the next of its kind begins.
+pub(super) fn read_calendars(ics: &str) -> Vec<Component> {
+    // The blocks still open, outermost first, under one that holds them all.
+    let mut open = vec![Component::default()];
+    for property in ical::PropertyParser::from_reader(ics.as_bytes()).flatten() {
+        let edge = property.name.to_ascii_uppercase();
+        if edge != "BEGIN" && edge != "END" {
+            if let Some(current) = open.last_mut() {
+                current.properties.push(property);
+            }
+            continue;
+        }
+        let name = property.value.unwrap_or_default().trim().to_uppercase();
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(depth) = open.iter().rposition(|c| c.name == name) {
+            close_to(&mut open, depth);
+        }
+        if edge == "BEGIN" {
+            open.push(Component {
+                name,
+                ..Component::default()
+            });
+        }
+    }
+    close_to(&mut open, 1);
+    let mut found = open.pop().unwrap_or_default().children;
+    found.retain(|c| c.name == "VCALENDAR");
+    found
+}
+
+/// Close open blocks into their parents until `depth` are left.
+fn close_to(open: &mut Vec<Component>, depth: usize) {
+    while open.len() > depth {
+        if let (Some(done), Some(parent)) = (open.pop(), open.last_mut()) {
+            parent.children.push(done);
+        }
+    }
+}
+
+/// A date or date-time as the file wrote it, with the zone it named.
+struct Stamp {
+    value: String,
+    tzid: Option<String>,
+    is_date: bool,
+}
+
+impl Stamp {
+    fn of(property: &Property, value: &str) -> Self {
+        let param = |name: &str| {
+            property
+                .params
+                .iter()
+                .flatten()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .and_then(|(_, v)| v.first().cloned())
+        };
+        Self {
+            value: value.to_string(),
+            tzid: param("TZID"),
+            // Some writers leave `VALUE=DATE` off a plain date.
+            is_date: param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"))
+                || parse_date(value).is_some(),
+        }
+    }
+
+    /// What the clock says, and whose clock it is.
+    ///
+    /// `20260907T140000Z` is UTC. `20260907T140000` is in its `TZID`'s zone,
+    /// else in `or_tzid`'s, else the user's, which is what every client does
+    /// with a "floating" time. A date is midnight in the user's zone.
+    fn wall<'a>(
+        &self,
+        zones: &'a Zones,
+        or_tzid: Option<&str>,
+    ) -> Option<(NaiveDateTime, Zone<'a>)> {
+        if self.is_date {
+            let midnight = parse_date(&self.value)?.and_hms_opt(0, 0, 0)?;
+            return Some((midnight, Zone::Named(zones.local)));
+        }
+        let (naive, is_utc) = parse_stamp(&self.value)?;
+        let zone = if is_utc {
+            Zone::Named(Tz::UTC)
+        } else {
+            zones.get(self.tzid.as_deref().or(or_tzid))
+        };
+        Some((naive, zone))
+    }
+
+    fn instant(&self, zones: &Zones, or_tzid: Option<&str>) -> Option<DateTime<Utc>> {
+        let (naive, zone) = self.wall(zones, or_tzid)?;
+        zone.to_utc(naive)
+    }
 }
 
 /// The properties we care about, pulled out of ical's untyped property list.
@@ -127,89 +271,56 @@ struct RawEvent {
     organizer: Option<String>,
     attendees: Vec<String>,
     status: Option<String>,
-    dtstart: String,
-    dtstart_tzid: Option<String>,
-    dtstart_is_date: bool,
-    dtend: Option<String>,
-    dtend_is_date: bool,
+    dtstart: Stamp,
+    dtend: Option<Stamp>,
     duration: Option<String>,
     rrule: Option<String>,
-    exdates: Vec<String>,
+    /// Dates added to the series, beside its rule or instead of one.
+    rdates: Vec<Stamp>,
+    exdates: Vec<Stamp>,
     /// Set on an override of one occurrence of a series: the slot it replaces.
-    recurrence_id: Option<String>,
-    recurrence_id_tzid: Option<String>,
-    recurrence_id_is_date: bool,
+    recurrence_id: Option<Stamp>,
 }
 
-fn read_raw(event: &ical::parser::ical::component::IcalEvent) -> Option<RawEvent> {
-    let mut raw = RawEvent {
-        uid: String::new(),
-        summary: String::new(),
-        description: None,
-        location: None,
-        organizer: None,
-        attendees: Vec::new(),
-        status: None,
-        dtstart: String::new(),
-        dtstart_tzid: None,
-        dtstart_is_date: false,
-        dtend: None,
-        dtend_is_date: false,
-        duration: None,
-        rrule: None,
-        exdates: Vec::new(),
-        recurrence_id: None,
-        recurrence_id_tzid: None,
-        recurrence_id_is_date: false,
-    };
-
-    for prop in &event.properties {
-        let value = prop.value.clone().unwrap_or_default();
-        let params = prop.params.as_ref();
-        let param = |name: &str| -> Option<String> {
-            params.and_then(|ps| {
-                ps.iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .and_then(|(_, v)| v.first().cloned())
+fn read_raw(event: &Component) -> Option<RawEvent> {
+    let one = |name: &str| event.value(name).map(str::to_string).and_then(non_empty);
+    // Only these three are TEXT that people write, where a comma or a line
+    // break is escaped.
+    let text = |name: &str| event.value(name).map(unescape).and_then(non_empty);
+    let stamp = |name: &str| event.all(name).next().map(|(p, value)| Stamp::of(p, value));
+    let stamps = |name: &str| {
+        event
+            .all(name)
+            // An added date can be a period, `start/end`.
+            .flat_map(|(p, values)| {
+                values
+                    .split(',')
+                    .filter_map(|v| v.split('/').next())
+                    .map(|v| Stamp::of(p, v))
             })
-        };
-        match prop.name.to_ascii_uppercase().as_str() {
-            "UID" => raw.uid = value,
-            "SUMMARY" => raw.summary = value,
-            "DESCRIPTION" => raw.description = non_empty(value),
-            "LOCATION" => raw.location = non_empty(value),
-            "ORGANIZER" => raw.organizer = non_empty(strip_mailto(&value)),
-            "ATTENDEE" => {
-                if let Some(a) = non_empty(strip_mailto(&value)) {
-                    raw.attendees.push(a);
-                }
-            }
-            "STATUS" => raw.status = non_empty(value),
-            "DTSTART" => {
-                raw.dtstart_is_date =
-                    param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"));
-                raw.dtstart_tzid = param("TZID");
-                raw.dtstart = value;
-            }
-            "DTEND" => {
-                raw.dtend_is_date = param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"));
-                raw.dtend = non_empty(value);
-            }
-            "DURATION" => raw.duration = non_empty(value),
-            "RRULE" => raw.rrule = non_empty(value),
-            "EXDATE" => raw.exdates.push(value),
-            "RECURRENCE-ID" => {
-                raw.recurrence_id_is_date =
-                    param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"));
-                raw.recurrence_id_tzid = param("TZID");
-                raw.recurrence_id = non_empty(value);
-            }
-            _ => {}
-        }
-    }
-
-    // An event with no start is not an event. Everything else can be missing.
-    (!raw.dtstart.is_empty()).then_some(raw)
+            .collect()
+    };
+    Some(RawEvent {
+        uid: event.value("UID").unwrap_or_default().to_string(),
+        summary: text("SUMMARY").unwrap_or_default(),
+        description: text("DESCRIPTION"),
+        location: text("LOCATION"),
+        organizer: one("ORGANIZER").and_then(|v| non_empty(strip_mailto(&v))),
+        attendees: event
+            .all("ATTENDEE")
+            .filter_map(|(_, v)| non_empty(strip_mailto(v)))
+            .collect(),
+        status: one("STATUS"),
+        // An event with no start is not an event. Everything else can be
+        // missing.
+        dtstart: stamp("DTSTART")?,
+        dtend: stamp("DTEND"),
+        duration: one("DURATION"),
+        rrule: one("RRULE"),
+        rdates: stamps("RDATE"),
+        exdates: stamps("EXDATE"),
+        recurrence_id: stamp("RECURRENCE-ID"),
+    })
 }
 
 fn non_empty(s: String) -> Option<String> {
@@ -228,39 +339,20 @@ fn strip_mailto(value: &str) -> String {
         .to_string()
 }
 
-/// Parse an iCalendar date-time in any of the three forms it takes.
-///
-/// `20260907T140000Z` (UTC), `20260907T140000` with a `TZID` parameter (that
-/// zone), and bare local time with neither (floating — treated as the user's
-/// zone, which is what every client does).
-fn parse_datetime(value: &str, tzid: Option<&str>, local: Tz) -> Option<DateTime<Utc>> {
+/// `20260907T140000`, and whether a `Z` made it UTC.
+pub(super) fn parse_stamp(value: &str) -> Option<(NaiveDateTime, bool)> {
     let value = value.trim();
-    if let Some(stripped) = value.strip_suffix('Z') {
-        let naive = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S").ok()?;
-        return Some(Utc.from_utc_datetime(&naive));
-    }
-    let naive = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok()?;
-    let zone: Tz = tzid.and_then(|t| t.parse().ok()).unwrap_or(local);
-    // A local time can be ambiguous (the hour that repeats when DST ends) or
-    // non-existent (the hour that is skipped when it starts). Taking the
-    // earliest candidate matches what calendar clients do, and refusing would
-    // drop a real event.
-    zone.from_local_datetime(&naive)
-        .earliest()
-        .map(|dt| dt.with_timezone(&Utc))
+    let (digits, is_utc) = match value.strip_suffix('Z') {
+        Some(rest) => (rest, true),
+        None => (value, false),
+    };
+    let naive = NaiveDateTime::parse_from_str(digits, "%Y%m%dT%H%M%S").ok()?;
+    Some((naive, is_utc))
 }
 
 /// Parse a `VALUE=DATE` value: `20260907`.
 fn parse_date(value: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(value.trim(), "%Y%m%d").ok()
-}
-
-/// An all-day event's start, as an instant in the user's zone.
-pub(crate) fn all_day_start(date: NaiveDate, local: Tz) -> Option<DateTime<Utc>> {
-    local
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
-        .earliest()
-        .map(|dt| dt.with_timezone(&Utc))
 }
 
 /// Parse an iCalendar `DURATION` (`PT1H30M`, `P1D`, `-PT15M`).
@@ -283,7 +375,8 @@ fn parse_duration(value: &str) -> Option<Duration> {
             number.push(ch);
             continue;
         }
-        let n: i64 = number.parse().ok()?;
+        // An `i32` is 68 years of seconds, and cannot overflow the sum.
+        let n: i64 = number.parse::<i32>().ok()?.into();
         number.clear();
         seconds += match ch {
             'W' => n * 7 * 86_400,
@@ -297,7 +390,7 @@ fn parse_duration(value: &str) -> Option<Duration> {
                 number.push(ch);
                 continue;
             }
-            let n: i64 = number.parse().ok()?;
+            let n: i64 = number.parse::<i32>().ok()?.into();
             number.clear();
             seconds += match ch {
                 'H' => n * 3600,
@@ -310,41 +403,121 @@ fn parse_duration(value: &str) -> Option<Duration> {
     number.is_empty().then(|| Duration::seconds(sign * seconds))
 }
 
+/// How long each occurrence lasts.
+#[derive(Clone, Copy)]
+enum Length {
+    /// All-day events count days, not hours: the day clocks change is 23 or 25
+    /// hours long, and still one day.
+    Days(i64),
+    Exact(Duration),
+}
+
+impl Length {
+    /// From `DTEND`, `DURATION`, or the defaults the spec gives when neither
+    /// is present.
+    fn of(raw: &RawEvent, start: (NaiveDateTime, DateTime<Utc>), zones: &Zones) -> Self {
+        let tzid = raw.dtstart.tzid.as_deref();
+        let duration = raw.duration.as_deref().and_then(parse_duration);
+        if raw.dtstart.is_date {
+            let days = raw
+                .dtend
+                .as_ref()
+                .and_then(|end| end.wall(zones, tzid))
+                .map(|(end, _)| (end.date() - start.0.date()).num_days())
+                .filter(|days| *days > 0)
+                .or(duration.map(|d| d.num_days()))
+                .unwrap_or(1);
+            // RFC 5545: an all-day event with no end is one day.
+            return Length::Days(days.max(1));
+        }
+        let exact = raw
+            .dtend
+            .as_ref()
+            // The end is in its own zone: a flight lands on another clock.
+            .and_then(|end| end.instant(zones, tzid))
+            .map(|end| end - start.1)
+            .filter(|length| *length > Duration::zero())
+            .or(duration.filter(|length| *length > Duration::zero()))
+            // A timed event with no end is instantaneous. It still shows on
+            // the right day, which is what the question is usually about.
+            .unwrap_or(Duration::zero());
+        Length::Exact(exact)
+    }
+
+    /// Roughly, for deciding how far back a running occurrence can have begun.
+    fn rough(self) -> Duration {
+        match self {
+            Length::Days(days) => Duration::days(days),
+            Length::Exact(length) => length,
+        }
+    }
+
+    fn end(
+        self,
+        wall: NaiveDateTime,
+        zone: Zone<'_>,
+        start: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        match self {
+            Length::Days(days) => zone.to_utc(wall.checked_add_signed(Duration::days(days))?),
+            Length::Exact(length) => start.checked_add_signed(length),
+        }
+    }
+}
+
 /// Every occurrence of one `VEVENT` that falls inside the window.
 fn expand_event(
-    event: &ical::parser::ical::component::IcalEvent,
+    raw: &RawEvent,
     source: &EventSource,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-    local: Tz,
-    replaced: &HashMap<String, Vec<DateTime<Utc>>>,
+    zones: &Zones,
+    replaced: &HashMap<&str, Vec<DateTime<Utc>>>,
 ) -> Vec<CalendarEvent> {
-    let Some(raw) = read_raw(event) else {
-        return Vec::new();
-    };
     let is_override = raw.recurrence_id.is_some();
+    let tzid = raw.dtstart.tzid.as_deref();
 
-    let Some((start, anchor)) = event_start(&raw, local) else {
-        // A start we cannot read means we cannot place the event on a day, so
-        // it is skipped rather than guessed at.
+    // A start we cannot read means we cannot place the event on a day, so it
+    // is skipped rather than guessed at.
+    let Some((wall, zone)) = raw.dtstart.wall(zones, None) else {
+        return Vec::new();
+    };
+    let Some(start) = zone.to_utc(wall) else {
         return Vec::new();
     };
 
-    let length = event_length(&raw, start, local);
-    let mut excluded = exdates(&raw, local);
+    let length = Length::of(raw, (wall, start), zones);
+    let mut excluded: Vec<DateTime<Utc>> = raw
+        .exdates
+        .iter()
+        .filter_map(|e| e.instant(zones, tzid))
+        .collect();
     // An override stands in for its slot; only the series loses that slot.
     if !is_override {
-        if let Some(slots) = replaced.get(&raw.uid) {
+        if let Some(slots) = replaced.get(raw.uid.as_str()) {
             excluded.extend(slots);
         }
     }
-    let starts = occurrence_starts(&raw, start, &anchor, from, to);
 
+    let mut starts: Vec<(NaiveDateTime, Zone<'_>)> = rule_starts(raw, wall, zone, length, from, to)
+        .into_iter()
+        .map(|wall| (wall, zone))
+        .collect();
+    starts.extend(raw.rdates.iter().filter_map(|r| r.wall(zones, tzid)));
+
+    let show = |at: DateTime<Utc>| at.with_timezone(&zones.local).to_rfc3339();
+    let mut seen = HashSet::new();
     starts
         .into_iter()
-        .filter(|s| !excluded.iter().any(|e| e == s))
-        .filter(|s| *s + length > from && *s < to)
-        .map(|occurrence| CalendarEvent {
+        .filter_map(|(wall, zone)| {
+            let start = zone.to_utc(wall)?;
+            Some((start, length.end(wall, zone, start)?))
+        })
+        .filter(|(start, _)| !excluded.contains(start))
+        .filter(|(start, end)| *end > from && *start < to)
+        // An added date can be one the rule already gives.
+        .filter(|(start, _)| seen.insert(*start))
+        .map(|(start, end)| CalendarEvent {
             account_id: source.account_id.clone(),
             account_label: source.account_label.clone(),
             calendar_name: source.calendar_name.clone(),
@@ -352,167 +525,111 @@ fn expand_event(
             summary: raw.summary.clone(),
             description: raw.description.clone(),
             location: raw.location.clone(),
-            start: occurrence.with_timezone(&local).to_rfc3339(),
-            end: (occurrence + length).with_timezone(&local).to_rfc3339(),
-            time_zone: raw.dtstart_tzid.clone(),
-            all_day: raw.dtstart_is_date,
+            start: show(start),
+            end: show(end),
+            time_zone: raw.dtstart.tzid.clone(),
+            all_day: raw.dtstart.is_date,
             organizer: raw.organizer.clone(),
             attendees: raw.attendees.clone(),
             status: raw.status.clone(),
-            recurring: raw.rrule.is_some() || is_override,
+            recurring: raw.rrule.is_some() || !raw.rdates.is_empty() || is_override,
         })
         .collect()
 }
 
-/// The series slot an override replaces, read the way `EXDATE` is.
-fn recurrence_slot(raw: &RawEvent, local: Tz) -> Option<DateTime<Utc>> {
-    let value = raw.recurrence_id.as_deref()?;
-    if raw.recurrence_id_is_date {
-        parse_date(value).and_then(|d| all_day_start(d, local))
-    } else {
-        parse_datetime(value, raw.recurrence_id_tzid.as_deref(), local)
-    }
-}
-
-/// Where a recurrence rule is anchored: the wall-clock time it repeats at, and
-/// the zone that wall clock belongs to.
-///
-/// Both halves matter. Expanding a rule in UTC keeps the *UTC* time constant,
-/// which silently moves a 09:00 meeting to 10:00 for the half of the year on
-/// the other side of a daylight-saving change. Calendars mean the wall clock.
-struct RecurrenceAnchor {
-    naive: NaiveDateTime,
-    /// `None` for an event authored in UTC (`...Z`), which has no wall clock to
-    /// preserve and must not be re-anchored to the reader's zone.
-    zone: Option<Tz>,
-}
-
-/// The event's first instant, plus what a recurrence rule should repeat from.
-fn event_start(raw: &RawEvent, local: Tz) -> Option<(DateTime<Utc>, RecurrenceAnchor)> {
-    if raw.dtstart_is_date {
-        let date = parse_date(&raw.dtstart)?;
-        return Some((
-            all_day_start(date, local)?,
-            RecurrenceAnchor {
-                naive: date.and_hms_opt(0, 0, 0)?,
-                zone: Some(local),
-            },
-        ));
-    }
-    let value = raw.dtstart.trim();
-    if let Some(stripped) = value.strip_suffix('Z') {
-        let naive = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S").ok()?;
-        return Some((
-            Utc.from_utc_datetime(&naive),
-            RecurrenceAnchor { naive, zone: None },
-        ));
-    }
-    let naive = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok()?;
-    let zone: Tz = raw
-        .dtstart_tzid
-        .as_deref()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(local);
-    let start = zone
-        .from_local_datetime(&naive)
-        .earliest()?
-        .with_timezone(&Utc);
-    Some((
-        start,
-        RecurrenceAnchor {
-            naive,
-            zone: Some(zone),
-        },
-    ))
-}
-
-/// How long the event lasts, from `DTEND`, `DURATION`, or the defaults the
-/// spec gives when neither is present.
-fn event_length(raw: &RawEvent, start: DateTime<Utc>, local: Tz) -> Duration {
-    if let Some(dtend) = &raw.dtend {
-        let end = if raw.dtend_is_date {
-            parse_date(dtend).and_then(|d| all_day_start(d, local))
-        } else {
-            parse_datetime(dtend, raw.dtstart_tzid.as_deref(), local)
-        };
-        if let Some(end) = end {
-            if end > start {
-                return end - start;
-            }
-        }
-    }
-    if let Some(duration) = raw.duration.as_deref().and_then(parse_duration) {
-        if duration > Duration::zero() {
-            return duration;
-        }
-    }
-    // RFC 5545: an all-day event with no end is one day; a timed one is
-    // instantaneous. A zero-length timed event still shows on the right day,
-    // which is what the question is usually about.
-    if raw.dtstart_is_date {
-        Duration::days(1)
-    } else {
-        Duration::zero()
-    }
-}
-
-/// Instants excluded by `EXDATE`.
-fn exdates(raw: &RawEvent, local: Tz) -> Vec<DateTime<Utc>> {
-    raw.exdates
-        .iter()
-        .flat_map(|line| line.split(','))
-        .filter_map(|value| {
-            if raw.dtstart_is_date {
-                parse_date(value).and_then(|d| all_day_start(d, local))
-            } else {
-                parse_datetime(value, raw.dtstart_tzid.as_deref(), local)
-            }
-        })
-        .collect()
-}
-
-/// The start instants this event contributes, expanding `RRULE` when present.
+/// The wall-clock starts this event's own date and rule contribute near the
+/// window. The caller keeps the ones inside it.
 ///
 /// A rule we cannot parse degrades to the single original occurrence rather
 /// than dropping the event: a weekly meeting shown once is wrong, but a weekly
 /// meeting shown never is worse.
-fn occurrence_starts(
+fn rule_starts(
     raw: &RawEvent,
-    start: DateTime<Utc>,
-    anchor: &RecurrenceAnchor,
+    start: NaiveDateTime,
+    zone: Zone<'_>,
+    length: Length,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-) -> Vec<DateTime<Utc>> {
+) -> Vec<NaiveDateTime> {
     let Some(rule) = &raw.rrule else {
         return vec![start];
     };
-    // Anchored in the event's own zone so every occurrence keeps its wall-clock
-    // time. `DTSTART;TZID=America/New_York:20261026T090000` expands to 09:00
-    // local on both sides of the November change; the same rule expressed in
-    // UTC would put half the year at 10:00.
-    let stamp = anchor.naive.format("%Y%m%dT%H%M%S");
-    let dtstart = match anchor.zone {
-        Some(zone) => format!("DTSTART;TZID={zone}:{stamp}"),
-        None => format!("DTSTART:{stamp}Z"),
-    };
-    let parsed = format!("{dtstart}\nRRULE:{rule}")
+    // An occurrence that began before the window can still be running in it.
+    let first = from
+        .checked_sub_signed(length.rough())
+        .unwrap_or(DateTime::UNIX_EPOCH);
+    // The window is exact in UTC and up to a clock change out on the wall.
+    let slack = Duration::hours(3);
+    repeats(
+        start,
+        rule,
+        |at| zone.to_wall(at),
+        zone.to_wall(first) - slack,
+        zone.to_wall(to) + slack,
+        MAX_OCCURRENCES_PER_EVENT,
+    )
+    .unwrap_or_else(|| vec![start])
+}
+
+/// The wall-clock times an `RRULE` gives between `after` and `before`, or
+/// `None` when the rule cannot be read.
+///
+/// Expanded on the wall clock, not in UTC, which keeps the *UTC* time constant
+/// and silently moves a 09:00 meeting to 10:00 for the half of the year on the
+/// other side of a daylight-saving change. Calendars mean the wall clock. The
+/// `rrule` crate is told the times are UTC only because UTC has no changes of
+/// its own, so no day or hour is missing from it.
+pub(super) fn repeats(
+    start: NaiveDateTime,
+    rule: &str,
+    to_wall: impl Fn(DateTime<Utc>) -> NaiveDateTime,
+    after: NaiveDateTime,
+    before: NaiveDateTime,
+    limit: u16,
+) -> Option<Vec<NaiveDateTime>> {
+    const FORMAT: &str = "%Y%m%dT%H%M%SZ";
+    let rule = rule
+        .split(';')
+        .map(|part| match part.split_once('=') {
+            Some((key, until)) if key.trim().eq_ignore_ascii_case("UNTIL") => {
+                wall_until(until, &to_wall)
+                    .map(|wall| format!("UNTIL={}", wall.format(FORMAT)))
+                    .unwrap_or_else(|| part.to_string())
+            }
+            _ => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    let utc = |wall: NaiveDateTime| rrule::Tz::UTC.from_utc_datetime(&wall);
+    let set = format!("DTSTART:{}\nRRULE:{rule}", start.format(FORMAT))
         .parse::<rrule::RRuleSet>()
-        .map(|set| {
-            set.after(from.with_timezone(&rrule::Tz::UTC))
-                .before(to.with_timezone(&rrule::Tz::UTC))
-        });
-    match parsed {
-        Ok(set) => set
-            .all(MAX_OCCURRENCES_PER_EVENT as u16)
+        .ok()?
+        .after(utc(after))
+        .before(utc(before));
+    Some(
+        set.all(limit)
             .dates
             .into_iter()
-            .map(|d| d.with_timezone(&Utc))
+            .map(|d| d.naive_utc())
             .collect(),
-        // A rule we cannot parse degrades to the single original occurrence
-        // rather than dropping the event: a weekly meeting shown once is
-        // wrong, but a weekly meeting shown never is worse.
-        Err(_) => vec![start],
+    )
+}
+
+/// An `UNTIL` on the event's wall clock. A date, which is what an all-day
+/// series has, includes that whole day.
+fn wall_until(
+    value: &str,
+    to_wall: impl Fn(DateTime<Utc>) -> NaiveDateTime,
+) -> Option<NaiveDateTime> {
+    if let Some(date) = parse_date(value) {
+        return date.and_hms_opt(23, 59, 59);
     }
+    let (naive, is_utc) = parse_stamp(value)?;
+    Some(if is_utc {
+        to_wall(Utc.from_utc_datetime(&naive))
+    } else {
+        naive
+    })
 }
 
 #[cfg(test)]
@@ -795,5 +912,234 @@ mod tests {
         let (from, to) = window("2026-09-07T00:00:00Z", "2026-09-08T00:00:00Z");
         assert!(parse_events("", &source(), from, to, UTC_TZ).is_empty());
         assert!(parse_events("not iCalendar at all", &source(), from, to, UTC_TZ).is_empty());
+    }
+
+    fn read(events: &str, from: &str, to: &str, local: Tz) -> Vec<CalendarEvent> {
+        let (from, to) = window(from, to);
+        parse_events(
+            &ics(&events.replace('\n', "\r\n")),
+            &source(),
+            from,
+            to,
+            local,
+        )
+    }
+
+    fn starts(events: &[CalendarEvent]) -> Vec<&str> {
+        events.iter().map(|e| e.start.as_str()).collect()
+    }
+
+    const NEW_YORK: Tz = chrono_tz::America::New_York;
+
+    #[test]
+    fn a_repeating_meeting_is_listed_while_it_runs() {
+        let weekly = "BEGIN:VEVENT\nUID:w\nDTSTART;TZID=America/New_York:20260901T100000\n\
+             DTEND;TZID=America/New_York:20260901T110000\nRRULE:FREQ=WEEKLY\nEND:VEVENT";
+        // 10:20 in New York, on the second Tuesday.
+        let to = "2026-09-08T22:00:00Z";
+        let now = read(weekly, "2026-09-08T14:20:00Z", to, NEW_YORK);
+        assert_eq!(starts(&now), ["2026-09-08T10:00:00-04:00"]);
+        // Over at 11:00.
+        assert!(read(weekly, "2026-09-08T15:00:00Z", to, NEW_YORK).is_empty());
+    }
+
+    #[test]
+    fn a_yearly_all_day_event_is_listed_during_its_day() {
+        let birthday = "BEGIN:VEVENT\nUID:b\nDTSTART;VALUE=DATE:20200908\n\
+             DTEND;VALUE=DATE:20200909\nRRULE:FREQ=YEARLY\nEND:VEVENT";
+        let events = read(
+            birthday,
+            "2026-09-08T14:00:00Z",
+            "2026-09-09T02:00:00Z",
+            NEW_YORK,
+        );
+        assert_eq!(starts(&events), ["2026-09-08T00:00:00-04:00"]);
+        assert_eq!(events[0].end, "2026-09-09T00:00:00-04:00");
+    }
+
+    #[test]
+    fn a_series_can_end_on_a_date() {
+        let series = |start: &str, until: &str| {
+            let event = format!(
+                "BEGIN:VEVENT\nUID:u\nDTSTART{start}\nRRULE:FREQ=WEEKLY;UNTIL={until}\nEND:VEVENT"
+            );
+            read(
+                &event,
+                "2026-09-01T00:00:00Z",
+                "2026-10-15T00:00:00Z",
+                NEW_YORK,
+            )
+            .len()
+        };
+        let all_day = ";VALUE=DATE:20260901";
+        let timed = ";TZID=America/New_York:20260901T210000";
+        assert_eq!(series(all_day, "20260922"), 4);
+        assert_eq!(series(all_day, "20260921"), 3);
+        // A date includes the whole of its day, in the event's zone.
+        assert_eq!(series(timed, "20260922"), 4);
+        assert_eq!(series(timed, "20260922T210000"), 4);
+        assert_eq!(series(timed, "20260923T010000Z"), 4);
+        assert_eq!(series(timed, "20260923T005959Z"), 3);
+    }
+
+    #[test]
+    fn an_all_day_series_keeps_its_days_across_a_clock_change() {
+        let daily = "BEGIN:VEVENT\nUID:d\nDTSTART;VALUE=DATE:20261030\n\
+             RRULE:FREQ=DAILY;COUNT=4\nEND:VEVENT";
+        let events = read(
+            daily,
+            "2026-10-29T00:00:00Z",
+            "2026-11-10T00:00:00Z",
+            NEW_YORK,
+        );
+        let days: Vec<_> = events
+            .iter()
+            .map(|e| (&e.start[..13], &e.end[..13]))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                ("2026-10-30T00", "2026-10-31T00"),
+                ("2026-10-31T00", "2026-11-01T00"),
+                ("2026-11-01T00", "2026-11-02T00"),
+                ("2026-11-02T00", "2026-11-03T00"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_all_day_event_is_kept_on_a_day_with_no_midnight() {
+        // Chile's clocks went from 00:00 to 01:00 on 6 September 2026.
+        let santiago = chrono_tz::America::Santiago;
+        let at = |rule: &str| {
+            let event =
+                format!("BEGIN:VEVENT\nUID:h\nDTSTART;VALUE=DATE:20260906\n{rule}END:VEVENT");
+            read(
+                &event,
+                "2026-09-05T00:00:00Z",
+                "2026-09-20T00:00:00Z",
+                santiago,
+            )
+        };
+        let once = at("");
+        assert_eq!(starts(&once), ["2026-09-06T01:00:00-03:00"]);
+        assert_eq!(once[0].end, "2026-09-07T00:00:00-03:00");
+        assert_eq!(at("RRULE:FREQ=WEEKLY\n").len(), 2);
+    }
+
+    /// A `VTIMEZONE` for US Eastern time, and a 09:00 event in it.
+    fn outlook(tzid: &str) -> String {
+        format!(
+            "BEGIN:VTIMEZONE\nTZID:{tzid}\n\
+             BEGIN:STANDARD\nDTSTART:16010101T020000\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\n\
+             RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11\nEND:STANDARD\n\
+             BEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\n\
+             RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE\n\
+             BEGIN:VEVENT\nUID:o\nDTSTART;TZID={tzid}:20261026T090000\n\
+             DTEND;TZID={tzid}:20261026T100000\n\
+             RRULE:FREQ=WEEKLY;COUNT=3\nEXDATE;TZID={tzid}:20261109T090000\nEND:VEVENT"
+        )
+    }
+
+    #[test]
+    fn outlooks_zones_keep_the_events_time() {
+        // One name is Windows', one is only defined by the file. Either way the
+        // meeting stays at 09:00 Eastern when the clocks go back.
+        for tzid in ["Eastern Standard Time", "Customized Time Zone"] {
+            let events = read(
+                &outlook(tzid),
+                "2026-10-20T00:00:00Z",
+                "2026-12-01T00:00:00Z",
+                UTC_TZ,
+            );
+            assert_eq!(
+                starts(&events),
+                ["2026-10-26T13:00:00+00:00", "2026-11-02T14:00:00+00:00"],
+                "{tzid}"
+            );
+            assert_eq!(events[0].end, "2026-10-26T14:00:00+00:00", "{tzid}");
+        }
+    }
+
+    #[test]
+    fn an_end_in_another_zone_is_read_in_that_zone() {
+        let flight = "BEGIN:VEVENT\nUID:f\nDTSTART;TZID=America/New_York:20260907T180000\n\
+             DTEND;TZID=Europe/London:20260908T060000\nEND:VEVENT";
+        let events = read(
+            flight,
+            "2026-09-07T00:00:00Z",
+            "2026-09-09T00:00:00Z",
+            NEW_YORK,
+        );
+        assert_eq!(events[0].end, "2026-09-08T01:00:00-04:00");
+    }
+
+    #[test]
+    fn added_dates_join_the_series_once_each() {
+        let class = "BEGIN:VEVENT\nUID:r\nDTSTART:20260901T100000Z\nDTEND:20260901T110000Z\n\
+             RRULE:FREQ=WEEKLY;COUNT=2\n\
+             RDATE:20260910T100000Z,20260908T100000Z\n\
+             RDATE;TZID=America/New_York:20260911T060000\n\
+             RDATE;VALUE=PERIOD:20260912T100000Z/PT1H\n\
+             EXDATE:20260912T100000Z\nEND:VEVENT";
+        let events = read(
+            class,
+            "2026-09-01T00:00:00Z",
+            "2026-10-01T00:00:00Z",
+            UTC_TZ,
+        );
+        let days: Vec<_> = events.iter().map(|e| &e.start[..10]).collect();
+        assert_eq!(
+            days,
+            ["2026-09-01", "2026-09-08", "2026-09-10", "2026-09-11"]
+        );
+        assert!(events.iter().all(|e| e.recurring));
+    }
+
+    #[test]
+    fn text_is_unescaped() {
+        let event = "BEGIN:VEVENT\nUID:t\nDTSTART:20260907T140000Z\n\
+             SUMMARY:Lunch\\, then coffee\\; bring notes\nLOCATION:Room 1\\, London\n\
+             DESCRIPTION:https://us02web.zoom.us/j/123\\nMeeting ID\nEND:VEVENT";
+        let events = read(
+            event,
+            "2026-09-07T00:00:00Z",
+            "2026-09-08T00:00:00Z",
+            UTC_TZ,
+        );
+        let e = &events[0];
+        assert_eq!(e.summary, "Lunch, then coffee; bring notes");
+        assert_eq!(e.location.as_deref(), Some("Room 1, London"));
+        assert_eq!(
+            e.description.as_deref(),
+            Some("https://us02web.zoom.us/j/123\nMeeting ID")
+        );
+    }
+
+    #[test]
+    fn an_unreadable_line_or_block_costs_only_itself() {
+        for bad in [
+            "this line has no colon",
+            "BEGIN:",
+            "BEGIN:VALARM\nDESCRIPTION:not the event's",
+            "BEGIN:X-UNKNOWN\nSUMMARY:not the event's\nEND:X-UNKNOWN",
+            "DURATION:P99999999999999W",
+        ] {
+            let events = format!(
+                "BEGIN:VEVENT\nUID:g\nDTSTART:20260907T140000Z\nEND:VEVENT\n\
+                 BEGIN:VEVENT\nUID:j\nSUMMARY:Other\nDTSTART:20260907T160000Z\n{bad}\nEND:VEVENT\n\
+                 BEGIN:VEVENT\nUID:k\nDTSTART:20260907T180000Z\nEND:VEVENT"
+            );
+            let found = read(
+                &events,
+                "2026-09-07T00:00:00Z",
+                "2026-09-08T00:00:00Z",
+                UTC_TZ,
+            );
+            let uids: Vec<_> = found.iter().map(|e| e.uid.as_str()).collect();
+            assert_eq!(uids, ["g", "j", "k"], "{bad}");
+            assert_eq!(found[1].summary, "Other", "{bad}");
+            assert_eq!(found[1].description, None, "{bad}");
+        }
     }
 }

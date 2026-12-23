@@ -9,8 +9,9 @@ use std::time::Duration;
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// How long a stopping server may wait for its connections to finish before
-/// they are cut. Event streams end by themselves on shutdown, so this is only
-/// for a request still in flight.
+/// they are cut. Event streams end by themselves on shutdown (the owner API's
+/// and core's both watch for it), so this is only for a request still in
+/// flight.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 /// Wait up to [`SHUTDOWN_GRACE`] for a server's task to end, then abort it,

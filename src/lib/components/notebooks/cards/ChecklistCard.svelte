@@ -59,7 +59,13 @@
 		if (note === undefined) return;
 		delete noteDrafts[i.id];
 		if (note.trim() === i.note) return;
-		await applyRows(card, [{ op: 'update', row_id: i.id, cells: cellsOf(i, { note }) }]);
+		const saved = await applyRows(card, [
+			{ op: 'update', row_id: i.id, cells: cellsOf(i, { note }) }
+		]);
+		if (saved) return;
+		// Not saved: what was typed stays in the box.
+		noteDrafts[i.id] ??= note;
+		noteOpen[i.id] = true;
 	}
 
 	async function toggle(i: Item) {
@@ -67,11 +73,16 @@
 		await applyRows(card, [{ op: 'update', row_id: i.id, cells: cellsOf(i, { done: !i.done }) }]);
 	}
 
-	async function saveText(i: Item) {
+	/** False when it couldn't be saved: what was typed stays in the box. */
+	async function saveText(i: Item): Promise<boolean> {
 		const text = drafts[i.id];
-		if (text === undefined || text === i.text) return;
+		if (text === undefined || text === i.text) return true;
 		delete drafts[i.id];
-		await applyRows(card, [{ op: 'update', row_id: i.id, cells: cellsOf(i, { text }) }]);
+		const saved = await applyRows(card, [
+			{ op: 'update', row_id: i.id, cells: cellsOf(i, { text }) }
+		]);
+		if (!saved) drafts[i.id] ??= text;
+		return !!saved;
 	}
 
 	async function addAfter(after: string | null) {
@@ -102,8 +113,7 @@
 		const input = e.currentTarget as HTMLInputElement;
 		if (e.key === 'Enter') {
 			e.preventDefault();
-			await saveText(i);
-			await addAfter(i.id);
+			if (await saveText(i)) await addAfter(i.id);
 		} else if (e.key === 'Backspace' && input.value === '') {
 			e.preventDefault();
 			await remove(i, true);

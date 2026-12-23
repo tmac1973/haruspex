@@ -189,6 +189,28 @@ pub fn absolutize(base: &str, href: &str) -> String {
     }
 }
 
+/// The URLs the user typed for this account: where discovery starts, and the
+/// overrides. The servers its password may go to before any of them has
+/// answered; see [`DavClient`].
+pub(super) fn typed_urls(account: &DavAccount) -> Vec<reqwest::Url> {
+    let Ok(base) = account.discovery_base() else {
+        return Vec::new();
+    };
+    let overrides = [account.calendar_home(), account.contacts_home()];
+    std::iter::once(base.clone())
+        .chain(overrides.iter().flatten().map(|url| absolutize(&base, url)))
+        .filter_map(|url| reqwest::Url::parse(&url).ok())
+        .collect()
+}
+
+/// Resolve an href against the server that gave it, which may name another
+/// server to go on to.
+fn follow(client: &DavClient, answered_by: &str, href: &str) -> String {
+    let url = absolutize(answered_by, href);
+    client.trust_named(answered_by, &url);
+    url
+}
+
 /// Pick the calendars out of a home-set listing.
 ///
 /// A home set contains the calendars *and itself*, both of which are
@@ -275,13 +297,8 @@ pub async fn discover_calendars(
 
     // The override skips discovery entirely — it exists for servers whose
     // discovery is incomplete, so running discovery first would defeat it.
-    let home = match account
-        .calendar_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-    {
-        Some(url) => absolutize(&base, url),
+    let home = match account.calendar_home() {
+        Some(url) => absolutize(&base, &url),
         None => discover_home_set(client, &base, Protocol::CalDav).await?,
     };
 
@@ -289,16 +306,19 @@ pub async fn discover_calendars(
     // its values as attributes, which the flattened response shape drops, so
     // the same document is read again for that one property — asking the
     // server twice for it would be a round trip spent on nothing.
-    let raw = client.propfind_raw(&home, "1", COLLECTIONS_BODY).await?;
+    let (answered_by, raw) = client.propfind_raw(&home, "1", COLLECTIONS_BODY).await?;
     let responses = super::client::parse_multistatus(&raw);
     let components = super::client::parse_supported_components(&raw);
-    let calendars = calendars_from(&base, &responses, &components);
+    let calendars = calendars_from(&answered_by, &responses, &components);
 
     if calendars.is_empty() {
         return Err(format!(
             "{home} answered, but no calendars were found there. \
              If you know your calendar URL, enter it under 'Calendar URL'."
         ));
+    }
+    for calendar in &calendars {
+        client.trust_named(&answered_by, &calendar.url);
     }
     Ok(calendars)
 }
@@ -316,14 +336,17 @@ pub async fn discover_address_books(
         None => discover_home_set(client, &base, Protocol::CardDav).await?,
     };
 
-    let responses = client.propfind(&home, "1", ADDRESS_BOOKS_BODY).await?;
-    let books = address_books_from(&base, &responses);
+    let (answered_by, raw) = client.propfind_raw(&home, "1", ADDRESS_BOOKS_BODY).await?;
+    let books = address_books_from(&answered_by, &super::client::parse_multistatus(&raw));
 
     if books.is_empty() {
         return Err(format!(
             "{home} answered, but no address books were found there. \
              If you know your contacts URL, enter it under 'Contacts URL'."
         ));
+    }
+    for book in &books {
+        client.trust_named(&answered_by, &book.url);
     }
     Ok(books)
 }
@@ -342,26 +365,30 @@ async fn discover_home_set(
         .await
         .unwrap_or_else(|| base.to_string());
 
-    let principal = first_prop(
-        &client.propfind(&entry, "0", PRINCIPAL_BODY).await?,
-        "current-user-principal",
-    )
-    .ok_or_else(|| {
-        format!(
-            "{entry} did not say which account these credentials belong to. \
-             If you know your URL, enter it under '{}'.",
-            protocol.override_field()
-        )
-    })?;
+    // Each answer's paths belong to the server that gave it, which need not be
+    // the one asked first.
+    let ask = async |url: &str, body: &str, prop: &str| {
+        let (answered_by, raw) = client.propfind_raw(url, "0", body).await?;
+        let href = first_prop(&super::client::parse_multistatus(&raw), prop);
+        Ok::<_, String>(href.map(|href| follow(client, &answered_by, &href)))
+    };
 
-    let principal_url = absolutize(base, &principal);
-    first_prop(
-        &client
-            .propfind(&principal_url, "0", protocol.home_set_body())
-            .await?,
+    let principal_url = ask(&entry, PRINCIPAL_BODY, "current-user-principal")
+        .await?
+        .ok_or_else(|| {
+            format!(
+                "{entry} did not say which account these credentials belong to. \
+             If you know your URL, enter it under '{}'.",
+                protocol.override_field()
+            )
+        })?;
+
+    ask(
+        &principal_url,
+        protocol.home_set_body(),
         protocol.home_set_prop(),
     )
-    .map(|home| absolutize(base, &home))
+    .await?
     .ok_or_else(|| {
         format!(
             "{principal_url} did not say where its {} are. \

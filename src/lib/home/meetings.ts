@@ -64,7 +64,7 @@ function isJoinHost(host: string): boolean {
 /** The first https video-call link in the location, then the description. */
 export function joinUrl(location: string | null, description: string | null): string | null {
 	for (const text of [location, description]) {
-		for (const match of text?.matchAll(/https:\/\/[^\s<>"')]+/g) ?? []) {
+		for (const match of text?.matchAll(/https:\/\/[^\s<>"')\\]+/g) ?? []) {
 			try {
 				if (isJoinHost(new URL(match[0]).hostname.toLowerCase())) return match[0];
 			} catch {
@@ -151,12 +151,26 @@ export async function fetchMeetings(
 
 export type MeetingGroup = 'Now' | 'Later today' | 'Tomorrow' | 'Later';
 
-/** Which heading an event sits under, by the user's local day. */
-export function groupOf(m: Meeting, now = new Date()): MeetingGroup {
+/** Which heading an event sits under, by the user's local day; null once it has ended. */
+export function groupOf(m: Meeting, now = new Date()): MeetingGroup | null {
+	if (Date.parse(m.end) <= now.getTime()) return null;
 	const start = new Date(m.start);
-	if (start.getTime() <= now.getTime() && Date.parse(m.end) > now.getTime()) return 'Now';
+	if (start.getTime() <= now.getTime()) return 'Now';
 	const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 	const days = Math.round((day(start) - day(now)) / 86_400_000);
 	if (days <= 0) return 'Later today';
 	return days === 1 ? 'Tomorrow' : 'Later';
+}
+
+const ORDER: MeetingGroup[] = ['Now', 'Later today', 'Tomorrow', 'Later'];
+
+/** The meetings still to come or running, under their headings. */
+export function groupMeetings(
+	events: Meeting[],
+	now = new Date()
+): { name: MeetingGroup; events: Meeting[] }[] {
+	return ORDER.map((name) => ({
+		name,
+		events: events.filter((m) => groupOf(m, now) === name)
+	})).filter((g) => g.events.length > 0);
 }

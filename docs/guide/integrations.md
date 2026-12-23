@@ -15,8 +15,10 @@ Go to Settings → Integrations → Email and click **Add email account**. With 
 
 Settings → Integrations → Calendar & Contacts. Access is read-only: the assistant can list and search events and look up contacts, but never changes anything.
 
-- **Add a server account** is for CalDAV/CardDAV servers such as Nextcloud, Fastmail, iCloud, Radicale, Baikal and Synology. Enter your address or server URL, username and app password, then **Check** lists your calendars and address books. If your server is not found, fill in **Calendar URL** or **Contacts URL** by hand.
+- **Add a server account** is for CalDAV/CardDAV servers such as Nextcloud, Fastmail, iCloud, Radicale, Baikal and Synology. Enter your address or server URL, username and app password, then **Check** lists your calendars and address books. If your server is not found, fill in **Calendar URL** or **Contacts URL** by hand. Your password goes only to the servers you enter and to ones they name over HTTPS; for any other, enter its address there. A calendar or address book that can't be read is named with the reason, and the others still show.
 - **Add a calendar link** takes an iCal address (`https://…` or `webcal://…`). One link is one calendar, with no contacts. Anyone with the link can read the calendar, so Haruspex stores it like a password.
+
+Times are in your computer's time zone. In a browser chat, that is the computer Haruspex runs on.
 
 To find the link:
 

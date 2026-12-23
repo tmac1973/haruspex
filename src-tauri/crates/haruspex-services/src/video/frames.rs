@@ -3,7 +3,7 @@
 
 use image::{imageops, Rgb, RgbImage};
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The most frames one sheet holds: one image in the model's budget of six.
@@ -93,8 +93,16 @@ fn still_args(file: &Path, at: StillAt, tail: bool) -> Vec<std::ffi::OsString> {
     args
 }
 
+/// A file deleted when this goes, unless it was moved into place first.
+struct Unfinished(PathBuf);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn run_still(ffmpeg: &str, args: Vec<std::ffi::OsString>, out: &Path) -> Result<(), String> {
-    let _ = std::fs::remove_file(out);
     let mut cmd = tokio::process::Command::new(ffmpeg);
     cmd.args(args)
         .arg(out)
@@ -116,20 +124,25 @@ async fn run_still(ffmpeg: &str, args: Vec<std::ffi::OsString>, out: &Path) -> R
     Ok(())
 }
 
-/// One frame of `file` as a full-size PNG at `out`. Returns its size.
+/// One frame of `file` as a full-size PNG at `out`. Returns its size. A
+/// picture already at `out` stays until the new one is made.
 pub async fn extract_still(
     ffmpeg: &str,
     file: &Path,
     at: StillAt,
     out: &Path,
 ) -> Result<(u32, u32), String> {
-    let first = run_still(ffmpeg, still_args(file, at, true), out).await;
+    let made = Unfinished(out.with_file_name(format!(".{}.png", uuid::Uuid::new_v4())));
+    let first = run_still(ffmpeg, still_args(file, at, true), &made.0).await;
     if first.is_err() && at == StillAt::Last {
-        run_still(ffmpeg, still_args(file, at, false), out).await?;
+        run_still(ffmpeg, still_args(file, at, false), &made.0).await?;
     } else {
         first?;
     }
-    image::image_dimensions(out).map_err(|e| format!("the still didn't decode: {e}"))
+    let size =
+        image::image_dimensions(&made.0).map_err(|e| format!("the still didn't decode: {e}"))?;
+    std::fs::rename(&made.0, out).map_err(|e| format!("can't save the still: {e}"))?;
+    Ok(size)
 }
 
 /// A silent clip of `frames` frames showing one picture, at `num/den` fps:
@@ -342,10 +355,12 @@ mod real {
         img.get_pixel(32, 24).0[0]
     }
 
-    /// `cargo test -- --ignored stills_from_a_clip`
     #[tokio::test]
-    #[ignore = "needs ffmpeg"]
     async fn stills_from_a_clip() {
+        if !crate::test_util::host_has("ffmpeg") {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        }
         let dir = crate::test_util::temp_dir("video_stills");
         let clip = ramp_clip(&dir, "ramp.mkv", 2.0);
         let out = dir.join("last.png");
@@ -380,5 +395,15 @@ mod real {
                 .await
                 .is_err()
         );
+        // And a picture already there is kept, with nothing left beside it.
+        let before = std::fs::read(&mid).unwrap();
+        let files = std::fs::read_dir(&dir).unwrap().count();
+        assert!(
+            super::extract_still("ffmpeg", &clip, super::StillAt::Secs(9.0), &mid)
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&mid).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), files);
     }
 }

@@ -19,7 +19,7 @@ The assistant can keep a file from its working folder, or a picture an image too
 
 ## Export a notebook
 
-**⋯ → Export as…** on a notebook saves it as a PDF, a Word or OpenDocument file, a web page (one file, pictures inside), Markdown, or a Jupyter notebook (Python cards become code cells, with their output). Markdown with files or pictures is saved as a .zip with them in `files/`. Chart cards go in as pictures of their table as it is (see `notebook-charts`). A table's **⋯ → Export table as CSV… / Excel…** saves that table alone.
+**⋯ → Export as…** on a notebook saves it as a PDF, a Word or OpenDocument file, a web page (one file, pictures inside), Markdown, or a Jupyter notebook (Python cards become code cells, with their output). Markdown with files or pictures is saved as a .zip with them in `files/`. Chart cards go in as pictures of their table as it is (see `notebook-charts`). In a PDF, Word or OpenDocument file, a picture from the web becomes a link. A table's **⋯ → Export table as CSV… / Excel…** saves that table alone.
 
 From a browser (see `remote-control`), **Picture…**, **File…**, **Replace…**, **Import…** and dropped files upload from that computer. Exports and **Save a copy…** go to the browser's downloads, and a table exports as CSV only. **Open** needs this computer.
 
@@ -35,7 +35,7 @@ Pick the repository (the one you used last comes first), edit the title and text
 
 ## Import notes and tables
 
-**⤓ Import…** under the notebook list makes a notebook from each Markdown, CSV or spreadsheet file you pick; **⋯ → Import into this notebook…** adds to the open one. Markdown is split at its `##` headings: its tables become table cards and its task lists checklists. A CSV becomes one table, and a spreadsheet a table per sheet (up to 5,000 rows each).
+**⤓ Import…** under the notebook list makes a notebook from each Markdown, CSV or spreadsheet file you pick; **⋯ → Import into this notebook…** adds to the open one. Markdown is split at its `##` headings: its tables become table cards and its task lists checklists. ZIP codes, phone numbers and long IDs stay text. A CSV becomes one table, and a spreadsheet a table per sheet (up to 5,000 rows each).
 
 ## Back up and restore every notebook
 

@@ -35,6 +35,14 @@ pub fn to_chain(in_src: i64, out_src: i64, speed: f64) -> (i64, i64) {
     (in_w, in_w + len - 1)
 }
 
+/// The chain frames at `speed` that play any of the source range
+/// `in_src..=out_src`.
+pub fn covering(in_src: i64, out_src: i64, speed: f64) -> (i64, i64) {
+    let from = (in_src as f64 / speed + 1e-6).floor() as i64;
+    let end = ((out_src + 1) as f64 / speed - 1e-6).ceil() as i64;
+    (from, (end - 1).max(from))
+}
+
 /// A chain frame range at `speed` as source frames.
 pub fn to_source(in_w: i64, out_w: i64, speed: f64) -> (i64, i64) {
     let in_src = (in_w as f64 * speed).round() as i64;
@@ -165,6 +173,16 @@ mod tests {
         assert_eq!(to_chain(10, 39, 0.5), (20, 79));
         assert_eq!(to_source(20, 79, 0.5), (10, 39));
         assert_eq!(chain_length(100, 2.0), 50);
+    }
+
+    #[test]
+    fn covering_frames_leave_none_of_the_range_out() {
+        assert_eq!(covering(60, 119, 1.0), (60, 119));
+        assert_eq!(covering(60, 119, 2.0), (30, 59));
+        assert_eq!(covering(60, 119, 0.5), (120, 239));
+        // Odd edges: chain frame 30 shows 60 and 61, frame 60 shows 120 and 121.
+        assert_eq!(covering(61, 120, 2.0), (30, 60));
+        assert_eq!(covering(5, 5, 4.0), (1, 1));
     }
 
     #[test]

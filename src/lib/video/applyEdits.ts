@@ -7,10 +7,7 @@
  */
 import type { ProjectOp } from '#lib/ipc/gen/ProjectOp.ts';
 import { planReplacement, type ReplacementPlan } from '#lib/video/fitCut.ts';
-import type { MappedEdit } from '#lib/video/edits.ts';
-
-/** How far a cut reaches past its words, so no breath or click is left. */
-export const CUT_PAD_SECS = 0.03;
+import { CUT_PAD_SECS, type MappedEdit } from '#lib/video/edits.ts';
 
 type Placed = Extract<MappedEdit, { ok: true }>;
 

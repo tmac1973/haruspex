@@ -6,9 +6,9 @@
 //! is parsed.
 
 use super::{
-    choose_method, cut_log, newest_per_name, now_rfc3339, AllowedMethods, CheckState, CommentKind,
-    FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef, PrResult, PrSnapshot,
-    PrState, PrVia,
+    choose_method, cut_log, newest_checks, now_rfc3339, AllowedMethods, CheckSource, CheckState,
+    CommentKind, FoundCheck, FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef,
+    PrResult, PrSnapshot, PrState, PrVia,
 };
 use crate::code::git::Place;
 use crate::server_util::BoxFuture;
@@ -279,8 +279,9 @@ pub async fn set_auto_merge(gh: &dyn GhRunner, snap: &PrSnapshot, on: bool) -> P
 
 /// One query for everything the watcher reads. Comments come as the last 50
 /// of each kind; a PR with more has its newest ones here, which are the
-/// ones that matter.
-pub const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
+/// ones that matter. Checks come 100 at a time, GitHub's limit, from
+/// `$cursor` on.
+pub const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       id number url title state
@@ -291,9 +292,9 @@ pub const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $numb
       comments(last: 50) { nodes { author { login __typename } body url createdAt } }
       reviews(last: 50) { nodes { author { login __typename } body url createdAt } }
       reviewThreads(last: 50) { nodes { isResolved comments(last: 20) { nodes { author { login __typename } body url createdAt } } } }
-      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes {
         __typename
-        ... on CheckRun { name status conclusion detailsUrl databaseId isRequired(pullRequestNumber: $number) checkSuite { workflowRun { databaseId } } }
+        ... on CheckRun { name status conclusion detailsUrl databaseId isRequired(pullRequestNumber: $number) checkSuite { app { slug } workflowRun { databaseId event workflow { databaseId name } } } }
         ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }
       } } } } } }
     }
@@ -301,29 +302,43 @@ pub const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $numb
 }"#;
 
 pub async fn snapshot(gh: &dyn GhRunner, pr: &PrRef) -> PrResult<PrSnapshot> {
+    let mut p = read_page(gh, pr, None).await?;
+    while let Some(cursor) = p.next_checks() {
+        let more = read_page(gh, pr, Some(&cursor)).await?;
+        if more.head_ref_oid != p.head_ref_oid {
+            return Err(PrError::Github(
+                "The PR got a new push while its checks were read.".into(),
+            ));
+        }
+        p.add_checks(more);
+    }
+    Ok(build_snapshot(pr, p))
+}
+
+/// One [`SNAPSHOT_QUERY`], with the checks after `cursor`.
+async fn read_page(gh: &dyn GhRunner, pr: &PrRef, cursor: Option<&str>) -> PrResult<GqlPr> {
     let (owner, name) = pr
         .repo
         .split_once('/')
         .ok_or_else(|| PrError::Io(format!("Not a repository: {}", pr.repo)))?;
-    let text = run_ok(
-        gh,
-        vec![
-            "api".into(),
-            "graphql".into(),
-            // `-f` keeps a value as text; `-F` would read a name like `123`
-            // as a number, or `@file` as a file. Only the number is typed.
-            "-f".into(),
-            format!("owner={owner}"),
-            "-f".into(),
-            format!("name={name}"),
-            "-F".into(),
-            format!("number={}", pr.number),
-            "-f".into(),
-            format!("query={SNAPSHOT_QUERY}"),
-        ],
-    )
-    .await?;
-    parse_snapshot(pr, &text)
+    let mut args = vec![
+        "api".into(),
+        "graphql".into(),
+        // `-f` keeps a value as text; `-F` would read a name like `123`
+        // as a number, or `@file` as a file. Only the number is typed.
+        "-f".into(),
+        format!("owner={owner}"),
+        "-f".into(),
+        format!("name={name}"),
+        "-F".into(),
+        format!("number={}", pr.number),
+        "-f".into(),
+        format!("query={SNAPSHOT_QUERY}"),
+    ];
+    if let Some(cursor) = cursor {
+        args.extend(["-f".into(), format!("cursor={cursor}")]);
+    }
+    parse_page(&run_ok(gh, args).await?)
 }
 
 #[derive(Deserialize)]
@@ -360,12 +375,48 @@ struct Thread {
 #[serde(rename_all = "camelCase")]
 struct WorkflowRun {
     database_id: u64,
+    #[serde(default)]
+    event: String,
+    workflow: Option<Workflow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Workflow {
+    database_id: u64,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct App {
+    slug: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckSuite {
+    app: Option<App>,
     workflow_run: Option<WorkflowRun>,
+}
+
+impl CheckSuite {
+    fn source(&self) -> CheckSource {
+        let run = self.workflow_run.as_ref();
+        if let Some((run, workflow)) = run.and_then(|r| Some((r, r.workflow.as_ref()?))) {
+            return CheckSource {
+                id: format!("workflow:{}", workflow.database_id),
+                event: run.event.clone(),
+                label: workflow.name.clone(),
+            };
+        }
+        self.app
+            .as_ref()
+            .map_or_else(CheckSource::default, |app| CheckSource {
+                id: format!("app:{}", app.slug),
+                event: String::new(),
+                label: app.slug.clone(),
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -394,7 +445,21 @@ enum Context {
 
 #[derive(Deserialize)]
 struct Rollup {
-    contexts: Nodes<Context>,
+    contexts: Contexts,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Contexts {
+    nodes: Vec<Context>,
+    page_info: Option<PageInfo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -429,6 +494,37 @@ struct GqlPr {
     reviews: Nodes<GqlComment>,
     review_threads: Nodes<Thread>,
     commits: Nodes<CommitNode>,
+}
+
+impl GqlPr {
+    fn contexts(&mut self) -> Option<&mut Contexts> {
+        let rollup = self
+            .commits
+            .nodes
+            .first_mut()?
+            .commit
+            .status_check_rollup
+            .as_mut()?;
+        Some(&mut rollup.contexts)
+    }
+
+    /// Where the next page of checks starts, when there is one.
+    fn next_checks(&mut self) -> Option<String> {
+        let page = self.contexts()?.page_info.as_ref()?;
+        page.end_cursor.clone().filter(|_| page.has_next_page)
+    }
+
+    /// Add the checks of the page after this one.
+    fn add_checks(&mut self, mut more: GqlPr) {
+        let Some(have) = self.contexts() else { return };
+        match more.contexts() {
+            Some(next) => {
+                have.nodes.append(&mut next.nodes);
+                have.page_info = next.page_info.take();
+            }
+            None => have.page_info = None,
+        }
+    }
 }
 
 fn check_run_state(status: &str, conclusion: Option<&str>) -> CheckState {
@@ -466,16 +562,22 @@ fn comment(c: GqlComment, kind: CommentKind) -> PrComment {
     }
 }
 
+#[cfg(test)]
 pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
+    parse_page(text).map(|p| build_snapshot(pr, p))
+}
+
+fn parse_page(text: &str) -> PrResult<GqlPr> {
     let reply: Value = serde_json::from_str(text)
         .map_err(|e| PrError::Io(format!("Unexpected reply from gh: {e}")))?;
     let node = reply.pointer("/data/repository/pullRequest").cloned();
     let Some(node) = node.filter(|n| !n.is_null()) else {
         return Err(PrError::NotFound);
     };
-    let p: GqlPr = serde_json::from_value(node)
-        .map_err(|e| PrError::Io(format!("Unexpected reply from gh: {e}")))?;
+    serde_json::from_value(node).map_err(|e| PrError::Io(format!("Unexpected reply from gh: {e}")))
+}
 
+fn build_snapshot(pr: &PrRef, p: GqlPr) -> PrSnapshot {
     let contexts = p
         .commits
         .nodes
@@ -484,7 +586,7 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
         .and_then(|n| n.commit.status_check_rollup)
         .map(|r| r.contexts.nodes)
         .unwrap_or_default();
-    let checks = newest_per_name(
+    let checks = newest_checks(
         contexts
             .into_iter()
             .map(|c| match c {
@@ -497,6 +599,7 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
                     is_required,
                     check_suite,
                 } => {
+                    let source = check_suite.as_ref().map(CheckSuite::source);
                     let run_id = check_suite
                         .and_then(|s| s.workflow_run)
                         .map(|r| r.database_id);
@@ -509,16 +612,21 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
                         job_id: run_id.and(database_id),
                         url: details_url,
                     };
-                    (database_id, check)
+                    FoundCheck {
+                        id: database_id,
+                        source: source.unwrap_or_default(),
+                        check,
+                    }
                 }
                 Context::StatusContext {
                     context,
                     state,
                     target_url,
                     is_required,
-                } => (
-                    None,
-                    PrCheck {
+                } => FoundCheck {
+                    id: None,
+                    source: CheckSource::status(),
+                    check: PrCheck {
                         name: context,
                         state: status_state(&state),
                         required: is_required,
@@ -526,7 +634,7 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
                         job_id: None,
                         url: target_url,
                     },
-                ),
+                },
             })
             .collect(),
     );
@@ -553,7 +661,7 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
             .map(|c| comment(c, CommentKind::ReviewThread)),
     );
 
-    Ok(PrSnapshot {
+    PrSnapshot {
         pr: pr.clone(),
         node_id: p.id,
         url: p.url,
@@ -578,5 +686,5 @@ pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
         merge_queue_base: p.is_merge_queue_enabled,
         author: p.author.map_or_else(|| "ghost".into(), |a| a.login),
         fetched_at: now_rfc3339(),
-    })
+    }
 }

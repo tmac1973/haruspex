@@ -6,11 +6,17 @@
 //! here: whether a check is required, the PR's GraphQL id, auto-merge and
 //! merge-queue state. Lists are read as one page of 100, oldest first for
 //! comments, so a PR with more than 100 comments of a kind misses its newest.
+//! Checks are read whole.
+//!
+//! Nor does a check say which workflow it is from. When a newer check of the
+//! same name would hide a failed one, their runs are asked for with
+//! `actions_get`; that tool is in the server's `actions` toolset, which is off
+//! by default, and without it the newest check of a name still wins.
 
 use super::{
-    cut_log, newest_per_name, now_rfc3339, plain_login, run_and_job, CheckState, CommentKind,
-    FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef, PrResult, PrSnapshot,
-    PrState, PrVia, LOG_FETCH_LINES,
+    cut_log, newest_checks, now_rfc3339, plain_login, run_and_job, CheckSource, CheckState,
+    CommentKind, FoundCheck, FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef,
+    PrResult, PrSnapshot, PrState, PrVia, LOG_FETCH_LINES,
 };
 use crate::mcp::types::McpCallOutcome;
 use crate::mcp::McpSupervisor;
@@ -235,7 +241,34 @@ struct CheckRun {
 #[derive(Deserialize)]
 struct CheckRuns {
     #[serde(default)]
+    total_count: usize,
+    #[serde(default)]
     check_runs: Vec<CheckRun>,
+}
+
+impl CheckRun {
+    fn state(&self) -> CheckState {
+        check_run_state(&self.status, self.conclusion.as_deref())
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.html_url.as_deref().or(self.details_url.as_deref())
+    }
+
+    /// The Actions run it is a job of.
+    fn run_id(&self) -> Option<u64> {
+        run_and_job(self.url()?).0
+    }
+}
+
+/// `actions_get`'s `get_workflow_run`.
+#[derive(Deserialize)]
+struct WorkflowRun {
+    id: u64,
+    name: String,
+    workflow_id: u64,
+    #[serde(default)]
+    event: String,
 }
 
 #[derive(Deserialize)]
@@ -247,6 +280,11 @@ struct Status {
 
 #[derive(Deserialize)]
 struct Combined {
+    /// All the statuses' together, also those not listed.
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    total_count: usize,
     #[serde(default)]
     statuses: Vec<Status>,
 }
@@ -288,7 +326,10 @@ struct Threads {
 /// The replies one snapshot reads, by `pull_request_read` method.
 pub struct Replies {
     pub get: String,
-    pub check_runs: String,
+    /// One per page.
+    pub check_runs: Vec<String>,
+    /// `actions_get`'s, for the runs [`runs_to_tell_apart`] names.
+    pub workflow_runs: Vec<String>,
     pub status: String,
     pub comments: String,
     pub reviews: String,
@@ -297,7 +338,7 @@ pub struct Replies {
 
 pub async fn snapshot(mcp: &dyn McpCall, pr: &PrRef) -> PrResult<PrSnapshot> {
     let (owner, name) = split(&pr.repo)?;
-    let read = |method: &str| {
+    let read_page = |method: &str, page: u32| {
         mcp.call(
             "pull_request_read".into(),
             json!({
@@ -305,23 +346,59 @@ pub async fn snapshot(mcp: &dyn McpCall, pr: &PrRef) -> PrResult<PrSnapshot> {
                 "owner": owner,
                 "repo": name,
                 "pullNumber": pr.number,
-                "perPage": 100
+                "perPage": 100,
+                "page": page
             }),
         )
     };
-    let (get, check_runs, status, comments, reviews, review_comments) = tokio::try_join!(
+    let read = |method: &str| read_page(method, 1);
+    let read_check_runs = async {
+        let (mut pages, mut runs) = (Vec::new(), Vec::new());
+        for page in 1.. {
+            let text = read_page("get_check_runs", page).await?;
+            let CheckRuns {
+                total_count,
+                check_runs,
+            } = parse(&text)?;
+            let last = check_runs.is_empty();
+            runs.extend(check_runs);
+            pages.push(text);
+            if last || runs.len() >= total_count {
+                break;
+            }
+        }
+        Ok((pages, runs))
+    };
+    let (get, (check_runs, runs), status, comments, reviews, review_comments) = tokio::try_join!(
         read("get"),
-        read("get_check_runs"),
+        read_check_runs,
         read("get_status"),
         read("get_comments"),
         read("get_reviews"),
         read("get_review_comments"),
     )?;
+    let mut workflow_runs = Vec::new();
+    for run in runs_to_tell_apart(&runs) {
+        let args = json!({
+            "method": "get_workflow_run",
+            "owner": owner,
+            "repo": name,
+            "resource_id": run.to_string()
+        });
+        match mcp.call("actions_get".into(), args).await {
+            Ok(text) => workflow_runs.push(text),
+            Err(e) => {
+                log::debug!("github pr: no workflow for run {run}: {e}");
+                break;
+            }
+        }
+    }
     parse_snapshot(
         pr,
         &Replies {
             get,
             check_runs,
+            workflow_runs,
             status,
             comments,
             reviews,
@@ -343,6 +420,57 @@ fn check_run_state(status: &str, conclusion: Option<&str>) -> CheckState {
         "success" | "neutral" | "skipped" | "stale" => CheckState::Success,
         "" => CheckState::Pending,
         _ => CheckState::Failure,
+    }
+}
+
+/// The names whose newest check would hide a failed one of another run.
+fn hiding_names(runs: &[CheckRun]) -> Vec<&str> {
+    runs.iter()
+        .filter(|old| {
+            old.state() == CheckState::Failure
+                && runs.iter().any(|new| {
+                    new.name == old.name
+                        && new.id > old.id
+                        && new.run_id() != old.run_id()
+                        && new.state() != CheckState::Failure
+                })
+        })
+        .map(|c| c.name.as_str())
+        .collect()
+}
+
+/// The Actions runs whose workflows say whether a newer check of the same
+/// name replaces a failed one, or is another workflow's.
+fn runs_to_tell_apart(runs: &[CheckRun]) -> Vec<u64> {
+    let names = hiding_names(runs);
+    let mut ids: Vec<u64> = runs
+        .iter()
+        .filter(|c| names.contains(&c.name.as_str()))
+        .filter_map(CheckRun::run_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Where `check` comes from, when all the checks of its name can be told
+/// apart by `workflows`; nothing for the rest, which go by name alone.
+fn source_of(check: &CheckRun, all: &[CheckRun], workflows: &[WorkflowRun]) -> CheckSource {
+    let workflow = |c: &CheckRun| {
+        let run = c.run_id()?;
+        workflows.iter().find(|w| w.id == run)
+    };
+    let known = all
+        .iter()
+        .filter(|c| c.name == check.name)
+        .all(|c| c.run_id().is_none() || workflow(c).is_some());
+    match workflow(check) {
+        Some(w) if known => CheckSource {
+            id: format!("workflow:{}", w.workflow_id),
+            event: w.event.clone(),
+            label: w.name.clone(),
+        },
+        _ => CheckSource::default(),
     }
 }
 
@@ -371,42 +499,62 @@ fn rest_comment(c: RestComment, kind: CommentKind) -> PrComment {
 
 pub fn parse_snapshot(pr: &PrRef, r: &Replies) -> PrResult<PrSnapshot> {
     let p: RestPr = parse(&r.get)?;
-    let runs: CheckRuns = parse(&r.check_runs)?;
+    let mut runs: Vec<CheckRun> = Vec::new();
+    for page in &r.check_runs {
+        runs.extend(parse::<CheckRuns>(page)?.check_runs);
+    }
+    let workflows: Vec<WorkflowRun> = r
+        .workflow_runs
+        .iter()
+        .filter_map(|text| parse(text).ok())
+        .collect();
     let combined: Combined = parse(&r.status)?;
     let conversation: Vec<RestComment> = parse(&r.comments)?;
     let reviews: Vec<RestComment> = parse(&r.reviews)?;
     let threads: Threads = parse(&r.review_comments)?;
 
-    let mut checks: Vec<(Option<u64>, PrCheck)> = runs
-        .check_runs
-        .into_iter()
+    let mut checks: Vec<FoundCheck> = runs
+        .iter()
         .map(|c| {
-            let url = c.html_url.or(c.details_url);
-            let (run_id, job_id) = url.as_deref().map(run_and_job).unwrap_or_default();
-            let check = PrCheck {
-                name: c.name,
-                state: check_run_state(&c.status, c.conclusion.as_deref()),
-                required: false,
-                run_id,
-                job_id: run_id.and(job_id),
-                url,
-            };
-            (Some(c.id), check)
+            let (run_id, job_id) = c.url().map(run_and_job).unwrap_or_default();
+            FoundCheck {
+                id: Some(c.id),
+                source: source_of(c, &runs, &workflows),
+                check: PrCheck {
+                    name: c.name.clone(),
+                    state: c.state(),
+                    required: false,
+                    run_id,
+                    job_id: run_id.and(job_id),
+                    url: c.url().map(str::to_string),
+                },
+            }
         })
         .collect();
-    checks.extend(combined.statuses.into_iter().map(|s| {
-        (
-            None,
-            PrCheck {
-                name: s.context,
-                state: status_state(&s.state),
-                required: false,
-                run_id: None,
-                job_id: None,
-                url: s.target_url,
-            },
-        )
-    }));
+    let status = |name: String, state: &str, url: Option<String>| FoundCheck {
+        id: None,
+        source: CheckSource::status(),
+        check: PrCheck {
+            name,
+            state: status_state(state),
+            required: false,
+            run_id: None,
+            job_id: None,
+            url,
+        },
+    };
+    // The server lists only the first statuses and can't page them, but their
+    // combined state counts the rest.
+    let unlisted = combined.total_count > combined.statuses.len();
+    checks.extend(
+        combined
+            .statuses
+            .into_iter()
+            .map(|s| status(s.context, &s.state, s.target_url)),
+    );
+    if unlisted {
+        checks.push(status("all commit statuses".into(), &combined.state, None));
+    }
 
     let mut comments: Vec<PrComment> = conversation
         .into_iter()
@@ -458,7 +606,7 @@ pub fn parse_snapshot(pr: &PrRef, r: &Replies) -> PrResult<PrSnapshot> {
             None | Some("unknown") => Mergeable::Unknown,
             Some(_) => Mergeable::Clean,
         },
-        checks: newest_per_name(checks),
+        checks: newest_checks(checks),
         comments,
         auto_merge_enabled: false,
         is_merge_queue: false,

@@ -53,7 +53,8 @@ pub struct JobWorktree {
     pub linked: Vec<String>,
     /// `haruspex/*` branches on origin (as last fetched), without `origin/`.
     pub remote_haruspex_branches: Vec<String>,
-    /// `haruspex/*` branches checked out in any worktree of the checkout.
+    /// `haruspex/*` branches in use here: checked out in a worktree of the
+    /// checkout, or with commits that aren't on origin.
     pub local_haruspex_branches: Vec<String>,
     /// Why the fetch failed, when it did; the worktree then starts from the
     /// last fetched tip. Null otherwise.
@@ -242,6 +243,47 @@ async fn remote_haruspex_branches(place: &Place, top: &str) -> Result<Vec<String
     Ok(names)
 }
 
+/// Has the local branch `branch` commits that no branch of origin has (as
+/// last fetched)? False when there is no such branch.
+async fn has_unpushed(place: &Place, top: &str, branch: &str) -> Result<bool, String> {
+    let local = format!("refs/heads/{branch}");
+    if !has_ref(place, top, &local).await {
+        return Ok(false);
+    }
+    let args = [
+        "rev-list",
+        "--max-count=1",
+        &local,
+        "--not",
+        "--remotes=origin",
+    ];
+    Ok(!lines(place, top, &args).await?.is_empty())
+}
+
+/// The `haruspex/*` branches that must not be moved: checked out in a
+/// worktree, or with commits that aren't on origin.
+async fn branches_in_use(place: &Place, top: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = worktree_list(place, top)
+        .await?
+        .into_iter()
+        .filter_map(|l| l.branch)
+        .filter(|b| b.starts_with("haruspex/"))
+        .collect();
+    let args = [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/haruspex/",
+    ];
+    for name in lines(place, top, &args).await? {
+        let name = name.trim_start_matches("refs/heads/");
+        if !names.iter().any(|n| n == name) && has_unpushed(place, top, name).await? {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// [`job_worktree_create`] in `place`.
 pub async fn create_in(place: &Place, checkout: &str, key: &str) -> Result<JobWorktree, String> {
     check_key(key)?;
@@ -320,13 +362,7 @@ pub async fn create_in(place: &Place, checkout: &str, key: &str) -> Result<JobWo
     ignore_request_dir(place, &path)?;
     let linked = link_dependencies(place, &top, &path).await;
 
-    let mut local_haruspex_branches: Vec<String> = worktree_list(place, &top)
-        .await?
-        .into_iter()
-        .filter_map(|l| l.branch)
-        .filter(|b| b.starts_with("haruspex/"))
-        .collect();
-    local_haruspex_branches.sort();
+    let local_haruspex_branches = branches_in_use(place, &top).await?;
     Ok(JobWorktree {
         path,
         base_commit,
@@ -352,19 +388,35 @@ fn ignore_request_dir(place: &Place, top: &str) -> Result<(), String> {
         .map_err(|e| format!("Couldn't write {dir}/.gitignore: {e}"))
 }
 
-/// The top of the job worktree at `path`, and the main repository it
-/// belongs to; an error when `path` is not a linked worktree's top.
-async fn worktree_and_main(place: &Place, path: &str) -> Result<(String, String), String> {
+/// The top of the job worktree at `path`, and the git folder it shares with
+/// its repository, which git can remove it from; an error when `path` is not a linked worktree's top.
+async fn worktree_and_common(place: &Place, path: &str) -> Result<(String, String), String> {
     match locate(place, path).await? {
         Some((top, common, git_dir)) if place.same(&top, path) && git_dir != common => {
-            let main = place.parent(&common).unwrap_or(common);
-            Ok((top, main))
+            Ok((top, common))
         }
         _ => Err(format!("{path} is not a git worktree.")),
     }
 }
 
-/// [`job_worktree_branch`] in `place`.
+/// The local name for the `n`th stand-in for `branch` (see [`branch_in`]).
+fn stand_in(branch: &str, n: u32) -> String {
+    format!("{branch}-local-{n}")
+}
+
+/// Is `head` the branch a request for `branch` works on: itself, or a
+/// stand-in for it?
+fn works_on(head: &str, branch: &str) -> bool {
+    head == branch
+        || head
+            .strip_prefix(branch)
+            .and_then(|rest| rest.strip_prefix("-local-"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// [`job_worktree_branch`] in `place`. A local `branch` that is in use (see
+/// [`branches_in_use`]) stays as it is: the worktree then gets a stand-in,
+/// `<branch>-local-<n>`, which [`push_in`] still pushes as `branch`.
 pub async fn branch_in(place: &Place, path: &str, branch: &str, from: &str) -> Result<(), String> {
     check_job_path(place, path)?;
     if !is_request_branch(branch) {
@@ -374,16 +426,23 @@ pub async fn branch_in(place: &Place, path: &str, branch: &str, from: &str) -> R
     }
     check_start(from)?;
     require_git(place).await?;
-    let (top, _) = worktree_and_main(place, path).await?;
+    let (top, _) = worktree_and_common(place, path).await?;
     let start = format!("refs/remotes/{from}");
     if !has_ref(place, &top, &start).await {
         return Err(format!("{from} does not exist."));
+    }
+    let in_use = branches_in_use(place, &top).await?;
+    let mut local = branch.to_string();
+    let mut n = 0;
+    while in_use.contains(&local) {
+        n += 1;
+        local = stand_in(branch, n);
     }
     // No upstream: a bare `git push` must never reach the branch it started from.
     run_ok(
         place,
         &top,
-        &["checkout", "--quiet", "--no-track", "-B", branch, &start],
+        &["checkout", "--quiet", "--no-track", "-B", &local, &start],
         GIT_TIMEOUT,
         true,
     )
@@ -399,20 +458,20 @@ pub async fn remove_in(place: &Place, path: &str) -> Result<(), String> {
         return Ok(());
     }
     require_git(place).await?;
-    let (_, main) = worktree_and_main(place, path).await?;
+    let (_, common) = worktree_and_common(place, path).await?;
     // The links first, so nothing below can follow one into the real folder.
     for name in DEPENDENCY_DIRS {
         remove_link(place, &place.join(path, name)).await;
     }
     run_ok(
         place,
-        &main,
+        &common,
         &["worktree", "remove", "--force", path],
         WORKTREE_TIMEOUT,
         true,
     )
     .await?;
-    run_ok(place, &main, &["worktree", "prune"], GIT_TIMEOUT, true).await?;
+    run_ok(place, &common, &["worktree", "prune"], GIT_TIMEOUT, true).await?;
     remove_empty_worktrees_dir(place, path);
     Ok(())
 }
@@ -547,7 +606,7 @@ async fn push_checked(
     }
     check_start(base_ref)?;
     require_git(place).await?;
-    let (top, _) = worktree_and_main(place, path).await?;
+    let (top, _) = worktree_and_common(place, path).await?;
     let head = run_ok(
         place,
         &top,
@@ -556,7 +615,7 @@ async fn push_checked(
         false,
     )
     .await?;
-    if head.trim() != branch {
+    if !works_on(head.trim(), branch) {
         return Err(format!("The worktree is not on {branch}."));
     }
     if !origin_ok(&push_urls(place, &top).await?) {
@@ -1243,5 +1302,95 @@ mod tests {
             .unwrap_err();
         assert!(e.starts_with(PUSH_REJECTED), "{e}");
         assert_eq!(origin_has(&r, "haruspex/issue-7"), theirs);
+    }
+
+    /// `haruspex/issue-7` on origin with one fix, and in the user's checkout
+    /// with a commit of theirs on top that they haven't pushed.
+    fn unpushed_commit(r: &Repo) -> String {
+        git(&r.proj, &["checkout", "-q", "-b", "haruspex/issue-7"]);
+        commit(&r.proj, "fix.txt", "fix: one");
+        git(&r.proj, &["push", "-q", "origin", "haruspex/issue-7"]);
+        commit(&r.proj, "mine.txt", "mine");
+        let mine = git_out(&r.proj, &["rev-parse", "HEAD"]);
+        git(&r.proj, &["checkout", "-q", "main"]);
+        mine
+    }
+
+    #[tokio::test]
+    async fn a_follow_up_leaves_a_branch_with_unpushed_commits_alone() {
+        let r = repo("jwt_unpushed");
+        let mine = unpushed_commit(&r);
+        let from = "origin/haruspex/issue-7";
+        let wt = create(&r, "proj-7-2").await;
+        assert_eq!(wt.local_haruspex_branches, ["haruspex/issue-7"]);
+        branch_in(&Place::Host, &wt.path, "haruspex/issue-7", from)
+            .await
+            .unwrap();
+        let top = PathBuf::from(&wt.path);
+        assert_eq!(
+            git_out(&top, &["branch", "--show-current"]),
+            "haruspex/issue-7-local-1"
+        );
+        assert!(!top.join("mine.txt").exists());
+
+        // The stand-in is pushed as the request's branch.
+        commit(&top, "b.txt", "fix: two");
+        let sent = push(&wt, "haruspex/issue-7", 7, from).await.unwrap();
+        assert_eq!(sent.commit_subjects, ["fix: two"]);
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), Some(sent.pushed_commit));
+        assert_eq!(git_out(&r.proj, &["rev-parse", "haruspex/issue-7"]), mine);
+    }
+
+    #[tokio::test]
+    async fn a_branch_with_nothing_unpushed_is_used_again() {
+        let r = repo("jwt_level");
+        git(&r.proj, &["checkout", "-q", "-b", "haruspex/issue-7"]);
+        commit(&r.proj, "fix.txt", "fix: one");
+        git(&r.proj, &["push", "-q", "origin", "haruspex/issue-7"]);
+        git(&r.proj, &["checkout", "-q", "main"]);
+        let wt = create(&r, "proj-7-2").await;
+        assert!(wt.local_haruspex_branches.is_empty());
+        let from = "origin/haruspex/issue-7";
+        branch_in(&Place::Host, &wt.path, "haruspex/issue-7", from)
+            .await
+            .unwrap();
+        assert_eq!(
+            git_out(Path::new(&wt.path), &["branch", "--show-current"]),
+            "haruspex/issue-7"
+        );
+    }
+
+    #[test]
+    fn a_stand_in_works_only_for_its_own_branch() {
+        assert!(works_on("haruspex/issue-7", "haruspex/issue-7"));
+        assert!(works_on("haruspex/issue-7-local-2", "haruspex/issue-7"));
+        for other in [
+            "haruspex/issue-7-2",
+            "haruspex/issue-7-local-",
+            "haruspex/issue-7-local-x",
+            "haruspex/issue-70-local-1",
+        ] {
+            assert!(!works_on(other, "haruspex/issue-7"), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_submodules_worktree_is_removed() {
+        let r = repo("jwt_submodule");
+        let sup = r.base.join("super");
+        std::fs::create_dir_all(&sup).unwrap();
+        git(&sup, &["init", "-q", "-b", "main"]);
+        let url = s(&r.base.join("origin.git"));
+        let add = ["submodule", "add", "-q", &url, "lib"];
+        git(
+            &sup,
+            &[&["-c", "protocol.file.allow=always"], &add[..]].concat(),
+        );
+        // The fetch is refused without the setting; the last tip will do.
+        let wt = create_in(&Place::Host, &s(&sup.join("lib")), "proj-7-1")
+            .await
+            .unwrap();
+        remove_in(&Place::Host, &wt.path).await.unwrap();
+        assert!(!Path::new(&wt.path).exists());
     }
 }
