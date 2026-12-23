@@ -112,7 +112,6 @@ impl Other {
             }),
             core_api: None,
             owner_access: true,
-            owner_local_only: false,
             users: None,
             trusted_proxies: Default::default(),
             metrics: None,

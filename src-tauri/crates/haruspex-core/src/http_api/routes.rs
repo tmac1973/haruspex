@@ -209,7 +209,7 @@ async fn auth_create_session(
         }
         // The guest link: a guest's cookie, never an owner's.
         None if state.auth.guests().link_matches(token) => {
-            crate::http_api::guest_routes::admit(&state)
+            crate::http_api::guest_routes::admit(&state, crate::http_api::guests::CameBy::Link)
         }
         None => {
             state.auth.audit(crate::http_api::AuditEvent::new(
@@ -392,7 +392,7 @@ async fn get_session(
         Err(StatusCode::UNAUTHORIZED)
             if ip.is_some_and(|ip| state.auth.guests().trusted(ip, &headers)) =>
         {
-            crate::http_api::guest_routes::admit(&state)
+            crate::http_api::guest_routes::admit(&state, crate::http_api::guests::CameBy::Computer)
         }
         Err(code) => {
             if code == StatusCode::UNAUTHORIZED

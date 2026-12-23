@@ -15,6 +15,7 @@ use super::api::{
     OwnerHost,
 };
 use super::clients::Scope;
+use super::forwarded::TrustedProxies;
 use super::media::DataMedia;
 use super::server::{BoxFuture, Dispatch};
 use super::trust::{AccessMode, OwnerAccess};
@@ -23,6 +24,7 @@ use crate::db::InstanceDb;
 use crate::sync_util::LockExt;
 
 const PASSWORD: &str = "long enough";
+const LINK: &str = "the-guest-link";
 
 /// A window whose events the test sends.
 struct Window(broadcast::Sender<Value>);
@@ -96,6 +98,10 @@ async fn serve(access: OwnerAccess, users: &[&str]) -> Server {
         dir: dir.to_path_buf(),
     };
     owner.set_guest_opens_network(false);
+    // For `come_from`.
+    let mut proxies = TrustedProxies::default();
+    proxies.add("127.0.0.1").unwrap();
+    owner.set_trusted_proxies(proxies);
     *owner.wanted_owner.lock_or_recover() = Some(OwnerApiConfig {
         enabled: true,
         port: 0,
@@ -109,15 +115,51 @@ async fn serve(access: OwnerAccess, users: &[&str]) -> Server {
         host,
         owner,
         base: format!("https://127.0.0.1:{port}"),
-        http: reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
-            .build()
-            .unwrap(),
+        http: client(None),
         _dir: dir,
     }
 }
 
+/// A browser on this computer, or at the address `from`.
+fn client(from: Option<&str>) -> reqwest::Client {
+    let from = from.map(|ip| ("x-forwarded-for".parse().unwrap(), ip.parse().unwrap()));
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .default_headers(from.into_iter().collect())
+        .build()
+        .unwrap()
+}
+
 impl Server {
+    /// Send what follows from the computer at `ip`.
+    fn come_from(&mut self, ip: &str) {
+        self.http = client(Some(ip));
+    }
+
+    /// Turn guest chat on, or change who gets in without its link.
+    async fn guests(&self, access: OwnerAccess) {
+        *self.owner.wanted_guest.lock_or_recover() = Some(GuestWanted {
+            token: LINK.into(),
+            access,
+        });
+        api::reconcile(&self.owner, &self.host).await.unwrap();
+    }
+
+    /// A guest who opens the link, or comes without it: its cookie and chat.
+    async fn guest(&self, link: bool) -> (String, String) {
+        let r = if link {
+            let join = json!({ "token": LINK });
+            self.post("/api/v1/auth/session", "", join).await
+        } else {
+            self.session("").await
+        };
+        assert_eq!(r.status(), 200);
+        let cookies = jar("", &r);
+        let role: Value = r.json().await.unwrap();
+        assert_eq!(role["role"], "guest");
+        (cookies, role["conversation_id"].as_str().unwrap().into())
+    }
+
     async fn post(&self, path: &str, cookie: &str, body: Value) -> reqwest::Response {
         self.http
             .post(format!("{}{path}", self.base))
@@ -178,17 +220,21 @@ impl Server {
 
     /// Write `text` in one of `user`'s chats, and in the window.
     fn write(&self, user: Option<&str>, text: &str) {
+        self.write_in("c1", user, text);
+        let _ = self.host.window.send(json!({ "type": "x", "text": text }));
+    }
+
+    fn write_in(&self, chat: &str, user: Option<&str>, text: &str) {
         self.host
             .core
             .events
             .for_user(user)
             .publish(CoreEvent::TokenDelta {
-                session_id: "c1".into(),
+                session_id: chat.into(),
                 turn_id: "t1".into(),
                 delta: text.into(),
                 provisional: false,
             });
-        let _ = self.host.window.send(json!({ "type": "x", "text": text }));
     }
 }
 
@@ -405,6 +451,128 @@ async fn a_new_guest_link_ends_the_old_links_guests_streams() {
     s.write(None, "after");
     assert!(ends(stream).await);
     assert!(hears(&mut owners, "after").await);
+}
+
+/// Guest chat's "These computers".
+fn these(computers: &[&str]) -> OwnerAccess {
+    OwnerAccess {
+        mode: AccessMode::Trusted,
+        trusted_hosts: computers.iter().map(|c| c.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn owners_from_this_computer_only_leaves_the_guests_connected() {
+    let mut s = serve(OwnerAccess::default(), &[]).await;
+    s.owner.set_guest_opens_network(true);
+    let all_networks = |s: &Server, on: bool| {
+        let mut owner = s.owner.wanted_owner.lock_or_recover();
+        owner.as_mut().unwrap().bind_all = on;
+    };
+    all_networks(&s, true);
+    s.guests(OwnerAccess::default()).await;
+
+    let (_, here) = s.paired(None).await;
+    let mut kept = [s.open(CORE, &here).await, s.open(WINDOW, &here).await];
+    s.come_from("192.168.1.5");
+    let (_, phone) = s.paired(None).await;
+    let cut = [s.open(CORE, &phone).await, s.open(WINDOW, &phone).await];
+    let op = json!({ "type": "session.list" });
+    let answered = s.post("/api/v1/op", &phone, op.clone()).await.status();
+    assert_ne!(answered, 401);
+    let (guest, chat) = s.guest(true).await;
+    let mut guests = s.open(CORE, &guest).await;
+
+    all_networks(&s, false);
+    api::reconcile(&s.owner, &s.host).await.unwrap();
+    s.write(None, "after");
+    s.write_in(&chat, None, "to the guest");
+    for stream in cut {
+        assert!(ends(stream).await);
+    }
+    for stream in &mut kept {
+        assert!(hears(stream, "after").await);
+    }
+    // The same stream: the server didn't restart.
+    assert!(hears(&mut guests, "to the guest").await);
+    let refused = s.post("/api/v1/op", &phone, op.clone()).await;
+    assert_eq!(refused.status(), 401);
+    for path in [CORE, WINDOW, "/api/v1/health"] {
+        let again = s.events(path, &phone).send().await.unwrap();
+        assert_eq!(again.status(), 401, "{path}");
+    }
+
+    all_networks(&s, true);
+    api::reconcile(&s.owner, &s.host).await.unwrap();
+    let again = s.post("/api/v1/op", &phone, op).await;
+    assert_eq!(again.status(), answered);
+    s.write_in(&chat, None, "still there");
+    assert!(hears(&mut guests, "still there").await);
+}
+
+#[tokio::test]
+async fn a_guest_without_the_link_loses_access_with_its_computer() {
+    let mut s = serve(OwnerAccess::default(), &[]).await;
+    let (phone, tablet) = ("192.168.1.5", "192.168.1.6");
+    s.guests(these(&[phone, tablet])).await;
+    s.come_from(tablet);
+    let (tablets, tablets_chat) = s.guest(false).await;
+    let mut tablets_page = s.open(CORE, &tablets).await;
+    s.come_from(phone);
+    // On the same phone, one who has the link and one who hasn't.
+    let (linked, linked_chat) = s.guest(true).await;
+    let mut linked_page = s.open(CORE, &linked).await;
+    let (phones, _) = s.guest(false).await;
+    let new_chat = |cookies: String| {
+        let s = &s;
+        async move { s.post("/api/v1/guest/new-chat", &cookies, json!({})).await }
+    };
+    // Its next chat's cookie is no better than its first.
+    let next = jar(&phones, &new_chat(phones.clone()).await);
+    assert_ne!(next, phones);
+    let phones_pages = [s.open(CORE, &phones).await, s.open(CORE, &next).await];
+
+    s.guests(these(&[tablet])).await;
+    for page in phones_pages {
+        assert!(ends(page).await);
+    }
+    for cookies in [&phones, &next] {
+        assert_eq!(s.session(cookies).await.status(), 401);
+        assert_eq!(new_chat(cookies.clone()).await.status(), 401);
+    }
+    assert_eq!(s.session(&linked).await.status(), 200);
+    s.write_in(&linked_chat, None, "by link");
+    s.write_in(&tablets_chat, None, "still allowed");
+    assert!(hears(&mut linked_page, "by link").await);
+    assert!(hears(&mut tablets_page, "still allowed").await);
+
+    // The link only: the last computer goes, and the link still works.
+    s.guests(OwnerAccess::default()).await;
+    assert!(ends(tablets_page).await);
+    s.write_in(&linked_chat, None, "by link still");
+    assert!(hears(&mut linked_page, "by link still").await);
+    let (by_link_now, _) = s.guest(true).await;
+    assert_eq!(s.session(&by_link_now).await.status(), 200);
+}
+
+#[tokio::test]
+async fn a_guest_whose_computer_stays_allowed_keeps_its_page_open() {
+    let s = serve(OwnerAccess::default(), &[]).await;
+    s.guests(OwnerAccess {
+        mode: AccessMode::Lan,
+        ..Default::default()
+    })
+    .await;
+    let (guest, chat) = s.guest(false).await;
+    let mut page = s.open(CORE, &guest).await;
+    // Allowed by another rule, then with another computer off the list.
+    for access in [these(&["localhost", "192.168.1.5"]), these(&["localhost"])] {
+        s.guests(access).await;
+        s.write_in(&chat, None, "still here");
+        assert!(hears(&mut page, "still here").await);
+        assert_eq!(s.session(&guest).await.status(), 200);
+    }
 }
 
 #[tokio::test]

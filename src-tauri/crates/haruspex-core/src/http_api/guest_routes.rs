@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::http_api::auth::Role;
-use crate::http_api::guests::{self, GuestInteraction, GuestRefusal};
+use crate::http_api::guests::{self, CameBy, GuestInteraction, GuestRefusal};
 use crate::http_api::routes::HttpApiState;
 use crate::tools::InteractionDelegate;
 
@@ -30,9 +30,9 @@ pub(crate) fn refusal(r: GuestRefusal) -> Response {
 }
 
 /// A new guest's role and cookie, or why not.
-pub(crate) fn admit(state: &HttpApiState) -> Response {
+pub(crate) fn admit(state: &HttpApiState, by: CameBy) -> Response {
     let guests = state.auth.guests();
-    match guests.admit() {
+    match guests.admit(by) {
         Ok((id, chat)) => with_cookie(state, &id, chat),
         Err(r) => refusal(r),
     }
@@ -244,7 +244,7 @@ mod tests {
     #[tokio::test]
     async fn nobody_is_admitted_while_guest_chat_is_off() {
         let (_dir, state) = state(false);
-        let resp = admit(&state);
+        let resp = admit(&state, CameBy::Link);
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         assert!(resp.headers().get(header::SET_COOKIE).is_none());
     }
@@ -253,7 +253,7 @@ mod tests {
     async fn an_admitted_guest_gets_a_cookie_for_its_first_chat() {
         let (_dir, state) = state(false);
         state.auth.guests().set_link(Some("link".into()));
-        let resp = admit(&state);
+        let resp = admit(&state, CameBy::Link);
         assert_eq!(resp.status(), StatusCode::OK);
         let cookie = set_cookie(&resp);
         assert!(cookie.starts_with(&format!("{GUEST_COOKIE}=")), "{cookie}");
@@ -277,7 +277,7 @@ mod tests {
     async fn a_secure_server_marks_the_cookie_secure() {
         let (_dir, state) = state(true);
         state.auth.guests().set_link(Some("link".into()));
-        let cookie = set_cookie(&admit(&state));
+        let cookie = set_cookie(&admit(&state, CameBy::Link));
         assert!(cookie.ends_with("; Secure"), "{cookie}");
     }
 
@@ -285,7 +285,7 @@ mod tests {
     async fn a_new_chat_moves_the_cookie_on() {
         let (_dir, state) = state(false);
         state.auth.guests().set_link(Some("link".into()));
-        let first = set_cookie(&admit(&state));
+        let first = set_cookie(&admit(&state, CameBy::Link));
         let resp = new_chat(State(state.clone()), None, with(&first)).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let second = set_cookie(&resp);
@@ -313,7 +313,7 @@ mod tests {
     async fn a_guest_gives_its_name() {
         let (_dir, state) = state(false);
         state.auth.guests().set_link(Some("link".into()));
-        let cookie = set_cookie(&admit(&state));
+        let cookie = set_cookie(&admit(&state, CameBy::Link));
         let resp = set_name(
             State(state.clone()),
             None,
@@ -350,7 +350,7 @@ mod tests {
         let resp = new_chat(State(state.clone()), None, HeaderMap::new()).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         // A cookie from before the link changed is no credential.
-        let cookie = set_cookie(&admit(&state));
+        let cookie = set_cookie(&admit(&state, CameBy::Link));
         state.auth.guests().set_link(Some("another".into()));
         let resp = new_chat(State(state.clone()), None, with(&cookie)).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);

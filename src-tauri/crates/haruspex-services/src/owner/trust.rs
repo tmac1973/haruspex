@@ -203,7 +203,10 @@ impl Trust {
     pub fn set(&self, access: OwnerAccess) {
         let mut current = self.access.lock_or_recover();
         if current.trusted_hosts != access.trusted_hosts {
-            self.resolved.lock_or_recover().clear();
+            // A computer still listed is still known.
+            self.resolved
+                .lock_or_recover()
+                .retain(|name, _| access.trusted_hosts.iter().any(|h| h.trim() == name));
         }
         let changed = *current != access;
         *current = access;
@@ -253,6 +256,36 @@ impl Trust {
         ips
     }
 
+    /// Put `access` into effect ([`Self::set`]) once its names have been
+    /// looked up, so a computer it lists isn't refused meanwhile. Names found
+    /// within [`LOOK_UP_EVERY`] aren't looked up again: taking a computer off
+    /// the list doesn't wait for the others.
+    pub async fn look_up_and_set(&self, access: OwnerAccess) {
+        if access.mode == AccessMode::Trusted {
+            let unknown: Vec<&str> = {
+                let resolved = self.resolved.lock_or_recover();
+                let known = |name: &str| {
+                    let found = resolved.get(name);
+                    found.is_some_and(|(at, _)| at.elapsed() < LOOK_UP_EVERY)
+                };
+                let names = access.trusted_hosts.iter().map(|h| h.trim());
+                names
+                    .filter(|h| h.parse::<IpAddr>().is_err() && !known(h))
+                    .collect()
+            };
+            self.look_up_all(unknown.into_iter()).await;
+        }
+        self.set(access);
+    }
+
+    async fn look_up_all(&self, names: impl Iterator<Item = &str>) {
+        futures_util::future::join_all(names.map(|name| async move {
+            let ips = look_up(name).await;
+            self.found(name, ips);
+        }))
+        .await;
+    }
+
     /// Look up every listed name again, all at once, if names are what lets
     /// computers in.
     pub async fn look_up_names(&self) {
@@ -265,11 +298,7 @@ impl Trust {
             .iter()
             .map(|h| h.trim())
             .filter(|h| h.parse::<IpAddr>().is_err());
-        futures_util::future::join_all(names.map(|name| async move {
-            let ips = look_up(name).await;
-            self.found(name, ips);
-        }))
-        .await;
+        self.look_up_all(names).await;
     }
 
     /// Whether `peer` may connect without a token, from what is known now:
@@ -454,6 +483,27 @@ mod tests {
             .await
             .expect("still looking names up")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_stays_listed_stays_trusted() {
+        let list = |names: &[&str]| OwnerAccess {
+            mode: AccessMode::Trusted,
+            trusted_hosts: names.iter().map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        let t = Trust::default();
+        t.look_up_and_set(list(&["localhost", "phone.invalid"]))
+            .await;
+        assert!(t.trusts_cached(ip("127.0.0.1")), "looked up already");
+        let ago = Duration::from_secs(5);
+        found_ago(&t, "phone.invalid", "192.168.1.77", ago);
+        t.set(list(&["localhost"]));
+        assert!(t.trusts_cached(ip("127.0.0.1")));
+        assert!(!t.trusts_cached(ip("192.168.1.77")));
+        // Listed again, it is found anew.
+        t.set(list(&["localhost", "phone.invalid"]));
+        assert!(!t.trusts_cached(ip("192.168.1.77")));
     }
 
     #[test]
