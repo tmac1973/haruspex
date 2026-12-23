@@ -348,18 +348,11 @@ pub async fn call_model_with_overflow_retry(
                 deps.asked.as_deref(),
             );
             mark_seen(messages);
-            if report.trimmed_tools
-                || report.truncated_messages > 0
-                || report.dropped_turns > 0
-                || report.forced
-            {
+            if let Some(detail) = report.notice() {
                 deps.bus.publish(CoreEvent::ContextManaged {
                     session_id: config.session_id.clone(),
                     kind: "fit".into(),
-                    detail: format!(
-                        "trimmed_tools={}, truncated={}, dropped={}",
-                        report.trimmed_tools, report.truncated_messages, report.dropped_turns
-                    ),
+                    detail,
                 });
             }
         }

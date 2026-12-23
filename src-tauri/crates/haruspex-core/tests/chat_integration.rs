@@ -23,7 +23,7 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-use common::sse::{spawn_scripted_llm, sse_text, sse_tool};
+use common::sse::{spawn_scripted_llm, spawn_scripted_llm_async, sse_text, sse_tool};
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -324,6 +324,66 @@ async fn send_next(svc: &ChatTurnService) {
     }
 }
 
+#[tokio::test]
+async fn the_next_turn_is_told_the_user_stopped_the_one_before_it_answered() {
+    let (_dir, core, user) = long_chat(1, 20);
+    let (base_url, recorded) = spawn_scripted_llm_async(|idx, _| async move {
+        if idx == 0 {
+            // Still thinking when the user stops it.
+            std::future::pending::<()>().await;
+        }
+        (axum::http::StatusCode::OK, sse_text("Done."))
+    })
+    .await;
+    let svc = ChatTurnService::new(core);
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+
+    let req: ChatSendTurnRequest = serde_json::from_value(
+        json!({ "conversationId": "conv-c", "content": "run the long build" }),
+    )
+    .unwrap();
+    svc.send_turn(req, None, None).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while recorded.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(svc.cancel_turn("conv-c"));
+        while svc.conversation_busy("conv-c") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the stopped turn ends");
+    send_next(&svc).await;
+    send_next(&svc).await;
+
+    let sent: Vec<String> = recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| {
+            let messages = body["messages"].as_array().unwrap();
+            messages.last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(sent.len(), 3);
+    // The first followed an answer, and so did the last.
+    assert_eq!(sent[0], "run the long build");
+    assert!(
+        sent[1].starts_with("[Note from Haruspex] Your previous turn ended before you answered"),
+        "{}",
+        sent[1]
+    );
+    assert!(sent[1].ends_with("\n\nand now?"), "{}", sent[1]);
+    assert_eq!(sent[2], "and now?");
+    // The chat keeps what was typed.
+    let saved = user.get_conversation("conv-c").unwrap().messages;
+    assert!(saved.iter().all(|m| !m.content.contains("Note from")));
+}
+
 fn is_summary_request(body: &Value) -> bool {
     body["messages"][1]["content"]
         .as_str()
@@ -396,12 +456,26 @@ async fn a_chat_answers_without_a_summary_when_there_is_room_or_none_can_be_made
     .await;
     let mut descriptor = mock_descriptor(base_url);
     descriptor.context_size = 32_768;
+    let mut rx = core.events.subscribe();
     let svc = ChatTurnService::new(core);
     svc.set_test_descriptor(Some(descriptor));
     send_next(&svc).await;
     let messages = user.get_conversation("conv-c").unwrap().messages;
     assert_eq!(messages.len(), 82);
     assert_eq!(messages.last().unwrap().content, "Sure.");
+    // The chat shows this line as it is.
+    let mut said = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::ContextManaged { kind, detail, .. } = ev.event {
+            if kind == "fit" {
+                said.push(detail);
+            }
+        }
+    }
+    assert_eq!(
+        said,
+        ["Left out the oldest messages to fit the model's context."]
+    );
 }
 
 #[tokio::test]

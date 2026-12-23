@@ -6,11 +6,23 @@ vi.mock('@tauri-apps/api/window', () => ({
 	getCurrentWindow: () => ({ hide: async () => {}, show: async () => {}, setFocus: async () => {} })
 }));
 
+type DropEvent = { payload: { type: string; position: { x: number; y: number }; paths: string[] } };
+const drag = vi.hoisted(() => ({ drop: null as ((e: DropEvent) => void) | null }));
+vi.mock('@tauri-apps/api/webview', () => ({
+	getCurrentWebview: () => ({
+		onDragDropEvent: async (handler: (e: DropEvent) => void) => {
+			drag.drop = handler;
+			return () => {};
+		}
+	})
+}));
+
 import CodeComposer from './CodeComposer.svelte';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
 import { RemoteCodeSession } from '#lib/peers/remoteCodeSession.svelte.ts';
 import type { PeerView } from '#lib/peers/store.svelte.ts';
 import type { SlashHost } from '#lib/slash/slash.ts';
+import { getToasts } from '#lib/stores/toasts.svelte.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
 const host: SlashHost = {
@@ -127,6 +139,49 @@ describe("CodeComposer on another computer's session", () => {
 		await new Promise((r) => setTimeout(r));
 		expect(box.value).toBe('');
 	});
+});
+
+describe('CodeComposer dropped audio', () => {
+	const HASH = 'a'.repeat(64);
+	const dropSong = () =>
+		drag.drop!({
+			payload: { type: 'drop', position: { x: 0, y: 0 }, paths: ['/music/song.mp3'] }
+		});
+
+	it('goes with the message to a session on this computer', async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ audio_store_dropped: { hash: HASH } }, null)
+		);
+		const session = fakeSession({ busy: false });
+		render(CodeComposer, { session, slashHost: host });
+		dropSong();
+		await screen.findByText('song.mp3');
+		await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		await waitFor(() =>
+			expect(session.send).toHaveBeenCalledWith(
+				`Attached audio: ![song.mp3](haruspex-audio://localhost/${HASH})`,
+				{ images: [], skill: undefined }
+			)
+		);
+	});
+
+	it.each([false, true])(
+		"is refused for another computer's session, and a typed command still goes as typed (busy: %s)",
+		async (busy) => {
+			vi.mocked(invoke).mockClear();
+			const session = fakeSession({ busy, peer: { id: 'desk', name: 'desk-pc' } });
+			render(CodeComposer, { session, slashHost: host });
+			dropSong();
+			expect(getToasts().at(-1)?.message).toBe("Audio can't be sent to desk-pc.");
+			expect(invoke).not.toHaveBeenCalledWith('audio_store_dropped', expect.anything());
+			expect(screen.queryByText('song.mp3')).toBeNull();
+
+			const box = screen.getByRole('textbox', { name: 'Message' });
+			await fireEvent.input(box, { target: { value: '/review the parser' } });
+			await fireEvent.keyDown(box, { key: 'Enter' });
+			expect(session.send).toHaveBeenCalledWith('/review the parser', { images: [] });
+		}
+	);
 });
 
 describe('CodeComposer unsent input', () => {

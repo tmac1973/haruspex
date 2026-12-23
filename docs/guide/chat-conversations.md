@@ -13,7 +13,7 @@ While one conversation answers, open another and send there. Each has its own **
 
 You can type and send while the assistant is still answering. The message shows above the chat box as **Queued** and goes to the assistant once its running tools finish, so it can change course without starting over. It answers with a line saying what it will do, then carries on. Once read, it shows as **Delivered** until the answer ends.
 
-A stopped answer keeps its text. The assistant is told and doesn't take that request up again unless you ask.
+A stopped answer keeps its text. With none yet, the assistant is told and doesn't take the request up again unless you ask.
 
 If the answer finishes, or you stop it, before the assistant reads a queued message, the message goes back into the chat box for you to send again. A skill (`/name`) sent while it's working goes as plain text; send it again once the answer is done to run the skill.
 
@@ -31,7 +31,7 @@ The conversation list shows a dot by each conversation that's doing something:
 - **Hollow dot**: waiting, for the model to start or for another conversation's turn to finish.
 - **Solid dot**, title in bold: it finished an answer while you were in another conversation. Opening it clears the mark. It stays after a restart.
 
-While any conversation is answering or waiting, the **Chat** tab has a dot too, so you see it from Code, Jobs or the other tabs. Hover over a dot to see what it means. The Remote control page (see the `remote-control` page) marks its chat list the same way, and can send and steer in any chat without changing which one this computer shows.
+While any conversation is answering or waiting, the **Chat** tab has a dot too, so you see it from the other tabs. Hover over a dot to see what it means. The Remote control page (see the `remote-control` page) marks its chat list the same way, and can send and steer in any chat without changing which one this computer shows.
 
 ## Find, tidy and delete conversations
 

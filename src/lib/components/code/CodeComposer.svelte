@@ -97,6 +97,15 @@
 		}
 	};
 
+	/** A message names audio by its place in this computer's cache, which another can't read. */
+	function attachAudio(paths: string[]) {
+		if (session.peer) {
+			showToast(`Audio can't be sent to ${session.peer.name}.`, { kind: 'error' });
+			return;
+		}
+		void audio.addPaths(paths);
+	}
+
 	async function send(raw: string) {
 		if (blocked) return;
 		const urls = images.urls;
@@ -118,7 +127,6 @@
 			autosize();
 			history.reset();
 			images.clear();
-			audio.clear();
 			await session.send(raw, { images: urls });
 			return;
 		}
@@ -168,7 +176,7 @@
 	class:drag-over={dragOver}
 	use:imageDropTarget={{
 		onImages: images.addUrls,
-		onAudio: (paths) => void audio.addPaths(paths),
+		onAudio: attachAudio,
 		onDragChange: (over) => (dragOver = over)
 	}}
 >
