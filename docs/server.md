@@ -448,14 +448,16 @@ whole archive with the passphrase too, so nothing in it can be read without
 it; name the file `.tar.gz.enc`. A Back up job's **Encrypt the whole
 backup** writes the same kind of file. A secret saved in a
 system keychain before this version is included once the server has used
-it.
+it. When a saved secret can't be read (the keychain is locked, say), the
+backup fails and names it.
 
 `haruspex-server restore FILE` puts a backup back. Stop the service first:
 the running server holds `server.lock` in the data folder and a restore
 won't start without it. The restore checks the backup and the passphrase
 before it changes anything (an encrypted one needs the passphrase), then moves whatever it replaces into
 `restore-previous-<time>/` in the data folder; delete that once you're
-happy. What the backup doesn't hold (models, say) is left alone. A backup
+happy. A restore that fails, or is cut short, is undone: a cut-short one
+when the server next starts. What the backup doesn't hold (models, say) is left alone. A backup
 from an older release restores, and the server upgrades its database when
 it next starts; one from a newer release is refused.
 

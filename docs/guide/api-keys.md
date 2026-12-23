@@ -39,7 +39,7 @@ If the secret store has lost a key, or refuses to give it to Haruspex, the row s
 
 ## Where keys are kept
 
-Keys go in your system keychain (GNOME Keyring or KWallet on Linux, Keychain on macOS, Credential Manager on Windows). The settings file keeps only each key's name and id. Where no keychain works, Haruspex keeps keys in an encrypted file in its data folder, and the tab says so in one line. If even that can't be written, keys are kept only until Haruspex closes. See the `search-and-network` page for more on the secret store.
+Keys go in your system keychain (GNOME Keyring or KWallet on Linux, Keychain on macOS, Credential Manager on Windows). The settings file keeps only each key's name and id. Where no keychain works, Haruspex keeps keys in an encrypted file in its data folder, and the tab says so in one line. If even that can't be written, keys are kept only until Haruspex closes. A key you change or delete while the keychain is locked stays changed once it opens. See the `search-and-network` page for more on the secret store.
 
 ## What it doesn't do
 

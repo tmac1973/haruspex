@@ -168,12 +168,7 @@ pub fn export_user_into(
             }
             let path = item.path();
             let in_archive = format!("{USER}/{item_name}");
-            let added = if path.is_dir() {
-                tar.append_dir_all(&in_archive, &path)
-            } else {
-                tar.append_path_with_name(&path, &in_archive)
-            };
-            added.map_err(|e| format!("Can't add {}: {e}", path.display()))?;
+            super::tree::append(&mut tar, &in_archive, &path)?;
         }
         let sink = super::finish(tar)?;
         stop.check()?;

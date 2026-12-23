@@ -99,12 +99,13 @@ impl JobBackupHost for OsBackupHost {
         let now = chrono::Local::now();
         match &request.target {
             BackupTarget::Folder(folder) => {
-                let name = free_name(now, request.encrypt, |n| {
+                let newest = oldest_first(folder)?.pop();
+                let name = free_name(now, request.encrypt, newest.as_deref(), |n| {
                     std::fs::symlink_metadata(folder.join(n)).is_ok()
                 });
                 let file = folder.join(&name);
                 let sink = Box::new(super::FileSink::create(&file)?);
-                let scratch = super::with_suffix(&file, ".db.partial");
+                let scratch = super::scratch_in(&self.data);
                 let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
                 // A stop that came after the archive was finished still leaves
                 // the older backups alone.
@@ -123,11 +124,10 @@ impl JobBackupHost for OsBackupHost {
             }
             BackupTarget::Sftp(target) => {
                 let run = super::sftp::SftpRun::open(target)?;
-                let name = free_name(now, request.encrypt, |n| run.exists(n));
+                let newest = run.newest()?;
+                let name = free_name(now, request.encrypt, newest.as_deref(), |n| run.exists(n));
                 let sink = Box::new(run.create(&name)?);
-                // The database's copy waits in the data folder, under a name
-                // a backup leaves out.
-                let scratch = self.data.join(format!("{name}.db.partial"));
+                let scratch = super::scratch_in(&self.data);
                 let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
                 if stop.stopped() {
                     return Err(super::STOPPED.into());
@@ -144,9 +144,9 @@ impl JobBackupHost for OsBackupHost {
             BackupTarget::S3(target) => {
                 let proxy = crate::proxy::network_proxy(&self.db);
                 let run = super::s3::S3Run::open(target, proxy.as_ref())?;
-                let name = free_name(now, request.encrypt, |n| run.exists(n));
+                let name = free_name(now, request.encrypt, run.newest(), |n| run.exists(n));
                 let sink = Box::new(run.create(&name)?);
-                let scratch = self.data.join(format!("{name}.db.partial"));
+                let scratch = super::scratch_in(&self.data);
                 let (bytes, secrets) = self.write(request, sink, &scratch, &stop)?;
                 if stop.stopped() {
                     return Err(super::STOPPED.into());
@@ -180,9 +180,9 @@ impl OsBackupHost {
         now: chrono::DateTime<chrono::Local>,
     ) -> Result<BackupDone, String> {
         let run = super::drive::DriveRun::open_with(drive)?;
-        let name = free_name(now, request.encrypt, |n| run.exists(n));
+        let name = free_name(now, request.encrypt, run.newest(), |n| run.exists(n));
         let sink = Box::new(run.create(&name)?);
-        let scratch = self.data.join(format!("{name}.db.partial"));
+        let scratch = super::scratch_in(&self.data);
         let (bytes, secrets) = self.write(request, sink, &scratch, stop)?;
         if stop.stopped() {
             return Err(super::STOPPED.into());
@@ -222,14 +222,26 @@ impl OsBackupHost {
 /// `haruspex-backup-<time>.tar.gz`, `.tar.gz.enc` when `encrypted`, with
 /// `-2`, `-3`… after the time when `taken` says one by that name, either
 /// way, is there already.
+///
+/// Names sort by time, and Keep goes by them. When the clock has gone back
+/// since the `newest` backup there (another time zone, the end of summer
+/// time), this one takes that one's time and the next number, so it still
+/// sorts last.
 fn free_name(
     now: chrono::DateTime<chrono::Local>,
     encrypted: bool,
+    newest: Option<&str>,
     taken: impl Fn(&str) -> bool,
 ) -> String {
-    let stamp = now.format("%Y%m%d-%H%M%S").to_string();
+    let mut stamp = now.format("%Y%m%d-%H%M%S").to_string();
     let enc = super::crypt::SUFFIX;
     let mut n = 1;
+    if let Some((last, number)) = newest.map(sort_key) {
+        if last >= stamp {
+            stamp = last;
+            n = number.saturating_add(1);
+        }
+    }
     loop {
         let plain = match n {
             1 => format!("{PREFIX}{stamp}{SUFFIX}"),
@@ -437,7 +449,7 @@ mod tests {
             .unwrap();
         let taken = |n: &str| n == "haruspex-backup-20261220-030000.tar.gz";
         assert_eq!(
-            free_name(now, true, taken),
+            free_name(now, true, None, taken),
             "haruspex-backup-20261220-030000-2.tar.gz.enc"
         );
     }
@@ -507,14 +519,154 @@ mod tests {
             .unwrap();
         let taken = |n: &str| dir.path().join(n).exists();
         assert_eq!(
-            free_name(now, false, taken),
+            free_name(now, false, None, taken),
             "haruspex-backup-20261220-030000.tar.gz"
         );
         touch(dir.path(), "haruspex-backup-20261220-030000.tar.gz");
         assert_eq!(
-            free_name(now, false, taken),
+            free_name(now, false, None, taken),
             "haruspex-backup-20261220-030000-2.tar.gz"
         );
+    }
+
+    #[test]
+    fn a_backup_made_after_the_clock_went_back_is_still_the_newest() {
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 10, 25, 2, 15, 0)
+            .unwrap();
+        for (newest, expect) in [
+            ("20261025-024500", "20261025-024500-2"),
+            ("20261025-024500-9", "20261025-024500-10"),
+            ("20261025-021500", "20261025-021500-2"),
+            ("20261025-021459-3", "20261025-021500"),
+        ] {
+            let newest = format!("{PREFIX}{newest}{SUFFIX}");
+            let name = free_name(now, false, Some(&newest), |_| false);
+            assert_eq!(name, format!("{PREFIX}{expect}{SUFFIX}"));
+            assert_eq!(
+                oldest_first_of(vec![name.clone(), newest]).pop(),
+                Some(name)
+            );
+        }
+    }
+
+    #[test]
+    fn keep_never_removes_the_backup_just_made() {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&data.path().join(super::super::DATABASE)).unwrap();
+        // Made before the clock went back.
+        let ahead = chrono::Local::now() + chrono::TimeDelta::hours(9);
+        let older = free_name(ahead, false, None, |_| false);
+        touch(out.path(), &older);
+        let done = OsBackupHost::new(data.path(), db)
+            .back_up(
+                &BackupRequest {
+                    target: BackupTarget::Folder(out.path().to_path_buf()),
+                    user_id: None,
+                    keep: 1,
+                    with_models: false,
+                    passphrase: None,
+                    encrypt: false,
+                    own_run: None,
+                },
+                Arc::default(),
+            )
+            .unwrap();
+        assert!(done.file.is_file());
+        assert_eq!(done.removed, [older]);
+    }
+
+    /// Notes what is in `folder` at every write.
+    struct Watch {
+        folder: PathBuf,
+        seen: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    }
+
+    impl std::io::Write for Watch {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.seen.lock().unwrap().extend(names(&self.folder));
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl super::super::Sink for Watch {
+        fn commit(self: Box<Self>) -> Result<u64, String> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn the_databases_copy_waits_in_the_data_folder_and_goes() {
+        let data = tempfile::tempdir().unwrap();
+        InstanceDb::open(&data.path().join(super::super::DATABASE)).unwrap();
+        let seen = Arc::default();
+        let watch = Watch {
+            folder: data.path().to_path_buf(),
+            seen: Arc::clone(&seen),
+        };
+        let scratch = super::super::scratch_in(data.path());
+        assert_ne!(scratch, super::super::scratch_in(data.path()));
+        let name = scratch.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(super::super::left_out(&name, false));
+        let never = super::super::Stop::never();
+        super::super::backup_into(
+            data.path(),
+            Box::new(watch),
+            &scratch,
+            false,
+            None,
+            None,
+            &never,
+        )
+        .unwrap();
+        assert!(seen.lock().unwrap().contains(&name));
+        assert!(!scratch.exists());
+    }
+
+    #[test]
+    fn an_encrypted_backup_puts_nothing_readable_in_the_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&data.path().join(super::super::DATABASE)).unwrap();
+        // Enough that the backup lasts while the folder is watched.
+        std::fs::create_dir_all(data.path().join("images")).unwrap();
+        let noise: Vec<u8> = (0..2_000_000u32)
+            .flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes())
+            .collect();
+        std::fs::write(data.path().join("images/a"), noise).unwrap();
+        let host = OsBackupHost::new(data.path(), db);
+        let folder = out.path().to_path_buf();
+        let seen = std::thread::scope(|s| {
+            let job = s.spawn(|| {
+                host.back_up(
+                    &BackupRequest {
+                        target: BackupTarget::Folder(folder.clone()),
+                        user_id: None,
+                        keep: 1,
+                        with_models: false,
+                        passphrase: Some("pw".into()),
+                        encrypt: true,
+                        own_run: None,
+                    },
+                    Arc::default(),
+                )
+                .unwrap()
+            });
+            let mut seen = std::collections::BTreeSet::new();
+            while !job.is_finished() {
+                seen.extend(names(&folder));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            job.join().unwrap();
+            seen
+        });
+        assert!(seen.iter().any(|n| n.ends_with(".enc.partial")), "{seen:?}");
+        assert!(!seen.iter().any(|n| n.contains(".db")), "{seen:?}");
     }
 
     #[test]

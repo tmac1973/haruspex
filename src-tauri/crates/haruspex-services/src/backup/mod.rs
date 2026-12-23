@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -38,11 +38,15 @@ use serde::{Deserialize, Serialize};
 
 pub mod crypt;
 pub mod drive;
+mod interrupted;
 pub mod job;
 pub mod s3;
 pub mod sftp;
 pub mod staged;
+mod tree;
 pub mod user;
+
+use interrupted::Running;
 
 /// The archive layout this build writes and reads.
 const FORMAT: u32 = 1;
@@ -90,6 +94,7 @@ const LEFT_OUT: &[&str] = &[
     staged::PENDING,
     staged::OUTCOME,
     staged::DOWNLOADS,
+    interrupted::RUNNING,
     LOCK_FILE,
 ];
 
@@ -137,8 +142,15 @@ pub struct RestoreReport {
 }
 
 /// Hold the data folder's lock, or say who has it. The server holds it for
-/// as long as it runs; a restore holds it while it works.
+/// as long as it runs; a restore holds it while it works. A restore that was
+/// stopped in the middle is undone first.
 pub fn lock(data: &Path) -> Result<File, String> {
+    let file = try_lock(data)?;
+    interrupted::undo(data);
+    Ok(file)
+}
+
+fn try_lock(data: &Path) -> Result<File, String> {
     let path = data.join(LOCK_FILE);
     let file = File::options()
         .create(true)
@@ -331,7 +343,8 @@ pub fn backup_encrypted(
         Box::new(FileSink::create(file)?),
         passphrase,
     )?);
-    let scratch = with_suffix(file, ".db.partial");
+    // Not beside the archive: it isn't encrypted.
+    let scratch = scratch_in(data);
     let (manifest, bytes) = backup_into(
         data,
         sink,
@@ -364,6 +377,17 @@ pub fn backup_until(
         manifest,
         bytes,
     })
+}
+
+/// Where in the data folder a backup makes the database's copy, under a name
+/// no other backup is using and that a backup leaves out.
+pub(crate) fn scratch_in(data: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    data.join(format!(
+        "backup-{}-{}.db.partial",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// The whole instance written into `sink`, committed when it is whole. The
@@ -441,12 +465,7 @@ pub fn backup_into(
                 append_users(&mut tar, &path, scratch, user_run)?;
                 continue;
             }
-            let added = if path.is_dir() {
-                tar.append_dir_all(name, &path)
-            } else {
-                tar.append_path_with_name(&path, name)
-            };
-            added.map_err(|e| format!("Can't add {}: {e}", path.display()))?;
+            tree::append(&mut tar, name, &path)?;
         }
         let sink = finish(tar)?;
         stop.check()?;
@@ -483,25 +502,19 @@ fn append_users<W: Write>(
 ) -> Result<(), String> {
     let base = haruspex_core::user_files::USERS_DIR;
     let read = |dir: &Path| -> Result<Vec<std::fs::DirEntry>, String> {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .map_err(|e| format!("Can't read {}: {e}", dir.display()))?
-            .flatten()
-            .collect();
+        let mut entries: Vec<_> = match std::fs::read_dir(dir) {
+            Ok(entries) => entries.flatten().collect(),
+            // Removed since their folder was listed.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("Can't read {}: {e}", dir.display())),
+        };
         entries.sort_by_key(|e| e.file_name());
         Ok(entries)
-    };
-    let add = |tar: &mut tar::Builder<W>, path: &Path, name: &str| {
-        let added = if path.is_dir() {
-            tar.append_dir_all(name, path)
-        } else {
-            tar.append_path_with_name(path, name)
-        };
-        added.map_err(|e| format!("Can't add {}: {e}", path.display()))
     };
     for user in read(users)? {
         let user_name = format!("{base}/{}", user.file_name().to_string_lossy());
         if !user.path().is_dir() {
-            add(tar, &user.path(), &user_name)?;
+            tree::append(tar, &user_name, &user.path())?;
             continue;
         }
         for item in read(&user.path())? {
@@ -516,7 +529,7 @@ fn append_users<W: Write>(
                 let _ = std::fs::remove_file(scratch);
                 added.map_err(|e| format!("Can't add {name}: {e}"))?;
             } else if !left_out(&file_name, false) {
-                add(tar, &item.path(), &name)?;
+                tree::append(tar, &name, &item.path())?;
             }
         }
     }
@@ -744,7 +757,7 @@ fn not_a_backup(file: &Path) -> String {
 /// one they are left out (and the report says so). The archive is checked
 /// (manifest, schema, passphrase) before anything changes; what the archive
 /// replaces is moved into `restore-previous-<time>/`. A failure partway puts
-/// it back.
+/// it back, and so does the next [`lock`] when the computer stops partway.
 pub fn restore(
     data: &Path,
     file: &Path,
@@ -803,8 +816,22 @@ pub fn restore(
 
     // Move aside what the archive replaces.
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let previous = data.join(format!("restore-previous-{stamp}"));
-    let mut moved: Vec<String> = Vec::new();
+    let mut name = format!("restore-previous-{stamp}");
+    // Its own folder: a failure brings back everything in it.
+    while std::fs::symlink_metadata(data.join(&name)).is_ok() {
+        name.push_str("-2");
+    }
+    let mut running = Running {
+        file: file.to_path_buf(),
+        previous: name,
+        items: items.clone(),
+        unpacking: false,
+    };
+    let previous = data.join(&running.previous);
+    running
+        .save(data)
+        .map_err(|e| format!("{e}. Nothing was changed."))?;
+    let mut moved = false;
     let mut aside = |name: &str| -> Result<(), String> {
         let from = data.join(name);
         match std::fs::symlink_metadata(&from) {
@@ -816,7 +843,7 @@ pub fn restore(
             .map_err(|e| format!("Can't create {}: {e}", previous.display()))?;
         std::fs::rename(&from, previous.join(name))
             .map_err(|e| format!("Can't move {} aside: {e}", from.display()))?;
-        moved.push(name.to_string());
+        moved = true;
         Ok(())
     };
     let db_files = ["haruspex.db-wal", "haruspex.db-shm", "haruspex.db-journal"];
@@ -827,8 +854,12 @@ pub fn restore(
         .try_for_each(&mut aside);
 
     // Second pass: unpack.
-    let unpacking = result.is_ok();
-    if unpacking {
+    if result.is_ok() {
+        running.unpacking = true;
+        result = running.save(data);
+        running.unpacking = result.is_ok();
+    }
+    if running.unpacking {
         result = (|| {
             let mut archive = open_archive(file, passphrase)?;
             for entry in archive.entries().map_err(|e| e.to_string())? {
@@ -859,62 +890,40 @@ pub fn restore(
         })();
     }
 
+    // The secrets, while the data can still be put back. Then the note goes:
+    // left there, the next start would undo this restore.
+    let mut restored_secrets = None;
+    let result = result
+        .and_then(|()| {
+            if let Some(s) = &secrets {
+                crate::secrets::init(data.to_path_buf());
+                restored_secrets = Some(crate::secrets::import_all(s)?);
+            }
+            Ok(())
+        })
+        .and_then(|()| Running::done(data));
+
     if let Err(e) = result {
-        // Until the unpack starts, whatever is in `data` is the user's own.
-        let unpacked: &[String] = if unpacking { items } else { &[] };
-        let stuck = put_back(data, &previous, unpacked, &moved);
+        let stuck = running.undo(data);
         if !stuck.is_empty() {
-            return Err(format!(
-                "{e}. Not everything could be put back: {} from before the restore is in {}.",
-                stuck.join(", "),
-                previous.display()
-            ));
+            return Err(format!("{e}. {}", not_put_back(&stuck, &previous)));
         }
         return Err(format!("{e}. Nothing was changed."));
     }
-
-    let restored_secrets = match &secrets {
-        Some(s) => {
-            crate::secrets::init(data.to_path_buf());
-            Some(crate::secrets::import_all(s)?)
-        }
-        None => None,
-    };
     Ok(RestoreReport {
         manifest,
         secrets: restored_secrets,
-        previous: (!moved.is_empty()).then_some(previous),
+        previous: moved.then_some(previous),
     })
 }
 
-/// Undo a failed restore: remove what it `unpacked` into `data`, then bring
-/// back what it `moved` into `previous`. Returns what couldn't be brought
-/// back, which stays in `previous`.
-fn put_back(data: &Path, previous: &Path, unpacked: &[String], moved: &[String]) -> Vec<String> {
-    for name in unpacked {
-        let path = data.join(name);
-        let removed = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-        match removed {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                log::warn!("[restore] can't remove {}: {e}", path.display());
-            }
-            _ => {}
-        }
-    }
-    let mut stuck = Vec::new();
-    for name in moved {
-        if let Err(e) = std::fs::rename(previous.join(name), data.join(name)) {
-            log::error!("[restore] can't put {name} back: {e}");
-            stuck.push(name.clone());
-        }
-    }
-    // Goes only when it is empty.
-    let _ = std::fs::remove_dir(previous);
-    stuck
+/// Which of what a restore moved aside couldn't be put back, and where it is.
+fn not_put_back(stuck: &[String], previous: &Path) -> String {
+    format!(
+        "Not everything could be put back: {} from before the restore is in {}.",
+        stuck.join(", "),
+        previous.display()
+    )
 }
 
 /// A backup's `.tar.gz`, as it is read.
@@ -1211,34 +1220,44 @@ mod tests {
             .starts_with("restore-previous-")));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn put_back_removes_only_what_was_unpacked_and_names_what_is_stuck() {
+    fn undoing_names_what_it_cant_put_back() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let (data, previous) = (dir.path().join("data"), dir.path().join("previous"));
+        let data = dir.path();
+        let previous = data.join("previous");
         for folder in [
             data.join("skills"),
             data.join("voices"),
             previous.join("voices"),
+            previous.join("images"),
         ] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        std::fs::write(data.join("skills/a"), "never moved").unwrap();
+        std::fs::write(data.join("skills/a"), "not in the backup").unwrap();
         std::fs::write(data.join("voices/a"), "unpacked").unwrap();
         std::fs::write(previous.join("voices/a"), "mine").unwrap();
-        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // A folder that can't be written to can't move to another parent.
+        let images = previous.join("images");
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(images.join("probe"), "").is_ok() {
+            return; // Root: permissions stop nothing.
+        }
 
-        // `images` isn't in `previous`, so it can't come back.
-        let stuck = put_back(
-            &data,
-            &previous,
-            &names(&["voices"]),
-            &names(&["voices", "images"]),
-        );
-        assert_eq!(stuck, names(&["images"]));
+        let stuck = Running {
+            file: "b.tar.gz".into(),
+            previous: "previous".into(),
+            items: vec!["voices".into(), "images".into()],
+            unpacking: true,
+        }
+        .undo(data);
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(stuck, ["images"]);
         let read = |name: &str| std::fs::read_to_string(data.join(name)).unwrap();
-        assert_eq!(read("skills/a"), "never moved");
+        assert_eq!(read("skills/a"), "not in the backup");
         assert_eq!(read("voices/a"), "mine");
-        assert!(!previous.exists());
+        assert!(images.exists());
     }
 
     #[test]

@@ -16,9 +16,9 @@ A **Back up** job saves Haruspex on a schedule: to a folder here, to one on anot
 
 To back up outside the schedule, click **Back up now** beside the job in Settings → General → **Backups**. It runs the job, so the backup goes to the same folder and counts toward **Keep**. A message says when it's done or why it failed.
 
-Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**. It never touches any other file there. Cancelling a run stops the backup straight away: it leaves no partial file and removes no older backup.
+Each run saves `haruspex-backup-<date>-<time>.tar.gz` in the folder, then removes the oldest of those beyond **Keep**, and touches no other file there. If the clock went back since the last one, the new name repeats its time and adds `-2`. Cancelling a run leaves no partial file and removes no older backup.
 
-Pick a folder outside Haruspex's data folder. Another computer over SFTP, an S3 bucket, Google Drive, a mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Nextcloud, Dropbox) keeps the backup off this computer. The folder has to be there already.
+Pick a folder outside Haruspex's data folder. A mounted drive, a network share or a folder a sync app copies elsewhere (Syncthing, Dropbox) keeps the backup off this computer. The folder has to be there already.
 
 ## What a backup holds
 
@@ -28,13 +28,13 @@ It leaves out what can be fetched again: models, MCP server installs, speech voi
 
 ## Saved secrets and the passphrase
 
-Saved secrets, such as API keys, account passwords and MCP sign-ins, go in only when the job has a **Passphrase**. They're sealed with it inside the backup, and a restore needs it to put them back. Without a passphrase they're left out, and you enter them again after a restore.
+Saved secrets, such as API keys, account passwords and MCP sign-ins, go in only when the job has a **Passphrase**. They're sealed with it inside the backup, and a restore needs it to put them back. Without one they're left out, and you enter them again after a restore. If the keychain can't be read, the run fails and says so.
 
 The passphrase is kept in the system keychain (or Haruspex's encrypted file), never in the job's settings. Keep a copy somewhere safe: nobody can open the sealed secrets without it. **Remove** stops putting secrets in. Deleting the job deletes its passphrase too. A server user's backup holds only their own secrets.
 
 ## Encrypt the whole backup
 
-Turn on **Encrypt the whole backup**, under the passphrase, to encrypt everything in each backup with it before it leaves this computer, not only the saved secrets. The file's name then ends in `.tar.gz.enc`, and nobody can read your conversations or notebooks from it without the passphrase. Restoring it needs the passphrase too, so if you lose it, the backup is lost with it.
+Turn on **Encrypt the whole backup**, under the passphrase, to encrypt everything in each backup with it before it leaves this computer, not only the saved secrets. The file's name then ends in `.tar.gz.enc`, and nobody can read your conversations or notebooks from it without the passphrase. Restoring it needs the passphrase too: lose it and the backup is lost.
 
 ## On a server
 
@@ -49,7 +49,7 @@ An admin can back up the whole server on a schedule instead: set **What** to **T
 3. If the backup holds saved secrets, type its **Passphrase** to restore them too. Leave it empty to keep the secrets here as they are. An encrypted backup shows only when it was made and its size, and it needs the passphrase.
 4. Click **Restore and restart**, then confirm. A wrong passphrase is refused before anything restarts.
 
-Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing. In its job's history, the run that made the backup says so; any other run going then shows as interrupted.
+Haruspex restarts and puts the backup back before it opens anything. What the backup replaces is moved to `restore-previous-<date>-<time>` in Haruspex's data folder: delete it once you're happy. What the backup doesn't hold, such as models, stays as it is. After the restart a message says whether it worked. A restore that fails changes nothing; one cut short, by a power cut say, is undone at the next start. In its job's history, the run that made the backup says so; any other run going then shows as interrupted.
 
 Restored secrets replace any here with the same name; the others here stay. A backup from a newer version of Haruspex is refused. The file must be outside Haruspex's data folder.
 
