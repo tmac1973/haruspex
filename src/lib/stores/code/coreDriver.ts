@@ -43,12 +43,11 @@ import { addSubtaskCost, applySessionSubtaskEvent } from '#lib/stores/code/coreS
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
-import { toTurnHistory } from '#lib/stores/coreHistory.ts';
+import { finishedOutcome, toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings, turnReasoning } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor, type BackendDescriptor } from '#lib/inference/descriptor.ts';
 import { shellProject } from '#lib/skills/project.ts';
 import { ioRoot } from '#lib/code/paths.ts';
-import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**
@@ -172,29 +171,11 @@ export interface CoreCodeTurnHooks extends CompactionHooks {
 	onCallStats: (stats: { durationMs: number; completionTokens: number }) => void;
 }
 
-/** How long to wait for core to mark a turn finished after its last event. */
-const OUTCOME_WAIT_MS = 2000;
-
 function readOutcome(sessionId: string): Promise<CodeTurnOutcome | null> {
 	return rpc.code_turn_outcome({ sessionId }).catch((e: unknown) => {
 		logDebug('code', 'reading the turn from core failed', { id: sessionId, error: errMessage(e) });
 		return null;
 	});
-}
-
-/** The turn's outcome once core has marked it finished, or the last one read. */
-async function finishedOutcome(
-	sessionId: string,
-	turnId: string | null
-): Promise<CodeTurnOutcome | null> {
-	const deadline = Date.now() + OUTCOME_WAIT_MS;
-	for (;;) {
-		const outcome = await readOutcome(sessionId);
-		// Another turn's record is not this turn's.
-		if (outcome && turnId && outcome.turnId !== turnId) return null;
-		if (!outcome || outcome.finished || Date.now() >= deadline) return outcome;
-		await sleep(25);
-	}
 }
 
 /**
@@ -444,6 +425,6 @@ async function followCoreTurn(
 	await steps.settled();
 	// A turn that never started left nothing in core, and what core holds
 	// for the session is an earlier turn's.
-	const outcome = turnId ? await finishedOutcome(host.id, turnId) : null;
+	const outcome = turnId ? await finishedOutcome(turnId, () => readOutcome(host.id)) : null;
 	return turnResultFromOutcome(outcome, streamed, ending);
 }

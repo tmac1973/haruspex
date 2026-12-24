@@ -184,6 +184,7 @@ const SHELL_TURNS: &[&str] = &[
     "shell_steer_turn",
     "shell_cancel_turn",
     "shell_turn_running",
+    "shell_turn_outcome",
 ];
 
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
@@ -309,6 +310,18 @@ pub fn dispatch(
                 &a.session_id,
                 &a.turn_id,
             )))
+        }
+        "shell_turn_outcome" => {
+            let Some(shell_svc) = state.shell.as_ref() else {
+                return Some(err_500(state, "Shell turn service is not configured"));
+            };
+            let a: SessionIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            Some(ok_json(
+                shell_svc.turn_outcome(role.user_id(), &a.session_id),
+            ))
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;

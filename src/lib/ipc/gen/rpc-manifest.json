@@ -799,6 +799,16 @@
       ]
     },
     {
+      "name": "shell_turn_outcome",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "ShellTurnOutcome | null",
+      "imports": [
+        "ShellSessionIdArgs",
+        "ShellTurnOutcome"
+      ]
+    },
+    {
       "name": "code_send_turn",
       "args": "CodeSendTurnArgs",
       "channel": null,

@@ -38,8 +38,7 @@ import type {
 	AgentStopReason,
 	CheckpointDecision,
 	CheckpointEvent,
-	SearchStep,
-	SteeringMessage
+	SearchStep
 } from '#lib/agent/turnTypes.ts';
 import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -69,12 +68,15 @@ import {
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { agentStopReason, applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { agentStopReason, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import type { ShellSendTurnRequest } from '#lib/ipc/gen/ShellSendTurnRequest.ts';
+import type { ShellTurnOutcome } from '#lib/ipc/gen/ShellTurnOutcome.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
 import { TerminalCommandWatch } from '#lib/shell/terminalCommand.ts';
+import { shellTurnOutcome, withToolCalls, type ShellCoreTurn } from '#lib/shell/turnCalls.ts';
+import { TurnText } from '#lib/shell/turnText.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
 	setWatchCompletionHandler,
@@ -153,7 +155,7 @@ function formatRecentCommands(regions: CapturedRegion[], maxBytesPerCapture: num
  * pane bound to this instance renders reactively; multiple instances are
  * fully independent (a background turn updates only its own thread).
  */
-/** Rendered-thread bound: past this many entries, trim to the recent window. */
+/** Rendered-thread bound: past this many prose bubbles, trim to the recent window. */
 const THREAD_TRIM_AT = 40;
 /** How many prose bubbles (user + assistant answers) the trim keeps. */
 const THREAD_KEEP_PROSE = 8;
@@ -170,6 +172,12 @@ function userMessage(payload: ShellSubmission): ChatMessage {
 			: payload.body
 	};
 }
+
+/** A thread as one window gives it to another: its messages, and what is drawn with them. */
+type ChatHandover = Pick<
+	ShellSession,
+	'messages' | 'messageSteps' | 'messageStats' | 'messageStops' | 'messageHistorySent'
+>;
 
 export class ShellSession {
 	readonly id: string;
@@ -225,11 +233,6 @@ export class ShellSession {
 	contextNotice = $state<string | null>(null);
 	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
 	checkpoint = $state<CheckpointEvent | null>(null);
-	/**
-	 * What the user told the turn at a checkpoint, shown until the turn ends
-	 * and then kept in the thread before its answer.
-	 */
-	liveSteering = $state<SteeringMessage[]>([]);
 	private checkpointGate = new CheckpointGate((e) => {
 		this.checkpoint = e;
 	});
@@ -264,6 +267,8 @@ export class ShellSession {
 	// construction from the model's own choice, then Model defaults.
 	thinkingEnabled = $state(turnReasoning(resolveBackendDescriptor()).thinking);
 	private abortController: AbortController | null = null;
+	/** The turn core has run for the latest message, once it has started one. */
+	private coreTurn: ShellCoreTurn | null = null;
 	private activeSession: ActiveShellSession | null = null;
 	private composerFocusFn: (() => void) | null = null;
 	// Watermark for the per-message command auto-attach: the session's
@@ -303,14 +308,25 @@ export class ShellSession {
 
 	/** Snapshot the chat thread for cross-window handoff (detach/re-attach). */
 	serializeChat(): string {
-		return JSON.stringify(this.messages);
+		return JSON.stringify({
+			messages: this.messages,
+			messageSteps: this.messageSteps,
+			messageStats: this.messageStats,
+			messageStops: this.messageStops,
+			messageHistorySent: this.messageHistorySent
+		} satisfies ChatHandover);
 	}
 
 	/** Restore a chat thread handed off from another window. */
 	hydrateChat(json: string | null): void {
 		if (!json) return;
 		try {
-			this.messages = JSON.parse(json) as ChatMessage[];
+			const chat = JSON.parse(json) as ChatHandover;
+			this.messages = chat.messages;
+			this.messageSteps = chat.messageSteps;
+			this.messageStats = chat.messageStats;
+			this.messageStops = chat.messageStops;
+			this.messageHistorySent = chat.messageHistorySent;
 			// The summary isn't handed over: the whole thread goes, and the next
 			// turn summarises again if it's due.
 			this.compaction = null;
@@ -779,34 +795,36 @@ export class ShellSession {
 	 * become collectable.
 	 */
 	private trimThreadIfNeeded(): void {
-		if (this.messages.length < THREAD_TRIM_AT) return;
+		// The calls and results between them are not drawn, so they don't count.
 		const proseIdxs = this.messages
 			.map((m, i) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls) ? i : -1))
 			.filter((i) => i >= 0);
-		if (proseIdxs.length <= THREAD_KEEP_PROSE) return;
+		if (proseIdxs.length < THREAD_TRIM_AT) return;
 		const cutIdx = proseIdxs[proseIdxs.length - THREAD_KEEP_PROSE];
-		if (cutIdx <= 0) return;
 		const kept = this.messages.slice(cutIdx);
 		const note: ChatMessage = {
 			role: 'system',
 			content:
-				`[Older shell-assistant history trimmed (${cutIdx} messages) to keep the UI ` +
+				`[Older shell-assistant history trimmed (${proseIdxs.length - THREAD_KEEP_PROSE} messages) to keep the UI ` +
 				`responsive. The terminal scrollback still has the full session.]`
 		};
-		const newMessages: ChatMessage[] = [note, ...kept];
-		// messageSteps / messageStats / messageStops are keyed by message INDEX —
-		// remap them against the rewritten array or they render under the wrong
-		// bubbles (the chat tab learned this the hard way).
-		this.messageSteps = remapIndexedRecords(this.messages, newMessages, this.messageSteps);
-		this.messageStats = remapIndexedRecords(this.messages, newMessages, this.messageStats);
-		this.messageStops = remapIndexedRecords(this.messages, newMessages, this.messageStops);
-		this.messageHistorySent = remapIndexedRecords(
-			this.messages,
-			newMessages,
-			this.messageHistorySent
-		);
 		this.compaction = compactionAfterTrim(this.compaction, cutIdx);
-		this.messages = newMessages;
+		this.rewriteThread([note, ...kept]);
+	}
+
+	/**
+	 * Replace the thread with `next`, made of its own messages and new ones. The
+	 * records keyed by message INDEX move with their messages, or they render
+	 * under the wrong bubbles (the chat tab learned this the hard way).
+	 */
+	private rewriteThread(next: ChatMessage[]): void {
+		const moved = <T>(records: Record<number, T>) =>
+			remapIndexedRecords(this.messages, next, records);
+		this.messageSteps = moved(this.messageSteps);
+		this.messageStats = moved(this.messageStats);
+		this.messageStops = moved(this.messageStops);
+		this.messageHistorySent = moved(this.messageHistorySent);
+		this.messages = next;
 	}
 
 	/**
@@ -902,13 +920,20 @@ export class ShellSession {
 		this.agentsMd = project.agentsMd;
 	}
 
-	/** Watch `sessionId`'s checkpoints, keeping what the user told the turn at each. */
-	private watchCheckpoints(sessionId: string, signal: AbortSignal): () => void {
+	/**
+	 * Watch `sessionId`'s checkpoints. What the user tells the turn at one goes
+	 * in the thread there and then, after what the turn did before it, so the
+	 * steps that follow come under it.
+	 */
+	private watchCheckpoints(sessionId: string, signal: AbortSignal, text: TurnText): () => void {
 		return registerSessionCheckpointHandler(sessionId, async (event, withdrawn) => {
 			const decision = await this.checkpointGate.prompt(event, signal, withdrawn);
 			// Core is sent the text alone (`approvalRouter.ts`).
-			const text = decision.action !== 'wrap_up' ? decision.steering?.text?.trim() : '';
-			if (text) this.liveSteering = [...this.liveSteering, { text }];
+			const said = decision.action !== 'wrap_up' ? decision.steering?.text?.trim() : '';
+			if (said) {
+				this.commitReply(text.take());
+				this.messages = [...this.messages, { role: 'user', content: said }];
+			}
 			return decision;
 		});
 	}
@@ -945,23 +970,38 @@ export class ShellSession {
 	}
 
 	/**
-	 * Keep the turn's answer: after what the user told it at a checkpoint, with
-	 * its steps, its speed and, when core stopped it, why.
+	 * Move what the turn has done since the last user message into the thread:
+	 * `answer`, with the steps before it. Steps with nothing said after them
+	 * stay on that user message. Returns the new message's index, or null when
+	 * there was nothing to say.
+	 */
+	private commitReply(answer: string): number | null {
+		const steps = this.searchSteps.filter((st) => st.status === 'done');
+		const said = answer.trim() !== '';
+		const at = said ? this.messages.length : this.messages.length - 1;
+		if (steps.length > 0) this.messageSteps = { ...this.messageSteps, [at]: steps };
+		this.searchSteps = [];
+		this.streamingContent = '';
+		if (!said) return null;
+		this.messages = [...this.messages, { role: 'assistant', content: answer }];
+		return at;
+	}
+
+	/**
+	 * Keep the turn's answer, with its speed and, when core stopped it, why,
+	 * and what the turn ran (`ran`) for later turns.
 	 */
 	private commitAnswer(
 		answer: string,
-		steps: SearchStep[],
 		stats: MessageStats | null,
-		stop: AgentStopReason | null
+		stop: AgentStopReason | null,
+		opening: number,
+		ran: ShellTurnOutcome | null
 	): void {
-		const steers = this.liveSteering.map((m): ChatMessage => ({ role: 'user', content: m.text }));
-		this.messages = [...this.messages, ...steers];
-		const at = this.messages.length;
-		if (steps.length > 0) this.messageSteps = { ...this.messageSteps, [at]: steps };
-		if (stats) this.messageStats = { ...this.messageStats, [at]: stats };
-		if (stop) this.messageStops = { ...this.messageStops, [at]: stop };
-		this.messages = [...this.messages, { role: 'assistant', content: answer }];
-		this.searchSteps = [];
+		const at = this.commitReply(answer);
+		if (at !== null && stats) this.messageStats = { ...this.messageStats, [at]: stats };
+		if (at !== null && stop) this.messageStops = { ...this.messageStops, [at]: stop };
+		if (ran) this.rewriteThread(withToolCalls(this.messages, opening, ran, false));
 		this.trimThreadIfNeeded();
 	}
 
@@ -973,6 +1013,7 @@ export class ShellSession {
 	): Promise<void> {
 		const descriptor = resolveBackendDescriptor();
 		const contextSize = descriptor.contextSize;
+		const opening = this.messages.length - 1;
 		await this.compactIfDue(turnMessages, contextSize, descriptor.calibrationKey, signal);
 		const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
 		// The summary and what follows it, less the message this turn sends.
@@ -982,7 +1023,8 @@ export class ShellSession {
 		// a stopped or failed turn left its request unanswered, and without this
 		// the model answers it again.
 		const notice = unansweredNotice(thread);
-		const unregisterCheckpoint = this.watchCheckpoints(sessionId, signal);
+		const text = new TurnText();
+		const unregisterCheckpoint = this.watchCheckpoints(sessionId, signal, text);
 		const hosted = startShellHostedTurn({
 			sessionId,
 			messages: turnMessages,
@@ -996,20 +1038,29 @@ export class ShellSession {
 		const startedAt = Date.now();
 		let completionTokens = 0;
 		let stop: AgentStopReason | null = null;
+		let wroteAgentsMd = false;
 		try {
 			const streamed = await awaitCoreTurn({
 				sessionId,
 				signal,
 				startTurn: async () => {
 					const req = this.turnRequest(payload, sessionId, history, notice);
-					const ack = await rpc.shell_send_turn({ req, desktop: hosted.desktop });
-					return ack.turnId;
+					const { turnId } = await rpc.shell_send_turn({ req, desktop: hosted.desktop });
+					this.coreTurn = { sessionId, turnId };
+					return turnId;
 				},
 				cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
 				isRunning: (turnId) => rpc.shell_turn_running({ sessionId, turnId }),
-				onDelta: (full) => (this.streamingContent = full),
+				onDelta: () => {},
+				onRound: (round) => (this.streamingContent = text.onRound(round)),
 				onToolStep: (step) => {
-					this.searchSteps = applyCoreToolStep(this.searchSteps, step);
+					const before = this.searchSteps.length;
+					this.searchSteps = text.place(this.searchSteps, step);
+					// The step has the text that was streaming.
+					if (this.searchSteps.length > before) this.streamingContent = '';
+					// The tool is named as a string: importing its module registers tools.
+					if (step.toolName === 'write_agents_md' && step.status !== 'running')
+						wroteAgentsMd = true;
 					terminal.onStep(step);
 				},
 				onUsage: (u) => {
@@ -1019,16 +1070,11 @@ export class ShellSession {
 				onContextNotice: (detail) => (this.contextNotice = detail),
 				onComplete: (reason) => (stop = agentStopReason(reason))
 			});
-			const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
-			if (streamed) {
-				const elapsedMs = Date.now() - startedAt;
-				const stats = computeMessageStats({ durationMs: elapsedMs, completionTokens }, elapsedMs);
-				this.commitAnswer(streamed, doneSteps, stats, stop);
-			}
-			// The tool is named as a string: importing its module registers tools.
-			if (doneSteps.some((st) => st.toolName === 'write_agents_md')) {
-				await this.showWrittenAgentsMd();
-			}
+			const elapsedMs = Date.now() - startedAt;
+			const stats = computeMessageStats({ durationMs: elapsedMs, completionTokens }, elapsedMs);
+			const ran = await shellTurnOutcome(this.coreTurn);
+			this.commitAnswer(text.answer(streamed), stats, stop, opening, ran);
+			if (wroteAgentsMd) await this.showWrittenAgentsMd();
 		} finally {
 			terminal.end();
 			unregisterCheckpoint();
@@ -1050,12 +1096,14 @@ export class ShellSession {
 		this.streamingContent = '';
 		this.searchSteps = [];
 		this.contextNotice = null;
+		this.coreTurn = null;
 
 		this.messages = [...this.messages, userMessage(payload)];
+		const opening = this.messages.length - 1;
 		if (payload.recentHistory.length) {
 			this.messageHistorySent = {
 				...this.messageHistorySent,
-				[this.messages.length - 1]: payload.recentHistory
+				[opening]: payload.recentHistory
 			};
 		}
 
@@ -1076,15 +1124,18 @@ export class ShellSession {
 				stopped ? STOPPED_STEP_RESULT : FAILED_STEP_RESULT
 			);
 			if (kept) this.messageSteps = { ...this.messageSteps, [kept.at]: kept.steps };
+			this.searchSteps = [];
+			this.streamingContent = '';
 			if (stopped) {
 				this.lastError = 'Cancelled.';
 			} else {
 				this.lastError = msg;
 				logDebug('shell', 'submit failed', { error: msg });
 			}
+			const ran = await shellTurnOutcome(this.coreTurn);
+			if (ran) this.rewriteThread(withToolCalls(this.messages, opening, ran, stopped));
 		} finally {
 			this.checkpointGate.cancel();
-			this.liveSteering = [];
 			this.streamingContent = '';
 			this.searchSteps = [];
 			this.isSubmitting = false;

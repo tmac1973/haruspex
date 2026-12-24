@@ -960,6 +960,7 @@ command_groups! {
         shell_commands::shell_steer_turn,
         shell_commands::shell_cancel_turn,
         shell_commands::shell_turn_running,
+        shell_commands::shell_turn_outcome,
         code_commands::code_send_turn,
         code_commands::code_steer_turn,
         code_commands::code_cancel_turn,

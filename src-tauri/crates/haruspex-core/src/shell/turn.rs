@@ -5,15 +5,17 @@
 //! the newest user message, and gates shell command execution behind
 //! `InteractionDelegate::request_approval`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use crate::agent::response_room::turn_response_cap_for;
-use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent};
+use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, TurnTranscript};
 use crate::chat::ActiveChatTurns;
+use crate::code::turn::{history_message, TurnHistoryMessage};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
@@ -46,7 +48,7 @@ pub struct ShellSendTurnRequest {
     pub terminal_state: Option<ShellTerminalState>,
     #[serde(default)]
     #[ts(optional = nullable)]
-    pub history: Option<Vec<crate::code::turn::TurnHistoryMessage>>,
+    pub history: Option<Vec<TurnHistoryMessage>>,
     /// Pictures attached to `content`, as data URLs.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -98,6 +100,34 @@ pub struct ShellTurnAck {
     pub turn_id: String,
 }
 
+/// What a Shell turn has left for its tab so far. The tab keeps its own
+/// thread, so it reads this when the turn ends, whichever way it ends, and
+/// later turns are sent what this one read and ran.
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellTurnOutcome {
+    pub turn_id: String,
+    /// The messages the turn has added after its opening one, as it wrote
+    /// them: each call with its arguments, each result, what the user said
+    /// at a checkpoint, and last its answer.
+    pub added: Vec<TurnHistoryMessage>,
+    /// Which of `added` are the user's own words, by index. The loop's own
+    /// prompts to the model are `user` messages too.
+    #[ts(type = "Array<number>")]
+    pub from_user: Vec<usize>,
+    /// The turn is over.
+    pub finished: bool,
+}
+
+/// A tab's latest turn, for [`ShellTurnService::turn_outcome`].
+#[derive(Clone)]
+struct TurnRecord {
+    turn_id: String,
+    transcript: TurnTranscript,
+    finished: Arc<AtomicBool>,
+}
+
 /// Compute the allowed tool names for a Shell turn given `full_access` and whether
 /// the PTY is inside a nested `ssh`/container session.
 pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<String> {
@@ -144,6 +174,9 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
 pub struct ShellTurnService {
     core: Arc<HaruspexCore>,
     active: ActiveChatTurns,
+    /// Each tab's latest turn, by its [`Self::active_key`], kept until its
+    /// next one starts.
+    turns: Arc<Mutex<HashMap<String, TurnRecord>>>,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
 }
 
@@ -152,6 +185,7 @@ impl ShellTurnService {
         Self {
             core,
             active: ActiveChatTurns::new(),
+            turns: Arc::new(Mutex::new(HashMap::new())),
             test_descriptor_override: Arc::new(Mutex::new(None)),
         }
     }
@@ -187,6 +221,26 @@ impl ShellTurnService {
             .is_running(&Self::active_key(user, session_id), turn_id)
     }
 
+    /// What the latest turn of `user`'s tab `session_id` has left so far.
+    /// `None` before its first turn in this run of the app.
+    pub fn turn_outcome(&self, user: Option<&str>, session_id: &str) -> Option<ShellTurnOutcome> {
+        let key = Self::active_key(user, session_id);
+        let record = self.turns.lock_or_recover().get(&key).cloned()?;
+        // Read first: a turn that is over has added all it will.
+        let finished = record.finished.load(Ordering::Acquire);
+        Some(ShellTurnOutcome {
+            turn_id: record.turn_id,
+            added: record
+                .transcript
+                .appended()
+                .iter()
+                .map(history_message)
+                .collect(),
+            from_user: record.transcript.from_user(),
+            finished,
+        })
+    }
+
     /// Whether any turn of `user`'s is running.
     pub fn user_busy(&self, user: &str) -> bool {
         let prefix = Self::active_key(Some(user), "");
@@ -196,6 +250,9 @@ impl ShellTurnService {
     /// Cancel every turn of `user`'s, in a terminal or not. Returns how many.
     pub fn cancel_user(&self, user: &str) -> usize {
         let prefix = Self::active_key(Some(user), "");
+        self.turns
+            .lock_or_recover()
+            .retain(|key, _| !key.starts_with(&prefix));
         self.active.cancel_where(|key| key.starts_with(&prefix))
     }
 
@@ -327,6 +384,17 @@ impl ShellTurnService {
         cfg.denied_tools.extend(req.denied_tools.iter().cloned());
         cfg.command_reach = req.command_reach.clone();
         cfg.steering = steering;
+        let transcript = TurnTranscript::new();
+        let finished = Arc::new(AtomicBool::new(false));
+        cfg.transcript = Some(transcript.clone());
+        self.turns.lock_or_recover().insert(
+            key.clone(),
+            TurnRecord {
+                turn_id: turn_id.clone(),
+                transcript,
+                finished: finished.clone(),
+            },
+        );
 
         let history = crate::code::turn::thread_history(req.history.unwrap_or_default());
         for summary in &history.system {
@@ -353,6 +421,7 @@ impl ShellTurnService {
             let _ = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
+            finished.store(true, Ordering::Release);
             active.finish(&key, &tid);
         });
 

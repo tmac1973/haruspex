@@ -251,7 +251,7 @@ fn stored_content(content: &MessageContent) -> String {
 }
 
 /// One message the loop appended, as a session's thread stores it.
-fn history_message(message: &ChatMessage) -> TurnHistoryMessage {
+pub(crate) fn history_message(message: &ChatMessage) -> TurnHistoryMessage {
     TurnHistoryMessage {
         role: message.role.clone(),
         content: stored_content(&message.content),

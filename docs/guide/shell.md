@@ -47,7 +47,7 @@ Full access needs a capable model; small ones get stuck (see the `models` page).
 
 **Open in Code** in the sidebar header starts a Code session in the folder the terminal is in now and switches to the Code tab. This conversation stays here. Use it for longer coding work: Code sessions are saved and can be reopened, forked and moved. See the `code` page.
 
-The Shell assistant's conversation is not saved: it ends when you close the tab or quit. Near three quarters of the model's context, older turns are summarised; the sidebar still shows every message.
+The Shell assistant's conversation is not saved: it ends when you close the tab or quit. Near three quarters of the model's context, older turns are summarised; the sidebar still shows every message and step, in order.
 
 ## Stop runaway commands (memory limit)
 

@@ -214,6 +214,7 @@ import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
+import type { ShellTurnOutcome } from '#lib/ipc/gen/ShellTurnOutcome.ts';
 import type { ShellTurnRunningArgs } from '#lib/ipc/gen/ShellTurnRunningArgs.ts';
 import type { ShellWriteArgs } from '#lib/ipc/gen/ShellWriteArgs.ts';
 import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
@@ -915,6 +916,9 @@ export const rpc = {
 	},
 	shell_steer_turn(args: ShellSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
+	},
+	shell_turn_outcome(args: ShellSessionIdArgs): Promise<ShellTurnOutcome | null> {
+		return callRpc<ShellTurnOutcome | null>(IPC.shell_turn_outcome, { ...args });
 	},
 	shell_turn_running(args: ShellTurnRunningArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_turn_running, { ...args });

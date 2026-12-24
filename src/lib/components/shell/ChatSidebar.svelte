@@ -13,7 +13,7 @@
 	import { imageDropTarget } from '#lib/utils/imageDrop.ts';
 	import MicButton from '#lib/components/MicButton.svelte';
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
-	import SearchStepComponent from '#lib/components/SearchStep.svelte';
+	import ShellSteps from '#lib/components/shell/ShellSteps.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
 	import {
 		messageText,
@@ -321,13 +321,14 @@
 	}
 
 	$effect(() => {
-		// Track every change that grows the thread (new message OR a THROTTLED
+		// Track every change that grows the thread (new message, new step OR a THROTTLED
 		// streaming flush — not raw deltas: reading scrollHeight forces a
 		// synchronous layout of the whole thread, so doing it per token made
 		// long sessions progressively slower) and pin the scroll position at
 		// the bottom. Reading the deps inside the effect tells Svelte's runes
 		// to re-fire.
 		void messages.length;
+		void searchSteps.length;
 		void throttledStreamingContent;
 		if (!threadEl) return;
 		queueMicrotask(() => {
@@ -423,13 +424,13 @@
 				</div>
 			{/if}
 			{#each messages as msg, i (i)}
-				<!-- Tool-call placeholders (assistant msgs with tool_calls + empty
-				     content) and tool results are kept in the thread so the model
-				     replays its own work across turns, but they render as the
-				     SearchStep rows above, not as their own (empty) bubbles. -->
+				<!-- Tool calls (assistant msgs with tool_calls, and what was written
+				     before them) and tool results are kept in the thread so the
+				     model replays its own work across turns, but they render as
+				     the step rows, not as their own bubbles. -->
 				{#if msg.role !== 'tool' && !msg.tool_calls}
 					{#if msg.role === 'assistant' && messageSteps[i]?.length}
-						<SearchStepComponent steps={messageSteps[i]} />
+						<ShellSteps steps={messageSteps[i]} />
 					{/if}
 					{#if msg.role === 'system'}
 						<!-- Thread notes, not model output: the "older history trimmed"
@@ -495,28 +496,14 @@
 						{/if}
 					{/if}
 					{#if msg.role === 'user' && messageSteps[i]?.length}
-						<!-- A turn that failed or was stopped before it answered. -->
-						<SearchStepComponent steps={messageSteps[i]} />
+						<!-- A turn that failed, was stopped before it answered, or was
+						     told something at a checkpoint before it wrote anything. -->
+						<ShellSteps steps={messageSteps[i]} />
 					{/if}
 				{/if}
 			{/each}
 			{#if searchSteps.length > 0}
-				<SearchStepComponent steps={searchSteps} />
-			{/if}
-			{#if session.liveSteering.length > 0}
-				{#each session.liveSteering as steer, i (i)}
-					<div class="live-steering">
-						{#if steer.text.trim()}
-							<p>{steer.text}</p>
-						{/if}
-						{#if steer.images?.length}
-							<p class="attachment-note">
-								📎 {steer.images.length}
-								{steer.images.length === 1 ? 'image' : 'images'}
-							</p>
-						{/if}
-					</div>
-				{/each}
+				<ShellSteps steps={searchSteps} />
 			{/if}
 			{#if session.checkpoint}
 				<CheckpointBar
@@ -1073,27 +1060,6 @@
 	.rail-glyph {
 		font-size: 1.2rem;
 		line-height: 1;
-	}
-
-	.live-steering {
-		margin: 6px 12px;
-		padding: 8px 10px;
-		border-radius: 6px;
-		background: var(--bg-secondary);
-		border-left: 2px solid var(--accent);
-		font-size: 0.85rem;
-		color: var(--text-primary);
-	}
-
-	.live-steering p {
-		margin: 0;
-		white-space: pre-wrap;
-	}
-
-	.live-steering .attachment-note {
-		color: var(--text-secondary);
-		font-size: 0.8rem;
-		margin-top: 2px;
 	}
 
 	.rail-label {

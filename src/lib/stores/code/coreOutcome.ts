@@ -96,7 +96,10 @@ export type CoreTurnEnding =
 	{ how: 'complete' } | { how: 'aborted' } | { how: 'error'; message: string };
 
 /** The outcome's messages, and which of them are the user's own words. */
-function messagesOf(outcome: CodeTurnOutcome): { added: ChatMessage[]; steered: Set<ChatMessage> } {
+export function messagesOf(outcome: Pick<CodeTurnOutcome, 'added' | 'fromUser'>): {
+	added: ChatMessage[];
+	steered: Set<ChatMessage>;
+} {
 	const added = fromTurnHistory(outcome.added);
 	return { added, steered: new Set(outcome.fromUser.map((i) => added[i])) };
 }

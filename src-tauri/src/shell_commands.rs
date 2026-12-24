@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnService};
+use haruspex_core::shell::{
+    ShellSendTurnRequest, ShellTurnAck, ShellTurnOutcome, ShellTurnService,
+};
 
 use crate::webview_delegates::{DesktopTurnOptions, WebViewExternalToolDelegate};
 
@@ -33,6 +35,15 @@ pub fn shell_turn_running(
     turn_id: String,
 ) -> Result<bool, String> {
     Ok(service.turn_running(None, &session_id, &turn_id))
+}
+
+/// What a tab's latest turn has left so far: the messages it added.
+#[tauri::command]
+pub fn shell_turn_outcome(
+    service: tauri::State<'_, Arc<ShellTurnService>>,
+    session_id: String,
+) -> Result<Option<ShellTurnOutcome>, String> {
+    Ok(service.turn_outcome(None, &session_id))
 }
 
 #[tauri::command]

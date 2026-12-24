@@ -8,6 +8,7 @@
 import type { ChatMessage } from '#lib/api.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import { deserializeMessageContent, serializeMessageContent } from '#lib/stores/db.ts';
+import { sleep } from '#lib/utils/async.ts';
 
 export function toTurnHistory(messages: readonly ChatMessage[]): TurnHistoryMessage[] {
 	return messages.map((m) => ({
@@ -26,7 +27,25 @@ export function toTurnHistory(messages: readonly ChatMessage[]): TurnHistoryMess
 	}));
 }
 
-/** Messages a core turn reports (`CodeTurnOutcome.added`), as a thread holds them. */
+/** How long to wait for core to mark a turn finished after its last event. */
+const OUTCOME_WAIT_MS = 2000;
+
+/** The turn's outcome once core has marked it finished, or the last one `read`. */
+export async function finishedOutcome<T extends { turnId: string; finished: boolean }>(
+	turnId: string,
+	read: () => Promise<T | null>
+): Promise<T | null> {
+	const deadline = Date.now() + OUTCOME_WAIT_MS;
+	for (;;) {
+		const outcome = await read();
+		// Another turn's record is not this turn's.
+		if (outcome && outcome.turnId !== turnId) return null;
+		if (!outcome || outcome.finished || Date.now() >= deadline) return outcome;
+		await sleep(25);
+	}
+}
+
+/** Messages a core turn reports (its outcome's `added`), as a thread holds them. */
 export function fromTurnHistory(messages: readonly TurnHistoryMessage[]): ChatMessage[] {
 	return messages.map((m) => ({
 		role: m.role as ChatMessage['role'],

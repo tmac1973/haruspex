@@ -8,8 +8,8 @@
 	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import { copyText } from '#lib/utils/copyText.ts';
 
-	/** Where answers are drawn: Chat and Shell's messages, Code's steps. */
-	const ANSWER = '.message.assistant .message-content, .code-steps .lead';
+	/** Where answers are drawn: Chat and Shell's messages, and the text among Shell's and Code's steps. */
+	const ANSWER = '.message.assistant .message-content, .shell-steps .lead, .code-steps .lead';
 
 	let menu = $state<{ x: number; y: number; text: string; origin: Element } | null>(null);
 
