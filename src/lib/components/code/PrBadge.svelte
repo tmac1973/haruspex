@@ -191,7 +191,8 @@
 				{#if failing.length > 0}
 					<div class="sep"></div>
 					<p class="label">Failing</p>
-					{#each failing as check (check.name)}
+					<!-- By position: two workflows may each have a check of this name. -->
+					{#each failing as check, i (i)}
 						<button
 							role="menuitem"
 							class="check"

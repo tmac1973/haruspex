@@ -38,6 +38,15 @@ describe('UserQuestionModal', () => {
 		screen.getByText('second');
 	});
 
+	it('offers an option the model repeats once', async () => {
+		render(UserQuestionModal);
+		const options = [{ label: 'Yes', description: 'first' }, { label: 'No' }, { label: 'Yes' }];
+		askUserQuestion({ question: 'Pick one', options }).catch(() => {});
+		await tick();
+		expect(screen.getAllByRole('button', { name: /^(Yes|No)/ })).toHaveLength(2);
+		screen.getByText('first');
+	});
+
 	it('renders no body when there is none', async () => {
 		await ask({ question: 'Pick one' });
 		expect(document.querySelector('.qbody-text')).toBeNull();
