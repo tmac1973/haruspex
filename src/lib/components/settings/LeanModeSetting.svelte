@@ -63,7 +63,8 @@
 					? 'Spreadsheets, slides, skill writing and speech generation'
 					: 'File writing, skill writing and speech generation'}
 			</li>
-			{#each paused as name (name)}
+			<!-- By position: two MCP servers may share a name. -->
+			{#each paused as name, i (i)}
 				<li>{name}</li>
 			{/each}
 		</ul>

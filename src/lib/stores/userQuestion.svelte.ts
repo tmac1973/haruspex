@@ -82,14 +82,24 @@ export type UserAnswer =
 /** null: cancelled at the modal, or aborted. */
 const queue = createApprovalQueue<UserQuestionRequest, UserAnswer | null>();
 
+/**
+ * Each label once. The answer is a label, so a repeat is the same choice
+ * again, and the modal's keyed list would throw on it and never show.
+ */
+function distinct(options: UserQuestionOption[]): UserQuestionOption[] {
+	return options.filter((o, i) => options.findIndex((other) => other.label === o.label) === i);
+}
+
 export function askUserQuestion(
 	req: UserQuestionRequest,
 	signal?: AbortSignal
 ): Promise<UserAnswer> {
-	return queue.ask(req, { signal, abortResult: null }).then((answer) => {
-		if (answer === null) throw new DOMException('Aborted', 'AbortError');
-		return answer;
-	});
+	return queue
+		.ask({ ...req, options: distinct(req.options) }, { signal, abortResult: null })
+		.then((answer) => {
+			if (answer === null) throw new DOMException('Aborted', 'AbortError');
+			return answer;
+		});
 }
 
 export function getPendingQuestion(): UserQuestionRequest | null {

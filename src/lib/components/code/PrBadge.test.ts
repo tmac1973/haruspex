@@ -184,6 +184,23 @@ describe('PrBadge', () => {
 		expect(p.unlink).toHaveBeenCalled();
 	});
 
+	it('lists failing checks of the same name from two workflows', async () => {
+		const check = (url: string) => ({
+			name: 'test',
+			state: 'failure' as const,
+			required: true,
+			run_id: null,
+			job_id: null,
+			url
+		});
+		render(PrBadge, { pr: pr(row({ checks: [check('https://ci/1'), check('https://ci/2')] })) });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		const items = screen.getAllByRole('menuitem', { name: 'test' });
+		expect(items).toHaveLength(2);
+		await fireEvent.click(items[1]);
+		expect(mocks.openInBrowser).toHaveBeenLastCalledWith('https://ci/2');
+	});
+
 	it('switches auto-merge, and marks the badge while it is on', async () => {
 		const off = pr(row());
 		const { unmount } = render(PrBadge, { pr: off });

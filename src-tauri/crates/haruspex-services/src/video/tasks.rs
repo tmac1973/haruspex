@@ -145,7 +145,7 @@ pub fn parse_progress(line: &str) -> Option<(i64, f64)> {
 
 /// Seconds left, from how long the first `percent` took.
 pub fn eta(elapsed: Duration, percent: f64) -> Option<f64> {
-    (percent >= 1.0).then(|| elapsed.as_secs_f64() * (100.0 - percent) / percent)
+    (percent >= 1.0).then_some(elapsed.as_secs_f64() * (100.0 - percent) / percent)
 }
 
 /// `<episode>/renders/<project stem>-<yyyymmdd-HHMM>.mp4`, local time.

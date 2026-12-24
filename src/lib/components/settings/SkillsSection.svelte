@@ -279,7 +279,8 @@
 							<p class="unmet">Not offered: {unmet}</p>
 						{/if}
 					{/if}
-					{#each skill.warnings as warning (warning)}
+					<!-- By position: a skill may have the same warning twice. -->
+					{#each skill.warnings as warning, i (i)}
 						<p class="warning">{warning}</p>
 					{/each}
 					{#if viewing?.name === skill.name}

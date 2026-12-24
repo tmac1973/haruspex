@@ -63,6 +63,14 @@ describe('Settings → Skills', () => {
 		expect(screen.getAllByText('Delete')).toHaveLength(1);
 	});
 
+	it('lists a skill that has the same warning twice', async () => {
+		const warning = 'metadata "haruspex-tools" names "a.b", which is not a tool name; ignored';
+		listed.push(skill('twice', { warnings: [warning, warning] }));
+		render(SkillsSection);
+		await screen.findByText('twice');
+		expect(screen.getAllByText(warning)).toHaveLength(2);
+	});
+
 	it('says why a skill whose backend is off is not offered', async () => {
 		updateSettings({ musicModels: [] });
 		listed.push(skill('write-song', { needs: ['music'] }));
