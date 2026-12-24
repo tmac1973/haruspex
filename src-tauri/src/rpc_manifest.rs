@@ -33,7 +33,7 @@ use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::services::home::HomeDashboardSnapshot;
 use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFolderListing};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
-use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
+use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnOutcome};
 use haruspex_core::tools::native::python::PythonExecutionResult;
 use haruspex_services::backup::drive::{DriveAccount, Probe as DriveProbe};
 use haruspex_services::backup::s3::Probe as S3Probe;
@@ -1678,6 +1678,7 @@ typed_commands! {
     shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     shell_turn_running(ShellTurnRunningArgs) -> bool;
+    shell_turn_outcome(ShellSessionIdArgs) -> Option<ShellTurnOutcome>;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;

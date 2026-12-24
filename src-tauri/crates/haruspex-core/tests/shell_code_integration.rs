@@ -18,8 +18,9 @@ use haruspex_core::inference::{
 };
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTerminalState, ShellTurnService};
 use haruspex_core::tools::{
-    ApprovalDecision, ApprovalRequest, FileConflictDecision, FileConflictRequest,
-    InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse, UserQuestionRequest,
+    ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, FileConflictDecision,
+    FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
+    UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -1768,6 +1769,150 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
     }
     assert!(!svc.turn_running(Some("ann"), sid, &ann));
     assert!(!svc.turn_running(Some("bob"), sid, &bob));
+}
+
+/// Says "check the journal" at a checkpoint.
+struct SteeringDelegate;
+
+#[async_trait]
+impl InteractionDelegate for SteeringDelegate {
+    async fn ask_user(
+        &self,
+        _: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        Err("not asked here".into())
+    }
+    async fn request_approval(
+        &self,
+        _: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Err("not asked here".into())
+    }
+    async fn open_review_editor(
+        &self,
+        _: ReviewEditorRequest,
+        _: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Err("not asked here".into())
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _: FileConflictRequest,
+        _: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Err("not asked here".into())
+    }
+    async fn request_checkpoint(
+        &self,
+        _: CheckpointRequest,
+        _: CancellationToken,
+    ) -> Result<CheckpointDecision, String> {
+        Ok(CheckpointDecision::Continue {
+            extra_steps: Some(20),
+            steering: Some("check the journal".into()),
+            images: Vec::new(),
+        })
+    }
+}
+
+/// The tab keeps the thread, so a later turn knows what this one read only
+/// from what core hands back: the calls, their results, what the user said at
+/// a checkpoint, and the answer, for the tab's own user.
+#[tokio::test]
+async fn a_shell_turn_leaves_its_messages_and_the_next_one_is_sent_them() {
+    let (base_url, recorded) = spawn_scripted_llm(|idx, _| match idx {
+        0 => sse_tool("s1", "fs_list_dir", json!({ "path": "." })),
+        1 => sse_text("Two files."),
+        _ => sse_text("As I said."),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("nginx.conf"), "listen 80;").unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::section_for_app_key("shellMaxIterations"),
+        &json!({ "shellMaxIterationsEnabled": true, "shellMaxIterations": 1 }),
+    )
+    .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = ShellTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    let sid = "sh-keep";
+    let send = |content: &str, history| {
+        svc.send_turn(
+            ShellSendTurnRequest {
+                user_id: Some("ann".into()),
+                denied_tools: Default::default(),
+                command_reach: Default::default(),
+                session_id: sid.into(),
+                content: content.into(),
+                cwd: dir.path().to_string_lossy().into_owned(),
+                os_name: "linux".into(),
+                shell_kind: "bash".into(),
+                full_access: false,
+                terminal_state: None,
+                history,
+                images: None,
+                thinking_enabled: Some(false),
+                project_instructions: None,
+            },
+            Some(Arc::new(SteeringDelegate)),
+        )
+        .unwrap()
+        .turn_id
+    };
+    assert!(svc.turn_outcome(Some("ann"), sid).is_none());
+
+    let turn_id = send("what is here?", None);
+    turn_ended(&mut rx, sid).await;
+    for _ in 0..100 {
+        if svc
+            .turn_outcome(Some("ann"), sid)
+            .is_some_and(|o| o.finished)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let outcome = svc.turn_outcome(Some("ann"), sid).unwrap();
+    assert!(outcome.finished);
+    assert_eq!(outcome.turn_id, turn_id);
+    let roles: Vec<&str> = outcome.added.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["assistant", "tool", "user", "assistant"]);
+    assert_eq!(outcome.added[0].tool_calls.as_ref().unwrap()[0].id, "s1");
+    assert_eq!(outcome.added[1].tool_call_id.as_deref(), Some("s1"));
+    assert!(outcome.added[1].content.contains("nginx.conf"));
+    assert_eq!(outcome.added[2].content, "check the journal");
+    assert_eq!(outcome.from_user, [2]);
+    assert_eq!(outcome.added[3].content, "Two files.");
+    assert!(
+        svc.turn_outcome(Some("bob"), sid).is_none(),
+        "another user's tab of the same name"
+    );
+    assert!(svc.turn_outcome(None, sid).is_none());
+
+    // Sent back as the next turn's history, the model is shown all of it.
+    send("say that again", Some(outcome.added));
+    turn_ended(&mut rx, sid).await;
+    let reqs = recorded.lock().unwrap();
+    let messages = reqs.last().unwrap()["messages"].as_array().unwrap().clone();
+    let result = messages
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("the earlier result");
+    assert_eq!(result["tool_call_id"], "s1");
+    assert!(result["content"].as_str().unwrap().contains("nginx.conf"));
+
+    // Nothing is kept of a user who is removed.
+    svc.cancel_user("ann");
+    assert!(svc.turn_outcome(Some("ann"), sid).is_none());
 }
 
 /// The server's notice turn for a watched background command: core runs it

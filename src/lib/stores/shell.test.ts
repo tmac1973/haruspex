@@ -111,6 +111,7 @@ import { setPtyBusy } from '#lib/stores/shellPtyBusy.svelte.ts';
 import { UNANSWERED_NOTICE, type ChatMessage } from '#lib/api.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
+import { STOPPED_CALL_RESULT } from '#lib/stores/code/coreOutcome.ts';
 
 /** The prompt the window built for the turn's hosted tools, turn `n` (0-based). */
 function hostedPrompt(n = -1): ChatMessage[] {
@@ -868,7 +869,98 @@ describe('ShellSession mid-turn checkpoints', () => {
 			{ role: 'user', content: 'check journalctl instead' },
 			{ role: 'assistant', content: 'fixed' }
 		]);
-		expect(s.liveSteering).toEqual([]);
+	});
+
+	/** Core runs `tools`, having written `text` first. */
+	function runs(
+		opts: { onRound: (r: object) => void; onToolStep: (s: object) => void },
+		text: string,
+		...tools: string[]
+	) {
+		opts.onRound({ display: '', text: '', reasoning: '' });
+		if (text) opts.onRound({ display: text, text, reasoning: '' });
+		for (const id of tools) {
+			const step = { stepId: id, toolName: 'shell_read', label: id, detail: null };
+			opts.onToolStep({ ...step, status: 'running' });
+			opts.onToolStep({ ...step, status: 'done', detail: 'ok' });
+		}
+	}
+
+	/** Ask at a checkpoint, and answer it with `text`. */
+	async function steer(s: ShellSession, sessionId: string, text: string) {
+		const decided = promptSessionCheckpoint(sessionId, {
+			kind: 'stuck',
+			reason: 'repeated_tool',
+			detail: 'repeated shell_read 3 times',
+			stepsTaken: 3
+		});
+		s.resolveCheckpoint({ action: 'continue', steering: { text, images: [] } });
+		await decided;
+	}
+
+	type Core = Parameters<typeof runs>[0] & { sessionId: string };
+
+	it('keeps the thread in the order it happened', async () => {
+		const s = createShellSession();
+		coreTurn.mockImplementationOnce(async (opts: Core) => {
+			runs(opts, 'Reading the log.', 'a', 'b');
+			await steer(s, opts.sessionId, 'check journalctl');
+			// Already in the thread: what follows comes under it.
+			expect(s.messages.at(-1)).toEqual({ role: 'user', content: 'check journalctl' });
+			expect(s.searchSteps).toEqual([]);
+			runs(opts, 'Reading the journal.', 'c');
+			runs(opts, 'Port 80 is taken.');
+			return 'Reading the log.Reading the journal.Port 80 is taken.';
+		});
+		await submit(s, 'why is nginx failing?');
+
+		expect(s.messages).toEqual([
+			{ role: 'user', content: 'why is nginx failing?' },
+			{ role: 'user', content: 'check journalctl' },
+			{ role: 'assistant', content: 'Port 80 is taken.' }
+		]);
+		const steps = (at: number) => s.messageSteps[at].map((st) => [st.id, st.lead]);
+		// The steps have what was written before them. Those before the user's
+		// answer stay on the message they followed.
+		expect(steps(0)).toEqual([
+			['a', 'Reading the log.'],
+			['b', undefined]
+		]);
+		expect(steps(2)).toEqual([['c', 'Reading the journal.']]);
+	});
+
+	it('puts steps on what was said after them, when the turn stopped to ask then', async () => {
+		const s = createShellSession();
+		coreTurn.mockImplementationOnce(async (opts: Core) => {
+			runs(opts, '', 'a');
+			runs(opts, 'I am stuck.');
+			await steer(s, opts.sessionId, 'check journalctl');
+			runs(opts, 'Fixed.');
+			return 'I am stuck.Fixed.';
+		});
+		await submit(s, 'why?');
+		expect(s.messages.map((m) => m.content)).toEqual([
+			'why?',
+			'I am stuck.',
+			'check journalctl',
+			'Fixed.'
+		]);
+		expect(Object.keys(s.messageSteps)).toEqual(['1']);
+	});
+
+	it('keeps what was said and done when the turn then fails', async () => {
+		const s = createShellSession();
+		coreTurn.mockImplementationOnce(async (opts: Core) => {
+			runs(opts, 'Reading the log.', 'a');
+			await steer(s, opts.sessionId, 'check journalctl');
+			runs(opts, 'Reading the journal.', 'b');
+			throw new Error('server went away');
+		});
+		await submit(s, 'why?');
+		expect(s.lastError).toBe('server went away');
+		expect(s.messages.map((m) => m.content)).toEqual(['why?', 'check journalctl']);
+		expect(s.messageSteps[0]).toMatchObject([{ id: 'a', lead: 'Reading the log.' }]);
+		expect(s.messageSteps[1]).toMatchObject([{ id: 'b', lead: 'Reading the journal.' }]);
 	});
 
 	it('clears the checkpoint on cancelTurn()', async () => {
@@ -1014,5 +1106,265 @@ describe('what a core Shell turn is sent and reports', () => {
 		expect(project.knownShellProject).toHaveBeenCalled();
 		expect(s.agentsMd).toEqual(md);
 		expect(s.projectRoot).toBe('/code/repo');
+	});
+});
+
+describe('what later turns are told of the tools a turn ran', () => {
+	type Hooks = {
+		sessionId: string;
+		startTurn: () => Promise<string>;
+		onRound: (r: object) => void;
+		onToolStep: (s: object) => void;
+		onUsage: (u: object) => void;
+	};
+	const submit = (s: ShellSession, body: string) =>
+		s.submitShell({
+			body,
+			sessionContext: {} as never,
+			currentCwd: '/code/repo',
+			recentHistory: []
+		});
+	/** Core counts the turn's tokens, some time after it started. */
+	async function counts(opts: Hooks) {
+		await new Promise((r) => setTimeout(r, 5));
+		opts.onUsage({ promptTokens: 900, completionTokens: 40, totalTokens: 940 });
+	}
+	const call = (id: string, content = '') => ({
+		role: 'assistant',
+		content,
+		toolCalls: [
+			{ id, type: 'function', function: { name: 'shell_read', arguments: `{"q":"${id}"}` } }
+		]
+	});
+	const result = (id: string) => ({ role: 'tool', content: `result of ${id}`, toolCallId: id });
+	const said = (role: string, content: string) => ({ role, content });
+
+	let outcome: object | null;
+	beforeEach(() => {
+		outcome = null;
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				shell_send_turn: { sessionId: 's', turnId: 't1' },
+				shell_turn_outcome: () => outcome
+			})
+		);
+	});
+
+	/** Core runs `tools`, having written `text` first. */
+	function runs(opts: Hooks, text: string, ...tools: string[]) {
+		opts.onRound({ display: '', text: '', reasoning: '' });
+		if (text) opts.onRound({ display: text, text, reasoning: '' });
+		for (const id of tools) {
+			const step = { stepId: id, toolName: 'shell_read', label: id, detail: null };
+			opts.onToolStep({ ...step, status: 'running' });
+			opts.onToolStep({ ...step, status: 'done', detail: 'ok' });
+		}
+	}
+
+	/** Ask at a checkpoint, and answer it with `text`. */
+	async function steer(s: ShellSession, sessionId: string, text: string) {
+		const decided = promptSessionCheckpoint(sessionId, {
+			kind: 'stuck',
+			reason: 'repeated_tool',
+			detail: 'repeated shell_read 3 times',
+			stepsTaken: 3
+		});
+		s.resolveCheckpoint({ action: 'continue', steering: { text, images: [] } });
+		await decided;
+	}
+
+	/** What core is sent for the next turn. */
+	async function nextTurn(s: ShellSession) {
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			outcome = { turnId: 't1', added: [said('assistant', 'ok')], fromUser: [], finished: true };
+			return 'ok';
+		});
+		await submit(s, 'and now?');
+		const sent = vi.mocked(invoke).mock.calls.findLast((c) => c[0] === 'shell_send_turn')!;
+		return (sent[1] as { req: { history: object[]; content: string } }).req;
+	}
+
+	/** The ids of the steps drawn with each message, by its index. */
+	const drawn = (s: ShellSession) =>
+		Object.fromEntries(Object.entries(s.messageSteps).map(([at, st]) => [at, st.map((x) => x.id)]));
+
+	/** A turn that ran `id` and answered. */
+	function turnRunning(id: string, answer: string) {
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			runs(opts, '', id);
+			runs(opts, answer);
+			await counts(opts);
+			outcome = {
+				turnId: 't1',
+				added: [call(id), result(id), said('assistant', answer)],
+				fromUser: [],
+				finished: true
+			};
+			return answer;
+		});
+	}
+
+	it('sends the calls and their results, each where it happened', async () => {
+		const s = createShellSession();
+		const added = [
+			call('a', 'Reading the log.'),
+			result('a'),
+			call('b'),
+			result('b'),
+			said('assistant', 'Port 80 is taken.')
+		];
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			runs(opts, 'Reading the log.', 'a');
+			runs(opts, '', 'b');
+			runs(opts, 'Port 80 is taken.');
+			outcome = { turnId: 't1', added, fromUser: [], finished: true };
+			return 'Reading the log.Port 80 is taken.';
+		});
+		await submit(s, 'why is nginx failing?');
+		// Drawn once, on the answer.
+		expect(drawn(s)).toEqual({ 5: ['a', 'b'] });
+
+		const { history, content } = await nextTurn(s);
+		expect(history).toEqual([said('user', 'why is nginx failing?'), ...added]);
+		expect(content).toBe('and now?');
+	});
+
+	it('keeps the calls before and after a checkpoint reply on their own side of it', async () => {
+		const s = createShellSession();
+		const added = [
+			call('a', 'Reading the log.'),
+			result('a'),
+			said('user', 'check journalctl'),
+			call('b'),
+			result('b'),
+			// The loop's own prompt to the model, and what it answered.
+			said('assistant', 'I will look.'),
+			said('user', 'Go on.'),
+			call('c'),
+			result('c'),
+			said('assistant', 'Port 80 is taken.')
+		];
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			runs(opts, 'Reading the log.', 'a');
+			await steer(s, opts.sessionId, 'check journalctl');
+			runs(opts, '', 'b');
+			runs(opts, 'I will look.');
+			runs(opts, '', 'c');
+			runs(opts, 'Port 80 is taken.');
+			await counts(opts);
+			outcome = { turnId: 't1', added, fromUser: [2], finished: true };
+			return 'Reading the log.I will look.Port 80 is taken.';
+		});
+		await submit(s, 'why?');
+		expect(drawn(s)).toEqual({ 0: ['a'], 8: ['b', 'c'] });
+		expect(Object.keys(s.messageStats)).toEqual(['8']);
+
+		const { history } = await nextTurn(s);
+		expect(history).toEqual([
+			said('user', 'why?'),
+			...added.slice(0, 5),
+			...added.slice(7, 9),
+			said('assistant', 'Port 80 is taken.')
+		]);
+	});
+
+	it('keeps what a stopped turn ran, with the call it stopped answered as stopped', async () => {
+		const s = createShellSession();
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			runs(opts, '', 'a');
+			opts.onToolStep({ stepId: 'b', toolName: 'shell_read', label: 'b', status: 'running' });
+			// Core marks the turn over a moment after the window saw it stop.
+			const added = [call('a'), result('a'), call('b')];
+			outcome = { turnId: 't1', added, fromUser: [], finished: false };
+			setTimeout(() => (outcome = { ...outcome, finished: true }), 30);
+			throw new DOMException('Aborted', 'AbortError');
+		});
+		const turn = submit(s, 'list the big files');
+		await vi.waitFor(() => expect(s.lastError).toBe('Cancelled.'));
+		// Still waiting for core: each step is drawn once already.
+		expect(s.isSubmitting).toBe(true);
+		expect(s.searchSteps).toEqual([]);
+		await turn;
+		expect(drawn(s)).toEqual({ 0: ['a', 'b'] });
+
+		const { history, content } = await nextTurn(s);
+		expect(history).toEqual([
+			said('user', 'list the big files'),
+			call('a'),
+			result('a'),
+			call('b'),
+			{ role: 'tool', content: STOPPED_CALL_RESULT, toolCallId: 'b' }
+		]);
+		expect(content).toContain(UNANSWERED_NOTICE);
+	});
+
+	it('keeps the finished calls of a failed turn', async () => {
+		const s = createShellSession();
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			runs(opts, '', 'a', 'b');
+			const added = [call('a'), result('a'), call('b')];
+			outcome = { turnId: 't1', added, fromUser: [], finished: true };
+			throw new Error('server went away');
+		});
+		await submit(s, 'why?');
+		expect(drawn(s)).toEqual({ 0: ['a', 'b'] });
+		const { history, content } = await nextTurn(s);
+		expect(history).toEqual([said('user', 'why?'), call('a'), result('a')]);
+		expect(content).toContain(UNANSWERED_NOTICE);
+	});
+
+	it("keeps the answer when core can't say what the turn ran, or tells of another", async () => {
+		const s = createShellSession();
+		for (const told of [null, { turnId: 'older', added: [call('x')], fromUser: [] }]) {
+			coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+				await opts.startTurn();
+				runs(opts, 'Fixed.');
+				outcome = told;
+				return 'Fixed.';
+			});
+			await submit(s, 'why?');
+		}
+		expect(s.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+	});
+
+	it('trims by what the log draws, and keeps the steps on their answers', async () => {
+		const s = createShellSession();
+		for (let i = 0; i < 19; i++) {
+			turnRunning(`c${i}`, `a${i}`);
+			await submit(s, `q${i}`);
+		}
+		// 38 drawn, and 38 calls and results that are not.
+		expect(s.messages).toHaveLength(76);
+		turnRunning('c19', 'a19');
+		await submit(s, 'q19');
+
+		// A note, then the last four turns whole.
+		expect(String(s.messages[0].content)).toContain('trimmed (32 messages)');
+		expect(s.messages.slice(1, 5).map((m) => m.role)).toEqual([
+			'user',
+			'assistant',
+			'tool',
+			'assistant'
+		]);
+		expect(s.messages).toHaveLength(17);
+		expect(drawn(s)).toEqual({ 4: ['c16'], 8: ['c17'], 12: ['c18'], 16: ['c19'] });
+	});
+
+	it('hands the calls and the steps over to another window', async () => {
+		const s = createShellSession();
+		turnRunning('a', 'Fixed.');
+		await submit(s, 'why?');
+		const other = createShellSession();
+		other.hydrateChat(s.serializeChat());
+		expect(other.messages).toEqual(s.messages);
+		expect(drawn(other)).toEqual({ 3: ['a'] });
+		expect(other.messageStats[3]).toEqual(s.messageStats[3]);
+		expect(other.messageStats[3]?.completionTokens).toBe(40);
 	});
 });

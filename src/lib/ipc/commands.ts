@@ -620,6 +620,7 @@ export const IPC = {
 	shell_steer_turn: 'shell_steer_turn',
 	shell_take_chat: 'shell_take_chat',
 	shell_take_scrollback: 'shell_take_scrollback',
+	shell_turn_outcome: 'shell_turn_outcome',
 	shell_turn_running: 'shell_turn_running',
 	shell_write: 'shell_write',
 	skill_delete_user: 'skill_delete_user',
