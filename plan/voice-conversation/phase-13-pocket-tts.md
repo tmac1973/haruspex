@@ -26,7 +26,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
 - `src-tauri/crates/haruspex-services/src/models.rs`: `POCKET_MODEL`, its tokenizer and voices.
 - `src-tauri/crates/haruspex-services/src/voices.rs`: a copy's file beside its `reference.wav`.
 - `src-tauri/crates/haruspex-services/src/voice/synth.rs`: `ConversationVoice`, the
-  `Synthesize` that picks the engine.
+  `Synthesize` that picks the engine, in place of phase 05's `KokoVoice`.
 - `src-tauri/src/voice_conversation/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/rpc_manifest.rs`:
   use it; commands `pocket_tts_download { voice }`, `pocket_tts_cloning_model_add { path }`,
   `pocket_tts_voice_copy { id }`.

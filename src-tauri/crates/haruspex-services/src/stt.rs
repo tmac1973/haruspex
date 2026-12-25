@@ -32,6 +32,7 @@ use crate::sidecar_util::{
 };
 use crate::sync_util::LockExt;
 use crate::video::transcribe::{language_for, Transcriber, WhisperLease};
+use crate::voice::engine::Transcribe;
 use crate::voice::pieces::pieces_with_voice;
 use crate::whisper::{WhisperServer, WHISPER_VIDEO_MODEL};
 
@@ -679,6 +680,43 @@ impl SpeechLease {
             }
             answer => answer,
         }
+    }
+}
+
+/// Writes a conversation down over a lease, which it holds as long as the
+/// conversation lasts.
+pub struct ConversationSpeech(Arc<Listening>);
+
+struct Listening {
+    lease: SpeechLease,
+    /// The notice that was told last.
+    told: std::sync::Mutex<Option<String>>,
+    tell: Box<dyn Fn(String) + Send + Sync>,
+}
+
+impl ConversationSpeech {
+    /// `tell` gets the notice when whisper takes over from Nano. One that
+    /// `lease` has already isn't new: getting voice input ready told it.
+    pub async fn new(lease: SpeechLease, tell: impl Fn(String) + Send + Sync + 'static) -> Self {
+        let told = std::sync::Mutex::new(lease.notice().await);
+        let tell = Box::new(tell);
+        Self(Arc::new(Listening { lease, told, tell }))
+    }
+}
+
+impl Transcribe for ConversationSpeech {
+    fn transcribe(&self, wav: Vec<u8>) -> BoxFuture<Result<String, String>> {
+        let listening = Arc::clone(&self.0);
+        Box::pin(async move {
+            let Heard { text, notice } = listening.lease.transcribe(wav).await?;
+            let mut told = listening.told.lock_or_recover();
+            let before = std::mem::replace(&mut *told, notice.clone());
+            drop(told);
+            if let Some(message) = notice.filter(|n| before.as_ref() != Some(n)) {
+                (listening.tell)(message);
+            }
+            Ok(text)
+        })
     }
 }
 

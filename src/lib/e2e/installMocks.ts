@@ -307,6 +307,13 @@ const TABLE: Record<string, Handler> = {
 	voice_listen_start: () => 1,
 	voice_listen_stop: none,
 	voice_listen_hold: none,
+	// A spoken conversation: the same.
+	voice_conversation_start: () => 1,
+	voice_conversation_stop: none,
+	voice_conversation_say: none,
+	voice_conversation_hush: none,
+	voice_conversation_resume: none,
+	voice_conversation_hold: none,
 	download_status: none,
 	remote_status: () => ({
 		running: false,

@@ -238,6 +238,9 @@ import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
+import type { VoiceConversationHoldArgs } from '#lib/ipc/gen/VoiceConversationHoldArgs.ts';
+import type { VoiceConversationSayArgs } from '#lib/ipc/gen/VoiceConversationSayArgs.ts';
+import type { VoiceConversationStartArgs } from '#lib/ipc/gen/VoiceConversationStartArgs.ts';
 import type { VoiceDeviceArgs } from '#lib/ipc/gen/VoiceDeviceArgs.ts';
 import type { VoiceListenHoldArgs } from '#lib/ipc/gen/VoiceListenHoldArgs.ts';
 import type { VoiceListenStartArgs } from '#lib/ipc/gen/VoiceListenStartArgs.ts';
@@ -972,6 +975,24 @@ export const rpc = {
 	},
 	tts_initialize(): Promise<void> {
 		return callRpc<void>(IPC.tts_initialize);
+	},
+	voice_conversation_hold(args: VoiceConversationHoldArgs): Promise<void> {
+		return callRpc<void>(IPC.voice_conversation_hold, { ...args });
+	},
+	voice_conversation_hush(): Promise<void> {
+		return callRpc<void>(IPC.voice_conversation_hush);
+	},
+	voice_conversation_resume(): Promise<void> {
+		return callRpc<void>(IPC.voice_conversation_resume);
+	},
+	voice_conversation_say(args: VoiceConversationSayArgs): Promise<void> {
+		return callRpc<void>(IPC.voice_conversation_say, { ...args });
+	},
+	voice_conversation_start(args: VoiceConversationStartArgs): Promise<number> {
+		return callRpc<number>(IPC.voice_conversation_start, { ...args });
+	},
+	voice_conversation_stop(): Promise<void> {
+		return callRpc<void>(IPC.voice_conversation_stop);
 	},
 	voice_listen_hold(args: VoiceListenHoldArgs): Promise<void> {
 		return callRpc<void>(IPC.voice_listen_hold, { ...args });

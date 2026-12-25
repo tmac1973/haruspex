@@ -32,8 +32,8 @@ in the desktop app's Remote control and in haruspex-server.
 3. `VoiceHost` is a trait beside `Speech`, with a `NoVoice` default that has no speech. It gives a
    pair of channels, so core knows nothing about audio.
 4. `EngineVoice` runs the engine with `EchoMode::Upstream` and the `start` message's `takeTurns`.
-   `Transcribe` holds one `SpeechToText::lease` for the whole conversation, so the model isn't
-   loaded per phrase. `Synthesize` is phase 13's `ConversationVoice`, over the host's one
+   `Transcribe` is phase 05's `ConversationSpeech`. It holds one `SpeechToText::lease` for the whole
+   conversation, so the model isn't loaded per phrase, and its `tell` sends a `Notice`. `Synthesize` is phase 13's `ConversationVoice`, over the host's one
    `PocketServer` and `KokoServer`. The speech model is the host's Settings → Audio → Speech model;
    the spoken language and `conversationVoice` are the caller's own. Models download on `start`,
    with progress on the event bus as elsewhere.

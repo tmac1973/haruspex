@@ -15,6 +15,7 @@ pub mod segmenter;
 mod self_echo;
 pub mod sinc;
 pub mod speech;
+pub mod synth;
 #[cfg(test)]
 pub(crate) mod test_room;
 pub mod turn;
