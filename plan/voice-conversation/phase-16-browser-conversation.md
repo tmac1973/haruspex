@@ -22,8 +22,8 @@ a phone.
    channel. If `track.getSettings().echoCancellation` isn't true, tell the engine to take turns
    from the start with `start { takeTurns: true }`.
 2. The worklet resamples the mic to 16 kHz and posts 20 ms frames. Another plays 24 kHz audio by
-   utterance id, with `pause`, `resume` and `clear`, and reports `played`, with `done: true` only
-   for an id it played to the end. When an id goes on after a pause, it reports `played` again. When
+   utterance id, with `pause`, `resume`, `clear` and `end`, and reports `played`, with `done: true`
+   only for an id that has ended and that it played to its last sample. When an id goes on after a pause, it reports `played` again. When
    its sound stops, `silent` goes out in order with the mic frames. Its `latencyMs` is
    `AudioContext.outputLatency`, or 200 ms where a browser doesn't have it, less the silence played
    at the end. Import it with `?url&no-inline`, so its name carries a hash: the host tells browsers

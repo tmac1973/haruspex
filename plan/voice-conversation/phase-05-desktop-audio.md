@@ -22,8 +22,11 @@ events to follow it.
 2. As samples are pulled, the source collects blocks of 240 and hands them to the engine with
    `try_send` on a bounded channel. Those are the echo reference, zeros included, resampled from
    24 to 16 kHz. The audio callback never waits: a full channel drops the block and counts it.
-3. `pause()` and `clear()` fade out over 10 ms to avoid a click. `audible()` is true while
-   non-silent queued samples play, and for 100 ms after.
+3. `pause()` and `clear()` fade out over 10 ms to avoid a click. Among its blocks, and in order with
+   them, the source calls phase 03's `RoomAudio::playing(id)` at an id's first sample and at its first
+   after a pause, and `played(id)` after the last one, once `end(id)` has come. The engine works out
+   what is audible from those. The blocks go to `RoomAudio::speakers`, which never waits and does its own
+   dropping and counting, so step 2 needs no channel of its own.
 4. Commands, all typed: `voice_conversation_start { deviceName, outputDevice, voice, speechModel, speechLanguage, turnModelPath } -> u32`,
    `voice_conversation_stop`, `voice_conversation_say { id, text }`, `voice_conversation_hush`,
    `voice_conversation_resume`, `voice_conversation_hold { hold }`. Events go out on

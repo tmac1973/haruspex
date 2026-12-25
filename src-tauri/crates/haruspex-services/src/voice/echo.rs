@@ -8,13 +8,6 @@ use sonora::{AudioProcessing, Config, StreamConfig};
 pub const RATE: u32 = 16_000;
 /// Samples in a frame: 10 ms.
 pub const FRAME: usize = 160;
-/// A `residual_likelihood` at or above this means the cleaned microphone
-/// still holds echo. A lower one doesn't rule echo out.
-// There is no clean line to draw. In the room check an uncancelled echo scored
-// 0.14 to 0.59 (medians), a person talking 0.14 to 0.15, and nothing passed
-// 0.28 with the canceller on, not even where a little echo leaked through.
-pub const ECHO_LIKELY: f32 = 0.5;
-
 /// How well the echo is being cancelled.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EchoStats {
@@ -111,7 +104,7 @@ impl EchoCanceller {
 
 /// The filters remember what they are given, so one bad sample from a driver
 /// would spoil every frame after it.
-fn in_range(sample: f32) -> f32 {
+pub(super) fn in_range(sample: f32) -> f32 {
     if sample.is_finite() {
         sample.clamp(-1.0, 1.0)
     } else {
@@ -123,79 +116,8 @@ fn in_range(sample: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::voice::segmenter::{self, VOICE_THRESHOLD};
+    use crate::voice::test_room::{speech, through_room, SECOND};
     use crate::voice::Detector;
-
-    const SECOND: usize = RATE as usize;
-
-    /// A small seeded generator, so every run hears the same room.
-    struct Noise(u32);
-
-    impl Noise {
-        /// Evenly spread between -1 and 1.
-        fn next(&mut self) -> f32 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 17;
-            self.0 ^= self.0 << 5;
-            self.0 as f32 / u32::MAX as f32 * 2.0 - 1.0
-        }
-    }
-
-    /// Something shaped like speech: syllables of a wavering, breathy voice
-    /// and its harmonics, or of hiss, with a pause now and then.
-    fn speech(seconds: usize, pitch: f32, seed: u32) -> Vec<f32> {
-        let mut noise = Noise(seed);
-        let mut out = Vec::with_capacity(seconds * SECOND);
-        let mut turn = 0.0f32;
-        while out.len() < seconds * SECOND {
-            let length = (SECOND as f32 * (0.16 + 0.08 * noise.next())) as usize;
-            let kind = noise.next();
-            let hz = pitch * (1.0 + 0.25 * noise.next());
-            let bright = 0.8 + 0.08 * noise.next();
-            for i in 0..length {
-                let envelope = (std::f32::consts::PI * i as f32 / length as f32).sin();
-                turn = (turn + hz / RATE as f32).fract();
-                let sound = if kind > 0.8 {
-                    0.0
-                } else if kind > 0.5 {
-                    0.3 * noise.next()
-                } else {
-                    let voice: f32 = (1..=24)
-                        .map(|h| {
-                            let angle = std::f32::consts::TAU * turn * h as f32;
-                            angle.sin() * bright.powi(h)
-                        })
-                        .sum();
-                    0.2 * voice + 0.05 * noise.next()
-                };
-                out.push(sound * envelope);
-            }
-        }
-        out.truncate(seconds * SECOND);
-        out
-    }
-
-    /// What a microphone hears of `played`: the direct sound after
-    /// `delay_ms`, then 150 ms of fading reflections.
-    fn through_room(played: &[f32], delay_ms: usize) -> Vec<f32> {
-        let mut noise = Noise(77);
-        let delay = delay_ms * SECOND / 1000;
-        let tail = 150 * SECOND / 1000;
-        let mut paths = vec![(delay, 0.5f32)];
-        // One reflection in every 8 samples is dense enough to sound like a
-        // room, and keeps the test quick without optimisation.
-        for start in (1..tail).step_by(8) {
-            let at = start + ((noise.next() + 1.0) * 3.9) as usize;
-            let fade = (-6.0 * at as f32 / tail as f32).exp();
-            paths.push((delay + at, 0.12 * noise.next() * fade));
-        }
-        let mut heard: Vec<f32> = played.iter().map(|_| 0.0005 * noise.next()).collect();
-        for (at, gain) in paths {
-            for (h, p) in heard.iter_mut().skip(at).zip(played) {
-                *h += p * gain;
-            }
-        }
-        heard
-    }
 
     fn cancel(canceller: &mut EchoCanceller, played: &[f32], heard: &[f32]) -> Vec<f32> {
         let mut clean = Vec::with_capacity(heard.len());

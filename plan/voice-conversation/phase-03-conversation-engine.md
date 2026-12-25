@@ -21,15 +21,36 @@ the echo fading out in 100 to 200 ms:
 The numbers were chosen on the same recordings, from one room. Nearly all the leaks came from one webcam,
 and the short things were computer voices. So phase 14 tries it again with a person.
 
+The built engine was tried on them again, on 2026-12-24. That trial had known the quiet room and the
+echo's delay from the start, and every recording began cold, with speech at once. A conversation begins
+with quiet, so the replay now also puts 1 and 3 s of the quiet room first. It uses the echo's
+real delay (224, 81, 85, 78 and 110 ms), which is up to 52 ms more than the canceller reports.
+- From a cold start: nothing got through in any recording, the webcam included.
+- After quiet: one phrase got through on `windows-jlab`, both times, and one on `windows-webcam`, once in
+  two. The canceller had taken only 3 to 5 dB off the first, in the first 3 s of speech. A person who
+  talks over speech loses about as much, so 6 dB stays. Both microphones then took turns, after 7 s and
+  after 4 or 15 s. The other three stayed full duplex.
+- With a canceller that did nothing, two phrases got through on `desk`, where the echo is so weak that it
+  passes for headphones, and none on the others. All five took turns within 5 s.
+- `windows-jlab` passed phase 01's room check only because that starts cold. After quiet, the
+  canceller leaks four or five short bursts in its first 9 s, whatever the engine does. A longer filter
+  (26 or 40 blocks instead of 13) made it worse.
+- The canceller mutes the first 60 to 270 ms of a voice that starts over speech. Whisper wrote "No, use the
+  other file." down as "And we'll use the other file.", and lost the "So" of "So the thing". Nothing after
+  that is missing. Phase 12 is safe, since it wants `interrupted` to be false.
+
 ## Files touched
 All in `src-tauri/crates/haruspex-services/src/voice/`:
 - `events.rs`: `ConversationEvent`, `ConversationStop` (`#[ts(export)]`).
 - `listener.rs`: end-of-turn state machine, pure.
 - `speech.rs`: `SpeechOutput` trait and the speaking task.
 - `self_echo.rs`: recognises its own voice.
+- `ears.rs`: resampling, cancelling and voice detection, frame by frame.
 - `echo.rs`: `ECHO_LIKELY` goes, since nothing uses it.
 - `engine.rs`: `Conversation`, the worker thread and its traits.
 - `mod.rs`: exports.
+- `engine_tests.rs`, `test_room.rs`: the engine's tests, and the synthetic room and voice clips that
+  they share with `echo.rs` and `turn.rs`.
 
 ## Steps
 1. `ConversationEvent`, tagged by `type`, each with `session: u32`: `Started`, `UserSpeaking { seq,
@@ -42,20 +63,31 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
      that, as it is on headphones, it is 100 ms once the canceller has proved itself (step 9), and
      500 ms before. With `EchoMode::Upstream` the caller says it: `speech_stopped(latency_ms)`,
      called in order with the mic audio. `latency_ms` can be below 0. So a slow speaker, such as a
-     Bluetooth one, is still audible after its last sample was sent. `SpeechOutput::audible()` says
-     only whether samples are being sent.
+     Bluetooth one, is still audible after its last sample was sent. The engine works all of this out
+     itself, from the audio it is given and from `playing` and `played` (step 2). Silence is
+     anything under -60 dBFS, which is what Kokoro ends its sentences with. Speech that has been
+     silent for 2 s in the middle of a sentence has run dry, and is not audible until it goes on.
    - `interrupted`: speech was audible or queued at any time from the opening until this event.
    - `quiet_ms`: how long speech had been silent at its first voiced frame; 0 when it was audible.
    - `clean`: the 200 ms before its first voiced frame were mic audio that was not dropped and held
      no voice, so its first word can't be missing. Both count back from that frame, not from the
      opening, which comes 3 or 8 voiced frames later. It is false for an utterance that a hold or
-     the 3-minute limit ended, since more may have followed.
-   - `Spoken`: that id was heard to its end. It is never sent for speech that was cut or failed.
+     the 3-minute limit ended, since more may have followed, and when audio was dropped inside it.
+   - `Spoken`: that id was heard to its end. It is never sent for speech that was cut or failed, or that
+     had no sound in it, which gives an `Error`.
    - `own`: it was dismissed as the engine's own voice (step 9). `failed`: it couldn't be transcribed.
 2. Traits the host fills: `Transcribe { fn transcribe(&self, wav: Vec<u8>) ->
    BoxFuture<Result<String, String>> }`, `Synthesize { fn stream(&self, text: String, on:
-   SampleSink) -> BoxFuture<Result<(), String>> }`, `SpeechOutput { play(id, Vec<f32>), pause(),
-   resume(), clear(), audible() -> bool }`, and a sink for events. `EchoMode::Here` runs phase 01's
+   SampleSink) -> BoxFuture<Result<(), String>> }`, `SpeechOutput { play(id, Vec<f32>), end(id),
+   pause(), resume(), clear() }`, and a sink for events. `end` says that nothing more comes of an id.
+   There is no `audible()`: an answer read from another thread can be older or newer than the audio
+   being looked at. `room_audio(mic_rate)` makes the way in for audio, a `RoomAudio` that any thread may
+   call and that never waits: `mic(samples)`, `speakers(samples)` with everything played, silence too,
+   `playing(id)` when an id's first sample is played, and again when it goes on after a pause,
+   `played(id)` after its last one, and `speech_stopped(latency_ms)`. They arrive in the order they
+   are called in, and the mic's samples are the engine's only clock. When 2 s of either side are waiting,
+   more is dropped, counted, and replaced by silence, so both sides stay in step.
+   `EchoMode::Here` runs phase 01's
    canceller; `EchoMode::Upstream` trusts audio the browser has already cleaned.
    `ConversationOptions { echo: EchoMode, take_turns: bool }`. `Synthesize` is the only thing that
    knows which speech engine is used.
@@ -79,13 +111,15 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    Then:
    - no speech, or an empty transcript → `Dismissed`, and the engine calls `resume()` itself;
    - text → `Utterance { interrupted: true }`; speech stays paused until the caller sends
-     `resume` or `hush`.
+     `resume` or `hush`. So the caller answers each `interrupted` one with either, also when nothing
+     was left to say.
 7. Speaking: `say(id, text)` queues; one task streams each to `play`. `hush` cancels the stream in
    flight, empties the queue, calls `clear()` and leaves the output unpaused, so the next `say` is
    heard. `Speaking` is sent as each id becomes audible, `Spoken` when it ends, and `SpeechIdle` when
    nothing is left. A failed synthesis sends `Error` with the id and goes on to the next. Silence in
-   the audio is held back until more sound follows it, and at most 200 ms of it is played at the end
-   of a sentence, so `Spoken` doesn't come late.
+   the audio is held back until more sound follows it, so the last sample of an id is sound and
+   `Spoken` doesn't come late. At most 200 ms of the silence that a sentence ended with is played before
+   the next one, if that is already waiting. Kokoro ends a sentence with 400 to 600 ms.
 8. Never start speaking over the user: while an utterance is open or being transcribed, or while
    held (step 11), queued speech waits. It plays when the hold ends, after `Dismissed`, or after the
    caller answers the `Utterance` with `resume`; `hush` drops it.
@@ -96,7 +130,10 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    - It judges every utterance with 10 or more voiced frames that opened while speech was audible or
      within 300 ms after. A shorter one isn't speech: step 4 dismisses it, with `own: false`.
    - *The stop* is 50 ms after speech stopped being audible, by the pause or by itself. An utterance
-     that ends before the stop has nothing after it.
+     that ends before the stop has nothing after it. While `delay_ms` is 0, it is 550 ms after the last
+     sample, also on headphones: an echo that is weak enough to pass for headphones would otherwise
+     go on after the stop, count as a person and never as a short one. On the `desk` recording that let
+     five phrases through instead of two, and an echo 400 ms late never stopped.
    - 10 or more voiced frames (160 ms) after the stop, or none before it: the user's.
    - Otherwise, with `EchoMode::Here`, it is its own when the canceller took 6 dB or more off its voiced
      frames before the stop, comparing the mic with the cleaned audio, or when the canceller hasn't
@@ -121,13 +158,17 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
     - the fifth short opening of any length within 10 s of playback, so bursts of echo don't make a
       reply stutter.
     Send `TakingTurns` once, or right after `Started` when `take_turns` was set. From then on, drop mic
-    audio while speech is audible and for 200 ms after. Step 8 means speech never starts during an
-    utterance, so none is cut in half.
+    audio while speech is audible and for 200 ms after, or for 700 ms after the last sample while
+    `delay_ms` is 0, since a late echo may still come then. Step 8 means speech never starts during an
+    utterance, so none is cut in half. The utterance that brings it about is dismissed with `own:
+    true`, whoever step 9 said it was, so nothing is sent from then on that may be an echo.
 11. `hold(source, on)`, with `source` `Page` or `ReadAloud`: held while either is on, so one ending
     doesn't release the other. A hold pauses speech that is playing, and nothing plays until every
     hold has ended, whatever `Dismissed` or `resume` does. Starting a hold ends an open utterance as
-    if its turn were over, then drops mic audio, keeps speech waiting and sends `Held`. There is no
-    idle timeout. A failed transcription sends `Error`, then `Dismissed { failed: true }`.
+    if its turn were over, then drops mic audio, keeps speech waiting and sends `Held`. The mic stays
+    off for 400 ms after the last hold has ended, as constant listening's does, since what was playing
+    may still sound in the room. There is no idle timeout. A failed transcription sends `Error`, then
+    `Dismissed { failed: true }`.
 
 ## Build gate
 As phase 01, plus `./scripts/export-ipc-types.sh` with no drift.
@@ -147,13 +188,15 @@ Fakes for every trait and a scripted clock:
   are ("Okay.", "approve", "two"). Speech carries on within 600 ms, and no `Utterance` comes. The third
   within 60 s of playback gives `TakingTurns`; three that are further apart don't.
 - "Stop" said over speech arrives when it goes on after the pause, and also when it ends with the
-  pause but the canceller took little off it. So does a repeat of the words that were playing.
+  pause but the canceller took little off it. Nothing compares words, so a repeat of what was playing
+  is no different.
 - A canceller that takes nothing off: every opening is dismissed, and the third gives `TakingTurns`.
   With no echo at all, it has proved itself after about half a second of speech.
 - Echo with a delay of 400 ms: a leak of a sentence's last word is dismissed, and nothing arrives with a
   `quiet_ms` that counts from before the echo had ended. The same while taking turns.
-- Headphones for two minutes, then echo that isn't cancelled: at most two leaks arrive before
-  `TakingTurns`.
+- Headphones for two minutes, then echo that isn't cancelled and comes 50 to 400 ms late, with no delay
+  found: at most two leaks arrive before `TakingTurns`, and nothing after it, the last of the echo
+  included.
 - Upstream: a leak 20 dB under the user's usual voice is dismissed. Leaks as loud as the user
   arrive, and the third within 10 s of playback gives `TakingTurns`. Before the user has spoken
   once, one that ends with the stop is dismissed, and one that goes on arrives.
@@ -165,8 +208,10 @@ Fakes for every trait and a scripted clock:
 - On headphones, with `delay_ms` at 0, "approve" 400 ms after the speech has a `quiet_ms` of at
   least 250.
 - An ignored test replays phase 01's room recordings from the folder in `HARUSPEX_ROOM_CHECKS`, and
-  fades the recorded echo out over 100 ms once a pause has reached the mic. The quiet halves give no
-  `Utterance`, apart from one in `windows-webcam`.
+  fades the recorded echo out over 100 ms once a pause has reached the mic. It does so at once, after 1 s
+  and after 3 s of quiet, with the canceller and with two that do nothing. The canceller's quiet halves
+  give no `Utterance`, apart from one in a run of `windows-jlab` or `windows-webcam`. The others give at
+  most two.
 - A sentence queued while an utterance is still being transcribed makes that utterance `interrupted`.
 - An utterance that opens right after dropped audio isn't `clean`; an ordinary one after 200 ms of
   quiet is, and its `quiet_ms` is right to a frame.
@@ -176,7 +221,8 @@ Fakes for every trait and a scripted clock:
 - Loud noise that goes on through the pause doesn't give `TakingTurns`.
 - 60 s of voice with no pause is cut into pieces under 30 s; 4 minutes ends at 3.
 - `take_turns` from the start sends `Started`, then `TakingTurns`.
-- The phase 02 fixtures played through the synthetic room give the right utterances.
+- The phase 02 fixtures said over a reply in the synthetic room, 6 dB louder than its echo, give the right
+  utterances, and nothing after their first 320 ms is missing.
 
 ## Commit
 `feat(voice): add the conversation engine`

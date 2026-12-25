@@ -28,7 +28,7 @@ in the desktop app's Remote control and in haruspex-server.
 2. Binary up: 16 kHz mono 16-bit little-endian, 20 ms a frame. Binary down: a 4-byte little-endian
    utterance id, then 24 kHz mono 16-bit. Text both ways is JSON: `start { takeTurns }`, `say { id,
    text }`, `hush`, `resume`, `hold`, `played { id, done }`, `silent { latencyMs }` up; phase 03's
-   `ConversationEvent` and `output { action: pause | resume | clear }` down.
+   `ConversationEvent` and `output { action: pause | resume | clear | end, id }` down.
 3. `VoiceHost` is a trait beside `Speech`, with a `NoVoice` default that has no speech. It gives a
    pair of channels, so core knows nothing about audio.
 4. `EngineVoice` runs the engine with `EchoMode::Upstream` and the `start` message's `takeTurns`.
@@ -37,11 +37,12 @@ in the desktop app's Remote control and in haruspex-server.
    `PocketServer` and `KokoServer`. The speech model is the host's Settings → Audio → Speech model;
    the spoken language and `conversationVoice` are the caller's own. Models download on `start`,
    with progress on the event bus as elsewhere.
-5. `audible()`, `Speaking` and `Spoken` come from the browser's `played` messages, since only it
-   knows what has sounded. The browser sends `done: true` only when an id has played to its end.
-   `audible()` says only what is being sent: it is false as soon as the engine sends `pause` or
-   `clear`, and true again after `resume` when something is left. `played` for a cleared id is
-   ignored. The page sends `silent` among its mic frames when its speech has gone quiet, after a
+5. `Speaking` and `Spoken` come from the browser's `played` messages, since only it
+   knows what has sounded: one that isn't `done` becomes phase 03's `RoomAudio::playing`, and one that
+   is becomes `RoomAudio::played`. The browser sends `done: true` only when an id has played to its end,
+   which it can tell only once the host has said that nothing more comes of that id (`SpeechOutput::end`),
+   so `output` gets an action `end { id }`. The engine knows what it has paused or cleared. `played` for a
+   cleared id is ignored. The page sends `silent` among its mic frames when its speech has gone quiet, after a
    pause, a `clear` or the end of what was sent, and the host passes it on as phase 03's
    `speech_stopped`. A `played` that isn't `done` withdraws it, so an old one never counts for later
    speech. The page sends one when an id starts, and again when it goes on after a pause. If neither
