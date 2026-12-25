@@ -123,12 +123,13 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - With a model that answers at once and thinking off, the first spoken word comes within
   2 seconds of the end of a finished sentence, on the user's desktop.
 - A sentence with a 1-second pause in the middle is sent as one message.
-- On laptop or desktop speakers at normal volume, a one-minute reply plays to the end without
-  Haruspex interrupting itself or sending any of its own words.
+- On laptop or desktop speakers at normal volume, a one-minute reply plays to the end, and
+  Haruspex doesn't answer itself. With a mic that lets echo through, it may pause a few times for
+  about half a second, and one stray phrase may be sent, before it changes to taking turns.
 - Talking over a reply silences it within 300 ms, and the first word spoken is not lost.
 - "Mm-hm" or a cough during a reply doesn't end it.
 - When echo can't be cancelled, the conversation changes to taking turns, says so once, and
-  still never answers itself.
+  from then on never answers itself.
 - "Stop" ends a running turn in all four places. Other speech during a turn reaches the model
   as steering in all four.
 - A command approval can be approved and refused by voice. Unclear speech, or a phrase that
@@ -165,8 +166,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
   indicator that names it and turns it off.
 - **Idle** → it stays on until turned off, and is off after a restart.
 - **Speech to text** → Cohere Transcribe 2 Nano, after a test on 2026-12-24: as accurate as whisper
-  large-v3-turbo, and as fast on the processor alone as that is on the GPU. Whisper stays for the video tools
-  and as the choice for languages outside Nano's 14.
+  large-v3-turbo, and as fast on the processor alone as that is on the GPU. Whisper stays for the
+  video tools and as the choice for languages outside Nano's 14.
 - **Voice** → Pocket TTS, chosen after a test on 2026-12-24: it starts sooner than Kokoro, uses less
   CPU and memory, and can speak in a copy of a saved voice. The voice is set in Settings → Audio.
   Kokoro still reads answers aloud (F3), and is the fallback.
@@ -175,6 +176,9 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **Beside constant listening** → two menu items, "Constant listening" and "Conversation";
   only one on at a time.
 - **Shortcut** → `Ctrl+Shift+F2`. `Ctrl+F2` was dropped because KDE uses it to switch desktops.
+- **How it knows its own voice** → by sound, not by words: an echo stops when the speech pauses, and the
+  canceller takes most of it away. Tested on room recordings on 2026-12-24, where leaked echo was never
+  written down as the words that were playing.
 - **When echo cancellation fails** → it changes to taking turns by itself for the rest of the
   conversation, with one notice.
 - **Testing the libraries** → before the phases were written, in a scratch folder.

@@ -22,23 +22,29 @@ a phone.
    channel. If `track.getSettings().echoCancellation` isn't true, tell the engine to take turns
    from the start with `start { takeTurns: true }`.
 2. The worklet resamples the mic to 16 kHz and posts 20 ms frames. Another plays 24 kHz audio by
-   utterance id, with `pause`, `resume` and `clear`, and reports `played`,
-   with `done: true` only for an id it played to the end. Import
-   it with `?url&no-inline`, so its name carries a hash: the host tells browsers to keep every
-   file but `index.html` for a year, and a plain name would stay stale after an update.
+   utterance id, with `pause`, `resume` and `clear`, and reports `played`, with `done: true` only
+   for an id it played to the end. When an id goes on after a pause, it reports `played` again. When
+   its sound stops, `silent` goes out in order with the mic frames. Its `latencyMs` is
+   `AudioContext.outputLatency`, or 200 ms where a browser doesn't have it, less the silence played
+   at the end. Import it with `?url&no-inline`, so its name carries a hash: the host tells browsers
+   to keep every file but `index.html` for a year, and a plain name would stay stale after an
+   update.
 3. Create the `AudioContext` inside the click that turns the mode on: iOS and Chrome keep a page
    silent otherwise.
-4. The rest is the desktop's controller with phases 11 and 12, apart from the two additions here. It already gets turn events over SSE, and
-   core's prompts fill the same stores in a browser page, so phase 12 works too. An email draft
-   opens in the desktop window, as it does today. When an `email_compose` step starts, say "The
-   email is waiting in Haruspex on your computer." haruspex-server has no window and doesn't offer
-   that tool.
+4. The rest is the desktop's controller with phases 11 and 12, apart from the two additions here. It
+   already gets turn events over SSE, and core's prompts fill the same stores in a browser page, so
+   phase 12 works too. An email draft opens in the desktop window, as it does today. When an
+   `email_compose` step starts, say "The email is waiting in Haruspex on your computer."
+   haruspex-server has no window and doesn't offer that tool.
 5. Before connecting, and before each retry, ask `/api/v1/voice/ready`; when it isn't, stop and show
-   its reason. A request that gets no answer counts as a failed try. A socket that closes without one of phase 15's codes dropped: retry after 1, 2 and 5 s, then
-   stop with "The connection to Haruspex was lost." A retry sends `takeTurns: true` when the old
-   socket had changed to it, without a second notice, and restores `hold`. If an utterance had opened and neither its `Utterance` nor its `Dismissed` had come, or the drop
-   was found by 45 s of silence from the host, say "I lost the connection for a moment. If you
-   said something, please say it again.", but not while `paused`. The count of tries starts again after `Started`. With a code, stop at once and show the `Error` sentence.
+   its reason. A request that gets no answer counts as a failed try. A socket that closes without
+   one of phase 15's codes dropped: retry after 1, 2 and 5 s, then stop with "The connection to
+   Haruspex was lost." A retry sends `takeTurns: true` when the old socket had changed to it,
+   without a second notice, and restores `hold`. If an utterance had opened and neither its
+   `Utterance` nor its `Dismissed` had come, or the drop was found by 45 s of silence from the host,
+   say "I lost the connection for a moment. If you said something, please say it again.", but not
+   while `paused`. The count of tries starts again after `Started`. With a code, stop at once and
+   show the `Error` sentence.
 6. What a reconnect does to the conversation:
    - 45 s with no message at all counts as a drop.
    - `Started` clears what the old engine had reported: `held` off, no utterance open, and the activity
@@ -79,6 +85,9 @@ a phone.
   user message, see speech start, turn it off, and the tab's mic sign goes out.
 - By hand over Remote control: Chrome and Firefox on a desktop, Chrome on Android and Safari on
   an iPhone, on speaker, with barge-in and one approval.
+- By hand on the phone's own speaker: a one-minute reply plays to the end and nothing is sent, and at
+  least 8 of 10 short things said over long replies ("stop", "no", "hold on"), with at least 6 s of
+  speech between them, get through.
 - haruspex-server with two users talking at once.
 
 ## Commit

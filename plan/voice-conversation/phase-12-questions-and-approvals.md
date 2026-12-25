@@ -31,9 +31,10 @@ set phrase said on its own, and covers that one action.
    - When a prompt becomes the current one, release what the model has said so far (`roundEnd`), since
      it often explains the action. From then until the prompt is gone, phase 11's remarks and updates
      are off, and reply sentences that come later wait until after the answer.
-   - The controller keeps the read-back itself and doesn't queue it behind the reply. It sets `asking`
-     and says it as soon as all of these hold: every sentence given to `say` has had its `Spoken` or
-     `Error` or went with a `hush` or a dropped socket, no utterance is open, and neither `paused` nor `held` is set.
+   - The controller keeps the read-back itself and doesn't queue it behind the reply. It sets
+     `asking` and says it as soon as all of these hold: every sentence given to `say` has had its
+     `Spoken` or `Error` or went with a `hush` or a dropped socket, no utterance is open, and
+     neither `paused` nor `held` is set.
    - `asking` clears whenever its prompt or checkpoint is gone, whatever the reason: an answer by voice,
      a click, another screen, or a turn that was cancelled or failed. If the read-back was being said,
      `hush` drops the rest of it. If it hadn't been said yet, it never is, and the reply carries on.
@@ -49,7 +50,8 @@ set phrase said on its own, and covers that one action.
    - sandbox: "It wants to run some Python. The code is on screen. Shall I?";
    - MCP: "It wants to use <tool> from <server>. The details are on screen. Shall I?";
    - memory: "It wants to remember: … Shall I?"; skill: "It wants to save the skill <name>. Shall I?";
-   - screen or camera: "It wants to look at your screen. Shall I?" or "… use the <name> camera. Shall I?";
+   - screen or camera: "It wants to look at your screen. Shall I?" or "… use the <name> camera.
+     Shall I?";
    - email: "It wants to send an email to <names>, subject <subject>. The text is on screen.
      Shall I?";
    - file conflict: "<file name> already exists. I can overwrite it, keep both, or cancel. Which one?";
@@ -96,20 +98,19 @@ set phrase said on its own, and covers that one action.
    A miss repeats the whole read-back. The third says "I'll leave it on screen." instead, and then
    only a click, a no, Stop, Pause or Repeat does anything. Repeat, and any
    read-back said again after a pause, a hold or a reconnect, starts the count again. A `Dismissed { own: true }` after the read-back's
-   last `Spoken` says its last sentence again (during it, the engine carries on by itself); two of them change to taking turns, so this can't go on.
+   last `Spoken` says its last sentence again (during it, the engine carries on by itself); three of them change to taking turns, so this can't go on.
 7. Approve is always the single choice: `allow_once`, `allow`, `saved`, `sent`. "Always allow" is
    a miss that first says "I can only approve this once. Use the button for always."
-8. File conflict: "overwrite", "overwrite it", "override" or "override it" is `overwrite`, because all
-   three speech models tried on 2026-12-24 often write "override" for it; "keep both" is `counter`; "cancel"
-   or a no is `cancel`.
+8. File conflict: "overwrite", "overwrite it", "override" or "override it" is `overwrite`, because
+   all three speech models tried on 2026-12-24 often write "override" for it; "keep both" is
+   `counter`; "cancel" or a no is `cancel`.
 9. Email: only a draft from `email_compose` carries a chat id. One the user opened from Home or
    Share has none and is never voiced. The modal registers its own Send and Discard handlers with
-   the store while it shows, and voice calls those, so the message on screen is
-   what goes out. Once the user has typed or clicked in a field, voice can't send: "You're editing
-   it, so press Send." The focus the dialog sets when it opens doesn't count. If sending fails, say "It wasn't sent. The
-   reason is on screen." and go on as after the third miss. Rewrite the store's
-   "only their click on Send sends it" comment to say a click, or a spoken approval of the draft
-   on screen.
+   the store while it shows, and voice calls those, so the message on screen is what goes out. Once
+   the user has typed or clicked in a field, voice can't send: "You're editing it, so press Send."
+   The focus the dialog sets when it opens doesn't count. If sending fails, say "It wasn't sent. The
+   reason is on screen." and go on as after the third miss. Rewrite the store's "only their click on
+   Send sends it" comment to say a click, or a spoken approval of the draft on screen.
 10. Trusting a repository is a lasting grant, so it stays a click. Say "I need you to trust this
     folder on screen." once. It doesn't set `asking`, and speech stays ordinary.
 11. Questions: accept a number ("two", "the second one"), a label, or several joined with "and"
