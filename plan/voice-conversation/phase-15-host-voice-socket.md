@@ -1,0 +1,85 @@
+# Phase 15 — Conversation over the web API
+
+**Depends on:** 02, 03, 04, 13, 14 · **Enables:** 16
+
+## Goal
+A WebSocket on the owner API that carries a browser's microphone to the engine and speech back,
+in the desktop app's Remote control and in haruspex-server.
+
+## Files touched
+- `src-tauri/crates/haruspex-core/Cargo.toml`: axum's `ws` feature.
+- `src-tauri/crates/haruspex-core/src/http_api/voice.rs`: route, frames, limits, `VoiceHost` trait.
+- `src-tauri/crates/haruspex-core/src/http_api/{mod.rs,routes.rs}`: `/api/v1/voice`, state field.
+- `src-tauri/crates/haruspex-services/src/owner/voice.rs`: `EngineVoice`, the engine behind it.
+- `src-tauri/src/owner/mod.rs`, `src-tauri/crates/haruspex-server/src/host.rs`: provide it.
+- `docs/guide/remote-control-api.md`: the endpoint. `docs/server.md`: where an administrator puts
+  Kyutai's cloning model, `<models>/voice/pocket/cloning.safetensors`, since it is over the limit
+  for browser uploads.
+- `src-tauri/crates/haruspex-services/src/owner/host_rpc.rs`: phase 13's `pocket_tts_download` and
+  `pocket_tts_voice_copy` for a browser, under `HostRpcAccess::Drive` and the caller's own voices.
+
+## Steps
+1. `GET /api/v1/voice` upgrades after `authenticate_request_opts(headers, ip, false)`, as
+   `/api/v1/events` does, since a browser can't add the CSRF header to a WebSocket. `cross_site`
+   already refuses another site's page. A page can't read why an upgrade was refused, so
+   `GET /api/v1/voice/ready` makes the same checks as an ordinary request and answers with
+   `{ ready, reason }`. It needs `Role::can_drive()`, the scope
+   `voice_transcribe_upload` has. Guests get 403.
+2. Binary up: 16 kHz mono 16-bit little-endian, 20 ms a frame. Binary down: a 4-byte
+   little-endian utterance id, then 24 kHz mono 16-bit. Text both ways is JSON: `start { takeTurns }`, `say { id, text }`,
+   `hush`, `resume`, `hold`, `played { id, done }` up; phase 03's `ConversationEvent` and
+   `output { action: pause | resume | clear }` down.
+3. `VoiceHost` is a trait beside `Speech`, with a `NoVoice` default that has no speech. It gives a
+   pair of channels, so core knows nothing about audio.
+4. `EngineVoice` runs the engine with `EchoMode::Upstream` and the `start` message's `takeTurns`. `Transcribe` holds
+   one `SpeechToText::lease` for the whole conversation, so the model isn't loaded per phrase.
+   `Synthesize` is phase 13's `ConversationVoice`, over the host's one `PocketServer` and
+   `KokoServer`. The speech model is the host's Settings → Audio → Speech model; the spoken language and
+   `conversationVoice` are the caller's own. Models download on `start`, with progress on the event bus
+   as elsewhere.
+5. `audible()`, `Speaking` and `Spoken` come from the browser's `played` messages, since only it knows
+   what has sounded. The browser sends `done: true` only when an id has played to its end.
+   `audible()` is false as soon as the engine sends `pause` or `clear`, and true again after `resume`
+   when something is left. `played` for a cleared id is ignored. Audio that was sent and isn't yet `done` counts as left to
+   play, so a barge-in pauses it even before the first `played`, and `interrupted` and taking turns
+   count from when it is sent.
+6. Limits: one conversation per signed-in session (a new one replaces the old), 4 on a host, 64 KB
+   a message, ping every 20 s and close after two misses, and when 5 s of audio is
+   unsent, take no more from synthesis until some has gone. When audio is waiting and none
+   of it has gone for 10 s, close without a code, so the page tries again. Send a small `alive` message
+   every 20 s, because a page can't see pings. A page can't read the status of a refused upgrade, so these accept it, send an
+   `Error` with a sentence, and close with a code: 4001 replaced, 4002 host full, 4003 no speech
+   here, 4004 access ended, 4005 server stopping, 4006 couldn't start: the speech-to-text or turn
+   model couldn't be fetched or started, or neither voice could. Pocket TTS failing alone sends an
+   `Error` and goes on with Kokoro.
+7. Access revoked (`AccessWatch`) or signed out closes it with 4004, and a stopping server with
+   4005, when event streams end too.
+8. Log starts, stops and errors only. Never log transcripts or keep audio.
+
+## Build gate
+From `src-tauri/`: fmt, clippy, `cargo test --workspace`; `./scripts/export-ipc-types.sh`;
+`node scripts/check-rust-cycles.mjs`; the server image and tarball workflows build.
+
+## Test plan
+- `/api/v1/voice/ready` gives the reason for a signed-out page, a read-only device, a guest and a
+  host without speech.
+- Integration, with a fake `VoiceHost`: no credential 401, a guest 403, another origin 403, a
+  read-only device 403, an owner upgrades, and a fifth conversation gets an `Error` and
+  4002.
+- Two server users at once hear only their own events and audio.
+- Revoking a device closes its socket with 4004, and a second page's start closes the first with
+  4001.
+- A failed speech-to-text download gives an `Error` with the reason and 4006. A failed Pocket TTS
+  download gives an `Error`, and the conversation goes on.
+- Ten minutes with nobody talking, and a hold as long, leave the socket open.
+- After `clear`, a late `played` with `done: true` gives no `Spoken`, and a session that is taking
+  turns hears the user again.
+- Two users with different voices each hear their own.
+- With the real engine: phase 02's fixtures streamed in give the right utterances, and `say`
+  returns audio.
+
+## Commit
+`feat(server): carry spoken conversations over the web API`
+
+## Rollback
+Revert the commit. The desktop's conversation doesn't use the route.

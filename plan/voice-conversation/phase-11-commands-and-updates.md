@@ -1,0 +1,76 @@
+# Phase 11 — Spoken commands and progress
+
+**Depends on:** 03, 07, 08, 10 · **Enables:** 12, 14, 16
+
+## Goal
+"Stop", "hold on" and "I'm back" work, fillers don't derail a reply, and long work is never
+silent.
+
+## Files touched
+- `src/lib/audio/conversation/phrases.ts` and test: what a phrase means.
+- `src/lib/audio/conversation/updates.ts` and test: what to say while working.
+- `src/lib/audio/conversation/controller.svelte.ts` and test: use both, and the flag `paused`.
+- `src/lib/components/MicButton.svelte`, `ConversationIndicator.svelte` and tests: "Paused. Say
+  “I'm back”."
+- `src/lib/audio/dictation.ts`: export `normalise` for reuse.
+- `src/lib/components/searchStepLabels.ts` and test: `spokenStep(toolName, query)`.
+
+## Steps
+1. `readPhrase(text, context)` matches the whole phrase after `normalise`, never part of one:
+   - Stop: "stop", "stop it", "please stop", "cancel", "cancel that".
+   - Pause: "hold on", "hold on a second", "pause".
+   - Resume: "i'm back", "resume", "carry on".
+   - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh".
+   - Agreement: "ok", "okay", "right", "yeah", "yep", "sure", "got it", "i see".
+2. Stop: `hush` and discard the rest of the reply's text; when a turn runs, `cancel()` it and say
+   "Stopped." With nothing running it only silences. The words are not sent to the model.
+3. Pause: `hush`, say "Okay, I'll wait.", and set `paused`. Until Resume:
+   - every utterance but Resume is ignored, and one that is `interrupted` also sends `hush`;
+   - nothing is spoken: no reply, remark, update, failure or phase 08 sentence. A running turn carries on.
+   Resume sends `hush` first, then says "I'm here.", then what was missed: the reply from its first
+   sentence that wasn't `Spoken`, with the 3-sentence limit, or the failure of step 8. A turn that is
+   still running then goes on being spoken as it streams.
+4. Filler is always ignored. Agreement is ignored when it interrupted speech or while a turn runs,
+   unless the last sentence spoken ends in "?", when it is an answer and is sent. An ignored
+   phrase that interrupted speech sends `resume`, so speech carries on where it stopped, and the
+   sentences after it follow. With Haruspex idle, "okay" is an ordinary message.
+5. If 3 s pass after sending with nothing to say, say one of "Let me think.", "One moment." or
+   "Let me see.", in turn. Once per user message.
+6. While a turn runs, a silence clock starts when speech ends, or when the message is sent if
+   nothing was said. The first update comes after 20 s of silence, the next after 45 s more, then
+   one every 120 s. A reply sentence sets the clock back to the start. An update is the current
+   step: "Still working: reading the weather page." `spokenStep` has short wording for the tools
+   in `searchStepLabels.ts` and leaves out paths, URLs and queries over 60 characters. With no
+   step running it says "Still working."
+7. Remarks, updates and step 8's sentence are only for a turn whose reply this conversation speaks
+   (phase 08 step 4), so a typed message stays silent. Remarks and updates are dropped, not queued,
+   when a reply sentence arrives, when the user is speaking, while `held`, and while there is no
+   socket.
+   Outside a pause, the Resume phrases are ordinary messages.
+8. A failed turn says "Something went wrong. The details are on screen." A `cancelled` one
+   says nothing, whoever cancelled it; one cancelled on screen also sends `hush`.
+
+## Build gate
+`npm run check`, `lint`, `format:check`, `test`. The PR gets the `no-docs` label.
+
+## Test plan
+- "Stop the server when the tests finish" is a message, and "Stop." is a command.
+- Each phrase with the punctuation and capitals the speech model gives it ("Hold on.", "I'm back!").
+- "Okay" during the second of four sentences resumes it, and the third and fourth are spoken; "okay" when idle is sent; "yeah" over the end of "Do you want
+  me to fix it?" is sent.
+- While paused, ten utterances send nothing, some of them over "Okay, I'll wait."; no update or
+  failure is spoken; Resume is then audible, also when said over that sentence, and speaks the waiting reply. A
+  video that plays and ends meanwhile leaves it paused.
+- A typed message in the same chat gets no remark, no update and no failure sentence.
+- A two-minute video over a long turn: nothing old is spoken when it ends.
+- "Stop" says "Stopped." and nothing about a failure. The composer's Stop button silences it and
+  says nothing.
+- "Hold on" after the first of three sentences, then "I'm back": the second and third are spoken.
+- With a fake clock and a silent turn: a remark at 3 s, updates 20, 45 and 120 s after the last
+  speech each time, and the 20 s wait again after a reply sentence.
+
+## Commit
+`feat(voice): spoken stop, hold on and progress updates`
+
+## Rollback
+Revert the commit. Conversation still works, without commands or updates.

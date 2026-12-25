@@ -1,0 +1,130 @@
+# Phase 13 — Pocket TTS as the conversation voice
+
+**Depends on:** 01, 03, 05, 08 · **Enables:** 14, 15
+
+## Goal
+Conversations speak with Kyutai's Pocket TTS: a preset voice, or a copy of one of your saved
+voices. Kokoro stays for reading answers aloud and for audio files, and is the conversation's
+fallback.
+
+Measured on 2026-12-24 on a Ryzen 7 9800X3D, with nothing else running: first sound after
+22–260 ms against Kokoro's 517–776 ms, 0.18 s of CPU per second of speech against 0.49 s, and
+0.8 GB of memory against 2.8 GB. It runs from local files with no network, stops at once when the
+request is dropped, and starts in 0.4 s. Copying a voice took 3 s, and the copy then works with the
+preset-only model. One running server spoke two voices in turn, with first sound after 22–37 ms.
+
+## Files touched
+- `POCKET_TTS_VERSION`, `scripts/fetch-pocket-tts.sh`: new. `scripts/dev-setup.sh`,
+  `scripts/ci-placeholder-sidecars.sh`, `scripts/ci-runner/agent/run-suite.sh` and `.ps1`,
+  `.github/workflows/release.yml`, `.github/workflows/platforms.yml`, `src-tauri/tauri.conf.json`:
+  the `haruspex-pocket-tts-{triple}` sidecar. `scripts/package-server.sh` packs whatever
+  `tauri.conf.json` lists, so it needs no change.
+- `src-tauri/crates/haruspex-services/src/pocket_tts.rs`: `PocketServer`, `VoiceFiles`, and voice
+  copies.
+- `src-tauri/crates/haruspex-services/resources/pocket/english.yaml`: its config, as a template
+  compiled in.
+- `src-tauri/crates/haruspex-services/src/models.rs`: `POCKET_MODEL`, its tokenizer and voices.
+- `src-tauri/crates/haruspex-services/src/voices.rs`: a copy's file beside its `reference.wav`.
+- `src-tauri/crates/haruspex-services/src/voice/synth.rs`: `ConversationVoice`, the
+  `Synthesize` that picks the engine.
+- `src-tauri/src/voice_conversation/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/rpc_manifest.rs`:
+  use it; commands `pocket_tts_download { voice }`, `pocket_tts_cloning_model_add { path }`,
+  `pocket_tts_voice_copy { id }`.
+- `src/lib/stores/settings/types.ts`, `defaults.ts`, `sqliteSync.ts`,
+  `src-tauri/crates/haruspex-core/src/settings/{sections.rs,personal.rs}`: `conversationVoice`,
+  each user's own as `ttsVoice` is.
+- `src/lib/audio/pocketVoices.ts`, `src/lib/components/settings/ConversationVoiceSection.svelte`
+  and test: the choice.
+- `src/lib/audio/conversation/desktopIo.ts`, `controller.svelte.ts` and tests: get the chosen voice
+  ready, and `Stopped { Speech }`. `src-tauri/crates/haruspex-services/src/voice/events.rs`: that reason.
+- `NOTICE.md`, `scripts/fetch-licence-texts.sh`, `scripts/build-licences.mjs`, `CLAUDE.md`:
+  licences, credits, the sidecar and port 3002.
+- Generated types.
+
+## Steps
+1. Sidecar: release `v4.0.1` of `kyutai-labs/pocket-tts`, whose files are named `3.3.0`. Pin both
+   and the SHA-256 of all five archives. It is MIT. On x86-64 it needs AVX2: without it,
+   Kokoro is used.
+2. Files, downloaded on first use into `<models>/voice/pocket/`, all from
+   `huggingface.co/kyutai/pocket-tts-without-voice-cloning` (CC BY 4.0) at pinned revisions:
+   - `languages/english/model.safetensors` at `a7056f505a4a8ca72d8b5fb1440071d6f1a35739`,
+     219 029 196 bytes, SHA-256 `4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d`;
+   - `languages/english/tokenizer.json` at `00eac05ed3d16bdc3f6b5d598874019c34a89214`, 245 020
+     bytes, SHA-256 `f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687`;
+   - `languages/english/embeddings/<voice>.safetensors` at
+     `a3055dcb533cf2ec90458008a01e7cef550bae2a`, only for the chosen voice, 5–8 MB each.
+3. Preset voices, only those whose recordings allow any use: Alba (the default), Anna, Azelma,
+   Charles and Eponine (CC BY 4.0), Bill and Caro (CC0). Kyutai's other voices include
+   non-commercial ones, such as Cosette and Jean. Credit Kyutai, Alba MacKenna, the VCTK
+   corpus and LibriVox in `NOTICE.md`.
+4. `PocketServer`, on the shared sidecar lifecycle: `serve --host 127.0.0.1 --port 3002 --quantize
+   --config <ours> --default-voice <file>`. Our config is upstream's with the three paths made
+   local, so it never fetches a model. It starts with the first conversation and stops when the last
+   one ends, so it uses no memory otherwise.
+5. One server speaks every caller's voice. Each request names its voice with `voice_url`, which
+   takes only web addresses, so `VoiceFiles` serves the voice files in use on 127.0.0.1, at a random
+   port, under a random path and a name that is the file's SHA-256. Pocket TTS keeps what it fetches
+   under its home folder: give it a temporary one, deleted when it stops.
+6. `stream(text, on)`: `POST /tts` as a form with `text` and `voice_url`; skip the 44-byte WAV
+   header; 16-bit to `f32` at 24 kHz. Dropping the request stops the synthesis, which is how `hush`
+   cancels it. It makes one sentence at a time, about 20 times faster than it is spoken, so two
+   conversations share it without a gap.
+7. `ConversationVoice` speaks with Pocket TTS when that is chosen and can run, and otherwise with
+   Kokoro in the user's `ttsVoice`. Phase 05's `start` now takes `conversationVoice` as its `voice`,
+   and needs koko ready only when Kokoro is to speak.
+   - No AVX2: known before any download. Kokoro speaks, with no toast, and the presets and saved
+     voices are disabled with the reason in the `title`.
+   - A download or start fails: Kokoro speaks, and one toast says why.
+   - It dies in the middle: start it once more and make the failed sentence again. If that fails too,
+     that sentence and the rest of the conversation go to Kokoro.
+   - Kokoro's own files are about 350 MB, which koko fetches the first time it starts. If that fails
+     at the start, the conversation doesn't start. Kokoro is started once more too when it
+     dies. Whenever neither can speak in the middle, the conversation ends with the new
+     `Stopped { reason: Speech }` and the toast "Haruspex can't speak now.
+     The answer is on screen."
+8. Copying a voice needs Kyutai's other model, which they give only to people who accept their
+   terms. Haruspex doesn't host it or ask for a Hugging Face login. **Get the file…** opens
+   `huggingface.co/kyutai/pocket-tts`, and **Add file…** takes the downloaded
+   `languages/english/model.safetensors`, checks its SHA-256
+   (`bc96b82436c5ec00d3118ef3b01bc3358423e1766ecae3dca0aeea84789e7d74`) and keeps it as
+   `cloning.safetensors` beside the others. It is over the limit for browser uploads, so **Add
+   file…** shows only in the desktop app.
+9. `pocket_tts_voice_copy { id }` runs `export-voice` with that model on the saved voice's
+   `reference.wav` and writes `pocket.safetensors` beside it. A saved voice exists only with its
+   owner's recorded consent, which covers the copy. Deleting the saved voice deletes the copy, also
+   the one in the temporary folder. `voice_delete` refuses while a conversation speaks in it: "A
+   conversation is using this voice. Turn it off first."
+10. Settings → Audio → **Conversation voice**: the presets, the saved voices, and "Same as
+    text-to-speech voice", which is Kokoro. Choosing a saved voice copies it, or, without the
+    cloning model, shows step 8's two buttons, and the copy starts by itself after **Add file…**. The
+    setting changes only when the copy exists. In a browser whose host lacks the model, saved voices
+    without a copy are disabled, with the reason in the `title`. The setting is `conversationVoice`: `pocket:<name>`
+    (default `pocket:alba`), `saved:<id>` or `kokoro`. A saved voice that is gone counts as the
+    default.
+11. The section shows on the condition the **Conversation** menu item has, so it stays hidden
+    until phase 14.
+
+## Build gate
+All suites as in phase 08, `node scripts/check-sidecar-coverage.mjs`, `npm run build:licences`, and
+the release workflow's packages on all three systems. The PR gets the `no-docs` label.
+
+## Test plan
+- Unit, with a fake server: the header is skipped however the bytes are split; dropping the
+  request ends it; after one crash mid-reply every sentence is still heard, in the same voice; a
+  refused start, a second crash and a CPU without AVX2 speak with Kokoro; a second crash with
+  Kokoro's files missing gives `Stopped { Speech }`.
+- `VoiceFiles` serves only the voices in use, only under its random path, and only on loopback.
+- The config template has no `hf://` or `http` path left in it.
+- A wrong file given to **Add file…** is refused by its hash and not kept.
+- Deleting a saved voice removes both copies, and the setting falls back to the default. Deleting one
+  that is speaking is refused.
+- With the network off: a conversation with a downloaded preset voice, and with a copied one.
+- By hand on the desk speakers: phase 01's room check with a Pocket TTS clip, then a conversation
+  with Alba and one with a copied voice. The median from end of speech to first sound, next to
+  phase 08's.
+
+## Commit
+`feat(voice): speak conversations with Pocket TTS, in your own voice if you like`
+
+## Rollback
+Revert the commit. Conversations speak with Kokoro, and downloaded files do no harm.
