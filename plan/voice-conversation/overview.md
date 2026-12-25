@@ -166,6 +166,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **Questions and approvals** → voice answers all of them. Two exceptions follow from how they
   work: trusting a repository is a lasting grant, so it stays a click, and an email drafted from
   a browser opens in the desktop window, so it is answered there.
+- **Answering while a question is still being read** → the answer counts and is said back ("Okay,
+  Postgres."). An approval never counts then. Decided on 2026-12-25.
 - **What a spoken approval needs** → a read-back, then a set phrase said on its own; one action
   only, and "always allow" stays a click.
 - **Notebooks** → the chat panel gets the mic button with all three modes; cards don't.

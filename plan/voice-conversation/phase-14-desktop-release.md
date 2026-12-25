@@ -60,6 +60,9 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - **must** Two "mm-hm"s and a cough within a minute let it carry on, and it stays full duplex.
 - **must** With a Bluetooth speaker, ten questions with short options and nobody speaking: nothing is
   answered.
+- **must** On desk speakers, ten answers ("two", "the second one", an option's name) said while the options
+  are read: at least nine are taken as meant, and each is said back. If a question answered itself in this
+  test or in the two with nobody speaking, an answer over the read-back gets "Say that once more." again.
 - **must** With "Read whole replies aloud" on and the screen covered: "compare three laptops" is
   understood by ear alone, and so are a command, a Python script and an email before approving them.
   With it off, the voice stops where the table or list starts, and "read the rest" reads on.
