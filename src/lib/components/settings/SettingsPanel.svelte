@@ -28,6 +28,7 @@
 	import UsersSection from '#lib/components/settings/UsersSection.svelte';
 	import FeedbackSection from '#lib/components/settings/FeedbackSection.svelte';
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
+	import SectionBoundary from '#lib/components/settings/SectionBoundary.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import {
@@ -404,80 +405,89 @@
 					This device can look at settings but not change them.
 				</p>
 			{/if}
-			<fieldset class="pane-fieldset" disabled={readOnly}>
-				{#if hostOnly(activeCategory)}
-					<section class="settings-section">
-						{#if isAdminSession()}
-							<p
-								class="host-only"
-								title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
-							>
-								This section doesn't work in a browser yet.
-							</p>
-						{:else}
-							<p
-								class="host-only"
-								title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
-							>
-								Change these on the computer Haruspex runs on.
-							</p>
+			<!-- Keyed, so a section that failed doesn't hold the next one's place. -->
+			{#key activeCategory}
+				<SectionBoundary name={activeDef?.label ?? activeCategory}>
+					<fieldset class="pane-fieldset" disabled={readOnly}>
+						{#if hostOnly(activeCategory)}
+							<section class="settings-section">
+								{#if isAdminSession()}
+									<p
+										class="host-only"
+										title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
+									>
+										This section doesn't work in a browser yet.
+									</p>
+								{:else}
+									<p
+										class="host-only"
+										title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
+									>
+										Change these on the computer Haruspex runs on.
+									</p>
+								{/if}
+							</section>
+						{:else if activeCategory === 'general'}
+							<GeneralSection />
+						{:else if activeCategory === 'inference'}
+							<InferenceSection />
+						{:else if activeCategory === 'apiKeys'}
+							<ApiKeysSection />
+						{:else if activeCategory === 'chat'}
+							<ChatSection />
+						{:else if activeCategory === 'memory'}
+							<MemorySection />
+						{:else if activeCategory === 'notebooks'}
+							<NotebooksSection />
+						{:else if activeCategory === 'skills'}
+							<SkillsSection />
+						{:else if activeCategory === 'audio'}
+							<AudioSection />
+						{:else if activeCategory === 'search'}
+							<SearchSection />
+						{:else if activeCategory === 'network'}
+							<NetworkSection />
+						{:else if activeCategory === 'integrations'}
+							<SectionBoundary name="Integrations → Email">
+								<EmailSection />
+							</SectionBoundary>
+							<SectionBoundary name="Integrations → Calendar & Contacts">
+								<CalendarSection />
+							</SectionBoundary>
+						{:else if activeCategory === 'mcp'}
+							<McpSection />
+						{:else if activeCategory === 'screen'}
+							<DesktopSection />
+						{:else if activeCategory === 'cameras'}
+							<CamerasSection />
+						{:else if activeCategory === 'shell'}
+							<ShellSection />
+						{:else if activeCategory === 'code'}
+							<CodeSection />
+						{:else if activeCategory === 'image'}
+							<ImageSection />
+						{:else if activeCategory === 'music'}
+							<MusicSection />
+						{:else if activeCategory === 'sound'}
+							<SoundSection />
+						{:else if activeCategory === 'videoGen'}
+							<VideoGenSection />
+						{:else if activeCategory === 'videoEditing'}
+							<VideoEditingSection />
+						{:else if activeCategory === 'remote'}
+							<RemoteSection />
+						{:else if activeCategory === 'remoteControl'}
+							<OwnerApiSection />
+						{:else if activeCategory === 'users'}
+							<UsersSection />
+						{:else if activeCategory === 'feedback'}
+							<FeedbackSection />
+						{:else if activeCategory === 'licences'}
+							<LicencesSection />
 						{/if}
-					</section>
-				{:else if activeCategory === 'general'}
-					<GeneralSection />
-				{:else if activeCategory === 'inference'}
-					<InferenceSection />
-				{:else if activeCategory === 'apiKeys'}
-					<ApiKeysSection />
-				{:else if activeCategory === 'chat'}
-					<ChatSection />
-				{:else if activeCategory === 'memory'}
-					<MemorySection />
-				{:else if activeCategory === 'notebooks'}
-					<NotebooksSection />
-				{:else if activeCategory === 'skills'}
-					<SkillsSection />
-				{:else if activeCategory === 'audio'}
-					<AudioSection />
-				{:else if activeCategory === 'search'}
-					<SearchSection />
-				{:else if activeCategory === 'network'}
-					<NetworkSection />
-				{:else if activeCategory === 'integrations'}
-					<EmailSection />
-					<CalendarSection />
-				{:else if activeCategory === 'mcp'}
-					<McpSection />
-				{:else if activeCategory === 'screen'}
-					<DesktopSection />
-				{:else if activeCategory === 'cameras'}
-					<CamerasSection />
-				{:else if activeCategory === 'shell'}
-					<ShellSection />
-				{:else if activeCategory === 'code'}
-					<CodeSection />
-				{:else if activeCategory === 'image'}
-					<ImageSection />
-				{:else if activeCategory === 'music'}
-					<MusicSection />
-				{:else if activeCategory === 'sound'}
-					<SoundSection />
-				{:else if activeCategory === 'videoGen'}
-					<VideoGenSection />
-				{:else if activeCategory === 'videoEditing'}
-					<VideoEditingSection />
-				{:else if activeCategory === 'remote'}
-					<RemoteSection />
-				{:else if activeCategory === 'remoteControl'}
-					<OwnerApiSection />
-				{:else if activeCategory === 'users'}
-					<UsersSection />
-				{:else if activeCategory === 'feedback'}
-					<FeedbackSection />
-				{:else if activeCategory === 'licences'}
-					<LicencesSection />
-				{/if}
-			</fieldset>
+					</fieldset>
+				</SectionBoundary>
+			{/key}
 		</div>
 	</div>
 </div>

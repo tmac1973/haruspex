@@ -7,7 +7,7 @@ description: What each Settings section holds, its defaults, and where to read m
 
 ## Open Settings
 
-Click the gear in the header; **← Back** closes.
+Click the gear in the header; **← Back** closes. If a section can't be shown, it says why, with **Try again** and **Report issue**; the other sections still work.
 
 ## General
 

@@ -17,14 +17,16 @@ import {
 	startDebugLogFile
 } from '#lib/debugLog.ts';
 import { loadSavedItems, markSavedItemsLoaded } from '#lib/persist.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 /**
- * What SvelteKit does when no hook is given: log it. Exported because the
- * build looks for it next to `init`, and warns on every build when it is
- * missing.
+ * Log it, as SvelteKit does when no hook is given, and keep the message: what
+ * this returns is what a `<svelte:boundary>` shows, and SvelteKit would put
+ * "Internal Error" there. Its own errors (a 404) already have theirs.
  */
-export const handleError: HandleClientError = ({ error }) => {
-	console.error(error);
+export const handleError: HandleClientError = (caught) => {
+	console.error(caught.error);
+	if (caught.kind === 'unknown') return { message: errMessage(caught.error) };
 };
 
 export async function init(): Promise<void> {
