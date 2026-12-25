@@ -1,7 +1,31 @@
-//! Linear resampling of a live stream, chunk by chunk, to whisper's 16 kHz.
+//! Linear resampling to whisper's 16 kHz, of a whole recording or of a live
+//! stream chunk by chunk.
+
+/// Resample a whole recording.
+pub fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+    if from_rate == to_rate || input.len() < 2 {
+        return input.to_vec();
+    }
+    let ratio = from_rate as f64 / to_rate as f64;
+    let out_len = ((input.len() as f64) / ratio).floor() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src_pos = i as f64 * ratio;
+        let idx = src_pos.floor() as usize;
+        let frac = (src_pos - idx as f64) as f32;
+        let a = input[idx];
+        let b = if idx + 1 < input.len() {
+            input[idx + 1]
+        } else {
+            a
+        };
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
 
 /// Resamples from a device's native rate to 16 kHz across chunk boundaries,
-/// giving the same samples `audio::resample_linear` gives on the whole
+/// giving the same samples `resample_linear` gives on the whole
 /// buffer (bar the very last one, which waits for the next chunk).
 pub struct StreamResampler {
     /// Source samples per output sample.
@@ -60,7 +84,6 @@ impl StreamResampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::resample_linear;
 
     #[test]
     fn chunked_matches_whole_buffer() {

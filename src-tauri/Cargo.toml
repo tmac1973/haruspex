@@ -66,8 +66,6 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 cpal = "0.18.2"
 rodio = "0.23.0"
 hound = "3.5.1"
-# Voice activity detection for constant listening: pure Rust, no model file.
-earshot = "1.2.2"
 pdf-extract = "0.12"
 # The pdfium_<build> feature must match PDFIUM_VERSION in scripts/fetch-pdfium.sh:
 # the default (pdfium_latest) binds functions an older libpdfium lacks, the bind
@@ -194,6 +192,12 @@ devtools = ["tauri/devtools"]
 # The real-app tests' WebDriver server on macOS (127.0.0.1, TAURI_WEBDRIVER_PORT).
 # Debug builds only; see e2e/app/build.mjs.
 e2e-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+# Builds examples/echo_check.rs, which plays and records sound.
+voice-check = []
+
+[[example]]
+name = "echo_check"
+required-features = ["voice-check"]
 
 [dev-dependencies]
 haruspex-core = { path = "crates/haruspex-core", features = ["test-util"] }

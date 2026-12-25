@@ -1,6 +1,7 @@
 use crate::sync_util::LockExt;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat as CpalSampleFormat};
+use haruspex_services::voice::resample::resample_linear;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use log::{error, info, warn};
 use std::io::Cursor;
@@ -316,28 +317,6 @@ impl AudioRecorder {
         let resampled = resample_linear(&samples, native_rate, WHISPER_SAMPLE_RATE);
         encode_wav(&resampled, WHISPER_SAMPLE_RATE)
     }
-}
-
-pub(crate) fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
-    if from_rate == to_rate || input.len() < 2 {
-        return input.to_vec();
-    }
-    let ratio = from_rate as f64 / to_rate as f64;
-    let out_len = ((input.len() as f64) / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src_pos = i as f64 * ratio;
-        let idx = src_pos.floor() as usize;
-        let frac = (src_pos - idx as f64) as f32;
-        let a = input[idx];
-        let b = if idx + 1 < input.len() {
-            input[idx + 1]
-        } else {
-            a
-        };
-        out.push(a + (b - a) * frac);
-    }
-    out
 }
 
 pub(crate) fn encode_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
