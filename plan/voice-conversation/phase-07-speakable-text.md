@@ -55,8 +55,11 @@ it is finished, no reasoning, and by default nothing of what is meant for the sc
    before a tool call can't wait for it: the first `step` of a round ends the text before it.
    `turnEvents` sends `round` for both, so `round` always means `roundEnd()`. Of the steps only a
    `running` one does this, which is always a tool's first.
-   Once a newer turn has sent an event, those of the turn before it are dropped: a stopped turn can end
-   after the next has started, and its `failed` isn't the new turn's.
+   A stopped turn can end after the next has started, behind a slow tool, and its `failed` isn't the new
+   turn's. So one turn is current, and the events of any other are dropped. Only `toolRoundStart`,
+   `tokenDelta` and `steeringTaken` make a turn current: a stopped turn sends none of them, though it
+   still sends steps and its end. With no current turn (before the first, after one has ended, after a
+   resync or a new session id) every turn is heard.
 4. After `registerResyncListener` fires, part of the reply was missed: send `missed`. Phase 08 says
    what the conversation does then.
 
@@ -80,6 +83,8 @@ it is finished, no reasoning, and by default nothing of what is meant for the sc
 - In `short`, a ten-sentence answer gives three and the closing remark, also after three remarks in
   earlier rounds.
 - Events of another session are ignored.
+- A stopped turn ends after the next one has started: the new one goes on, also when nothing was heard of
+  the old one before.
 - A resync gives one `missed`.
 
 ## Commit

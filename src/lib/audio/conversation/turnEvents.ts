@@ -33,21 +33,42 @@ export interface TurnEventHandlers {
 
 type TurnEvent = Extract<CoreEvent, { session_id: string; turn_id: string }>;
 
+/** What only a turn that hasn't been stopped sends. */
+const RUNNING = ['toolRoundStart', 'steeringTaken', 'tokenDelta'];
+const ENDS = ['turnComplete', 'turnError'];
+
 /**
- * Tells an event of a turn that a newer one has replaced. A stopped turn can
- * still be ending, behind a tool that is slow to stop, when the next one has
- * started: its end must not pass for the new turn's.
+ * Which of a session's turns is the current one. A stopped turn can still be
+ * ending, behind a tool that is slow to stop, when the next one has started:
+ * its end must not pass for the new turn's. It calls the model no more, so its
+ * last steps and its end never make it the current one, also when nothing was
+ * heard of it before.
  */
-function replacedTurns(): (turnId: string) => boolean {
-	let current: string | null = null;
-	const replaced = new Set<string>();
-	return (turnId) => {
-		if (turnId === current) return false;
-		if (replaced.has(turnId)) return true;
-		if (current !== null) replaced.add(current);
-		current = turnId;
-		return false;
-	};
+class CurrentTurn {
+	/** Null when there is none, or when it isn't certain: any turn is heard then. */
+	private id: string | null = null;
+	/** Turns that have ended, or that a newer one has replaced. */
+	private readonly past = new Set<string>();
+
+	/** Its end may never come. */
+	forget(): void {
+		this.id = null;
+	}
+
+	/** Whether `event` is to be heard. */
+	takes({ type, turn_id }: TurnEvent): boolean {
+		if (this.past.has(turn_id)) return false;
+		if (turn_id !== this.id && RUNNING.includes(type)) {
+			if (this.id !== null) this.past.add(this.id);
+			this.id = turn_id;
+		}
+		if (this.id !== null && turn_id !== this.id) return false;
+		if (ENDS.includes(type)) {
+			this.past.add(turn_id);
+			this.id = null;
+		}
+		return true;
+	}
 }
 
 /**
@@ -56,7 +77,8 @@ function replacedTurns(): (turnId: string) => boolean {
  * changes when its terminal starts.
  */
 export function turnEvents(sessionId: () => string, handlers: TurnEventHandlers): () => void {
-	const isReplaced = replacedTurns();
+	const current = new CurrentTurn();
+	let session = sessionId();
 	/** Text has come that no `round` has ended. */
 	let textOpen = false;
 	const endText = () => {
@@ -88,10 +110,15 @@ export function turnEvents(sessionId: () => string, handlers: TurnEventHandlers)
 	};
 	const stopEvents = registerCoreEventListener((event) => {
 		if (!('session_id' in event && 'turn_id' in event)) return;
-		if (event.session_id !== sessionId() || isReplaced(event.turn_id)) return;
-		handle(event);
+		const id = sessionId();
+		if (id !== session) current.forget();
+		session = id;
+		if (event.session_id === id && current.takes(event)) handle(event);
 	});
-	const stopResyncs = registerResyncListener(() => handlers.missed());
+	const stopResyncs = registerResyncListener(() => {
+		current.forget();
+		handlers.missed();
+	});
 	return () => {
 		stopEvents();
 		stopResyncs();

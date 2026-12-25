@@ -147,6 +147,88 @@ describe('turnEvents', () => {
 		expect(log).toEqual(['text Old.', 'text New.', 'text  More.']);
 	});
 
+	it('keeps to the new turn when a stopped one that was never heard ends', () => {
+		// A typed turn sat in a slow tool when the conversation began.
+		const log = follow(() => 'c1');
+		emit(turn('c1', 'new').round(1));
+		emit(turn('c1', 'new').text('New.'));
+		emit(turn('c1', 'old').step('done'));
+		emit(turn('c1', 'old').failed(true));
+		emit(turn('c1', 'new').text(' More.'));
+		emit(turn('c1', 'new').done());
+		expect(log).toEqual(['round', 'text New.', 'text  More.', 'done null']);
+	});
+
+	it('keeps to the new turn when its text is the first that is heard of it', () => {
+		const log = follow(() => 'c1');
+		emit(turn('c1', 'new').text('New.'));
+		emit(turn('c1', 'old').failed(true));
+		emit(turn('c1', 'new').text(' More.'));
+		expect(log).toEqual(['text New.', 'text  More.']);
+	});
+
+	it('hears the new turn when the stopped one ends before it', () => {
+		const log = follow(() => 'c1');
+		emit(turn('c1', 'old').step('done'));
+		emit(turn('c1', 'old').failed(true));
+		emit(turn('c1', 'new').step('done'));
+		emit(turn('c1', 'new').round(1));
+		emit(turn('c1', 'new').text('New.'));
+		expect(log).toEqual([
+			'step web_search done weather in Halifax',
+			'failed true It broke.',
+			'step web_search done weather in Halifax',
+			'round',
+			'text New.'
+		]);
+	});
+
+	it('hears the end of a turn that never came to a model call', () => {
+		const log = follow(() => 'c1');
+		emit(turn('c1', 't1').text('One.'));
+		emit(turn('c1', 't1').done());
+		emit(turn('c1', 't2').failed(true));
+		expect(log).toEqual(['text One.', 'done null', 'failed true It broke.']);
+	});
+
+	it.each([
+		['text', (t: ReturnType<typeof turn>) => t.text('New.'), 'text New.'],
+		['its end', (t: ReturnType<typeof turn>) => t.done(), 'done null']
+	])('hears a turn that began while events were lost, from %s on', (_, event, line) => {
+		const log = follow(() => 'c1');
+		emit(turn('c1', 'old').text('Old.'));
+		// The end of the old turn and the start of the new one are lost here.
+		emit({ type: 'resyncRequired', last_seq: 9 });
+		emit(event(turn('c1', 'new')));
+		expect(log).toEqual(['text Old.', 'missed', line]);
+	});
+
+	it('keeps to the new turn when an old one ends after events were lost', () => {
+		const log = follow(() => 'c1');
+		emit(turn('c1', 'old').text('Old.'));
+		emit({ type: 'resyncRequired', last_seq: 9 });
+		emit(turn('c1', 'old').step('progress'));
+		emit(turn('c1', 'new').text('New.'));
+		emit(turn('c1', 'old').failed(true));
+		emit(turn('c1', 'new').text(' More.'));
+		expect(log).toEqual([
+			'text Old.',
+			'missed',
+			'step web_search progress weather in Halifax',
+			'text New.',
+			'text  More.'
+		]);
+	});
+
+	it('hears the end of a turn under a new id when the one before never ended', () => {
+		let id = 'shell-main';
+		const log = follow(() => id);
+		emit(turn('shell-main', 't1').text('Before.'));
+		id = '42';
+		emit(turn('42', 't2').failed(false));
+		expect(log).toEqual(['text Before.', 'failed false It broke.']);
+	});
+
 	it('ends no sentence for a step that only reports progress', () => {
 		const log = follow(() => 'c1');
 		const t = turn('c1');
