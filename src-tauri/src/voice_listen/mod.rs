@@ -3,18 +3,16 @@
 //! order. Everything goes out as `voice://listen` events; audio never
 //! crosses IPC.
 
-mod resample;
-mod segmenter;
-
 use crate::audio::{
     encode_wav, open_input_stream, MicGuard, MicLock, MicUser, WHISPER_SAMPLE_RATE,
 };
 use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
 use crate::whisper::{WhisperServer, WhisperStatus};
+use haruspex_services::voice::resample::StreamResampler;
+use haruspex_services::voice::segmenter::{Segmenter, FRAME};
+use haruspex_services::voice::Detector;
 use log::{info, warn};
-use resample::StreamResampler;
-use segmenter::{Segmenter, FRAME};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, TrySendError};
@@ -204,7 +202,7 @@ impl Worker {
 
     fn run(self) {
         let mut resampler = StreamResampler::new(self.native_rate, WHISPER_SAMPLE_RATE);
-        let mut detector = earshot::Detector::default_boxed();
+        let mut detector = Detector::default_boxed();
         let mut segmenter = Segmenter::default();
         let mut pending: Vec<f32> = Vec::new();
         let mut hold_state = HoldState::new(Instant::now());

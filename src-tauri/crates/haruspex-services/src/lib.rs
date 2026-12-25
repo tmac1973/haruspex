@@ -73,6 +73,7 @@ pub mod tasks;
 pub mod toolchest;
 pub mod tts;
 pub mod video;
+pub mod voice;
 pub mod voices;
 pub mod wav;
 pub mod whisper;
