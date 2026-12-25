@@ -157,6 +157,7 @@ fn load(cache_dir: &Path, allow_download: bool) -> Result<TextEmbedding, String>
     }
     let options = TextInitOptions::new(EmbeddingModel::BGESmallENV15Q)
         .with_cache_dir(dir)
+        .with_environment(crate::onnx::environment()?)
         // Progress is reported through the consent flow's own UI, not by
         // scribbling a bar into a terminal nobody is looking at.
         .with_show_download_progress(false);

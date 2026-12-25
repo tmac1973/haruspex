@@ -9,7 +9,7 @@ use std::time::Duration;
 use haruspex_core::models::DownloadProgress;
 
 use crate::models::{
-    download_whisper, ModelManager, WhisperDownload, WHISPER_BASE, WHISPER_VIDEO,
+    download_whisper, ModelManager, SpeechDownload, WHISPER_BASE, WHISPER_VIDEO,
     WHISPER_VIDEO_MODEL,
 };
 use crate::video::binaries::{self, BinaryOverrides, Tool};
@@ -19,7 +19,7 @@ const BASE_MODEL: &str = "ggml-base.en.bin";
 
 /// The whisper file Settings → Audio → Speech model names: large-v3-turbo,
 /// or the small English model.
-fn speech_model(turbo: bool) -> (&'static str, &'static WhisperDownload) {
+fn speech_model(turbo: bool) -> (&'static str, &'static SpeechDownload) {
     if turbo {
         (WHISPER_VIDEO_MODEL, &WHISPER_VIDEO)
     } else {

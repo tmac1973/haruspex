@@ -1,6 +1,6 @@
 //! The app's models: [`haruspex_core::models`] with its downloads going
 //! through Settings → Network's proxy and reporting to a progress sink, and
-//! the whisper downloads. The app's `models` adds the Tauri commands.
+//! the speech models' downloads. The app's `models` adds the Tauri commands.
 
 pub use crate::whisper::WHISPER_VIDEO_MODEL;
 use haruspex_core::events::EventBus;
@@ -259,34 +259,41 @@ pub async fn delete_model(state: &ModelManager, filename: String) -> Result<(), 
     state.delete_model(&filename).await
 }
 
-/// A whisper.cpp download. The URL names the Hugging Face commit that holds
+/// A speech model's file. The URL names the Hugging Face commit that holds
 /// the file `sha256` describes, so a re-upload under the same name on `main`
 /// cannot make a shipped hash stale (#1649, #1654).
-pub struct WhisperDownload {
+pub struct SpeechDownload {
     pub url: &'static str,
     pub size_bytes: u64,
     pub sha256: &'static str,
 }
 
 /// Speech-to-text for the mic button.
-pub const WHISPER_BASE: WhisperDownload = WhisperDownload {
+pub const WHISPER_BASE: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
     size_bytes: 147_964_211,
     sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
 };
 
 /// The video tools' transcription model.
-pub const WHISPER_VIDEO: WhisperDownload = WhisperDownload {
+pub const WHISPER_VIDEO: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
     size_bytes: 1_624_555_275,
     sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
 };
 
 /// The speech detector the video tools run before transcribing.
-pub const WHISPER_VAD: WhisperDownload = WhisperDownload {
+pub const WHISPER_VAD: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
     size_bytes: 885_098,
     sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+};
+
+/// Tells a finished sentence from a pause ([`crate::voice::turn`]).
+pub const TURN_MODEL: SpeechDownload = SpeechDownload {
+    url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
+    size_bytes: 8_679_182,
+    sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
 };
 
 pub fn get_whisper_model_path(state: &ModelManager) -> Option<String> {
@@ -306,24 +313,56 @@ pub fn whisper_vad_model_path(state: &ModelManager) -> Option<String> {
     path.exists().then(|| path.to_string_lossy().to_string())
 }
 
+pub const TURN_MODEL_FILE: &str = "smart-turn-v3.2-cpu.onnx";
+
+pub fn voice_turn_model_path(state: &ModelManager) -> Option<String> {
+    let path = state.models_dir().join("voice").join(TURN_MODEL_FILE);
+    path.exists().then(|| path.to_string_lossy().to_string())
+}
+
+/// Download the turn detector into `<models>/voice/`, unless it is there;
+/// its path.
+pub async fn voice_turn_model_download(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+) -> Result<String, String> {
+    let labels = (
+        "Downloading the turn detector",
+        "Verifying the turn detector",
+    );
+    download_speech(models, sink, "voice", TURN_MODEL_FILE, &TURN_MODEL, labels).await
+}
+
 /// Download whisper file `name` (`d`) into `<models>/whisper/`, unless it
 /// is there; its path. `labels` name the download and its check.
 pub async fn download_whisper(
     models: &ModelManager,
     sink: ProgressSink<'_>,
     name: &str,
-    d: &WhisperDownload,
+    d: &SpeechDownload,
     labels: (&str, &str),
 ) -> Result<String, String> {
-    let whisper_dir = models.models_dir().join("whisper");
-    tokio::fs::create_dir_all(&whisper_dir)
+    download_speech(models, sink, "whisper", name, d, labels).await
+}
+
+/// [`download_whisper`], into `<models>/<folder>/`.
+async fn download_speech(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+    folder: &str,
+    name: &str,
+    d: &SpeechDownload,
+    labels: (&str, &str),
+) -> Result<String, String> {
+    let dir = models.models_dir().join(folder);
+    tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|e| format!("Failed to create whisper dir: {}", e))?;
-    let final_path = whisper_dir.join(name);
+        .map_err(|e| format!("Failed to create the {folder} models folder: {e}"))?;
+    let final_path = dir.join(name);
     if final_path.exists() {
         return Ok(final_path.to_string_lossy().to_string());
     }
-    let partial_path = whisper_dir.join(format!("{name}.partial"));
+    let partial_path = dir.join(format!("{name}.partial"));
     models.reset_cancel().await;
     models
         .download_to_partial(
@@ -343,10 +382,9 @@ pub async fn download_whisper(
 mod tests {
     use super::*;
 
-    const WHISPER_DOWNLOADS: [&WhisperDownload; 3] = [&WHISPER_BASE, &WHISPER_VIDEO, &WHISPER_VAD];
+    const SPEECH_DOWNLOADS: [&SpeechDownload; 4] =
+        [&WHISPER_BASE, &WHISPER_VIDEO, &WHISPER_VAD, &TURN_MODEL];
 
-    /// Every whisper download names the commit its hash was read from
-    /// (#1654), and saves under the name the app looks for.
     /// The window names a split model by its first part's file name.
     #[test]
     fn a_split_model_is_found_by_its_first_part() {
@@ -355,9 +393,11 @@ mod tests {
         assert_eq!(registry_id("my-import"), "my-import");
     }
 
+    /// Every speech download names the commit its hash was read from
+    /// (#1654), and saves under the name the app looks for.
     #[test]
-    fn whisper_urls_pin_a_revision() {
-        for d in WHISPER_DOWNLOADS {
+    fn speech_urls_pin_a_revision() {
+        for d in SPEECH_DOWNLOADS {
             crate::registry_check::assert_pins_a_revision(d.url);
             assert_eq!(d.sha256.len(), 64, "{}", d.url);
         }
@@ -366,15 +406,16 @@ mod tests {
             .url
             .ends_with(&format!("/{WHISPER_VIDEO_MODEL}")));
         assert!(WHISPER_VAD.url.ends_with(&format!("/{WHISPER_VAD_MODEL}")));
+        assert!(TURN_MODEL.url.ends_with(&format!("/{TURN_MODEL_FILE}")));
     }
 
-    /// Every whisper download still exists upstream at the declared size and
+    /// Every speech download still exists upstream at the declared size and
     /// hash. Network-dependent, so `#[ignore]`d: the `Model registry drift`
     /// workflow runs it nightly with `-- --ignored registry_urls`.
     #[tokio::test]
     #[ignore]
-    async fn whisper_registry_urls_resolve_at_the_declared_size() {
-        let targets: Vec<(&str, u64, &str)> = WHISPER_DOWNLOADS
+    async fn speech_registry_urls_resolve_at_the_declared_size() {
+        let targets: Vec<(&str, u64, &str)> = SPEECH_DOWNLOADS
             .iter()
             .map(|d| (d.url, d.size_bytes, d.sha256))
             .collect();

@@ -94,3 +94,12 @@ them.
 PDFs written by `fs_write_document` are built with pdfmake
 (`src/lib/documents/`), which ships Roboto in its `vfs_fonts.js`. Roboto is
 embedded, subset, in each PDF Haruspex writes.
+
+## Turn detector
+
+Voice conversation tells a finished sentence from a pause with Smart Turn v3.2,
+a model by [pipecat](https://github.com/pipecat-ai/smart-turn). Haruspex
+downloads it unmodified from <https://huggingface.co/pipecat-ai/smart-turn-v3>
+and doesn't ship it. It is under the
+[BSD 2-Clause](https://github.com/pipecat-ai/smart-turn/blob/main/LICENSE)
+licence.

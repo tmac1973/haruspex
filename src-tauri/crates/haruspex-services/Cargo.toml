@@ -28,6 +28,9 @@ iana-time-zone = "0.1.65"
 # tokenizer's regex engine, which 7.8 moved into the default features this
 # turns off: without one, `tokenizers` doesn't compile.
 fastembed = { version = "7.8", default-features = false, features = ["hf-hub", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls", "onig"] }
+# ONNX Runtime itself (`onnx`), for the models fastembed doesn't run. This has
+# to be the version fastembed asks for: two can't be linked into one binary.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std"] }
 # ONVIF cameras: WS-Security's password digest is SHA-1, and discovery sends
 # its multicast probe out of each network interface in turn.
 sha1 = "0.11.0"
@@ -81,6 +84,8 @@ rusty-s3 = "0.12"
 earshot = "1.2.2"
 # WebRTC's echo canceller in pure Rust (`voice::echo`), BSD-3-Clause.
 sonora = "0.3"
+# The spectrogram the turn detector looks at (`voice::mel`).
+rustfft = "6.4"
 
 # Lists USB webcams for Settings → Cameras (`camera::usb`): VIDIOC_QUERYCAP
 # tells a capture node from a webcam's metadata node; its controls aim a UVC

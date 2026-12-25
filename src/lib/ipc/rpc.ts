@@ -989,6 +989,12 @@ export const rpc = {
 	voice_listen_stop(): Promise<void> {
 		return callRpc<void>(IPC.voice_listen_stop);
 	},
+	voice_turn_model_download(): Promise<string> {
+		return callRpc<string>(IPC.voice_turn_model_download);
+	},
+	voice_turn_model_path(): Promise<string | null> {
+		return callRpc<string | null>(IPC.voice_turn_model_path);
+	},
 	whisper_vad_model_download(): Promise<string> {
 		return callRpc<string>(IPC.whisper_vad_model_download);
 	},

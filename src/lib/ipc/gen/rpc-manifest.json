@@ -2133,6 +2133,20 @@
       "imports": []
     },
     {
+      "name": "voice_turn_model_path",
+      "args": null,
+      "channel": null,
+      "ret": "string | null",
+      "imports": []
+    },
+    {
+      "name": "voice_turn_model_download",
+      "args": null,
+      "channel": null,
+      "ret": "string",
+      "imports": []
+    },
+    {
       "name": "start_whisper",
       "args": "StartWhisperArgs",
       "channel": null,
