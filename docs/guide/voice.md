@@ -25,7 +25,7 @@ For brainstorming or a long message, right-click the microphone button and choos
 - Say **"delete that"** to remove the last phrase it added. This works once, and only while the box still ends with that phrase. "Strike that" and "scratch that" work too, said on their own.
 - Click the microphone button, or press `Shift + F2` again, to stop.
 
-While it listens the button has a glowing ring, and a small spinner shows while a phrase is being turned into text. In the Shell tab's sidebar, "send it" waits until the assistant has finished answering. Say it again then.
+While it listens the button has a glowing ring, which spins while a phrase is being turned into text. In the Shell tab's sidebar, "send it" waits until the assistant has finished answering. Say it again then.
 
 ## When it stops or pauses by itself
 

@@ -160,6 +160,7 @@
 		class:recording
 		class:listening={mine && status === 'listening'}
 		class:paused={mine && status === 'paused'}
+		class:pending
 		class:processing={processing || downloading}
 		disabled={(disabled && !mine) || downloading}
 		aria-pressed={recording || mine}
@@ -190,7 +191,7 @@
 			</svg>
 		{/if}
 		{#if pending}
-			<span class="pending-dot" aria-label="Transcribing"></span>
+			<span class="pending-ring" aria-label="Transcribing"></span>
 		{/if}
 	</button>
 	{#if menu}
@@ -261,16 +262,19 @@
 		opacity: 0.6;
 	}
 
-	.pending-dot {
+	/* The ring itself spins while a phrase is transcribed, at any size of button. */
+	.mic-btn.pending {
+		box-shadow: none;
+		animation: none;
+	}
+
+	.pending-ring {
 		position: absolute;
-		top: -2px;
-		right: -2px;
-		width: 10px;
-		height: 10px;
+		inset: -4px;
 		border-radius: 50%;
-		border: 2px solid var(--accent);
-		border-top-color: transparent;
-		animation: spin-dot 0.8s linear infinite;
+		border: 3px solid color-mix(in srgb, var(--accent) 30%, transparent);
+		border-top-color: var(--accent);
+		animation: spin-ring 0.8s linear infinite;
 	}
 
 	.context-menu {
@@ -320,7 +324,7 @@
 		}
 	}
 
-	@keyframes spin-dot {
+	@keyframes spin-ring {
 		to {
 			transform: rotate(360deg);
 		}
