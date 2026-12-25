@@ -50,7 +50,8 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
      say nothing: the speech carries on, which shows that it wasn't heard. After three failed with no
      `Utterance` between them, say "I can't hear you now. The reason is on screen.", go `off` when
      that sentence has ended in any way, or at once when it can't be said, and leave the last `Error` in the toast.
-   - `Error` → a toast with its message; keep listening. `Held` sets and clears `held`.
+   - `Error` and `Notice` → a toast with the message; keep listening. A `Notice` says that whisper took
+     over from Nano. `Held` sets and clears `held`.
    - `Stopped { Device }` → `off`, toast "The microphone or speakers were disconnected."
    - A failed start → `off`, and a toast with the reason (a failed download, no microphone, or
      "The microphone is in use by a conversation").
@@ -58,7 +59,9 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
    message in the same chat gets a silent, normal answer.
 5. `ConversationIo.start()` does all the preparation, since a browser's host does it differently.
    `desktopIo` gets speech to text ready (`ensureSpeechReady`), then phase 02's turn model, then
-   `tts_initialize`, with the button showing "Downloading…" as now, then starts the engine.
+   `tts_initialize`, with the button showing "Downloading…" as now, then starts the engine. It drops
+   events of another `session`, since a plain `listen` hears other windows' too, and keeps those that
+   come before `voice_conversation_start` has returned the id, as `Started` can.
 6. `MicButton` takes an optional `conversationTarget`. The menu gets **Conversation** under
    **Constant listening** only when it has one, so in this phase only in Chat. One item is
    disabled while the other is on. While a conversation is on in this window, a click on any mic

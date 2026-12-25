@@ -3,7 +3,7 @@
 
 use crate::db::UserDb;
 use crate::sidecar_util::sidecar_host;
-use log::{error, warn};
+use log::error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -126,24 +126,9 @@ fn play_queued(
     use rodio::{DeviceSinkBuilder, Player};
     use std::sync::mpsc::RecvTimeoutError;
 
-    let stream = if device_name.is_empty() || device_name == "System Default" {
-        DeviceSinkBuilder::open_default_sink()
-    } else {
-        // Use rodio's re-exported cpal to get a compatible Device type
-        use rodio::cpal::traits::HostTrait;
-        let host = rodio::cpal::default_host();
-        let found = host.output_devices().ok().and_then(|devices| {
-            devices
-                .into_iter()
-                .find(|d| crate::audio::device_name(d) == device_name)
-        });
-        match found {
-            Some(device) => DeviceSinkBuilder::from_device(device).and_then(|b| b.open_stream()),
-            None => {
-                warn!("Output device '{}' not found, using default", device_name);
-                DeviceSinkBuilder::open_default_sink()
-            }
-        }
+    let stream = match crate::audio::find_output_device(device_name) {
+        Some(device) => DeviceSinkBuilder::from_device(device).and_then(|b| b.open_stream()),
+        None => DeviceSinkBuilder::open_default_sink(),
     };
 
     let stream = match stream {

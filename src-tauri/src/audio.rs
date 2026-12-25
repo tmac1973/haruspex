@@ -8,6 +8,7 @@ use std::io::Cursor;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub(crate) const WHISPER_SAMPLE_RATE: u32 = 16000;
 
@@ -19,8 +20,8 @@ const HOT_SWAP_HINT: &str =
     " (this can happen after switching a USB audio device between machines; \
      unplug and replug the device, then try again — if it persists, restart Haruspex)";
 
-/// The name the settings store for an input or output device. TTS playback
-/// matches output devices by it too (rodio re-exports this same cpal).
+/// The name the settings store for an input or output device (rodio re-exports
+/// this same cpal).
 pub(crate) fn device_name(device: &cpal::Device) -> String {
     device
         .description()
@@ -32,7 +33,7 @@ pub(crate) fn device_name(device: &cpal::Device) -> String {
 /// post-hot-swap stale state doesn't bring down the app. Does NOT catch
 /// SIGSEGV — that's libasound's plugin loader and is fundamentally
 /// uncatchable in-process.
-fn safe_cpal<F, T>(label: &str, f: F) -> Result<T, String>
+pub(crate) fn safe_cpal<F, T>(label: &str, f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String>,
 {
@@ -103,12 +104,31 @@ fn find_input_device_by_name(name: &str) -> Result<cpal::Device, String> {
     host_default_input_device()
 }
 
-/// Who has the microphone. Push-to-talk and constant listening both open
-/// it, and only one may at a time.
+/// The output device called `name`, or none for the system default: when that
+/// is what is asked for, and when `name` isn't there.
+pub(crate) fn find_output_device(name: &str) -> Option<cpal::Device> {
+    if name.is_empty() || name == "System Default" {
+        return None;
+    }
+    let found = safe_cpal("output device enumeration", || {
+        let mut devices = cpal::default_host()
+            .output_devices()
+            .map_err(|e| format!("Failed to list output devices: {e}"))?;
+        Ok(devices.find(|d| device_name(d) == name))
+    });
+    let found = found.ok().flatten();
+    if found.is_none() {
+        warn!("Output device '{name}' not found, using default");
+    }
+    found
+}
+
+/// Who has the microphone. Each of them opens it, and only one may at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MicUser {
     PushToTalk,
     Listening,
+    Conversation,
 }
 
 impl MicUser {
@@ -116,6 +136,7 @@ impl MicUser {
         match self {
             MicUser::PushToTalk => "The microphone is in use by push-to-talk",
             MicUser::Listening => "The microphone is in use by constant listening",
+            MicUser::Conversation => "The microphone is in use by a conversation",
         }
     }
 }
@@ -144,92 +165,140 @@ impl Drop for MicGuard {
     }
 }
 
-/// Open the named input device (empty for the system default) at its native
-/// config and start it. `on_mono` gets each callback's audio downmixed to
-/// mono f32 at the returned native rate; `on_error` gets stream errors.
-pub(crate) fn open_input_stream(
-    device_name_opt: Option<&str>,
-    mut on_mono: impl FnMut(&[f32]) + Send + 'static,
-    mut on_error: impl FnMut(&cpal::Error) + Send + 'static,
-) -> Result<(cpal::Stream, u32), String> {
-    // Always go through fresh enumeration — bypasses cpal's cached
-    // default-device handle which is the most likely thing to be
-    // stale after a USB hot-swap.
-    let device = find_input_device_by_name(device_name_opt.unwrap_or(""))?;
+/// Logs a stream's errors, and one that repeats at most once a second: ALSA
+/// reports a sound server that went away many thousand times a second.
+pub(crate) fn stream_error_log(
+    what: &'static str,
+) -> impl FnMut(&cpal::Error) + Clone + Send + 'static {
+    let mut last: Option<(String, Instant)> = None;
+    move |err| {
+        let text = err.to_string();
+        let repeats = |(before, at): &(String, Instant)| {
+            *before == text && at.elapsed() < Duration::from_secs(1)
+        };
+        if !last.as_ref().is_some_and(repeats) {
+            error!("{what}: {text}");
+            last = Some((text, Instant::now()));
+        }
+    }
+}
 
-    info!("Recording from: {}", device_name(&device));
+/// A microphone that was found and isn't open yet, so its rate is known
+/// before its audio needs somewhere to go.
+pub(crate) struct Microphone {
+    device: cpal::Device,
+    supported: cpal::SupportedStreamConfig,
+}
 
-    // Use the device's native config — Windows WASAPI rejects forced 16kHz mono.
-    // Wrapped in catch_unwind because cpal/alsa-rs can panic when ALSA
-    // is in a half-broken state post-hot-swap.
-    let supported = safe_cpal("default_input_config", || {
-        device
-            .default_input_config()
-            .map_err(|e| format!("No supported input config: {}", e))
-    })?;
-    let sample_format = supported.sample_format();
-    let native_rate = supported.sample_rate();
-    let channels = supported.channels() as usize;
-    let config: cpal::StreamConfig = supported.into();
+impl Microphone {
+    /// The named input device, or the system default for an empty name.
+    pub(crate) fn find(name: Option<&str>) -> Result<Self, String> {
+        // Always go through fresh enumeration — bypasses cpal's cached
+        // default-device handle which is the most likely thing to be
+        // stale after a USB hot-swap.
+        let device = find_input_device_by_name(name.unwrap_or(""))?;
 
-    info!(
-        "Input config: {} Hz, {} ch, {:?}",
-        native_rate, channels, sample_format
-    );
-
-    let err_fn = move |err: cpal::Error| {
-        error!("Audio input error: {}", err);
-        on_error(&err);
-    };
-    let mut mono: Vec<f32> = Vec::new();
-
-    macro_rules! build_stream {
-        ($t:ty) => {{
-            device.build_input_stream(
-                config,
-                move |data: &[$t], _: &cpal::InputCallbackInfo| {
-                    mono.clear();
-                    if channels <= 1 {
-                        mono.extend(data.iter().map(|s| s.to_sample::<f32>()));
-                    } else {
-                        for frame in data.chunks_exact(channels) {
-                            let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
-                            mono.push(sum / channels as f32);
-                        }
-                    }
-                    on_mono(&mono);
-                },
-                err_fn,
-                None,
-            )
-        }};
+        // Use the device's native config — Windows WASAPI rejects forced 16kHz mono.
+        // Wrapped in catch_unwind because cpal/alsa-rs can panic when ALSA
+        // is in a half-broken state post-hot-swap.
+        let supported = safe_cpal("default_input_config", || {
+            device
+                .default_input_config()
+                .map_err(|e| format!("No supported input config: {}", e))
+        })?;
+        Ok(Self { device, supported })
     }
 
-    let stream = safe_cpal("build_input_stream", || {
-        let r = match sample_format {
-            // cpal 0.18 ranks I32 and I24 above I16 when picking the
-            // default config, so every integer width has to be handled.
-            CpalSampleFormat::F32 => build_stream!(f32),
-            CpalSampleFormat::F64 => build_stream!(f64),
-            CpalSampleFormat::I8 => build_stream!(i8),
-            CpalSampleFormat::I16 => build_stream!(i16),
-            CpalSampleFormat::I24 => build_stream!(cpal::I24),
-            CpalSampleFormat::I32 => build_stream!(i32),
-            CpalSampleFormat::U8 => build_stream!(u8),
-            CpalSampleFormat::U16 => build_stream!(u16),
-            CpalSampleFormat::U32 => build_stream!(u32),
-            other => return Err(format!("Unsupported sample format: {:?}", other)),
+    /// The rate its audio comes at.
+    pub(crate) fn rate(&self) -> u32 {
+        self.supported.sample_rate()
+    }
+
+    /// Open it at its native config and start it. `on_mono` gets each
+    /// callback's audio downmixed to mono f32 at [`rate`](Self::rate);
+    /// `on_error` gets stream errors.
+    pub(crate) fn open(
+        self,
+        mut on_mono: impl FnMut(&[f32]) + Send + 'static,
+        mut on_error: impl FnMut(&cpal::Error) + Send + 'static,
+    ) -> Result<cpal::Stream, String> {
+        let Self { device, supported } = self;
+        info!("Recording from: {}", device_name(&device));
+        let sample_format = supported.sample_format();
+        let channels = supported.channels() as usize;
+        let config: cpal::StreamConfig = supported.into();
+        info!(
+            "Input config: {} Hz, {} ch, {:?}",
+            config.sample_rate, channels, sample_format
+        );
+
+        let mut log_error = stream_error_log("Audio input error");
+        let err_fn = move |err: cpal::Error| {
+            log_error(&err);
+            on_error(&err);
         };
-        r.map_err(|e| format!("Failed to build audio stream: {}{}", e, HOT_SWAP_HINT))
-    })?;
+        let mut mono: Vec<f32> = Vec::new();
 
-    safe_cpal("stream.play", || {
-        stream
-            .play()
-            .map_err(|e| format!("Failed to start audio stream: {}{}", e, HOT_SWAP_HINT))
-    })?;
+        macro_rules! build_stream {
+            ($t:ty) => {{
+                device.build_input_stream(
+                    config,
+                    move |data: &[$t], _: &cpal::InputCallbackInfo| {
+                        mono.clear();
+                        if channels <= 1 {
+                            mono.extend(data.iter().map(|s| s.to_sample::<f32>()));
+                        } else {
+                            for frame in data.chunks_exact(channels) {
+                                let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
+                                mono.push(sum / channels as f32);
+                            }
+                        }
+                        on_mono(&mono);
+                    },
+                    err_fn,
+                    None,
+                )
+            }};
+        }
 
-    Ok((stream, native_rate))
+        let stream = safe_cpal("build_input_stream", || {
+            let r = match sample_format {
+                // cpal 0.18 ranks I32 and I24 above I16 when picking the
+                // default config, so every integer width has to be handled.
+                CpalSampleFormat::F32 => build_stream!(f32),
+                CpalSampleFormat::F64 => build_stream!(f64),
+                CpalSampleFormat::I8 => build_stream!(i8),
+                CpalSampleFormat::I16 => build_stream!(i16),
+                CpalSampleFormat::I24 => build_stream!(cpal::I24),
+                CpalSampleFormat::I32 => build_stream!(i32),
+                CpalSampleFormat::U8 => build_stream!(u8),
+                CpalSampleFormat::U16 => build_stream!(u16),
+                CpalSampleFormat::U32 => build_stream!(u32),
+                other => return Err(format!("Unsupported sample format: {:?}", other)),
+            };
+            r.map_err(|e| format!("Failed to build audio stream: {}{}", e, HOT_SWAP_HINT))
+        })?;
+
+        safe_cpal("stream.play", || {
+            stream
+                .play()
+                .map_err(|e| format!("Failed to start audio stream: {}{}", e, HOT_SWAP_HINT))
+        })?;
+
+        Ok(stream)
+    }
+}
+
+/// Find a microphone, open it and start it; its rate comes with it. See
+/// [`Microphone`].
+pub(crate) fn open_input_stream(
+    device_name_opt: Option<&str>,
+    on_mono: impl FnMut(&[f32]) + Send + 'static,
+    on_error: impl FnMut(&cpal::Error) + Send + 'static,
+) -> Result<(cpal::Stream, u32), String> {
+    let mic = Microphone::find(device_name_opt)?;
+    let rate = mic.rate();
+    Ok((mic.open(on_mono, on_error)?, rate))
 }
 
 pub struct AudioRecorder {
@@ -424,6 +493,37 @@ mod tests {
         );
         drop(listening);
         assert!(lock.try_take(MicUser::PushToTalk).is_ok());
+    }
+
+    #[test]
+    fn a_conversation_and_the_other_two_keep_each_other_out() {
+        let lock = MicLock::default();
+        let refused = |user| lock.try_take(user).err();
+        let conversation = lock.try_take(MicUser::Conversation).unwrap();
+        for user in [
+            MicUser::PushToTalk,
+            MicUser::Listening,
+            MicUser::Conversation,
+        ] {
+            assert_eq!(
+                refused(user).as_deref(),
+                Some("The microphone is in use by a conversation")
+            );
+        }
+        drop(conversation);
+        for (user, message) in [
+            (
+                MicUser::PushToTalk,
+                "The microphone is in use by push-to-talk",
+            ),
+            (
+                MicUser::Listening,
+                "The microphone is in use by constant listening",
+            ),
+        ] {
+            let _held = lock.try_take(user).unwrap();
+            assert_eq!(refused(MicUser::Conversation).as_deref(), Some(message));
+        }
     }
 
     #[test]

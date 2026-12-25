@@ -577,6 +577,7 @@ fn short(event: &ConversationEvent) -> String {
         SpeechIdle { .. } => "idle".into(),
         Held { held, .. } => if *held { "held" } else { "released" }.into(),
         TakingTurns { .. } => "takes turns".into(),
+        Notice { message, .. } => format!("notice: {message}"),
         Error { message, id, .. } => format!("error {id:?}: {message}"),
         Stopped { reason, .. } => format!("stopped: {reason:?}"),
     }

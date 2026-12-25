@@ -78,6 +78,11 @@ pub enum ConversationEvent {
     TakingTurns {
         session: u32,
     },
+    /// Whisper took over from Cohere's Nano, and why.
+    Notice {
+        session: u32,
+        message: String,
+    },
     /// `id` is the sentence that couldn't be spoken, if it was one.
     Error {
         session: u32,

@@ -1222,6 +1222,41 @@ pub struct VoiceListenHoldArgs {
     pub hold: bool,
 }
 
+/// Arguments for `voice_conversation_start`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceConversationStartArgs {
+    #[ts(optional = nullable)]
+    pub device_name: Option<String>,
+    #[ts(optional = nullable)]
+    pub output_device: Option<String>,
+    pub voice: String,
+    pub speech_model: haruspex_services::stt::SpeechModel,
+    pub speech_language: String,
+    pub turn_model_path: String,
+}
+
+/// Arguments for `voice_conversation_say`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceConversationSayArgs {
+    pub id: u32,
+    pub text: String,
+}
+
+/// Arguments for `voice_conversation_hold`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceConversationHoldArgs {
+    pub hold: bool,
+}
+
 /// Arguments for `speech_to_text_ready`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1828,6 +1863,12 @@ typed_commands! {
     voice_listen_start(VoiceListenStartArgs) -> u32;
     voice_listen_stop() -> ();
     voice_listen_hold(VoiceListenHoldArgs) -> ();
+    voice_conversation_start(VoiceConversationStartArgs) -> u32;
+    voice_conversation_stop() -> ();
+    voice_conversation_say(VoiceConversationSayArgs) -> ();
+    voice_conversation_hush() -> ();
+    voice_conversation_resume() -> ();
+    voice_conversation_hold(VoiceConversationHoldArgs) -> ();
     start_recording(VoiceDeviceArgs) -> ();
     stop_recording() -> Vec<u8>;
     speech_to_text_ready(SpeechToTextReadyArgs) -> Option<String>;

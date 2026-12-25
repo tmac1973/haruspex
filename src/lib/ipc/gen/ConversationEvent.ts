@@ -28,4 +28,4 @@ own: boolean,
 /**
  * It couldn't be written down.
  */
-failed: boolean, } | { "type": "Speaking", session: number, id: number, } | { "type": "Spoken", session: number, id: number, } | { "type": "SpeechIdle", session: number, } | { "type": "Held", session: number, held: boolean, } | { "type": "TakingTurns", session: number, } | { "type": "Error", session: number, message: string, id: number | null, } | { "type": "Stopped", session: number, reason: ConversationStop, };
+failed: boolean, } | { "type": "Speaking", session: number, id: number, } | { "type": "Spoken", session: number, id: number, } | { "type": "SpeechIdle", session: number, } | { "type": "Held", session: number, held: boolean, } | { "type": "TakingTurns", session: number, } | { "type": "Notice", session: number, message: string, } | { "type": "Error", session: number, message: string, id: number | null, } | { "type": "Stopped", session: number, reason: ConversationStop, };

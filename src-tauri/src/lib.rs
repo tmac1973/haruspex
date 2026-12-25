@@ -92,6 +92,7 @@ mod test_util;
 mod toolchest;
 mod tts;
 mod video;
+mod voice_conversation;
 mod voice_listen;
 mod voices;
 mod webview_delegates;
@@ -106,6 +107,7 @@ use integrations::mcp::{McpInstaller, McpSupervisor};
 use power::PowerInhibitor;
 use server::LlamaServer;
 use shell::ShellManager;
+use tauri::webview::PageLoadEvent;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tts::TtsEngine;
 
@@ -718,6 +720,13 @@ pub fn run() {
 
             Ok(())
         })
+        // A page that reloads has forgotten the conversation it was running.
+        .on_page_load(|webview, load| {
+            if load.event() == PageLoadEvent::Started {
+                let conversations = webview.state::<voice_conversation::VoiceConversation>();
+                conversations.end_in(webview.label());
+            }
+        })
         .on_window_event(|window, event| {
             // Closing the main window in tray mode destroys the WebView cleanly
             // to free renderer memory; `RunEvent::ExitRequested` keeps the Rust
@@ -737,6 +746,10 @@ pub fn run() {
                     claims.release_window(window.label());
                     code_tools::claims::emit_changed(window.app_handle());
                 }
+                // A spoken conversation would leave the microphone open.
+                window
+                    .state::<voice_conversation::VoiceConversation>()
+                    .end_in(window.label());
                 // A preview window's folder stops being served with it.
                 if let Some(session) = preview::session_for_label(window.label()) {
                     preview::stop_session(window.app_handle(), session);
@@ -817,6 +830,7 @@ pub fn run() {
         .manage(AudioRecorder::new())
         .manage(audio::MicLock::default())
         .manage(voice_listen::VoiceListener::new())
+        .manage(voice_conversation::VoiceConversation::default())
         .manage(stt::SpeechToText::new())
         .manage(whisper::WhisperServer::video())
         .manage(camera::watcher::WatcherRegistry::default())
@@ -1253,6 +1267,12 @@ command_groups! {
         voice_listen::voice_listen_start,
         voice_listen::voice_listen_stop,
         voice_listen::voice_listen_hold,
+        voice_conversation::voice_conversation_start,
+        voice_conversation::voice_conversation_stop,
+        voice_conversation::voice_conversation_say,
+        voice_conversation::voice_conversation_hush,
+        voice_conversation::voice_conversation_resume,
+        voice_conversation::voice_conversation_hold,
         audio::stop_recording,
         audio::list_audio_input_devices,
         audio::list_audio_output_devices,

@@ -280,6 +280,29 @@ async fn after_a_second_crash_whisper_hears_the_rest() {
 }
 
 #[tokio::test]
+async fn a_conversation_is_told_once_that_whisper_took_over() {
+    let told = Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let hear = |lease| {
+        let told = told.clone();
+        ConversationSpeech::new(lease, move |notice| told.lock().unwrap().push(notice))
+    };
+    let files = [NANO[0], NANO[1], TURBO];
+    let dies = rig(&[Start::Dies, Start::Dies], &files).await;
+    let speech = hear(dies.lease(wants("en")).await.unwrap()).await;
+    for _ in 0..2 {
+        let text = speech.transcribe(sentence()).await;
+        assert_eq!(text.as_deref(), Ok("whisper heard it"));
+    }
+    assert_eq!(told.lock().unwrap().len(), 1);
+
+    // Whisper stood in from the start, which the page knows.
+    let fails = rig(&[Start::Fails], &files).await;
+    let speech = hear(fails.lease(wants("en")).await.unwrap()).await;
+    speech.transcribe(sentence()).await.unwrap();
+    assert_eq!(told.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn with_no_download_a_whisper_on_disk_hears() {
     let rig = rig(&[], &[TURBO, BASE]).await;
     let mut browser = wants("fr");

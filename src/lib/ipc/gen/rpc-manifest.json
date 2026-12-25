@@ -2066,6 +2066,54 @@
       ]
     },
     {
+      "name": "voice_conversation_start",
+      "args": "VoiceConversationStartArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "VoiceConversationStartArgs"
+      ]
+    },
+    {
+      "name": "voice_conversation_stop",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "voice_conversation_say",
+      "args": "VoiceConversationSayArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "VoiceConversationSayArgs"
+      ]
+    },
+    {
+      "name": "voice_conversation_hush",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "voice_conversation_resume",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "voice_conversation_hold",
+      "args": "VoiceConversationHoldArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "VoiceConversationHoldArgs"
+      ]
+    },
+    {
       "name": "start_recording",
       "args": "VoiceDeviceArgs",
       "channel": null,
