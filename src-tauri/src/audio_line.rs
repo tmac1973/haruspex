@@ -5,7 +5,10 @@
 use cpal::ErrorKind::{DeviceNotAvailable, HostUnavailable, StreamInvalidated};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
+/// How often to look at a device ([`Watch::is_lost`]).
+pub const LOOK: Duration = Duration::from_millis(100);
 /// A device with this many errors in a row, and no sound between them, is lost.
 const ERRORS: u32 = 10;
 /// A device is lost when no sound passed in this many looks: 5 s. A Bluetooth
@@ -41,7 +44,7 @@ impl Line {
     }
 }
 
-/// Looks at a [`Line`] ten times a second.
+/// Follows a [`Line`].
 pub struct Watch {
     line: Arc<Line>,
     sounds: u32,
@@ -57,6 +60,7 @@ impl Watch {
         }
     }
 
+    /// Ask once every [`LOOK`], or less often: each time counts as a look.
     pub fn is_lost(&mut self) -> bool {
         let sounds = self.line.sounds.load(Ordering::Relaxed);
         if sounds == self.sounds {

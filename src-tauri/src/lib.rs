@@ -14,6 +14,7 @@ mod app_windows;
 mod artifact_frame;
 mod audio;
 mod audio_cache;
+mod audio_line;
 mod background;
 mod backup_drive;
 mod backup_restore;
