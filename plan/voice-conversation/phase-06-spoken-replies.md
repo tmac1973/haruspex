@@ -32,7 +32,8 @@ spoken failure messages need.
    what you say. When the answer needs code, a table or long detail, put it after the spoken part
    and say that it is on screen. Before a tool call that takes a while, say in a few words what
    you are about to do. If you didn't catch something, ask." Phase 07 adds its own "on screen"
-   remark only when the reply was not written with this hint.
+   remark only when the reply was not written with this hint. Phase 08 adds a second wording, for
+   people who have whole replies read.
 2. Append it as the last section of the system prompt, after the summary of earlier turns that Chat,
    Shell and Code add there late (`DEEP_RESEARCH_HINT` goes in before that summary). Every turn of
    a conversation then has the same prompt, so the model server's prompt cache holds and replies
@@ -60,6 +61,8 @@ with no drift; `npm run check`, `npm run test`.
     after them. It first asks which laptops with `ask_user_question`, so phase 12 has to read that out.
   - The default 9B asks which laptops in two plain sentences. Once told, it starts with two and then
     speaks two short lists.
+  - After "on screen", the models wrote 58 to 202 more words around and below the table. So speech
+    stops where the first block starts (phase 07).
 
 ## Commit
 `feat(core): let a turn ask for a reply written to be read aloud`

@@ -19,7 +19,10 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
 - `src/lib/components/ChatView.svelte`, `src/routes/+layout.svelte`: wiring and the shortcut.
 - `src/lib/stores/chat/turnDriver.ts`, `coreDriver.ts`, `src/lib/stores/chatRun.svelte.ts`: carry `spoken`.
 - `src/lib/stores/settings/types.ts`, `defaults.ts`, `sqliteSync.ts`,
-  `src-tauri/crates/haruspex-core/src/settings/sections.rs`: `voiceConversationPreview`.
+  `src-tauri/crates/haruspex-core/src/settings/{sections.rs,personal.rs}`: `voiceConversationPreview`,
+  and `conversationReadAll`, each user's own as `ttsVoice` is.
+- `src-tauri/crates/haruspex-core/src/prompts/spoken.rs` and its callers in `chat/turn.rs`,
+  `shell/turn.rs` and `code/turn.rs`: the wording for whole replies.
 
 ## Steps
 1. `ConversationTarget`: `surface`, `key`, `sessionId()`, `label()`, `busy()`,
@@ -57,6 +60,8 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
      "The microphone is in use by a conversation").
 4. Speak a reply only when the last message in the target came from this conversation. A typed
    message in the same chat gets a silent, normal answer.
+   How much of it is spoken is phase 07's `read`: `all` when `conversationReadAll` is on, otherwise
+   `opening` or `short`.
 5. `ConversationIo.start()` does all the preparation, since a browser's host does it differently.
    `desktopIo` gets speech to text ready (`ensureSpeechReady`), then phase 02's turn model, then
    `tts_initialize`, with the button showing "Downloading…" as now, then starts the engine. It drops
@@ -79,6 +84,14 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
 12. The item and shortcut show when `import.meta.env.DEV || settings.voiceConversationPreview`.
     The setting has no control in Settings and is `false` by default. The shortcut joins
     `src/lib/shortcuts.ts` and the guide in phase 14, when users can see it.
+13. `conversationReadAll` is `false` by default, and its control comes in phase 13. When it is on, core
+    ends a spoken turn's prompt with a second wording in place of phase 06's: "The user is talking to
+    you and hears your whole reply read aloud. They may not be able to see the screen. Answer in
+    plain spoken sentences, the result first, and keep it short unless they ask for more. No
+    headings, lists, tables, links or markdown. Never say that something is on screen. When the answer
+    needs code, say in words what it does. Before a tool call that takes a while, say in a few
+    words what you are about to do. If you didn't catch something, ask." Core reads the setting
+    itself, so a request still says only `spoken: true`. The default wording stays as it is.
 
 ## Build gate
 `npm run check`, `lint`, `format:check`, `test`; `cargo test --workspace`;
@@ -92,6 +105,10 @@ a release build.
   turn that answers in plain text is spoken; a reply after a typed message
   stays silent; a missed stretch says where the answer is, once, also when the turn has ended
   meanwhile, and says nothing when no reply was awaited; `steered` that comes before `send` returns; a second utterance while working steers; stop during each state cleans up.
+- With `conversationReadAll` on, a table and a list are spoken; the prompt ends with the second wording on
+  all four surfaces, and an unspoken turn's is unchanged. One user's choice doesn't change another's.
+- By API against Tim's usual model: "compare three laptops" with it on never mentions the screen, and is
+  understood without looking. Put the reply in the PR.
 - `MicButton`: the menu, exclusivity with constant listening, the click after `TakingTurns`.
 - `voiceCapture`: push-to-talk and Shift+F2 do nothing during a conversation.
 - By hand in a dev build: ask, be answered, interrupt, change tab mid-answer, turn it off.
