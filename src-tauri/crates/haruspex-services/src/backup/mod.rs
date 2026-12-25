@@ -141,16 +141,34 @@ pub struct RestoreReport {
     pub previous: Option<PathBuf>,
 }
 
+/// The data folder's lock, held until this is dropped.
+///
+/// Dropping it unlocks the file rather than only closing it. A program being
+/// started has a copy of every open file until it runs, and on Linux and
+/// macOS a lock lasts until the last copy closes: closing ours could leave
+/// the folder locked with nobody using it.
+#[derive(Debug)]
+#[must_use = "the data folder is unlocked when this is dropped"]
+pub struct DataLock(File);
+
+impl Drop for DataLock {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlock() {
+            log::warn!("[backup] can't unlock the data folder: {e}");
+        }
+    }
+}
+
 /// Hold the data folder's lock, or say who has it. The server holds it for
 /// as long as it runs; a restore holds it while it works. A restore that was
 /// stopped in the middle is undone first.
-pub fn lock(data: &Path) -> Result<File, String> {
-    let file = try_lock(data)?;
+pub fn lock(data: &Path) -> Result<DataLock, String> {
+    let held = try_lock(data)?;
     interrupted::undo(data);
-    Ok(file)
+    Ok(held)
 }
 
-fn try_lock(data: &Path) -> Result<File, String> {
+fn try_lock(data: &Path) -> Result<DataLock, String> {
     let path = data.join(LOCK_FILE);
     let file = File::options()
         .create(true)
@@ -159,7 +177,7 @@ fn try_lock(data: &Path) -> Result<File, String> {
         .open(&path)
         .map_err(|e| format!("Can't open {}: {e}", path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(DataLock(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!(
             "Another haruspex-server is using {}. Stop it first.",
             data.display()
@@ -1271,6 +1289,18 @@ mod tests {
         let _held = lock(dst.path()).unwrap();
         let err = restore(dst.path(), &file, None).err().unwrap();
         assert!(err.contains("Stop it first"), "{err}");
+    }
+
+    /// A program another thread is starting has a copy of the lock's file
+    /// until it runs. `try_clone` makes the same kind of copy.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_starting_program_has_a_copy_of_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock(dir.path()).unwrap();
+        let _copy = held.0.try_clone().unwrap();
+        assert!(lock(dir.path()).is_err(), "held until it is dropped");
+        drop(held);
+        let _again = lock(dir.path()).unwrap();
     }
 
     #[test]

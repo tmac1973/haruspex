@@ -9,9 +9,9 @@ use haruspex_services::db::InstanceDb;
 use haruspex_services::owner::clients::Clients;
 use haruspex_services::owner::users::Users;
 
-use crate::backup::{lock, prompt_hidden, DATABASE};
+use crate::backup::{lock, prompt_hidden, DataLock, DATABASE};
 
-fn open(data: &Path) -> Result<(std::fs::File, InstanceDb), String> {
+fn open(data: &Path) -> Result<(DataLock, InstanceDb), String> {
     let held = lock(data)?;
     let db = InstanceDb::open(&data.join(DATABASE))
         .map_err(|e| format!("Can't open the database in {}: {e}", data.display()))?;
