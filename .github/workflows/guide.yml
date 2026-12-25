@@ -12,9 +12,12 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
-# The newest event carries the newest commit and labels, so it cancels the rest.
+# A new commit, or a change to `no-docs`, cancels the run before it: only the
+# newest one can be right. Any other label gets a group of its own, because it
+# changes nothing here and GitHub holds a pull request back over a cancelled run
+# of a required check, even when another run of it passed.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.label.name && github.event.label.name != 'no-docs' && github.run_id || 'newest' }}
   cancel-in-progress: true
 
 permissions:
