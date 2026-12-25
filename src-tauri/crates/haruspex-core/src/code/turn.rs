@@ -17,7 +17,7 @@ use crate::code::subtasks::SubtaskManager;
 use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::prompts::{build_code_system_prompt, CodePromptContext};
+use crate::prompts::{build_code_system_prompt, push_spoken_hint, CodePromptContext};
 use crate::settings::get_section_value;
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
 use crate::sync_util::LockExt;
@@ -193,6 +193,11 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub name_from: Option<String>,
+    /// The reply is read aloud: the turn is told to write it to be heard
+    /// (`prompts::spoken`). Absent: it isn't.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub spoken: Option<bool>,
     /// The server user the turn is for, set from the caller by the HTTP API
     /// and never read from a request: the turn's events are stamped with it.
     #[serde(skip)]
@@ -930,6 +935,7 @@ impl CodeTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(summary);
         }
+        push_spoken_hint(&mut system_prompt, req.spoken.unwrap_or(false));
         let mut messages = vec![ChatMessage::system(system_prompt)];
         messages.extend(history.messages);
         // Avoid duplicating the current user turn if caller included it in `history`.

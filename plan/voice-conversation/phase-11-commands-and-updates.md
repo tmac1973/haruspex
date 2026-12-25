@@ -3,8 +3,8 @@
 **Depends on:** 03, 07, 08, 10 · **Enables:** 12, 14, 16
 
 ## Goal
-"Stop", "hold on" and "I'm back" work, fillers don't derail a reply, and long work is never
-silent.
+"Stop", "hold on", "I'm back" and "read the rest" work, fillers don't derail a reply, and long work
+is never silent.
 
 ## Files touched
 - `src/lib/audio/conversation/phrases.ts` and test: what a phrase means.
@@ -20,6 +20,7 @@ silent.
    - Stop: "stop", "stop it", "please stop", "cancel", "cancel that".
    - Pause: "hold on", "hold on a second", "pause".
    - Resume: "i'm back", "resume", "carry on".
+   - Read on: "read the rest", "read it all", "read the whole thing".
    - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh".
    - Agreement: "ok", "okay", "right", "yeah", "yep", "sure", "got it", "i see".
 2. Stop: `hush` and discard the rest of the reply's text; when a turn runs, `cancel()` it and say
@@ -27,9 +28,10 @@ silent.
 3. Pause: `hush`, say "Okay, I'll wait.", and set `paused`. Until Resume:
    - every utterance but Resume is ignored, and one that is `interrupted` also sends `hush`;
    - nothing is spoken: no reply, remark, update, failure or phase 08 sentence. A running turn carries on.
-   Resume sends `hush` first, then says "I'm here.", then what was missed: the reply from its first
-   sentence that wasn't `Spoken`, with the 3-sentence limit, or the failure of step 8. A turn that is
-   still running then goes on being spoken as it streams.
+   Resume sends `hush` first, then says "I'm here.", then what was missed: the failure of step 8, or
+   the sentences phase 07 gave that weren't `Spoken`. Of those it says 3 and then "The rest is on
+   screen.", or all of them when whole replies are read. A turn that is still running then goes on
+   being spoken as it streams.
 4. Filler is always ignored. Agreement is ignored when it interrupted speech or while a turn runs,
    unless the last sentence spoken ends in "?", when it is an answer and is sent. An ignored
    phrase that interrupted speech sends `resume`, so speech carries on where it stopped, and the
@@ -47,6 +49,9 @@ silent.
    when a reply sentence arrives, when the user is speaking, while `held`, and while there is no
    socket.
    Outside a pause, the Resume phrases are ordinary messages.
+   Read on, outside a pause, calls phase 07's `readRest()` and isn't sent. Over speech it sends
+   `resume` first, so the rest follows what was being said. When nothing was held back, it is an
+   ordinary message.
 8. A failed turn says "Something went wrong. The details are on screen." A `cancelled` one
    says nothing, whoever cancelled it; one cancelled on screen also sends `hush`.
 
@@ -65,6 +70,8 @@ silent.
 - A two-minute video over a long turn: nothing old is spoken when it ends.
 - "Stop" says "Stopped." and nothing about a failure. The composer's Stop button silences it and
   says nothing.
+- "Read the rest" after a reply with a table: the table and what follows are spoken, and nothing is sent.
+  Said over the opening, the opening ends first. With nothing held back, it is sent.
 - "Hold on" after the first of three sentences, then "I'm back": the second and third are spoken.
 - With a fake clock and a silent turn: a remark at 3 s, updates 20, 45 and 120 s after the last
   speech each time, and the 20 s wait again after a reply sentence.

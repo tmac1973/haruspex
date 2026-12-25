@@ -82,12 +82,14 @@ pub fn core_ephemeral_cancel(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn notebook_chat_send(
     window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<ChatTurnService>>,
     external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     notebook_id: String,
     content: String,
+    spoken: Option<bool>,
     desktop: Option<DesktopTurnOptions>,
     remote: Option<bool>,
 ) -> Result<ChatTurnAck, String> {
@@ -95,7 +97,10 @@ pub async fn notebook_chat_send(
     let remote = remote.unwrap_or(false);
     service.send_notebook_turn(
         &notebook_id,
-        content,
+        haruspex_core::chat::turn::NotebookMessage {
+            content,
+            spoken: spoken.unwrap_or(false),
+        },
         None,
         external,
         host,

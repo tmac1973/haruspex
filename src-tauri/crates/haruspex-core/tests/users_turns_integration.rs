@@ -329,3 +329,33 @@ async fn asking_for_a_worktree_is_refused() {
     let all = s.ok("ann", "code_session_list", json!({})).await;
     assert_eq!(all.as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn a_page_asks_for_a_reply_to_be_read_aloud() {
+    let s = server().await;
+    let root = s.folder("ann");
+    let id = |row: Value| row["id"].as_str().unwrap().to_string();
+    let session = json!({ "root": root });
+    let session = id(s.ok("ann", "code_session_create", session).await);
+    let notebook = json!({ "title": "Laptops" });
+    let notebook = id(s.ok("ann", "notebook_create", notebook).await);
+
+    let chat = |spoken: bool| json!({ "req": { "conversationId": format!("c-{spoken}"), "content": "hi", "spoken": spoken } });
+    let code = json!({ "req": { "sessionId": session, "repoRoot": root, "content": "hi", "spoken": true } });
+    let note = json!({ "notebookId": notebook, "content": "hi", "spoken": true });
+    for (n, (cmd, args, spoken)) in [
+        ("chat_send_turn", chat(false), false),
+        ("chat_send_turn", chat(true), true),
+        ("code_send_turn", code, true),
+        ("notebook_chat_send", note, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.ok("ann", cmd, args).await;
+        let asked = s.asked(n + 1).await;
+        let system = asked[n]["messages"][0]["content"].as_str().unwrap();
+        let told = system.ends_with(haruspex_core::prompts::SPOKEN_REPLY_HINT);
+        assert_eq!(told, spoken, "{cmd}: {system}");
+    }
+}

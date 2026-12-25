@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
+use haruspex_core::chat::turn::NotebookMessage;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
 use haruspex_core::db::InstanceDb;
 use haruspex_core::events::CoreEvent;
@@ -155,6 +156,7 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
                 images: None,
                 max_iterations: None,
                 deep_research: None,
+                spoken: None,
             },
             None,
             None,
@@ -531,6 +533,7 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
             images: Some(vec!["data:image/png;base64,iVBORw0KGgo=".into()]),
             max_iterations: Some(3),
             deep_research: Some(false),
+            spoken: None,
         },
         None,
         None,
@@ -628,6 +631,7 @@ fn plain_request(conversation_id: &str, deep_research: bool) -> ChatSendTurnRequ
         images: None,
         max_iterations: None,
         deep_research: Some(deep_research),
+        spoken: None,
     }
 }
 
@@ -711,7 +715,10 @@ async fn notebook_turn(
     let ack = svc
         .send_notebook_turn(
             &nb.id,
-            "What's in here?".into(),
+            NotebookMessage {
+                content: "What's in here?".into(),
+                spoken: false,
+            },
             None,
             None,
             Default::default(),
@@ -829,6 +836,7 @@ async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
             images: None,
             max_iterations: None,
             deep_research: None,
+            spoken: None,
         },
         None,
         None,
@@ -1263,10 +1271,12 @@ async fn a_chat_turn_whose_tool_panics_still_ends_and_says_why() {
             if let CoreEvent::TurnError {
                 session_id,
                 message,
+                cancelled,
                 ..
             } = ev.event
             {
                 if session_id == "conv-boom" {
+                    assert!(!cancelled, "it failed");
                     error = Some(message);
                 }
             }

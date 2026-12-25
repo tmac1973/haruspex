@@ -35,6 +35,13 @@ pub enum InferenceError {
     Internal { message: String },
 }
 
+impl InferenceError {
+    /// Whether the request or its turn was cancelled, rather than failed.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled { .. })
+    }
+}
+
 impl std::fmt::Display for InferenceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

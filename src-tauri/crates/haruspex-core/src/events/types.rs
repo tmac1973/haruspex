@@ -94,11 +94,14 @@ pub enum CoreEvent {
         /// Boxed: the card is the largest of the events' payloads.
         subtask: Box<SubtaskCard>,
     },
-    /// A turn failed with a scrubbed error message.
+    /// A turn failed with a scrubbed error message, or was cancelled.
     TurnError {
         session_id: String,
         turn_id: String,
         message: String,
+        /// The turn was cancelled, by whoever, rather than failed. The
+        /// message can't say so: it is worded several ways.
+        cancelled: bool,
     },
     /// Token usage update reported by the inference backend.
     UsageUpdate {

@@ -45,7 +45,7 @@ set phrase said on its own, and covers that one action.
      the prompt, then the read-back.
    - The dialog stays on screen all the time.
 3. Read-backs, each text cut at 160 characters with "The rest is on screen.". Every one ends in
-   "Shall I?" or "Which one?", which are never answers:
+   "Shall I?", "Which one?" or "Which ones?", which are never answers, but for a question with no options:
    - command: "It wants to run: … Shall I?", with the first reason when there is one;
    - sandbox: "It wants to run some Python. The code is on screen. Shall I?";
    - MCP: "It wants to use <tool> from <server>. The details are on screen. Shall I?";
@@ -57,6 +57,16 @@ set phrase said on its own, and covers that one action.
    - file conflict: "<file name> already exists. I can overwrite it, keep both, or cancel. Which one?";
    - step limit: "It has taken <n> steps. I can keep going or wrap up. Which one?";
    - question: the question, "One: …, two: …", then the recommended one as "I'd pick …. Which one?"
+     When several can be picked, "You can pick several." comes before the options, and it ends in
+     "Which ones?". A question with no options is said as it is, with nothing after it.
+   With phase 08's `conversationReadAll` on, nothing is cut at 160 characters or left on screen. Before
+   "Shall I?" come the whole command with all its reasons, the Python code, the tool's arguments, the
+   memory, the skill's text, or the email's recipients, subject, text and attachment names. A
+   question's longer text is read too, and its options come with their descriptions.
+   - This text doesn't go through `stripMarkdownForTTS`, which drops code and web addresses. It is said
+     a line at a time, with the symbols a voice skips written as words ("pipe", "dash", "slash").
+   - Once all of it has been heard, any later repeat is the short one above, without its "on screen"
+     sentence. Only Repeat says all of it again.
    The first approval of a conversation, and every repeat of an approval, starts with "When I
    finish, say approve to go ahead."
 4. Phrases, which must be the whole utterance:
@@ -70,7 +80,12 @@ set phrase said on its own, and covers that one action.
    - `clean` is true, so a "don't" before it can't have been lost.
    So Haruspex can't approve by hearing itself, and nobody approves without being told what the
    action is. Python code, a tool's details, an email's text and the end of a long command are only
-   on screen, and the guide says so.
+   on screen unless whole replies are read, and the guide says so.
+   An answer to a question needs only `clean`, so it counts while the options are still being read: it
+   stops the read-back. A wrong one runs nothing by itself and can be corrected. So each is said back: "Okay,
+   <label>.", or the user's own words when they are under 60 characters, otherwise "Okay." What the user
+   says next is ordinary speech, so "no, SQLite" reaches the model as steering. A read-back that leaks
+   into the mic is the engine's to stop (`Dismissed { own: true }`), and phase 14 tests that it does.
    Every other answer needs only the last two. A no to an approval or a file conflict counts at any
    time once its first read-back has begun. When the test fails:
    - on one of the first two: the whole read-back is said again. It isn't a miss.
@@ -91,7 +106,8 @@ set phrase said on its own, and covers that one action.
    4. A no: refuse an approval, cancel a file conflict, wrap up at a step limit. At a question it is
       an ordinary answer, so it goes on to 7. Repeat: say the whole read-back again.
    5. The prompt's own phrases, under step 5.
-   6. Filler: ignored.
+   6. Filler: ignored. So is Agreement said over the read-back of a question that has options, also
+      when phase 11 step 4 would take it as an answer. Both let the read-back carry on.
    7. Anything else, Agreement included: at a question, the free-text answer, under step 5; at a step
       limit, steering, as a typed message does, and if the limit is still open after that, its
       read-back again; at an approval or file conflict, a miss.
@@ -124,15 +140,23 @@ set phrase said on its own, and covers that one action.
 ## Test plan
 - For every approval kind: approve, refuse, and a near miss ("I approve of that idea") that runs
   nothing. File conflict: each of its three answers.
+- With `conversationReadAll` on, for every approval kind: all that the dialog shows is said before "Shall
+  I?", a web address and `rm -rf build | tee log` included; "approve" said before its end runs nothing,
+  and a no at any point refuses; after a miss, the short read-back; after Repeat, all of it.
 - Nothing runs, and nothing is answered, when the engine is fed: its own read-back; the bare words
-  "approve", "keep both", "two" or "keep going" during it and 200 ms after it.
+  "approve", "keep both" or "keep going" during it and 200 ms after it.
+- At a question, "two" said over the first option, or 200 ms after "Which one?", answers it once, stops
+  the read-back and is said back. "Okay" over the first option lets it carry on. "No, SQLite" after "Okay,
+  Postgres." is sent to the model. "Yeah" over the end of a question with no options answers it. The read-back's own echo answers nothing.
+- A question that allows several says so before its options, and "one and three" picks both. One with no
+  options ends as it was written, and any words answer it.
 - Nothing runs for: "approve" after a read-back cut half way; "I won't, uh" then "approve"; a
   "don't approve" whose "don't" fell in dropped audio; "yes, do it" said before the read-back;
   a yes after a read-back that failed to synthesize.
 - "No" during the read-back refuses, also in the gap before a repeat, and the model's answer to the
   refusal is spoken. At "Should I update the docs too?" it is the answer.
-- "Neither, use Postgres" said over a question gets "Say that once more.", and answers it when said
-  again.
+- "Neither, use Postgres" said over a question answers it at once. With dropped audio inside it, it gets
+  "Say that once more.", and answers when said again.
 - After the third miss, "stop" still ends the turn, and "approve" runs it after Repeat, and after
   "hold on" and "I'm back".
 - "Approve" cut off by a video that starts runs nothing.
@@ -160,7 +184,8 @@ set phrase said on its own, and covers that one action.
 - A mail server that refuses: "It wasn't sent.", and the draft stays on screen.
 - Email: voice sends an untouched draft, also with the focus the dialog set itself, refuses once the
   user has typed or clicked in a field, and discards.
-- By hand: approve and refuse a real command in Code and in Shell.
+- By hand: approve and refuse a real command in Code and in Shell. With `conversationReadAll` on, listen
+  to a command with symbols, a ten-line Python script and an email, and write down what was heard.
 
 ## Commit
 `feat(voice): answer questions and approvals by voice`

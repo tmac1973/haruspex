@@ -18,7 +18,7 @@ use crate::chat::ActiveChatTurns;
 use crate::code::turn::{history_message, TurnHistoryMessage};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
+use crate::prompts::{build_shell_system_prompt, push_spoken_hint, ShellPromptContext};
 use crate::settings::step_limit::{step_limit, SHELL_STEP_LIMIT};
 use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
@@ -64,6 +64,11 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub project_instructions: Option<String>,
+    /// The reply is read aloud: the turn is told to write it to be heard
+    /// (`prompts::spoken`). Absent: it isn't.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub spoken: Option<bool>,
     /// The server user the turn is for, set from the caller by the HTTP API
     /// and never read from a request: the turn's events are stamped with it.
     #[serde(skip)]
@@ -401,6 +406,7 @@ impl ShellTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(summary);
         }
+        push_spoken_hint(&mut system_prompt, req.spoken.unwrap_or(false));
         let mut messages = vec![ChatMessage::system(system_prompt)];
         messages.extend(history.messages);
         let images = req.images.unwrap_or_default();

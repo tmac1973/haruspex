@@ -34,7 +34,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
   `src-tauri/crates/haruspex-core/src/settings/{sections.rs,personal.rs}`: `conversationVoice`,
   each user's own as `ttsVoice` is.
 - `src/lib/audio/pocketVoices.ts`, `src/lib/components/settings/ConversationVoiceSection.svelte`
-  and test: the choice.
+  and test: the choice, and `conversationReadAll`.
 - `src/lib/audio/conversation/desktopIo.ts`, `controller.svelte.ts` and tests: get the chosen voice
   ready, and `Stopped { Speech }`. `src-tauri/crates/haruspex-services/src/voice/events.rs`: that reason.
 - `NOTICE.md`, `scripts/fetch-licence-texts.sh`, `scripts/build-licences.mjs`, `CLAUDE.md`:
@@ -101,6 +101,8 @@ preset-only model. One running server spoke two voices in turn, with first sound
     without a copy are disabled, with the reason in the `title`. The setting is `conversationVoice`: `pocket:<name>`
     (default `pocket:alba`), `saved:<id>` or `kokoro`. A saved voice that is gone counts as the
     default.
+    Below it, a checkbox for phase 08's `conversationReadAll`: "Read whole replies aloud", with the
+    `title` "Reads tables, lists and all of what you approve, for when you can't see the screen."
 11. The section shows on the condition the **Conversation** menu item has, so it stays hidden
     until phase 14.
 
@@ -118,6 +120,8 @@ the release workflow's packages on all three systems. The PR gets the `no-docs` 
 - A wrong file given to **Add file…** is refused by its hash and not kept.
 - Deleting a saved voice removes both copies, and the setting falls back to the default. Deleting one
   that is speaking is refused.
+- "Read whole replies aloud" is reached and changed with the keyboard, and a screen reader says its name
+  and state.
 - With the network off: a conversation with a downloaded preset voice, and with a copied one.
 - By hand on the desk speakers: phase 01's room check with a Pocket TTS clip, then a conversation
   with Alba and one with a copied voice. The median from end of speech to first sound, next to

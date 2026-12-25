@@ -238,6 +238,7 @@ fn chat_request(conversation_id: &str, content: &str) -> ChatSendTurnRequest {
         images: None,
         max_iterations: None,
         deep_research: None,
+        spoken: None,
     }
 }
 

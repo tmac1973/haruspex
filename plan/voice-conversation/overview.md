@@ -26,6 +26,7 @@ and knowing when the speaker has finished.
   cancellation keeps it from hearing itself. Talk over it and it stops speaking and listens.
 - Replies in this mode are written to be heard: a few spoken sentences, with code, tables and
   long detail left on screen. Speech starts with the first finished sentence.
+- Someone who can't see the screen can have whole replies read, with a setting or by asking for it.
 - During long work you hear short updates: the model's own remarks between tool calls, or the
   current step after a quiet stretch.
 - Speech during a running turn steers it. "Stop" or "cancel that", said alone, ends the turn.
@@ -128,6 +129,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
   about half a second, and one stray phrase may be sent, before it changes to taking turns.
 - Talking over a reply silences it within 300 ms, and the first word spoken is not lost.
 - "Mm-hm" or a cough during a reply doesn't end it.
+- With whole replies read, a reply with a table and a list is understood without looking at the screen,
+  and so is everything that an approval allows.
 - When echo can't be cancelled, the conversation changes to taking turns, says so once, and
   from then on never answers itself.
 - "Stop" ends a running turn in all four places. Other speech during a turn reaches the model
@@ -147,8 +150,13 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
   speaking over it stops it.
 - **End of your turn** → a small local model judges whether the thought is finished; an
   unfinished one waits longer, then sends after a few seconds of silence.
-- **What is spoken** → the reply is written for speech and read in full, without code blocks,
-  starting with the first sentence.
+- **What is spoken** → the reply is written for speech. The voice starts with its first sentence and
+  stops at the first table, code block, heading or list; the rest is on screen. Changed on 2026-12-25:
+  it was "read in full, without code blocks", but in phase 06's live check the models wrote up to 202
+  more words after saying that the details are on screen.
+- **Hearing the whole reply** → a setting, off by default, for anyone who can't see the screen. All of
+  the reply is read, tables too, and the model is told not to point at the screen. Code isn't read out:
+  the voice says that it is there and how long it is. "Read the rest" does the same for one reply.
 - **While it works** → short updates: the model's remarks between tool calls, or the current
   step when it has been quiet.
 - **Speech during a turn** → steers it; "stop" or "cancel that" alone cancels it; talking over
@@ -158,6 +166,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **Questions and approvals** → voice answers all of them. Two exceptions follow from how they
   work: trusting a repository is a lasting grant, so it stays a click, and an email drafted from
   a browser opens in the desktop window, so it is answered there.
+- **Answering while a question is still being read** → the answer counts and is said back ("Okay,
+  Postgres."). An approval never counts then. Decided on 2026-12-25.
 - **What a spoken approval needs** → a read-back, then a set phrase said on its own; one action
   only, and "always allow" stays a click.
 - **Notebooks** → the chat panel gets the mic button with all three modes; cards don't.
@@ -187,7 +197,9 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **How it ships** → one PR per phase. The menu item stays behind a hidden setting until the
   desktop version passes the speaker test, then the browser follows.
 - **What a spoken approval doesn't read out** → Python code, a tool's details, an email's text and the
-  end of a long command are only on screen, and Haruspex says so.
+  end of a long command are only on screen, and Haruspex says so. With whole replies read, all of it is
+  read out before it asks, Python code too, so nobody approves what they can't know. Decided on
+  2026-12-25.
 - **"Override"** → counts as "overwrite" at a file conflict, because the speech models tried often
   confuse the two.
 - **Voice input's models** → whisper base.en leaves the list and its users move to Nano; the video tools

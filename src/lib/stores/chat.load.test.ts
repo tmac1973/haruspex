@@ -59,7 +59,13 @@ beforeEach(async () => {
 				).req;
 				db[conversationId].push(row('user', content));
 				setTimeout(() =>
-					emit({ type: 'turnError', session_id: conversationId, turn_id: 't', message: 'refused' })
+					emit({
+						type: 'turnError',
+						session_id: conversationId,
+						turn_id: 't',
+						message: 'refused',
+						cancelled: false
+					})
 				);
 				return { conversationId, turnId: 't' };
 			}

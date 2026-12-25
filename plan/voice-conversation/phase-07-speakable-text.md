@@ -4,7 +4,7 @@
 
 ## Goal
 Turn a reply into sentences to speak while it is still streaming: first sentence out as soon as
-it is finished, no code, no tables read cell by cell, no reasoning.
+it is finished, no reasoning, and by default nothing of what is meant for the screen.
 
 ## Files touched
 - `src/lib/audio/conversation/speechFeed.ts` and `speechFeed.test.ts`: `SpeechFeed`.
@@ -13,22 +13,31 @@ it is finished, no code, no tables read cell by cell, no reasoning.
   `failed { cancelled }`.
 
 ## Steps
-1. `SpeechFeed` has `push(delta)`, `roundEnd()`, `finish()` and `onSentence(text)`.
+1. `SpeechFeed` has `push(delta)`, `roundEnd()`, `finish()`, `readRest()` and `onSentence(text)`.
    - Drop `<think>` text with `splitThinkChannels` from `#lib/markdown.ts`.
-   - Hold back an open fence, table or list item until it closes, then pass finished blocks
-     through `stripMarkdownForTTS`.
+   - A *block* is a table, a code block, a heading or a list. Hold a line back until it is known
+     whether it starts one. Pass what is spoken through `stripMarkdownForTTS`, a block only once it,
+     or its list item, has closed.
    - A sentence ends at `.`, `!`, `?` or `…` followed by white space, or at the end of a
      paragraph or list item. Not after "e.g.", "i.e.", "etc.", "vs.", "Mr.", "Mrs.", "Ms.",
      "Dr." or "St.". Numbers and versions such as 0.3.4 have no space after the dot.
    - Under 12 characters joins the next sentence, unless it is all there is.
-   - Code blocks and tables are silent. With a `limit`, the first of each becomes "There's code
-     on screen." or "There's a table on screen.". Without one, the reply was written with phase
-     06's hint, which already says so. A reply that ends with nothing spoken but a block says
-     "It's on screen."
-2. `new SpeechFeed({ limit })`: `null` for a reply to a spoken turn. For any other reply the
-   conversation reads (one steered by voice, or one that follows a finished background
-   command), `limit` is 3 sentences in each
-   round, so remarks don't use up the answer's, then "The rest is on screen."
+2. `new SpeechFeed({ read })` says how much is spoken. Each round starts afresh, so a list in a
+   remark doesn't silence the answer.
+   - `opening`, for a reply to a spoken turn: speech ends where the first block after a spoken
+     sentence starts, and nothing after it is spoken. A block before the first sentence is passed
+     over. No remark is added, since phase 06's hint has the model say that the rest is on screen.
+   - `short`, for any other reply the conversation reads (one steered by voice, or one that follows
+     a finished background command): 3 sentences, so remarks don't use up the answer's, then "The
+     rest is on screen." Code blocks and tables are silent, and the first of each becomes "There's
+     code on screen." or "There's a table on screen."
+   - `all`, for every reply when whole replies are read (phase 08's `conversationReadAll`): no limit.
+     Headings and list items are sentences, and tables are read by column, as F3 reads them. A code
+     block becomes "There are 12 lines of code here."
+   - In `opening` and `short`, a reply whose last round has a block and no sentence says "It's on
+     screen."
+   - `readRest()` speaks what the current or last reply held back, as `all` does, and then what still
+     streams in. It returns false when nothing was held back.
 3. `turnEvents(sessionId: () => string, handlers)` asks for the id on each event, because a Shell
    tab's id changes when its terminal starts. It uses `registerCoreEventListener`: `tokenDelta` (skipping
    `provisional`), `toolRoundStart`, `toolStep`, `steeringTaken`, `turnComplete`, `turnError`. All four surfaces
@@ -45,10 +54,18 @@ it is finished, no code, no tables read cell by cell, no reasoning.
 - A Shell id that changes mid-conversation still matches.
 - The same reply gives the same sentences whether it arrives whole, by word or by character.
 - "Use version 0.3.4. It fixes that." is two sentences; "e.g. this one" is not split.
-- A fence split across deltas is never spoken; two tables give one remark with a limit and none without.
+- A fence split across deltas is never spoken; two tables give one remark in `short` and none in
+  `opening`.
+- `opening`, on the three replies of phase 06's live check: speech ends before the table or the list. A
+  heading first and then a sentence: the sentence is spoken. Only a list: "It's on screen." A list in a
+  remark: the answer after it is still spoken.
+- `all`, on the same replies: every sentence, list item and table cell is spoken once, and code gives its
+  length only.
+- `readRest()` after `opening` or `short` gives what was held back, once, also while the reply still
+  streams.
 - Text before a tool call is spoken as the tool starts, even with no full stop.
-- With a limit of 3, a ten-sentence answer gives three and the closing remark, also after three
-  remarks in earlier rounds.
+- In `short`, a ten-sentence answer gives three and the closing remark, also after three remarks in
+  earlier rounds.
 - Events of another session are ignored.
 - A resync gives one `missed`.
 

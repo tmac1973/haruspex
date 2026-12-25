@@ -26,7 +26,8 @@ during a turn steering it everywhere.
 5. A Code session or Shell tab whose folder is missing, or which is closed, refuses to start with the
    composer's own reason. Closing it during a conversation ends the conversation.
 6. When a background command finishes and the session starts a turn by itself, speak that reply
-   with the 3-sentence limit if the last message from the user was spoken.
+   if the last message from the user was spoken: in `short`, or in `all` when whole replies are read
+   (phase 07).
 7. For a session, chat or notebook on another computer (`peer`), the menu item is disabled:
    `title` "Conversation works with this computer's sessions."
 8. In a detached Code or Shell window the conversation belongs to that window. Starting a second

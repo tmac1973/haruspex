@@ -3,6 +3,10 @@ import type { DesktopTurnOptions } from "./DesktopTurnOptions";
 
 export type NotebookChatSendArgs = { notebookId: string, content: string, 
 /**
+ * The reply is read aloud (`ChatSendTurnRequest.spoken`).
+ */
+spoken?: boolean | null, 
+/**
  * What only a Desktop window sends with its turn.
  */
 desktop?: DesktopTurnOptions | null, 
