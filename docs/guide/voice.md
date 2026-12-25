@@ -1,11 +1,11 @@
 ---
 title: Voice input
-description: Talking to the assistant instead of typing, push-to-talk, dictating with constant listening, the "send it" and "delete that" commands, and picking the speech model.
+description: Talking to the assistant instead of typing, push-to-talk, dictating with constant listening, the "send it" and "delete that" commands, and picking the speech model and spoken language.
 ---
 
 # Voice input
 
-Haruspex turns speech into text with whisper, on your computer. Nothing you say leaves it. The first time, the speech model is downloaded.
+Haruspex turns speech into text with Cohere Nano, a small speech model that runs on your computer's processor. Nothing you say leaves it. The first time, the model is downloaded (about 470 MB).
 
 Voice input works in the Chat tab, the Shell tab's assistant sidebar and the Code tab.
 
@@ -37,10 +37,20 @@ While it listens the button has a glowing ring, and a small spinner shows while 
 
 Settings → Audio → **Speech model**:
 
-- **Fast** (base.en): quick, about 140 MB, English only.
-- **Accurate** (large-v3-turbo): understands more languages and long dictation better. It is a 1.6 GB download, shared with the video tools.
+- **Cohere Nano (14 languages)**: the default. It needs no graphics card memory.
+- **Whisper large-v3-turbo (about 99 languages)**: for a language Nano doesn't know. It is a 1.6 GB download, shared with the video tools, runs on the graphics card, and finds out the language itself.
+
+A change counts from the next time you press the microphone. The model starts when you first speak and stops five minutes after you last used it.
 
 Settings → Audio → **Audio input (microphone)** picks the microphone. Silence comes back as nothing rather than as made-up words.
+
+## Speak another language
+
+With Cohere Nano, Settings → Audio → **Spoken language** names the language you speak: English (the default), Arabic, Chinese, Dutch, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish or Vietnamese. Naming it helps with short phrases. **Detect** finds it out from each phrase, for when you switch between languages. "Send it" and "delete that" are English only.
+
+## A message says voice input uses Whisper
+
+When Cohere Nano can't be downloaded or can't start, voice input uses a whisper model you already have, and a message says so once. It goes back to Nano by itself. For another language than English, only large-v3-turbo stands in.
 
 ## What it doesn't do
 

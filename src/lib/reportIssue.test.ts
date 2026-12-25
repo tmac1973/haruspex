@@ -53,7 +53,7 @@ describe('reportIssue', () => {
 						appimage: false,
 						app_log: [],
 						llama_log: [],
-						whisper_log: [],
+						speech_log: [],
 						tts_log: [],
 						crash_log: [],
 						image_engine_log: [],

@@ -239,7 +239,9 @@ impl WhisperServer {
         clear_logs(&self.log_buffer).await;
     }
 
-    pub async fn transcribe(&self, audio_data: Vec<u8>) -> Result<String, String> {
+    /// What a WAV says. `language` is `auto` or a code: with none,
+    /// whisper-server takes everything for English.
+    pub async fn transcribe(&self, audio_data: Vec<u8>, language: &str) -> Result<String, String> {
         require_ready(&self.status, "Whisper server is not ready").await?;
 
         let client = http_client(Duration::from_secs(30));
@@ -249,7 +251,9 @@ impl WhisperServer {
             .mime_str("audio/wav")
             .map_err(|e| format!("Multipart error: {}", e))?;
 
-        let form = reqwest::multipart::Form::new().part("file", part);
+        let form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("language", language.to_string());
 
         let resp = client
             .post(format!("{}/inference", base_url(self.port)))
@@ -279,6 +283,15 @@ impl WhisperServer {
 
         // Fallback: return raw body trimmed
         Ok(body.trim().to_string())
+    }
+
+    /// A server the test answers for on `port`, already up with `model`.
+    #[cfg(test)]
+    pub(crate) fn stand_in(port: u16, model: &std::path::Path) -> Self {
+        let mut server = Self::on(port, "whisper-stand-in");
+        server.status = Arc::new(Mutex::new(WhisperStatus::Ready));
+        server.started_with = Mutex::new(Some((model.to_string_lossy().into_owned(), None)));
+        server
     }
 
     /// Treat a server the test started itself as this one, once it answers.

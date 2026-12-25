@@ -98,7 +98,8 @@ Voice input and spoken replies.
 - **Speech engine**: Kokoro, on this computer. **llama.cpp server** speaks through a llama-server v0.8.0 or newer, or llama-toolchest, with an address, key and speech model; reading answers aloud stays on Kokoro.
 - **Saved voices**: none. **Add from file…** saves a reference clip once you tick that it is your voice or one you may use.
 - **Audio output (TTS playback)** and **Audio input (microphone)**: pick a device.
-- **Speech model**: Fast (base.en, English only). Accurate (large-v3-turbo) understands more languages and long dictation better; it is a 1.6 GB download shared with the video tools.
+- **Speech model**: Cohere Nano (14 languages). Whisper large-v3-turbo knows about 99; it is a 1.6 GB download shared with the video tools.
+- **Spoken language**: English. What Cohere Nano expects; **Detect** finds it out.
 
 See the `chat` and `speech` pages.
 

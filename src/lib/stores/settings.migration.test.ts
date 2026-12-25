@@ -188,3 +188,19 @@ describe('moving the old remote fields into saved servers', () => {
 		expect(inf.remoteServers[0].models.m).toMatchObject(facts(4096, null));
 	});
 });
+
+describe('the speech model', () => {
+	it('is Nano for the old default, and whisper for whoever chose large-v3-turbo', async () => {
+		const read = async (stored: Record<string, unknown>) => {
+			const { speechModel, speechLanguage } = (await load(stored)).getSettings();
+			return [speechModel, speechLanguage];
+		};
+		expect(await read({ speechModel: 'base.en' })).toEqual(['nano', 'en']);
+		expect(await read({ theme: 'dark' })).toEqual(['nano', 'en']);
+		expect(await read({ speechModel: 'large-v3-turbo', speechLanguage: 'auto' })).toEqual([
+			'large-v3-turbo',
+			'auto'
+		]);
+		expect(await read({ speechModel: 'nano', speechLanguage: 'tlh' })).toEqual(['nano', 'en']);
+	});
+});

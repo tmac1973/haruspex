@@ -287,7 +287,7 @@
 				class="detail"
 				title="Transcribes footage for cutting by speech, chapters and captions. Voice input keeps its own model."
 			>
-				{turbo ? 'whisper large-v3-turbo' : 'whisper base.en (voice input’s)'}
+				{turbo ? 'whisper large-v3-turbo' : 'whisper base.en'}
 			</span>
 			{#if turbo && isTauriRuntime()}
 				<button class="btn" type="button" onclick={() => void deleteTurbo()}>Delete</button>

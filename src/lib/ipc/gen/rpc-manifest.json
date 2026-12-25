@@ -2042,11 +2042,11 @@
     },
     {
       "name": "voice_listen_start",
-      "args": "VoiceDeviceArgs",
+      "args": "VoiceListenStartArgs",
       "channel": null,
       "ret": "number",
       "imports": [
-        "VoiceDeviceArgs"
+        "VoiceListenStartArgs"
       ]
     },
     {
@@ -2082,27 +2082,23 @@
       "imports": []
     },
     {
-      "name": "transcribe_audio",
-      "args": "TranscribeAudioArgs",
+      "name": "speech_to_text_ready",
+      "args": "SpeechToTextReadyArgs",
       "channel": null,
-      "ret": "string",
+      "ret": "string | null",
       "imports": [
-        "TranscribeAudioArgs"
+        "SpeechToTextReadyArgs"
       ]
     },
     {
-      "name": "get_whisper_model_path",
-      "args": null,
+      "name": "speech_to_text_transcribe",
+      "args": "SpeechToTextTranscribeArgs",
       "channel": null,
-      "ret": "string | null",
-      "imports": []
-    },
-    {
-      "name": "download_whisper_model",
-      "args": null,
-      "channel": null,
-      "ret": "string",
-      "imports": []
+      "ret": "Heard",
+      "imports": [
+        "Heard",
+        "SpeechToTextTranscribeArgs"
+      ]
     },
     {
       "name": "whisper_video_model_path",
@@ -2113,20 +2109,6 @@
     },
     {
       "name": "whisper_video_model_download",
-      "args": null,
-      "channel": null,
-      "ret": "string",
-      "imports": []
-    },
-    {
-      "name": "whisper_vad_model_path",
-      "args": null,
-      "channel": null,
-      "ret": "string | null",
-      "imports": []
-    },
-    {
-      "name": "whisper_vad_model_download",
       "args": null,
       "channel": null,
       "ret": "string",
@@ -2145,24 +2127,6 @@
       "channel": null,
       "ret": "string",
       "imports": []
-    },
-    {
-      "name": "start_whisper",
-      "args": "StartWhisperArgs",
-      "channel": null,
-      "ret": "void",
-      "imports": [
-        "StartWhisperArgs"
-      ]
-    },
-    {
-      "name": "get_whisper_status",
-      "args": null,
-      "channel": null,
-      "ret": "SidecarStatus",
-      "imports": [
-        "SidecarStatus"
-      ]
     },
     {
       "name": "get_app_logs",
@@ -2186,7 +2150,7 @@
       "imports": []
     },
     {
-      "name": "get_whisper_logs",
+      "name": "speech_to_text_logs",
       "args": null,
       "channel": null,
       "ret": "Array<string>",
@@ -2235,7 +2199,7 @@
       "imports": []
     },
     {
-      "name": "clear_whisper_logs",
+      "name": "speech_to_text_clear_logs",
       "args": null,
       "channel": null,
       "ret": "void",

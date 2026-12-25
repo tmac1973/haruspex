@@ -310,7 +310,7 @@ fn args_for_log(args: &[String], extra: &[String]) -> Vec<String> {
 /// Environment variable llama-server reads its `--api-key` from. The key goes
 /// in the environment rather than argv because `/proc/<pid>/cmdline` is
 /// readable by every user on the machine; `environ` is not.
-const API_KEY_ENV: &str = "LLAMA_API_KEY";
+pub(crate) const API_KEY_ENV: &str = "LLAMA_API_KEY";
 
 /// The key llama-server demands on every request but `/health`, made fresh
 /// for each run of the app. Without it, any web page open in the user's
@@ -342,7 +342,7 @@ pub const NO_PAGE_ORIGIN: &str = "haruspex-no-page://none";
 /// won't do: it only admits same-origin pages, so it refuses `tauri://`. `Authorization` is listed by name
 /// because a `*` in `Access-Control-Allow-Headers` never covers it, and
 /// nothing here uses cookies, so credentials are off.
-fn cors_args(origin: Option<&str>) -> Vec<String> {
+pub(crate) fn cors_args(origin: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(origin) = origin {
         args.push("--cors-origins".to_string());

@@ -1191,7 +1191,7 @@ pub struct FsDownloadUrlArgs {
     pub overwrite: Option<bool>,
 }
 
-/// Arguments for `voice_listen_start` and `start_recording`.
+/// Arguments for `start_recording`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -1199,6 +1199,18 @@ pub struct FsDownloadUrlArgs {
 pub struct VoiceDeviceArgs {
     #[ts(optional = nullable)]
     pub device_name: Option<String>,
+}
+
+/// Arguments for `voice_listen_start`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct VoiceListenStartArgs {
+    #[ts(optional = nullable)]
+    pub device_name: Option<String>,
+    pub model: haruspex_services::stt::SpeechModel,
+    pub language: String,
 }
 
 /// Arguments for `voice_listen_hold`.
@@ -1210,24 +1222,25 @@ pub struct VoiceListenHoldArgs {
     pub hold: bool,
 }
 
-/// Arguments for `transcribe_audio`.
+/// Arguments for `speech_to_text_ready`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
-pub struct TranscribeAudioArgs {
-    pub audio: Vec<u8>,
+pub struct SpeechToTextReadyArgs {
+    pub model: haruspex_services::stt::SpeechModel,
+    pub language: String,
 }
 
-/// Arguments for `start_whisper`.
+/// Arguments for `speech_to_text_transcribe`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
-pub struct StartWhisperArgs {
-    pub model_path: String,
-    #[ts(optional = nullable)]
-    pub vad_model_path: Option<String>,
+pub struct SpeechToTextTranscribeArgs {
+    pub audio: Vec<u8>,
+    pub model: haruspex_services::stt::SpeechModel,
+    pub language: String,
 }
 
 /// Declare typed Tauri commands for `rpc-manifest.json` generation.
@@ -1812,33 +1825,28 @@ typed_commands! {
     fs_edit_text_absolute(FsEditTextAbsoluteArgs) -> haruspex_services::fs_tools::fuzzy::EditResult;
     fs_edit_text(FsEditTextArgs) -> haruspex_services::fs_tools::fuzzy::EditResult;
     fs_download_url(FsDownloadUrlArgs) -> String;
-    voice_listen_start(VoiceDeviceArgs) -> u32;
+    voice_listen_start(VoiceListenStartArgs) -> u32;
     voice_listen_stop() -> ();
     voice_listen_hold(VoiceListenHoldArgs) -> ();
     start_recording(VoiceDeviceArgs) -> ();
     stop_recording() -> Vec<u8>;
-    transcribe_audio(TranscribeAudioArgs) -> String;
-    get_whisper_model_path() -> Option<String>;
-    download_whisper_model() -> String;
+    speech_to_text_ready(SpeechToTextReadyArgs) -> Option<String>;
+    speech_to_text_transcribe(SpeechToTextTranscribeArgs) -> haruspex_services::stt::Heard;
     whisper_video_model_path() -> Option<String>;
     whisper_video_model_download() -> String;
-    whisper_vad_model_path() -> Option<String>;
-    whisper_vad_model_download() -> String;
     voice_turn_model_path() -> Option<String>;
     voice_turn_model_download() -> String;
-    start_whisper(StartWhisperArgs) -> ();
-    get_whisper_status() -> haruspex_services::sidecar_util::SidecarStatus;
     get_app_logs() -> Vec<String>;
     get_server_logs() -> Vec<String>;
     get_tts_logs() -> Vec<String>;
-    get_whisper_logs() -> Vec<String>;
+    speech_to_text_logs() -> Vec<String>;
     whisper_video_logs() -> Vec<String>;
     image_engine_logs() -> Vec<String>;
     comfy_logs() -> Vec<String>;
     clear_app_logs() -> ();
     clear_server_logs() -> ();
     clear_tts_logs() -> ();
-    clear_whisper_logs() -> ();
+    speech_to_text_clear_logs() -> ();
     whisper_video_clear_logs() -> ();
     image_engine_clear_logs() -> ();
     comfy_clear_logs() -> ();

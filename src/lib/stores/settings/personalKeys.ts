@@ -32,6 +32,7 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'ttsVoice',
 	'audioOutputDevice',
 	'audioInputDevice',
+	'speechLanguage',
 	'codeCustomSystemPrompt',
 	'skills',
 	'codeHelpers',

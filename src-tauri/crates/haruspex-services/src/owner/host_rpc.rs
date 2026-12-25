@@ -47,7 +47,6 @@ use crate::proxy::WebHandles;
 use crate::server::LlamaServer;
 use crate::tasks::BackgroundTasks;
 use crate::video::binaries::BinaryOverrides;
-use crate::whisper::WhisperServer;
 use haruspex_core::rpc_args::{parse, to_json};
 
 /// What the host RPC commands run on: the services a desktop app or a
@@ -62,7 +61,8 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     fn llama_host(&self) -> crate::server::Host;
     fn image_engine(&self) -> &ImageEngine;
     fn engine_host(&self) -> EngineHost;
-    fn whisper(&self) -> &WhisperServer;
+    /// What hears voice input.
+    fn speech_to_text(&self) -> &crate::stt::SpeechToText;
     fn web(&self) -> &WebHandles;
     fn mcp(&self) -> &McpSupervisor;
     /// Installs MCP servers, one at a time, with a cancel.
@@ -278,9 +278,11 @@ struct VoiceAddUpload {
 #[serde(rename_all = "camelCase")]
 struct VoiceTranscribeUpload {
     upload: String,
-    /// Settings → Audio → Speech model is large-v3-turbo.
+    /// Settings → Audio → Speech model, and the caller's own Spoken language.
     #[serde(default)]
-    turbo: bool,
+    model: crate::stt::SpeechModel,
+    #[serde(default)]
+    language: String,
 }
 
 #[derive(Deserialize)]
@@ -748,7 +750,7 @@ fn tasks(env: &dyn HostRpcEnv) -> Result<&BackgroundTasks, String> {
 
 /// Settings → Network's proxy as stored: what a download a browser asks for
 /// goes through, never one the browser names.
-fn stored_proxy(db: &InstanceDb) -> Option<crate::proxy::ProxyConfig> {
+pub fn stored_proxy(db: &InstanceDb) -> Option<crate::proxy::ProxyConfig> {
     crate::host_tools::media::setting(db, "proxy").and_then(|v| serde_json::from_value(v).ok())
 }
 
@@ -1172,18 +1174,26 @@ async fn call(
         "voice_transcribe_upload" => {
             let a: VoiceTranscribeUpload = parse(args)?;
             let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
+            e.models().set_proxy(stored_proxy(db)).await;
             let progress = e.progress();
-            let text = crate::dictation::transcribe_clip(
-                &e.media_host().transcriber,
-                e.models(),
-                &*progress,
+            let heard = crate::dictation::transcribe_clip(
+                e.speech_to_text(),
+                &crate::stt::SpeechHost {
+                    transcriber: &e.media_host().transcriber,
+                    models: e.models(),
+                    progress: &*progress,
+                },
                 &stored_overrides(db),
                 &path,
-                a.turbo,
+                crate::stt::Wants {
+                    model: a.model,
+                    language: a.language,
+                    mic: crate::stt::Mic::Browser,
+                },
             )
             .await;
             let _ = std::fs::remove_file(&path);
-            to_json(text?)
+            to_json(heard?)
         }
         "notebook_links_check" => {
             let a: LinksCheck = parse(args)?;
@@ -1231,7 +1241,7 @@ async fn call(
                 env!("CARGO_PKG_VERSION"),
                 e.llama(),
                 e.image_engine(),
-                e.whisper(),
+                e.speech_to_text().logs(&e.media_host().transcriber).await,
                 e.media_host().koko.get_logs().await,
                 e.web(),
                 db,

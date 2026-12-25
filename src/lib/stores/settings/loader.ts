@@ -5,6 +5,7 @@ import type { PeerConfig } from '#lib/ipc/gen/PeerConfig.ts';
 import type { ProxyConfig } from '#lib/ipc/gen/ProxyConfig.ts';
 import type { ToolChoice } from '#lib/ipc/gen/ToolChoice.ts';
 import type { OpenRouterModel } from '#lib/openrouter.ts';
+import { speechLanguage, speechModel } from '#lib/audio/speechChoice.ts';
 import { normalizeAlertConfig, normalizeCameraAlerts } from '#lib/camera/alertConfig.ts';
 import { imageModelsFromFields, type LegacyImageFields } from '#lib/image/fields.ts';
 import {
@@ -328,6 +329,8 @@ function loadMediaAndCollections(
 		codeHelperConfig: jsonRecord(rest.codeHelperConfig),
 		cameras: storedCameras(rest.cameras),
 		cameraAlerts: normalizeCameraAlerts(rest.cameraAlerts),
+		speechModel: speechModel(rest.speechModel),
+		speechLanguage: speechLanguage(rest.speechLanguage),
 		videoFfmpegChoice: storedFfmpegChoice(rest),
 		videoMeltChoice: storedMeltChoice(rest),
 		videoEditor: (rest.videoEditor === 'kdenlive' ? 'kdenlive' : 'shotcut') as

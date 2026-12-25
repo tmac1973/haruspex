@@ -84,7 +84,7 @@ Settings → API keys marks a key the secret store has lost. Type it in again th
 
 ## Find the logs
 
-Click the terminal icon in the toolbar (tooltip "Sidecar Logs"). It lists Haruspex's logs (App, Debug, Tools, search Stats), the servers (LLM, TTS, Whisper, Video whisper, Image, MCP) and Crashes. Each has **Copy all**; on Debug and Tools, **All chats** narrows it to one chat.
+Click the terminal icon in the toolbar (tooltip "Sidecar Logs"). It lists Haruspex's logs (App, Debug, Tools, search Stats), the servers (LLM, TTS, Speech, Video whisper, Image, MCP) and Crashes. Each has **Copy all**; on Debug and Tools, **All chats** narrows it to one chat.
 
 ## Report a bug
 

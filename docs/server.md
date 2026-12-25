@@ -201,8 +201,9 @@ line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
 ### The GPU
 
 llama-server, whisper-server and sd-server use the GPU through Vulkan. The
-image has Mesa's drivers, for AMD and Intel GPUs. `--device /dev/dri`
-passes the GPU in, and the two `--group-add` flags let the `haruspex` user
+second llama-server, which hears voice input, runs on the CPU. The image has
+Mesa's drivers, for AMD and Intel GPUs. `--device /dev/dri` passes the GPU
+in, and the two `--group-add` flags let the `haruspex` user
 open it. Give the groups as the host's numbers, as above: the image's group
 numbers aren't the host's. With rootless Podman, use
 `--group-add keep-groups` in their place. Without the GPU everything runs on
@@ -359,9 +360,10 @@ server on the same host, use `host.docker.internal` (add
 `--add-host=host.docker.internal:host-gateway` on Linux) or, with Podman,
 `host.containers.internal`.
 
-Whisper and koko still run in the server for voice input and reading
-aloud, on the CPU when there is no GPU. Image generation is off until Settings → Image generation picks a
-backend, and ComfyUI, Lemonade and llama-toolchest are all servers of your
+The speech model (Cohere Nano, port 8769) and koko still run in the server
+for voice input and reading aloud, on the CPU. Whisper runs there for the
+video tools and cameras, on the CPU when there is no GPU. Image generation
+is off until Settings → Image generation picks a backend, and ComfyUI, Lemonade and llama-toolchest are all servers of your
 own too.
 
 ## Use your own certificate, or a reverse proxy

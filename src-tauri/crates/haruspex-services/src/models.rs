@@ -268,25 +268,42 @@ pub struct SpeechDownload {
     pub sha256: &'static str,
 }
 
-/// Speech-to-text for the mic button.
+/// What the video tools, the cameras and saved voices hear with until
+/// large-v3-turbo is downloaded.
 pub const WHISPER_BASE: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
     size_bytes: 147_964_211,
     sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
 };
 
-/// The video tools' transcription model.
+/// The video tools' transcription model, and voice input's for the languages
+/// Cohere's Nano doesn't know.
 pub const WHISPER_VIDEO: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
     size_bytes: 1_624_555_275,
     sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
 };
 
-/// The speech detector the video tools run before transcribing.
+/// The speech detector voice input's whisper runs before transcribing.
 pub const WHISPER_VAD: SpeechDownload = SpeechDownload {
     url: "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
     size_bytes: 885_098,
     sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+};
+
+/// Cohere Transcribe 2 Nano (Apache 2.0), which hears voice input
+/// ([`crate::stt`]): the model that writes.
+pub const NANO_MODEL: SpeechDownload = SpeechDownload {
+    url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/b136349f147af4160b079e667e00601eda37a4a8/cohere-transcribe-2.0-nano-Q8_0.gguf",
+    size_bytes: 89_564_544,
+    sha256: "f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7",
+};
+
+/// The part of Cohere's Nano that listens.
+pub const NANO_MMPROJ: SpeechDownload = SpeechDownload {
+    url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/b136349f147af4160b079e667e00601eda37a4a8/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf",
+    size_bytes: 383_457_888,
+    sha256: "8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c",
 };
 
 /// Tells a finished sentence from a pause ([`crate::voice::turn`]).
@@ -296,11 +313,6 @@ pub const TURN_MODEL: SpeechDownload = SpeechDownload {
     sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
 };
 
-pub fn get_whisper_model_path(state: &ModelManager) -> Option<String> {
-    let path = state.models_dir().join("whisper").join("ggml-base.en.bin");
-    path.exists().then(|| path.to_string_lossy().to_string())
-}
-
 pub fn whisper_video_model_path(state: &ModelManager) -> Option<String> {
     let path = state.models_dir().join("whisper").join(WHISPER_VIDEO_MODEL);
     path.exists().then(|| path.to_string_lossy().to_string())
@@ -308,9 +320,117 @@ pub fn whisper_video_model_path(state: &ModelManager) -> Option<String> {
 
 pub const WHISPER_VAD_MODEL: &str = "ggml-silero-v6.2.0.bin";
 
-pub fn whisper_vad_model_path(state: &ModelManager) -> Option<String> {
-    let path = state.models_dir().join("whisper").join(WHISPER_VAD_MODEL);
-    path.exists().then(|| path.to_string_lossy().to_string())
+/// Where the speech detector whisper hears voice input with is, once it is
+/// downloaded.
+pub fn whisper_vad_model_path(models_dir: &Path) -> Option<PathBuf> {
+    let path = models_dir.join("whisper").join(WHISPER_VAD_MODEL);
+    path.exists().then_some(path)
+}
+
+pub async fn whisper_vad_model_download(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+) -> Result<PathBuf, String> {
+    let labels = (
+        "Downloading the speech detector",
+        "Verifying the speech detector",
+    );
+    download_whisper(models, sink, WHISPER_VAD_MODEL, &WHISPER_VAD, labels).await
+}
+
+/// The small English whisper model.
+pub const WHISPER_BASE_MODEL: &str = "ggml-base.en.bin";
+
+/// whisper base.en, downloaded unless it is there. A download holds the one
+/// slot, so it is refused while another runs.
+pub async fn whisper_base_ready(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+) -> Result<PathBuf, String> {
+    whisper_ready(models, sink, WHISPER_BASE_MODEL, &WHISPER_BASE).await
+}
+
+/// whisper large-v3-turbo, as [`whisper_base_ready`].
+pub async fn whisper_turbo_ready(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+) -> Result<PathBuf, String> {
+    whisper_ready(models, sink, WHISPER_VIDEO_MODEL, &WHISPER_VIDEO).await
+}
+
+async fn whisper_ready(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+    name: &str,
+    d: &SpeechDownload,
+) -> Result<PathBuf, String> {
+    let path = models.models_dir().join("whisper").join(name);
+    if path.exists() {
+        return Ok(path);
+    }
+    let _slot = models.begin_download(&format!("whisper:{name}"))?;
+    let labels = ("Downloading speech model", "Verifying speech model");
+    download_whisper(models, sink, name, d, labels).await
+}
+
+/// Cohere Nano's two files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NanoFiles {
+    pub model: PathBuf,
+    pub mmproj: PathBuf,
+}
+
+const NANO_FOLDER: &str = "speech/cohere-nano";
+const NANO_MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+const NANO_MMPROJ_FILE: &str = "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf";
+
+/// Cohere Nano's files, once both are downloaded.
+pub fn nano_files(models_dir: &Path) -> Option<NanoFiles> {
+    let dir = models_dir.join("speech").join("cohere-nano");
+    let files = NanoFiles {
+        model: dir.join(NANO_MODEL_FILE),
+        mmproj: dir.join(NANO_MMPROJ_FILE),
+    };
+    (files.model.exists() && files.mmproj.exists()).then_some(files)
+}
+
+/// Cohere Nano's files, downloaded unless they are there. A download holds
+/// the one slot, so it is refused while another runs.
+pub async fn nano_ready(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+) -> Result<NanoFiles, String> {
+    if let Some(files) = nano_files(models.models_dir()) {
+        return Ok(files);
+    }
+    let _slot = models.begin_download("speech:cohere-nano")?;
+    let labels = (
+        "Downloading the speech model (1 of 2)",
+        "Verifying the speech model (1 of 2)",
+    );
+    let model = download_speech(
+        models,
+        sink,
+        NANO_FOLDER,
+        NANO_MODEL_FILE,
+        &NANO_MODEL,
+        labels,
+    )
+    .await?;
+    let labels = (
+        "Downloading the speech model (2 of 2)",
+        "Verifying the speech model (2 of 2)",
+    );
+    let mmproj = download_speech(
+        models,
+        sink,
+        NANO_FOLDER,
+        NANO_MMPROJ_FILE,
+        &NANO_MMPROJ,
+        labels,
+    )
+    .await?;
+    Ok(NanoFiles { model, mmproj })
 }
 
 pub const TURN_MODEL_FILE: &str = "smart-turn-v3.2-cpu.onnx";
@@ -330,7 +450,9 @@ pub async fn voice_turn_model_download(
         "Downloading the turn detector",
         "Verifying the turn detector",
     );
-    download_speech(models, sink, "voice", TURN_MODEL_FILE, &TURN_MODEL, labels).await
+    download_speech(models, sink, "voice", TURN_MODEL_FILE, &TURN_MODEL, labels)
+        .await
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Download whisper file `name` (`d`) into `<models>/whisper/`, unless it
@@ -341,7 +463,7 @@ pub async fn download_whisper(
     name: &str,
     d: &SpeechDownload,
     labels: (&str, &str),
-) -> Result<String, String> {
+) -> Result<PathBuf, String> {
     download_speech(models, sink, "whisper", name, d, labels).await
 }
 
@@ -353,14 +475,14 @@ async fn download_speech(
     name: &str,
     d: &SpeechDownload,
     labels: (&str, &str),
-) -> Result<String, String> {
+) -> Result<PathBuf, String> {
     let dir = models.models_dir().join(folder);
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("Failed to create the {folder} models folder: {e}"))?;
     let final_path = dir.join(name);
     if final_path.exists() {
-        return Ok(final_path.to_string_lossy().to_string());
+        return Ok(final_path);
     }
     let partial_path = dir.join(format!("{name}.partial"));
     models.reset_cancel().await;
@@ -375,15 +497,21 @@ async fn download_speech(
             Some((d.sha256, labels.1)),
         )
         .await?;
-    Ok(final_path.to_string_lossy().to_string())
+    Ok(final_path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SPEECH_DOWNLOADS: [&SpeechDownload; 4] =
-        [&WHISPER_BASE, &WHISPER_VIDEO, &WHISPER_VAD, &TURN_MODEL];
+    const SPEECH_DOWNLOADS: [&SpeechDownload; 6] = [
+        &WHISPER_BASE,
+        &WHISPER_VIDEO,
+        &WHISPER_VAD,
+        &NANO_MODEL,
+        &NANO_MMPROJ,
+        &TURN_MODEL,
+    ];
 
     /// The window names a split model by its first part's file name.
     #[test]
@@ -401,7 +529,11 @@ mod tests {
             crate::registry_check::assert_pins_a_revision(d.url);
             assert_eq!(d.sha256.len(), 64, "{}", d.url);
         }
-        assert!(WHISPER_BASE.url.ends_with("/ggml-base.en.bin"));
+        assert!(WHISPER_BASE
+            .url
+            .ends_with(&format!("/{WHISPER_BASE_MODEL}")));
+        assert!(NANO_MODEL.url.ends_with(&format!("/{NANO_MODEL_FILE}")));
+        assert!(NANO_MMPROJ.url.ends_with(&format!("/{NANO_MMPROJ_FILE}")));
         assert!(WHISPER_VIDEO
             .url
             .ends_with(&format!("/{WHISPER_VIDEO_MODEL}")));

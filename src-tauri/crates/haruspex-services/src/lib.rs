@@ -70,6 +70,7 @@ pub mod sidecar_process;
 pub mod sidecar_util;
 pub mod skills;
 pub mod speech_server;
+pub mod stt;
 pub mod tasks;
 pub mod toolchest;
 pub mod tts;

@@ -212,6 +212,25 @@ The words you said are sent as a message, and the assistant answers as if you ha
 
 Read more: voice
 
+## Speak to it in French
+
+Pick your language in Settings → Audio → Spoken language and push-to-talk writes down what you say in it. It knows 14 languages; Whisper large-v3-turbo knows about 99.
+
+Tab: Chat, Code or Shell
+Required settings: Settings → Audio → Spoken language
+
+Prompt:
+
+> Quel est un bon nom pour un chat gris ?
+
+Example output:
+
+The words you said are sent in French, and the assistant answers in French.
+
+<!-- media: Spoken language in Settings → Audio, then a French message in Chat -->
+
+Read more: voice
+
 ## Dictate a long message
 
 Turn on constant listening with `Shift + F2`. Each phrase is added to the chat box when you pause; say "send it" to send, or "delete that" to remove the last phrase.

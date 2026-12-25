@@ -2,7 +2,13 @@
 	import { callRpc } from '#lib/ipc/transport.ts';
 	import { onMount } from 'svelte';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
+	import {
+		SPEECH_LANGUAGES,
+		speechLanguage,
+		speechModel as asSpeechModel
+	} from '#lib/audio/speechChoice.ts';
 	import { TTS_VOICES } from '#lib/audio/voices.ts';
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import SpeechEngineSection from '#lib/components/settings/SpeechEngineSection.svelte';
 	import SavedVoicesSection from '#lib/components/settings/SavedVoicesSection.svelte';
 
@@ -15,6 +21,7 @@
 	let audioOutputDevice = $state(getSettings().audioOutputDevice || 'System Default');
 	let audioInputDevice = $state(getSettings().audioInputDevice || 'System Default');
 	let speechModel = $state(getSettings().speechModel);
+	let spokenLanguage = $state(getSettings().speechLanguage);
 
 	function setTtsVoice(voice: string) {
 		ttsVoice = voice;
@@ -53,8 +60,13 @@
 	}
 
 	function setSpeechModel(model: string) {
-		speechModel = model === 'large-v3-turbo' ? 'large-v3-turbo' : 'base.en';
+		speechModel = asSpeechModel(model);
 		updateSettings({ speechModel });
+	}
+
+	function setSpokenLanguage(language: string) {
+		spokenLanguage = speechLanguage(language);
+		updateSettings({ speechLanguage: spokenLanguage });
 	}
 
 	onMount(() => {
@@ -77,17 +89,21 @@
 			{/each}
 		</select>
 	</div>
-	<label class="toggle-row">
-		<input type="checkbox" checked={ttsReadTablesByColumn} onchange={toggleTableReading} />
-		<div>
-			<strong>Read tables by subject</strong>
-			<span>Read all data for each column subject, instead of row by row</span>
-		</div>
-	</label>
+	<InstanceOnly>
+		<label class="toggle-row">
+			<input type="checkbox" checked={ttsReadTablesByColumn} onchange={toggleTableReading} />
+			<div>
+				<strong>Read tables by subject</strong>
+				<span>Read all data for each column subject, instead of row by row</span>
+			</div>
+		</label>
+	</InstanceOnly>
 	<p class="hint">Click the speaker icon on any assistant message to hear it read aloud.</p>
 </section>
 
-<SpeechEngineSection />
+<InstanceOnly>
+	<SpeechEngineSection />
+</InstanceOnly>
 
 <SavedVoicesSection />
 
@@ -123,24 +139,45 @@
 			<button class="btn btn-small" onclick={refreshInputDevices}>Refresh</button>
 		</div>
 	</div>
-	<div class="device-select">
-		<label
-			for="speech-model"
-			title="Fast is base.en: about 140 MB, English only. Accurate is large-v3-turbo: about 1.6 GB, many languages, shared with the video tools. Used from the next voice input."
-		>
-			Speech model:
-		</label>
-		<div class="device-row">
-			<select
-				id="speech-model"
-				value={speechModel}
-				onchange={(e) => setSpeechModel((e.target as HTMLSelectElement).value)}
+	<InstanceOnly>
+		<div class="device-select">
+			<label
+				for="voice-input-model"
+				title="Cohere Nano: about 470 MB, on the processor. Whisper large-v3-turbo: about 1.6 GB, on the graphics card, shared with the video tools. Used from the next voice input."
 			>
-				<option value="base.en">Fast (base.en, English)</option>
-				<option value="large-v3-turbo">Accurate (large-v3-turbo, multilingual)</option>
-			</select>
+				Speech model:
+			</label>
+			<div class="device-row">
+				<select
+					id="voice-input-model"
+					value={speechModel}
+					onchange={(e) => setSpeechModel((e.target as HTMLSelectElement).value)}
+				>
+					<option value="nano">Cohere Nano (14 languages)</option>
+					<option value="large-v3-turbo">Whisper large-v3-turbo (about 99 languages)</option>
+				</select>
+			</div>
 		</div>
-	</div>
+	</InstanceOnly>
+	{#if speechModel === 'nano'}
+		<div class="device-select">
+			<label for="speech-language" title="Naming the language helps with short phrases.">
+				Spoken language:
+			</label>
+			<div class="device-row">
+				<select
+					id="speech-language"
+					title="Naming the language helps with short phrases."
+					value={spokenLanguage}
+					onchange={(e) => setSpokenLanguage((e.target as HTMLSelectElement).value)}
+				>
+					{#each SPEECH_LANGUAGES as language (language.id)}
+						<option value={language.id}>{language.name}</option>
+					{/each}
+				</select>
+			</div>
+		</div>
+	{/if}
 	<p class="hint">Select audio devices or use "System Default" to follow OS settings.</p>
 </section>
 

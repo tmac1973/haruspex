@@ -31,23 +31,17 @@ pub async fn camera_snapshot(
 #[tauri::command]
 pub async fn camera_listen(
     app: tauri::AppHandle,
-    whisper: tauri::State<'_, crate::whisper::VideoWhisper>,
-    models: tauri::State<'_, crate::models::ModelManager>,
     config: CameraConfig,
     seconds: u32,
     transcribe: bool,
     overrides: BinaryOverrides,
 ) -> Result<CameraListenResult, String> {
     reference::record_aim(&config.id, crate::time_util::now_ms());
-    use crate::video::lease_whisper as lease_server;
-    use crate::video::transcribe::{language_for, model_for};
     let ffmpeg = resolve_tool(Tool::Ffmpeg, &overrides).await?;
     // Found before recording, so a missing model doesn't waste the clip.
+    let transcriber = crate::video::transcriber(&app);
     let model = if transcribe {
-        Some(
-            model_for(models.models_dir())
-                .ok_or("No speech model is installed. Settings → Audio downloads one.")?,
-        )
+        Some(transcriber.model().await?)
     } else {
         None
     };
@@ -55,11 +49,10 @@ pub async fn camera_listen(
     let level_db = capture::level_db(&wav);
     let transcript = match model {
         Some(model) => {
-            let _lease = lease_server(&app, &model).await?;
-            let (segments, _) = whisper
-                .0
-                .transcribe_segments(wav, language_for(&model))
-                .await?;
+            let _lease = transcriber.lease(&model).await?;
+            let language = crate::video::transcribe::language_for(&model);
+            let whisper = &transcriber.whisper.0;
+            let (segments, _) = whisper.transcribe_segments(wav, language).await?;
             let text: Vec<&str> = segments.iter().map(|s| s.text.trim()).collect();
             Some(text.join(" ").trim().to_string())
         }

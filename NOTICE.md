@@ -95,6 +95,15 @@ PDFs written by `fs_write_document` are built with pdfmake
 (`src/lib/documents/`), which ships Roboto in its `vfs_fonts.js`. Roboto is
 embedded, subset, in each PDF Haruspex writes.
 
+## Speech model for voice input
+
+Voice input is heard by Cohere Transcribe 2.0 Nano, a model by
+[Cohere Labs](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano).
+Haruspex downloads the GGUF conversion from
+<https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF> unmodified and
+doesn't ship it. It is under the
+[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) licence.
+
 ## Turn detector
 
 Voice conversation tells a finished sentence from a pause with Smart Turn v3.2,

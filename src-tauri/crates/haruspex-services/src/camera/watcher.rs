@@ -1042,14 +1042,12 @@ async fn log_event(host: &WatcherHost, events_dir: &Path, event: ClosedEvent, th
 
 /// What was said in `wav`, through the video whisper-server.
 async fn transcribe(transcriber: &Transcriber, wav: Vec<u8>) -> Result<String, String> {
-    use crate::video::transcribe::{language_for, model_for};
-    let model = model_for(&transcriber.models_dir)
-        .ok_or("No speech model is installed. Settings → Audio downloads one.")?;
+    let model = transcriber.model().await?;
     let _lease = transcriber.lease(&model).await?;
     let (segments, _) = transcriber
         .whisper
         .0
-        .transcribe_segments(wav, language_for(&model))
+        .transcribe_segments(wav, crate::video::transcribe::language_for(&model))
         .await?;
     Ok(clean_transcript(segments.iter().map(|s| s.text.as_str())))
 }

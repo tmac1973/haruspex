@@ -59,6 +59,7 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "ttsVoice",
     "audioOutputDevice",
     "audioInputDevice",
+    "speechLanguage",
     // code
     "codeCustomSystemPrompt",
     "skills",
@@ -103,6 +104,7 @@ const HOUSE_DEFAULTS: &[&str] = &[
     "memoryEnabled",
     "memoryConfirmWrites",
     "ttsVoice",
+    "speechLanguage",
     "codeHelpers",
     "codeMaxIterations",
     "codeMaxIterationsEnabled",
@@ -617,6 +619,35 @@ mod tests {
         assert_eq!(
             value_for(&instance, &ann, "customSystemPrompt"),
             Some(json!("Call me Ann."))
+        );
+    }
+
+    #[test]
+    fn each_user_speaks_their_own_language_to_the_servers_speech_model() {
+        let (instance, bob) = server();
+        let ann = UserDb::open_in_memory();
+        let media = SettingsSection::Media;
+        put_section_value(&instance, media, &json!({ "speechModel": "nano" })).unwrap();
+        for (user, language) in [(&ann, "fr"), (&bob, "de")] {
+            put_personal_keys(
+                &instance,
+                user,
+                media,
+                &json!({ "speechLanguage": language }),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            value_for(&instance, &ann, "speechLanguage"),
+            Some(json!("fr"))
+        );
+        assert_eq!(
+            value_for(&instance, &bob, "speechLanguage"),
+            Some(json!("de"))
+        );
+        assert_eq!(
+            value_for(&instance, &bob, "speechModel"),
+            Some(json!("nano"))
         );
     }
 

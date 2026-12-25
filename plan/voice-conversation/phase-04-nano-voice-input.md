@@ -15,7 +15,7 @@ noise / with others talking: Nano 2.1 / 2.1 / 3.5%, large-v3-turbo 2.3 / 1.9 / 4
 as "Não.".
 
 ## Files touched
-- `src-tauri/crates/haruspex-services/src/stt.rs`: `SpeechToText`, `NanoServer`.
+- `src-tauri/crates/haruspex-services/src/stt.rs`: `SpeechToText`, `NanoServer`; `stt_tests.rs`.
 - `src-tauri/crates/haruspex-services/src/voice/pieces.rs`: `has_voice`, `split_at_pauses`.
 - `src-tauri/crates/haruspex-services/src/models.rs`: `NANO_MODEL` and `NANO_MMPROJ`.
 - `src-tauri/crates/haruspex-services/src/sidecar_util.rs`, `src/lib/ports.ts`,
@@ -31,12 +31,16 @@ as "Não.".
 - `src/lib/audio/voiceCapture.svelte.ts` and test: `ensureSpeechReady` replaces
   `ensureWhisperReady`.
 - `src/lib/stores/settings/{types.ts,defaults.ts,loader.ts,sqliteSync.ts}`,
-  `src-tauri/crates/haruspex-core/src/settings/{sections.rs,personal.rs}`: the settings.
+  `personalKeys.ts`, `src-tauri/crates/haruspex-core/src/settings/{sections.rs,personal.rs}`: the
+  settings. `src/lib/audio/speechChoice.ts`: the models and languages offered.
+- `src/lib/audio/browserMic.ts` and test: a browser's push-to-talk names the model and the language.
 - `src/lib/components/settings/AudioSection.svelte`, `VideoEditingSection.svelte`,
+  `SettingsPanel.svelte` (Audio opens to a server user who isn't an admin, for the spoken language),
   `src/lib/components/LogViewer.svelte` and tests.
 - `scripts/dev-setup.sh`: fetch Nano beside base.en.
 - `NOTICE.md`, `README.md`, `CLAUDE.md`, `docs/server.md`; `docs/guide/voice.md`, `settings.md`,
-  `video-speech.md` and `troubleshooting.md`.
+  `video-speech.md`, `troubleshooting.md` and `server-users.md`; a card in
+  `docs/showcase/music-voice.md`.
 - Generated types.
 
 ## Steps
@@ -44,6 +48,8 @@ as "Não.".
    and Nano and large-v3-turbo both write them down. Go on when Nano has no more wrong words than
    large-v3-turbo. Otherwise stop: this phase isn't merged, voice input keeps whisper, and in the
    later phases `SpeechToText` means today's `WhisperServer`.
+   **Passed on 2026-12-25**: of 166 words Nano had 2 wrong and large-v3-turbo 3. Both wrote all 12
+   commands down right. The median line took Nano 78 ms and large-v3-turbo 114 ms.
 2. Files, downloaded on first use into `<models>/speech/cohere-nano/`, from
    `huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF` (Apache 2.0) at revision
    `b136349f147af4160b079e667e00601eda37a4a8`:
@@ -60,14 +66,16 @@ as "Não.".
    `transcribe(wav)`. Nano starts in under a second and stops 5 minutes after its last lease, as the
    video tools' whisper does. Constant listening holds a lease while it is on. Push-to-talk takes one
    when the key goes down. `large-v3-turbo` uses the whisper servers used today: port 8766 for this
-   computer's mic, 8768 for a browser's recording.
+   computer's mic, 8768 for a browser's recording. The one on 8766 now stops 5 minutes after its last
+   lease too, which gives the graphics card its memory back.
 5. `has_voice` runs earshot over the audio. Under 10 voiced frames (160 ms) is "", and Nano isn't
    asked, so silence never becomes words. Whisper keeps its own detector.
 6. `split_at_pauses` cuts audio over 28 s at the longest pause between 15 s and 28 s, or, with none,
    at the quietest frame of the last 2 s. The pieces are written down in order and joined.
 7. Ask with `POST /v1/audio/transcriptions`: `file`, `response_format=json`, `temperature=0`, and
-   `language` unless it is to be detected. `speechLanguage` goes only to Nano: a chosen large-v3-turbo
-   detects the language, as today.
+   `language` unless it is to be detected. `speechLanguage` goes only to Nano. A chosen large-v3-turbo
+   is asked with `language=auto`. Today only a browser's recording is: the desktop names no language, so
+   whisper-server assumes English, and a French sentence comes back as wrong English.
 8. Settings → Audio → **Speech model** offers "Cohere Nano (14 languages)" and "Whisper large-v3-turbo
    (about 99 languages)". `speechModel` is `nano` (default) or `large-v3-turbo`, and a stored
    `base.en`, the old default, reads as `nano`. With Nano, **Spoken language** shows below it:
@@ -77,7 +85,8 @@ as "Não.".
 9. If Nano can't be downloaded or started, use a whisper model that is already on disk, and say so in
    one toast: large-v3-turbo first, then base.en, but that only when the spoken language is English or
    "Detect". With none, fail as today. If Nano dies while leased, start it once more and send the same
-   audio again; if that fails too, do the same for the rest of the lease.
+   audio again; if that fails too, do the same for the rest of the lease. While whisper stands in, Nano
+   is tried again only after 10 minutes, so each phrase doesn't wait for a download that fails.
 10. New installs no longer get base.en from voice input. When the video tools, camera alerts or saved
     voices find no whisper model, they fetch base.en themselves (148 MB), with the usual progress,
     instead of pointing to Settings → Audio. "whisper base.en (voice input’s)" becomes "whisper base.en".
@@ -112,7 +121,7 @@ The Guide check passes without a label.
 - Unit: silence and noise give "" without a request; a 150 s recording is split into pieces under
   28 s whose text joins in order; `language` is left out only for "Detect"; `base.en` reads as `nano`;
   with no download possible, whisper on disk is used and one toast shows, but not base.en for French;
-  after one crash the phrase in flight still arrives; large-v3-turbo is never told a language.
+  after one crash the phrase in flight still arrives; large-v3-turbo is always asked to detect the language.
 - With the real model: phase 02's "What time is it in Tokyo?" and "No, use the other file." come back
   right, and a two-minute recording loses no sentence at a cut.
 - The server stops 5 minutes after the last lease, and stays while constant listening is on.

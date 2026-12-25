@@ -23,7 +23,7 @@ Ask "transcribe vo/take3.wav". Any sound or video file in the working folder wor
 
 ### The transcription model
 
-Settings → Video editing → **Transcription** shows the model. Until you download one, it is voice input's whisper base.en: fast, English only, and it misses words. **Download large-v3-turbo (1.6 GB)** gets a more accurate one that knows more languages; ask to transcribe again with the new model afterwards. **Delete** removes it.
+Settings → Video editing → **Transcription** shows the model. Until you download one, it is whisper base.en (about 140 MB, fetched the first time): fast, English only, and it misses words. **Download large-v3-turbo (1.6 GB)** gets a more accurate one that knows more languages; ask to transcribe again with the new model afterwards. **Delete** removes it.
 
 Transcription runs its own copy of whisper-server on port 8768, so voice input keeps working. It stops five minutes after the last transcription.
 

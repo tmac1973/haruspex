@@ -132,6 +132,7 @@ import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdopt
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
 import type { GpuFallbackState } from '#lib/ipc/gen/GpuFallbackState.ts';
 import type { HardwareInfo } from '#lib/ipc/gen/HardwareInfo.ts';
+import type { Heard } from '#lib/ipc/gen/Heard.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderCreateArgs } from '#lib/ipc/gen/HostFolderCreateArgs.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
@@ -229,16 +230,17 @@ import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
 import type { SkillSaveArgs } from '#lib/ipc/gen/SkillSaveArgs.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
+import type { SpeechToTextReadyArgs } from '#lib/ipc/gen/SpeechToTextReadyArgs.ts';
+import type { SpeechToTextTranscribeArgs } from '#lib/ipc/gen/SpeechToTextTranscribeArgs.ts';
 import type { StartServerArgs } from '#lib/ipc/gen/StartServerArgs.ts';
-import type { StartWhisperArgs } from '#lib/ipc/gen/StartWhisperArgs.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
 import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
-import type { TranscribeAudioArgs } from '#lib/ipc/gen/TranscribeAudioArgs.ts';
 import type { UsbDevices } from '#lib/ipc/gen/UsbDevices.ts';
 import type { VoiceDeviceArgs } from '#lib/ipc/gen/VoiceDeviceArgs.ts';
 import type { VoiceListenHoldArgs } from '#lib/ipc/gen/VoiceListenHoldArgs.ts';
+import type { VoiceListenStartArgs } from '#lib/ipc/gen/VoiceListenStartArgs.ts';
 
 export const rpc = {
 	agents_md_draft(args: AgentsMdDraftArgs): Promise<AgentsMdDraft> {
@@ -408,9 +410,6 @@ export const rpc = {
 	clear_tts_logs(): Promise<void> {
 		return callRpc<void>(IPC.clear_tts_logs);
 	},
-	clear_whisper_logs(): Promise<void> {
-		return callRpc<void>(IPC.clear_whisper_logs);
-	},
 	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
 		return callRpc<Array<BgProcess>>(IPC.code_bg_status, { ...args });
 	},
@@ -573,9 +572,6 @@ export const rpc = {
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
 	},
-	download_whisper_model(): Promise<string> {
-		return callRpc<string>(IPC.download_whisper_model);
-	},
 	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
 		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });
 	},
@@ -659,15 +655,6 @@ export const rpc = {
 	},
 	get_tts_logs(): Promise<Array<string>> {
 		return callRpc<Array<string>>(IPC.get_tts_logs);
-	},
-	get_whisper_logs(): Promise<Array<string>> {
-		return callRpc<Array<string>>(IPC.get_whisper_logs);
-	},
-	get_whisper_model_path(): Promise<string | null> {
-		return callRpc<string | null>(IPC.get_whisper_model_path);
-	},
-	get_whisper_status(): Promise<SidecarStatus> {
-		return callRpc<SidecarStatus>(IPC.get_whisper_status);
 	},
 	google_sign_out(args: DavAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.google_sign_out, { ...args });
@@ -953,14 +940,23 @@ export const rpc = {
 	skills_user_dir(): Promise<string> {
 		return callRpc<string>(IPC.skills_user_dir);
 	},
+	speech_to_text_clear_logs(): Promise<void> {
+		return callRpc<void>(IPC.speech_to_text_clear_logs);
+	},
+	speech_to_text_logs(): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.speech_to_text_logs);
+	},
+	speech_to_text_ready(args: SpeechToTextReadyArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.speech_to_text_ready, { ...args });
+	},
+	speech_to_text_transcribe(args: SpeechToTextTranscribeArgs): Promise<Heard> {
+		return callRpc<Heard>(IPC.speech_to_text_transcribe, { ...args });
+	},
 	start_recording(args: VoiceDeviceArgs): Promise<void> {
 		return callRpc<void>(IPC.start_recording, { ...args });
 	},
 	start_server(args: StartServerArgs): Promise<void> {
 		return callRpc<void>(IPC.start_server, { ...args });
-	},
-	start_whisper(args: StartWhisperArgs): Promise<void> {
-		return callRpc<void>(IPC.start_whisper, { ...args });
 	},
 	stop_recording(): Promise<Array<number>> {
 		return callRpc<Array<number>>(IPC.stop_recording);
@@ -974,16 +970,13 @@ export const rpc = {
 	task_list(args: TaskListArgs): Promise<Array<BackgroundTask>> {
 		return callRpc<Array<BackgroundTask>>(IPC.task_list, { ...args });
 	},
-	transcribe_audio(args: TranscribeAudioArgs): Promise<string> {
-		return callRpc<string>(IPC.transcribe_audio, { ...args });
-	},
 	tts_initialize(): Promise<void> {
 		return callRpc<void>(IPC.tts_initialize);
 	},
 	voice_listen_hold(args: VoiceListenHoldArgs): Promise<void> {
 		return callRpc<void>(IPC.voice_listen_hold, { ...args });
 	},
-	voice_listen_start(args: VoiceDeviceArgs): Promise<number> {
+	voice_listen_start(args: VoiceListenStartArgs): Promise<number> {
 		return callRpc<number>(IPC.voice_listen_start, { ...args });
 	},
 	voice_listen_stop(): Promise<void> {
@@ -994,12 +987,6 @@ export const rpc = {
 	},
 	voice_turn_model_path(): Promise<string | null> {
 		return callRpc<string | null>(IPC.voice_turn_model_path);
-	},
-	whisper_vad_model_download(): Promise<string> {
-		return callRpc<string>(IPC.whisper_vad_model_download);
-	},
-	whisper_vad_model_path(): Promise<string | null> {
-		return callRpc<string | null>(IPC.whisper_vad_model_path);
 	},
 	whisper_video_clear_logs(): Promise<void> {
 		return callRpc<void>(IPC.whisper_video_clear_logs);

@@ -235,15 +235,18 @@ impl Transcription<'_> {
         on_progress: TranscribeProgressFn,
     ) -> Result<Vec<super::transcribe::Transcript>, String> {
         use super::transcribe;
-        let model = transcribe::model_for(&self.transcriber.models_dir)
-            .ok_or("No speech model is installed. Settings → Audio downloads one.")?;
-        if self.language.is_some_and(|l| l != "en") && transcribe::language_for(&model) == "en" {
+        // base.en, which is fetched when there is no model, wouldn't do either.
+        let knows_it = |model: &std::path::Path| transcribe::language_for(model) != "en";
+        if self.language.is_some_and(|l| l != "en")
+            && !transcribe::model_for(&self.transcriber.models_dir).is_some_and(|m| knows_it(&m))
+        {
             return Err(
                 "The speech model knows only English. Settings → Video editing → \
                  Transcription downloads one that knows more languages."
                     .into(),
             );
         }
+        let model = self.transcriber.model().await?;
         let cancel = transcribe::Cancel::default();
         TRANSCRIBING
             .lock_or_recover()
