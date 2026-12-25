@@ -53,7 +53,9 @@ is never silent.
    `resume` first, so the rest follows what was being said. When nothing was held back, it is an
    ordinary message.
 8. A failed turn says "Something went wrong. The details are on screen." A `cancelled` one
-   says nothing, whoever cancelled it; one cancelled on screen also sends `hush`.
+   says nothing, whoever cancelled it; one cancelled on screen also sends `hush`. A `failed` that comes
+   when no reply is awaited does neither: it is the late end of a turn that was stopped before (phase 07
+   step 3), and the end of the newer reply may still be playing.
 
 ## Build gate
 `npm run check`, `lint`, `format:check`, `test`. The PR gets the `no-docs` label.
@@ -70,6 +72,8 @@ is never silent.
 - A two-minute video over a long turn: nothing old is spoken when it ends.
 - "Stop" says "Stopped." and nothing about a failure. The composer's Stop button silences it and
   says nothing.
+- A turn stopped earlier fails after the newer turn is done, while its reply is still being spoken: the
+  reply plays to its end, and nothing is said about a failure.
 - "Read the rest" after a reply with a table: the table and what follows are spoken, and nothing is sent.
   Said over the opening, the opening ends first. With nothing held back, it is sent.
 - "Hold on" after the first of three sentences, then "I'm back": the second and third are spoken.
