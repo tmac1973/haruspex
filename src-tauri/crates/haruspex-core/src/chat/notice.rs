@@ -82,6 +82,7 @@ impl ChatTurnService {
             images: (!images.is_empty()).then_some(images),
             max_iterations: None,
             deep_research: None,
+            spoken: None,
             user_id: user.map(str::to_string),
             denied_tools: policy.denied_tools,
             command_reach: policy.reach,

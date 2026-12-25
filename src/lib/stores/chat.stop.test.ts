@@ -51,7 +51,13 @@ beforeEach(async () => {
 const text = (id: string, turn: string, delta: string) =>
 	emit({ type: 'tokenDelta', session_id: id, turn_id: turn, delta });
 const stopped = (id: string, turn: string) =>
-	emit({ type: 'turnError', session_id: id, turn_id: turn, message: 'Stream cancelled' });
+	emit({
+		type: 'turnError',
+		session_id: id,
+		turn_id: turn,
+		message: 'Stream cancelled',
+		cancelled: true
+	});
 const thread = () => chat.getActiveConversation()!.messages.map((m) => `${m.role}: ${m.content}`);
 
 /** A turn that has started in core. */
@@ -94,7 +100,13 @@ describe('Stop', () => {
 
 	it('still shows the error of a turn that failed on its own', async () => {
 		const { id, sent } = await ask('explain tides');
-		emit({ type: 'turnError', session_id: id, turn_id: 't1', message: 'connection refused' });
+		emit({
+			type: 'turnError',
+			session_id: id,
+			turn_id: 't1',
+			message: 'connection refused',
+			cancelled: false
+		});
 		await sent;
 		expect(chat.getErrorMessage()).toBe('connection refused');
 	});

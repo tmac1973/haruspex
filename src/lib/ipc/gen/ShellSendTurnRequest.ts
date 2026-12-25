@@ -17,4 +17,9 @@ thinkingEnabled?: boolean | null,
  * asks the user to trust the repo first, so this is absent outside a
  * trusted one.
  */
-projectInstructions?: string | null, };
+projectInstructions?: string | null, 
+/**
+ * The reply is read aloud: the turn is told to write it to be heard
+ * (`prompts::spoken`). Absent: it isn't.
+ */
+spoken?: boolean | null, };

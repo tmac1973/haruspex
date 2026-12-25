@@ -152,6 +152,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
                     title: None,
                     checkpoint_at: None,
                     name_from: None,
+                    spoken: None,
                 },
                 None,
                 None,
@@ -177,6 +178,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
                     images: None,
                     thinking_enabled: Some(false),
                     project_instructions: None,
+                    spoken: None,
                 },
                 None,
             )

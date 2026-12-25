@@ -31,7 +31,7 @@ use crate::memory_pipeline::extraction::typed_text;
 use crate::memory_pipeline::recall::{build_recall_query, MEMORY_RECALL_STEP};
 use crate::memory_pipeline::{recall_for_turn, render_memory_section, MemoryExtractionScheduler};
 use crate::prompts::{
-    build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
+    build_chat_system_prompt, build_limited_chat_system_prompt, push_spoken_hint, ChatPromptContext,
 };
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LIMIT};
 use crate::settings::SettingsSection;
@@ -90,6 +90,11 @@ pub struct ChatSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub deep_research: Option<bool>,
+    /// The reply is read aloud: the turn is told to write it to be heard
+    /// (`prompts::spoken`). Absent: it isn't.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub spoken: Option<bool>,
     /// The server user the turn is for, set from the caller by the HTTP API
     /// and never read from a request: the turn's events are stamped with it.
     #[serde(skip)]
@@ -191,6 +196,14 @@ impl Drop for EphemeralEntry {
             self.map.lock_or_recover().remove(id);
         }
     }
+}
+
+/// What a notebook's chat is sent.
+#[derive(Clone, Debug, Default)]
+pub struct NotebookMessage {
+    pub content: String,
+    /// The reply is read aloud ([`ChatSendTurnRequest::spoken`]).
+    pub spoken: bool,
 }
 
 /// Who started a turn: the window, or a browser and the server user in it.
@@ -481,6 +494,7 @@ impl ChatTurnService {
             });
 
         let deep_research = req.deep_research.unwrap_or(false);
+        let spoken = req.spoken.unwrap_or(false);
         // Settings → General → Load tools when needed. A guest's turn, held
         // to its allowlist, gets its whole list.
         let defer_tools = tool_allowlist.is_none()
@@ -603,7 +617,8 @@ impl ChatTurnService {
 
         tokio::spawn(async move {
             let external = external.or_else(|| core.external_delegate());
-            let mut messages = turn_messages(&system_prompt, None, chat_model_view(&history));
+            let mut messages =
+                turn_messages(&system_prompt, None, chat_model_view(&history), spoken);
             let older = older.filter(|(older, _)| {
                 older.worth_summarising(context_size as usize)
                     && nearly_fills_window(&core, &cfg, &messages, external.as_ref())
@@ -625,7 +640,8 @@ impl ChatTurnService {
                 .await
                 {
                     Ok(summary) => {
-                        messages = turn_messages(&system_prompt, Some(&summary), &history[kept..]);
+                        messages =
+                            turn_messages(&system_prompt, Some(&summary), &history[kept..], spoken);
                     }
                     // The turn goes on: the context fit makes room.
                     Err(e) => log::warn!("[chat] no summary of {conv_id_clone}: {e}"),
@@ -703,7 +719,7 @@ impl ChatTurnService {
     pub fn send_notebook_turn(
         &self,
         notebook_id: &str,
-        content: String,
+        message: NotebookMessage,
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
         host: HostTurnOptions,
@@ -754,7 +770,7 @@ impl ChatTurnService {
             denied_tools,
             command_reach,
             conversation_id,
-            content,
+            content: message.content,
             workdir,
             thinking_enabled: None,
             reasoning_effort: None,
@@ -762,6 +778,7 @@ impl ChatTurnService {
             images: None,
             max_iterations: None,
             deep_research: None,
+            spoken: Some(message.spoken),
         };
         self.start_turn(
             req,
@@ -883,20 +900,22 @@ impl ChatTurnService {
 
 /// The messages a turn starts with. A summary (`summary`, or the one `view`
 /// starts with) goes in the system prompt: some models' templates refuse a
-/// second system message.
+/// second system message. A `spoken` turn's prompt ends with its hint.
 fn turn_messages(
     system_prompt: &str,
     summary: Option<&str>,
     view: &[ChatMessage],
+    spoken: bool,
 ) -> Vec<ChatMessage> {
     let (saved, rest) = match view.split_first() {
         Some((first, rest)) if is_summary_message(first) => (Some(first.text()), rest),
         _ => (None, view),
     };
-    let system = match summary.or(saved.as_deref()) {
+    let mut system = match summary.or(saved.as_deref()) {
         Some(summary) => format!("{system_prompt}\n\n{summary}"),
         None => system_prompt.to_string(),
     };
+    push_spoken_hint(&mut system, spoken);
     let mut messages = Vec::with_capacity(rest.len() + 1);
     messages.push(ChatMessage::system(system));
     messages.extend_from_slice(rest);

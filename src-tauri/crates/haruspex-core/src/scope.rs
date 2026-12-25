@@ -305,12 +305,14 @@ mod tests {
             session_id: "c".into(),
             turn_id: "t".into(),
             message: "e".into(),
+            cancelled: false,
         });
         assert_eq!(rx.try_recv().unwrap().user_id.as_deref(), Some("ann"));
         scopes.local().events.publish(CoreEvent::TurnError {
             session_id: "c".into(),
             turn_id: "t".into(),
             message: "e".into(),
+            cancelled: false,
         });
         assert_eq!(rx.try_recv().unwrap().user_id, None);
     }

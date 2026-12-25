@@ -1414,6 +1414,10 @@ pub struct ChatTurnRunningArgs {
 pub struct NotebookChatSendArgs {
     pub notebook_id: String,
     pub content: String,
+    /// The reply is read aloud (`ChatSendTurnRequest.spoken`).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub spoken: Option<bool>,
     /// What only a Desktop window sends with its turn.
     #[serde(default)]
     #[ts(optional = nullable)]

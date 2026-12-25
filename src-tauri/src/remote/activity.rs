@@ -295,6 +295,7 @@ mod tests {
             session_id: "guest-abc-1".into(),
             turn_id: "t2".into(),
             message: "The model went away.".into(),
+            cancelled: false,
         };
         let out = follow(&mut turns, &failed, Instant::now(), &named);
         assert_eq!(

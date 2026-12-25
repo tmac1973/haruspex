@@ -157,6 +157,8 @@ struct NotebookIdArgs {
 struct NotebookChatSendArgs {
     notebook_id: String,
     content: String,
+    #[serde(default)]
+    spoken: Option<bool>,
 }
 
 /// Dispatch Notebook Owner RPCs. Returns `None` if `cmd` is not a notebook command.
@@ -464,7 +466,10 @@ pub async fn dispatch(
             };
             match state.chat.send_notebook_turn(
                 &a.notebook_id,
-                a.content,
+                crate::chat::turn::NotebookMessage {
+                    content: a.content,
+                    spoken: a.spoken.unwrap_or(false),
+                },
                 Some(Arc::new(crate::http_api::web_interaction::interaction_for(
                     state, role,
                 ))),

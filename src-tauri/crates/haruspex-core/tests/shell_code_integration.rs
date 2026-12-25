@@ -140,6 +140,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
             project_instructions: Some(
                 "PROJECT INSTRUCTIONS:\nRun the tests with make check.".into(),
             ),
+            spoken: None,
         },
         Some(Arc::new(ApprovalMockDelegate {
             approve: true,
@@ -235,6 +236,7 @@ async fn code_first_request(prepare: impl FnOnce(&InstanceDb, &std::path::Path))
             title: None,
             checkpoint_at: None,
             name_from: None,
+            spoken: None,
         },
         None,
         None,
@@ -313,6 +315,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
             title: None,
             checkpoint_at: None,
             name_from: None,
+            spoken: None,
         },
         None,
         None,
@@ -401,6 +404,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 title: None,
                 checkpoint_at: None,
                 name_from: None,
+                spoken: None,
             },
             None,
             None,
@@ -446,6 +450,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 images: None,
                 thinking_enabled: None,
                 project_instructions: None,
+                spoken: None,
             },
             None,
         )
@@ -525,6 +530,7 @@ fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSen
         title: Some(format!("{session}'s session")),
         checkpoint_at: Some(4),
         name_from: None,
+        spoken: None,
     }
 }
 
@@ -1505,6 +1511,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
             title: None,
             checkpoint_at: None,
             name_from: name_from.map(String::from),
+            spoken: None,
         },
         None,
         None,
@@ -1741,6 +1748,7 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
                 images: None,
                 thinking_enabled: Some(false),
                 project_instructions: None,
+                spoken: None,
             },
             Some(Arc::new(HoldingDelegate)),
         )
@@ -1862,6 +1870,7 @@ async fn a_shell_turn_leaves_its_messages_and_the_next_one_is_sent_them() {
                 images: None,
                 thinking_enabled: Some(false),
                 project_instructions: None,
+                spoken: None,
             },
             Some(Arc::new(SteeringDelegate)),
         )
@@ -2151,6 +2160,7 @@ async fn a_shell_turn_whose_tool_panics_still_ends_and_says_why() {
             images: None,
             thinking_enabled: Some(false),
             project_instructions: None,
+            spoken: None,
         },
         None,
     )

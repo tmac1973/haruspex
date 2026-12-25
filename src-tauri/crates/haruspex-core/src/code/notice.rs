@@ -96,6 +96,7 @@ impl CodeTurnService {
             title: (!row.title.is_empty()).then(|| row.title.clone()),
             checkpoint_at: Some(checkpoint_at as i64),
             name_from: None,
+            spoken: None,
             user_id: user.map(str::to_string),
         };
         // A page that follows the turn answers its questions; with none,

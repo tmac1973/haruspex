@@ -545,6 +545,7 @@ impl HaruspexCore {
                     session_id,
                     turn_id,
                     message: message.clone(),
+                    cancelled: false,
                 });
                 Err(InferenceError::Internal { message })
             }

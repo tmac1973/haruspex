@@ -305,7 +305,8 @@ describe('a summary core saved in the chat', () => {
 			type: 'turnError',
 			session_id: 'c11',
 			turn_id: 't11',
-			message: 'Turn cancelled'
+			message: 'Turn cancelled',
+			cancelled: true
 		});
 		await expect(turn).rejects.toThrow('Turn cancelled');
 		expect(onSaved).toHaveBeenCalledWith([summary]);
@@ -464,7 +465,8 @@ describe('how a core turn ended', () => {
 			type: 'turnError',
 			session_id: 'c-stop',
 			turn_id: 't-stop',
-			message: 'Turn cancelled'
+			message: 'Turn cancelled',
+			cancelled: true
 		} as never);
 		await expect(turn).rejects.toThrow('Turn cancelled');
 	});

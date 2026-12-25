@@ -61,6 +61,8 @@ struct ChatSendArgs {
     max_iterations: Option<u32>,
     #[serde(default)]
     deep_research: Option<bool>,
+    #[serde(default)]
+    spoken: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -465,6 +467,7 @@ async fn dispatch(
                 } else {
                     None
                 },
+                spoken: if role.is_owner() { parsed.spoken } else { None },
             };
             let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
             match state.chat.send_turn_with_allowlist(

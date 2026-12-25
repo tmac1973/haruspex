@@ -537,6 +537,7 @@ async fn chat_send(
         images: None,
         max_iterations: None,
         deep_research: None,
+        spoken: None,
     };
     let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
     // Web turns ALWAYS use WebInteractionDelegate (a guest's through

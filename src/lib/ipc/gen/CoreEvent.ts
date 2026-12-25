@@ -21,7 +21,12 @@ task?: StepTask | null, } | { "type": "steeringTaken", session_id: string, turn_
 /**
  * Boxed: the card is the largest of the events' payloads.
  */
-subtask: SubtaskCard, } | { "type": "turnError", session_id: string, turn_id: string, message: string, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, 
+subtask: SubtaskCard, } | { "type": "turnError", session_id: string, turn_id: string, message: string, 
+/**
+ * The turn was cancelled, by whoever, rather than failed. The
+ * message can't say so: it is worded several ways.
+ */
+cancelled: boolean, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, 
 /**
  * What the call cost in USD, when the server said (OpenRouter).
  */

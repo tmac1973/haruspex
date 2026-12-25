@@ -23,4 +23,9 @@ checkpointAt?: number,
  * (`code::session_title`). Core names it, so a page that closed
  * mid-turn still gets one.
  */
-nameFrom?: string | null, };
+nameFrom?: string | null, 
+/**
+ * The reply is read aloud: the turn is told to write it to be heard
+ * (`prompts::spoken`). Absent: it isn't.
+ */
+spoken?: boolean | null, };

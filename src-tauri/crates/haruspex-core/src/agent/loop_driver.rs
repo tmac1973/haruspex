@@ -366,6 +366,17 @@ pub async fn run_agent_loop(
     let asked_text = asked.map(|m| m.content.text());
     let user_audio = crate::agent::types::latest_user_audio(&messages);
 
+    // Tells every client the turn is over without an answer, and why.
+    let failed = |err: InferenceError| {
+        runtime.bus.publish(CoreEvent::TurnError {
+            session_id: config.session_id.clone(),
+            turn_id: config.turn_id.clone(),
+            message: runtime.redactor.redact(&err.to_string()),
+            cancelled: err.is_cancelled(),
+        });
+        err
+    };
+
     let mut nudges = NudgeState::new();
     let mut stuckness = StucknessState::new();
     let mut archive = RecallArchive::new();
@@ -446,15 +457,9 @@ pub async fn run_agent_loop(
             break;
         }
         if cancel.is_cancelled() {
-            let err = InferenceError::Cancelled {
+            return Err(failed(InferenceError::Cancelled {
                 message: "Turn cancelled".into(),
-            };
-            runtime.bus.publish(CoreEvent::TurnError {
-                session_id: config.session_id.clone(),
-                turn_id: config.turn_id.clone(),
-                message: err.to_string(),
-            });
-            return Err(err);
+            }));
         }
 
         iterations += 1;
@@ -510,14 +515,7 @@ pub async fn run_agent_loop(
         .await
         {
             Ok(r) => r,
-            Err(e) => {
-                runtime.bus.publish(CoreEvent::TurnError {
-                    session_id: config.session_id.clone(),
-                    turn_id: config.turn_id.clone(),
-                    message: runtime.redactor.redact(&e.to_string()),
-                });
-                return Err(e);
-            }
+            Err(e) => return Err(failed(e)),
         };
 
         if let Some(u) = response.usage.clone() {
@@ -864,14 +862,7 @@ pub async fn run_agent_loop(
         // A view waits for the turn's end; a failed synthesis is that end.
         let (synthesized, usage, cut) = match synthesis {
             Ok(done) => done,
-            Err(e) => {
-                runtime.bus.publish(CoreEvent::TurnError {
-                    session_id: config.session_id.clone(),
-                    turn_id: config.turn_id.clone(),
-                    message: runtime.redactor.redact(&e.to_string()),
-                });
-                return Err(e);
-            }
+            Err(e) => return Err(failed(e)),
         };
         if let Some(u) = &usage {
             add_spend(&mut spent_usd, &mut spent_tokens, u);
@@ -891,15 +882,9 @@ pub async fn run_agent_loop(
             } else {
                 EMPTY_ANSWER_ERROR
             };
-            let err = InferenceError::InvalidResponse {
+            return Err(failed(InferenceError::InvalidResponse {
                 message: message.into(),
-            };
-            runtime.bus.publish(CoreEvent::TurnError {
-                session_id: config.session_id.clone(),
-                turn_id: config.turn_id.clone(),
-                message: err.to_string(),
-            });
-            return Err(err);
+            }));
         }
         if cut && stop_reason.is_none() {
             stop_reason = Some(CUT_OFF_STOP.into());
