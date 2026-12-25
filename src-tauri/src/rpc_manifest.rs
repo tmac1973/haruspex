@@ -1824,6 +1824,8 @@ typed_commands! {
     whisper_video_model_download() -> String;
     whisper_vad_model_path() -> Option<String>;
     whisper_vad_model_download() -> String;
+    voice_turn_model_path() -> Option<String>;
+    voice_turn_model_download() -> String;
     start_whisper(StartWhisperArgs) -> ();
     get_whisper_status() -> haruspex_services::sidecar_util::SidecarStatus;
     get_app_logs() -> Vec<String>;

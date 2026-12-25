@@ -695,6 +695,8 @@ export const IPC = {
 	voice_listen_stop: 'voice_listen_stop',
 	voice_read_bytes: 'voice_read_bytes',
 	voice_set_ref_text: 'voice_set_ref_text',
+	voice_turn_model_download: 'voice_turn_model_download',
+	voice_turn_model_path: 'voice_turn_model_path',
 	voices_list: 'voices_list',
 	webview_store_load: 'webview_store_load',
 	webview_store_seed: 'webview_store_seed',

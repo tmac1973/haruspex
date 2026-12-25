@@ -211,6 +211,22 @@ pub async fn whisper_vad_model_download(
     Ok(path)
 }
 
+#[tauri::command]
+pub fn voice_turn_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
+    haruspex_services::models::voice_turn_model_path(&state)
+}
+
+#[tauri::command]
+pub async fn voice_turn_model_download(
+    app: AppHandle,
+    state: tauri::State<'_, ModelManager>,
+) -> Result<String, String> {
+    let path =
+        haruspex_services::models::voice_turn_model_download(&state, &progress(&app)).await?;
+    info!("Turn detector downloaded");
+    Ok(path)
+}
+
 /// The app's model folder, announcing on `bus`.
 pub fn manager(app: &AppHandle, bus: EventBus) -> Result<ModelManager, String> {
     let data = crate::app_paths::data_dir(app)?;

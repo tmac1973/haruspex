@@ -102,8 +102,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - New native code must build on Linux, Windows and macOS in CI. Pure Rust is strongly
   preferred to a C++ toolchain dependency. Two libraries were tried on 2026-12-24 and work:
   `sonora` 0.3 (BSD-3, a Rust port of WebRTC's echo canceller) in a simulated room, and
-  pipecat's Smart Turn v3.2 (BSD-2, 8.7 MB) run by `tract-onnx` for the end of a turn. Real
-  speakers are still to be tried, in phase 01.
+  pipecat's Smart Turn v3.2 (BSD-2, 8.7 MB) for the end of a turn, run by the ONNX Runtime that
+  memory already uses. Real speakers are still to be tried, in phase 01.
 - Audio stays on the machine Haruspex runs on. In a browser it goes only to that host, over
   the existing authenticated HTTPS connection.
 - An approval by voice follows the same path and records as a click. It never widens a grant,

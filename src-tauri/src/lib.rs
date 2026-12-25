@@ -1000,6 +1000,8 @@ command_groups! {
         models::whisper_video_model_download,
         models::whisper_vad_model_path,
         models::whisper_vad_model_download,
+        models::voice_turn_model_path,
+        models::voice_turn_model_download,
         proxy::proxy_search,
         proxy::proxy_fetch,
         proxy::get_search_stats,
