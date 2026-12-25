@@ -3,12 +3,12 @@
 //! it devices, and the page that started it commands and events. Audio never
 //! crosses IPC.
 
-mod line;
 mod output;
 
 use crate::audio::{
     find_output_device, safe_cpal, stream_error_log, MicGuard, MicLock, MicUser, Microphone,
 };
+use crate::audio_line::{Line, Watch, LOOK};
 use crate::stt::{ConversationSpeech, SpeechModel};
 use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
@@ -18,7 +18,6 @@ use haruspex_services::voice::engine::{
 use haruspex_services::voice::events::{ConversationEvent, ConversationStop, EventSink};
 use haruspex_services::voice::synth::KokoVoice;
 use haruspex_services::voice::turn::TurnDetector;
-use line::{Line, Watch};
 use log::{info, warn};
 use output::{endless_speech, Progress};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
@@ -29,9 +28,6 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tokio::time::MissedTickBehavior;
 
 const EVENT: &str = "voice://conversation";
-/// How often a running conversation looks for a lost device and for an answer
-/// that is read aloud.
-const LOOK: Duration = Duration::from_millis(100);
 /// The speakers stay open this long after a conversation, until the last of
 /// its speech has faded out. Closing them at once would click.
 const LAST_SOUND: Duration = Duration::from_millis(300);

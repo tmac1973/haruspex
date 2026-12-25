@@ -9,7 +9,7 @@ events to follow it.
 ## Files touched
 - `src-tauri/src/voice_conversation/mod.rs`: state, commands, event forwarding.
 - `src-tauri/src/voice_conversation/output.rs`: `DeviceOutput`, the speaker side.
-- `src-tauri/src/voice_conversation/line.rs`: whether a device still works.
+- `src-tauri/src/audio_line.rs`: whether a device still works.
 - `src-tauri/src/audio.rs`: `MicUser::Conversation`; `Microphone`, found first and opened later; make
   the output-device lookup shared.
 - `src-tauri/crates/haruspex-services/src/stt.rs`: `ConversationSpeech`, a lease as the engine's

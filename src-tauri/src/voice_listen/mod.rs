@@ -6,6 +6,7 @@
 use crate::audio::{
     encode_wav, open_input_stream, MicGuard, MicLock, MicUser, WHISPER_SAMPLE_RATE,
 };
+use crate::audio_line::{Line, Watch, LOOK};
 use crate::stt::{SpeechLease, SpeechModel};
 use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
@@ -179,6 +180,19 @@ impl HoldState {
     }
 }
 
+/// The microphone's next audio, or none when a [`LOOK`] passes without any.
+/// Fails when the microphone is lost.
+fn hear(rx: &Receiver<Vec<f32>>, mic: &mut Watch) -> Result<Option<Vec<f32>>, StopReason> {
+    match rx.recv_timeout(LOOK) {
+        Ok(chunk) => Ok(Some(chunk)),
+        Err(RecvTimeoutError::Timeout) if !mic.is_lost() => Ok(None),
+        // Disconnected: an unplugged microphone ends cpal's thread, and the
+        // sender with it. Closing the stream does too, but then the session is
+        // over already.
+        Err(_) => Err(StopReason::Device),
+    }
+}
+
 /// Everything the worker thread needs.
 struct Worker {
     app: AppHandle,
@@ -187,7 +201,7 @@ struct Worker {
     native_rate: u32,
     stop: Arc<AtomicBool>,
     hold: Arc<AtomicBool>,
-    device_failed: Arc<AtomicBool>,
+    mic: Watch,
     phrases: UnboundedSender<(u32, Vec<f32>)>,
 }
 
@@ -205,7 +219,7 @@ impl Worker {
         }
     }
 
-    fn run(self) {
+    fn run(mut self) {
         let mut resampler = StreamResampler::new(self.native_rate, WHISPER_SAMPLE_RATE);
         let mut detector = Detector::default_boxed();
         let mut segmenter = Segmenter::default();
@@ -217,9 +231,6 @@ impl Worker {
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 return;
-            }
-            if self.device_failed.load(Ordering::SeqCst) {
-                return self.end(StopReason::Device);
             }
 
             let want_hold =
@@ -243,10 +254,10 @@ impl Worker {
                 return self.end(StopReason::Idle);
             }
 
-            let chunk = match self.rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(chunk) => chunk,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return,
+            let chunk = match hear(&self.rx, &mut self.mic) {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => continue,
+                Err(reason) => return self.end(reason),
             };
             if step.suppress_audio {
                 continue;
@@ -342,12 +353,13 @@ pub async fn voice_listen_start(
     let guard = mic.try_take(MicUser::Listening)?;
 
     let (tx, rx) = sync_channel::<Vec<f32>>(CHUNK_QUEUE);
-    let device_failed = Arc::new(AtomicBool::new(false));
-    let failed = device_failed.clone();
+    let line = Arc::new(Line::default());
+    let (heard, failed) = (line.clone(), line.clone());
     let mut last_drop_warn: Option<Instant> = None;
     let (stream, native_rate) = open_input_stream(
         device_name.as_deref(),
         move |mono| {
+            heard.sound();
             if let Err(TrySendError::Full(_)) = tx.try_send(mono.to_vec()) {
                 if last_drop_warn.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
                     warn!("Constant listening is falling behind; dropping mic audio");
@@ -356,11 +368,11 @@ pub async fn voice_listen_start(
             }
         },
         move |err| {
-            if matches!(
-                err.kind(),
-                cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::HostUnavailable
-            ) {
-                failed.store(true, Ordering::SeqCst);
+            // Windows says this when another microphone becomes the default,
+            // and the old one is still heard. Where it isn't, it is lost
+            // because it is silent.
+            if err.kind() != cpal::ErrorKind::StreamInvalidated {
+                failed.error(err);
             }
         },
     )?;
@@ -375,7 +387,7 @@ pub async fn voice_listen_start(
         native_rate,
         stop: stop.clone(),
         hold: hold.clone(),
-        device_failed,
+        mic: Watch::new(line),
         phrases: spawn_transcriber(app.clone(), session, lease),
     };
     let handle = std::thread::Builder::new()
@@ -483,6 +495,30 @@ mod tests {
             .unwrap(),
             serde_json::json!({ "type": "Notice", "session": 2, "message": "whisper" })
         );
+    }
+
+    #[test]
+    fn a_microphone_that_is_lost_ends_listening() {
+        let (tx, rx) = sync_channel(CHUNK_QUEUE);
+        let line = Arc::new(Line::default());
+        let mut mic = Watch::new(line.clone());
+        line.sound();
+        tx.send(vec![0.5]).unwrap();
+        assert_eq!(hear(&rx, &mut mic), Ok(Some(vec![0.5])));
+        assert_eq!(hear(&rx, &mut mic), Ok(None));
+
+        // PipeWire stopped: one error without end, and the stream stays.
+        for _ in 0..20 {
+            line.error(&cpal::Error::new(cpal::ErrorKind::BackendError));
+        }
+        assert_eq!(hear(&rx, &mut mic), Err(StopReason::Device));
+
+        // Unplugged: the stream's thread is gone. What it heard still counts.
+        let mut mic = Watch::new(Arc::default());
+        tx.send(vec![0.25]).unwrap();
+        drop(tx);
+        assert_eq!(hear(&rx, &mut mic), Ok(Some(vec![0.25])));
+        assert_eq!(hear(&rx, &mut mic), Err(StopReason::Device));
     }
 
     #[test]
