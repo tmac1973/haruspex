@@ -102,7 +102,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
     (default `pocket:alba`), `saved:<id>` or `kokoro`. A saved voice that is gone counts as the
     default.
     Below it, a checkbox for phase 08's `conversationReadAll`: "Read whole replies aloud", with the
-    `title` "Reads tables, lists and details too, for when you can't see the screen."
+    `title` "Reads tables, lists and all of what you approve, for when you can't see the screen."
 11. The section shows on the condition the **Conversation** menu item has, so it stays hidden
     until phase 14.
 

@@ -129,7 +129,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
   about half a second, and one stray phrase may be sent, before it changes to taking turns.
 - Talking over a reply silences it within 300 ms, and the first word spoken is not lost.
 - "Mm-hm" or a cough during a reply doesn't end it.
-- With whole replies read, a reply with a table and a list is understood without looking at the screen.
+- With whole replies read, a reply with a table and a list is understood without looking at the screen,
+  and so is everything that an approval allows.
 - When echo can't be cancelled, the conversation changes to taking turns, says so once, and
   from then on never answers itself.
 - "Stop" ends a running turn in all four places. Other speech during a turn reaches the model
@@ -194,7 +195,9 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **How it ships** → one PR per phase. The menu item stays behind a hidden setting until the
   desktop version passes the speaker test, then the browser follows.
 - **What a spoken approval doesn't read out** → Python code, a tool's details, an email's text and the
-  end of a long command are only on screen, and Haruspex says so.
+  end of a long command are only on screen, and Haruspex says so. With whole replies read, all of it is
+  read out before it asks, Python code too, so nobody approves what they can't know. Decided on
+  2026-12-25.
 - **"Override"** → counts as "overwrite" at a file conflict, because the speech models tried often
   confuse the two.
 - **Voice input's models** → whisper base.en leaves the list and its users move to Nano; the video tools

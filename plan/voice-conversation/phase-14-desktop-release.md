@@ -19,13 +19,14 @@ app.
 
 ## Steps
 1. `conversation.md`, under 6 000 bytes, sections: turn it on; talk over it; what to say ("stop",
-   "hold on", "I'm back", "read the rest"); have whole replies read (Settings → Audio →
-   Conversation voice → Read whole replies aloud), and that code isn't read out; answer questions
-   and approvals; what you hear while it works; when it takes turns; if it hears itself or cuts you off; choose or copy a voice (Settings → Audio →
-   Conversation voice); what it doesn't do (commands in other languages, telling voices apart, other
-   apps' sound, other computers' sessions, a browser). Say plainly that anyone in the room can
-   approve an action, that Python code, a tool's details, an email's text and the end of a long
-   command are only on screen, and that a headset helps when talking over it doesn't work.
+   "hold on", "I'm back", "read the rest"); have whole replies read (Settings → Audio → Conversation
+   voice → Read whole replies aloud), and that code in a reply isn't read out; answer questions and
+   approvals; what you hear while it works; when it takes turns; if it hears itself or cuts you off;
+   choose or copy a voice (Settings → Audio → Conversation voice); what it doesn't do (commands in
+   other languages, telling voices apart, other apps' sound, other computers' sessions, a browser).
+   Say plainly that anyone in the room can approve an action, that Python code, a tool's details, an
+   email's text and the end of a long command are only on screen unless whole replies are read, and
+   that a headset helps when talking over it doesn't work.
 2. Point to the new page from `voice.md` only, which has 2 800 bytes to spare. `speech.md`,
    `notebooks.md`, `chat.md`, `shell.md` and `troubleshooting.md` are full.
 3. Run the hand tests below. The ones marked **must** are run, and any failure fixed, before the
@@ -60,8 +61,8 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - **must** With a Bluetooth speaker, ten questions with short options and nobody speaking: nothing is
   answered.
 - **must** With "Read whole replies aloud" on and the screen covered: "compare three laptops" is
-  understood by ear alone. With it off, the voice stops where the table or list starts, and "read the
-  rest" reads on.
+  understood by ear alone, and so are a command, a Python script and an email before approving them.
+  With it off, the voice stops where the table or list starts, and "read the rest" reads on.
 - **must** A question with a 1 s pause is one message, for 9 of 10 tries.
 - **must** The median from end of speech to first sound is under 2 s, thinking off.
 - **must** Alba, a copied voice and "Same as text-to-speech voice" each hold a conversation.

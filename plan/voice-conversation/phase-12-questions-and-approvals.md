@@ -57,6 +57,14 @@ set phrase said on its own, and covers that one action.
    - file conflict: "<file name> already exists. I can overwrite it, keep both, or cancel. Which one?";
    - step limit: "It has taken <n> steps. I can keep going or wrap up. Which one?";
    - question: the question, "One: …, two: …", then the recommended one as "I'd pick …. Which one?"
+   With phase 08's `conversationReadAll` on, nothing is cut at 160 characters or left on screen. Before
+   "Shall I?" come the whole command with all its reasons, the Python code, the tool's arguments, the
+   memory, the skill's text, or the email's recipients, subject, text and attachment names. A
+   question's options come with their descriptions.
+   - This text doesn't go through `stripMarkdownForTTS`, which drops code and web addresses. It is said
+     a line at a time, with the symbols a voice skips written as words ("pipe", "dash", "slash").
+   - Once all of it has been heard, any later repeat is the short one above, without its "on screen"
+     sentence. Only Repeat says all of it again.
    The first approval of a conversation, and every repeat of an approval, starts with "When I
    finish, say approve to go ahead."
 4. Phrases, which must be the whole utterance:
@@ -70,7 +78,7 @@ set phrase said on its own, and covers that one action.
    - `clean` is true, so a "don't" before it can't have been lost.
    So Haruspex can't approve by hearing itself, and nobody approves without being told what the
    action is. Python code, a tool's details, an email's text and the end of a long command are only
-   on screen, and the guide says so.
+   on screen unless whole replies are read, and the guide says so.
    Every other answer needs only the last two. A no to an approval or a file conflict counts at any
    time once its first read-back has begun. When the test fails:
    - on one of the first two: the whole read-back is said again. It isn't a miss.
@@ -124,6 +132,9 @@ set phrase said on its own, and covers that one action.
 ## Test plan
 - For every approval kind: approve, refuse, and a near miss ("I approve of that idea") that runs
   nothing. File conflict: each of its three answers.
+- With `conversationReadAll` on, for every approval kind: all that the dialog shows is said before "Shall
+  I?", a web address and `rm -rf build | tee log` included; "approve" said before its end runs nothing,
+  and a no at any point refuses; after a miss, the short read-back; after Repeat, all of it.
 - Nothing runs, and nothing is answered, when the engine is fed: its own read-back; the bare words
   "approve", "keep both", "two" or "keep going" during it and 200 ms after it.
 - Nothing runs for: "approve" after a read-back cut half way; "I won't, uh" then "approve"; a
@@ -160,7 +171,8 @@ set phrase said on its own, and covers that one action.
 - A mail server that refuses: "It wasn't sent.", and the draft stays on screen.
 - Email: voice sends an untouched draft, also with the focus the dialog set itself, refuses once the
   user has typed or clicked in a field, and discards.
-- By hand: approve and refuse a real command in Code and in Shell.
+- By hand: approve and refuse a real command in Code and in Shell. With `conversationReadAll` on, listen
+  to a command with symbols, a ten-line Python script and an email, and write down what was heard.
 
 ## Commit
 `feat(voice): answer questions and approvals by voice`
