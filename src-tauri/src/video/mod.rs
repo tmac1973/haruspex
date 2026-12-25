@@ -16,19 +16,22 @@ pub fn transcriber(app: &AppHandle) -> transcribe::Transcriber {
             .state::<crate::models::ModelManager>()
             .models_dir()
             .to_path_buf(),
+        fetch_model: fetch_model(app.clone()),
     }
 }
 
-/// Hold the video whisper-server for `model`; see
-/// [`haruspex_services::video::transcribe::lease_server`].
-pub async fn lease_whisper(
-    app: &AppHandle,
-    model: &std::path::Path,
-) -> Result<transcribe::WhisperLease, String> {
-    transcribe::lease_server(
-        &crate::sidecar_util::sidecar_host(app),
-        &app.state::<crate::whisper::VideoWhisper>(),
-        model,
-    )
-    .await
+/// Downloads whisper base.en, with its progress shown in the window.
+fn fetch_model(app: AppHandle) -> transcribe::FetchModel {
+    std::sync::Arc::new(move || {
+        let app = app.clone();
+        Box::pin(async move {
+            let models = app.state::<crate::models::ModelManager>();
+            let proxy = haruspex_services::owner::host_rpc::stored_proxy(
+                &app.state::<crate::db::InstanceDb>(),
+            );
+            models.set_proxy(proxy).await;
+            let progress = crate::models::progress(&app);
+            haruspex_services::models::whisper_base_ready(&models, &progress).await
+        })
+    })
 }

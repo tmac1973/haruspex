@@ -98,6 +98,8 @@ pub mod ports {
     pub const IMAGE: u16 = 8767;
     /// A second whisper-server for the video tools, while they transcribe.
     pub const WHISPER_VIDEO: u16 = 8768;
+    /// The llama-server that hears voice input with Cohere's Nano.
+    pub const NANO: u16 = 8769;
 }
 
 /// Common timeouts. Tweak in one place rather than chasing magic

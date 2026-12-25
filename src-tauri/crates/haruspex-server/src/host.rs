@@ -23,11 +23,12 @@ use haruspex_services::owner::server::{BoxFuture, Dispatch};
 use haruspex_services::proxy::WebHandles;
 use haruspex_services::server::{Host, LlamaHost, LlamaServer};
 use haruspex_services::sidecar_util::SidecarHost;
+use haruspex_services::stt::SpeechToText;
 use haruspex_services::tasks::BackgroundTasks;
 use haruspex_services::tts::KokoServer;
 use haruspex_services::video::tasks::VideoTasks;
-use haruspex_services::video::transcribe::Transcriber;
-use haruspex_services::whisper::{VideoWhisper, WhisperServer};
+use haruspex_services::video::transcribe::{FetchModel, Transcriber};
+use haruspex_services::whisper::VideoWhisper;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
@@ -57,10 +58,11 @@ pub struct Server {
     pub shell: Arc<haruspex_core::shell::ShellTurnService>,
     pub jobs: Arc<haruspex_core::jobs::JobRunner>,
     pub auth: AuthConfig,
-    pub models: ModelManager,
+    pub models: Arc<ModelManager>,
     pub llama: LlamaServer,
     pub image_engine: Arc<ImageEngine>,
-    pub whisper: WhisperServer,
+    /// What a browser's push-to-talk is heard with.
+    pub speech_to_text: SpeechToText,
     /// The interactive shell tools' terminals.
     pub terminals: haruspex_services::shell::ShellManager,
     /// The cameras' ambient-log watchers.
@@ -138,11 +140,25 @@ impl Server {
         }
     }
 
+    /// Downloads whisper base.en through Settings → Network's proxy.
+    fn fetch_model(&self) -> FetchModel {
+        let (db, models) = (self.db.clone(), self.models.clone());
+        Arc::new(move || {
+            let (db, models) = (db.clone(), models.clone());
+            Box::pin(async move {
+                let proxy = haruspex_services::owner::host_rpc::stored_proxy(&db);
+                models.set_proxy(proxy).await;
+                haruspex_services::models::whisper_base_ready(&models, &|_| {}).await
+            })
+        })
+    }
+
     pub fn transcriber(&self) -> Transcriber {
         Transcriber {
             sidecars: self.sidecars(),
             whisper: self.video_whisper.clone(),
             models_dir: self.models.models_dir().to_path_buf(),
+            fetch_model: self.fetch_model(),
         }
     }
 }
@@ -179,8 +195,8 @@ impl HostRpcEnv for ServerHost {
     fn engine_host(&self) -> EngineHost {
         self.s().engine_host()
     }
-    fn whisper(&self) -> &WhisperServer {
-        &self.s().whisper
+    fn speech_to_text(&self) -> &SpeechToText {
+        &self.s().speech_to_text
     }
     fn web(&self) -> &WebHandles {
         &self.s().web

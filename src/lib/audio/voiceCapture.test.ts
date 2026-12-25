@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-	speechModel: 'base.en' as 'base.en' | 'large-v3-turbo',
+	speechModel: 'nano' as 'nano' | 'large-v3-turbo',
+	speechLanguage: 'fr',
 	calls: [] as { cmd: string; args?: Record<string, unknown> }[],
 	/** Per-command answers; a function is called with the args, an Error is thrown. */
 	answers: {} as Record<string, unknown>,
 	/** The `voice://listen` handler the module registered. */
 	onEvent: null as ((e: { payload: unknown }) => void) | null,
+	/** The `download-progress` handler, while something may download. */
+	onDownload: null as ((e: { payload: unknown }) => void) | null,
 	failNextListen: false,
 	toasts: [] as string[]
 }));
@@ -20,10 +23,20 @@ vi.mock('@tauri-apps/api/core', () => ({
 	}
 }));
 vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ speechModel: h.speechModel, audioInputDevice: '' })
+	getSettings: () => ({
+		speechModel: h.speechModel,
+		speechLanguage: h.speechLanguage,
+		audioInputDevice: ''
+	})
 }));
 vi.mock('@tauri-apps/api/event', () => ({
-	listen: async (_name: string, handler: (e: { payload: unknown }) => void) => {
+	listen: async (name: string, handler: (e: { payload: unknown }) => void) => {
+		if (name === 'download-progress') {
+			h.onDownload = handler;
+			return () => {
+				h.onDownload = null;
+			};
+		}
 		if (h.failNextListen) {
 			h.failNextListen = false;
 			throw new Error('event bus busy');
@@ -35,10 +48,10 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({
 	showToast: (message: string) => h.toasts.push(message)
 }));
-vi.mock('#lib/utils/async.ts', () => ({ sleep: async () => {} }));
 
 import {
-	ensureWhisperReady,
+	cancelVoiceCapture,
+	ensureSpeechReady,
 	getPendingPhrases,
 	installMediaHold,
 	registerDictationTarget,
@@ -46,6 +59,8 @@ import {
 	getVoiceCaptureStatus,
 	isListeningOwner,
 	startListening,
+	startVoiceCapture,
+	stopAndTranscribe,
 	stopListening,
 	type DictationTarget
 } from './voiceCapture.svelte.ts';
@@ -55,63 +70,109 @@ function called(cmd: string) {
 }
 
 beforeEach(() => {
-	h.speechModel = 'base.en';
+	h.speechModel = 'nano';
 	h.calls = [];
 	h.toasts = [];
 	h.answers = {
-		get_whisper_model_path: '/m/ggml-base.en.bin',
-		whisper_video_model_path: '/m/ggml-large-v3-turbo.bin',
-		whisper_vad_model_path: '/m/ggml-silero-v6.2.0.bin',
-		start_whisper: undefined,
-		get_whisper_status: { type: 'Ready' },
+		speech_to_text_ready: null,
+		speech_to_text_transcribe: { text: ' Bonjour. ', notice: null },
+		start_recording: undefined,
+		stop_recording: [1, 2, 3],
 		voice_listen_start: 7,
 		voice_listen_stop: undefined
 	};
 });
 
-describe('ensureWhisperReady', () => {
-	it('starts base.en with the VAD model by default', async () => {
-		expect(await ensureWhisperReady()).toBe(true);
-		expect(called('whisper_video_model_path')).toHaveLength(0);
-		expect(called('start_whisper')[0].args).toEqual({
-			modelPath: '/m/ggml-base.en.bin',
-			vadModelPath: '/m/ggml-silero-v6.2.0.bin'
+const STAND_IN = 'Cohere Nano couldn’t start, so voice input uses Whisper base.en.';
+
+describe('ensureSpeechReady', () => {
+	it('starts what Settings → Audio picks, and names the language', async () => {
+		expect(await ensureSpeechReady()).toBe(true);
+		h.speechModel = 'large-v3-turbo';
+		expect(await ensureSpeechReady()).toBe(true);
+		expect(called('speech_to_text_ready').map((c) => c.args)).toEqual([
+			{ model: 'nano', language: 'fr' },
+			{ model: 'large-v3-turbo', language: 'fr' }
+		]);
+		expect(h.toasts).toEqual([]);
+	});
+
+	it('says why once when it can’t be had', async () => {
+		h.answers.speech_to_text_ready = new Error('Cohere Nano couldn’t be downloaded: offline');
+		expect(await ensureSpeechReady()).toBe(false);
+		expect(h.toasts).toEqual([
+			'Speech recognition isn’t ready: Cohere Nano couldn’t be downloaded: offline'
+		]);
+	});
+
+	it('tells of a stand-in once, and again only after Nano was back', async () => {
+		h.answers.speech_to_text_ready = STAND_IN;
+		await ensureSpeechReady();
+		await ensureSpeechReady();
+		expect(h.toasts).toEqual([STAND_IN]);
+		h.answers.speech_to_text_ready = null;
+		await ensureSpeechReady();
+		h.answers.speech_to_text_ready = STAND_IN;
+		await ensureSpeechReady();
+		expect(h.toasts).toEqual([STAND_IN, STAND_IN]);
+		h.answers.speech_to_text_ready = null;
+		await ensureSpeechReady();
+	});
+});
+
+describe('push-to-talk', () => {
+	beforeEach(async () => {
+		await stopListening();
+	});
+
+	it('starts the model as the key goes down, and gives back what was said', async () => {
+		await startVoiceCapture();
+		await vi.waitFor(() => expect(called('speech_to_text_ready')).toHaveLength(1));
+		expect(getVoiceCaptureStatus()).toBe('recording');
+		expect(await stopAndTranscribe()).toBe('Bonjour.');
+		expect(called('speech_to_text_ready')).toHaveLength(1);
+		expect(called('speech_to_text_transcribe')[0].args).toEqual({
+			audio: [1, 2, 3],
+			model: 'nano',
+			language: 'fr'
 		});
+		expect(getVoiceCaptureStatus()).toBe('idle');
 	});
 
-	it('uses the video tools’ large-v3-turbo when the setting asks for it', async () => {
-		h.speechModel = 'large-v3-turbo';
-		expect(await ensureWhisperReady()).toBe(true);
-		expect(called('get_whisper_model_path')).toHaveLength(0);
-		expect(called('start_whisper')[0].args?.modelPath).toBe('/m/ggml-large-v3-turbo.bin');
+	it('shows a download once the key is up, and waits for it', async () => {
+		let arrived: (v: null) => void = () => {};
+		h.answers.speech_to_text_ready = () => new Promise<null>((resolve) => (arrived = resolve));
+		await startVoiceCapture();
+		await vi.waitFor(() => expect(called('speech_to_text_ready')).toHaveLength(1));
+		h.onDownload?.({ payload: { stage: 'Downloading Qwen' } });
+		const text = stopAndTranscribe();
+		expect(getVoiceCaptureStatus()).toBe('processing');
+		h.onDownload?.({ payload: { stage: 'Downloading the speech model (1 of 2)' } });
+		expect(getVoiceCaptureStatus()).toBe('downloading');
+		arrived(null);
+		expect(await text).toBe('Bonjour.');
+		expect(getVoiceCaptureStatus()).toBe('idle');
+		expect(h.onDownload).toBeNull();
 	});
 
-	it('downloads a missing model before starting', async () => {
-		h.speechModel = 'large-v3-turbo';
-		h.answers.whisper_video_model_path = null;
-		h.answers.whisper_video_model_download = '/m/new-turbo.bin';
-		expect(await ensureWhisperReady()).toBe(true);
-		expect(called('start_whisper')[0].args?.modelPath).toBe('/m/new-turbo.bin');
+	it('drops the recording when there is no speech model, with one toast', async () => {
+		h.answers.speech_to_text_ready = new Error('offline');
+		await startVoiceCapture();
+		expect(await stopAndTranscribe()).toBeNull();
+		expect(called('speech_to_text_transcribe')).toHaveLength(0);
+		expect(h.toasts).toEqual(['Speech recognition isn’t ready: offline']);
+		expect(getVoiceCaptureStatus()).toBe('idle');
 	});
 
-	it('still starts, without VAD, when the speech detector cannot be fetched', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
-		h.answers.whisper_vad_model_path = null;
-		h.answers.whisper_vad_model_download = new Error('offline');
-		expect(await ensureWhisperReady()).toBe(true);
-		expect(called('start_whisper')[0].args?.vadModelPath).toBeNull();
-	});
-
-	it('fails when the speech model download fails', async () => {
-		h.answers.get_whisper_model_path = null;
-		h.answers.download_whisper_model = new Error('offline');
-		expect(await ensureWhisperReady()).toBe(false);
-		expect(called('start_whisper')).toHaveLength(0);
-	});
-
-	it('fails when whisper-server reports an error', async () => {
-		h.answers.get_whisper_status = { type: 'Error', message: 'bad model' };
-		expect(await ensureWhisperReady()).toBe(false);
+	it('says so when nothing was said, and transcribes nothing after Esc', async () => {
+		h.answers.speech_to_text_transcribe = { text: '', notice: null };
+		await startVoiceCapture();
+		expect(await stopAndTranscribe()).toBeNull();
+		expect(h.toasts).toEqual(['No speech detected']);
+		await startVoiceCapture();
+		await cancelVoiceCapture();
+		expect(await stopAndTranscribe()).toBeNull();
+		expect(called('speech_to_text_transcribe')).toHaveLength(1);
 	});
 });
 
@@ -216,8 +277,20 @@ describe('constant listening', () => {
 		expect(called('voice_listen_stop')).toHaveLength(before + 1);
 	});
 
-	it('does not open the mic when whisper can’t start', async () => {
-		h.answers.get_whisper_status = { type: 'Error', message: 'no' };
+	it('listens in the language Settings → Audio names, and tells of a stand-in', async () => {
+		await startListening(token, fakeTarget());
+		expect(called('voice_listen_start').at(-1)?.args).toEqual({
+			deviceName: undefined,
+			model: 'nano',
+			language: 'fr'
+		});
+		await fire({ type: 'Notice', message: STAND_IN });
+		await fire({ type: 'Notice', message: STAND_IN });
+		expect(h.toasts).toEqual([STAND_IN]);
+	});
+
+	it('does not open the mic without a speech model', async () => {
+		h.answers.speech_to_text_ready = new Error('no');
 		await startListening(token, fakeTarget());
 		expect(called('voice_listen_start')).toHaveLength(0);
 		expect(getVoiceCaptureStatus()).toBe('idle');

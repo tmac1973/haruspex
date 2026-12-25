@@ -192,8 +192,7 @@ async fn extract(
 /// What the reference says, from the video tools' whisper.
 async fn transcribe(transcriber: &Transcriber, bin: &str, wav: &Path) -> Result<String, String> {
     use crate::video::transcribe;
-    let model = transcribe::model_for(&transcriber.models_dir)
-        .ok_or("No speech model is installed to read the clip. Settings → Audio downloads one.")?;
+    let model = transcriber.model().await?;
     let wav16 = ffmpeg(
         bin,
         &[

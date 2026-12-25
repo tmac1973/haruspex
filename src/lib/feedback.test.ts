@@ -74,7 +74,7 @@ function diagnostics(): Diagnostics {
 		appimage: false,
 		app_log: ['app line'],
 		llama_log: [],
-		whisper_log: [],
+		speech_log: [],
 		tts_log: [],
 		crash_log: ['crash line'],
 		image_engine_log: ['sd line'],
@@ -170,7 +170,7 @@ describe('gatherDiagnostics', () => {
 		const sent: string[][] = [];
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
-				get_diagnostics: { app_log: [], llama_log: [], whisper_log: [], tts_log: [] },
+				get_diagnostics: { app_log: [], llama_log: [], speech_log: [], tts_log: [] },
 				feedback_redact: (args) => {
 					const lines = (args as { lines: string[] }).lines;
 					sent.push(lines);
@@ -201,7 +201,7 @@ describe('gatherDiagnostics', () => {
 		});
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
-				get_diagnostics: { app_log: [], llama_log: [], whisper_log: [], tts_log: [] },
+				get_diagnostics: { app_log: [], llama_log: [], speech_log: [], tts_log: [] },
 				mcp_server_logs: (args) => {
 					if ((args as { id: string }).id === 'broken') throw new Error('gone');
 					return ['key=abc started'];

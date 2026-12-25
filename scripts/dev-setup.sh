@@ -132,7 +132,24 @@ echo
 
 # ---- Download models ----
 if [ "$SKIP_MODELS" = false ]; then
-    # Whisper model
+    # Cohere's Nano, which hears voice input
+    NANO_DIR="$MODELS_DIR/speech/cohere-nano"
+    # The commit services' models.rs pins (NANO_MODEL, NANO_MMPROJ).
+    NANO_URL="https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/b136349f147af4160b079e667e00601eda37a4a8"
+    for file in cohere-transcribe-2.0-nano-Q8_0.gguf mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf; do
+        if [ -f "$NANO_DIR/$file" ]; then
+            echo ">> Speech model already exists: $file"
+        else
+            echo ">> Downloading the speech model ($file)..."
+            mkdir -p "$NANO_DIR"
+            curl -fL --progress-bar "$NANO_URL/$file" -o "$NANO_DIR/$file.part"
+            mv "$NANO_DIR/$file.part" "$NANO_DIR/$file"
+            echo "   Saved: $NANO_DIR/$file"
+        fi
+    done
+    echo
+
+    # Whisper model, for video, cameras and saved voices
     WHISPER_DIR="$MODELS_DIR/whisper"
     WHISPER_MODEL="$WHISPER_DIR/ggml-base.en.bin"
     if [ -f "$WHISPER_MODEL" ]; then
@@ -140,7 +157,7 @@ if [ "$SKIP_MODELS" = false ]; then
     else
         echo ">> Downloading Whisper model (ggml-base.en, ~148 MB)..."
         mkdir -p "$WHISPER_DIR"
-        # The commit src-tauri/src/models.rs pins (WHISPER_BASE).
+        # The commit services' models.rs pins (WHISPER_BASE).
         curl -L --progress-bar \
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin" \
             -o "$WHISPER_MODEL"
@@ -206,6 +223,7 @@ echo "  Sidecar binaries:"
 ls -lh "$BINARIES_DIR"/*-"$TARGET_TRIPLE"* 2>/dev/null | awk '{print "    " $NF " (" $5 ")"}'
 echo ""
 echo "  Models:"
+[ -f "${NANO_DIR:-}/cohere-transcribe-2.0-nano-Q8_0.gguf" ] && echo "    Speech: $NANO_DIR/"
 [ -f "$WHISPER_MODEL" ] && echo "    Whisper: $WHISPER_MODEL"
 [ -f "$KOKO_MODEL" ] && echo "    Kokoro TTS: $TTS_CACHE/"
 echo ""

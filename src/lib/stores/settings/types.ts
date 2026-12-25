@@ -1,6 +1,8 @@
 // Domain types for Haruspex application settings.
 
 import type { ToolChoice } from '#lib/ipc/gen/ToolChoice.ts';
+import type { SpeechModel } from '#lib/ipc/gen/SpeechModel.ts';
+import type { SpeechLanguage } from '#lib/audio/speechChoice.ts';
 import type { OpenRouterKeyStatus } from '#lib/openrouter.ts';
 import type { EmailAccount } from '#lib/ipc/gen/EmailAccount.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
@@ -628,9 +630,11 @@ export interface AppSettings {
 	searchRecency: 'any' | 'day' | 'week' | 'month' | 'year';
 	audioOutputDevice: string;
 	audioInputDevice: string;
-	/** The whisper model voice input uses: base.en (fast, English) or
-	 *  large-v3-turbo (multilingual, the file the video tools download). */
-	speechModel: 'base.en' | 'large-v3-turbo';
+	/** What hears voice input: Cohere's Nano, or whisper large-v3-turbo (more
+	 *  languages, the file the video tools download). */
+	speechModel: SpeechModel;
+	/** The language Nano is told to expect. Each server user has their own. */
+	speechLanguage: SpeechLanguage;
 	dismissedStartupNotice: boolean;
 	keepRecentToolResults: boolean;
 	/**

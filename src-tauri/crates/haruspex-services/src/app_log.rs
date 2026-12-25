@@ -35,7 +35,7 @@ struct AppLogger {
 
 /// Message prefixes that indicate the line is sidecar stdout/stderr
 /// being passed through the `log` crate. These already appear in their
-/// own dedicated log viewer tabs (LLM / Whisper / Video whisper / TTS /
+/// own dedicated log viewer tabs (LLM / Speech / Video whisper / TTS /
 /// Image), so we filter them out of the App log tab to keep it focused on
 /// the main app's own activity (PDF extraction, file tools, agent loop,
 /// errors, etc.).
@@ -50,6 +50,7 @@ const SIDECAR_PASSTHROUGH_PREFIXES: &[&str] = &[
     "llama-server stderr:",
     "whisper-server:",
     "whisper-video:",
+    "nano-server:",
     "koko:",
     "sd-server:",
 ];

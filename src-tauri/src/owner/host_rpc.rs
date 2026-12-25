@@ -19,7 +19,6 @@ use crate::models::ModelManager;
 use crate::proxy::WebHandles;
 use crate::server::LlamaServer;
 use crate::tasks::BackgroundTasks;
-use crate::whisper::WhisperServer;
 
 /// The host RPC's environment in the desktop app.
 pub struct AppEnv(pub AppHandle);
@@ -55,8 +54,8 @@ impl HostRpcEnv for AppEnv {
     fn engine_host(&self) -> EngineHost {
         crate::image_engine::engine_host(&self.0)
     }
-    fn whisper(&self) -> &WhisperServer {
-        self.0.state::<WhisperServer>().inner()
+    fn speech_to_text(&self) -> &crate::stt::SpeechToText {
+        self.0.state::<crate::stt::SpeechToText>().inner()
     }
     fn web(&self) -> &WebHandles {
         self.0.state::<WebHandles>().inner()

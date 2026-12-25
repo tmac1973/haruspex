@@ -3,7 +3,7 @@
 //! Backs the app's commands:
 //!   - `get_diagnostics` — assembles a snapshot of OS/arch, app version,
 //!     and the tail of the Rust-side logs: app, llama-server and its crash
-//!     log, whisper, koko, the bundled image engine and ComfyUI. MCP
+//!     log, voice input, koko, the bundled image engine and ComfyUI. MCP
 //!     servers' logs are gathered by the frontend, which knows their names. The frontend merges this with settings + the debug-log
 //!     ring buffer and either composes a pre-filled GitHub issue URL or
 //!     a full-bundle file for the "Save Full Diagnostics" path.
@@ -22,7 +22,6 @@ use crate::db::InstanceDb;
 use crate::proxy::stats::LifetimeStatsSnapshot;
 use crate::proxy::stats::SessionStatsSnapshot;
 use crate::server::LlamaServer;
-use crate::whisper::WhisperServer;
 
 #[derive(Serialize)]
 pub struct DiagnosticsSearchStats {
@@ -38,7 +37,8 @@ pub struct Diagnostics {
     pub appimage: bool,
     pub app_log: Vec<String>,
     pub llama_log: Vec<String>,
-    pub whisper_log: Vec<String>,
+    /// Voice input's: Cohere's Nano or whisper, whichever heard last.
+    pub speech_log: Vec<String>,
     pub tts_log: Vec<String>,
     /// The persisted llama-server crash log, one entry per line.
     pub crash_log: Vec<String>,
@@ -55,7 +55,7 @@ pub async fn diagnostics(
     app_version: &str,
     llama: &LlamaServer,
     image_engine: &crate::image_engine::ImageEngine,
-    whisper: &WhisperServer,
+    speech_log: Vec<String>,
     tts_log: Vec<String>,
     web: &crate::proxy::WebHandles,
     db: &InstanceDb,
@@ -72,7 +72,7 @@ pub async fn diagnostics(
             .unwrap_or(false),
         app_log: for_report(app_log::get_logs()),
         llama_log: for_report(llama.get_logs().await),
-        whisper_log: for_report(whisper.get_logs().await),
+        speech_log: for_report(speech_log),
         tts_log: for_report(tts_log),
         crash_log: for_report(crash_log.lines().map(str::to_string).collect()),
         image_engine_log: for_report(image_engine.logs().await),

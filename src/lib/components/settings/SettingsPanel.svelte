@@ -337,6 +337,7 @@
 		'memory',
 		'notebooks',
 		'code',
+		'audio',
 		'mcp',
 		'integrations'
 	]);

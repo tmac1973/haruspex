@@ -18,7 +18,7 @@
 		| 'app'
 		| 'llm'
 		| 'tts'
-		| 'whisper'
+		| 'speech'
 		| 'whisperVideo'
 		| 'image'
 		| 'mcp'
@@ -244,7 +244,7 @@
 		app: rpc.get_app_logs,
 		llm: rpc.get_server_logs,
 		tts: rpc.get_tts_logs,
-		whisper: rpc.get_whisper_logs,
+		speech: rpc.speech_to_text_logs,
 		whisperVideo: rpc.whisper_video_logs
 	};
 
@@ -252,7 +252,7 @@
 		app: rpc.clear_app_logs,
 		llm: rpc.clear_server_logs,
 		tts: rpc.clear_tts_logs,
-		whisper: rpc.clear_whisper_logs,
+		speech: rpc.speech_to_text_clear_logs,
 		whisperVideo: rpc.whisper_video_clear_logs
 	};
 
@@ -263,7 +263,7 @@
 	 */
 	const TAB_GROUPS: { label: string; tabs: LogTab[] }[] = [
 		{ label: 'Haruspex', tabs: ['app', 'debug', 'tools', 'stats'] },
-		{ label: 'Servers', tabs: ['llm', 'tts', 'whisper', 'whisperVideo', 'image', 'mcp'] },
+		{ label: 'Servers', tabs: ['llm', 'tts', 'speech', 'whisperVideo', 'image', 'mcp'] },
 		{ label: '', tabs: ['crashes'] }
 	];
 
@@ -271,7 +271,7 @@
 		app: 'App',
 		llm: 'LLM',
 		tts: 'TTS',
-		whisper: 'Whisper',
+		speech: 'Speech',
 		whisperVideo: 'Video whisper',
 		image: 'Image',
 		mcp: 'MCP',

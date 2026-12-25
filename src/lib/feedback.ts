@@ -96,7 +96,7 @@ interface RustDiagnostics {
 	appimage: boolean;
 	app_log: string[];
 	llama_log: string[];
-	whisper_log: string[];
+	speech_log: string[];
 	tts_log: string[];
 	crash_log: string[];
 	image_engine_log: string[];
@@ -454,7 +454,7 @@ export function buildFullBundle(d: Diagnostics): string {
 		logSection('App log', d.app_log),
 		logSection('Debug log — agent loop', d.debug_log),
 		logSection('llama-server', d.llama_log),
-		logSection('whisper-server', d.whisper_log),
+		logSection('Voice input', d.speech_log),
 		logSection('koko / tts', d.tts_log),
 		logSection('llama-server crash log', d.crash_log),
 		logSection('Image engine (sd-server)', d.image_engine_log),

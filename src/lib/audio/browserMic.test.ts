@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
 	staged: [] as File[],
 	rpc: [] as { command: string; args?: Record<string, unknown> }[],
-	answer: ' Hello there. '
+	answer: { text: 'Hello there.', notice: null }
 }));
 
 vi.mock('#lib/ipc/upload.ts', () => ({
@@ -46,6 +46,7 @@ class FakeRecorder extends EventTarget {
 }
 
 const stopTrack = vi.fn();
+const SPEECH = { model: 'nano' as const, language: 'de' };
 
 beforeEach(() => {
 	h.staged = [];
@@ -71,10 +72,13 @@ describe('push-to-talk in a browser', () => {
 	it('sends the clip to be transcribed and returns the text', async () => {
 		await startBrowserRecording();
 		vi.advanceTimersByTime(MIN_CLIP_MS + 100);
-		expect(await stopBrowserRecording(true)).toBe('Hello there.');
+		expect(await stopBrowserRecording(SPEECH)).toEqual({ text: 'Hello there.', notice: null });
 		expect(h.staged[0].name).toBe('dictation.webm');
 		expect(h.rpc).toEqual([
-			{ command: 'voice_transcribe_upload', args: { upload: 'up-1', turbo: true } }
+			{
+				command: 'voice_transcribe_upload',
+				args: { upload: 'up-1', model: 'nano', language: 'de' }
+			}
 		]);
 		// The microphone is let go.
 		expect(stopTrack).toHaveBeenCalled();
@@ -82,11 +86,11 @@ describe('push-to-talk in a browser', () => {
 
 	it('sends nothing for a tap, or for a cancelled recording', async () => {
 		await startBrowserRecording();
-		expect(await stopBrowserRecording(false)).toBe('');
+		expect((await stopBrowserRecording(SPEECH)).text).toBe('');
 		await startBrowserRecording();
 		vi.advanceTimersByTime(MIN_CLIP_MS + 100);
 		await cancelBrowserRecording();
-		expect(await stopBrowserRecording(false)).toBe('');
+		expect((await stopBrowserRecording(SPEECH)).text).toBe('');
 		expect(h.staged).toHaveLength(0);
 		expect(stopTrack).toHaveBeenCalledTimes(2);
 	});

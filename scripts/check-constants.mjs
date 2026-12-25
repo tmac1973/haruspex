@@ -80,6 +80,11 @@ const pairs = [
 		rs: extract(rs, /const TTS: u16 = (\d+);/, 'ports::TTS', 'sidecar_util.rs')
 	},
 	{
+		name: 'nano port',
+		ts: extract(ts, /nano:\s*(\d+)/, 'PORTS.nano', 'ports.ts'),
+		rs: extract(rs, /const NANO: u16 = (\d+);/, 'ports::NANO', 'sidecar_util.rs')
+	},
+	{
 		// An unpinned sidecar is a reproducibility hole, and a pin recorded in
 		// two places is a pin that drifts. The doc is what a human reads; the
 		// script is what actually fetches.

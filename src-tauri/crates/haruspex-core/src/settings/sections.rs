@@ -196,6 +196,7 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "audioOutputDevice"
         | "audioInputDevice"
         | "speechModel"
+        | "speechLanguage"
         | "musicModels"
         | "musicDefaultDurationSec"
         | "soundModels"

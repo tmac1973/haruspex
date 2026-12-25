@@ -47,6 +47,7 @@ beforeEach(() => {
 				{
 					get_search_stats: stats,
 					image_engine_logs: ['sd-server listening'],
+					speech_to_text_logs: ['srv    load_model: loading model'],
 					whisper_video_logs: ['whisper_init_from_file_with_params_no_state: loading model'],
 					comfy_logs: ['GET http://gpu.lan:8188/system_stats → ok in 9 ms, 512 bytes'],
 					feedback_redact: (args) => {
@@ -69,6 +70,14 @@ describe('LogViewer', () => {
 		await screen.findByText(/system_stats → ok in 9 ms/);
 		await fireEvent.click(screen.getByText('Clear'));
 		await waitFor(() => expect(invoke).toHaveBeenCalledWith('comfy_clear_logs'));
+	});
+
+	it('shows and clears what hears voice input under Speech', async () => {
+		render(LogViewer, { open: true, onclose: vi.fn() });
+		await fireEvent.click(screen.getByText('Speech'));
+		expect(await screen.findByText(/load_model/)).toBeTruthy();
+		await fireEvent.click(screen.getByText('Clear'));
+		await waitFor(() => expect(invoke).toHaveBeenCalledWith('speech_to_text_clear_logs'));
 	});
 
 	it("gives the video tools' whisper-server its own tab", async () => {

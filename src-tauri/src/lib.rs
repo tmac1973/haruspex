@@ -85,6 +85,7 @@ mod sidecar_process;
 mod sidecar_util;
 mod skills;
 mod speech_server;
+mod stt;
 mod tasks;
 #[cfg(test)]
 mod test_util;
@@ -107,7 +108,6 @@ use server::LlamaServer;
 use shell::ShellManager;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tts::TtsEngine;
-use whisper::WhisperServer;
 
 /// Run as the command sandbox's helper when started as one (see
 /// `haruspex_services::command_sandbox`); `main` calls it before anything
@@ -817,8 +817,8 @@ pub fn run() {
         .manage(AudioRecorder::new())
         .manage(audio::MicLock::default())
         .manage(voice_listen::VoiceListener::new())
-        .manage(WhisperServer::new())
-        .manage(WhisperServer::video())
+        .manage(stt::SpeechToText::new())
+        .manage(whisper::WhisperServer::video())
         .manage(camera::watcher::WatcherRegistry::default())
         .manage(integrations::email::watch::EmailWatch::default())
         .manage(TtsEngine::new())
@@ -859,7 +859,7 @@ pub fn run() {
 /// installer replaces the files they hold open (`app_update`).
 pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
     let llama = app.state::<LlamaServer>();
-    let whisper = app.state::<WhisperServer>();
+    let stt = app.state::<stt::SpeechToText>();
     let tts = app.state::<TtsEngine>();
     let shell_mgr = app.state::<ShellManager>();
     // A headless browser left running holds ~1 GB and a debugging
@@ -895,7 +895,7 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
     app.state::<owner::OwnerApi>().shutdown().await;
     mcp.stop_all().await;
     let _ = llama.stop().await;
-    let _ = whisper.stop().await;
+    stt.stop().await;
     // Before the video whisper-server: an event being logged
     // holds a lease on it.
     app.state::<camera::watcher::WatcherRegistry>()
@@ -994,12 +994,8 @@ command_groups! {
         models::has_any_model,
         models::get_active_model_path,
         models::delete_model,
-        models::get_whisper_model_path,
-        models::download_whisper_model,
         models::whisper_video_model_path,
         models::whisper_video_model_download,
-        models::whisper_vad_model_path,
-        models::whisper_vad_model_download,
         models::voice_turn_model_path,
         models::voice_turn_model_download,
         proxy::proxy_search,
@@ -1260,13 +1256,12 @@ command_groups! {
         audio::stop_recording,
         audio::list_audio_input_devices,
         audio::list_audio_output_devices,
-        whisper::start_whisper,
-        whisper::get_whisper_status,
-        whisper::get_whisper_logs,
-        whisper::clear_whisper_logs,
+        stt::speech_to_text_ready,
+        stt::speech_to_text_transcribe,
+        stt::speech_to_text_logs,
+        stt::speech_to_text_clear_logs,
         whisper::whisper_video_logs,
         whisper::whisper_video_clear_logs,
-        whisper::transcribe_audio,
         tts::tts_initialize,
         tts::tts_synthesize_and_play,
         tts::tts_synthesize_to_cache,

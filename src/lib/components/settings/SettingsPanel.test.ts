@@ -240,6 +240,12 @@ describe('settings in a browser', () => {
 				await hides('Change these on the computer Haruspex runs on.');
 				expect(document.body.textContent).not.toContain('can look at settings but not change them');
 			}
+			// Their spoken language is their own; the speech model is the server's.
+			rail('Audio').click();
+			const off = (label: RegExp) => screen.getByLabelText(label).matches(':disabled');
+			await vi.waitFor(() => expect(off(/Spoken language/)).toBe(false));
+			expect(off(/^Speech model/)).toBe(true);
+			expect(off(/Audio output/)).toBe(false);
 			for (const name of ['Skills', 'API keys', 'Network', 'Guest chat']) {
 				rail(name).click();
 				await shows('Change these on the computer Haruspex runs on.');

@@ -12,7 +12,9 @@ export const PORTS = {
 	whisper: 8766,
 	tts: 3001,
 	/** The bundled image engine (sd-server), when it runs. */
-	image: 8767
+	image: 8767,
+	/** The llama-server that hears voice input with Cohere's Nano. */
+	nano: 8769
 } as const;
 
 /** Loopback host the sidecars bind to. Mirrors the Rust `LOOPBACK` const. */

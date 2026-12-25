@@ -10,10 +10,12 @@
 
 import { rpc } from '#lib/ipc/rpc.ts';
 import { listen } from '@tauri-apps/api/event';
-import { sleep } from '#lib/utils/async.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
+import type { Heard } from '#lib/ipc/gen/Heard.ts';
 import type { ListenEvent } from '#lib/ipc/gen/ListenEvent.ts';
+import type { SpeechToTextReadyArgs } from '#lib/ipc/gen/SpeechToTextReadyArgs.ts';
+import { listenDownloadProgress } from '#lib/models/progress.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { appendPhrase, parseDictation, removeAppended } from '#lib/audio/dictation.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -32,6 +34,8 @@ export type VoiceCaptureStatus =
 	'idle' | 'recording' | 'processing' | 'downloading' | 'listening' | 'paused';
 
 let status = $state<VoiceCaptureStatus>('idle');
+/** A speech model is on its way, for what was said or will be. */
+let downloading = $state(false);
 /** Phrases heard but not yet transcribed, while constant listening. */
 let pendingPhrases = $state(0);
 
@@ -55,14 +59,14 @@ let queue: Promise<void> = Promise.resolve();
 /**
  * Every capture/transcription failure surfaces as an error toast — the old
  * inline MicButton error span clipped messages at 200px, truncating exactly
- * the errors ("Download whisper model first") the user needed to read.
+ * the errors the user needed to read.
  */
 function toastError(message: string): void {
 	showToast(message, { kind: 'error' });
 }
 
 export function getVoiceCaptureStatus(): VoiceCaptureStatus {
-	return status;
+	return downloading && status === 'processing' ? 'downloading' : status;
 }
 
 export function isVoiceCaptureActive(): boolean {
@@ -89,7 +93,7 @@ function resetListening(): void {
 
 /**
  * Start constant listening into `dictationTarget`, owned by the MicButton
- * holding `ownerToken`. Gets whisper ready (downloading the model the first
+ * holding `ownerToken`. Gets the speech model ready (downloading it the first
  * time) before opening the mic.
  */
 export async function startListening(
@@ -120,14 +124,13 @@ export async function startListening(
 		resetListening();
 		return;
 	}
-	if (!(await ensureWhisperReady())) {
-		toastError('Speech recognition not available.');
+	if (!(await ensureSpeechReady())) {
 		status = 'idle';
 		return;
 	}
 	try {
 		const deviceName = getSettings().audioInputDevice || undefined;
-		session = await rpc.voice_listen_start({ deviceName });
+		session = await rpc.voice_listen_start({ deviceName, ...speechSettings() });
 		owner = ownerToken;
 		target = dictationTarget;
 		lastSuffix = null;
@@ -272,6 +275,9 @@ async function onListenEvent(e: ListenEvent): Promise<void> {
 		case 'Error':
 			toastError(`Transcription failed: ${e.message}`);
 			break;
+		case 'Notice':
+			tellNotice(e.message);
+			break;
 		case 'Stopped':
 			resetListening();
 			if (e.reason === 'Idle') showToast('Constant listening stopped after 5 minutes of silence');
@@ -300,6 +306,8 @@ export async function startVoiceCapture(): Promise<void> {
 		const deviceName = getSettings().audioInputDevice || undefined;
 		await rpc.start_recording({ deviceName });
 		status = 'recording';
+		// It starts while they speak, and is up when they let go.
+		ready = ensureSpeechReady();
 	} catch (e) {
 		toastError(`Mic error: ${errMessage(e)}`);
 	}
@@ -327,51 +335,37 @@ export async function cancelVoiceCapture(): Promise<void> {
 
 /**
  * Stop the in-flight recording and return the transcribed text. Resolves
- * to null on no-speech-detected, whisper download failure, or any other
- * error path — the reason surfaces as an error toast.
+ * to null on no-speech-detected, a speech model that can't be had, or any
+ * other error path — the reason surfaces as an error toast.
  */
 export async function stopAndTranscribe(): Promise<string | null> {
 	if (status !== 'recording') return null;
 	status = 'processing';
-	if (!isTauriRuntime()) return finishBrowserCapture();
 	try {
-		const audioData = await rpc.stop_recording();
-		const ready = await ensureWhisperReady();
-		if (!ready) {
-			toastError('Speech recognition not available. Download whisper model first.');
-			status = 'idle';
-			return null;
-		}
-		const text = await rpc.transcribe_audio({ audio: audioData });
-		status = 'idle';
-		const trimmed = text?.trim() ?? '';
-		if (!trimmed) {
-			toastError('No speech detected');
-			return null;
-		}
-		return trimmed;
-	} catch (e) {
-		toastError(`Transcription failed: ${e}`);
-		status = 'idle';
-		return null;
-	}
-}
-
-/** A browser's push-to-talk: its clip, transcribed where Haruspex runs. */
-async function finishBrowserCapture(): Promise<string | null> {
-	try {
-		const text = await stopBrowserRecording(getSettings().speechModel === 'large-v3-turbo');
-		if (!text) {
-			toastError('No speech detected');
-			return null;
-		}
-		return text;
+		const heard = await (isTauriRuntime() ? hearRecording() : hearBrowserRecording());
+		if (!heard) return null;
+		tellNotice(heard.notice);
+		const text = heard.text.trim();
+		if (!text) toastError('No speech detected');
+		return text || null;
 	} catch (e) {
 		toastError(`Transcription failed: ${errMessage(e)}`);
 		return null;
 	} finally {
 		status = 'idle';
 	}
+}
+
+/** What this computer's microphone recorded; null without a speech model. */
+async function hearRecording(): Promise<Heard | null> {
+	const audio = await rpc.stop_recording();
+	if (!(await ready)) return null;
+	return rpc.speech_to_text_transcribe({ audio, ...speechSettings() });
+}
+
+/** What the browser recorded, transcribed where Haruspex runs. */
+function hearBrowserRecording(): Promise<Heard> {
+	return showingDownload(() => stopBrowserRecording(speechSettings()));
 }
 
 /** The browser's refusal, in words: "Permission denied" says little. */
@@ -383,70 +377,55 @@ function micMessage(e: unknown): string {
 	return errMessage(e);
 }
 
-/**
- * The whisper model voice input uses, per Settings → Audio → Speech model,
- * downloading it the first time. large-v3-turbo is the file the video tools
- * use, so it is fetched once for both.
- */
-async function speechModelPath(): Promise<string> {
-	const turbo = getSettings().speechModel === 'large-v3-turbo';
-	const existing = await (turbo ? rpc.whisper_video_model_path() : rpc.get_whisper_model_path());
-	if (existing) return existing;
-	const before = status;
-	status = 'downloading';
+/** What Settings → Audio says to hear voice input with. */
+function speechSettings(): SpeechToTextReadyArgs {
+	const { speechModel, speechLanguage } = getSettings();
+	return { model: speechModel, language: speechLanguage };
+}
+
+/** The last notice shown, so a stand-in is announced once, not at each phrase. */
+let lastNotice: string | null = null;
+
+/** Say that whisper hears in Nano's place; null when Nano is back. */
+function tellNotice(notice: string | null): void {
+	if (notice && notice !== lastNotice) showToast(notice);
+	lastNotice = notice;
+}
+
+/** Run `work`, showing on the mic button when it downloads a speech model. */
+async function showingDownload<T>(work: () => Promise<T>): Promise<T> {
+	const stop = await listenDownloadProgress((p) => {
+		if (/speech/i.test(p.stage)) downloading = true;
+	}).catch(() => () => {});
 	try {
-		return await (turbo ? rpc.whisper_video_model_download() : rpc.download_whisper_model());
+		return await work();
 	} finally {
-		status = before;
+		stop();
+		downloading = false;
 	}
 }
 
-/**
- * Silero VAD for whisper-server, so silence transcribes as nothing instead of
- * made-up words. Optional: voice input works without it.
- */
-async function vadModelPath(): Promise<string | null> {
-	try {
-		const existing = await rpc.whisper_vad_model_path();
-		if (existing) return existing;
-		const before = status;
-		status = 'downloading';
-		try {
-			return await rpc.whisper_vad_model_download();
-		} finally {
-			status = before;
-		}
-	} catch (e) {
-		console.warn('Speech detector unavailable, transcribing without it:', e);
-		return null;
-	}
-}
+/** Whether the speech model is up for the recording under way. */
+let ready: Promise<boolean> = Promise.resolve(false);
+/** The start under way, for a second gesture that comes before it is done. */
+let starting: Promise<boolean> | null = null;
 
 /**
- * Get whisper-server running on the chosen model. `start_whisper` leaves a
- * server that is already Ready on the same model alone, and restarts it when
- * the setting changed.
+ * Get the speech model Settings → Audio picks running, downloading it the
+ * first time. False when it can't be had, and a toast says why.
  */
-export async function ensureWhisperReady(): Promise<boolean> {
-	let modelPath: string;
-	try {
-		modelPath = await speechModelPath();
-	} catch (e) {
-		toastError(`Whisper model download failed: ${e}`);
-		return false;
-	}
-	try {
-		const vadPath = await vadModelPath();
-		await rpc.start_whisper({ modelPath, vadModelPath: vadPath });
-		for (let i = 0; i < 30; i++) {
-			const next = await rpc.get_whisper_status();
-			if (next.type === 'Ready') return true;
-			if (next.type === 'Error') return false;
-			await sleep(500);
-		}
-		return false;
-	} catch (e) {
-		console.error('Whisper setup failed:', e);
-		return false;
-	}
+export function ensureSpeechReady(): Promise<boolean> {
+	starting ??= showingDownload(() => rpc.speech_to_text_ready(speechSettings()))
+		.then((notice) => {
+			tellNotice(notice);
+			return true;
+		})
+		.catch((e: unknown) => {
+			toastError(`Speech recognition isn’t ready: ${errMessage(e)}`);
+			return false;
+		})
+		.finally(() => {
+			starting = null;
+		});
+	return starting;
 }

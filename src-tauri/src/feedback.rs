@@ -6,14 +6,12 @@ pub use haruspex_services::feedback::*;
 use crate::db::InstanceDb;
 use crate::server::LlamaServer;
 use crate::tts::TtsEngine;
-use crate::whisper::WhisperServer;
 
 #[tauri::command]
 pub async fn get_diagnostics(
     app: tauri::AppHandle,
     llama: tauri::State<'_, LlamaServer>,
     image_engine: tauri::State<'_, crate::image_engine::ImageEngine>,
-    whisper: tauri::State<'_, WhisperServer>,
     tts: tauri::State<'_, TtsEngine>,
     web: tauri::State<'_, crate::proxy::WebHandles>,
     db: tauri::State<'_, InstanceDb>,
@@ -22,7 +20,7 @@ pub async fn get_diagnostics(
         env!("CARGO_PKG_VERSION"),
         &llama,
         &image_engine,
-        &whisper,
+        crate::stt::speech_to_text_logs(app.clone()).await,
         tts.get_logs().await,
         &web,
         &db,

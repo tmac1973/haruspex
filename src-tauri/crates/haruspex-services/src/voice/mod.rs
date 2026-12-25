@@ -9,13 +9,14 @@ pub mod engine;
 pub mod events;
 mod listener;
 pub mod mel;
+pub mod pieces;
 pub mod resample;
 pub mod segmenter;
 mod self_echo;
 pub mod sinc;
 pub mod speech;
 #[cfg(test)]
-mod test_room;
+pub(crate) mod test_room;
 pub mod turn;
 
 /// Scores how likely each 16 ms frame is to hold a voice.

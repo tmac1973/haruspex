@@ -140,28 +140,6 @@ pub async fn delete_model(
 }
 
 #[tauri::command]
-pub fn get_whisper_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
-    haruspex_services::models::get_whisper_model_path(&state)
-}
-
-#[tauri::command]
-pub async fn download_whisper_model(
-    app: AppHandle,
-    state: tauri::State<'_, ModelManager>,
-) -> Result<String, String> {
-    let path = download_whisper(
-        &state,
-        &progress(&app),
-        "ggml-base.en.bin",
-        &WHISPER_BASE,
-        ("Downloading speech model", "Verifying speech model"),
-    )
-    .await?;
-    info!("Whisper model downloaded successfully");
-    Ok(path)
-}
-
-#[tauri::command]
 pub fn whisper_video_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
     haruspex_services::models::whisper_video_model_path(&state)
 }
@@ -183,32 +161,7 @@ pub async fn whisper_video_model_download(
     )
     .await?;
     info!("Video whisper model downloaded");
-    Ok(path)
-}
-
-#[tauri::command]
-pub fn whisper_vad_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
-    haruspex_services::models::whisper_vad_model_path(&state)
-}
-
-#[tauri::command]
-pub async fn whisper_vad_model_download(
-    app: AppHandle,
-    state: tauri::State<'_, ModelManager>,
-) -> Result<String, String> {
-    let path = download_whisper(
-        &state,
-        &progress(&app),
-        WHISPER_VAD_MODEL,
-        &WHISPER_VAD,
-        (
-            "Downloading the speech detector",
-            "Verifying the speech detector",
-        ),
-    )
-    .await?;
-    info!("Whisper VAD model downloaded");
-    Ok(path)
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]

@@ -5,6 +5,8 @@
  * records with that computer's microphone instead (`voiceCapture.svelte.ts`).
  */
 
+import type { Heard } from '#lib/ipc/gen/Heard.ts';
+import type { SpeechToTextReadyArgs } from '#lib/ipc/gen/SpeechToTextReadyArgs.ts';
 import { callRpc } from '#lib/ipc/transport.ts';
 import { stageFile } from '#lib/ipc/upload.ts';
 
@@ -75,13 +77,12 @@ export function clipName(mime: string): string {
 }
 
 /**
- * Stop recording and return what was said: "" for a tap or silence. `turbo`
- * is Settings → Audio → Speech model.
+ * Stop recording and return what was said: "" for a tap or silence. `speech`
+ * is Settings → Audio's speech model and spoken language.
  */
-export async function stopBrowserRecording(turbo: boolean): Promise<string> {
+export async function stopBrowserRecording(speech: SpeechToTextReadyArgs): Promise<Heard> {
 	const clip = await finish();
-	if (!clip) return '';
+	if (!clip) return { text: '', notice: null };
 	const upload = await stageFile(new File([clip], clipName(clip.type), { type: clip.type }));
-	const text = await callRpc<string>('voice_transcribe_upload', { upload, turbo });
-	return text.trim();
+	return callRpc<Heard>('voice_transcribe_upload', { upload, ...speech });
 }

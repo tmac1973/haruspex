@@ -15,6 +15,7 @@
 
 use super::silence::{self, SilenceRange};
 use super::{paths, probe};
+use crate::server_util::BoxFuture;
 use crate::sidecar_util::SidecarHost;
 use crate::sync_util::LockExt;
 use crate::whisper::{Segment, VideoWhisper, WhisperServer, Word};
@@ -71,10 +72,13 @@ struct Cached {
 /// The model the video tools transcribe with: turbo if downloaded.
 pub fn model_for(models_dir: &Path) -> Option<PathBuf> {
     let dir = models_dir.join("whisper");
-    [crate::whisper::WHISPER_VIDEO_MODEL, "ggml-base.en.bin"]
-        .iter()
-        .map(|m| dir.join(m))
-        .find(|p| p.exists())
+    [
+        crate::whisper::WHISPER_VIDEO_MODEL,
+        crate::models::WHISPER_BASE_MODEL,
+    ]
+    .iter()
+    .map(|m| dir.join(m))
+    .find(|p| p.exists())
 }
 
 fn is_turbo(model: &Path) -> bool {
@@ -224,6 +228,9 @@ impl Drop for WhisperLease {
     }
 }
 
+/// Fetches whisper base.en, showing its progress as any download does.
+pub type FetchModel = Arc<dyn Fn() -> BoxFuture<Result<PathBuf, String>> + Send + Sync>;
+
 /// What a transcription runs whisper with: the sidecar host, the video
 /// tools' whisper server and the folder the speech models are in.
 #[derive(Clone)]
@@ -231,9 +238,21 @@ pub struct Transcriber {
     pub sidecars: crate::sidecar_util::SidecarHost,
     pub whisper: crate::whisper::VideoWhisper,
     pub models_dir: std::path::PathBuf,
+    pub fetch_model: FetchModel,
 }
 
 impl Transcriber {
+    /// The model to transcribe with ([`model_for`]). With none on this
+    /// computer, base.en is downloaded first (148 MB).
+    pub async fn model(&self) -> Result<PathBuf, String> {
+        match model_for(&self.models_dir) {
+            Some(model) => Ok(model),
+            None => (self.fetch_model)()
+                .await
+                .map_err(|e| format!("The speech model couldn't be downloaded: {e}")),
+        }
+    }
+
     /// [`lease_server`] on this host's server.
     pub async fn lease(&self, model: &std::path::Path) -> Result<WhisperLease, String> {
         lease_server(&self.sidecars, &self.whisper, model).await
@@ -592,6 +611,36 @@ mod tests {
         )
         .unwrap();
         assert!(is_turbo(&model_for(&dir).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn base_en_is_fetched_only_when_no_whisper_model_is_there() {
+        let dir = temp_dir("whisper_fetch");
+        let base = dir.join("whisper/ggml-base.en.bin");
+        let fetched = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let (count, path) = (fetched.clone(), base.clone());
+        let mut transcriber = Transcriber {
+            sidecars: Default::default(),
+            whisper: VideoWhisper(Arc::new(crate::whisper::WhisperServer::stand_in(1, &base))),
+            models_dir: dir.to_path_buf(),
+            fetch_model: Arc::new(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let path = path.clone();
+                Box::pin(async move {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(&path, b"").unwrap();
+                    Ok(path)
+                })
+            }),
+        };
+        assert_eq!(transcriber.model().await.unwrap(), base);
+        assert_eq!(transcriber.model().await.unwrap(), base);
+        assert_eq!(fetched.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        std::fs::remove_file(&base).unwrap();
+        transcriber.fetch_model = Arc::new(|| Box::pin(async { Err("offline".into()) }));
+        let err = transcriber.model().await.unwrap_err();
+        assert_eq!(err, "The speech model couldn't be downloaded: offline");
     }
 
     #[test]

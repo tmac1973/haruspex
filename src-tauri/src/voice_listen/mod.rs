@@ -1,14 +1,14 @@
 //! Constant listening: the mic stays open, speech is split into phrases at
-//! pauses (earshot), and each phrase is transcribed by whisper-server in
+//! pauses (earshot), and each phrase is turned into text ([`crate::stt`]) in
 //! order. Everything goes out as `voice://listen` events; audio never
 //! crosses IPC.
 
 use crate::audio::{
     encode_wav, open_input_stream, MicGuard, MicLock, MicUser, WHISPER_SAMPLE_RATE,
 };
+use crate::stt::{SpeechLease, SpeechModel};
 use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
-use crate::whisper::{WhisperServer, WhisperStatus};
 use haruspex_services::voice::resample::StreamResampler;
 use haruspex_services::voice::segmenter::{Segmenter, FRAME};
 use haruspex_services::voice::Detector;
@@ -62,6 +62,11 @@ pub enum ListenEvent {
         text: String,
     },
     Error {
+        session: u32,
+        message: String,
+    },
+    /// Whisper took over from Cohere's Nano, and why.
+    Notice {
         session: u32,
         message: String,
     },
@@ -273,16 +278,34 @@ impl Worker {
     }
 }
 
-/// Transcribe phrases one at a time, so their text comes out in order.
-fn spawn_transcriber(app: AppHandle, session: u32) -> UnboundedSender<(u32, Vec<f32>)> {
+/// Transcribe phrases one at a time, so their text comes out in order. The
+/// lease keeps the speech model up until listening ends.
+fn spawn_transcriber(
+    app: AppHandle,
+    session: u32,
+    lease: SpeechLease,
+) -> UnboundedSender<(u32, Vec<f32>)> {
     let (tx, mut rx) = unbounded_channel::<(u32, Vec<f32>)>();
     tauri::async_runtime::spawn(async move {
+        // `speech_to_text_ready` has told the page this one.
+        let mut told = lease.notice().await;
         while let Some((seq, samples)) = rx.recv().await {
-            let evt = match encode_wav(&samples, WHISPER_SAMPLE_RATE) {
-                Ok(wav) => match app.state::<WhisperServer>().transcribe(wav).await {
-                    Ok(text) => ListenEvent::Phrase { session, seq, text },
-                    Err(message) => ListenEvent::Error { session, message },
-                },
+            let heard = match encode_wav(&samples, WHISPER_SAMPLE_RATE) {
+                Ok(wav) => lease.transcribe(wav).await,
+                Err(message) => Err(message),
+            };
+            let evt = match heard {
+                Ok(heard) => {
+                    if let Some(message) = heard.notice.clone().filter(|_| told != heard.notice) {
+                        emit(&app, ListenEvent::Notice { session, message });
+                    }
+                    told = heard.notice;
+                    ListenEvent::Phrase {
+                        session,
+                        seq,
+                        text: heard.text,
+                    }
+                }
                 Err(message) => ListenEvent::Error { session, message },
             };
             // A failed phrase still settles its place in the queue.
@@ -308,12 +331,11 @@ pub async fn voice_listen_start(
     app: AppHandle,
     listener: tauri::State<'_, VoiceListener>,
     mic: tauri::State<'_, MicLock>,
-    whisper: tauri::State<'_, WhisperServer>,
     device_name: Option<String>,
+    model: SpeechModel,
+    language: String,
 ) -> Result<u32, String> {
-    if !matches!(whisper.get_status().await, WhisperStatus::Ready) {
-        return Err("Speech recognition is not ready".into());
-    }
+    let lease = crate::stt::lease(&app, model, language).await?;
     if listener.active.lock_or_recover().is_some() {
         return Err("Already listening".into());
     }
@@ -354,7 +376,7 @@ pub async fn voice_listen_start(
         stop: stop.clone(),
         hold: hold.clone(),
         device_failed,
-        phrases: spawn_transcriber(app.clone(), session),
+        phrases: spawn_transcriber(app.clone(), session, lease),
     };
     let handle = std::thread::Builder::new()
         .name("voice-listen".into())
@@ -452,6 +474,14 @@ mod tests {
             })
             .unwrap(),
             serde_json::json!({ "type": "Error", "session": 2, "message": "boom" })
+        );
+        assert_eq!(
+            serde_json::to_value(ListenEvent::Notice {
+                session: 2,
+                message: "whisper".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "type": "Notice", "session": 2, "message": "whisper" })
         );
     }
 
