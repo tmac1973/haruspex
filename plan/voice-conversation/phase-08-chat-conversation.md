@@ -61,7 +61,7 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
 4. Speak a reply only when the last message in the target came from this conversation. A typed
    message in the same chat gets a silent, normal answer.
    How much of it is spoken is phase 07's `read`: `all` when `conversationReadAll` is on, otherwise
-   `opening` or `short`.
+   `opening` or `short`. Its `tablesByColumn` is the setting `ttsReadTablesByColumn`.
 5. `ConversationIo.start()` does all the preparation, since a browser's host does it differently.
    `desktopIo` gets speech to text ready (`ensureSpeechReady`), then phase 02's turn model, then
    `tts_initialize`, with the button showing "Downloading…" as now, then starts the engine. It drops
