@@ -45,13 +45,12 @@ With someone talking over it, 74–177 of 210 frames were still voiced.
    generated speech-like bursts: at 40, 120 and 250 ms delay the far-end-only stretch after 3 s
    drops by at least 30 dB, and a near-end burst during playback keeps at least 50% of its
    energy.
-5. `echo_check` (`required-features = ["voice-check"]`, so `cargo test` doesn't build it):
-   `--wav <16-bit file> --out <dir> [--input <name>] [--output <name>]
-   [--no-cancel]`. It plays the file on
+5. `echo_check` (`required-features = ["voice-check"]`, so `cargo test` doesn't build it): `--wav
+   <16-bit file> --out <dir> [--input <name>] [--output <name>] [--no-cancel]`. It plays the file on
    the output device, records the mic, runs the canceller, writes `mic.wav` and `clean.wav`, and
-   prints echo level before and after, delay, ERLE, voiced frames, the longest run of voiced
-   frames after the first 3 s, and the range of `residual_likelihood`. It says when to stay quiet (first half) and when to talk over
-   it (second half), and reports each half.
+   prints echo level before and after, delay, ERLE, voiced frames, the longest run of voiced frames
+   after the first 3 s, and the range of `residual_likelihood`. It says when to stay quiet (first
+   half) and when to talk over it (second half), and reports each half.
 6. Run it on Tim's desk speakers, and on `haruspex-mac` and `haruspex-win`. It passes when the
    quiet half has no run of 8 or more voiced frames and the talking half is at least 35% voiced.
 7. If the quiet half fails on any device, set `noise_suppression` to
@@ -61,7 +60,8 @@ With someone talking over it, 74–177 of 210 frames were still voiced.
    talking half is recorded too, and phase 14's guide page says to use a headset with it.
 8. Set `ECHO_LIKELY` in `echo.rs` to the midpoint between the talking half's median
    `residual_likelihood` on the best device and the quiet half's on the worst with the canceller
-   off (`--no-cancel`). If the two overlap, use 0.5. Phase 03 uses it as evidence of echo.
+   off (`--no-cancel`). If the two overlap, use 0.5. Phase 03 measured it on the room
+   recordings and doesn't use it: see its step 9.
 
 ## Build gate
 From `src-tauri/`: `cargo fmt -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

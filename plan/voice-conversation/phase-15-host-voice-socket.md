@@ -25,30 +25,36 @@ in the desktop app's Remote control and in haruspex-server.
    `GET /api/v1/voice/ready` makes the same checks as an ordinary request and answers with
    `{ ready, reason }`. It needs `Role::can_drive()`, the scope
    `voice_transcribe_upload` has. Guests get 403.
-2. Binary up: 16 kHz mono 16-bit little-endian, 20 ms a frame. Binary down: a 4-byte
-   little-endian utterance id, then 24 kHz mono 16-bit. Text both ways is JSON: `start { takeTurns }`, `say { id, text }`,
-   `hush`, `resume`, `hold`, `played { id, done }` up; phase 03's `ConversationEvent` and
-   `output { action: pause | resume | clear }` down.
+2. Binary up: 16 kHz mono 16-bit little-endian, 20 ms a frame. Binary down: a 4-byte little-endian
+   utterance id, then 24 kHz mono 16-bit. Text both ways is JSON: `start { takeTurns }`, `say { id,
+   text }`, `hush`, `resume`, `hold`, `played { id, done }`, `silent { latencyMs }` up; phase 03's
+   `ConversationEvent` and `output { action: pause | resume | clear }` down.
 3. `VoiceHost` is a trait beside `Speech`, with a `NoVoice` default that has no speech. It gives a
    pair of channels, so core knows nothing about audio.
-4. `EngineVoice` runs the engine with `EchoMode::Upstream` and the `start` message's `takeTurns`. `Transcribe` holds
-   one `SpeechToText::lease` for the whole conversation, so the model isn't loaded per phrase.
-   `Synthesize` is phase 13's `ConversationVoice`, over the host's one `PocketServer` and
-   `KokoServer`. The speech model is the host's Settings → Audio → Speech model; the spoken language and
-   `conversationVoice` are the caller's own. Models download on `start`, with progress on the event bus
-   as elsewhere.
-5. `audible()`, `Speaking` and `Spoken` come from the browser's `played` messages, since only it knows
-   what has sounded. The browser sends `done: true` only when an id has played to its end.
-   `audible()` is false as soon as the engine sends `pause` or `clear`, and true again after `resume`
-   when something is left. `played` for a cleared id is ignored. Audio that was sent and isn't yet `done` counts as left to
-   play, so a barge-in pauses it even before the first `played`, and `interrupted` and taking turns
-   count from when it is sent.
-6. Limits: one conversation per signed-in session (a new one replaces the old), 4 on a host, 64 KB
-   a message, ping every 20 s and close after two misses, and when 5 s of audio is
-   unsent, take no more from synthesis until some has gone. When audio is waiting and none
-   of it has gone for 10 s, close without a code, so the page tries again. Send a small `alive` message
-   every 20 s, because a page can't see pings. A page can't read the status of a refused upgrade, so these accept it, send an
-   `Error` with a sentence, and close with a code: 4001 replaced, 4002 host full, 4003 no speech
+4. `EngineVoice` runs the engine with `EchoMode::Upstream` and the `start` message's `takeTurns`.
+   `Transcribe` holds one `SpeechToText::lease` for the whole conversation, so the model isn't
+   loaded per phrase. `Synthesize` is phase 13's `ConversationVoice`, over the host's one
+   `PocketServer` and `KokoServer`. The speech model is the host's Settings → Audio → Speech model;
+   the spoken language and `conversationVoice` are the caller's own. Models download on `start`,
+   with progress on the event bus as elsewhere.
+5. `audible()`, `Speaking` and `Spoken` come from the browser's `played` messages, since only it
+   knows what has sounded. The browser sends `done: true` only when an id has played to its end.
+   `audible()` says only what is being sent: it is false as soon as the engine sends `pause` or
+   `clear`, and true again after `resume` when something is left. `played` for a cleared id is
+   ignored. The page sends `silent` among its mic frames when its speech has gone quiet, after a
+   pause, a `clear` or the end of what was sent, and the host passes it on as phase 03's
+   `speech_stopped`. A `played` that isn't `done` withdraws it, so an old one never counts for later
+   speech. The page sends one when an id starts, and again when it goes on after a pause. If neither
+   a `silent` nor a `played` that isn't `done` has come within 2 s of a `done`, a `pause` or a
+   `clear`, the host counts speech as ended then. Audio that was sent and isn't yet `done` counts as
+   left to play, so a barge-in pauses it even before the first `played`, and `interrupted` and
+   taking turns count from when it is sent.
+6. Limits: one conversation per signed-in session (a new one replaces the old), 4 on a host, 64 KB a
+   message, ping every 20 s and close after two misses, and when 5 s of audio is unsent, take no
+   more from synthesis until some has gone. When audio is waiting and none of it has gone for 10 s,
+   close without a code, so the page tries again. Send a small `alive` message every 20 s, because a
+   page can't see pings. A page can't read the status of a refused upgrade, so these accept it, send
+   an `Error` with a sentence, and close with a code: 4001 replaced, 4002 host full, 4003 no speech
    here, 4004 access ended, 4005 server stopping, 4006 couldn't start: the speech-to-text or turn
    model couldn't be fetched or started, or neither voice could. Pocket TTS failing alone sends an
    `Error` and goes on with Kokoro.
@@ -72,6 +78,14 @@ From `src-tauri/`: fmt, clippy, `cargo test --workspace`; `./scripts/export-ipc-
 - A failed speech-to-text download gives an `Error` with the reason and 4006. A failed Pocket TTS
   download gives an `Error`, and the conversation goes on.
 - Ten minutes with nobody talking, and a hold as long, leave the socket open.
+- A short leak in the second of two sentences, with a gap between them, isn't judged by the first one's
+  `silent`.
+- A leak, a `resume`, and a second leak in the same sentence: both are judged.
+- Two sentences without a gap, the second 6 s long: a leak in its fifth second is judged.
+- A page that never sends `silent` is still heard 2 s after its speech has ended, also when taking
+  turns.
+- A quiet leak that ends with `silent` gives `Dismissed { own: true }`, also when `silent` comes 300 ms
+  after the pause was sent.
 - After `clear`, a late `played` with `done: true` gives no `Spoken`, and a session that is taking
   turns hears the user again.
 - Two users with different voices each hear their own.

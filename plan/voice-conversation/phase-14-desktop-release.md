@@ -21,10 +21,10 @@ app.
 1. `conversation.md`, under 6 000 bytes, sections: turn it on; talk over it; what to say ("stop",
    "hold on", "I'm back"); answer questions and approvals; what you hear while it works; when it
    takes turns; if it hears itself or cuts you off; choose or copy a voice (Settings → Audio →
-   Conversation voice); what it doesn't do (commands in other
-   languages, telling voices apart, other apps' sound, other computers' sessions, a browser). Say
-   plainly that anyone in the room can approve an action, that Python code, a tool's details, an
-   email's text and the end of a long command are only on screen, and that a headset helps when talking over it doesn't work.
+   Conversation voice); what it doesn't do (commands in other languages, telling voices apart, other
+   apps' sound, other computers' sessions, a browser). Say plainly that anyone in the room can
+   approve an action, that Python code, a tool's details, an email's text and the end of a long
+   command are only on screen, and that a headset helps when talking over it doesn't work.
 2. Point to the new page from `voice.md` only, which has 2 800 bytes to spare. `speech.md`,
    `notebooks.md`, `chat.md`, `shell.md` and `troubleshooting.md` are full.
 3. Run the hand tests below. The ones marked **must** are run, and any failure fixed, before the
@@ -41,11 +41,19 @@ All suites: `cargo test --workspace`, clippy, fmt, `npm run check`, `lint`, `for
 Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - **must** Desk speakers at normal volume: a one-minute reply plays to the end, and none of its
   words are sent.
+- **must** The same with the webcam that failed phase 01's room check: at most five short pauses before
+  it takes turns, and at most one stray phrase is sent.
+- **must** At least 9 of 10 short things said over long replies in a normal voice ("stop", "no",
+  "hold on"), with at least 6 s of speech between them, get through and leave it full duplex, on
+  speakers and on headphones.
 - **must** Talking over it silences it within 300 ms (from a recording), and the first word is kept.
 - **must** Ten approvals and five questions with short options, on desk speakers at high volume
   with nobody speaking: nothing runs and nothing is answered.
-- **must** The first again on a laptop's own speakers, and the second too when it stays full duplex.
-- **must** "Mm-hm" and a cough let it carry on.
+- **must** On a laptop's own speakers: the one-minute reply again, and, when it stays full duplex, the
+  short things and talking over it too.
+- **must** Two "mm-hm"s and a cough within a minute let it carry on, and it stays full duplex.
+- **must** With a Bluetooth speaker, ten questions with short options and nobody speaking: nothing is
+  answered.
 - **must** A question with a 1 s pause is one message, for 9 of 10 tries.
 - **must** The median from end of speech to first sound is under 2 s, thinking off.
 - **must** Alba, a copied voice and "Same as text-to-speech voice" each hold a conversation.
