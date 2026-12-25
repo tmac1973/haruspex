@@ -62,38 +62,7 @@ impl TurnJudge for TurnDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Speech made with VoxCPM2, ending in 200 ms of quiet, and whether the
-    /// speaker has finished.
-    const CLIPS: [(&str, &[u8], bool); 4] = [
-        (
-            "What time is it in Tokyo?",
-            include_bytes!("../../tests/fixtures/voice/finished-question.wav"),
-            true,
-        ),
-        (
-            "No, use the other file.",
-            include_bytes!("../../tests/fixtures/voice/finished-correction.wav"),
-            true,
-        ),
-        (
-            "Send an email to my landlord saying that…",
-            include_bytes!("../../tests/fixtures/voice/unfinished-email.wav"),
-            false,
-        ),
-        (
-            "So the thing I'm trying to do is…",
-            include_bytes!("../../tests/fixtures/voice/unfinished-thought.wav"),
-            false,
-        ),
-    ];
-
-    /// The samples of a 16-bit mono WAV with nothing after its header but them.
-    fn samples(wav: &[u8]) -> Vec<f32> {
-        let (pairs, _) = wav[44..].as_chunks::<2>();
-        let sample = |pair: &[u8; 2]| f32::from(i16::from_le_bytes(*pair)) / 32768.0;
-        pairs.iter().map(sample).collect()
-    }
+    use crate::voice::test_room::{samples, CLIPS};
 
     /// Needs the model, so it's `#[ignore]`d. From `src-tauri/`:
     /// `HARUSPEX_TURN_MODEL=<file> cargo test -p haruspex-services --lib \

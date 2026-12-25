@@ -46,7 +46,11 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - **must** At least 9 of 10 short things said over long replies in a normal voice ("stop", "no",
   "hold on"), with at least 6 s of speech between them, get through and leave it full duplex, on
   speakers and on headphones.
-- **must** Talking over it silences it within 300 ms (from a recording), and the first word is kept.
+- **must** Talking over it silences it within 300 ms (from a recording), and the first word is kept. In
+  phase 03's synthetic room the canceller muted the first 60 to 270 ms, and "No, use…" was written down as
+  "And we'll use…", so expect this one to need work on the canceller.
+- **must** Each room check again after at least 3 s of quiet: phase 01's start cold, and one microphone
+  that passed them leaked after quiet.
 - **must** Ten approvals and five questions with short options, on desk speakers at high volume
   with nobody speaking: nothing runs and nothing is answered.
 - **must** On a laptop's own speakers: the one-minute reply again, and, when it stays full duplex, the
