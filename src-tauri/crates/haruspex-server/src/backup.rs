@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::Path;
 
-pub use haruspex_services::backup::{backup, backup_encrypted, lock, restore, DATABASE};
+pub use haruspex_services::backup::{backup, backup_encrypted, lock, restore, DataLock, DATABASE};
 
 /// The passphrase: `--passphrase-file`, then `$HARUSPEX_BACKUP_PASSPHRASE`,
 /// then a prompt when there is a terminal. `None` leaves secrets out.
