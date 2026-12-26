@@ -32,8 +32,9 @@ it is finished, no reasoning, and by default nothing of what is meant for the sc
 2. `new SpeechFeed({ read })` says how much is spoken. Each round starts afresh, so a list in a
    remark doesn't silence the answer.
    - `opening`, for a reply to a spoken turn: speech ends where the first block after a spoken
-     sentence starts, and nothing after it is spoken. A block before the first sentence is passed
-     over. No remark is added, since phase 06's hint has the model say that the rest is on screen.
+     sentence starts, or with the paragraph that says that something is "on screen", since models go on
+     with plain paragraphs there too. Nothing after it is spoken. A block before the first sentence is
+     passed over. No remark is added, since phase 06's hint has the model say that the rest is on screen.
    - `short`, for any other reply the conversation reads (one steered by voice, or one that follows
      a finished background command): 3 sentences, so remarks don't use up the answer's, then "The
      rest is on screen." List items count as sentences, and headings are passed over. Code blocks and
@@ -72,7 +73,8 @@ it is finished, no reasoning, and by default nothing of what is meant for the sc
 - "Use version 0.3.4. It fixes that." is two sentences; "e.g. this one" is not split.
 - A fence split across deltas is never spoken; two tables give one remark in `short` and none in
   `opening`.
-- `opening`, on the three replies of phase 06's live check: speech ends before the table or the list. A
+- `opening`, on the three replies of phase 06's live check: speech ends before the table or the list, or
+  with "Details … are on screen." A paragraph that says so and goes on is spoken to its end. A
   heading first and then a sentence: the sentence is spoken. Only a list: "It's on screen." A list in a
   remark: the answer after it is still spoken.
 - `all`, on the same replies: every sentence, list item and table cell is spoken once, and code gives its

@@ -51,6 +51,11 @@ export class ChatRun {
 	 */
 	lastTurnFailed = $state(false);
 
+	/**
+	 * The last message sent was said aloud, so the turn is told that its reply
+	 * is read aloud. A typed message, a retry and the turn's end clear it.
+	 */
+	spoken = false;
 	currentTurnId: number | null = null;
 	abortController: AbortController | null = null;
 	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
@@ -86,6 +91,7 @@ export class ChatRun {
 		this.errorMessage = message;
 		this.errorTurnId = turnId;
 		this.lastTurnFailed = true;
+		this.spoken = false;
 	}
 
 	/**
@@ -100,6 +106,7 @@ export class ChatRun {
 		this.streamingContent = '';
 		this.steeringDelivered = [];
 		this.abortController = null;
+		this.spoken = false;
 	}
 
 	/** Pause for a user checkpoint decision on this conversation's active turn. */
@@ -120,9 +127,22 @@ export class ChatRun {
 		this.steering = [...this.steering, message];
 	}
 
-	/** The turn refused `message` (it had ended): it is no longer waiting. */
-	unsteer(message: SteeringMessage): void {
+	/**
+	 * The turn refused `message` (it had ended): it is no longer waiting. False
+	 * when the turn's end already took it.
+	 */
+	unsteer(message: SteeringMessage): boolean {
+		const waiting = this.steering.includes(message);
 		this.steering = this.steering.filter((m) => m !== message);
+		return waiting;
+	}
+
+	/** Words said aloud that the turn refused, to send once it has ended. */
+	private refusedSpeech: SteeringMessage[] = [];
+
+	/** Keep `message` for `takeSteering`, apart from what the turn may still take. */
+	sendAfterTurn(message: SteeringMessage): void {
+		this.refusedSpeech = [...this.refusedSpeech, message];
 	}
 
 	/** The turn took the next `count` messages, oldest first. */
@@ -134,8 +154,9 @@ export class ChatRun {
 
 	/** Take the messages the turn never took, as it ends. */
 	takeSteering(): SteeringMessage[] {
-		const steers = this.steering;
+		const steers = [...this.steering, ...this.refusedSpeech];
 		this.steering = [];
+		this.refusedSpeech = [];
 		return steers;
 	}
 
@@ -165,6 +186,7 @@ export class ChatRun {
 			this.fail('Cancelled before the model started.', null);
 			return;
 		}
+		this.spoken = false;
 		this.checkpointGate.cancel();
 		this.abortController?.abort();
 		this.abortController = null;

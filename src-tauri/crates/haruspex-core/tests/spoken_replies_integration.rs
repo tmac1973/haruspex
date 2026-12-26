@@ -18,7 +18,7 @@ use haruspex_core::chat::turn::{NotebookMessage, TurnCaller};
 use haruspex_core::chat::ChatTurnService;
 use haruspex_core::code::CodeTurnService;
 use haruspex_core::events::{CoreEvent, EventReceiver};
-use haruspex_core::prompts::SPOKEN_REPLY_HINT;
+use haruspex_core::prompts::{SPOKEN_REPLY_HINT, WHOLE_REPLY_HINT};
 use haruspex_core::settings::{put_section_value, section_for_app_key, SettingsSection};
 use haruspex_core::shell::ShellTurnService;
 use haruspex_core::tools::{
@@ -268,6 +268,35 @@ async fn a_spoken_turns_prompt_ends_with_the_hint_and_nothing_else_changes() {
         // The model is sent the user's words, and no more.
         let last = spoken["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(last["content"], WORDS, "{surface:?}");
+    }
+}
+
+#[tokio::test]
+async fn with_whole_replies_read_a_spoken_turn_is_told_so_and_a_typed_one_nothing() {
+    let s = Surfaces::new().await;
+    for surface in SURFACES {
+        let before = s.turn(surface, "before", None).await;
+        let read_all = |on: bool| {
+            let choice = json!({ "conversationReadAll": on });
+            put_section_value(&s.h.db, SettingsSection::Media, &choice).unwrap();
+        };
+        read_all(true);
+        let typed = s.turn(surface, "typed", Some(false)).await;
+        let spoken = s.turn(surface, "spoken", Some(true)).await;
+        read_all(false);
+
+        let today = system_prompt(&before);
+        assert_eq!(system_prompt(&typed), today, "{surface:?}");
+        assert_eq!(
+            system_prompt(&spoken),
+            format!("{today}\n\n{WHOLE_REPLY_HINT}"),
+            "{surface:?}"
+        );
+        assert_eq!(
+            without_messages(&spoken),
+            without_messages(&before),
+            "{surface:?}"
+        );
     }
 }
 

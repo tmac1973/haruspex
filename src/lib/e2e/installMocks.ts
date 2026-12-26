@@ -153,6 +153,7 @@ const TABLE: Record<string, Handler> = {
 
 	// Chat: persistence is write-only here, and the queue admits at once.
 	db_create_conversation: none,
+	conversation_memory_cursor: none,
 	db_rename_conversation: none,
 	conversation_set_working_dir: none,
 	conversation_adopt_working_dir: none,
@@ -307,7 +308,10 @@ const TABLE: Record<string, Handler> = {
 	voice_listen_start: () => 1,
 	voice_listen_stop: none,
 	voice_listen_hold: none,
-	// A spoken conversation: the same.
+	// A spoken conversation, with everything it needs in place: the same.
+	speech_to_text_ready: none,
+	voice_turn_model_path: () => '/e2e/turn.onnx',
+	tts_initialize: none,
 	voice_conversation_start: () => 1,
 	voice_conversation_stop: none,
 	voice_conversation_say: none,

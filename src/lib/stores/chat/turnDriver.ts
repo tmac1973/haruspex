@@ -10,6 +10,7 @@ import {
 	setActiveConversationId,
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
+import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
@@ -146,6 +147,7 @@ async function runTurn(conversation: Conversation): Promise<void> {
 	const exhaustive = getExhaustiveResearch();
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
 	let saved: Promise<void> | undefined;
+	let unheard: SteeringMessage[] = [];
 
 	try {
 		await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
@@ -167,10 +169,31 @@ async function runTurn(conversation: Conversation): Promise<void> {
 		run.end(signal);
 		conversation.updatedAt = Date.now();
 		if (!run.busy) {
-			run.handBack(run.takeSteering());
+			const left = run.takeSteering();
+			unheard = signal.aborted ? [] : left.filter((m) => m.spoken);
+			run.handBack(left.filter((m) => !unheard.includes(m)));
 		}
 	}
 	await saved;
+	if (unheard.length) sendUnheard(conversation.id, run, unheard);
+}
+
+/**
+ * Words said while the turn's last answer was being written: core takes no
+ * more messages then. A typed one goes back to the input box, but a person who
+ * is talking isn't there to send it again, so these are the next message. Not
+ * waited for: the send itself waits for the turn that is ending.
+ */
+function sendUnheard(id: string, run: ChatRun, unheard: SteeringMessage[]): void {
+	const words = unheard.map((m) => m.text).join('\n\n');
+	void sendMessageTo(id, words, [], undefined, { spoken: true })
+		.catch((e: unknown) => {
+			console.warn('chat: spoken words were not sent:', errMessage(e));
+			return false;
+		})
+		.then((sent) => {
+			if (!sent) run.handBack(unheard);
+		});
 }
 
 registerStartupDispatcher(runCurrentTurn);
@@ -188,6 +211,7 @@ export async function retryLastTurn(id = getActiveConversationId()): Promise<voi
 	if (run.busy) return;
 	await leaveStoppedTurn(conversation.id);
 	if (run.busy) return;
+	run.spoken = false;
 	if (!run.lastTurnFailed && conversation.messages.at(-1)?.role !== 'user') return;
 	if (getServerState().status === 'starting') {
 		queueTurnForStartup(run);
@@ -205,35 +229,61 @@ export function sendMessage(
 	return sendMessageTo(getActiveConversationId(), content, images, skill);
 }
 
-function trySteerRunningChat(id: string | null, content: string, images: string[]): boolean {
-	const running = id ? runs.get(id) : undefined;
-	if (!running || !id) return false;
-	if (running.generating && running.checkpoint) {
-		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
-		return true;
-	}
-	if (!running.busy) return false;
-	const steering = { text: content.trim(), images };
-	running.steer(steering);
-	const refused = () => {
-		running.unsteer(steering);
-		running.handBack([steering]);
-	};
-	void rpc
-		.chat_steer_turn({
-			conversationId: id,
-			message: steering.text,
-			images: images.length ? images : null
-		})
-		.then((taken) => {
-			// The turn ended first: hand the message back to the composer.
-			if (!taken) refused();
-		})
+/** Tell core of a message for the running turn; false when the turn had ended. */
+function steerCore(conversationId: string, { text, images }: SteeringMessage): Promise<boolean> {
+	return rpc
+		.chat_steer_turn({ conversationId, message: text, images: images?.length ? images : null })
 		.catch((e: unknown) => {
 			console.warn('chat: steering was not delivered:', errMessage(e));
-			refused();
+			return false;
 		});
-	return true;
+}
+
+/**
+ * Give words said aloud to the running turn, or send them once it has ended.
+ * Resolves when core has answered, so a conversation knows that what the turn
+ * says next has heard them. False when the chat is busy with something else.
+ */
+async function steerAloud(id: string, running: ChatRun, message: SteeringMessage) {
+	if (await steerCore(id, message)) return true;
+	// The turn's end may have dealt with it already.
+	if (!running.unsteer(message)) return true;
+	if (running.generating) {
+		running.sendAfterTurn(message);
+		return true;
+	}
+	if (running.busy) return false;
+	return sendMessageTo(id, message.text, [], undefined, { spoken: true });
+}
+
+/** Give the message to the chat's running turn, or null when none runs. */
+function trySteerRunningChat(
+	id: string | null,
+	content: string,
+	images: string[],
+	spoken: boolean
+): Promise<boolean> | null {
+	const running = id ? runs.get(id) : undefined;
+	if (!running?.busy || !id) return null;
+	running.spoken = spoken;
+	if (running.generating && running.checkpoint) {
+		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		return Promise.resolve(true);
+	}
+	const steering: SteeringMessage = { text: content.trim(), images };
+	if (spoken) steering.spoken = true;
+	running.steer(steering);
+	if (spoken) return steerAloud(id, running, steering);
+	void steerCore(id, steering).then((taken) => {
+		// The turn ended first: hand the message back to the composer.
+		if (!taken && running.unsteer(steering)) running.handBack([steering]);
+	});
+	return Promise.resolve(true);
+}
+
+export interface SendOptions {
+	/** The message was said aloud and its reply is read aloud. */
+	spoken?: boolean;
 }
 
 /** Append the user's message to `id` (or a new conversation) and dispatch the turn. */
@@ -241,10 +291,12 @@ export async function sendMessageTo(
 	id: string | null,
 	content: string,
 	images: string[] = [],
-	skill?: SkillDoc
+	skill?: SkillDoc,
+	{ spoken = false }: SendOptions = {}
 ): Promise<boolean> {
 	if (!content.trim() && images.length === 0) return false;
-	if (trySteerRunningChat(id, content, images)) return true;
+	const steered = trySteerRunningChat(id, content, images, spoken);
+	if (steered) return steered;
 	const conversation = sendableConversation(id);
 	if (!conversation) return false;
 	const run = runFor(conversation.id);
@@ -253,9 +305,11 @@ export async function sendMessageTo(
 		await leaveStoppedTurn(conversation.id);
 		await loadConversationMessages(conversation.id);
 		// Another send may have started a turn meanwhile.
-		if (trySteerRunningChat(id, content, images)) return true;
+		const joined = trySteerRunningChat(id, content, images, spoken);
+		if (joined) return joined;
 	}
 	run.contextNotice = null;
+	run.spoken = spoken;
 	finalizeUserTurn(conversation, content, images, skill, false);
 
 	if (getServerState().status === 'starting') {

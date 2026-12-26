@@ -187,8 +187,7 @@ describe('opening', () => {
 		expect(say('opening', replies.hy41Unfinished)).toEqual([
 			'The MacBook Air 13 is the only one I could verify, and its official battery and weight numbers make it the best fit for your priorities so far.',
 			'I couldn’t finish verifying the current Dell XPS 13 or ThinkPad X1 Carbon because live search was rate-limited and their pages blocked.',
-			'Details and the unfinished parts are on screen.',
-			'Provisional result: MacBook Air 13 (M5) leads on verified data, but a full three-way ranking is not finished.'
+			'Details and the unfinished parts are on screen.'
 		]);
 		expect(say('opening', replies.hy41Compared)).toEqual([
 			'For battery life and weight, the ThinkPad X1 Carbon Gen 14 wins overall: about 25 hours in testing at roughly 2.2 pounds in its OLED configuration.',
@@ -200,6 +199,28 @@ describe('opening', () => {
 			"Here's how they stack up for battery life and weight.",
 			'Battery life estimates (based on mixed use: web, office apps, streaming):'
 		]);
+	});
+
+	it('ends with the paragraph that says that there is more on screen', () => {
+		const opening = [
+			'It stays up because it steers into the fall.',
+			'The fuller explanation is on screen.'
+		];
+		const rest = 'The core idea is that it is an inverted pendulum.\n\n**What helps**\n\n- Trail';
+		expect(say('opening', `${opening.join(' ')}\n\n${rest}`)).toEqual(opening);
+		expect(say('opening', `The code is on your screen. It takes a name.\n\n${rest}`)).toEqual([
+			'The code is on your screen.',
+			'It takes a name.'
+		]);
+		// A remark before a tool call doesn't silence the answer.
+		expect(
+			say('opening', 'I will put a table on the screen.', 'All of it fits.\n\nIt is long.')
+		).toEqual(['I will put a table on the screen.', 'All of it fits.', 'It is long.']);
+	});
+
+	it('goes on after a paragraph that says nothing of a screen', () => {
+		const reply = 'It steers into the fall.\n\nSpeed helps it too.';
+		expect(say('opening', reply)).toEqual(['It steers into the fall.', 'Speed helps it too.']);
 	});
 
 	it('says all of a reply that has no block', () => {
@@ -329,6 +350,14 @@ describe('all', () => {
 });
 
 describe('readRest', () => {
+	it('says what came after the paragraph that says that there is more on screen', () => {
+		const { feed, heard } = listen('opening');
+		feed.push('It steers. The rest is on screen.\n\nSpeed helps it too.\n\n');
+		expect(heard()).toEqual(['It steers. The rest is on screen.']);
+		expect(feed.readRest()).toBe(true);
+		expect(heard()).toEqual(['Speed helps it too.']);
+	});
+
 	it.each(['hy41Unfinished', 'hy41Compared', 'hy41Typed', 'qwen9bLists'] as const)(
 		'gives the rest of %s once, after its opening',
 		(name) => {

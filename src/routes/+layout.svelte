@@ -21,6 +21,7 @@
 	import ScreenCaptureApprovalModal from '#lib/components/ScreenCaptureApprovalModal.svelte';
 	import CameraApprovalModal from '#lib/components/CameraApprovalModal.svelte';
 	import CameraIndicator from '#lib/components/CameraIndicator.svelte';
+	import ConversationIndicator from '#lib/components/ConversationIndicator.svelte';
 	import EmailReviewModal from '#lib/components/EmailReviewModal.svelte';
 	import HostFolderPickerModal from '#lib/components/HostFolderPickerModal.svelte';
 	import GitHubIssueModal from '#lib/components/GitHubIssueModal.svelte';
@@ -146,6 +147,13 @@
 		stopListening,
 		toggleListeningFor
 	} from '#lib/audio/voiceCapture.svelte.ts';
+	import { openChatTarget } from '#lib/audio/conversation/chatTarget.ts';
+	import {
+		conversationOffered,
+		getConversation,
+		startConversation,
+		stopConversation
+	} from '#lib/audio/conversation/controller.svelte.ts';
 	import { stopTts, toggleTts } from '#lib/audio/ttsControl.svelte.ts';
 	import { installAudioExclusivity } from '#lib/audio/exclusive.ts';
 	import { installImageDragBlock } from '#lib/imageDrag.ts';
@@ -164,6 +172,7 @@
 	import { listenForJobDrafts } from '#lib/agent/jobs/openDraft.ts';
 	import { listenForOtherWindowsNotebookChanges } from '#lib/stores/notebooks.svelte.ts';
 	import { listenForSendToChat } from '#lib/editor/chatBridge.ts';
+	import { getActiveChatSource } from '#lib/stores/activeChatSource.svelte.ts';
 	import { getActiveConversation, sendMessage } from '#lib/stores/chat.svelte.ts';
 	import { getActiveShellSession } from '#lib/stores/shell.svelte.ts';
 	import { isDetachedRoute, isPageOnlyRoute, rendersAgentModals } from '#lib/windowRoutes.ts';
@@ -307,6 +316,7 @@
 
 	/** Sign a server's user out, and start the page afresh for whoever's next. */
 	async function signOut(): Promise<void> {
+		stopConversation();
 		await logoutRemoteSession();
 		location.reload();
 	}
@@ -792,6 +802,23 @@
 		await toggleListeningFor(tab, hotkeySessionId(tab));
 	}
 
+	// Ctrl+Shift+F2: turn this window's conversation off, from any tab, or start
+	// one with the tab's chat. Only the Chat tab has one so far.
+	function handleConversationKey(event: KeyboardEvent): boolean {
+		const pressed = event.key === 'F2' && event.ctrlKey && event.shiftKey;
+		if (!pressed || event.altKey || event.metaKey) return false;
+		event.preventDefault();
+		if (event.repeat) return true;
+		if (getConversation()) stopConversation();
+		else if (mayTalkHere()) void startConversation(openChatTarget);
+		return true;
+	}
+
+	function mayTalkHere(): boolean {
+		const chat = isMainPage() && !showSettings && hotkeyTab() === 'chat';
+		return chat && !getActiveChatSource().peer && conversationOffered();
+	}
+
 	// Switching tab, or Code / Shell session, stops constant listening so
 	// dictated text never lands in a composer you can't see. (Each pane stays
 	// mounted, so its MicButton can't tell by itself.)
@@ -873,6 +900,7 @@
 		// UI zoom works everywhere — every page, every window, before any
 		// page guard.
 		if (handleZoomKey(event)) return;
+		if (handleConversationKey(event)) return;
 		// F1 toggles the shortcuts help — available on every page (incl.
 		// settings), so it's handled before the main-page guard below.
 		if (event.key === 'F1' && hasNoModifiers(event)) {
@@ -977,6 +1005,7 @@
 		</h1>
 		<div class="header-right">
 			<LeanModeBadge />
+			<ConversationIndicator />
 			<CameraIndicator />
 			<ServerStatusBadge onOpenLogs={openLogViewer} />
 			<!-- Each Code session shows its own model and usage in its header. -->

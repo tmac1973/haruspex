@@ -90,6 +90,7 @@ enum Input {
     Speakers(Block),
     Playing(u32),
     Played(u32),
+    BrokeOff,
     SpeechStopped { latency_ms: i32 },
     Say(u32, String),
     Hush,
@@ -169,6 +170,12 @@ impl RoomAudio {
     /// The last sample of the sentence `id` was played.
     pub fn played(&self, id: u32) {
         self.send(Input::Played(id));
+    }
+
+    /// The speakers or the microphone broke off for a moment, as they do on a
+    /// busy computer. Only with [`EchoMode::Here`].
+    pub fn broke_off(&self) {
+        self.send(Input::BrokeOff);
     }
 
     /// Speech went quiet, by a pause or by itself, `latency_ms` after the
@@ -359,6 +366,9 @@ struct Engine {
     /// Nothing is listened to until then.
     deaf_until: i64,
     taking_turns: bool,
+    /// The delay that was found before the sound broke off, until the
+    /// canceller has proved itself again.
+    delay_before: Option<i64>,
     /// How long speech could be heard so far, in frames.
     speech_clock: u64,
     /// When speech last began, or went on after a pause.
@@ -413,6 +423,7 @@ impl Engine {
             held_by_read_aloud: false,
             deaf_until: 0,
             taking_turns: options.take_turns,
+            delay_before: None,
             speech_clock: 0,
             went_on: 0,
             stopped: true,
@@ -443,6 +454,10 @@ impl Engine {
                 }
             }
             Input::Played(id) => self.speaker.played(id),
+            Input::BrokeOff => {
+                self.delay_before = Some(self.found_delay_ms());
+                self.self_echo.doubt();
+            }
             Input::SpeechStopped { latency_ms } => {
                 self.stopped = true;
                 self.stopped_at = Some(self.ears.now() + i64::from(latency_ms) * MS);
@@ -506,9 +521,12 @@ impl Engine {
                 let dry = self.ears.now() - since >= RUN_DRY;
                 let delay = self.echo_delay_ms();
                 // With no delay found, there may still be an echo too weak or
-                // too late to be told from headphones.
-                let latest = match self.ears.delay_ms() {
+                // too late to be told from headphones. After a break the
+                // canceller lets the echo through, and it sounds on for longer.
+                let broke_off = self.delay_before.is_some() && !self.taking_turns;
+                let latest = match self.found_delay_ms() {
                     0 => DELAY_UNKNOWN,
+                    _ if broke_off => DELAY_UNKNOWN,
                     _ => delay,
                 };
                 Audible {
@@ -530,11 +548,18 @@ impl Engine {
         if self.ears.sound_ms() < DELAY_FOUND_AFTER {
             return DELAY_UNKNOWN;
         }
-        match self.ears.delay_ms() {
+        match self.found_delay_ms() {
             0 if self.self_echo.proven() => DELAY_ON_HEADPHONES,
             0 => DELAY_UNKNOWN,
             found => found,
         }
+    }
+
+    /// The delay that the canceller finds, 0 for none. After a break in the
+    /// sound it finds one that is too short by the length of the break, until
+    /// it works again.
+    fn found_delay_ms(&self) -> i64 {
+        self.ears.delay_ms().max(self.delay_before.unwrap_or(0))
     }
 
     fn held(&self) -> bool {
@@ -600,6 +625,9 @@ impl Engine {
             let nobody_speaks = self.open.is_none();
             self.self_echo
                 .learn(&frame.mic, clean, frame.played, nobody_speaks);
+            if self.self_echo.proven() {
+                self.delay_before = None;
+            }
         }
         let sound = match (heard, frame.voice) {
             (false, _) => Sound::Dropped,

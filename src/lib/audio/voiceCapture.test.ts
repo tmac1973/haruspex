@@ -51,9 +51,12 @@ vi.mock('#lib/stores/toasts.svelte.ts', () => ({
 
 import {
 	cancelVoiceCapture,
+	claimForConversation,
 	ensureSpeechReady,
 	getPendingPhrases,
 	installMediaHold,
+	isPagePlaying,
+	releaseConversation,
 	registerDictationTarget,
 	toggleListeningFor,
 	getVoiceCaptureStatus,
@@ -398,5 +401,59 @@ describe('Shift+F2 and in-page audio', () => {
 		expect(called('voice_listen_hold')).toHaveLength(0);
 		remove();
 		el.remove();
+	});
+});
+
+describe('while a spoken conversation has the microphone', () => {
+	beforeEach(async () => {
+		await stopListening();
+	});
+
+	it('is given only when nothing uses it, and opens nothing else until released', async () => {
+		const hold = vi.fn();
+		expect(claimForConversation(hold)).toBe(true);
+		expect(claimForConversation(hold)).toBe(false);
+		expect(getVoiceCaptureStatus()).toBe('conversation');
+
+		h.calls = [];
+		h.toasts = [];
+		const target = fakeTarget();
+		const unregister = registerDictationTarget(Symbol('mic'), {
+			surface: 'chat',
+			key: () => 'c',
+			target
+		});
+		await startVoiceCapture();
+		expect(await stopAndTranscribe()).toBeNull();
+		await toggleListeningFor('chat');
+		await startListening(Symbol('mic'), target);
+		expect(h.calls).toEqual([]);
+		expect(h.toasts).toEqual([]);
+
+		releaseConversation();
+		unregister();
+		expect(getVoiceCaptureStatus()).toBe('idle');
+	});
+
+	it('is told when the page starts and stops playing sound', () => {
+		const remove = installMediaHold(document);
+		const audio = document.createElement('audio');
+		document.body.append(audio);
+		const hold = vi.fn();
+		claimForConversation(hold);
+		Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+		audio.dispatchEvent(new Event('play'));
+		expect(isPagePlaying()).toBe(true);
+		Object.defineProperty(audio, 'paused', { value: true, configurable: true });
+		audio.dispatchEvent(new Event('pause'));
+		expect(hold.mock.calls).toEqual([[true], [false]]);
+		expect(isPagePlaying()).toBe(false);
+
+		releaseConversation();
+		Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+		audio.dispatchEvent(new Event('play'));
+		expect(hold).toHaveBeenCalledTimes(2);
+		audio.remove();
+		remove();
 	});
 });

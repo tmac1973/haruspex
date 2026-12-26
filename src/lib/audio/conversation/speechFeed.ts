@@ -14,8 +14,8 @@ import { splitThinkChannels, stripToolCallArtifacts } from '#lib/markdown.ts';
 
 /**
  * How much of a reply is said:
- * - `opening`: up to the first table, code block, heading or list, which the
- *   reply itself says is on screen.
+ * - `opening`: up to the first table, code block, heading or list, or to the end
+ *   of the paragraph in which the reply says that there is more on screen.
  * - `short`: three sentences of each model call, then that there is more.
  * - `all`: everything, but a code block only by its length.
  */
@@ -40,6 +40,9 @@ const REMARKS: Partial<Record<BlockKind, string>> = {
 	code: "There's code on screen.",
 	table: "There's a table on screen."
 };
+
+/** How a reply says that the rest is to be read: core's hint for spoken replies asks for these words. */
+const SAYS_ON_SCREEN = /\bon (?:the |your )?screen\b/i;
 
 /** What a model may write among its words that is never said: each tag, and what ends it. */
 const HIDDEN = [
@@ -73,14 +76,23 @@ interface Round {
 	hasBlock: boolean;
 	/** How many sentences have been said. */
 	said: number;
-	/** `opening` came to its first block: no more of this is said. */
+	/** `opening`: it has said that there is more on screen. */
+	pointed: boolean;
+	/** `opening` came to what is on screen: no more of this is said. */
 	stopped: boolean;
 	/** `short`'s remarks that have been said. */
 	remarks: Set<string>;
 }
 
 function newRound(): Round {
-	return { ended: false, hasBlock: false, said: 0, stopped: false, remarks: new Set() };
+	return {
+		ended: false,
+		hasBlock: false,
+		said: 0,
+		pointed: false,
+		stopped: false,
+		remarks: new Set()
+	};
 }
 
 export class SpeechFeed {
@@ -100,7 +112,11 @@ export class SpeechFeed {
 		this.read = read;
 		this.onSentence = onSentence;
 		this.scanner = new ReplyScanner(
-			{ block: (kind) => this.block(kind), part: (kind, text) => this.part(kind, text) },
+			{
+				block: (kind) => this.block(kind),
+				paragraph: () => this.paragraph(),
+				part: (kind, text) => this.part(kind, text)
+			},
 			tablesByColumn
 		);
 	}
@@ -182,8 +198,18 @@ export class SpeechFeed {
 		}
 	}
 
+	private paragraph(): void {
+		const round = this.current();
+		if (!round.pointed) return;
+		this.sayWaiting();
+		round.stopped = true;
+	}
+
 	private part(kind: PartKind, text: string): void {
-		if (this.says(kind)) return this.say(text);
+		if (this.says(kind)) {
+			if (this.read === 'opening' && SAYS_ON_SCREEN.test(text)) this.current().pointed = true;
+			return this.say(text);
+		}
 		this.held.push(text);
 		if (this.read === 'short' && this.round.said >= SHORT_LIMIT) this.remark(REST_ON_SCREEN);
 	}

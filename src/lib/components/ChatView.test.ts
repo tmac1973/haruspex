@@ -477,6 +477,20 @@ describe('ChatView with another source', () => {
 		expect(container.querySelector('.research-toggle')).toBeNull();
 	});
 
+	it("offers a spoken conversation in this computer's chats only", async () => {
+		const items = async (props: { source?: ReturnType<typeof remoteSource> }) => {
+			const { container, unmount } = render(ChatView, props);
+			await fireEvent.contextMenu(container.querySelector('.mic-btn')!);
+			const names = screen.queryAllByRole('menuitemcheckbox').map((i) => i.textContent?.trim());
+			unmount();
+			return names;
+		};
+		const there = Object.assign(remoteSource(), { peer: { id: 'desk', name: 'desk-pc' } });
+		Object.assign(there.capabilities, { mic: true });
+		expect(await items({})).toEqual(['Constant listening', 'Conversation']);
+		expect(await items({ source: there })).toEqual(['Constant listening']);
+	});
+
 	describe('dropped audio', () => {
 		const HASH = 'a'.repeat(64);
 		const dropSong = () =>

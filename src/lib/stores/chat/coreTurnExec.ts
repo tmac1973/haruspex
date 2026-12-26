@@ -100,6 +100,7 @@ export async function executeCoreChatTurn(
 				s.chatMaxIterationsEnabled
 			),
 			deepResearch: exhaustive,
+			spoken: run.spoken,
 			signal,
 			onDelta: (text) => {
 				run.streamingContent = text;

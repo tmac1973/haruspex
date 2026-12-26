@@ -635,6 +635,14 @@ export interface AppSettings {
 	speechModel: SpeechModel;
 	/** The language Nano is told to expect. Each server user has their own. */
 	speechLanguage: SpeechLanguage;
+	/**
+	 * A spoken conversation reads whole replies aloud, tables and lists too, for
+	 * someone who can't see the screen. Core also reads it, to tell the model
+	 * (`prompts::spoken`).
+	 */
+	conversationReadAll: boolean;
+	/** Show conversation mode in a release build, until it is ready for everyone. */
+	voiceConversationPreview: boolean;
 	dismissedStartupNotice: boolean;
 	keepRecentToolResults: boolean;
 	/**

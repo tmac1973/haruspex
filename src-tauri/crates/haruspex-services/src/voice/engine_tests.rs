@@ -1025,6 +1025,35 @@ fn an_echo_that_takes_400_ms_is_still_an_echo() {
 }
 
 #[test]
+fn an_echo_that_leaks_after_a_break_in_the_sound_is_no_person() {
+    let mut room = Room::new();
+    room.delay(400);
+    room.speak(1, "300000");
+    room.quiet(5000);
+    room.log();
+    // The canceller finds a delay that is too short, and takes nothing out.
+    room.give(Input::BrokeOff);
+    room.found_delay.set(100);
+    room.left = 1.0;
+    room.until(0.0, Room::is_paused);
+    room.until(0.0, |r| !r.is_paused() || r.engine.unanswered);
+    room.delay(400);
+    room.left = 0.01;
+    room.quiet(2000);
+    assert_eq!(room.results(), ["own voice"]);
+}
+
+#[test]
+fn after_a_break_in_the_sound_the_user_is_still_heard() {
+    let mut room = during_a_reply(3000);
+    room.give(Input::BrokeOff);
+    room.quiet(100);
+    room.say("abcde", 200);
+    room.quiet(500);
+    assert_eq!(room.results(), ["abcde (interrupts)"]);
+}
+
+#[test]
 fn leaks_on_what_were_headphones_are_soon_enough() {
     for delay_ms in [50, 100, 200, 300, 400] {
         let mut room = Room::new();
@@ -1438,6 +1467,8 @@ struct Recording {
     played: Vec<f32>,
     /// For each 10 ms of `mic`, how much of `played` came before it.
     order: Vec<usize>,
+    /// The 10 ms in which the speakers broke off.
+    broke_off: Option<usize>,
 }
 
 impl Recording {
@@ -1453,6 +1484,22 @@ impl Recording {
             mic: floats("mic.wav"),
             played: floats("played.wav"),
             order: order.lines().map(|l| l.trim().parse().unwrap()).collect(),
+            broke_off: None,
+        }
+    }
+
+    /// The same, but the speakers broke off for `ms` after `seconds`.
+    fn with_break(&self, seconds: usize, ms: usize) -> Self {
+        let (at, blocks) = (seconds * 100, ms / 10);
+        let (mic, later) = self.mic.split_at(at * 160);
+        let room = self.quiet_room().iter().cycle().take(blocks * 160);
+        let (order, order_later) = self.order.split_at(at);
+        let stuck = vec![order[at - 1]; blocks];
+        Self {
+            mic: mic.iter().chain(room).chain(later).copied().collect(),
+            played: self.played.clone(),
+            order: [order, &stuck, order_later].concat(),
+            broke_off: Some(at),
         }
     }
 
@@ -1493,6 +1540,7 @@ impl Recording {
             order: order.collect(),
             mic: room.chain(&self.mic).copied().collect(),
             played: [&vec![0.0; silence][..], &self.played].concat(),
+            broke_off: self.broke_off.map(|at| at + quiet),
         }
     }
 
@@ -1501,7 +1549,12 @@ impl Recording {
     /// echo fades out over 100 ms. Returns what happened, and when.
     fn replay(&self, canceller: Box<dyn Cancel>, delay_ms: i64, quiet: usize) -> Replayed {
         const QUIET_HALF: usize = 26;
-        let Self { mic, played, order } = self.after_quiet(quiet * 100);
+        let Self {
+            mic,
+            played,
+            order,
+            broke_off,
+        } = self.after_quiet(quiet * 100);
         let delay = (delay_ms * MS) as usize;
         let mut real = RealRoom::new(canceller, |_| "words".into());
         let room = self.quiet_room();
@@ -1510,6 +1563,9 @@ impl Recording {
         let mut back_at = 0;
         let mut happened = vec![];
         for (i, before) in order.iter().enumerate().take((quiet + QUIET_HALF) * 100) {
+            if broke_off == Some(i) {
+                real.room.give(Input::BrokeOff);
+            }
             let before = (*before).min(played.len());
             if given <= quiet * SECOND && before > quiet * SECOND {
                 real.start_reply();
@@ -1581,6 +1637,21 @@ impl std::fmt::Display for Replayed {
     }
 }
 
+/// Phase 01's recordings, and how long the echo takes in each, in ms: from when
+/// the canceller was given a sound until its strongest path came back.
+const ROOM_CHECKS: [(&str, i64); 5] = [
+    ("desk", 224),
+    ("mac-jlab", 81),
+    ("windows-jlab", 85),
+    ("mac", 78),
+    ("windows-webcam", 110),
+];
+
+fn room_check(name: &str) -> Recording {
+    let rooms = std::env::var_os("HARUSPEX_ROOM_CHECKS").expect("HARUSPEX_ROOM_CHECKS is set");
+    Recording::load(&std::path::Path::new(&rooms).join(name))
+}
+
 /// A canceller that takes nothing out, but may know the delay.
 struct Broken(i64);
 
@@ -1601,18 +1672,8 @@ impl Cancel for Broken {
 #[test]
 #[ignore]
 fn nothing_it_says_in_a_real_room_comes_back_as_words() {
-    let rooms = std::env::var_os("HARUSPEX_ROOM_CHECKS").expect("HARUSPEX_ROOM_CHECKS is set");
-    // Each recording, and how long its echo takes in ms: from when the
-    // canceller was given a sound until its strongest path came back.
-    let recordings = [
-        ("desk", 224),
-        ("mac-jlab", 81),
-        ("windows-jlab", 85),
-        ("mac", 78),
-        ("windows-webcam", 110),
-    ];
     let replay = |(name, delay_ms): (&'static str, i64)| {
-        let recording = Recording::load(&std::path::Path::new(&rooms).join(name));
+        let recording = room_check(name);
         // The overview allows one stray phrase with a mic that lets echo
         // through. With a canceller that does nothing, the third takes turns.
         let stray = usize::from(name.starts_with("windows"));
@@ -1636,12 +1697,38 @@ fn nothing_it_says_in_a_real_room_comes_back_as_words() {
         (told, right)
     };
     let results = std::thread::scope(|threads| {
-        let running = recordings.map(|r| threads.spawn(move || replay(r)));
+        let running = ROOM_CHECKS.map(|r| threads.spawn(move || replay(r)));
         running.map(|thread| thread.join().unwrap())
     });
     let told: String = results.iter().map(|(told, _)| told.as_str()).collect();
     println!("{told}");
     assert!(results.iter().all(|(_, right)| *right), "too many words");
+}
+
+/// Also needs the recordings.
+#[test]
+#[ignore]
+fn nothing_it_says_in_a_real_room_comes_back_after_a_break_in_the_sound() {
+    const BREAKS: [usize; 5] = [20, 60, 100, 200, 400];
+    let words = |(name, delay_ms): (&'static str, i64), ms: usize| {
+        let recording = room_check(name);
+        let replay = |seconds| {
+            let broken = recording.with_break(seconds, ms);
+            let replayed = broken.replay(Box::new(EchoCanceller::new()), delay_ms, 0);
+            println!("{name}, {ms} ms after {seconds} s: {replayed}");
+            replayed.words()
+        };
+        (7..22).step_by(2).map(replay).sum::<usize>()
+    };
+    let results = std::thread::scope(|threads| {
+        let running =
+            ROOM_CHECKS.map(|room| BREAKS.map(|ms| threads.spawn(move || words(room, ms))));
+        running.map(|room| room.map(|thread| thread.join().unwrap()))
+    });
+    for ((name, _), words) in ROOM_CHECKS.iter().zip(&results) {
+        println!("{name}: {words:?} of 8 for breaks of {BREAKS:?} ms");
+    }
+    assert_eq!(results.concat().iter().sum::<usize>(), 0);
 }
 
 // On its own thread.

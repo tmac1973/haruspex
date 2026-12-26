@@ -21,6 +21,8 @@ export type PartKind = 'text' | BlockKind;
 export interface ReplyScannerHandlers {
 	/** A block starts. For a list, each of its items. */
 	block(kind: BlockKind): void;
+	/** A paragraph starts, outside a list. */
+	paragraph(): void;
 	/** Something to say is whole: a sentence, or a heading. */
 	part(kind: PartKind, text: string): void;
 }
@@ -181,7 +183,8 @@ export class ReplyScanner {
 	private openAs(kind: Exclude<PartKind, 'code'>, raw: string): void {
 		this.open = { kind, raw };
 		this.lineAt = 0;
-		if (kind !== 'text') this.on.block(kind);
+		if (kind === 'text') this.on.paragraph();
+		else this.on.block(kind);
 	}
 
 	private endLine(): void {

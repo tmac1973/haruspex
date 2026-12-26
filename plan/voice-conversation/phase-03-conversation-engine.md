@@ -143,6 +143,15 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
      count, while the reference, `delay_ms` earlier, is over -45 dBFS. A frame is good when the mic
      stays within 10 dB of the quiet room (headphones), or when the canceller takes 6 dB or more
      off. The quiet room is the quietest 200 ms of the last 60 s that isn't digital silence.
+   - *After a break in the sound* (`RoomAudio::broke_off`, an underrun or overrun of the speakers or the
+     mic) the canceller compares the mic with the wrong moment. For about a second it lets the echo
+     through at full strength, and finds a delay that is too short by the length of the break. So it has
+     to prove itself again, and the first 0.5 s of speech after the break don't count, since it still
+     looks good then. Until it has, the delay is at least the one from before the break, and the stop is
+     550 ms after the last sample. With breaks of 20 to 400 ms
+     put in phase 01's recordings, none of 200 replays gives its own words back; before this, a break of
+     200 ms did so nearly every time on the `desk` recording. When taking turns only the delay is kept,
+     since nothing is heard over speech that could prove it again.
    - Otherwise, with `EchoMode::Upstream`, it is its own when its voiced frames are 12 dB or more
      quieter than the user's usual voice: the median of the last five utterances that opened with
      nothing playing. With none yet, it is its own.

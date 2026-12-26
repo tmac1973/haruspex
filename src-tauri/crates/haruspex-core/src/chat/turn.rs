@@ -31,7 +31,8 @@ use crate::memory_pipeline::extraction::typed_text;
 use crate::memory_pipeline::recall::{build_recall_query, MEMORY_RECALL_STEP};
 use crate::memory_pipeline::{recall_for_turn, render_memory_section, MemoryExtractionScheduler};
 use crate::prompts::{
-    build_chat_system_prompt, build_limited_chat_system_prompt, push_spoken_hint, ChatPromptContext,
+    build_chat_system_prompt, build_limited_chat_system_prompt, push_spoken_hint, spoken_hint,
+    ChatPromptContext,
 };
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LIMIT};
 use crate::settings::SettingsSection;
@@ -494,7 +495,7 @@ impl ChatTurnService {
             });
 
         let deep_research = req.deep_research.unwrap_or(false);
-        let spoken = req.spoken.unwrap_or(false);
+        let spoken = spoken_hint(&self.core.db, &scope.db, req.spoken.unwrap_or(false));
         // Settings → General → Load tools when needed. A guest's turn, held
         // to its allowlist, gets its whole list.
         let defer_tools = tool_allowlist.is_none()
@@ -900,12 +901,12 @@ impl ChatTurnService {
 
 /// The messages a turn starts with. A summary (`summary`, or the one `view`
 /// starts with) goes in the system prompt: some models' templates refuse a
-/// second system message. A `spoken` turn's prompt ends with its hint.
+/// second system message. A spoken turn's prompt ends with its hint, `spoken`.
 fn turn_messages(
     system_prompt: &str,
     summary: Option<&str>,
     view: &[ChatMessage],
-    spoken: bool,
+    spoken: Option<&str>,
 ) -> Vec<ChatMessage> {
     let (saved, rest) = match view.split_first() {
         Some((first, rest)) if is_summary_message(first) => (Some(first.text()), rest),

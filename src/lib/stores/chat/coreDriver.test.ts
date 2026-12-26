@@ -259,6 +259,43 @@ describe('runLiveCoreChatTurn', () => {
 		expect(second).not.toContain('plan one');
 		expect(shown.at(-1)).not.toContain('Searching.');
 	});
+
+	it('says that the reply is read aloud only when it is', async () => {
+		mocks.db_get_conversation.mockResolvedValue({
+			id: 'c10',
+			messages: [{ role: 'assistant', content: 'ok' }]
+		});
+		const sent = async (turnId: string, spoken?: boolean) => {
+			mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c10', turnId });
+			const turn = runLiveCoreChatTurn({
+				conversationId: 'c10',
+				content: 'q',
+				workdir: null,
+				thinkingEnabled: null,
+				reasoningEffort: null,
+				customInstructions: null,
+				spoken,
+				signal: new AbortController().signal,
+				onDelta: () => {},
+				onContextNotice: () => {}
+			});
+			await vi.waitFor(() => expect(mocks.chat_send_turn).toHaveBeenCalled());
+			await Promise.resolve();
+			__emitCoreEventForTest({
+				type: 'turnComplete',
+				session_id: 'c10',
+				turn_id: turnId,
+				stop_reason: null
+			} as never);
+			await turn;
+			const { req } = mocks.chat_send_turn.mock.lastCall![0] as { req: object };
+			mocks.chat_send_turn.mockClear();
+			return req;
+		};
+		expect(await sent('t1', true)).toMatchObject({ spoken: true });
+		expect(await sent('t2', false)).not.toHaveProperty('spoken');
+		expect(await sent('t3')).not.toHaveProperty('spoken');
+	});
 });
 
 describe('a summary core saved in the chat', () => {
