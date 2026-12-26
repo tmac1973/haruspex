@@ -68,7 +68,7 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
   With it off, the voice stops where the table or list starts, and "read the rest" reads on.
 - **must** A question with a 1 s pause is one message, for 9 of 10 tries.
 - **must** The median from end of speech to first sound is under 2 s, thinking off.
-- **must** Alba, a copied voice and "Same as text-to-speech voice" each hold a conversation.
+- **must** Alba, a copied voice and "Text-to-speech voice (Kokoro)" each hold a conversation.
 - **must** A ten-minute Code task with updates, one steering remark, one voice approval and "stop".
 - **must** An hour left on: no growth in memory, and the mic closes when it is turned off.
 - **must** Push-to-talk, constant listening and F3 as before.

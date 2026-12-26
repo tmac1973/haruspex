@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Settings → Audio → Saved voices: reference clips a llama.cpp speech
-	 * server copies a voice from (`voices.rs`). Each can be played, its words
+	 * Settings → Audio → Saved voices: reference clips that a llama.cpp speech
+	 * server and Pocket TTS copy a voice from (`voices.rs`). Each can be played, its words
 	 * corrected, or deleted. Adding one from a file needs the consent box
 	 * ticked under the warning; `voice_from_clip` asks the same in chat.
 	 */
@@ -12,6 +12,7 @@
 	import { onMount } from 'svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { videoOverrides } from '#lib/video/binaries.ts';
+	import { conversationOffered } from '#lib/audio/conversation/controller.svelte.ts';
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { VOICE_CONSENT_WARNING, VOICE_CONSENT_YES } from '#lib/audio/voiceConsent.ts';
 	import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
@@ -134,13 +135,17 @@
 </script>
 
 <section class="settings-section">
-	<h2>Saved voices</h2>
-	<p
-		class="help"
-		title="A clean 5–10 s of one person speaking is enough; up to 30 s. Used by a llama.cpp speech engine."
-	>
-		Voices for speech audio files and video narration on a llama.cpp server.
-	</p>
+	<h2>
+		Saved voices
+		<span
+			class="used-for"
+			title="A clean 5–10 s of one person speaking is enough; up to 30 s. Audio files and narration need a llama.cpp server as the speech engine."
+		>
+			{conversationOffered()
+				? 'For conversations, audio files and narration'
+				: 'For audio files and narration'}
+		</span>
+	</h2>
 	{#each voices as v (v.id)}
 		<div class="voice">
 			<div class="voice-head">

@@ -139,7 +139,10 @@
 </script>
 
 <section class="settings-section">
-	<h2 id="conversation-voice">Conversation voice</h2>
+	<h2>
+		<span id="conversation-voice">Conversation voice</span>
+		<span class="used-for">Conversations from the mic menu</span>
+	</h2>
 	<select
 		aria-labelledby="conversation-voice"
 		value={shown}
@@ -157,7 +160,7 @@
 				{voice.name} (saved voice)
 			</option>
 		{/each}
-		<option value={KOKORO}>Same as text-to-speech voice</option>
+		<option value={KOKORO}>Text-to-speech voice (Kokoro)</option>
 	</select>
 	<div role="status">
 		{#if busy}

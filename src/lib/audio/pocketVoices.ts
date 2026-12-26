@@ -1,15 +1,18 @@
 /** What Settings → Audio → Conversation voice offers (Rust's `pocket_tts`). */
 import type { PresetVoice } from '#lib/ipc/gen/PresetVoice.ts';
 
-/** Kyutai's voices, by their names there. */
+/**
+ * Kyutai's voices, by their names there. They don't say who speaks, so each
+ * is described by its measured pitch: under 140 Hz is low, over 180 Hz high.
+ */
 const PRESETS: Record<PresetVoice, string> = {
-	alba: 'Alba (Female)',
-	anna: 'Anna (Female)',
-	azelma: 'Azelma (Female)',
-	caro: 'Caro (Female)',
-	eponine: 'Eponine (Female)',
-	bill: 'Bill (Male)',
-	charles: 'Charles (Male)'
+	alba: 'Alba (low voice)',
+	anna: 'Anna (high voice)',
+	azelma: 'Azelma (high voice)',
+	caro: 'Caro (medium voice)',
+	eponine: 'Eponine (medium voice)',
+	bill: 'Bill (low voice)',
+	charles: 'Charles (low voice)'
 };
 
 /** The preset voices, as the setting's values and what they are called. */

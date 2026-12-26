@@ -80,7 +80,15 @@
 </script>
 
 <section class="settings-section">
-	<h2>Voice</h2>
+	<h2>
+		Voice
+		<span
+			class="used-for"
+			title="Click the speaker icon on an answer, or press F3. Also speaks audio files when the speech engine is Kokoro."
+		>
+			Reading answers aloud
+		</span>
+	</h2>
 	<div class="voice-select">
 		<label for="tts-voice">Text-to-speech voice:</label>
 		<select
@@ -102,7 +110,6 @@
 			</div>
 		</label>
 	</InstanceOnly>
-	<p class="hint">Click the speaker icon on any assistant message to hear it read aloud.</p>
 </section>
 
 {#if conversationOffered()}

@@ -63,6 +63,8 @@ preset-only model. One running server spoke two voices in turn, with first sound
    Charles and Eponine (CC BY 4.0), Bill and Caro (CC0). Kyutai's other voices include
    non-commercial ones, such as Cosette and Jean. Credit Kyutai, Alba MacKenna, the VCTK
    corpus and LibriVox in `NOTICE.md`.
+   Kyutai doesn't say who speaks, so the list describes each voice by its measured pitch: Alba, Bill
+   and Charles low, Caro and Eponine medium, Anna and Azelma high.
 4. `PocketTts`, on the shared sidecar lifecycle: `serve --host 127.0.0.1 --port 3002 --quantize
    --config <ours> --default-voice <file>`. Our config is upstream's with the three paths made
    local, so it never fetches a model. It starts with the first conversation and stops when the last
@@ -116,7 +118,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
    conversation is using this voice. Turn it off first."
 10. `pocket_tts_status` tells the page whether Pocket TTS can run here, whether the cloning model is
     there, and which saved voices have a copy. Settings → Audio → **Conversation voice**: the presets,
-    the saved voices, and "Same as text-to-speech voice", which is Kokoro. Choosing a saved voice
+    the saved voices, and "Text-to-speech voice (Kokoro)". Choosing a saved voice
     copies it, or, without the cloning model, shows step 8's two buttons, and the copy starts by
     itself after **Add file…**. The setting changes only when the copy exists. In a browser whose
     host lacks the model, saved voices without a copy are disabled, with the reason in the `title`.
@@ -126,6 +128,11 @@ preset-only model. One running server spoke two voices in turn, with first sound
     `title` "Reads tables, lists and all of what you approve, for when you can't see the screen."
 11. The section shows on the condition the **Conversation** menu item has, so it stays hidden
     until phase 14.
+12. Settings → Audio now has four sections about voices, so a few words beside each heading say where
+    it is used: **Voice** "Reading answers aloud", **Conversation voice** "Conversations from the mic
+    menu", **Speech engine** "Audio files and video narration", **Saved voices** "For conversations,
+    audio files and narration" (without conversations where there are none). They replace the longer
+    lines in those sections.
 
 ## Build gate
 All suites as in phase 08, `node scripts/check-sidecar-coverage.mjs`, `npm run build:licences`, and

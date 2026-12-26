@@ -244,11 +244,11 @@ describe('Settings → Audio → Conversation voice', () => {
 		await show();
 		await waitFor(() => expect(box().value).toBe('kokoro'));
 		expect(box().title).toBe('No AVX2.');
-		for (const name of ['Alba (Female)', 'ANN (saved voice)']) {
+		for (const name of ['Alba (low voice)', 'ANN (saved voice)']) {
 			expect(option(name).disabled).toBe(true);
 			expect(option(name).title).toBe('No AVX2.');
 		}
-		expect(option('Same as text-to-speech voice').disabled).toBe(false);
+		expect(option('Text-to-speech voice (Kokoro)').disabled).toBe(false);
 		expect(setting()).toBe('pocket:alba');
 	});
 

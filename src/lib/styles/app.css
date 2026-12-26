@@ -218,6 +218,12 @@ a {
 	background: var(--accent);
 	flex: none;
 }
+/* A few words beside a heading: where in the app its settings are used. */
+.settings-section h2 .used-for {
+	font-size: 0.8rem;
+	font-weight: 400;
+	color: var(--text-muted);
+}
 
 /* A list of models in a settings section (`.model`, each with a
    `.model-head` and optional `.badge`): a rule between models, and above
