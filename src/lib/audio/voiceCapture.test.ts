@@ -405,6 +405,10 @@ describe('Shift+F2 and in-page audio', () => {
 });
 
 describe('while a spoken conversation has the microphone', () => {
+	beforeEach(async () => {
+		await stopListening();
+	});
+
 	it('is given only when nothing uses it, and opens nothing else until released', async () => {
 		const hold = vi.fn();
 		expect(claimForConversation(hold)).toBe(true);
