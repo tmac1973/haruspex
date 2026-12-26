@@ -55,6 +55,8 @@ events to follow it.
    speakers go, it says nothing. Two cases don't end it, because the system hides them: PipeWire moves
    the sound to another output when there is one, and in place of the only mic it gives silence, like
    a muted mic, until the next one comes.
+   An underrun or overrun (`ErrorKind::Xrun`) of either goes to the engine as `broke_off`. Changing tabs
+   in the app is enough to cause one on a busy computer.
    Stop when the window that started it closes or its page reloads, also while it is still starting,
    so the mic is never left open with nobody listening.
 8. Name the window in `start` through Tauri's `Window` argument and send events to it. Every command

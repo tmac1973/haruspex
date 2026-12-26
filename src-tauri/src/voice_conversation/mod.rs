@@ -14,6 +14,7 @@ use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
 use haruspex_services::voice::engine::{
     room_audio, Conversation, ConversationHost, ConversationOptions, EchoMode, HoldSource,
+    RoomAudio,
 };
 use haruspex_services::voice::events::{ConversationEvent, ConversationStop, EventSink};
 use haruspex_services::voice::synth::KokoVoice;
@@ -125,12 +126,25 @@ impl VoiceConversation {
     }
 }
 
+/// Who has to know of a device's errors.
+fn on_error(line: Arc<Line>, room: RoomAudio) -> impl FnMut(&cpal::Error) + Clone + Send + 'static {
+    move |err| {
+        line.error(err);
+        if err.kind() == cpal::ErrorKind::Xrun {
+            room.broke_off();
+        }
+    }
+}
+
 /// The speakers the settings name, or the system default.
-fn open_speakers(name: Option<&str>, line: Arc<Line>) -> Result<MixerDeviceSink, String> {
+fn open_speakers(
+    name: Option<&str>,
+    mut on_error: impl FnMut(&cpal::Error) + Clone + Send + 'static,
+) -> Result<MixerDeviceSink, String> {
     let mut log_error = stream_error_log("Voice conversation's speakers");
     let on_error = move |err: cpal::Error| {
         log_error(&err);
-        line.error(&err);
+        on_error(&err);
     };
     let device = find_output_device(name.unwrap_or_default());
     safe_cpal("speakers", || {
@@ -230,16 +244,20 @@ pub async fn voice_conversation_start(
         Progress::Playing(id) => played.playing(id),
         Progress::Played(id) => played.played(id),
     });
-    let speakers = open_speakers(output_device.as_deref(), Arc::clone(&speaker_line))?;
+    let speakers = open_speakers(
+        output_device.as_deref(),
+        on_error(Arc::clone(&speaker_line), room.clone()),
+    )?;
     speakers.mixer().add(speech);
 
-    let (heard, failed) = (Arc::clone(&mic_line), Arc::clone(&mic_line));
+    let heard = Arc::clone(&mic_line);
+    let mic_failed = on_error(Arc::clone(&mic_line), room.clone());
     let mic = microphone.open(
         move |samples| {
             heard.sound();
             room.mic(samples.to_vec());
         },
-        move |err| failed.error(err),
+        mic_failed,
     )?;
 
     let options = ConversationOptions {

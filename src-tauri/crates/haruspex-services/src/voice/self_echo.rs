@@ -32,6 +32,9 @@ const USUAL: usize = 5;
 const PROVEN_OVER: usize = 312;
 /// How many of them have to be good.
 const PROVEN_BY: usize = 30;
+/// Frames of speech after a break in the sound that prove nothing (0.5 s). The
+/// canceller seems to work until the echo that it no longer expects comes.
+const SETTLING: usize = 31;
 /// Speech quieter than this proves nothing about the canceller (-45 dBFS).
 const LOUD_ENOUGH: f32 = 3.16e-5;
 /// Samples in a stretch of the quiet room (200 ms).
@@ -120,6 +123,8 @@ pub struct SelfEcho {
     /// Whether each of the last frames of speech was good: nothing of it came
     /// back, or the canceller took it out.
     good: VecDeque<bool>,
+    /// How many frames of speech don't count yet.
+    settling: usize,
     /// How loud the user's last utterances were, in dB.
     usual: VecDeque<f32>,
 }
@@ -130,6 +135,7 @@ impl SelfEcho {
             mode,
             room: QuietRoom::default(),
             good: VecDeque::with_capacity(PROVEN_OVER + 1),
+            settling: 0,
             usual: VecDeque::with_capacity(USUAL + 1),
         }
     }
@@ -146,12 +152,23 @@ impl SelfEcho {
         if !nobody_speaks || played <= LOUD_ENOUGH {
             return;
         }
+        if self.settling > 0 {
+            self.settling -= 1;
+            return;
+        }
         let mic = power(mic);
         let good = quiet.is_some_and(|q| mic <= q * TEN_DB) || clean * SIX_DB <= mic;
         self.good.push_back(good);
         if self.good.len() > PROVEN_OVER {
             self.good.pop_front();
         }
+    }
+
+    /// The sound broke off, so the canceller compares the microphone with the
+    /// wrong moment. It has to show again that it works.
+    pub fn doubt(&mut self) {
+        self.good.clear();
+        self.settling = SETTLING;
     }
 
     /// Whether the canceller has shown that it works, or that there is no
@@ -352,6 +369,16 @@ mod tests {
         assert!(echo.proven());
         hear_speech(&mut echo, 1, 0.1, 0.1);
         assert!(!echo.proven());
+    }
+
+    #[test]
+    fn after_a_break_in_the_sound_it_has_to_prove_itself_again() {
+        let mut echo = after_speech(3000, 0.1, 0.01);
+        echo.doubt();
+        hear_speech(&mut echo, SETTLING + 29, 0.1, 0.01);
+        assert!(!echo.proven());
+        hear_speech(&mut echo, 1, 0.1, 0.01);
+        assert!(echo.proven());
     }
 
     #[test]
