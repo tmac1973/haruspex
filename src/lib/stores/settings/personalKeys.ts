@@ -33,6 +33,7 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'audioOutputDevice',
 	'audioInputDevice',
 	'speechLanguage',
+	'conversationVoice',
 	'conversationReadAll',
 	'voiceConversationPreview',
 	'codeCustomSystemPrompt',

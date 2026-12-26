@@ -60,6 +60,7 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "audioOutputDevice",
     "audioInputDevice",
     "speechLanguage",
+    "conversationVoice",
     "conversationReadAll",
     "voiceConversationPreview",
     // code
@@ -107,6 +108,7 @@ const HOUSE_DEFAULTS: &[&str] = &[
     "memoryConfirmWrites",
     "ttsVoice",
     "speechLanguage",
+    "conversationVoice",
     "codeHelpers",
     "codeMaxIterations",
     "codeMaxIterationsEnabled",

@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
 	args: {} as Record<string, unknown>,
 	/** What a command does instead of answering null. */
 	answers: {} as Record<string, () => unknown>,
+	toast: vi.fn(),
 	handlers: new Map<string, Set<(e: { payload: unknown }) => void>>()
 }));
 
@@ -30,12 +31,14 @@ vi.mock('#lib/ipc/transport.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	isTauriRuntime: () => true
 }));
+vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: h.toast }));
 vi.mock('#lib/stores/settings.ts', () => ({
 	DEFAULT_TTS_VOICE: 'af_heart',
 	getSettings: () => ({
 		audioInputDevice: 'Desk mic',
 		audioOutputDevice: '',
 		ttsVoice: '',
+		conversationVoice: 'saved:me',
 		speechModel: 'nano',
 		speechLanguage: 'en'
 	})
@@ -74,8 +77,10 @@ beforeEach(() => {
 	h.handlers.clear();
 	h.answers = {
 		voice_turn_model_path: () => '/models/turn.onnx',
+		pocket_tts_download: () => true,
 		voice_conversation_start: () => 7
 	};
+	h.toast.mockClear();
 	events = [];
 	downloading = [];
 });
@@ -86,13 +91,15 @@ describe('starting on this computer', () => {
 		expect(h.calls).toEqual([
 			'speech_to_text_ready',
 			'voice_turn_model_path',
-			'tts_initialize',
+			'pocket_tts_download',
 			'voice_conversation_start'
 		]);
+		expect(h.args.pocket_tts_download).toEqual({ voice: 'saved:me' });
 		expect(h.args.voice_conversation_start).toEqual({
 			deviceName: 'Desk mic',
 			outputDevice: null,
-			voice: 'af_heart',
+			voice: 'saved:me',
+			ttsVoice: 'af_heart',
 			speechModel: 'nano',
 			speechLanguage: 'en',
 			turnModelPath: '/models/turn.onnx'
@@ -113,6 +120,35 @@ describe('starting on this computer', () => {
 		await started;
 		expect(downloading).toEqual([true, false]);
 		expect(h.args.voice_conversation_start).toMatchObject({ turnModelPath: '/models/new.onnx' });
+	});
+
+	it('speaks with Kokoro when that is chosen, or all that this computer can run', async () => {
+		h.answers.pocket_tts_download = () => false;
+		await begin().started;
+		expect(h.calls.slice(-3)).toEqual([
+			'pocket_tts_download',
+			'tts_initialize',
+			'voice_conversation_start'
+		]);
+		expect(h.args.voice_conversation_start).toMatchObject({
+			voice: 'kokoro',
+			ttsVoice: 'af_heart'
+		});
+		expect(h.toast).not.toHaveBeenCalled();
+	});
+
+	it('speaks with Kokoro when the voice can’t be downloaded, and says why', async () => {
+		h.answers.pocket_tts_download = () => {
+			emit('download-progress', { stage: 'Downloading the conversation voice (1 of 3)' });
+			throw 'no network';
+		};
+		await begin().started;
+		expect(downloading).toEqual([true, false]);
+		expect(h.calls).toContain('tts_initialize');
+		expect(h.args.voice_conversation_start).toMatchObject({ voice: 'kokoro' });
+		expect(h.toast.mock.calls).toEqual([
+			["Kokoro is speaking, because the conversation voice wasn't downloaded: no network"]
+		]);
 	});
 
 	it('keeps events that come before the session has its id, and drops other windows’', async () => {
@@ -208,6 +244,19 @@ describe('stopping', () => {
 		ready.open(null);
 		await failed;
 		expect(h.calls).toEqual(['speech_to_text_ready']);
+	});
+
+	it('while the voice is on its way says nothing about it', async () => {
+		const voice = gate<boolean>();
+		h.answers.pocket_tts_download = () => voice.wait;
+		const { io, started } = begin();
+		const failed = expect(started).rejects.toThrow('turned off before it started');
+		await settle();
+		io.stop();
+		voice.refuse('no network');
+		await failed;
+		expect(h.calls.at(-1)).toBe('pocket_tts_download');
+		expect(h.toast).not.toHaveBeenCalled();
 	});
 
 	it('ends one that gets going just after, before the next one starts', async () => {

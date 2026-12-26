@@ -4,4 +4,12 @@ import type { SpeechModel } from "./SpeechModel";
 /**
  * Arguments for `voice_conversation_start`.
  */
-export type VoiceConversationStartArgs = { deviceName?: string | null, outputDevice?: string | null, voice: string, speechModel: SpeechModel, speechLanguage: string, turnModelPath: string, };
+export type VoiceConversationStartArgs = { deviceName?: string | null, outputDevice?: string | null, 
+/**
+ * Settings → Audio → Conversation voice.
+ */
+voice: string, 
+/**
+ * The one Kokoro speaks in.
+ */
+ttsVoice: string, speechModel: SpeechModel, speechLanguage: string, turnModelPath: string, };

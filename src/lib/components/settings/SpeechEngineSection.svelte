@@ -103,7 +103,15 @@
 </script>
 
 <section class="settings-section">
-	<h2>Speech engine</h2>
+	<h2>
+		Speech engine
+		<span
+			class="used-for"
+			title="Reading answers aloud always uses Kokoro. Qwen3-TTS Base copies a saved voice; llama-toolchest's Get speech models card downloads it."
+		>
+			Audio files and video narration
+		</span>
+	</h2>
 	<div class="fields">
 		<label for="speech-engine">Engine:</label>
 		<select id="speech-engine" value={kind} onchange={chooseKind}>
@@ -153,12 +161,6 @@
 			{/if}
 		</div>
 	{/if}
-	<p
-		class="help"
-		title="Reading answers aloud always uses Kokoro. Qwen3-TTS Base copies a saved voice; llama-toolchest's Get speech models card downloads it."
-	>
-		Used to make speech audio files and video narration.
-	</p>
 </section>
 
 <style>

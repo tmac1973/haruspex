@@ -3,4 +3,4 @@
 /**
  * Why a conversation ended.
  */
-export type ConversationStop = "User" | "Device";
+export type ConversationStop = "User" | "Device" | "Speech";

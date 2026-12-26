@@ -95,6 +95,29 @@ PDFs written by `fs_write_document` are built with pdfmake
 (`src/lib/documents/`), which ships Roboto in its `vfs_fonts.js`. Roboto is
 embedded, subset, in each PDF Haruspex writes.
 
+## Bundled conversation voice
+
+Voice conversation speaks with [Pocket TTS](https://github.com/kyutai-labs/pocket-tts)
+by [Kyutai](https://kyutai.org/). Haruspex bundles its program unmodified from
+the upstream release pinned in `POCKET_TTS_VERSION`. It is under the
+[MIT](https://github.com/kyutai-labs/pocket-tts/blob/main/LICENSE) licence.
+
+Haruspex downloads the model and its voices unmodified from
+<https://huggingface.co/kyutai/pocket-tts-without-voice-cloning> and doesn't
+ship them. The model is by Kyutai, under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Kyutai made the
+voices from these recordings, which are in
+<https://huggingface.co/kyutai/tts-voices>:
+
+| Voice                          | Recorded by or for                                                               | License                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Alba                           | Alba MacKenna                                                                    | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)     |
+| Anna, Azelma, Charles, Eponine | The [VCTK corpus](https://datashare.ed.ac.uk/handle/10283/3443), CSTR, Edinburgh | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)     |
+| Bill (Boerst), Caro (Davy)     | [LibriVox](https://librivox.org/)                                                | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+
+Copying a saved voice needs another model of Kyutai's, which each user gets
+from Kyutai and adds. Haruspex neither ships nor downloads it.
+
 ## Speech model for voice input
 
 Voice input is heard by Cohere Transcribe 2.0 Nano, a model by

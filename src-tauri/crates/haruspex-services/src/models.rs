@@ -10,6 +10,7 @@ pub use haruspex_core::models::{
     recommended_context_for, wizard_mtp_for, ActiveDownload, DownloadProgress, FitOptions,
     ModelInfo, ProgressSink, VerifiedFile, MIN_CONTEXT,
 };
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -262,6 +263,7 @@ pub async fn delete_model(state: &ModelManager, filename: String) -> Result<(), 
 /// A speech model's file. The URL names the Hugging Face commit that holds
 /// the file `sha256` describes, so a re-upload under the same name on `main`
 /// cannot make a shipped hash stale (#1649, #1654).
+#[derive(Clone, Copy)]
 pub struct SpeechDownload {
     pub url: &'static str,
     pub size_bytes: u64,
@@ -305,6 +307,123 @@ pub const NANO_MMPROJ: SpeechDownload = SpeechDownload {
     size_bytes: 383_457_888,
     sha256: "8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c",
 };
+
+/// Kyutai's Pocket TTS (CC BY 4.0), which speaks conversations
+/// ([`crate::pocket_tts`]): the English model that can't copy a voice.
+pub const POCKET_MODEL: SpeechDownload = SpeechDownload {
+    url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/model.safetensors",
+    size_bytes: 219_029_196,
+    sha256: "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
+};
+
+pub const POCKET_TOKENIZER: SpeechDownload = SpeechDownload {
+    url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/00eac05ed3d16bdc3f6b5d598874019c34a89214/languages/english/tokenizer.json",
+    size_bytes: 245_020,
+    sha256: "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
+};
+
+/// Kyutai's voices whose recordings allow any use: CC BY 4.0, and CC0 for
+/// Bill and Caro.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum PresetVoice {
+    Alba,
+    #[default]
+    Anna,
+    Azelma,
+    Charles,
+    Eponine,
+    Bill,
+    Caro,
+}
+
+macro_rules! pocket_voice {
+    ($file:literal, $size:literal, $sha256:literal) => {
+        SpeechDownload {
+            url: concat!(
+                "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a3055dcb533cf2ec90458008a01e7cef550bae2a/languages/english/embeddings/",
+                $file,
+                ".safetensors"
+            ),
+            size_bytes: $size,
+            sha256: $sha256,
+        }
+    };
+}
+
+impl PresetVoice {
+    pub const ALL: [Self; 7] = [
+        Self::Alba,
+        Self::Anna,
+        Self::Azelma,
+        Self::Charles,
+        Self::Eponine,
+        Self::Bill,
+        Self::Caro,
+    ];
+
+    /// The name that a setting has for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Alba => "alba",
+            Self::Anna => "anna",
+            Self::Azelma => "azelma",
+            Self::Charles => "charles",
+            Self::Eponine => "eponine",
+            Self::Bill => "bill",
+            Self::Caro => "caro",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == name)
+    }
+
+    fn file_name(self) -> String {
+        format!("{}.safetensors", self.name())
+    }
+
+    pub const fn download(self) -> SpeechDownload {
+        match self {
+            Self::Alba => pocket_voice!(
+                "alba",
+                6_244_152,
+                "4206b7194018c7e345e5cfd99f147caad36285df858ea153d0188c40d9f261e5"
+            ),
+            Self::Anna => pocket_voice!(
+                "anna",
+                7_620_408,
+                "4f1a928fc92ae04367324cc5d880745c1e6680bd56bf99e5d26a1e80c2cff421"
+            ),
+            Self::Azelma => pocket_voice!(
+                "azelma",
+                7_178_040,
+                "cc09e106a1acf5fe0b4c5de61b2b7686080b7bab853f9c11bfef219801bf3126"
+            ),
+            Self::Charles => pocket_voice!(
+                "charles",
+                6_195_000,
+                "21806203b56a8ee954b66a33fcdea636c67cd54760f20f12f7586062d9455337"
+            ),
+            Self::Eponine => pocket_voice!(
+                "eponine",
+                6_932_280,
+                "897d1d697e433f4ac1f0a8957fd2d69b073e316935c681fe488a7bf63a2b9a7b"
+            ),
+            Self::Bill => pocket_voice!(
+                "bill_boerst",
+                6_539_064,
+                "063b245f60f682a2403e4c61d2e8754e0a2916d75b2cd515cc97355a9e7a10a8"
+            ),
+            Self::Caro => pocket_voice!(
+                "caro_davy",
+                5_064_504,
+                "971a47f7e655e4e377915b2862f2b1242aa4f27659ed936c85387bc2dfe17595"
+            ),
+        }
+    }
+}
 
 /// Tells a finished sentence from a pause ([`crate::voice::turn`]).
 pub const TURN_MODEL: SpeechDownload = SpeechDownload {
@@ -433,6 +552,54 @@ pub async fn nano_ready(
     Ok(NanoFiles { model, mmproj })
 }
 
+const POCKET_FOLDER: &str = "voice/pocket";
+
+/// Where Pocket TTS's files are kept.
+pub fn pocket_dir(models_dir: &Path) -> PathBuf {
+    models_dir.join("voice").join("pocket")
+}
+
+pub fn pocket_model_path(models_dir: &Path) -> PathBuf {
+    pocket_dir(models_dir).join("model.safetensors")
+}
+
+pub fn pocket_tokenizer_path(models_dir: &Path) -> PathBuf {
+    pocket_dir(models_dir).join("tokenizer.json")
+}
+
+pub fn preset_voice_path(models_dir: &Path, voice: PresetVoice) -> PathBuf {
+    pocket_dir(models_dir).join(voice.file_name())
+}
+
+/// Pocket TTS's files, and `voice`'s when one is asked for, downloaded unless
+/// they are there. A download holds the one slot, so it is refused while
+/// another runs.
+pub async fn pocket_ready(
+    models: &ModelManager,
+    sink: ProgressSink<'_>,
+    voice: Option<PresetVoice>,
+) -> Result<(), String> {
+    let mut files = vec![
+        ("model.safetensors".to_string(), POCKET_MODEL),
+        ("tokenizer.json".to_string(), POCKET_TOKENIZER),
+    ];
+    files.extend(voice.map(|v| (v.file_name(), v.download())));
+    let dir = pocket_dir(models.models_dir());
+    files.retain(|(name, _)| !dir.join(name).exists());
+    if files.is_empty() {
+        return Ok(());
+    }
+    let _slot = models.begin_download("speech:pocket-tts")?;
+    let of = files.len();
+    for (at, (name, d)) in files.iter().enumerate() {
+        let part = format!("the conversation voice ({} of {of})", at + 1);
+        let labels = (format!("Downloading {part}"), format!("Verifying {part}"));
+        let labels = (labels.0.as_str(), labels.1.as_str());
+        download_speech(models, sink, POCKET_FOLDER, name, d, labels).await?;
+    }
+    Ok(())
+}
+
 pub const TURN_MODEL_FILE: &str = "smart-turn-v3.2-cpu.onnx";
 
 pub fn voice_turn_model_path(state: &ModelManager) -> Option<String> {
@@ -504,14 +671,31 @@ async fn download_speech(
 mod tests {
     use super::*;
 
-    const SPEECH_DOWNLOADS: [&SpeechDownload; 6] = [
-        &WHISPER_BASE,
-        &WHISPER_VIDEO,
-        &WHISPER_VAD,
-        &NANO_MODEL,
-        &NANO_MMPROJ,
-        &TURN_MODEL,
-    ];
+    fn speech_downloads() -> Vec<SpeechDownload> {
+        let voices = PresetVoice::ALL.map(PresetVoice::download);
+        let models = [
+            WHISPER_BASE,
+            WHISPER_VIDEO,
+            WHISPER_VAD,
+            NANO_MODEL,
+            NANO_MMPROJ,
+            POCKET_MODEL,
+            POCKET_TOKENIZER,
+            TURN_MODEL,
+        ];
+        models.into_iter().chain(voices).collect()
+    }
+
+    /// The setting, the page and the file agree on each voice's name.
+    #[test]
+    fn preset_voices_go_by_one_name() {
+        for voice in PresetVoice::ALL {
+            let json = serde_json::to_value(voice).unwrap();
+            assert_eq!(json, voice.name());
+            assert_eq!(PresetVoice::named(voice.name()), Some(voice));
+        }
+        assert_eq!(PresetVoice::named("cosette"), None);
+    }
 
     /// The window names a split model by its first part's file name.
     #[test]
@@ -525,7 +709,7 @@ mod tests {
     /// (#1654), and saves under the name the app looks for.
     #[test]
     fn speech_urls_pin_a_revision() {
-        for d in SPEECH_DOWNLOADS {
+        for d in speech_downloads() {
             crate::registry_check::assert_pins_a_revision(d.url);
             assert_eq!(d.sha256.len(), 64, "{}", d.url);
         }
@@ -547,7 +731,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn speech_registry_urls_resolve_at_the_declared_size() {
-        let targets: Vec<(&str, u64, &str)> = SPEECH_DOWNLOADS
+        let targets: Vec<(&str, u64, &str)> = speech_downloads()
             .iter()
             .map(|d| (d.url, d.size_bytes, d.sha256))
             .collect();

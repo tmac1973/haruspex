@@ -1244,10 +1244,41 @@ pub struct VoiceConversationStartArgs {
     pub device_name: Option<String>,
     #[ts(optional = nullable)]
     pub output_device: Option<String>,
+    /// Settings → Audio → Conversation voice.
     pub voice: String,
+    /// The one Kokoro speaks in.
+    pub tts_voice: String,
     pub speech_model: haruspex_services::stt::SpeechModel,
     pub speech_language: String,
     pub turn_model_path: String,
+}
+
+/// Arguments for `pocket_tts_download`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PocketTtsDownloadArgs {
+    /// Settings → Audio → Conversation voice.
+    pub voice: String,
+}
+
+/// Arguments for `pocket_tts_cloning_model_add`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PocketTtsCloningModelAddArgs {
+    pub path: String,
+}
+
+/// Arguments for `pocket_tts_voice_copy`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PocketTtsVoiceCopyArgs {
+    pub id: String,
 }
 
 /// Arguments for `voice_conversation_say`.
@@ -1896,6 +1927,10 @@ typed_commands! {
     voice_listen_start(VoiceListenStartArgs) -> u32;
     voice_listen_stop() -> ();
     voice_listen_hold(VoiceListenHoldArgs) -> ();
+    pocket_tts_status() -> haruspex_services::pocket_tts::PocketStatus;
+    pocket_tts_download(PocketTtsDownloadArgs) -> bool;
+    pocket_tts_cloning_model_add(PocketTtsCloningModelAddArgs) -> ();
+    pocket_tts_voice_copy(PocketTtsVoiceCopyArgs) -> ();
     voice_conversation_start(VoiceConversationStartArgs) -> u32;
     voice_conversation_stop() -> ();
     voice_conversation_say(VoiceConversationSayArgs) -> ();

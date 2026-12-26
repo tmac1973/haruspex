@@ -62,6 +62,7 @@ localhost:
 | `llama-server`   | 8765 | llama.cpp    | LLM inference (OpenAI-compat)  |
 | `whisper-server` | 8766 | whisper.cpp  | Speech-to-text                 |
 | `koko`           | 3001 | Kokoros      | Text-to-speech (OpenAI-compat) |
+| `pocket-tts`     | 3002 | Kyutai       | The voice of conversations     |
 
 ### `sidecar_util.rs` — what's shared
 

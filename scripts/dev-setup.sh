@@ -92,6 +92,11 @@ echo
 "$SCRIPT_DIR/fetch-ruff.sh" --target "$TARGET_TRIPLE"
 echo
 
+# ---- Download Pocket TTS (the voice of conversations) ----
+# 8 MB, and tauri-build wants the binary on disk.
+"$SCRIPT_DIR/fetch-pocket-tts.sh" --target "$TARGET_TRIPLE"
+echo
+
 # ---- Download Node/npm and uv (MCP server runtimes) ----
 # Installing and launching npm- and PyPI-published MCP servers without asking
 # the user to install anything; uv also runs the Python sandbox. Roughly 190 MB

@@ -28,6 +28,9 @@ iana-time-zone = "0.1.65"
 # tokenizer's regex engine, which 7.8 moved into the default features this
 # turns off: without one, `tokenizers` doesn't compile.
 fastembed = { version = "7.8", default-features = false, features = ["hf-hub", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls", "onig"] }
+# Counts the tokens of what Pocket TTS is to say. The version is fastembed's,
+# which also picks the regex engine it needs.
+tokenizers = { version = "0.23", default-features = false }
 # ONNX Runtime itself (`onnx`), for the models fastembed doesn't run. This has
 # to be the version fastembed asks for: two can't be linked into one binary.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std"] }

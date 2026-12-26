@@ -11,6 +11,8 @@ pub enum ConversationStop {
     User,
     /// The microphone or the speakers went away.
     Device,
+    /// No voice can speak any more.
+    Speech,
 }
 
 /// Every event names its session, so a page acts only on the one it started.
@@ -78,7 +80,8 @@ pub enum ConversationEvent {
     TakingTurns {
         session: u32,
     },
-    /// Whisper took over from Cohere's Nano, and why.
+    /// What hears or speaks was replaced, and why: whisper took over from
+    /// Cohere's Nano, or Kokoro from Pocket TTS.
     Notice {
         session: u32,
         message: String,

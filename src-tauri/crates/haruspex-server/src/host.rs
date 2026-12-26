@@ -20,6 +20,7 @@ use haruspex_services::owner::api::OwnerHost;
 use haruspex_services::owner::host_rpc::{EnvHostRpc, HostRpcEnv};
 use haruspex_services::owner::media::DataMedia;
 use haruspex_services::owner::server::{BoxFuture, Dispatch};
+use haruspex_services::pocket_tts::PocketTts;
 use haruspex_services::proxy::WebHandles;
 use haruspex_services::server::{Host, LlamaHost, LlamaServer};
 use haruspex_services::sidecar_util::SidecarHost;
@@ -63,6 +64,8 @@ pub struct Server {
     pub image_engine: Arc<ImageEngine>,
     /// What a browser's push-to-talk is heard with.
     pub speech_to_text: SpeechToText,
+    /// What speaks conversations.
+    pub pocket_tts: PocketTts,
     /// The interactive shell tools' terminals.
     pub terminals: haruspex_services::shell::ShellManager,
     /// The cameras' ambient-log watchers.
@@ -197,6 +200,9 @@ impl HostRpcEnv for ServerHost {
     }
     fn speech_to_text(&self) -> &SpeechToText {
         &self.s().speech_to_text
+    }
+    fn pocket_tts(&self) -> &PocketTts {
+        &self.s().pocket_tts
     }
     fn web(&self) -> &WebHandles {
         &self.s().web

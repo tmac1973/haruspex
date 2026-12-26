@@ -60,6 +60,12 @@ const PROGRAMS = [
 		files: ['licences/sidecars/kokoros']
 	},
 	{
+		name: 'Pocket TTS (pocket-tts)',
+		licence: 'MIT',
+		url: 'https://github.com/kyutai-labs/pocket-tts',
+		files: ['licences/sidecars/pocket-tts']
+	},
+	{
 		name: 'stable-diffusion.cpp (sd-server)',
 		licence: 'MIT; bundled code MIT, BSD, Unicode or public domain',
 		url: 'https://github.com/leejet/stable-diffusion.cpp',

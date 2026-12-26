@@ -188,6 +188,10 @@ import type { NotebookFileStorePathArgs } from '#lib/ipc/gen/NotebookFileStorePa
 import type { OnvifConnection } from '#lib/ipc/gen/OnvifConnection.ts';
 import type { OnvifPreset } from '#lib/ipc/gen/OnvifPreset.ts';
 import type { OpenUrlArgs } from '#lib/ipc/gen/OpenUrlArgs.ts';
+import type { PocketStatus } from '#lib/ipc/gen/PocketStatus.ts';
+import type { PocketTtsCloningModelAddArgs } from '#lib/ipc/gen/PocketTtsCloningModelAddArgs.ts';
+import type { PocketTtsDownloadArgs } from '#lib/ipc/gen/PocketTtsDownloadArgs.ts';
+import type { PocketTtsVoiceCopyArgs } from '#lib/ipc/gen/PocketTtsVoiceCopyArgs.ts';
 import type { PreviewActArgs } from '#lib/ipc/gen/PreviewActArgs.ts';
 import type { PreviewActed } from '#lib/ipc/gen/PreviewActed.ts';
 import type { PreviewConsole } from '#lib/ipc/gen/PreviewConsole.ts';
@@ -851,6 +855,18 @@ export const rpc = {
 	},
 	open_url(args: OpenUrlArgs): Promise<void> {
 		return callRpc<void>(IPC.open_url, { ...args });
+	},
+	pocket_tts_cloning_model_add(args: PocketTtsCloningModelAddArgs): Promise<void> {
+		return callRpc<void>(IPC.pocket_tts_cloning_model_add, { ...args });
+	},
+	pocket_tts_download(args: PocketTtsDownloadArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.pocket_tts_download, { ...args });
+	},
+	pocket_tts_status(): Promise<PocketStatus> {
+		return callRpc<PocketStatus>(IPC.pocket_tts_status);
+	},
+	pocket_tts_voice_copy(args: PocketTtsVoiceCopyArgs): Promise<void> {
+		return callRpc<void>(IPC.pocket_tts_voice_copy, { ...args });
 	},
 	preview_act(args: PreviewActArgs): Promise<PreviewActed> {
 		return callRpc<PreviewActed>(IPC.preview_act, { ...args });

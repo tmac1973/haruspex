@@ -68,9 +68,14 @@ pub fn voice_set_ref_text(
     set_ref_text(&voices_dir(&app)?, &id, &ref_text)
 }
 
+/// Refused while a conversation speaks in it.
 #[tauri::command]
-pub fn voice_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    delete(&voices_dir(&app)?, &id)
+pub fn voice_delete(
+    app: tauri::AppHandle,
+    pocket: tauri::State<'_, haruspex_services::pocket_tts::PocketTts>,
+    id: String,
+) -> Result<(), String> {
+    pocket.delete_voice(&voices_dir(&app)?, &id)
 }
 
 /// The reference clip's WAV, to play in Settings.

@@ -636,6 +636,12 @@ export interface AppSettings {
 	/** The language Nano is told to expect. Each server user has their own. */
 	speechLanguage: SpeechLanguage;
 	/**
+	 * What conversations speak with: `pocket:<preset>`, `saved:<id>` for a
+	 * saved voice, or `kokoro` for `ttsVoice`. Rust reads it
+	 * (`pocket_tts::VoiceChoice`), and takes the default for one that is gone.
+	 */
+	conversationVoice: string;
+	/**
 	 * A spoken conversation reads whole replies aloud, tables and lists too, for
 	 * someone who can't see the screen. Core also reads it, to tell the model
 	 * (`prompts::spoken`).

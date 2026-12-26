@@ -349,6 +349,8 @@ export class Conversation {
 				this.stop();
 				if (event.reason === 'Device') {
 					showToast('The microphone or speakers were disconnected.', { kind: 'error' });
+				} else if (event.reason === 'Speech') {
+					showToast("Haruspex can't speak now. The answer is on screen.", { kind: 'error' });
 				}
 				return;
 		}

@@ -53,6 +53,7 @@ pub mod onnx;
 pub mod orphans;
 pub mod owner;
 pub mod pixel_digits;
+pub mod pocket_tts;
 pub mod preview;
 pub mod process_util;
 pub mod proxy;

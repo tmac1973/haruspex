@@ -320,6 +320,8 @@ const TABLE: Record<string, Handler> = {
 	// A spoken conversation, with everything it needs in place: the same.
 	speech_to_text_ready: none,
 	voice_turn_model_path: () => '/e2e/turn.onnx',
+	pocket_tts_status: () => ({ unavailable: null, canCopy: false, copied: [] }),
+	pocket_tts_download: () => true,
 	tts_initialize: none,
 	voice_conversation_start: () => 1,
 	voice_conversation_stop: none,
