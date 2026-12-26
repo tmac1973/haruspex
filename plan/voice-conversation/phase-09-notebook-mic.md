@@ -31,8 +31,8 @@ can merge at any time.
    - Core also takes words while a turn's last model call runs, and gives them to no call. Nobody can
      tell that from a refusal, so they are the next message too. This differs from Chat, where a typed one
      goes back to the box. When the turn failed or was stopped, they go back to the box here as well.
-   - Until the turn takes it, the message has a dashed border. Core saves only the turn's first message and
-     its answer, so the window saves a steering message once the turn has taken it.
+   - Until the turn takes it, the message has a dashed border. Core saves it as the turn takes it (#2147),
+     and guidance at a checkpoint too, so the window saves neither.
    - At a checkpoint the message is the guidance to go on, as before, and now shows in the thread.
 2. Put `MicButton` beside the text box with `surface="notebook"`, `contextKey={notebookId}` and a
    `DictationTarget` over `draft`. Its `send` returns false while documents are being read.

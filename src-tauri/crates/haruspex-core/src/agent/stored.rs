@@ -74,6 +74,16 @@ pub fn encode_stored_message_parts(parts: &serde_json::Value) -> String {
     format!("{MULTIMODAL_PREFIX}{parts}")
 }
 
+/// A message's content in the SQLite storage representation, whatever it holds.
+pub fn stored_content(content: &MessageContent) -> String {
+    match content {
+        MessageContent::Text(text) => text.clone(),
+        parts @ MessageContent::Parts(_) => encode_stored_message_parts(
+            &serde_json::to_value(parts).unwrap_or(serde_json::Value::Null),
+        ),
+    }
+}
+
 /// The arguments of the last call to `target` in a turn's messages: what a
 /// turn forced to answer with a tool answered.
 pub fn forced_tool_args(messages: &[ChatMessage], target: &str) -> Option<serde_json::Value> {

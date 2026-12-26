@@ -244,6 +244,9 @@ fn build_offered_tools(
 /// Add the user's own words to the turn: what they sent while it ran, or
 /// said when it stopped to ask. Marked as theirs in the turn's transcript.
 fn push_user_words(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, words: ChatMessage) {
+    if let Some(keep) = &config.on_user_words {
+        keep.taken(&words.content);
+    }
     if let Some(transcript) = &config.transcript {
         transcript.record(messages);
     }
@@ -473,15 +476,17 @@ pub async fn run_agent_loop(
         }
 
         let steered = config.steering.drain_all();
-        if !steered.is_empty() {
+        let taken = steered.len() as u32;
+        for words in steered {
+            push_user_words(&config, &mut messages, ChatMessage::user(words));
+        }
+        // Once they are kept, so whoever is told can read them back.
+        if taken > 0 {
             runtime.bus.publish(CoreEvent::SteeringTaken {
                 session_id: config.session_id.clone(),
                 turn_id: config.turn_id.clone(),
-                count: steered.len() as u32,
+                count: taken,
             });
-        }
-        for words in steered {
-            push_user_words(&config, &mut messages, ChatMessage::user(words));
         }
 
         let offered_tools = build_offered_tools(

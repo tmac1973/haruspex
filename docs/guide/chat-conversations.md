@@ -11,7 +11,7 @@ While one conversation answers, open another and send there. Each has its own **
 
 ## Send while it's working
 
-You can type and send while the assistant is still answering. The message shows above the chat box as **Queued** and goes to the assistant once its running tools finish, so it can change course without starting over. It answers with a line saying what it will do, then carries on. Once read, it shows as **Delivered** until the answer ends.
+You can type and send while the assistant is still answering. The message shows above the chat box as **Queued** and goes to the assistant once its running tools finish, so it can change course without starting over. It answers with a line saying what it will do, then carries on. Once read, it shows as **Delivered**, then stays above the answer.
 
 A stopped answer keeps its text. With none yet, the assistant is told and doesn't take the request up again unless you ask.
 

@@ -11,13 +11,14 @@ use crate::agent::compaction::{chat_model_view, is_summary_message, COMPACTION_T
 use crate::agent::deferred::lean_mode;
 use crate::agent::loop_driver::tools_at_start;
 use crate::agent::response_room::turn_response_cap_for;
+use crate::agent::stored::stored_content;
 pub use crate::agent::stored::{
     decode_stored_message_content, encode_stored_message_content, encode_stored_message_parts,
     forced_tool_args,
 };
 use crate::agent::token_estimate::estimate_messages_tokens;
 use crate::agent::{
-    AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, MessageContentPart,
+    AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, MessageContentPart, OnUserWords,
 };
 use crate::chat::notebook::{
     notebook_chat_settings, notebook_context, notebook_work_dir, NotebookFolder,
@@ -25,6 +26,7 @@ use crate::chat::notebook::{
 use crate::chat::steering::ActiveChatTurns;
 use crate::chat::summarize::{model_message, summarise_older, OlderMessages};
 use crate::core::HaruspexCore;
+use crate::db::{DbMessage, UserDb};
 use crate::events::CoreEvent;
 use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::extraction::typed_text;
@@ -553,7 +555,7 @@ impl ChatTurnService {
             build_recall_query(&latest, &user_texts)
         };
         let history: Vec<ChatMessage> = conv.messages.iter().map(model_message).collect();
-        let unanswered = follows_unanswered(&history);
+        let unanswered = follows_unanswered(&conv.messages);
         // The message this turn answers is never summarised.
         let earlier = &conv.messages[..conv.messages.len().saturating_sub(1)];
         let older = OlderMessages::of(earlier, descriptor.context_size as usize).map(|older| {
@@ -605,6 +607,7 @@ impl ChatTurnService {
         cfg.denied_tools.extend(req.denied_tools.iter().cloned());
         cfg.command_reach = req.command_reach.clone();
         cfg.steering = steering;
+        cfg.on_user_words = Some(save_as_taken(&scope.db, &conv_id));
 
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())
@@ -977,10 +980,24 @@ fn append_to_latest_user_message(messages: &mut [ChatMessage], text: &str) {
 const UNANSWERED_NOTICE: &str = "Your previous turn ended before you answered: the user stopped it, or it failed. Do not pick up that request again unless this message asks you to.";
 
 /// Whether a chat's last message, which opens a turn, follows one that got no
-/// answer. A finished turn always saves one.
-fn follows_unanswered(history: &[ChatMessage]) -> bool {
-    matches!(history, [.., before, last]
-        if last.role == "user" && matches!(before.role.as_str(), "user" | "tool"))
+/// answer. A finished turn always saves one. A message whose turn took in the
+/// next one is still being worked on: Retry, and Edit of what was sent while
+/// the turn ran, open a turn right after it.
+fn follows_unanswered(saved: &[DbMessage]) -> bool {
+    matches!(saved, [.., before, last]
+        if last.role == "user" && !before.went_on && matches!(before.role.as_str(), "user" | "tool"))
+}
+
+/// Save what the user sends into a turn as the turn takes it in, so the chat
+/// has it between the message that opened the turn and the answer. Words that
+/// come too late for a model call are never taken, and stay the sender's.
+fn save_as_taken(db: &UserDb, conversation_id: &str) -> OnUserWords {
+    let (db, id) = (db.clone(), conversation_id.to_string());
+    OnUserWords::new(move |words| {
+        if let Err(e) = db.save_steering(&id, &stored_content(words)) {
+            log::warn!("[chat] a message sent into {id}'s turn was not saved: {e}");
+        }
+    })
 }
 
 /// Put `notice` ahead of the message that opens the turn, in the copy the

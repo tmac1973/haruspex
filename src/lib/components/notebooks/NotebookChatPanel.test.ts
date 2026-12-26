@@ -262,7 +262,7 @@ describe('another computer’s notebook', () => {
 	const peer = (busy: boolean) => {
 		const chat = {
 			view: { messages: [], busy, streaming: '', step: null, error: null },
-			send: vi.fn(async () => {}),
+			send: vi.fn(async () => true),
 			stop: vi.fn(async () => {})
 		};
 		return { chat, props: { peer: chat as unknown as PeerNotebookChat } };
@@ -277,6 +277,20 @@ describe('another computer’s notebook', () => {
 		await dictate('And another, send it.');
 		expect(chat.send).toHaveBeenLastCalledWith('And another');
 		expect(h.sent).toEqual([]);
+	});
+
+	it('leaves the words in the box when that computer didn’t take them', async () => {
+		const { chat, props } = peer(false);
+		let answer!: (taken: boolean) => void;
+		chat.send.mockImplementation(() => new Promise((r) => (answer = r)));
+		open(props);
+		await type('Add the hotel');
+		await fireEvent.click(button('Send')!);
+		expect(chat.send).toHaveBeenCalledWith('Add the hotel');
+		expect(box().value).toBe('');
+		await type('typed since');
+		answer(false);
+		await waitFor(() => expect(box().value).toBe('Add the hotel\n\ntyped since'));
 	});
 
 	it('takes nothing while its agent works, and the words stay in the box', async () => {

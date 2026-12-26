@@ -303,6 +303,28 @@ impl std::fmt::Debug for EndTurnWhen {
     }
 }
 
+/// Given the user's own words each time a turn takes them in: what they sent
+/// while it ran, or said when it stopped to ask. For a caller that saves its
+/// thread as it goes (Chat). Words no model call takes never come here.
+#[derive(Clone)]
+pub struct OnUserWords(Arc<dyn Fn(&MessageContent) + Send + Sync>);
+
+impl OnUserWords {
+    pub fn new(keep: impl Fn(&MessageContent) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(keep))
+    }
+
+    pub fn taken(&self, words: &MessageContent) {
+        (self.0)(words)
+    }
+}
+
+impl std::fmt::Debug for OnUserWords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnUserWords(..)")
+    }
+}
+
 /// What a turn's last, tool-less call is told when a cap stopped it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapPrompts {
@@ -387,6 +409,8 @@ pub struct AgentTurnConfig {
     pub mcp_allowlist: Option<std::collections::HashSet<String>>,
     /// Steering queue for mid-turn user injections.
     pub steering: SteeringQueue,
+    /// Told the user's words as the turn takes them; see [`OnUserWords`].
+    pub on_user_words: Option<OnUserWords>,
     /// Whether the turn's last call ran out of room, for the next one's fit.
     pub response_room: crate::agent::response_room::ResponseRoom,
     /// Where the loop records each message it appends, as appended, for a
@@ -489,6 +513,7 @@ impl AgentTurnConfig {
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
             steering: SteeringQueue::new(),
+            on_user_words: None,
             response_room: Default::default(),
             transcript: None,
             write_guard: None,

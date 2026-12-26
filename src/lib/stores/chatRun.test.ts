@@ -72,6 +72,21 @@ describe('ChatRun', () => {
 		expect(run.takeSteering()).toEqual([three]);
 	});
 
+	it('shows guidance given at a checkpoint as delivered, after what the turn took before', async () => {
+		const run = new ChatRun();
+		run.begin(1);
+		run.steer({ text: 'one' });
+		run.steeringTaken(1);
+		const decision = run.awaitCheckpoint({ kind: 'step_limit' } as never);
+		run.guide({ text: 'only the first page' });
+		expect(await decision).toEqual({
+			action: 'continue',
+			steering: { text: 'only the first page' }
+		});
+		expect(run.steeringDelivered.map((m) => m.text)).toEqual(['one', 'only the first page']);
+		expect(run.takeSteering()).toEqual([]);
+	});
+
 	it('hands undelivered steering back for the input box, once', () => {
 		const run = new ChatRun();
 		run.handBack([{ text: 'one' }, { text: '', images: ['data:a'] }]);

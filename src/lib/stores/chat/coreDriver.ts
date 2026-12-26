@@ -15,6 +15,7 @@ import type { AgentStopReason, SearchStep } from '#lib/agent/turnTypes.ts';
 import type { MessageStats } from '#lib/stores/chat/state.svelte.ts';
 import { isSummaryMessage, remapIndexedRecords } from '#lib/agent/compaction.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { deserializeMessageContent } from '#lib/stores/db.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
 import { takeExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
@@ -312,15 +313,22 @@ interface IndexedMessages {
 }
 
 /**
- * Put the summaries core saved in the chat (`saved`) where they are there.
- * Edit and Retry cut the saved chat by a message's index, so the window's
- * list has to have every message the saved one does.
+ * Take what core saved in the chat (`saved`) as a turn ran: its summaries,
+ * where they are there, and at the end the messages the turn took in, sent
+ * while it ran or at a step limit. The answer is the caller's to add. Edit
+ * and Retry cut the saved chat by a message's index, so the window's list has
+ * to have every message the saved one does.
  */
-export function adoptSummaries(
+export function adoptSaved(
 	chat: IndexedMessages,
 	saved: readonly { role: string; content: string }[]
 ): void {
 	saved.forEach((row, at) => {
+		if (row.role === 'user' && at === chat.messages.length) {
+			const content = deserializeMessageContent(row.content);
+			chat.messages = [...chat.messages, { role: 'user', content }];
+			return;
+		}
 		const message = { role: row.role, content: row.content } as ChatMessage;
 		if (!isSummaryMessage(message) || at > chat.messages.length) return;
 		const here = chat.messages[at];

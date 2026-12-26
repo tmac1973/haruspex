@@ -313,10 +313,8 @@ describe('steerNotebookChat', () => {
 		turn.answer('Organized.');
 		await first;
 		expect(texts(id)).toEqual(['Organize this', 'Skip the prices', 'Organized.']);
-		// Core saves the first message and the answer, but not this one.
-		await vi.waitFor(() =>
-			expect(m.stored.get(`notebook-${id}`)).toEqual([{ role: 'user', content: 'Skip the prices' }])
-		);
+		// Core saves it, as it does the first message and the answer.
+		expect(m.stored.get(`notebook-${id}`)).toBeUndefined();
 		expect(sent()).toEqual(['Organize this']);
 	});
 
@@ -443,9 +441,7 @@ describe('steerNotebookChat', () => {
 		expect(decision).toEqual({ action: 'continue', steering: { text: 'Skip archived cards' } });
 		expect(m.steer).not.toHaveBeenCalled();
 		expect(texts(id)).toEqual(['organize', 'Skip archived cards', 'Organized.']);
-		expect(m.stored.get(`notebook-${id}`)).toEqual([
-			{ role: 'user', content: 'Skip archived cards' }
-		]);
+		expect(m.stored.get(`notebook-${id}`)).toBeUndefined();
 	});
 
 	it('sends a new message when no turn runs, and nothing for a blank one', async () => {

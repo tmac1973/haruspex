@@ -24,7 +24,7 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 
 import type { ChatMessage } from '#lib/api.ts';
 import {
-	adoptSummaries,
+	adoptSaved,
 	agentStopReason,
 	awaitCoreTurn,
 	CoreChatDriver,
@@ -298,7 +298,7 @@ describe('runLiveCoreChatTurn', () => {
 	});
 });
 
-describe('a summary core saved in the chat', () => {
+describe('what core saved in the chat', () => {
 	const summary = { role: 'system', content: '[Earlier conversation summary]\nIt began.' };
 	const chat = () => ({
 		messages: ['q1', 'a1', 'q2', 'a2'].map((content, i) => ({
@@ -310,15 +310,38 @@ describe('a summary core saved in the chat', () => {
 		messageStops: { 3: 'length' as const }
 	});
 
-	it('goes in at its place, and each message keeps its steps and stop', () => {
+	it('has its summary go in at its place, and each message keeps its steps and stop', () => {
 		const c = chat();
 		const saved = [...c.messages.slice(0, 2), summary, ...c.messages.slice(2)] as never;
-		adoptSummaries(c, saved);
+		adoptSaved(c, saved);
 		expect(c.messages.map((m) => m.content)).toEqual(['q1', 'a1', summary.content, 'q2', 'a2']);
 		expect(c.messageSteps).toEqual({ 1: [], 4: [{ id: 's' }] });
 		expect(c.messageStops).toEqual({ 4: 'length' });
-		adoptSummaries(c, saved);
+		adoptSaved(c, saved);
 		expect(c.messages).toHaveLength(5);
+	});
+
+	it('comes with the messages the turn took in, which go at the end', () => {
+		const c = chat();
+		c.messages = c.messages.slice(0, 3);
+		c.messageSteps = {} as never;
+		c.messageStops = {} as never;
+		const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } };
+		const parts = [{ type: 'text', text: 'like this' }, image];
+		const saved = [
+			...c.messages.slice(0, 2),
+			summary,
+			c.messages[2],
+			{ role: 'user', content: 'skip the prices' },
+			{ role: 'user', content: `\u0000MM\u0000${JSON.stringify(parts)}` },
+			{ role: 'assistant', content: 'a2' }
+		] as never;
+		const all = ['q1', 'a1', summary.content, 'q2', 'skip the prices', parts];
+		// The answer is the caller's to add, with its steps and stats.
+		adoptSaved(c, saved);
+		expect(c.messages.map((m) => m.content)).toEqual(all);
+		adoptSaved(c, saved);
+		expect(c.messages).toHaveLength(all.length);
 	});
 
 	it('reaches the window when the turn was stopped too', async () => {

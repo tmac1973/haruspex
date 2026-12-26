@@ -8,9 +8,9 @@
  * turn, as Chat does, and the turn keeps going while you look at another tab.
  *
  * A message sent while the agent works (`steerNotebookChat`) waits in the
- * thread until the turn takes it, before its next model call. One that no
- * call took is the next message, or goes back to the input box when the turn
- * failed or was stopped.
+ * thread until the turn takes it, before its next model call; core saves it
+ * then. One that no call took is the next message, or goes back to the input
+ * box when the turn failed or was stopped.
  */
 import { callRpc } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -159,24 +159,13 @@ async function answerSaved(conversationId: string, turnId: string): Promise<void
 	}
 }
 
-/** Keep words the agent has heard, which core doesn't save. */
-function saveHeard(conversationId: string, texts: string[]): void {
-	void (async () => {
-		for (const content of texts) await dbSaveMessage(conversationId, { role: 'user', content });
-	})().catch((e: unknown) => console.warn('notebook chat: steering was not saved:', errMessage(e)));
-}
-
 const isWaiting = (m: NotebookChatMessage) => m.waiting === true;
 
-/** The turn took the next `count` waiting messages, oldest first. */
-function steeringTaken(s: ChatState, conversationId: string, count: number): void {
+/** The turn took the next `count` waiting messages, oldest first. Core has saved them. */
+function steeringTaken(s: ChatState, count: number): void {
 	const taken = s.messages.filter(isWaiting).slice(0, count);
 	s.messages = s.messages.map((m) =>
 		taken.includes(m) ? { role: m.role, content: m.content } : m
-	);
-	saveHeard(
-		conversationId,
-		taken.map((m) => m.content)
 	);
 }
 
@@ -208,9 +197,8 @@ export async function steerNotebookChat(notebookId: string, text: string): Promi
 		await sendNotebookChat(notebookId, text);
 		return true;
 	}
-	if (s.checkpoint && s.conversationId) {
+	if (s.checkpoint) {
 		s.messages = [...s.messages, { role: 'user', content: text }];
-		saveHeard(s.conversationId, [text]);
 		resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text } });
 		return true;
 	}
@@ -250,7 +238,7 @@ async function runCoreTurn(
 		onStep: (label) => {
 			s.step = label;
 		},
-		onSteeringTaken: (count) => steeringTaken(s, conversationId, count)
+		onSteeringTaken: (count) => steeringTaken(s, count)
 	});
 	if (s.messages.some(isWaiting)) await answerSaved(conversationId, turnId);
 	return answer.trim() || '(No answer.)';

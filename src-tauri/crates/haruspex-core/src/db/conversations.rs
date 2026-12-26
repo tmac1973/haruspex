@@ -51,7 +51,7 @@ impl UserDb {
 
         let mut stmt = conn
             .prepare(
-                "SELECT id, conversation_id, role, content, tool_calls, tool_call_id, created_at, sort_order, steps
+                "SELECT id, conversation_id, role, content, tool_calls, tool_call_id, created_at, sort_order, steps, went_on
                  FROM messages WHERE conversation_id = ?1 ORDER BY sort_order ASC",
             )
             .map_err(|e| format!("Query failed: {}", e))?;
@@ -68,6 +68,7 @@ impl UserDb {
                     created_at: row.get(6)?,
                     sort_order: row.get(7)?,
                     steps: row.get(8)?,
+                    went_on: row.get(9)?,
                 })
             })
             .map_err(|e| format!("Query failed: {}", e))?
@@ -161,6 +162,22 @@ impl UserDb {
         .map_err(|e| format!("Update failed: {}", e))?;
 
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Save what the user sent into a running turn, as that turn takes it in:
+    /// after the message the turn is working on, which is marked as having
+    /// gone on. A message left without an answer is otherwise one whose turn
+    /// failed or was stopped.
+    pub fn save_steering(&self, conversation_id: &str, content: &str) -> Result<i64, String> {
+        self.conn()
+            .execute(
+                "UPDATE messages SET went_on = 1 WHERE role = 'user' AND id =
+                     (SELECT id FROM messages WHERE conversation_id = ?1
+                      ORDER BY sort_order DESC LIMIT 1)",
+                params![conversation_id],
+            )
+            .map_err(|e| format!("Update failed: {}", e))?;
+        self.save_message(conversation_id, "user", content, None, None, None)
     }
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<(), String> {
