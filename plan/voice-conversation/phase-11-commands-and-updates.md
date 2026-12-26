@@ -29,7 +29,12 @@ is never silent.
    - Resume: "i'm back" (also "i am back" and "im back"), "resume", "carry on".
    - Read on: "read the rest", "read it all", "read the whole thing".
    - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh". Also "oh", "ah", "oof", "ugh",
-     "oops" and "ha ha", which the speech models write for a cough.
+     "oops" and "ha ha", which the speech models write for a cough, and "thank you". Tim got that one
+     without saying it, and it cut off the answer being spoken. Of 20 generated coughs and sneezes that
+     Nano writes down so, 10 pass phase 04's check of how sure it is, three of them as near certain. So
+     it is never sent, not even when it was meant.
+   - "I don't know", which came the same way: a message only when the last sentence spoken ends in "?".
+     Else it is filler.
    - Agreement: "ok", "okay", "right", "yeah", "yep", "sure", "got it", "i see".
 2. Stop: `hush` and discard the rest of the reply's text; when a turn runs, `cancel()` it and say
    "Stopped." With nothing running it only silences. The words are not sent to the model. A turn can

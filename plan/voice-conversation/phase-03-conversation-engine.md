@@ -83,6 +83,53 @@ generated voices, each against 30 moments of a reply, and the 32 of them that la
 | 9 | 24 of 120 | 0.4% | 0.7% |
 | 10 | 31 of 120 | 0.2% | 0.4% |
 
+An echo can also get past a canceller that had worked for a minute. On 2026-12-26 Tim moved their chair during
+two replies, and "So." and "I'm not sure." were sent. That was very likely Haruspex's own voice: it was saying
+"I'm not quite sure where you're heading", the two phrases matched what was played with 11 and 12, and they
+were 6 and 14 dB quieter than Tim. The canceller had taken only 2 and 3 dB off. The
+comparison ran only while no echo had been heard, so it said nothing. Now it always runs, and how loud an
+utterance is counts too (step 9). A match alone isn't enough here: the microphone holds the echo as well as
+the person, so 6% of short phrases over speech score 9.
+
+Phase 01's recordings again, with the echo's reflections changed at 24 moments of a reply, three times each,
+and 180 generated phrases said over the reply at each loudness. The "good" microphones are those that passed
+the room check:
+
+| | Good, before | Good, now | Others, before | Others, now |
+| --- | --- | --- | --- | --- |
+| Phrases of its own, 216 and 144 replays | 10 | 1 | 16 | 3 |
+| Took turns | 0 | 0 | 62 | 62 |
+| Heard of a person at their usual loudness | 108 of 108 | 108 of 108 | 67 of 72 | 67 of 72 |
+| 3 dB quieter | 107 of 108 | 107 of 108 | 60 of 72 | 53 of 72 |
+| 6 dB quieter | 105 of 108 | 99 of 108 | 50 of 72 | 49 of 72 |
+
+Its own phrases were "Okay.", "Thank you.", "So.", "Yeah." and the like. None of 26 stood in the sentence that
+was being spoken, so their words can't tell.
+
+The same day Tim took a microphone off hold twice while Haruspex spoke, and said "Stop." a second after the
+second time. On hold it sends silence, which looks like headphones. So each time an echo began that the canceller didn't know. It
+was its own, rightly, and the canceller had to prove itself again. That made the "Stop." Haruspex's own as well,
+though it was as loud as Tim always is and matched what was played with only 6. The two echoes and the "Stop."
+were three of its own within a minute, so it took turns for the rest of the conversation. Now an utterance that is
+as loud as the user and unlike the speech is the user's before that proof too (step 9), and the first echo doesn't
+count towards taking turns (step 10). Replayed, Tim's recording gives every "Stop.", one of them only without
+the one 3 s before it: the replay talks on after a "Stop.", and three short phrases in 10 s are too many (step 10).
+
+Phase 01's recordings, all five together, with a generated phrase begun 0.5 to 2.5 s after the echo began, or 0.2
+to 2 s after a break in the sound. Runs with nobody speaking are counted under its own phrases and taking turns too:
+
+| | Before | Now |
+| --- | --- | --- |
+| Echo begins: a person is heard, of 160 | 140 | 148 |
+| Phrases of its own, 320 replays | 54 | 54 |
+| Took turns, 320 replays | 39 | 20 |
+| Break in the sound: a person is heard, of 200 | 142 | 157 |
+| Phrases of its own, 400 replays | 1 | 1 |
+| Took turns, 400 replays | 67 | 67 |
+
+The table before this one stays as it was. A very short word is still easily lost in the first second or so after
+an echo began: in a simulated room, 99 of 144 words of 0.3 or 0.4 s were heard, and 93 before.
+
 Asking for a match in both halves of the last 512 ms instead loses more echoes for the same gain.
 
 Nine pauses of 0 to 4 s, at the start or in the middle, on each of the five recordings; then the same with
@@ -189,9 +236,10 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    held (step 11), queued speech waits. It plays when the hold ends, after `Dismissed`, or after the
    caller answers the `Utterance` with `resume`; `hush` drops it.
 9. `self_echo.rs` decides whether an utterance is the engine's own voice. Words can't tell: Nano writes
-   leaked echo down as "Okay.", "Thank you." or "Two.", never as what was playing. Two facts can. An
-   echo ends when the speech stops, and step 6 stops it as soon as a voice opens. And the canceller
-   takes most of an echo away, but little of a person.
+   leaked echo down as "Okay.", "Thank you." or "Two.", hardly ever as what was playing. Three facts can.
+   An echo ends when the speech stops, and step 6 stops it as soon as a voice opens. The canceller
+   takes most of an echo away, but little of a person. And what it lets through is quieter than the
+   user, or sounds like what was played.
    - It judges every utterance with 10 or more voiced frames that opened while speech was audible or
      within 300 ms after. A shorter one isn't speech: step 4 dismisses it, with `own: false`.
    - *The stop* is 50 ms after speech stopped being audible, by the pause or by itself. An utterance
@@ -199,13 +247,17 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
      sample, also on headphones: an echo that is weak enough to pass for headphones would otherwise
      go on after the stop, count as a person and never as a short one. On the `desk` recording that let
      five phrases through instead of two, and an echo 400 ms late never stopped.
-   - When no echo has come back so far, as on headphones: its own if the last 512 ms of it match what was
-     played (see "Three cancellers") and it has fewer than 20 voiced frames after the stop. If not, the
-     user's.
+   - Its own if the last 512 ms of it match what was played (see "Three cancellers") and it has fewer than
+     20 voiced frames after the stop. A match is 9 or more when no echo has come back so far, as on
+     headphones, or when the utterance is 5 dB or more quieter than the user's usual voice. Else it is
+     15 or more. The canceller then has to prove itself again. With `EchoMode::Here` only.
+   - When no echo has come back so far, anything else is the user's.
    - 10 or more voiced frames (160 ms) after the stop, or none before it: the user's.
    - Otherwise, with `EchoMode::Here`, it is its own when the canceller took 6 dB or more off its voiced
-     frames before the stop, comparing the mic with the cleaned audio, or when the canceller hasn't
-     proved itself.
+     frames before the stop, comparing the mic with the cleaned audio, or when it is 12 dB or more
+     quieter than the user's usual voice. While the canceller hasn't proved itself, it is also its own,
+     unless it is less than 5 dB quieter than the user's usual voice and matches what was played with
+     less than 9.
    - The canceller has proved itself when, over the last 5 s of speech played, at least 30 frames
      were good and there were at least twice as many good as bad. Only frames with no utterance open
      count, while the reference, `delay_ms` earlier, is over -45 dBFS. A frame is good when the mic
@@ -228,7 +280,9 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    about half a second.
 10. Taking turns: enter it for the rest of the session at the first of these, where *short* means fewer
     than 10 voiced frames after the stop:
-    - the third utterance that was its own within 60 s of playback;
+    - the third utterance that was its own within 60 s of playback. An echo that begins where none had
+      come back doesn't count: the canceller couldn't have known it. A microphone that goes on and off
+      hold does that each time;
     - the third short one within 10 s of playback that step 9 judged, whoever it said it was. Echo that
       is too loud for step 9 opens again as soon as speech starts: with a canceller that did nothing,
       the third came within 3.3 s. A person's short words seldom come that close together;

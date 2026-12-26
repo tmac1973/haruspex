@@ -693,7 +693,7 @@ describe('an approval', () => {
 			await io.hears('What does that do?');
 		}
 		expect(io.reads()).toEqual(["I'll leave it on screen."]);
-		for (const text of ['Approve.', 'What?', 'Mm.', 'Oh.']) await io.hears(text);
+		for (const text of ['Approve.', 'What?', 'Mm.', 'Oh.', 'Thank you.']) await io.hears(text);
 		expect(io.queue).toEqual([]);
 		expect(answers).toEqual([]);
 		await io.hears('Ask again.');
@@ -1169,13 +1169,16 @@ describe('a question', () => {
 		expect(io.reads()).toEqual(['Okay, SQLite.']);
 	});
 
-	it.each(['Okay.', 'Yeah.', 'Mm-hm.', 'Oh.'])('goes on through “%s”', async (text) => {
-		await question();
-		io.reads(1);
-		await io.hears(text);
-		expect(answers).toEqual([]);
-		expect(io.reads()).toEqual(DATABASE.slice(1));
-	});
+	it.each(['Okay.', 'Yeah.', 'Mm-hm.', 'Oh.', 'Thank you.'])(
+		'goes on through “%s”',
+		async (text) => {
+			await question();
+			io.reads(1);
+			await io.hears(text);
+			expect(answers).toEqual([]);
+			expect(io.reads()).toEqual(DATABASE.slice(1));
+		}
+	);
 
 	it.each([
 		['C.', 'C'],
