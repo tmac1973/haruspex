@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use log::{info, warn, Level};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -43,6 +45,14 @@ const IDLE_STOP: Duration = Duration::from_secs(300);
 const TRY_AGAIN: Duration = Duration::from_secs(600);
 /// The longest wait for one piece's words. They take a second at most.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+/// Nano writes a word or two for a cough or a sneeze. For so few tokens it has
+/// to be this much surer of them than of "no words". Of 424 such sounds, 142
+/// gave words without this and 70 with it, when English was named. Of 180 short
+/// phrases in 14 languages that it heard right, 7 were lost, and with no
+/// language named 7 of 148.
+const NEARLY: f32 = 8.0;
+/// "Go, go, go, go!" and the token that ends it.
+const FEW_TOKENS: usize = 9;
 /// What Nano hears, and what every recording is resampled to.
 const RATE: u32 = 16_000;
 
@@ -199,13 +209,16 @@ fn nano_args(files: &NanoFiles, threads: usize) -> Vec<String> {
     args
 }
 
-/// The computer's physical cores, at most 8: more doesn't make it faster.
+/// Half the computer's physical cores, at most 3. They wait for each other all
+/// the time, so on a busy computer each more makes it slower: with 8 other
+/// programs at work on 8 cores, a phrase of 2 s took 0.3 s with 3 threads and
+/// over 9 s with 8. With nothing else at work, 3 are 50 ms slower than 8.
 fn threads() -> usize {
-    sysinfo::System::physical_core_count()
+    let cores = sysinfo::System::physical_core_count()
         .ok()
         .or_else(|| std::thread::available_parallelism().ok().map(Into::into))
-        .unwrap_or(4)
-        .clamp(1, 8)
+        .unwrap_or(4);
+    (cores / 2).clamp(1, 3)
 }
 
 fn start_nano(
@@ -720,28 +733,28 @@ impl Transcribe for ConversationSpeech {
     }
 }
 
-/// One piece's words, from Nano's `POST /v1/audio/transcriptions`.
+/// One piece's words. Nano's `/v1/audio/transcriptions` is this request
+/// underneath, but doesn't say how likely the words are.
 async fn ask(nano: &Running, wav: Vec<u8>, language: Option<&str>) -> Result<String, Failed> {
-    #[derive(Deserialize)]
-    struct Answer {
-        text: String,
-    }
-    let part = reqwest::multipart::Part::bytes(wav)
-        .file_name("speech.wav")
-        .mime_str("audio/wav")
-        .map_err(|e| Failed::Refused(format!("Multipart error: {e}")))?;
-    let mut form = reqwest::multipart::Form::new()
-        .part("file", part)
-        .text("response_format", "json")
-        .text("temperature", "0");
+    let sound = serde_json::json!({
+        "type": "input_audio",
+        "input_audio": { "data": BASE64.encode(wav), "format": "wav" },
+    });
+    let mut messages = vec![serde_json::json!({ "role": "user", "content": [sound] })];
     if let Some(language) = language {
-        form = form.text("language", language.to_string());
+        let task = format!("<|verbatim|><|{language}|>");
+        messages.insert(0, serde_json::json!({ "role": "system", "content": task }));
     }
     let gone = |e: reqwest::Error| Failed::Gone(e.without_url().to_string());
     let answer = nano
         .client
-        .post(format!("{}/v1/audio/transcriptions", nano.url))
-        .multipart(form)
+        .post(format!("{}/v1/chat/completions", nano.url))
+        .json(&serde_json::json!({
+            "messages": messages,
+            "temperature": 0,
+            "logprobs": true,
+            "top_logprobs": 20,
+        }))
         .send()
         .await
         .map_err(gone)?;
@@ -751,9 +764,88 @@ async fn ask(nano: &Running, wav: Vec<u8>, language: Option<&str>) -> Result<Str
         let start: String = body.chars().take(300).collect();
         return Err(Failed::Refused(format!("Cohere Nano: {status}: {start}")));
     }
-    serde_json::from_str::<Answer>(&body)
-        .map(|a| a.text)
-        .map_err(|e| Failed::Refused(format!("Cohere Nano's answer: {e}")))
+    let answer: Answer = serde_json::from_str(&body)
+        .map_err(|e| Failed::Refused(format!("Cohere Nano's answer: {e}")))?;
+    let Some(choice) = answer.choices.into_iter().next() else {
+        return Err(Failed::Refused("Cohere Nano's answer is empty.".into()));
+    };
+    if choice.logprobs.is_some_and(|l| l.are_a_guess(language)) {
+        return Ok(String::new());
+    }
+    Ok(choice.message.content.unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: Message,
+    logprobs: Option<Tokens>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    content: Option<String>,
+}
+
+/// What Nano wrote, token by token, the one that ends it too.
+#[derive(Deserialize)]
+struct Tokens {
+    content: Vec<Token>,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    token: String,
+    logprob: f32,
+    /// This one and the others it could have been.
+    #[serde(default)]
+    top_logprobs: Vec<Token>,
+}
+
+impl Token {
+    /// How likely those of the tokens it could have been were that `are` so.
+    fn others(&self, are: impl Fn(&Token) -> bool) -> f32 {
+        let alike = self.top_logprobs.iter().filter(|t| are(t));
+        alike.map(|t| t.logprob.exp()).sum()
+    }
+
+    fn is_blank(&self) -> bool {
+        self.token.trim().is_empty()
+    }
+
+    /// Whether the writing stops here.
+    fn is_end(&self) -> bool {
+        self.token.is_empty()
+    }
+}
+
+impl Tokens {
+    /// Whether these few words are what Nano makes of a cough: "no words" was
+    /// nearly as likely. It writes "no words" as an end, or as a blank and then
+    /// an end.
+    fn are_a_guess(&self, language: Option<&str>) -> bool {
+        let Some(first) = self.content.first() else {
+            return false;
+        };
+        let (word, none) = match self.content.get(1) {
+            // Most Chinese and many Japanese phrases begin with a blank too, so
+            // what follows it tells whether there were words.
+            Some(second) if first.is_blank() && !second.is_blank() => {
+                (second, second.others(Token::is_end))
+            }
+            // So a blank instead of a word in their writing may have begun
+            // other words. But when Japanese is named, it is mostly a cough.
+            _ if first.token.contains(unspaced) && language != Some("ja") => {
+                (first, first.others(Token::is_end))
+            }
+            _ => (first, first.others(Token::is_blank)),
+        };
+        self.content.len() <= FEW_TOKENS && none * NEARLY >= word.logprob.exp()
+    }
 }
 
 /// The samples of a mono 16-bit WAV.
@@ -771,10 +863,14 @@ fn wav_of(samples: &[f32]) -> Vec<u8> {
     crate::wav::wav_from_pcm16(&pcm, RATE)
 }
 
+/// Chinese and Japanese characters, which have no spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+}
+
 /// Pieces of speech as one line. Chinese and Japanese put no space between
 /// sentences.
 fn joined<'a>(pieces: impl Iterator<Item = &'a str>) -> String {
-    let unspaced = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
     let mut line = String::new();
     for piece in pieces.map(str::trim).filter(|p| !p.is_empty()) {
         if line.chars().last().is_some_and(|c| !unspaced(c)) {

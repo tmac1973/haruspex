@@ -28,7 +28,8 @@ is never silent.
    - Pause: "hold on", "hold on a second", "pause".
    - Resume: "i'm back" (also "i am back" and "im back"), "resume", "carry on".
    - Read on: "read the rest", "read it all", "read the whole thing".
-   - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh".
+   - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh". Also "oh", "ah", "oof", "ugh",
+     "oops" and "ha ha", which the speech models write for a cough.
    - Agreement: "ok", "okay", "right", "yeah", "yep", "sure", "got it", "i see".
 2. Stop: `hush` and discard the rest of the reply's text; when a turn runs, `cancel()` it and say
    "Stopped." With nothing running it only silences. The words are not sent to the model. A turn can

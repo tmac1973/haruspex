@@ -164,7 +164,24 @@ describe('pieces', () => {
 		'Before a | b. After it.\nA line first. Laptop | Weight\n--- | ---\nAir | 1.23 kg\nAfter the table.',
 		'Title here\n===\n#hashtag and # 5\n\n    indented code\n\n    more of it\nThe end. ***\n~~~\nnever closed. Here'
 	].join('\n\n');
-	const all = { ...replies, awkward, thought: `<think>Hm. Ha.</think>${replies.qwen9bLists}` };
+	const titled = [
+		'It is Saturn. **Not so. Dr. Lee** knows.',
+		'**Weight**',
+		'- one\n- two',
+		'**Step 1. Go**\nand on. **Bold\nover two. Lines** end. So.',
+		'__Yes__',
+		'Sources: [A. B](https://a.org), [C | D](https://c.org). More.',
+		'## Sources',
+		'1. [E](https://e.org)\n2. [F](https://f.org)',
+		'**Table:**\n| a | b |\n|---|---|\n| 1 | 2 |',
+		'**Never closed. It goes on.\n\n**End**'
+	].join('\n\n');
+	const all = {
+		...replies,
+		awkward,
+		titled,
+		thought: `<think>Hm. Ha.</think>${replies.qwen9bLists}`
+	};
 
 	it.each(Object.entries(all))(
 		'gives the same sentences whatever pieces %s comes in',
@@ -180,6 +197,108 @@ describe('pieces', () => {
 			}
 		}
 	);
+});
+
+const SOURCES = 'Sources: [NASA. Planets](https://nasa.gov/a_(b)) and [ESA](https://esa.int).';
+
+describe('titles of bold text', () => {
+	const bikes = 'Both steer into the fall.\n\n**Bicycle**\n\n- The rider leans.\n- It is light.';
+
+	it('are for the screen, like the block below them', () => {
+		expect(say('opening', bikes)).toEqual(['Both steer into the fall.']);
+		expect(say('opening', bikes.replace('**\n\n', ':**\n'))).toEqual(['Both steer into the fall.']);
+		expect(say('opening', `It is Saturn, by far.\n\n__Dr. Lee's 2. list__:\n\n${TABLE}`)).toEqual([
+			'It is Saturn, by far.'
+		]);
+		expect(say('opening', 'Run it like this.\n\n**In a shell**\n```\nls\n```')).toEqual([
+			'Run it like this.'
+		]);
+		expect(say('short', bikes)).toEqual([
+			'Both steer into the fall.',
+			'The rider leans.',
+			'It is light.'
+		]);
+	});
+
+	it('are said when they may be the answer', () => {
+		expect(say('opening', '**Yes, both**\n\n- The rider leans.')).toEqual(['Yes, both.']);
+		expect(say('opening', 'The answer is easy.\n\n**42**')).toEqual(['The answer is easy.', '42.']);
+		expect(say('opening', 'Look here first.\n\n**Bicycle**\n\nIt is light. It is fast.')).toEqual([
+			'Look here first.',
+			'Bicycle. It is light.',
+			'It is fast.'
+		]);
+		const sentence = 'Look here first.\n\n**The rider has to lean.**\n\n- It is light.';
+		expect(say('opening', sentence)).toEqual(['Look here first.', 'The rider has to lean.']);
+	});
+
+	it('are read with the rest, in their place', () => {
+		const { feed, heard } = listen('opening');
+		feed.push(bikes);
+		feed.finish();
+		heard();
+		expect(feed.readRest()).toBe(true);
+		expect(heard()).toEqual(['Bicycle. The rider leans.', 'It is light.']);
+		expect(say('all', bikes)).toEqual([
+			'Both steer into the fall.',
+			'Bicycle. The rider leans.',
+			'It is light.'
+		]);
+	});
+
+	it('hold up no sentence once the bold text has closed', () => {
+		const { feed, heard } = listen('opening');
+		feed.push('**It is light. It is also fast.** ');
+		expect(heard()).toEqual(['It is light.', 'It is also fast.']);
+	});
+});
+
+describe('sources', () => {
+	const NAMES = '[NASA](https://nasa.gov), [ESA](https://esa.int)';
+
+	it.each([
+		['in a paragraph', `\n\n${SOURCES}`],
+		['at the end of one', ` ${SOURCES}`],
+		['without a label', `\n\n${NAMES}`],
+		['in brackets', ' ([NASA](https://nasa.gov))'],
+		['under a heading', `\n\n## Sources\n\n${NAMES}`],
+		['under a title', '\n\n**Sources**\n\n[NASA](https://nasa.gov)'],
+		['in a list', '\n\nSources:\n\n- [NASA](https://nasa.gov)\n- [ESA](https://esa.int)'],
+		['in German', '\n\nQuellen: [NASA](https://nasa.gov) und [ESA](https://esa.int).']
+	])('are not said %s', (_, sources) => {
+		for (const read of ['opening', 'short'] as const) {
+			expect(say(read, `It is Saturn, by far.${sources}`)).toEqual(['It is Saturn, by far.']);
+		}
+		expect(say('all', `It is Saturn, by far.${sources}`).join(' ')).toContain('NASA');
+	});
+
+	it('leave what comes after them to be said', () => {
+		const reply = `It is Saturn, by far.\n\n${SOURCES}\n\nDo you want the others too?`;
+		const said = ['It is Saturn, by far.', 'Do you want the others too?'];
+		expect(say('opening', reply)).toEqual(said);
+		expect(say('short', reply)).toEqual(said);
+	});
+
+	it('are read with the rest', () => {
+		const { feed, heard } = listen('opening');
+		feed.push(`It is Saturn, by far.\n\n${SOURCES}`);
+		feed.finish();
+		expect(heard()).toEqual(['It is Saturn, by far.']);
+		expect(feed.readRest()).toBe(true);
+		expect(heard()).toEqual(['Sources: NASA. Planets and ESA.']);
+	});
+
+	it('are on screen when the reply is nothing else', () => {
+		for (const reply of [SOURCES, NAMES]) {
+			expect(say('opening', reply)).toEqual(["It's on screen."]);
+			expect(say('short', reply)).toEqual(["It's on screen."]);
+		}
+	});
+
+	it('add no remark after three sentences', () => {
+		const three = TEN.slice(0, 3);
+		expect(say('short', `${three.join(' ')}\n\n${SOURCES}`)).toEqual(three);
+	});
 });
 
 describe('opening', () => {

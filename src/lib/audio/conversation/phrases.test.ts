@@ -38,6 +38,10 @@ describe('readPhrase', () => {
 		'Okay, do it.',
 		'Uh, what time is it?',
 		'Uh-uh.',
+		'Oh, use the other file.',
+		'Oh no.',
+		'Of.',
+		'Huh?',
 		'No.',
 		'',
 		'…'
@@ -46,14 +50,14 @@ describe('readPhrase', () => {
 		expect(readPhrase(text, working)).toBeNull();
 	});
 
-	it.each(['Mm.', 'Mhm.', 'Mm-hm.', 'Mm-hmm.', 'Uh-huh.', 'Hmm…', 'Hm', 'Um,', 'Uh.', 'Um, um.'])(
-		'passes over “%s” always',
-		(text) => {
-			for (const context of [idle, working, paused, { ...working, asked: true }]) {
-				expect(readPhrase(text, context)).toBe('ignore');
-			}
+	it.each([
+		...['Mm.', 'Mhm.', 'Mm-hm.', 'Mm-hmm.', 'Uh-huh.', 'Hmm…', 'Hm', 'Um,', 'Uh.', 'Um, um.'],
+		...['Oh.', 'Ooh!', 'Oh, oh.', 'Ah.', 'Aah!', 'Oof.', 'Ugh.', 'Oops.', 'Ha!', 'Ha ha ha.']
+	])('passes over “%s” always', (text) => {
+		for (const context of [idle, working, paused, { ...working, asked: true }]) {
+			expect(readPhrase(text, context)).toBe('ignore');
 		}
-	);
+	});
 
 	it.each(['OK.', 'O.K.', 'Okay.', 'Right.', 'Yeah.', 'Yep!', 'Sure.', 'Got it.', 'I see.'])(
 		'passes over “%s” during work, unless it answers a question',

@@ -46,6 +46,10 @@ it is finished, no reasoning, and by default nothing of what is meant for the sc
      lines of code here."
    - In `opening` and `short`, a reply whose last round has a block and no sentence says "It's on
      screen.", unless a remark has just said what is there.
+   - `opening` and `short` pass over a line of bold text alone right above a block, unless nothing has
+     been said yet, and the names of sources: a paragraph that starts with "Sources:" or the like in
+     one of Nano's languages, a list or paragraph under such a heading, and a sentence of links alone.
+     `readRest()` still gives them. Added before phase 14, after live replies had both read out.
    - `readRest()` speaks what the current or last reply held back, as `all` does, and then what still
      streams in. It returns false when nothing was held back.
 3. `turnEvents(sessionId: () => string, handlers)` asks for the id on each event, because a Shell

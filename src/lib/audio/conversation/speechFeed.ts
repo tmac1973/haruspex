@@ -18,6 +18,9 @@ import { splitThinkChannels, stripToolCallArtifacts } from '#lib/markdown.ts';
  *   of the paragraph in which the reply says that there is more on screen.
  * - `short`: three sentences of each model call, then that there is more.
  * - `all`: everything, but a code block only by its length.
+ *
+ * The first two leave out the names of sources, and a title of bold text unless
+ * it is the first thing said: then it may be the answer.
  */
 export type ReadAmount = 'opening' | 'short' | 'all';
 
@@ -72,7 +75,7 @@ function certainUpTo(raw: string): number {
 interface Round {
 	/** `roundEnd` came, so more text belongs to the next. */
 	ended: boolean;
-	/** It has a table, code block, heading or list. */
+	/** It has a table, code block, heading or list, or names its sources. */
 	hasBlock: boolean;
 	/** How many sentences have been said. */
 	said: number;
@@ -187,13 +190,17 @@ export class SpeechFeed {
 	private says(kind: PartKind): boolean {
 		if (this.read === 'all') return true;
 		const round = this.current();
-		if (this.read === 'opening') return kind === 'text' && !round.stopped;
-		return (kind === 'text' || kind === 'list') && round.said < SHORT_LIMIT;
+		if (kind === 'title' && (round.said > 0 || this.waiting)) return false;
+		const words = kind === 'text' || kind === 'title';
+		if (this.read === 'opening') return words && !round.stopped;
+		return (words || kind === 'list') && round.said < SHORT_LIMIT;
 	}
 
 	private block(kind: BlockKind): void {
 		const round = this.current();
 		round.hasBlock = true;
+		// More of the answer may follow them, and nobody misses them.
+		if (kind === 'sources') return;
 		if (this.read === 'opening') {
 			this.sayWaiting();
 			if (round.said > 0) round.stopped = true;
@@ -216,6 +223,7 @@ export class SpeechFeed {
 			return this.say(text);
 		}
 		this.held.push(text);
+		if (kind === 'sources') return;
 		if (this.read === 'short' && this.round.said >= SHORT_LIMIT) this.remark(REST_ON_SCREEN);
 	}
 
