@@ -33,9 +33,9 @@ A server that wants you to sign in, such as Notion or Linear, shows **Sign in** 
 
 From another device's browser, the page opens in a new tab. If the service sends that tab to a `127.0.0.1` page that won't load (GitHub (sign in), your own app), paste its address into the card and click **Finish**.
 
-**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in stopped working. If it didn't, the card says so; remove Haruspex in the service's own settings. Suno is one, with no page to remove it from.
+**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). If the old sign-in still works after that, the card says so; remove Haruspex in the service's own settings (Suno has no page for it).
 
-Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
+Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, any client secret, and the port. **Stop using it** goes back to Haruspex registering itself.
 
 ## Choose how to connect GitHub
 
@@ -52,13 +52,14 @@ When a release brings a newer version of a catalog server, its card shows **Upda
 
 ## Test a web app in a browser
 
-**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own go to `.haruspex/playwright/`. It closes after 5 idle minutes. Setup downloads its own Chromium (400 MB); it never uses your browser or logins.
+**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and requests. It reaches `localhost`, so Code can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own go to `.haruspex/playwright/`. It closes after 5 idle minutes. Setup downloads its own Chromium (400 MB); it never uses your browser or logins.
 
 Its tools are on by default. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, and **Always allow** stops asking for that tool.
 
 ## What it doesn't do
 
 - A hosted server's tools send what the assistant gives them to that service, parts of your conversation included.
-- Haruspex doesn't install the apps Blender's and Godot's servers bridge to.
+- Haruspex doesn't install Blender or Godot.
+- A server's question during a call opens a dialog, but few ask: Haruspex doesn't tell them it can answer.
 - A hand-added server's tools all start off.
 - Figma's remote server doesn't work yet.
