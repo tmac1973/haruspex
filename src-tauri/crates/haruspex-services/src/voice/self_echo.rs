@@ -20,6 +20,8 @@ const JUDGED_AFTER: i64 = 300 * MS;
 /// An echo may go on this long after the last of the speech reached the
 /// microphone.
 const FADING: i64 = 50 * MS;
+/// 4 dB, as a ratio of powers.
+const FOUR_DB: f32 = 2.512;
 /// 6 dB, as a ratio of powers.
 const SIX_DB: f32 = 3.981;
 /// 10 dB, as a ratio of powers.
@@ -32,11 +34,16 @@ const USUAL: usize = 5;
 const PROVEN_OVER: usize = 312;
 /// How many of them have to be good.
 const PROVEN_BY: usize = 30;
+/// In how many percent of them nothing at all may be heard of the speech before
+/// there is no echo. With the weakest echo on record, 75 is too few.
+const NO_ECHO: usize = 85;
 /// Frames of speech after a break in the sound that prove nothing (0.5 s). The
 /// canceller seems to work until the echo that it no longer expects comes.
 const SETTLING: usize = 31;
 /// Speech quieter than this proves nothing about the canceller (-45 dBFS).
 const LOUD_ENOUGH: f32 = 3.16e-5;
+/// Nobody hears a sound this quiet, whatever the room (-80 dBFS).
+const INAUDIBLE: f32 = 1e-8;
 /// Samples in a stretch of the quiet room (200 ms).
 const STRETCH: usize = 200 * MS as usize;
 /// Stretches it is the quietest of (60 s).
@@ -115,14 +122,28 @@ pub struct Voiced {
     pub mic: f32,
     /// Its power once the echo was taken out.
     pub clean: f32,
+    /// Whether the strict canceller left a voice in it too.
+    pub sure: bool,
+}
+
+/// What the microphone heard of a frame of speech.
+#[derive(Clone, Copy, PartialEq)]
+enum Speech {
+    /// Nothing at all.
+    Nothing,
+    /// So little that it may have been the room.
+    Gone,
+    /// An echo that the canceller took out.
+    TakenOut,
+    /// An echo, or a person.
+    Left,
 }
 
 pub struct SelfEcho {
     mode: EchoMode,
     room: QuietRoom,
-    /// Whether each of the last frames of speech was good: nothing of it came
-    /// back, or the canceller took it out.
-    good: VecDeque<bool>,
+    /// What became of each of the last frames of speech.
+    speech: VecDeque<Speech>,
     /// How many frames of speech don't count yet.
     settling: usize,
     /// How loud the user's last utterances were, in dB.
@@ -134,7 +155,7 @@ impl SelfEcho {
         Self {
             mode,
             room: QuietRoom::default(),
-            good: VecDeque::with_capacity(PROVEN_OVER + 1),
+            speech: VecDeque::with_capacity(PROVEN_OVER + 1),
             settling: 0,
             usual: VecDeque::with_capacity(USUAL + 1),
         }
@@ -157,25 +178,39 @@ impl SelfEcho {
             return;
         }
         let mic = power(mic);
-        let good = quiet.is_some_and(|q| mic <= q * TEN_DB) || clean * SIX_DB <= mic;
-        self.good.push_back(good);
-        if self.good.len() > PROVEN_OVER {
-            self.good.pop_front();
+        self.speech.push_back(match quiet {
+            Some(quiet) if mic <= INAUDIBLE.max(quiet * FOUR_DB) => Speech::Nothing,
+            Some(quiet) if mic <= quiet * TEN_DB => Speech::Gone,
+            _ if clean * SIX_DB <= mic => Speech::TakenOut,
+            _ => Speech::Left,
+        });
+        if self.speech.len() > PROVEN_OVER {
+            self.speech.pop_front();
         }
     }
 
     /// The sound broke off, so the canceller compares the microphone with the
     /// wrong moment. It has to show again that it works.
     pub fn doubt(&mut self) {
-        self.good.clear();
+        self.speech.clear();
         self.settling = SETTLING;
     }
 
     /// Whether the canceller has shown that it works, or that there is no
     /// echo to cancel.
     pub fn proven(&self) -> bool {
-        let good = self.good.iter().filter(|g| **g).count();
-        good >= PROVEN_BY && good >= 2 * (self.good.len() - good)
+        let left = self.speech.iter().filter(|s| **s == Speech::Left).count();
+        let good = self.speech.len() - left;
+        good >= PROVEN_BY && good >= 2 * left
+    }
+
+    /// Whether nothing of the speech comes back, as on headphones. Then the
+    /// microphone is best heard as it is: a canceller waits for an echo, and
+    /// takes a person for it.
+    pub fn no_echo(&self) -> bool {
+        let nothing = self.speech.iter().filter(|s| **s == Speech::Nothing);
+        let nothing = nothing.count();
+        nothing >= PROVEN_BY && 100 * nothing >= NO_ECHO * self.speech.len()
     }
 
     /// Learns how loud the user is from an utterance that was surely theirs.
@@ -195,7 +230,7 @@ impl SelfEcho {
     /// Whether an utterance that can be an echo is one.
     pub fn is_own(&self, voiced: &[Voiced], audible: &Audible) -> bool {
         let after = audible.after(voiced);
-        if after >= LEAST_VOICED || after == voiced.len() {
+        if after >= LEAST_VOICED || after == voiced.len() || self.no_echo() {
             return false;
         }
         match self.mode {
@@ -313,6 +348,7 @@ mod tests {
             at: i * F,
             mic: from_db(mic_db),
             clean: from_db(mic_db - taken_db),
+            sure: true,
         };
         frames.map(frame).collect()
     }
@@ -353,6 +389,25 @@ mod tests {
     #[test]
     fn so_does_a_room_with_no_echo() {
         assert!(after_speech(30, 0.002, 0.002).proven());
+    }
+
+    #[test]
+    fn there_is_no_echo_when_nothing_at_all_is_heard() {
+        let word = voice(0..15, -30.0, 10.0);
+        assert!(!after_speech(29, 0.0012, 0.0012).no_echo());
+        let mut echo = after_speech(30, 0.0012, 0.0012);
+        assert!(echo.no_echo());
+        // Then nothing can be its own.
+        assert!(!echo.is_own(&word, &ended_at(20)));
+        // The sixth frame with something in it is too much.
+        hear_speech(&mut echo, 5, 0.1, 0.1);
+        assert!(echo.no_echo());
+        hear_speech(&mut echo, 1, 0.1, 0.1);
+        assert!(!echo.no_echo());
+        // Nor does a faint echo count as none.
+        let faint = after_speech(300, 0.002, 0.001);
+        assert!(faint.proven() && !faint.no_echo());
+        assert!(faint.is_own(&word, &ended_at(20)));
     }
 
     #[test]

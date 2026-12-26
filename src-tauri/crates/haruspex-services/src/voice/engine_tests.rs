@@ -3,8 +3,7 @@
 //! speak. A sound is only a level here, and a word is a level of its own, so
 //! the fake speech model can tell which words it was given.
 
-use super::super::ears::HearVoice;
-use super::super::echo;
+use super::super::echo::{self, Cleaned};
 use super::super::segmenter::FRAME;
 use super::super::speech::SampleSink;
 use super::super::test_room::{self, SECOND};
@@ -241,14 +240,20 @@ impl SpeechOutput for FakeOutput {
 /// Gives back what the room says is left.
 struct FakeCanceller {
     clean: Rc<RefCell<VecDeque<f32>>>,
+    /// Whether the strict canceller leaves nothing.
+    unsure: Rc<Cell<bool>>,
     delay_ms: Rc<Cell<i64>>,
 }
 
 impl Cancel for FakeCanceller {
     fn render(&mut self, _: &[f32]) {}
-    fn capture(&mut self, _: &[f32; echo::FRAME]) -> [f32; echo::FRAME] {
+    fn capture(&mut self, _: &[f32; echo::FRAME]) -> Cleaned {
         let mut clean = self.clean.borrow_mut();
-        std::array::from_fn(|_| clean.pop_front().unwrap())
+        let mut left = Cleaned::same(std::array::from_fn(|_| clean.pop_front().unwrap()));
+        if self.unsure.get() {
+            left.strict = [0.0; echo::FRAME];
+        }
+        left
     }
     fn delay_ms(&self) -> i64 {
         self.delay_ms.get()
@@ -274,6 +279,7 @@ struct Room {
     judge: Arc<FakeJudge>,
     voice: Arc<FakeVoice>,
     clean: Rc<RefCell<VecDeque<f32>>>,
+    unsure: Rc<Cell<bool>>,
     found_delay: Rc<Cell<i64>>,
     /// Echo that is on its way to the microphone, one level per step.
     in_the_air: VecDeque<f32>,
@@ -300,18 +306,26 @@ impl Room {
 
     fn with(echo: EchoMode, take_turns: bool) -> Self {
         let clean = Rc::default();
+        let unsure = Rc::default();
         let found_delay = Rc::new(Cell::new(0));
         let canceller: Option<Box<dyn Cancel>> = match echo {
             EchoMode::Here => Some(Box::new(FakeCanceller {
                 clean: Rc::clone(&clean),
+                unsure: Rc::clone(&unsure),
                 delay_ms: Rc::clone(&found_delay),
             })),
             EchoMode::Upstream => None,
         };
-        let ears = Ears::new(RATE, SPEECH_RATE, canceller, Box::new(Loud));
+        let ears = Ears::new(
+            RATE,
+            SPEECH_RATE,
+            canceller,
+            std::array::from_fn(|_| Box::new(Loud) as _),
+        );
         let options = ConversationOptions { echo, take_turns };
         let mut room = Self::build(options, ears, read_words);
         room.clean = clean;
+        room.unsure = unsure;
         room.found_delay = found_delay;
         room.delay(100);
         room.quiet(1000);
@@ -360,6 +374,7 @@ impl Room {
             judge,
             voice,
             clean: Rc::default(),
+            unsure: Rc::default(),
             found_delay: Rc::default(),
             in_the_air: VecDeque::new(),
             echo: 0.3,
@@ -938,6 +953,52 @@ fn a_leak_is_dismissed_and_speech_carries_on() {
 }
 
 #[test]
+fn a_leak_that_the_strict_canceller_takes_out_pauses_nothing() {
+    let mut room = Room::new();
+    room.speak(1, "10000");
+    room.quiet(3000);
+    room.unsure.set(true);
+    for _ in 0..3 {
+        room.leak(400);
+        room.quiet(1000);
+    }
+    // Nor does one that is still there when the speech ends.
+    room.left = 0.4;
+    room.until(0.0, |r| !r.engine.speaker.busy());
+    room.left = 0.01;
+    room.quiet(1000);
+    assert!(!room.log().contains(&"user speaks".into()));
+}
+
+#[test]
+fn a_voice_over_speech_that_is_sure_late_is_whole() {
+    let mut room = during_a_reply(3000);
+    room.unsure.set(true);
+    room.say("ab", 200);
+    assert!(!room.is_paused());
+    room.unsure.set(false);
+    room.say("c", 300);
+    assert!(room.is_paused());
+    room.quiet(500);
+    assert_eq!(room.results(), ["abc (interrupts)"]);
+}
+
+#[test]
+fn on_headphones_the_microphone_is_heard_as_it_is() {
+    for (echo, words) in [(0.0, "a (interrupts)"), (0.3, "")] {
+        let mut room = Room::new();
+        room.echo = echo;
+        room.speak(1, "300000");
+        room.quiet(3000);
+        // The canceller takes the person for an echo.
+        room.kept = 0.0;
+        room.say("a", 300);
+        room.quiet(500);
+        assert_eq!(room.results()[2..].concat(), words, "echo {echo}");
+    }
+}
+
+#[test]
 fn the_third_leak_within_a_minute_of_speech_is_the_last() {
     for (apart, turns) in [(29_000, true), (31_000, false)] {
         let mut room = during_a_reply(3000);
@@ -1343,8 +1404,13 @@ struct RealRoom {
 
 impl RealRoom {
     fn new(canceller: Box<dyn Cancel>, read: fn(&[u8]) -> String) -> Self {
-        let detector = Box::new(Detector::default_boxed());
-        let ears = Ears::new(RATE, RATE, Some(canceller), detector);
+        let detector = || Box::new(Detector::default_boxed());
+        let ears = Ears::new(
+            RATE,
+            RATE,
+            Some(canceller),
+            [detector(), detector(), detector()],
+        );
         let options = ConversationOptions {
             echo: EchoMode::Here,
             take_turns: false,
@@ -1469,6 +1535,8 @@ struct Recording {
     order: Vec<usize>,
     /// The 10 ms in which the speakers broke off.
     broke_off: Option<usize>,
+    /// What a person says over it.
+    person: Vec<f32>,
 }
 
 impl Recording {
@@ -1485,6 +1553,7 @@ impl Recording {
             played: floats("played.wav"),
             order: order.lines().map(|l| l.trim().parse().unwrap()).collect(),
             broke_off: None,
+            person: vec![],
         }
     }
 
@@ -1500,6 +1569,51 @@ impl Recording {
             played: self.played.clone(),
             order: [order, &stuck, order_later].concat(),
             broke_off: Some(at),
+            person: vec![],
+        }
+    }
+
+    /// The same with `pause` seconds after `seconds` in which nothing was
+    /// played, as between two replies.
+    fn with_pause(&self, seconds: usize, pause: usize, delay_ms: i64) -> Self {
+        let (at, blocks) = (seconds * 100, pause * 100);
+        // What was playing then is still on its way to the microphone.
+        let (mic, later) = self.mic.split_at(at * 160 + (delay_ms * MS) as usize);
+        let room = self.quiet_room().iter().cycle().take(blocks * 160);
+        let (order, order_later) = self.order.split_at(at);
+        let from = order_later[0];
+        let (played, played_later) = self.played.split_at(from);
+        let silent = (0..blocks).map(|i| from + i * 160);
+        let after = order_later.iter().map(|o| o + blocks * 160);
+        Self {
+            mic: mic.iter().chain(room).chain(later).copied().collect(),
+            played: [played, &vec![0.0; blocks * 160], played_later].concat(),
+            order: order.iter().copied().chain(silent).chain(after).collect(),
+            ..self.clone()
+        }
+    }
+
+    /// The same, but a person says the clips over it, as loud as the person in
+    /// the recording: one every 5 s, from `seconds` on.
+    fn with_person(&self, seconds: usize, loud_db: f32) -> Self {
+        let mut person = vec![0.0; self.mic.len()];
+        for (i, (_, wav, _)) in test_room::CLIPS.iter().enumerate() {
+            let clip = test_room::samples(wav);
+            let voice = clip.as_chunks::<FRAME>().0.iter();
+            let voice: Vec<f32> = voice
+                .filter(|f| power(*f) > 1e-4)
+                .flatten()
+                .copied()
+                .collect();
+            let gain = (10f32.powf(loud_db / 10.0) / power(&voice)).sqrt();
+            let from = (seconds + 5 * i) * SECOND;
+            for (p, c) in person[from..].iter_mut().zip(clip) {
+                *p = c * gain;
+            }
+        }
+        Self {
+            person,
+            ..self.clone()
         }
     }
 
@@ -1541,6 +1655,7 @@ impl Recording {
             mic: room.chain(&self.mic).copied().collect(),
             played: [&vec![0.0; silence][..], &self.played].concat(),
             broke_off: self.broke_off.map(|at| at + quiet),
+            person: [&vec![0.0; silence], &self.person[..]].concat(),
         }
     }
 
@@ -1554,6 +1669,7 @@ impl Recording {
             played,
             order,
             broke_off,
+            person,
         } = self.after_quiet(quiet * 100);
         let delay = (delay_ms * MS) as usize;
         let mut real = RealRoom::new(canceller, |_| "words".into());
@@ -1582,7 +1698,8 @@ impl Recording {
                     None if t < back_at => 0.0,
                     _ => 1.0,
                 };
-                mic[t] * echo + room[t % room.len()] * (1.0 - echo)
+                let person = person.get(t).copied().unwrap_or_default();
+                mic[t] * echo + room[t % room.len()] * (1.0 - echo) + person
             });
             real.hear(heard.collect());
             if real.room.engine.unanswered {
@@ -1646,6 +1763,13 @@ const ROOM_CHECKS: [(&str, i64); 5] = [
     ("mac", 78),
     ("windows-webcam", 110),
 ];
+/// The microphones that passed phase 01's check, and how loud the person's
+/// voice was in them, in dB.
+const PASSED: [(&str, f32); 3] = [
+    ("desk", -25.0),
+    ("mac-jlab", -16.3),
+    ("windows-jlab", -19.1),
+];
 
 fn room_check(name: &str) -> Recording {
     let rooms = std::env::var_os("HARUSPEX_ROOM_CHECKS").expect("HARUSPEX_ROOM_CHECKS is set");
@@ -1657,8 +1781,8 @@ struct Broken(i64);
 
 impl Cancel for Broken {
     fn render(&mut self, _samples: &[f32]) {}
-    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> [f32; echo::FRAME] {
-        *frame
+    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> Cleaned {
+        Cleaned::same(*frame)
     }
     fn delay_ms(&self) -> i64 {
         self.0
@@ -1676,7 +1800,7 @@ fn nothing_it_says_in_a_real_room_comes_back_as_words() {
         let recording = room_check(name);
         // The overview allows one stray phrase with a mic that lets echo
         // through. With a canceller that does nothing, the third takes turns.
-        let stray = usize::from(name.starts_with("windows"));
+        let stray = usize::from(name == "windows-webcam");
         let mut told = format!("{name}\n");
         let mut right = true;
         for quiet in [0, 1, 3] {
@@ -1703,6 +1827,38 @@ fn nothing_it_says_in_a_real_room_comes_back_as_words() {
     let told: String = results.iter().map(|(told, _)| told.as_str()).collect();
     println!("{told}");
     assert!(results.iter().all(|(_, right)| *right), "too many words");
+}
+
+/// Also needs the recordings.
+#[test]
+#[ignore]
+fn in_a_real_room_it_hears_a_person_and_not_itself_after_a_pause() {
+    // How far into the speech the pause comes, and how long it is, in seconds.
+    const PAUSES: [(usize, usize); 6] = [(5, 1), (5, 3), (9, 2), (13, 1), (13, 4), (17, 2)];
+    let replay = |(name, loud_db): (&'static str, f32)| {
+        let delay_ms = ROOM_CHECKS.iter().find(|(n, _)| *n == name).unwrap().1;
+        let recording = room_check(name);
+        let replays = PAUSES.map(|(seconds, pause)| {
+            let paused = recording.with_pause(seconds, pause, delay_ms);
+            let hear = |r: &Recording| r.replay(Box::new(EchoCanceller::new()), delay_ms, 0);
+            let (alone, person) = (hear(&paused), hear(&paused.with_person(3, loud_db)));
+            println!("{name}, {pause} s after {seconds} s: {alone} With a person: {person}");
+            (alone.words(), person.words())
+        });
+        let alone: usize = replays.iter().map(|(alone, _)| alone).sum();
+        let person: usize = replays.iter().map(|(_, person)| person).sum();
+        (name, alone, person)
+    };
+    let results = std::thread::scope(|threads| {
+        let running = PASSED.map(|r| threads.spawn(move || replay(r)));
+        running.map(|thread| thread.join().unwrap())
+    });
+    println!("{results:?}");
+    for (name, alone, person) in results {
+        assert_eq!(alone, 0, "{name}");
+        // Four phrases each time, some in two pieces. One may be missed.
+        assert!(person >= 23, "{name}: {person}");
+    }
 }
 
 /// Also needs the recordings.

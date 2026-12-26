@@ -26,7 +26,7 @@ echo's delay from the start, and every recording began cold, with speech at once
 with quiet, so the replay now also puts 1 and 3 s of the quiet room first. It uses the echo's
 real delay (224, 81, 85, 78 and 110 ms), which is up to 52 ms more than the canceller reports.
 - From a cold start: nothing got through in any recording, the webcam included.
-- After quiet: one phrase got through on `windows-jlab`, both times, and one on `windows-webcam`, once in
+- After quiet, with the one canceller of then: one phrase got through on `windows-jlab`, both times, and one on `windows-webcam`, once in
   two. The canceller had taken only 3 to 5 dB off the first, in the first 3 s of speech. A person who
   talks over speech loses about as much, so 6 dB stays. Both microphones then took turns, after 7 s and
   after 4 or 15 s. The other three stayed full duplex.
@@ -38,6 +38,41 @@ real delay (224, 81, 85, 78 and 110 ms), which is up to 52 ms more than the canc
 - The canceller mutes the first 60 to 270 ms of a voice that starts over speech. Whisper wrote "No, use the
   other file." down as "And we'll use the other file.", and lost the "So" of "So the thing". Nothing after
   that is missing. Phase 12 is safe, since it wants `interrupted` to be false.
+
+### Three cancellers
+Before phase 14 both faults above were worked on, with the same recordings. More than a hundred settings
+of one canceller showed that none does both: what stops the leaks cuts holes in a voice that talks over
+speech, and what keeps the voice whole leaks. So `EchoCanceller` now runs three, and `Cleaned` holds what
+each leaves:
+- `clean`, with the settings from before. The voice detector hears it, and step 9 judges by it. Both were
+  chosen with it, and step 9 fails on the bad microphones with a gentler one.
+- `strict` expects an echo to ring for longer (`ep_strength.default_len` 0.975 instead of 0.83). Over
+  speech, 6 of the voiced frames in a row must hold a voice in it too before an utterance opens
+  (`SURE_OVER_SPEECH`). 5 and 7 work as well. It doesn't open them alone, since a voice has holes in it.
+- `gentle` lets an echo be about five times as loud next to a voice before it takes it down. It is what
+  gets written down, so the first word is kept.
+
+When nothing at all comes back of the speech, as on headphones, the engine hears the bare microphone
+(`SelfEcho::no_echo`): at least 85% of the frames of speech within 4 dB of the quiet room, or under
+-80 dBFS. A canceller expects an echo until it has learned better, and took a person for one in the first
+seconds. At 75% the weak echo on `desk` passes for none, and comes back as phrases.
+
+Nine pauses of 0 to 4 s, at the start or in the middle, on each of the five recordings; then the same with
+four phrases said over each, written down by Nano:
+
+| | One canceller | Three |
+| --- | --- | --- |
+| `desk`, `mac-jlab`, `windows-jlab`: phrases of its own, runs that took turns, of 27 | 6, 4 | 0, 0 |
+| `mac`, `windows-webcam`: the same, of 18 | 4, 10 | 3, 4 |
+| First word right, the three that passed, of 108 | 100 | 105 |
+| The same, 6 dB quieter | 88 | 100 |
+| First word right, the other two, of 72 | 53 | 59 |
+| The same, 6 dB quieter | 45 | 47 |
+| First word right with no echo, as on headphones, of 180 | 143 | 170 |
+| Speech pauses after a voice begins, half of the time and 90% | 178, 226 ms | 184, 233 ms |
+
+Three take 1.5% of a core on Tim's computer. A dev build optimizes their crates, since without that they
+take 70%.
 
 ## Files touched
 All in `src-tauri/crates/haruspex-services/src/voice/`:
@@ -94,7 +129,8 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
 3. Worker thread: resample the mic to 16 kHz with `SincResampler`, cancel echo in 160-sample
    frames, regroup to 256-sample frames for earshot, and feed `Listener`. Voice is a score of 0.5.
 4. `Listener` constants, in 16 ms frames:
-   - Opens after 3 voiced frames, or 8 (128 ms) while speech is audible.
+   - Opens after 3 voiced frames, or 8 (128 ms) while speech is audible, of which the strict canceller
+     confirms 6.
    - Keeps 20 frames from before the opening.
    - `CHECK` = 13 frames of quiet (208 ms): ask the turn detector, and start transcribing the
      same audio at once so neither waits for the other.
@@ -216,11 +252,14 @@ Fakes for every trait and a scripted clock:
   comes, and the fifth within 10 s of playback gives `TakingTurns`.
 - On headphones, with `delay_ms` at 0, "approve" 400 ms after the speech has a `quiet_ms` of at
   least 250.
+- What only `strict` takes out opens nothing, and a voice that it lets through late is still whole.
+- With no echo, a person is heard whom the canceller takes out.
 - An ignored test replays phase 01's room recordings from the folder in `HARUSPEX_ROOM_CHECKS`, and
   fades the recorded echo out over 100 ms once a pause has reached the mic. It does so at once, after 1 s
   and after 3 s of quiet, with the canceller and with two that do nothing. The canceller's quiet halves
-  give no `Utterance`, apart from one in a run of `windows-jlab` or `windows-webcam`. The others give at
-  most two.
+  give no `Utterance`, apart from one in a run of `windows-webcam`, which failed phase 01's check. The
+  others give at most two. Another puts pauses in the middle, and has the phase 02 fixtures said
+  over the speech: on the three that passed, nothing comes back, and at most one of 24 is missed.
 - A sentence queued while an utterance is still being transcribed makes that utterance `interrupted`.
 - An utterance that opens right after dropped audio isn't `clean`; an ordinary one after 200 ms of
   quiet is, and its `quiet_ms` is right to a frame.

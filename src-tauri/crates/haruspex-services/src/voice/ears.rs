@@ -1,7 +1,7 @@
 //! Turns what the microphone hears into scored 16 ms frames without
 //! Haruspex's own voice in them.
 
-use super::echo::{self, EchoCanceller, RATE};
+use super::echo::{self, Cleaned, EchoCanceller, RATE};
 use super::segmenter::{FRAME, VOICE_THRESHOLD};
 use super::self_echo::{power, MS};
 use super::sinc::SincResampler;
@@ -18,7 +18,7 @@ const PLAYED: usize = RATE as usize;
 /// What takes the echo out. [`EchoCanceller`] does; tests have their own.
 pub trait Cancel {
     fn render(&mut self, samples: &[f32]);
-    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> [f32; echo::FRAME];
+    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> Cleaned;
     fn delay_ms(&self) -> i64;
 }
 
@@ -26,7 +26,7 @@ impl Cancel for EchoCanceller {
     fn render(&mut self, samples: &[f32]) {
         self.render(samples);
     }
-    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> [f32; echo::FRAME] {
+    fn capture(&mut self, frame: &[f32; echo::FRAME]) -> Cleaned {
         self.capture(frame)
     }
     fn delay_ms(&self) -> i64 {
@@ -49,12 +49,22 @@ impl HearVoice for Box<Detector> {
     }
 }
 
+/// Where in a [`Frame`] there is a voice.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Voice {
+    pub mic: bool,
+    pub clean: bool,
+    pub strict: bool,
+}
+
 pub struct Frame {
     /// Its first sample, on the microphone's clock at 16 kHz.
     pub at: i64,
     pub mic: [f32; FRAME],
+    /// To write down; see [`Cleaned`].
+    pub gentle: [f32; FRAME],
     pub clean: [f32; FRAME],
-    pub voice: bool,
+    pub voice: Voice,
     /// Some of it never got here.
     pub lost: bool,
     /// The power of what was playing when this sound left the speakers.
@@ -63,14 +73,17 @@ pub struct Frame {
 
 pub struct Ears {
     canceller: Option<Box<dyn Cancel>>,
-    detector: Box<dyn HearVoice>,
+    /// For `mic`, `clean` and `strict`. Each remembers what it heard.
+    detectors: [Box<dyn HearVoice>; 3],
     from_mic: SincResampler,
     from_speech: SincResampler,
     /// At 16 kHz and not yet through the canceller.
     raw: Vec<f32>,
     mic: Vec<f32>,
+    gentle: Vec<f32>,
     clean: Vec<f32>,
-    /// Where `mic` and `clean` start.
+    strict: Vec<f32>,
+    /// Where these four start.
     at: i64,
     /// Where samples are missing, if any of `mic` or what follows is.
     gap: Range<i64>,
@@ -87,16 +100,18 @@ impl Ears {
         mic_rate: u32,
         speech_rate: u32,
         canceller: Option<Box<dyn Cancel>>,
-        detector: Box<dyn HearVoice>,
+        detectors: [Box<dyn HearVoice>; 3],
     ) -> Self {
         Self {
             canceller,
-            detector,
+            detectors,
             from_mic: SincResampler::new(mic_rate, RATE),
             from_speech: SincResampler::new(speech_rate, RATE),
             raw: Vec::new(),
             mic: Vec::new(),
+            gentle: Vec::new(),
             clean: Vec::new(),
+            strict: Vec::new(),
             at: 0,
             gap: 0..0,
             played: std::iter::repeat_n(0.0, PLAYED).collect(),
@@ -148,10 +163,13 @@ impl Ears {
         for frame in frames {
             let heard = frame.map(echo::in_range);
             self.mic.extend(heard);
-            self.clean.extend(match &mut self.canceller {
+            let cleaned = match &mut self.canceller {
                 Some(canceller) => canceller.capture(&heard),
-                None => heard,
-            });
+                None => Cleaned::same(heard),
+            };
+            self.gentle.extend(cleaned.gentle);
+            self.clean.extend(cleaned.clean);
+            self.strict.extend(cleaned.strict);
         }
         let whole = self.raw.len() / echo::FRAME * echo::FRAME;
         self.raw.drain(..whole);
@@ -161,23 +179,38 @@ impl Ears {
     /// it holds a voice.
     pub fn next(&mut self, deaf: bool) -> Option<Frame> {
         let mic = *self.mic.first_chunk::<FRAME>()?;
+        let gentle = *self.gentle.first_chunk::<FRAME>()?;
         let clean = *self.clean.first_chunk::<FRAME>()?;
-        // The detector remembers the last frames, which it hasn't heard now.
+        let strict = self.strict.first_chunk::<FRAME>()?;
+        // The detectors remember the last frames, which they haven't heard now.
         if self.deaf && !deaf {
-            self.detector.reset();
+            self.detectors.iter_mut().for_each(|d| d.reset());
         }
         self.deaf = deaf;
+        let [in_mic, in_clean, in_strict] = &mut self.detectors;
+        let voice = if deaf {
+            Voice::default()
+        } else {
+            Voice {
+                mic: in_mic.voice(&mic),
+                clean: in_clean.voice(&clean),
+                strict: in_strict.voice(strict),
+            }
+        };
         let end = self.at + FRAME as i64;
         let frame = Frame {
             at: self.at,
             mic,
+            gentle,
             clean,
-            voice: !deaf && self.detector.voice(&clean),
+            voice,
             lost: self.gap.start < end && self.gap.end > self.at,
             played: self.played_at(end),
         };
-        self.mic.drain(..FRAME);
-        self.clean.drain(..FRAME);
+        let sides = [&mut self.mic, &mut self.gentle, &mut self.clean];
+        for side in sides.into_iter().chain([&mut self.strict]) {
+            side.drain(..FRAME);
+        }
         self.at = end;
         Some(frame)
     }
@@ -226,8 +259,12 @@ mod tests {
         }
     }
 
+    fn detectors() -> [Box<dyn HearVoice>; 3] {
+        std::array::from_fn(|_| Box::<Loudness>::default() as _)
+    }
+
     fn ears() -> Ears {
-        Ears::new(RATE, RATE, None, Box::new(Loudness::default()))
+        Ears::new(RATE, RATE, None, detectors())
     }
 
     fn frames(ears: &mut Ears) -> Vec<Frame> {
@@ -295,19 +332,14 @@ mod tests {
         struct Delay;
         impl Cancel for Delay {
             fn render(&mut self, _: &[f32]) {}
-            fn capture(&mut self, frame: &[f32; echo::FRAME]) -> [f32; echo::FRAME] {
-                *frame
+            fn capture(&mut self, frame: &[f32; echo::FRAME]) -> Cleaned {
+                Cleaned::same(*frame)
             }
             fn delay_ms(&self) -> i64 {
                 32
             }
         }
-        let mut ears = Ears::new(
-            RATE,
-            RATE,
-            Some(Box::new(Delay)),
-            Box::<Loudness>::default(),
-        );
+        let mut ears = Ears::new(RATE, RATE, Some(Box::new(Delay)), detectors());
         let mut played = vec![];
         for i in 0..100 {
             let level = if i == 40 { 0.5 } else { 0.0 };
@@ -323,15 +355,16 @@ mod tests {
     #[test]
     fn the_detector_forgets_what_it_did_not_hear() {
         let resets = std::rc::Rc::default();
-        let detector = Loudness(std::rc::Rc::clone(&resets));
-        let mut ears = Ears::new(RATE, RATE, None, Box::new(detector));
+        let detector = || Box::new(Loudness(std::rc::Rc::clone(&resets)));
+        let mut ears = Ears::new(RATE, RATE, None, [detector(), detector(), detector()]);
         ears.mic(&[0.5; 3200], 0);
-        assert!(ears.next(false).unwrap().voice);
-        assert!(!ears.next(true).unwrap().voice);
-        assert!(!ears.next(true).unwrap().voice);
+        assert!(ears.next(false).unwrap().voice.clean);
+        assert!(!ears.next(true).unwrap().voice.clean);
+        assert!(!ears.next(true).unwrap().voice.clean);
         assert_eq!(resets.get(), 0);
-        assert!(ears.next(false).unwrap().voice);
-        assert!(ears.next(false).unwrap().voice);
-        assert_eq!(resets.get(), 1);
+        assert!(ears.next(false).unwrap().voice.clean);
+        assert!(ears.next(false).unwrap().voice.clean);
+        // Each of the three, once.
+        assert_eq!(resets.get(), 3);
     }
 }

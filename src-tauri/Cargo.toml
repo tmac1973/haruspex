@@ -206,3 +206,21 @@ haruspex-services = { path = "crates/haruspex-services", features = ["test-util"
 tempfile = "3"
 # A paused clock, so a test of a polling wait does not take the wait.
 tokio = { version = "1.50.0", features = ["test-util"] }
+
+# The echo canceller and the voice detector run all through a conversation.
+# Without optimization one canceller takes a quarter of a core, and there are
+# three (services' `voice/echo.rs`).
+[profile.dev.package.earshot]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-ns]
+opt-level = 3
+[profile.dev.package.sonora-simd]
+opt-level = 3

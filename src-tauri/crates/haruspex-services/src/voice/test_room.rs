@@ -53,7 +53,7 @@ pub fn speech(seconds: usize, pitch: f32, seed: u32) -> Vec<f32> {
 }
 
 /// How a sound gets from the speakers to the microphone: straight after
-/// `delay_ms`, then as 150 ms of fading reflections.
+/// `delay_ms`, then as fading reflections, for 150 ms unless told otherwise.
 pub struct Room {
     paths: Vec<(usize, f32)>,
     noise: Noise,
@@ -61,9 +61,14 @@ pub struct Room {
 
 impl Room {
     pub fn new(delay_ms: usize) -> Self {
+        Self::ringing(delay_ms, 150)
+    }
+
+    /// A room whose reflections take `tail_ms` to fade.
+    pub fn ringing(delay_ms: usize, tail_ms: usize) -> Self {
         let mut noise = Noise(77);
         let delay = delay_ms * SECOND / 1000;
-        let tail = 150 * SECOND / 1000;
+        let tail = tail_ms * SECOND / 1000;
         let mut paths = vec![(delay, 0.5f32)];
         // One reflection in every 8 samples is dense enough to sound like a
         // room, and keeps the test quick without optimisation.

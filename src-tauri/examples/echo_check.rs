@@ -382,6 +382,7 @@ fn check(rec: &Recording, cancel: bool) -> (Vec<f32>, Half, Half) {
     let middle = rec.played.len().saturating_sub(TRAILING) / 2;
     let (mut quiet, mut talking) = (Half::default(), Half::default());
     let mut clean = Vec::with_capacity(rec.mic.len());
+    let mut strict = Vec::with_capacity(rec.mic.len());
     let mut rendered = 0;
     let mut scored = 0;
     for (frame, &played) in rec
@@ -394,7 +395,8 @@ fn check(rec: &Recording, cancel: bool) -> (Vec<f32>, Half, Half) {
         canceller.render(&rec.played[rendered..played]);
         rendered = played;
         let out = canceller.capture(frame);
-        clean.extend(out);
+        clean.extend(out.clean);
+        strict.extend(out.strict);
 
         let half = if (SETTLING..middle).contains(&played) {
             Some(&mut quiet)
@@ -404,14 +406,14 @@ fn check(rec: &Recording, cancel: bool) -> (Vec<f32>, Half, Half) {
             None
         };
         let mut voiced = None;
-        if let Some(next) = clean.get(scored..scored + VOICE_FRAME) {
+        if let Some(next) = strict.get(scored..scored + VOICE_FRAME) {
             voiced = Some(detector.predict_f32(next) >= VOICE_THRESHOLD);
             scored += VOICE_FRAME;
         }
         if let Some(half) = half {
             let stats = canceller.stats();
             half.mic.extend(frame);
-            half.clean.extend(out);
+            half.clean.extend(out.clean);
             half.likelihood.push(stats.residual_likelihood);
             half.erle_db.push(stats.erle_db);
             half.delay_ms = stats.delay_ms;
