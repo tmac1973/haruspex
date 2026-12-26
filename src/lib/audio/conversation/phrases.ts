@@ -44,6 +44,10 @@ const AGREEMENT = ['ok', 'o k', 'okay', 'right', 'yeah', 'yep', 'sure', 'got it'
 const FILLER = /^(?:m+|h+m+|m+ ?h+m+|u+h+ ?h+u+h+|u+m+|u+h+)$/;
 /** "Oh", "ah", "oof", "ugh", "oops" and "ha ha", which the speech models also write for a cough. */
 const SOUND = /^(?:o+h+|a+h+|o{2,}f+|u+g+h+|o+ps|h+a+h*)$/;
+/** What the speech models write for a breath or a cough, too sure of it to be told by that. */
+const THANKS = 'thank you';
+/** They write this for a noise too, but it can be an answer. */
+const UNSURE = "i don't know";
 /** "Uh-uh", which is a no. */
 const NO = 'uh uh';
 
@@ -54,10 +58,10 @@ function phraseOf(text: string): string {
 
 const saysNo = (text: string): boolean => normalise(text) === NO;
 
-/** "Mm", "oh" and the like, which never are an answer. */
+/** "Mm", "oh", "thank you" and the like, which never are an answer. */
 export function isFiller(text: string): boolean {
 	const phrase = phraseOf(text);
-	return (FILLER.test(phrase) || SOUND.test(phrase)) && !saysNo(text);
+	return (FILLER.test(phrase) || SOUND.test(phrase) || phrase === THANKS) && !saysNo(text);
 }
 
 /** "Okay", "yeah" and the like. */
@@ -77,5 +81,6 @@ export function readPhrase(text: string, { paused, busy, asked }: PhraseContext)
 	if (paused) return RESUME.includes(phrase) ? 'resume' : 'ignore';
 	if (isFiller(text)) return 'ignore';
 	if (isAgreement(text)) return busy && !asked ? 'ignore' : null;
+	if (phrase === UNSURE) return asked ? null : 'ignore';
 	return COMMANDS.find(([, phrases]) => phrases.includes(phrase))?.[0] ?? null;
 }

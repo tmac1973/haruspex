@@ -266,6 +266,32 @@ describe('words that only show that the user listens', () => {
 		expect(chat.interrupting).toEqual([]);
 	});
 
+	it('are what the speech model makes of a noise too, so they never cut a reply off', async () => {
+		await say('tell me about whales');
+		chat.starts(WHALES);
+		await chat.ends();
+		io.speaks('Whales are mammals.');
+		io.orders = [];
+		await say('Thank you.', true);
+		await say("I don't know.", true);
+		expect(io.orders).toEqual(['resume', 'resume']);
+		// Nor does one of them ask for a reply once it is quiet.
+		io.finishSpeaking();
+		await say('Thank you.');
+		await say("I don't know.");
+		expect(chat.sent).toEqual(['tell me about whales']);
+	});
+
+	it('are an answer to a question, if they can be one', async () => {
+		await say('fix the test');
+		chat.starts('Which one do you mean? ');
+		await chat.ends();
+		io.finishSpeaking();
+		await say('Thank you.');
+		await say("I don't know.");
+		expect(chat.sent).toEqual(['fix the test', "I don't know."]);
+	});
+
 	it('are a message when nothing runs, but never "mm"', async () => {
 		await say('Okay.');
 		await chat.ends();

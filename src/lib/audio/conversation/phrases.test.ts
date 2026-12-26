@@ -39,6 +39,9 @@ describe('readPhrase', () => {
 		'Uh, what time is it?',
 		'Uh-uh.',
 		'Oh, use the other file.',
+		'Thank you, that is all.',
+		'No, thank you.',
+		"I don't know what that means.",
 		'Oh no.',
 		'Of.',
 		'Huh?',
@@ -52,7 +55,8 @@ describe('readPhrase', () => {
 
 	it.each([
 		...['Mm.', 'Mhm.', 'Mm-hm.', 'Mm-hmm.', 'Uh-huh.', 'Hmm…', 'Hm', 'Um,', 'Uh.', 'Um, um.'],
-		...['Oh.', 'Ooh!', 'Oh, oh.', 'Ah.', 'Aah!', 'Oof.', 'Ugh.', 'Oops.', 'Ha!', 'Ha ha ha.']
+		...['Oh.', 'Ooh!', 'Oh, oh.', 'Ah.', 'Aah!', 'Oof.', 'Ugh.', 'Oops.', 'Ha!', 'Ha ha ha.'],
+		...['Thank you.', 'Thank you. Thank you.']
 	])('passes over “%s” always', (text) => {
 		for (const context of [idle, working, paused, { ...working, asked: true }]) {
 			expect(readPhrase(text, context)).toBe('ignore');
@@ -65,6 +69,16 @@ describe('readPhrase', () => {
 			expect(readPhrase(text, working)).toBe('ignore');
 			expect(readPhrase(text, { ...working, asked: true })).toBeNull();
 			expect(readPhrase(text, idle)).toBeNull();
+		}
+	);
+
+	it.each(["I don't know.", 'I don’t know.', "I don't know. I don't know."])(
+		'takes “%s” only for an answer',
+		(text) => {
+			for (const context of [idle, working]) {
+				expect(readPhrase(text, context)).toBe('ignore');
+				expect(readPhrase(text, { ...context, asked: true })).toBeNull();
+			}
 		}
 	);
 
