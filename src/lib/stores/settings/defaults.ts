@@ -135,7 +135,7 @@ export function chatTurnMaxIterations(
 
 export const DEFAULT_SEARXNG_URL = 'http://localhost:8080';
 export const DEFAULT_TTS_VOICE = 'af_heart';
-export const DEFAULT_CONVERSATION_VOICE = 'pocket:alba';
+export const DEFAULT_CONVERSATION_VOICE = 'pocket:anna';
 
 export const defaults: AppSettings = {
 	responseFormat: 'standard',

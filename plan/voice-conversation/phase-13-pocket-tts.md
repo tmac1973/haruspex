@@ -59,7 +59,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
    - `languages/english/embeddings/<voice>.safetensors` at
      `a3055dcb533cf2ec90458008a01e7cef550bae2a`, only for the chosen voice, 5–8 MB each. Bill's and
      Caro's files are named `bill_boerst` and `caro_davy`.
-3. Preset voices, only those whose recordings allow any use: Alba (the default), Anna, Azelma,
+3. Preset voices, only those whose recordings allow any use: Anna (the default), Alba, Azelma,
    Charles and Eponine (CC BY 4.0), Bill and Caro (CC0). Kyutai's other voices include
    non-commercial ones, such as Cosette and Jean. Credit Kyutai, Alba MacKenna, the VCTK
    corpus and LibriVox in `NOTICE.md`.
@@ -122,7 +122,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
     copies it, or, without the cloning model, shows step 8's two buttons, and the copy starts by
     itself after **Add file…**. The setting changes only when the copy exists. In a browser whose
     host lacks the model, saved voices without a copy are disabled, with the reason in the `title`.
-    The setting is `conversationVoice`: `pocket:<name>` (default `pocket:alba`), `saved:<id>` or
+    The setting is `conversationVoice`: `pocket:<name>` (default `pocket:anna`), `saved:<id>` or
     `kokoro`. A saved voice that is gone, or that has no copy, counts as the default.
     Below it, a checkbox for phase 08's `conversationReadAll`: "Read whole replies aloud", with the
     `title` "Reads tables, lists and all of what you approve, for when you can't see the screen."
@@ -153,7 +153,7 @@ the release workflow's packages on all three systems. The PR gets the `no-docs` 
   and state.
 - With the network off: a conversation with a downloaded preset voice, and with a copied one.
 - By hand on the desk speakers: phase 01's room check with a Pocket TTS clip, then a conversation
-  with Alba and one with a copied voice. The median from end of speech to first sound, next to
+  with Anna and one with a copied voice. The median from end of speech to first sound, next to
   phase 08's.
 
 ## Commit

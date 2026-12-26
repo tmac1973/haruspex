@@ -83,11 +83,11 @@ describe('Settings → Audio → Conversation voice', () => {
 		await show();
 		expect(box().value).toBe('pocket:alba');
 		expect(Array.from(box().options, (o) => o.value)).toEqual([
-			'pocket:alba',
 			'pocket:anna',
 			'pocket:azelma',
 			'pocket:caro',
 			'pocket:eponine',
+			'pocket:alba',
 			'pocket:bill',
 			'pocket:charles',
 			'saved:ann',
@@ -236,7 +236,7 @@ describe('Settings → Audio → Conversation voice', () => {
 		expect(box().value).toBe('saved:ann');
 		status.copied = [];
 		await rerender({ voices: [voice('bob')] });
-		await waitFor(() => expect(box().value).toBe('pocket:alba'));
+		await waitFor(() => expect(box().value).toBe('pocket:anna'));
 	});
 
 	it('leaves only Kokoro where Pocket TTS can’t run, with the reason', async () => {

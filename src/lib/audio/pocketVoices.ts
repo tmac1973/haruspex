@@ -6,11 +6,11 @@ import type { PresetVoice } from '#lib/ipc/gen/PresetVoice.ts';
  * is described by its measured pitch: under 140 Hz is low, over 180 Hz high.
  */
 const PRESETS: Record<PresetVoice, string> = {
-	alba: 'Alba (low voice)',
 	anna: 'Anna (high voice)',
 	azelma: 'Azelma (high voice)',
 	caro: 'Caro (medium voice)',
 	eponine: 'Eponine (medium voice)',
+	alba: 'Alba (low voice)',
 	bill: 'Bill (low voice)',
 	charles: 'Charles (low voice)'
 };

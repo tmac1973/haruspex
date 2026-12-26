@@ -231,7 +231,7 @@ test('its settings are reached and changed with the keyboard, and say what they 
 	const rail = app.getByRole('navigation', { name: 'Settings categories' });
 	await rail.getByRole('button', { name: 'Audio' }).click();
 	const voice = app.getByRole('combobox', { name: 'Conversation voice' });
-	await expect(voice).toHaveValue('pocket:alba');
+	await expect(voice).toHaveValue('pocket:anna');
 	const all = app.getByRole('checkbox', { name: 'Read whole replies aloud' });
 	await expect(all).toHaveAccessibleDescription(/^Reads tables, lists and all of what you approve/);
 	await expect(all).not.toBeChecked();

@@ -328,8 +328,8 @@ pub const POCKET_TOKENIZER: SpeechDownload = SpeechDownload {
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum PresetVoice {
-    #[default]
     Alba,
+    #[default]
     Anna,
     Azelma,
     Charles,

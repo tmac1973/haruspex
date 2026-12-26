@@ -414,7 +414,7 @@ fn a_setting_names_a_voice_and_one_that_is_gone_is_the_default() {
     std::fs::write(save_voice(&root, "tim").join(COPY_FILE), "copy").unwrap();
     save_voice(&root, "sam");
     let of = |setting| VoiceChoice::of(setting, &root);
-    let default = VoiceChoice::Preset(PresetVoice::Alba);
+    let default = VoiceChoice::Preset(PresetVoice::Anna);
     assert_eq!(of("kokoro"), VoiceChoice::Kokoro);
     assert_eq!(of("pocket:bill"), VoiceChoice::Preset(PresetVoice::Bill));
     assert_eq!(of("saved:tim"), VoiceChoice::Saved("tim".into()));
@@ -461,7 +461,7 @@ async fn a_saved_voice_goes_with_its_copies_unless_a_conversation_speaks_in_it()
     eventually(|| rig.fetched() == 0).await;
     assert_eq!(
         VoiceChoice::of("saved:tim", &root),
-        VoiceChoice::Preset(PresetVoice::Alba)
+        VoiceChoice::Preset(PresetVoice::Anna)
     );
     drop(other);
 }
