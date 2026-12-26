@@ -304,6 +304,14 @@ const TABLE: Record<string, Handler> = {
 	task_list: empty,
 	task_take_notices: empty,
 	whisper_video_model_path: none,
+	// Push-to-talk, which always hears the same words.
+	start_recording: none,
+	stop_recording: empty,
+	speech_to_text_transcribe: () => ({ text: 'Add a table of hotels.', notice: null }),
+	// Reading an answer aloud: silent, and over at once.
+	tts_is_initialized: () => true,
+	tts_synthesize_and_play: none,
+	tts_is_playing: () => false,
 	// Constant listening: a session that never hears anything.
 	voice_listen_start: () => 1,
 	voice_listen_stop: none,

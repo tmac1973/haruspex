@@ -197,7 +197,7 @@ Read more: speech, video-skills
 
 Hold the microphone button, or hold `F2`, and speak. Let go and what you said is sent. It runs on your computer.
 
-Tab: Chat, Code or Shell
+Tab: Chat, Notebooks, Code or Shell
 Required settings: None
 
 Prompt:
@@ -235,7 +235,7 @@ Read more: voice
 
 Turn on constant listening with `Shift + F2`. Each phrase is added to the chat box when you pause; say "send it" to send, or "delete that" to remove the last phrase.
 
-Tab: Chat, Code or Shell
+Tab: Chat, Notebooks, Code or Shell
 Required settings: None
 
 Prompt:

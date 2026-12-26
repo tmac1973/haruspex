@@ -45,6 +45,23 @@ Your notes stay at the top; below them the agent adds a summary card, a **Next s
 
 Read more: notebook-agents, notebooks
 
+## Talk to a notebook
+
+Hold the microphone button beside the notebook's chat, or hold `F2`, and say what you want done. You can correct the agent the same way while it works.
+
+Tab: Notebooks
+Required settings: None
+
+Prompt:
+
+> Add a checklist for the kitchen: paint, new handles, and fix the tap… and while it works: put the tap first.
+
+Example output:
+
+A **Kitchen** checklist card with three items, "Fix the tap" at the top. Both things you said are in the notebook's chat as ordinary messages.
+
+Read more: voice, notebook-agents
+
 ## Pull a table out of a document
 
 Drop a PDF, Word or spreadsheet file on a notebook's chat and ask for what you need from it.

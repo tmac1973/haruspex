@@ -184,19 +184,21 @@ export function releaseConversation(): void {
 	holdConversation = null;
 }
 
-/** Which composer constant listening started from Shift+F2 dictates into. */
-export type DictationSurface = 'chat' | 'shell' | 'code';
+/** Which tab's composer Shift+F2 dictates into. */
+export type DictationSurface = 'chat' | 'shell' | 'code' | 'notebook';
 
 interface RegisteredTarget {
 	surface: DictationSurface;
 	/** The conversation or session the composer is for, read when Shift+F2 picks one. */
 	key: () => string | undefined;
 	target: DictationTarget;
+	/** Take what push-to-talk heard, as when the composer's own button did. */
+	say: (text: string) => void;
 }
 
 // Every mounted composer, by its MicButton's token. Code and Shell keep a
 // pane mounted per session, so several can share a surface.
-// Not reactive on purpose: only Shift+F2 reads it.
+// Not reactive on purpose: only F2 and Shift+F2 read it.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const targets = new Map<symbol, RegisteredTarget>();
 
@@ -206,6 +208,23 @@ export function registerDictationTarget(token: symbol, entry: RegisteredTarget):
 	return () => {
 		targets.delete(token);
 	};
+}
+
+/** The composer for `surface`, and for session `key` when the tab has several. */
+function findTarget(
+	surface: DictationSurface,
+	key?: string
+): [symbol, RegisteredTarget] | undefined {
+	return [...targets].findLast(
+		([, t]) => t.surface === surface && (key === undefined || t.key() === key)
+	);
+}
+
+/** F2: give what was heard to a mounted composer. False when there is none. */
+export function sayInto(surface: DictationSurface, key: string | undefined, text: string): boolean {
+	const found = findTarget(surface, key);
+	found?.[1].say(text);
+	return found !== undefined;
 }
 
 /**
@@ -219,10 +238,7 @@ export async function toggleListeningFor(surface: DictationSurface, key?: string
 		await stopListening();
 		return;
 	}
-	let found: [symbol, RegisteredTarget] | undefined;
-	for (const pair of targets) {
-		if (pair[1].surface === surface && (key === undefined || pair[1].key() === key)) found = pair;
-	}
+	const found = findTarget(surface, key);
 	if (!found) {
 		showToast('No composer to dictate into here');
 		return;

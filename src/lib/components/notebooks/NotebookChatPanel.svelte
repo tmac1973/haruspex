@@ -4,7 +4,11 @@
 	 * notebook; the agent sees the notebook's cards every turn. Documents
 	 * dropped here are read into the message and kept for the agent to attach.
 	 */
+	import { untrack } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
+	import { appendPhrase } from '#lib/audio/dictation.ts';
+	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
+	import MicButton from '#lib/components/MicButton.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
@@ -12,14 +16,24 @@
 	import { startDragResize } from '#lib/utils/dragResize.ts';
 	import { persistItem } from '#lib/persist.ts';
 	import { fileDropTarget } from '#lib/utils/fileDrop.ts';
-	import { attachDocument, readerFor, splitPath } from '#lib/notebooks/droppedFiles.ts';
+	import {
+		attachDocument,
+		readerFor,
+		splitDocuments,
+		splitPath,
+		withoutDocumentText,
+		type MessageDocument
+	} from '#lib/notebooks/droppedFiles.ts';
 	import {
 		clearNotebookChat,
 		getNotebookChat,
 		loadNotebookChat,
 		resolveNotebookCheckpoint,
 		sendNotebookChat,
-		stopNotebookChat
+		steerNotebookChat,
+		stopNotebookChat,
+		takeReturnedNotebookChat,
+		type NotebookChatMessage
 	} from '#lib/notebooks/notebookChat.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import type { PeerNotebookChat } from '#lib/notebooks/backend.svelte.ts';
@@ -36,10 +50,11 @@
 	let { notebookId, title, onclose, peer = null }: Props = $props();
 
 	const chat = $derived(peer ? peer.view : getNotebookChat(notebookId));
+	const messages: NotebookChatMessage[] = $derived(chat.messages);
 	const checkpoint = $derived(peer ? null : getNotebookChat(notebookId).checkpoint);
 	let draft = $state('');
 	/** Documents to send with the next message. */
-	let docs = $state<{ name: string; block: string }[]>([]);
+	let docs = $state<MessageDocument[]>([]);
 	let reading = $state(0);
 	let fileOver = $state(false);
 	let log = $state<HTMLDivElement | null>(null);
@@ -84,6 +99,17 @@
 		if (!peer) void loadNotebookChat(notebookId);
 	});
 
+	// What a stopped or failed turn never took comes back into the box, ahead
+	// of anything typed since.
+	$effect(() => {
+		if (peer || getNotebookChat(notebookId).returned.length === 0) return;
+		untrack(() => {
+			const back = takeReturnedNotebookChat(notebookId).map(splitDocuments);
+			draft = [...back.map((b) => b.text), draft].filter((t) => t.trim()).join('\n\n');
+			docs = [...back.flatMap((b) => b.docs), ...docs];
+		});
+	});
+
 	// Keep the newest message in view.
 	$effect(() => {
 		void chat.messages.length;
@@ -116,30 +142,45 @@
 		}
 	}
 
-	function send() {
-		const text = draft.trim();
-		if (!text && docs.length === 0) return;
-		const message = [text, ...docs.map((d) => d.block)].filter(Boolean).join('\n\n');
-		if (checkpoint) {
-			draft = '';
-			docs = [];
-			resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text: message } });
-			return;
-		}
-		if (chat.busy) return;
-		draft = '';
+	/** Another computer's agent takes no message while it works. */
+	const takesMessage = $derived(!chat.busy || !peer);
+
+	/**
+	 * Send `text` with the documents, to the running turn when there is one.
+	 * False, and nothing sent, while a document is being read or the agent
+	 * takes no message.
+	 */
+	function submit(text: string): boolean {
+		if (reading > 0 || !takesMessage) return false;
+		const message = [text.trim(), ...docs.map((d) => d.block)].filter(Boolean).join('\n\n');
+		if (!message) return true;
 		docs = [];
 		if (peer) void peer.send(message);
+		else if (chat.busy) void steerNotebookChat(notebookId, message);
 		else void sendNotebookChat(notebookId, message);
+		return true;
 	}
 
-	/** A user message without its document text, as the panel shows it. */
-	function shown(content: string): string {
-		return content.replace(
-			/Attached document: (.+?) \(file: [0-9a-f]{64}\)\n```[\s\S]*?\n```/g,
-			'📎 $1'
-		);
+	/** Send the box. */
+	function send(): boolean {
+		if (!submit(draft)) return false;
+		draft = '';
+		return true;
 	}
+
+	/** Send what push-to-talk heard, or keep it in the box when it can't go now. */
+	function say(text: string) {
+		if (!submit(text)) draft = appendPhrase(draft, text).text;
+	}
+
+	/** Constant listening dictates here; a running turn takes the send as steering. */
+	const dictation: DictationTarget = {
+		getText: () => draft,
+		setText: (t) => {
+			draft = t;
+		},
+		send: async () => send()
+	};
 </script>
 
 <svelte:window bind:innerWidth={windowWidth} />
@@ -190,10 +231,15 @@
 				file here to work from it.
 			</p>
 		{/if}
-		{#each chat.messages as m, i (i)}
-			<div class="msg {m.role}">
+		{#each messages as m, i (i)}
+			<div class={['msg', m.role]}>
 				{#if m.role === 'user'}
-					<p>{shown(m.content)}</p>
+					<p
+						class:waiting={m.waiting}
+						title={m.waiting ? 'Given to the agent at its next step.' : undefined}
+					>
+						{withoutDocumentText(m.content)}
+					</p>
 				{:else}
 					<div class="markdown">{@html renderMarkdown(m.content)}</div>
 				{/if}
@@ -240,7 +286,11 @@
 	<div class="composer">
 		<textarea
 			bind:value={draft}
-			placeholder={checkpoint ? 'Guide the agent and resume…' : 'Organize these notes…'}
+			placeholder={checkpoint
+				? 'Guide the agent and resume…'
+				: chat.busy && takesMessage
+					? 'Steer the agent…'
+					: 'Organize these notes…'}
 			aria-label="Message"
 			rows="3"
 			onkeydown={(e) => {
@@ -249,25 +299,31 @@
 					send();
 				}
 			}}></textarea>
-		{#if chat.busy}
-			{#if checkpoint}
+		<div class="actions">
+			<div class="top">
+				<MicButton onTranscription={say} {dictation} contextKey={notebookId} surface="notebook" />
+				{#if chat.busy}
+					<button
+						class="send stop"
+						onclick={() => (peer ? void peer.stop() : stopNotebookChat(notebookId))}
+					>
+						Stop
+					</button>
+				{/if}
+			</div>
+			{#if takesMessage}
 				<button
 					class="send"
 					onclick={send}
-					disabled={(!draft.trim() && docs.length === 0) || reading > 0}
+					disabled={reading > 0 || (chat.busy && !draft.trim() && docs.length === 0)}
+					title={chat.busy && !checkpoint
+						? 'Sends to the running turn, which reads it at its next step'
+						: undefined}
 				>
 					Send
 				</button>
 			{/if}
-			<button
-				class="send stop"
-				onclick={() => (peer ? void peer.stop() : stopNotebookChat(notebookId))}
-			>
-				Stop
-			</button>
-		{:else}
-			<button class="send" onclick={send} disabled={reading > 0}>Send</button>
-		{/if}
+		</div>
 	</div>
 </aside>
 
@@ -347,6 +403,12 @@
 		word-break: break-word;
 	}
 
+	/* Sent, and not read by the agent yet. */
+	.msg.user p.waiting {
+		border: 1px dashed var(--border-strong);
+		opacity: 0.85;
+	}
+
 	.error {
 		color: var(--error-text);
 		font-size: 0.85rem;
@@ -381,8 +443,29 @@
 		padding: 8px 12px 12px;
 	}
 
+	/* The mic over Send, with Stop beside it while the agent works, so the box
+	   keeps its width in a narrow panel. */
+	.actions {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 6px;
+	}
+
+	.actions .top {
+		display: flex;
+		justify-content: center;
+		gap: 6px;
+	}
+
+	.actions :global(.mic-btn) {
+		width: 32px;
+		height: 32px;
+	}
+
 	textarea {
 		flex: 1;
+		min-width: 0;
 		resize: none;
 		border: 1px solid var(--border);
 		border-radius: 8px;
@@ -394,7 +477,6 @@
 	}
 
 	.send {
-		align-self: flex-end;
 		border: none;
 		border-radius: 8px;
 		background: var(--accent);

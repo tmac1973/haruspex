@@ -142,11 +142,17 @@
 	import {
 		installMediaHold,
 		isVoiceCaptureActive,
+		sayInto,
 		startVoiceCapture,
 		stopAndTranscribe,
 		stopListening,
 		toggleListeningFor
 	} from '#lib/audio/voiceCapture.svelte.ts';
+	import {
+		lastNotebookAnswer,
+		setNotebookChatOpen,
+		shownNotebookId
+	} from '#lib/notebooks/chatPanel.svelte.ts';
 	import { openChatTarget } from '#lib/audio/conversation/chatTarget.ts';
 	import {
 		conversationOffered,
@@ -729,20 +735,43 @@
 		return codeWindow ? 'code' : getActiveTab();
 	}
 
+	/**
+	 * Show the open notebook's chat panel, which F2 and Shift+F2 are for in the
+	 * Notebooks tab. False, and a message, with no notebook open.
+	 */
+	function showNotebookPanel(): boolean {
+		if (!shownNotebookId()) {
+			showToast('Open a notebook to talk to its agent');
+			return false;
+		}
+		setNotebookChatOpen(true);
+		return true;
+	}
+
+	/** Its panel sends it, with the documents dropped there, as its mic button does. */
+	async function sayToNotebook(text: string) {
+		if (!showNotebookPanel()) return;
+		await tick();
+		sayInto('notebook', shownNotebookId(), text);
+	}
+
 	function pickTranscriptionTarget(text: string) {
 		const tab = hotkeyTab();
 		if (tab === 'shell') {
 			void getActiveShellSession()?.submitChatMessage(text);
 		} else if (tab === 'code') {
 			void getActiveCodeSession()?.send(text);
+		} else if (tab === 'notebooks') {
+			void sayToNotebook(text);
 		} else if (tab === 'chat') {
 			void sendMessage(text);
 		}
 		// 'jobs' has no chat input — silently drop.
 	}
 
-	function getLastAssistantText(): string {
+	async function getLastAssistantText(): Promise<string> {
 		const tab = hotkeyTab();
+		if (tab === 'notebooks') return lastNotebookAnswer();
 		const messages =
 			tab === 'shell'
 				? (getActiveShellSession()?.messages ?? [])
@@ -766,16 +795,20 @@
 	// F2: push-to-talk. On the Shell tab, open the assistant sidebar the
 	// moment recording starts so the user sees they're aiming at the
 	// assistant — without this the panel only opens once the transcription
-	// pipeline completes a couple seconds later.
+	// pipeline completes a couple seconds later. The same in Notebooks.
 	function handleVoiceCaptureKey(event: KeyboardEvent) {
 		event.preventDefault();
-		if (event.repeat) return;
-		if (hotkeyTab() === 'shell') getActiveShellSession()?.setSidebarOpen(true);
+		// A conversation has the microphone, and hears everything already.
+		if (event.repeat || getConversation()) return;
+		const tab = hotkeyTab();
+		if (tab === 'notebooks' && !showNotebookPanel()) return;
+		if (tab === 'shell') getActiveShellSession()?.setSidebarOpen(true);
 		if (!isVoiceCaptureActive()) void startVoiceCapture();
 	}
 
-	/** The session a Code or Shell hotkey acts on; Chat has one composer. */
+	/** The session or notebook a hotkey acts on; Chat has one composer. */
 	function hotkeySessionId(tab: string): string | undefined {
+		if (tab === 'notebooks') return shownNotebookId();
 		if (tab === 'code') return getActiveCodeSession()?.id;
 		if (tab === 'shell') return getActiveShellSession()?.id;
 		return undefined;
@@ -789,17 +822,18 @@
 	// Shift+F2: constant listening into the current tab's composer (toggle).
 	async function handleListenToggleKey(event: KeyboardEvent) {
 		event.preventDefault();
-		if (event.repeat) return;
+		if (event.repeat || getConversation()) return;
 		const tab = hotkeyTab();
-		if (tab !== 'chat' && tab !== 'shell' && tab !== 'code') {
+		if (tab !== 'chat' && tab !== 'shell' && tab !== 'code' && tab !== 'notebooks') {
 			showToast('No composer to dictate into here');
 			return;
 		}
-		if (tab === 'shell') {
-			getActiveShellSession()?.setSidebarOpen(true);
-			await tick();
-		}
-		await toggleListeningFor(tab, hotkeySessionId(tab));
+		if (tab === 'notebooks' && !showNotebookPanel()) return;
+		if (tab === 'shell') getActiveShellSession()?.setSidebarOpen(true);
+		// The panel or sidebar it opened has a composer after this.
+		await tick();
+		const surface = tab === 'notebooks' ? 'notebook' : tab;
+		await toggleListeningFor(surface, hotkeySessionId(tab));
 	}
 
 	// Ctrl+Shift+F2: turn this window's conversation off, from any tab, or start
@@ -819,7 +853,7 @@
 		return chat && !getActiveChatSource().peer && conversationOffered();
 	}
 
-	// Switching tab, or Code / Shell session, stops constant listening so
+	// Switching tab, notebook, or Code / Shell session, stops constant listening so
 	// dictated text never lands in a composer you can't see. (Each pane stays
 	// mounted, so its MicButton can't tell by itself.)
 	let lastHotkeyTarget: string | null = null;
@@ -831,10 +865,10 @@
 	});
 
 	// F3: read the last assistant message aloud.
-	function handleReadAloudKey(event: KeyboardEvent) {
+	async function handleReadAloudKey(event: KeyboardEvent) {
 		event.preventDefault();
 		if (event.repeat) return;
-		const text = getLastAssistantText();
+		const text = await getLastAssistantText();
 		if (text) void toggleTts(text).catch((e) => console.warn('Text-to-speech failed:', e));
 	}
 
@@ -917,7 +951,7 @@
 		}
 		if (!hasNoModifiers(event)) return;
 		if (event.key === 'F2') handleVoiceCaptureKey(event);
-		else if (event.key === 'F3') handleReadAloudKey(event);
+		else if (event.key === 'F3') void handleReadAloudKey(event);
 		else if (event.key === 'F4') handleDumpCommandsKey(event);
 	}
 

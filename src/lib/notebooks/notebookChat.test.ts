@@ -6,6 +6,8 @@ const m = vi.hoisted(() => ({
 	stored: new Map<string, unknown[]>(),
 	turn: vi.fn(),
 	send: vi.fn(),
+	steer: vi.fn(),
+	running: vi.fn(),
 	changed: vi.fn()
 }));
 
@@ -27,7 +29,12 @@ vi.mock('#lib/stores/notebooks.svelte.ts', () => ({ emitNotebookChanged: m.chang
 // The turn runs in haruspex-core; `awaitCoreTurn` is where the window waits on it.
 vi.mock('#lib/stores/chat/coreDriver.ts', () => ({ awaitCoreTurn: m.turn }));
 vi.mock('#lib/ipc/rpc.ts', () => ({
-	rpc: { notebook_chat_send: m.send, chat_cancel_turn: vi.fn(async () => true) }
+	rpc: {
+		notebook_chat_send: m.send,
+		chat_steer_turn: m.steer,
+		chat_turn_running: m.running,
+		chat_cancel_turn: vi.fn(async () => true)
+	}
 }));
 
 import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
@@ -37,7 +44,9 @@ import {
 	getNotebookChat,
 	resolveNotebookCheckpoint,
 	sendNotebookChat,
+	steerNotebookChat,
 	stopNotebookChat,
+	takeReturnedNotebookChat,
 	visibleMessages
 } from './notebookChat.svelte.ts';
 
@@ -51,6 +60,10 @@ beforeEach(() => {
 	m.turn.mockResolvedValue('Done.');
 	m.send.mockReset();
 	m.send.mockResolvedValue({ conversationId: 'c', turnId: 't1' });
+	m.steer.mockReset();
+	m.steer.mockResolvedValue(true);
+	m.running.mockReset();
+	m.running.mockResolvedValue(false);
 	m.changed.mockReset();
 });
 
@@ -246,5 +259,201 @@ describe('notebook chat mid-turn checkpoints', () => {
 		stopNotebookChat(id2);
 		await turn2;
 		expect(getNotebookChat(id2).checkpoint).toBeNull();
+	});
+});
+
+describe('steerNotebookChat', () => {
+	/** A turn that runs until told how it ends, and what core says of it meanwhile. */
+	function heldTurn() {
+		let opts!: AwaitCoreTurnOptions;
+		let end!: { resolve: (answer: string) => void; reject: (e: unknown) => void };
+		m.turn.mockImplementationOnce(async (o: AwaitCoreTurnOptions) => {
+			opts = o;
+			const ended = new Promise<string>((resolve, reject) => (end = { resolve, reject }));
+			await o.startTurn();
+			return ended;
+		});
+		return {
+			answer: (text: string) => end.resolve(text),
+			fail: (e: unknown) => end.reject(e),
+			took: (count: number) => opts.onSteeringTaken?.(count),
+			running: () => vi.waitFor(() => expect(m.send).toHaveBeenCalled())
+		};
+	}
+	const texts = (id: string) => getNotebookChat(id).messages.map((x) => x.content);
+	const waiting = (id: string) =>
+		getNotebookChat(id)
+			.messages.filter((x) => x.waiting)
+			.map((x) => x.content);
+	const sent = () => m.send.mock.calls.map(([args]) => args.content as string);
+	const idle = (id: string) => vi.waitFor(() => expect(getNotebookChat(id).busy).toBe(false));
+
+	/** The turns after a held one: core has them, and they answer at once. */
+	beforeEach(() => {
+		m.turn.mockImplementation(async (o: AwaitCoreTurnOptions) => {
+			await o.startTurn();
+			return 'Done.';
+		});
+	});
+
+	it('gives the message to the running turn, and keeps it once the turn took it', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'Organize this');
+		await turn.running();
+		expect(await steerNotebookChat(id, 'Skip the prices')).toBe(true);
+		expect(m.steer).toHaveBeenCalledWith({
+			conversationId: `notebook-${id}`,
+			message: 'Skip the prices'
+		});
+		expect(waiting(id)).toEqual(['Skip the prices']);
+
+		turn.took(1);
+		expect(waiting(id)).toEqual([]);
+		turn.answer('Organized.');
+		await first;
+		expect(texts(id)).toEqual(['Organize this', 'Skip the prices', 'Organized.']);
+		// Core saves the first message and the answer, but not this one.
+		await vi.waitFor(() =>
+			expect(m.stored.get(`notebook-${id}`)).toEqual([{ role: 'user', content: 'Skip the prices' }])
+		);
+		expect(sent()).toEqual(['Organize this']);
+	});
+
+	it('takes only as many as the turn did, oldest first', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		await steerNotebookChat(id, 'one');
+		await steerNotebookChat(id, 'two');
+		turn.took(1);
+		expect(waiting(id)).toEqual(['two']);
+		turn.answer('Done.');
+		await first;
+		await idle(id);
+		expect(texts(id)).toEqual(['go', 'one', 'Done.', 'two', 'Done.']);
+	});
+
+	it('sends a refused message as a new one when the turn has ended', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		m.steer.mockResolvedValueOnce(false);
+		await steerNotebookChat(id, 'And a total row');
+		expect(sent()).toEqual(['go']);
+		turn.answer('First.');
+		await first;
+		await idle(id);
+		expect(sent()).toEqual(['go', 'And a total row']);
+		expect(texts(id)).toEqual(['go', 'First.', 'And a total row', 'Done.']);
+	});
+
+	it('sends what core took but gave to no model call, after the answer is saved', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		await steerNotebookChat(id, 'one');
+		await steerNotebookChat(id, 'two');
+		const sentWhenAsked: string[][] = [];
+		m.running.mockImplementation(async () => sentWhenAsked.push(sent()) === 1);
+		turn.answer('First.');
+		await first;
+		await idle(id);
+		// Still saving at the first look: only the second lets the next one go.
+		expect(sentWhenAsked).toEqual([['go'], ['go']]);
+		expect(m.running).toHaveBeenCalledWith({ conversationId: `notebook-${id}`, turnId: 't1' });
+		expect(sent()).toEqual(['go', 'one\n\ntwo']);
+	});
+
+	it('gives it back for the box when the turn is stopped or fails', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const id = nextId();
+		for (const stopped of [true, false]) {
+			const turn = heldTurn();
+			const first = sendNotebookChat(id, 'go');
+			await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(stopped ? 1 : 2));
+			await steerNotebookChat(id, 'Wait');
+			if (stopped) stopNotebookChat(id);
+			turn.fail(new Error('no more'));
+			await first;
+			expect(getNotebookChat(id).busy).toBe(false);
+			expect(waiting(id)).toEqual([]);
+			expect(takeReturnedNotebookChat(id)).toEqual(['Wait']);
+			expect(getNotebookChat(id).returned).toEqual([]);
+		}
+		expect(sent()).toEqual(['go', 'go']);
+		warn.mockRestore();
+	});
+
+	it('waits for core to have the turn, which refuses words before that', async () => {
+		const id = nextId();
+		let ack!: (v: { conversationId: string; turnId: string }) => void;
+		m.send.mockImplementationOnce(() => new Promise((r) => (ack = r)));
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		const steered = steerNotebookChat(id, 'Early');
+		await Promise.resolve();
+		expect(m.steer).not.toHaveBeenCalled();
+		ack({ conversationId: 'c', turnId: 't1' });
+		await steered;
+		expect(m.steer).toHaveBeenCalledTimes(1);
+		turn.took(1);
+		turn.answer('Done.');
+		await first;
+		expect(texts(id)).toEqual(['go', 'Early', 'Done.']);
+	});
+
+	it('gives it back when the turn never started, and tells core nothing', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const id = nextId();
+		let refuse!: (e: unknown) => void;
+		m.send.mockImplementationOnce(() => new Promise((_, r) => (refuse = r)));
+		heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await vi.waitFor(() => expect(m.send).toHaveBeenCalled());
+		const steered = steerNotebookChat(id, 'Early');
+		refuse(new Error('no server'));
+		await Promise.all([first, steered]);
+		expect(m.steer).not.toHaveBeenCalled();
+		expect(getNotebookChat(id).returned).toEqual(['Early']);
+		expect(getNotebookChat(id).error).toBe('no server');
+		warn.mockRestore();
+	});
+
+	it('answers a checkpoint with it, and shows it in the thread', async () => {
+		const id = nextId();
+		let decision: unknown = null;
+		m.turn.mockImplementationOnce(async () => {
+			decision = await promptSessionCheckpoint(`notebook-${id}`, {
+				kind: 'step_limit',
+				stepsTaken: 25,
+				stepBudget: 25,
+				stepIncrement: 25
+			});
+			return 'Organized.';
+		});
+		const turn = sendNotebookChat(id, 'organize');
+		await vi.waitFor(() => expect(getNotebookChat(id).checkpoint).not.toBeNull());
+		await steerNotebookChat(id, 'Skip archived cards');
+		await turn;
+		expect(decision).toEqual({ action: 'continue', steering: { text: 'Skip archived cards' } });
+		expect(m.steer).not.toHaveBeenCalled();
+		expect(texts(id)).toEqual(['organize', 'Skip archived cards', 'Organized.']);
+		expect(m.stored.get(`notebook-${id}`)).toEqual([
+			{ role: 'user', content: 'Skip archived cards' }
+		]);
+	});
+
+	it('sends a new message when no turn runs, and nothing for a blank one', async () => {
+		const id = nextId();
+		expect(await steerNotebookChat(id, 'Hello')).toBe(true);
+		expect(texts(id)).toEqual(['Hello', 'Done.']);
+		expect(await steerNotebookChat(id, '  ')).toBe(false);
+		expect(sent()).toEqual(['Hello']);
+		expect(m.steer).not.toHaveBeenCalled();
 	});
 });

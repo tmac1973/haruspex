@@ -7,11 +7,13 @@ description: Talking to the assistant instead of typing, push-to-talk, dictating
 
 Haruspex turns speech into text with Cohere Nano, a small speech model that runs on your computer's processor. Nothing you say leaves it. The first time, the model is downloaded (about 470 MB).
 
-Voice input works in the Chat tab, the Shell tab's assistant sidebar and the Code tab.
+Voice input works in the Chat tab, the Shell tab's assistant sidebar, the Code tab and a notebook's chat, the panel beside it in the Notebooks tab.
 
 ## Talk instead of typing: push-to-talk
 
 Hold the microphone button, or hold `F2`, and speak. Let go and what you said is sent as a message. On the button, press `Esc` or move the pointer off it to throw the recording away.
+
+In the Notebooks tab, open a notebook first. `F2` and `Shift + F2` show its chat if it is hidden. If the chat can't take a message yet, because it is still reading a document you dropped on it or the notebook is on another computer whose agent is working, what you said stays in the box.
 
 ## Talk from a browser
 
@@ -29,7 +31,7 @@ While it listens the button has a glowing ring, which spins while a phrase is be
 
 ## When it stops or pauses by itself
 
-- It stops when you switch tab, conversation, or Code or Shell session, so text never lands in the wrong box.
+- It stops when you switch tab, conversation, notebook, or Code or Shell session, so text never lands in the wrong box.
 - It stops after 5 minutes without speech, and when the microphone is unplugged or the computer's sound stops working. A message says so. On Linux it may go on instead when the microphone is unplugged: with another microphone that is connected, or, while another program plays sound, by waiting until you plug one in.
 - It pauses while an answer is read aloud, or audio or video plays in the page, so it doesn't type out what the speakers say. It carries on afterwards.
 

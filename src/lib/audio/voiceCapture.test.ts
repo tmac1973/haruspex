@@ -58,6 +58,7 @@ import {
 	isPagePlaying,
 	releaseConversation,
 	registerDictationTarget,
+	sayInto,
 	toggleListeningFor,
 	getVoiceCaptureStatus,
 	isListeningOwner,
@@ -328,10 +329,16 @@ describe('Shift+F2 and in-page audio', () => {
 		const offA = registerDictationTarget(Symbol('a'), {
 			surface: 'code',
 			key: () => 's1',
-			target: a
+			target: a,
+			say: () => {}
 		});
 		const tokenB = Symbol('b');
-		const offB = registerDictationTarget(tokenB, { surface: 'code', key: () => 's2', target: b });
+		const offB = registerDictationTarget(tokenB, {
+			surface: 'code',
+			key: () => 's2',
+			target: b,
+			say: () => {}
+		});
 		await toggleListeningFor('code', 's2');
 		expect(isListeningOwner(tokenB)).toBe(true);
 		await fire({ type: 'Phrase', seq: 1, text: 'For s2.' });
@@ -355,11 +362,28 @@ describe('Shift+F2 and in-page audio', () => {
 		const off = registerDictationTarget(Symbol('c'), {
 			surface: 'chat',
 			key: () => undefined,
-			target: fakeTarget()
+			target: fakeTarget(),
+			say: () => {}
 		});
 		off();
 		await toggleListeningFor('chat');
 		expect(called('voice_listen_start')).toHaveLength(0);
+	});
+
+	it('gives what F2 heard to the shown notebook’s composer, and says when it has none', () => {
+		const said: string[] = [];
+		const off = registerDictationTarget(Symbol('n'), {
+			surface: 'notebook',
+			key: () => 'n1',
+			target: fakeTarget(),
+			say: (text) => said.push(text)
+		});
+		expect(sayInto('notebook', 'n1', 'Add a card.')).toBe(true);
+		expect(sayInto('notebook', 'n2', 'Not here.')).toBe(false);
+		expect(sayInto('code', 'n1', 'Nor here.')).toBe(false);
+		off();
+		expect(sayInto('notebook', 'n1', 'Gone.')).toBe(false);
+		expect(said).toEqual(['Add a card.']);
 	});
 
 	it('holds listening while page audio plays, and lets go when it ends', async () => {
@@ -421,7 +445,8 @@ describe('while a spoken conversation has the microphone', () => {
 		const unregister = registerDictationTarget(Symbol('mic'), {
 			surface: 'chat',
 			key: () => 'c',
-			target
+			target,
+			say: () => {}
 		});
 		await startVoiceCapture();
 		expect(await stopAndTranscribe()).toBeNull();

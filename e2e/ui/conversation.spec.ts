@@ -1,21 +1,9 @@
-import { test, expect } from './fixtures';
+import { test, expect, callsOf, emit } from './fixtures';
 import type { Page } from '@playwright/test';
 
-/** Send the page an event as Rust would. */
-const emit = (app: Page, event: string, payload: object) =>
-	app.evaluate(
-		([event, payload]) => {
-			type Invoke = (cmd: string, args: object) => Promise<unknown>;
-			const { invoke } = (window as never as { __TAURI_INTERNALS__: { invoke: Invoke } })
-				.__TAURI_INTERNALS__;
-			return invoke('plugin:event|emit', { event, payload });
-		},
-		[event, payload] as const
-	);
 const engine = (app: Page, event: object) =>
 	emit(app, 'voice://conversation', { session: 1, ...event });
-const calls = (app: Page, cmd: string) =>
-	app.evaluate((cmd) => window.__e2e!.calls.filter((c) => c.cmd === cmd).length, cmd);
+const calls = async (app: Page, cmd: string) => (await callsOf(app, cmd)).length;
 
 test.beforeEach(async ({ app }) => {
 	await app.getByRole('tab', { name: 'Chat', exact: true }).click();

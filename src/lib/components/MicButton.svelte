@@ -29,7 +29,7 @@
 		dictation?: DictationTarget;
 		/** The conversation or session the composer is for; listening stops when it changes. */
 		contextKey?: string;
-		/** Which tab's composer this is, so Shift+F2 can start listening into it. */
+		/** Which tab's composer this is, so F2 and Shift+F2 can find it. */
 		surface?: DictationSurface;
 		/** What a spoken conversation from here talks to, asked for as it starts; without it the menu has none. */
 		conversationTarget?: () => ConversationTarget;
@@ -170,7 +170,8 @@
 			unregister = registerDictationTarget(ownerToken, {
 				surface,
 				key: () => contextKey,
-				target: dictation
+				target: dictation,
+				say: (text) => onTranscription(text)
 			});
 		}
 	});

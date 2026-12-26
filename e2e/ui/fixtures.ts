@@ -78,4 +78,23 @@ export const test = base.extend<{ app: Page; settings: Record<string, unknown> }
 	}
 });
 
+/** Send the page an event as Rust would. */
+export const emit = (app: Page, event: string, payload: object) =>
+	app.evaluate(
+		([event, payload]) => {
+			type Invoke = (cmd: string, args: object) => Promise<unknown>;
+			const { invoke } = (window as never as { __TAURI_INTERNALS__: { invoke: Invoke } })
+				.__TAURI_INTERNALS__;
+			return invoke('plugin:event|emit', { event, payload });
+		},
+		[event, payload] as const
+	);
+
+/** The arguments of each call the page made to an IPC command. */
+export const callsOf = (app: Page, cmd: string) =>
+	app.evaluate(
+		(cmd) => window.__e2e!.calls.filter((c) => c.cmd === cmd).map((c) => c.args ?? {}),
+		cmd
+	);
+
 export { expect };
