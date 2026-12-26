@@ -1527,18 +1527,24 @@ fn words_said_over_a_reply_in_a_real_room_arrive() {
     assert!(!real.room.engine.taking_turns);
 }
 
-/// Plays a reply after a second of quiet, with the real canceller. The
-/// microphone hears it from `echo_from` on, in a room that rings for `ring_ms`,
-/// and `clip` from `clip_at` on. Gives what came of it in `seconds`.
-fn reply_heard_from(
-    (echo_from, ring_ms): (usize, usize),
+/// Plays a reply after a second of quiet, with the real canceller, to a person
+/// whose usual voice is at -20 dB. The microphone hears what `air` makes of what
+/// was played, and `clip` from `clip_at` on. Gives what came of it in `seconds`.
+fn reply_heard_through(
+    mut air: impl FnMut(&[f32], std::ops::Range<usize>) -> Vec<f32>,
     (clip, clip_at): (&[f32], usize),
     read: fn(&[u8]) -> String,
     seconds: usize,
 ) -> Vec<String> {
     let mut real = RealRoom::new(Box::new(EchoCanceller::new()), read);
     real.room.judge_says(Ok(0.1));
-    let mut air = test_room::Room::ringing(100, ring_ms);
+    let usual = Voiced {
+        at: 0,
+        mic: 0.01,
+        clean: 0.01,
+        sure: true,
+    };
+    real.room.engine.self_echo.learn_voice(&[usual]);
     let reply = [vec![0.0; SECOND], test_room::speech(20, 110.0, 1)].concat();
     let mut results = vec![];
     for block in reply[..seconds * SECOND].as_chunks::<160>().0 {
@@ -1547,12 +1553,7 @@ fn reply_heard_from(
             real.start_reply();
         }
         real.play(block);
-        let speakers = if from < echo_from {
-            &[]
-        } else {
-            &real.played[..]
-        };
-        let mut mic = air.hear(speakers, from..from + 160);
+        let mut mic = air(&real.played, from..from + 160);
         if from >= clip_at {
             let person = clip.iter().skip(from - clip_at);
             mic.iter_mut().zip(person).for_each(|(m, c)| *m += c);
@@ -1572,8 +1573,11 @@ fn an_echo_that_begins_during_a_reply_is_its_own() {
     // As when headphones come off, and the sound stays on the same output.
     let results = |begins: f32, ring_ms| {
         let from = (begins * SECOND as f32) as usize / 160 * 160;
-        let seconds = begins as usize + 6;
-        reply_heard_from((from, ring_ms), (&[], 0), |_| "words".into(), seconds)
+        let mut room = test_room::Room::ringing(100, ring_ms);
+        let air = |played: &[f32], at: std::ops::Range<usize>| {
+            room.hear(if at.start < from { &[] } else { played }, at)
+        };
+        reply_heard_through(air, (&[], 0), |_| "words".into(), begins as usize + 6)
     };
     for begins in [4.0, 6.1, 9.3, 12.5] {
         let results = results(begins, 150);
@@ -1591,12 +1595,30 @@ fn an_echo_that_begins_during_a_reply_is_its_own() {
 }
 
 #[test]
+fn an_echo_that_takes_another_way_is_its_own() {
+    // As when somebody moves, and the canceller has to learn the room again.
+    for (delay, moves) in [(20, 4.0f32), (20, 11.1), (30, 9.3), (40, 9.3), (60, 9.3)] {
+        let from = (moves * SECOND as f32) as usize / 160 * 160;
+        let mut rooms = [100, delay].map(|delay| test_room::Room::ringing(delay, 150));
+        let air = |played: &[f32], at: std::ops::Range<usize>| {
+            rooms[usize::from(at.start >= from)].hear(played, at)
+        };
+        let seconds = moves as usize + 6;
+        let results = reply_heard_through(air, (&[], 0), |_| "words".into(), seconds);
+        let own = results.iter().any(|r| r == "own voice");
+        let words = results.iter().any(|r| r.starts_with("words"));
+        assert!(own && !words, "{delay} ms from {moves} s: {results:?}");
+    }
+}
+
+#[test]
 fn on_headphones_a_person_is_no_echo() {
     for (words, wav, _) in test_room::CLIPS {
         let clip = test_room::samples(wav);
         for at in [4, 8] {
             let said = (&clip[..], at * SECOND);
-            let results = reply_heard_from((usize::MAX, 150), said, recognise, at + 8);
+            let mut room = test_room::Room::ringing(100, 150);
+            let results = reply_heard_through(|_, at| room.hear(&[], at), said, recognise, at + 8);
             assert_eq!(results, [format!("{words} (interrupts)")]);
         }
     }
