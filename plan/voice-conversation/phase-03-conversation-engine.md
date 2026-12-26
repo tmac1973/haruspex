@@ -61,20 +61,29 @@ That lasts until 15% of the last 5 s of speech was heard, so it doesn't end by i
 during a reply: when headphones come off with the same output, or speakers are turned up. The bare
 microphone then hands Haruspex its own words, up to five phrases in a row. So an utterance that opens over
 speech is compared with what was played (`alike.rs`). An echo is the same sound a moment later; a person
-isn't. A match of 8 or more makes it the engine's own, and the canceller has to prove itself again. A
-person stayed under 8, and an echo mostly got 9 to 24. An echo that nothing takes out rings on past the
-stop, so up to 19 voiced frames after it still count as one here.
+isn't. A match of 9 or more makes it the engine's own, and the canceller has to prove itself again. An echo
+that nothing takes out rings on past the stop, so up to 19 voiced frames after it still count as one here.
 
 The five recordings with the echo let in from 24 moments of a reply on, 2 to 20 s after it began:
 
 | Of 120 replays | Without the comparison | With it |
 | --- | --- | --- |
-| Its own words came back | 120 | 17 |
-| Phrases of its own | 283 | 17 |
+| Its own words came back | 120 | 24 |
+| Phrases of its own | 283 | 24 |
 | Took turns | 89 | 15 |
 
-What is left is one phrase at most each time: the first, when it scores under 8. A limit of 7 leaves 14, but
-loses 4 more of 180 phrases said on headphones; 8 loses none.
+What is left is one phrase at most each time: the first, when it scores under the limit. A person can score
+as high by chance, and is then dismissed on headphones, unless they go on for 20 voiced frames after the
+stop. So the limit weighs a rare fault against a common use. The last two columns are 61 phrases of real and
+generated voices, each against 30 moments of a reply, and the 32 of them that last 0.64 s or less:
+
+| Limit | Replays with a phrase of its own | A person's phrases | Short ones |
+| --- | --- | --- | --- |
+| 8 | 17 of 120 | 2.2% | 3.0% |
+| 9 | 24 of 120 | 0.4% | 0.7% |
+| 10 | 31 of 120 | 0.2% | 0.4% |
+
+Asking for a match in both halves of the last 512 ms instead loses more echoes for the same gain.
 
 Nine pauses of 0 to 4 s, at the start or in the middle, on each of the five recordings; then the same with
 four phrases said over each, written down by Nano:

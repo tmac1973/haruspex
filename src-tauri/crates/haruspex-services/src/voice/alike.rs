@@ -91,7 +91,7 @@ mod tests {
         let played = speech(10, 110.0, 1);
         for delay in [0, 40, 250, 450] {
             let scores = scores(&through_room(&played, delay), &played);
-            assert!(scores.iter().all(|s| *s > 9.0), "{delay} ms: {scores:?}");
+            assert!(scores.iter().all(|s| *s >= 9.0), "{delay} ms: {scores:?}");
         }
         // Later than an echo comes.
         let scores = scores(&through_room(&played, 700), &played);
@@ -103,18 +103,18 @@ mod tests {
         let played = speech(10, 110.0, 1);
         for (words, wav, _) in test_room::CLIPS {
             let scores = scores(&test_room::samples(wav), &played);
-            assert!(scores.iter().all(|s| *s < 8.0), "{words}: {scores:?}");
+            assert!(scores.iter().all(|s| *s < 9.0), "{words}: {scores:?}");
         }
         // Not even with the same voice.
         let other = scores(&speech(10, 110.0, 2), &played);
-        assert!(other.iter().all(|s| *s < 8.0), "{other:?}");
+        assert!(other.iter().all(|s| *s < 9.0), "{other:?}");
     }
 
     #[test]
     fn nothing_is_like_silence() {
         let (nothing, voice) = (vec![0.0; 5 * PLAYED], speech(5, 110.0, 1));
         for (heard, played) in [(&nothing, &voice), (&voice, &nothing), (&nothing, &nothing)] {
-            assert!(scores(heard, played).iter().all(|s| *s < 8.0));
+            assert!(scores(heard, played).iter().all(|s| *s < 9.0));
         }
     }
 }

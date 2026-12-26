@@ -46,9 +46,9 @@ const HOLD_TAIL: i64 = 400 * MS;
 /// The most audio that may wait for the conversation, in seconds. What comes
 /// after that is dropped.
 const MOST_WAITING: u32 = 2;
-/// The microphone hears the speech from this score on; see [`Ears::alike`]. On
-/// recordings a person stayed under 8, and an echo mostly got 9 to 24.
-const ALIKE: f32 = 8.0;
+/// The microphone hears the speech from this score on; see [`Ears::alike`]. Of
+/// recorded echoes 86% get it, and of a person's phrases 0.4%: over 8, 2.2% do.
+const ALIKE: f32 = 9.0;
 /// How many frames longer an echo sounds like a voice while nothing takes it out
 /// (160 ms).
 const RINGS_ON: usize = 10;
