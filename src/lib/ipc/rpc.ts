@@ -165,6 +165,8 @@ import type { McpIdArgs } from '#lib/ipc/gen/McpIdArgs.ts';
 import type { McpInstallAddonArgs } from '#lib/ipc/gen/McpInstallAddonArgs.ts';
 import type { McpListToolsArgs } from '#lib/ipc/gen/McpListToolsArgs.ts';
 import type { McpProbeCompanionArgs } from '#lib/ipc/gen/McpProbeCompanionArgs.ts';
+import type { McpQuestionNextArgs } from '#lib/ipc/gen/McpQuestionNextArgs.ts';
+import type { McpQuestionStep } from '#lib/ipc/gen/McpQuestionStep.ts';
 import type { McpRunSetupCommandArgs } from '#lib/ipc/gen/McpRunSetupCommandArgs.ts';
 import type { McpServerIdArgs } from '#lib/ipc/gen/McpServerIdArgs.ts';
 import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
@@ -783,6 +785,9 @@ export const rpc = {
 	},
 	mcp_probe_companion(args: McpProbeCompanionArgs): Promise<CompanionStatus> {
 		return callRpc<CompanionStatus>(IPC.mcp_probe_companion, { ...args });
+	},
+	mcp_question_next(args: McpQuestionNextArgs): Promise<McpQuestionStep> {
+		return callRpc<McpQuestionStep>(IPC.mcp_question_next, { ...args });
 	},
 	mcp_remote_sign_in(args: McpConfigProxyArgs): Promise<void> {
 		return callRpc<void>(IPC.mcp_remote_sign_in, { ...args });

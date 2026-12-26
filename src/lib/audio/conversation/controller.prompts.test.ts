@@ -1281,6 +1281,20 @@ describe('a question', () => {
 		}
 	);
 
+	it('says which MCP server asks, and takes words without their full stop', async () => {
+		await question({ question: 'Which project?', options: [], askedBy: 'Tracker' });
+		expect(io.reads()).toEqual(['Tracker asks:', 'Which project?']);
+		await io.hears('Haruspex.');
+		expect(answers).toEqual([{ kind: 'freeText', text: 'Haruspex' }]);
+	});
+
+	it('can be turned down when it is an MCP server that asks', async () => {
+		await question({ askedBy: 'Tracker', decline: "Don't answer" });
+		io.reads();
+		await io.hears("Don't answer.");
+		expect(answers).toEqual([picks("Don't answer")]);
+	});
+
 	it('is cut between two sentences when it has several', async () => {
 		const start = `I found ${'one more '.repeat(8)}file.`;
 		const asked = `${start} It is old. ${'Its name is long. '.repeat(5)}Shall I keep it?`;

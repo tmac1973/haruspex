@@ -15,6 +15,9 @@
 //                     a version we do not support
 //   mrtr              tools/call returns input_required, then completes once the
 //                     matching inputResponses come back
+//   mrtr-strict       the same with a form of two fields, and only for a call that
+//                     declares the elicitation capability, as the official SDKs do
+//   never-answers     tools/call is never answered; a cancelled one is logged
 //   legacy-elicit     legacy era, and tools/call provokes a server-initiated
 //                     elicitation/create
 //
@@ -32,6 +35,17 @@ const ELICIT_PARAMS = {
 		required: ['project']
 	}
 };
+
+const ELICIT_TWO = {
+	message: 'Where to?',
+	requestedSchema: {
+		type: 'object',
+		properties: { project: { type: 'string' }, branch: { type: 'string' } },
+		required: ['project']
+	}
+};
+
+const CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
 
 const MODERN = '2026-07-28';
 const LEGACY = '2025-11-25';
@@ -137,12 +151,21 @@ function onCallTool(id, params) {
 		});
 		return;
 	}
-	if (mode === 'mrtr') {
+	if (mode === 'never-answers') return;
+	if (mode === 'mrtr-strict' && !params._meta?.[CAPABILITIES]?.elicitation?.form) {
+		return fail(id, -32021, 'Client did not declare the form elicitation capability', {
+			requiredCapabilities: { elicitation: { form: {} } }
+		});
+	}
+	if (mode === 'mrtr' || mode === 'mrtr-strict') {
 		if (!sawInputResponses) {
 			return reply(id, {
 				resultType: 'input_required',
 				inputRequests: {
-					q1: { method: 'elicitation/create', params: ELICIT_PARAMS }
+					q1: {
+						method: 'elicitation/create',
+						params: mode === 'mrtr-strict' ? ELICIT_TWO : ELICIT_PARAMS
+					}
 				},
 				requestState: 'opaque-state-1'
 			});
@@ -171,6 +194,10 @@ function handle(message) {
 			fail(pendingCallId, -32603, `elicitation refused: ${JSON.stringify(message.error)}`);
 			pendingCallId = null;
 		}
+		return;
+	}
+	if (method === 'notifications/cancelled') {
+		process.stderr.write('fixture: call cancelled\n');
 		return;
 	}
 	if (id === undefined) return; // a notification; nothing here needs one

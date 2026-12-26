@@ -9,4 +9,8 @@ modelImages?: Array<{ label: string; dataUrl: string }>,
 /**
  * The background task the tool started: its card goes on the step.
  */
-task?: StepTask | null, };
+task?: StepTask | null, 
+/**
+ * The user closed a question the tool asked, which stops the turn.
+ */
+stopTurn?: boolean | null, };

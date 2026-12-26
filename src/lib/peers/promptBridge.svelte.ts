@@ -136,6 +136,8 @@ const HANDLERS: Partial<Record<Prompt['kind'], (a: Ask) => Promise<void>>> = {
 			...(d.body ? { body: str(d.body) } : {}),
 			options: (d.options as UserQuestionOption[] | undefined) ?? [],
 			allowMultiple: d.allowMultiple === true,
+			...(d.askedBy ? { askedBy: str(d.askedBy) } : {}),
+			...(d.decline ? { decline: str(d.decline) } : {}),
 			origin
 		};
 		// Cancelled here, or answered there: it stays that computer's to answer.

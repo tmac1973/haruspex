@@ -17,4 +17,8 @@ key: string,
 /**
  * The request method, when it can be read off the payload.
  */
-method: string | null, payload: unknown, };
+method: string | null, payload: unknown, 
+/**
+ * A form's fields in the server's order, which `payload` doesn't keep.
+ */
+fieldOrder: Array<string>, };

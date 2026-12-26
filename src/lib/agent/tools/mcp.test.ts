@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
+import type { McpQuestionStep } from '#lib/ipc/gen/McpQuestionStep.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { setMcpServers } from '#lib/stores/settings.ts';
 import { mcpToolName, parseMcpToolName } from './_mcpNames';
@@ -11,7 +12,6 @@ import {
 	registeredMcpToolNames,
 	MAX_MRTR_ROUNDS,
 	MCP_RESULT_MAX_BYTES,
-	elicitationMessage,
 	formatContent,
 	imageDataUrl,
 	setToolFailureHook
@@ -425,44 +425,69 @@ describe('multi round-trip requests', () => {
 		}
 	});
 
+	const REQUEST = {
+		key: 'q1',
+		method: 'elicitation/create',
+		payload: { method: 'elicitation/create', params: { message: 'Which project?' } },
+		fieldOrder: ['project']
+	};
+	const ACCEPTED = { action: 'accept', content: { project: 'haruspex' } };
+
 	function inputRequired(state: string): McpCallOutcome {
-		return {
-			type: 'inputRequired',
-			requests: [
-				{
-					key: 'q1',
-					method: 'elicitation/create',
-					payload: { method: 'elicitation/create', params: { message: 'Which project?' } }
-				}
-			],
-			requestState: state
-		};
+		return { type: 'inputRequired', requests: [REQUEST], requestState: state };
 	}
 
-	it('asks the user and retries with the answer', async () => {
+	/** What core answers `mcp_question_next` with, given the answers so far. */
+	type Next = (answers: string[]) => McpQuestionStep;
+	const asked = (question: string, more: Record<string, unknown> = {}): McpQuestionStep => ({
+		type: 'ask',
+		question: { session_id: '', question, options: [], asked_by: 'One', ...more }
+	});
+	const oneQuestion: Next = (answers) =>
+		answers.length === 0 ? asked('Which project?') : { type: 'done', response: ACCEPTED };
+
+	/** The server's replies in turn, the last one again and again, and core's steps. */
+	function serve(outcomes: McpCallOutcome[], next: Next = oneQuestion) {
 		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
-		vi.mocked(invoke)
-			.mockResolvedValueOnce(inputRequired('state-1'))
-			.mockResolvedValueOnce(complete('done'));
+		let round = 0;
+		vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+			if (cmd === 'mcp_call_tool') return outcomes[Math.min(round++, outcomes.length - 1)];
+			if (cmd === 'mcp_question_next') return next([...(args as { answers: string[] }).answers]);
+			throw new Error(`unexpected ${cmd}`);
+		});
+	}
+	const sent = (command: string) =>
+		vi
+			.mocked(invoke)
+			.mock.calls.filter(([cmd]) => cmd === command)
+			.map(([, args]) => args as Record<string, unknown>);
+	const plan = (over: Parameters<typeof ctx>[0]) => executeTool('mcp__srv-1__plan', {}, ctx(over));
 
+	it('asks the user and retries with the answer', async () => {
+		serve([inputRequired('state-1'), complete('done')]);
 		const askUser = vi.fn().mockResolvedValue({ kind: 'freeText', text: 'haruspex' });
-		const out = await executeTool('mcp__srv-1__plan', {}, ctx({ interactive: true, askUser }));
+		const out = await plan({ interactive: true, askUser });
 
-		expect(askUser).toHaveBeenCalledWith({ question: 'Which project?', options: [] }, undefined);
-		expect(vi.mocked(invoke).mock.calls[1][1]).toMatchObject({
+		expect(askUser).toHaveBeenCalledTimes(1);
+		expect(askUser.mock.calls[0][0]).toMatchObject({ question: 'Which project?', askedBy: 'One' });
+		expect(sent('mcp_question_next').at(-1)).toEqual({
+			request: REQUEST,
+			server: 'One',
+			answers: ['haruspex']
+		});
+		const calls = sent('mcp_call_tool');
+		expect(calls.map((c) => c.canAsk)).toEqual([true, true]);
+		expect(calls[1]).toMatchObject({
 			requestState: 'state-1',
-			inputResponses: { q1: { action: 'accept', content: { text: 'haruspex' } } }
+			inputResponses: { q1: ACCEPTED }
 		});
 		expect(out.result).toBe('done');
 	});
 
 	/** Run the asking tool as a turn this window started, up to its question. */
-	async function askedHere(over: Parameters<typeof ctx>[0]) {
-		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
-		vi.mocked(invoke)
-			.mockResolvedValueOnce(inputRequired('state-1'))
-			.mockResolvedValueOnce(complete('done'));
-		const run = executeTool('mcp__srv-1__plan', {}, ctx(over));
+	async function askedHere(over: Parameters<typeof ctx>[0], next?: Next) {
+		serve([inputRequired('state-1'), complete('done')], next);
+		const run = plan(over);
 		await vi.waitFor(() => expect(getPendingQuestion()).not.toBeNull());
 		return { run, question: getPendingQuestion() };
 	}
@@ -470,80 +495,105 @@ describe('multi round-trip requests', () => {
 	it('shows the question in this window and retries with the answer', async () => {
 		const releaseSlot = vi.fn();
 		const { run, question } = await askedHere({ turnSessionId: 'chat-1', releaseSlot });
-		expect(question).toEqual({ question: 'Which project?', options: [], chatId: 'chat-1' });
+		expect(question).toEqual({
+			question: 'Which project?',
+			options: [],
+			askedBy: 'One',
+			chatId: 'chat-1'
+		});
 		expect(releaseSlot).toHaveBeenCalled();
 
 		resolveUserQuestion({ kind: 'freeText', text: 'haruspex' });
 		expect((await run).result).toBe('done');
 		expect(getPendingQuestion()).toBeNull();
-		expect(vi.mocked(invoke).mock.calls[1][1]).toMatchObject({
-			requestState: 'state-1',
-			inputResponses: { q1: { action: 'accept', content: { text: 'haruspex' } } }
-		});
+		expect(sent('mcp_call_tool')[1]).toMatchObject({ inputResponses: { q1: ACCEPTED } });
 	});
 
 	it('names the Code session that asks', async () => {
 		const { run, question } = await askedHere({ codeSessionId: 'code-1', turnSessionId: 'code-1' });
-		expect(question).toEqual({ question: 'Which project?', options: [], sessionId: 'code-1' });
+		expect(question).toMatchObject({ sessionId: 'code-1' });
+		expect(question?.chatId).toBeUndefined();
 		resolveUserQuestion({ kind: 'freeText', text: 'x' });
 		await run;
 	});
 
-	it('sends the server nothing when the user closes the question', async () => {
-		const { run } = await askedHere({ turnSessionId: 'chat-1' });
+	it('asks as many questions as core has, each with all the answers before it', async () => {
+		const colours = { options: ['Red', 'Blue'], multi_select: true, decline: "Don't answer" };
+		const { run } = await askedHere({ turnSessionId: 'chat-1' }, (answers) =>
+			answers.length === 0
+				? asked('Title:')
+				: answers.length === 1
+					? asked('Colours:', colours)
+					: { type: 'done', response: { action: 'accept', content: { answers } } }
+		);
+		resolveUserQuestion({ kind: 'freeText', text: 'Crash' });
+		await vi.waitFor(() => expect(getPendingQuestion()?.question).toBe('Colours:'));
+		expect(getPendingQuestion()).toMatchObject({
+			options: [{ label: 'Red' }, { label: 'Blue' }],
+			allowMultiple: true,
+			decline: "Don't answer",
+			chatId: 'chat-1'
+		});
+		resolveUserQuestion({ kind: 'selected', labels: ['Red', 'Blue'] });
+		await run;
+		expect(sent('mcp_call_tool')[1]).toMatchObject({
+			inputResponses: { q1: { action: 'accept', content: { answers: ['Crash', 'Red, Blue'] } } }
+		});
+	});
+
+	it('stops the turn when the user closes the question, and sends the server nothing', async () => {
+		const stopTurn = vi.fn();
+		const { run } = await askedHere({ turnSessionId: 'chat-1', stopTurn });
 		cancelUserQuestion();
 		await expect(run).rejects.toThrow('Aborted');
-		expect(invoke).toHaveBeenCalledTimes(1);
+		expect(stopTurn).toHaveBeenCalledTimes(1);
+		expect(sent('mcp_call_tool')).toHaveLength(1);
 	});
 
 	it('takes the question down when the turn stops', async () => {
 		const stop = new AbortController();
-		const { run } = await askedHere({ turnSessionId: 'chat-1', signal: stop.signal });
+		const stopTurn = vi.fn();
+		const { run } = await askedHere({ turnSessionId: 'chat-1', signal: stop.signal, stopTurn });
 		stop.abort();
 		await expect(run).rejects.toThrow('Aborted');
 		expect(getPendingQuestion()).toBeNull();
-		expect(invoke).toHaveBeenCalledTimes(1);
+		expect(stopTurn).not.toHaveBeenCalled();
+		expect(sent('mcp_call_tool')).toHaveLength(1);
+	});
+
+	it('tells the model when what the server wants is no question', async () => {
+		serve([inputRequired('state-1')], () => {
+			throw "asked for roots/list, which Haruspex doesn't offer servers.";
+		});
+		const out = await plan({ turnSessionId: 'chat-1' });
+		expect(out.result).toContain('plan asked for roots/list');
+		expect(getPendingQuestion()).toBeNull();
 	});
 
 	it('fails cleanly with nobody present rather than hanging', async () => {
 		// A scheduled or background run has no one to answer. Blocking there is
 		// the failure ask_user_question already refuses to have.
-		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
-		vi.mocked(invoke).mockResolvedValue(inputRequired('state-1'));
-		const out = await executeTool(
-			'mcp__srv-1__plan',
-			{},
-			ctx({ interactive: false, toolAllowlist: new Set(['mcp__srv-1__plan']) })
-		);
+		serve([inputRequired('state-1')]);
+		const out = await plan({
+			interactive: false,
+			toolAllowlist: new Set(['mcp__srv-1__plan'])
+		});
 		expect(out.result).toContain('nobody is available');
 		expect(getPendingQuestion()).toBeNull();
-		expect(invoke).toHaveBeenCalledTimes(1);
+		// The server was told so, and nobody made up a question from its form.
+		expect(sent('mcp_call_tool').map((c) => c.canAsk)).toEqual([false]);
+		expect(sent('mcp_question_next')).toEqual([]);
 	});
 
 	it('bounds the round trips', async () => {
 		// A server that keeps asking is broken, not interactive, and every round
 		// is another modal in front of the user.
-		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
-		vi.mocked(invoke).mockResolvedValue(inputRequired('state-n'));
+		serve([inputRequired('state-n')]);
 		const askUser = vi.fn().mockResolvedValue({ kind: 'freeText', text: 'x' });
-		const out = await executeTool('mcp__srv-1__plan', {}, ctx({ interactive: true, askUser }));
+		const out = await plan({ interactive: true, askUser });
 
-		expect(invoke).toHaveBeenCalledTimes(MAX_MRTR_ROUNDS);
+		expect(sent('mcp_call_tool')).toHaveLength(MAX_MRTR_ROUNDS);
 		expect(out.result).toContain('misbehaving');
-	});
-
-	it('reads the question out of the elicitation payload', () => {
-		expect(
-			elicitationMessage({
-				key: 'q',
-				method: 'elicitation/create',
-				payload: { params: { message: 'Which project?' } }
-			})
-		).toBe('Which project?');
-		expect(elicitationMessage({ key: 'q', method: null, payload: {} })).toBeNull();
-		expect(
-			elicitationMessage({ key: 'q', method: null, payload: { params: { message: '  ' } } })
-		).toBeNull();
 	});
 });
 

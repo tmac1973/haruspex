@@ -54,6 +54,16 @@ describe('coreQuestionRequest', () => {
 		);
 	});
 
+	it('names the MCP server that asks, and offers the way to turn it down', () => {
+		const asked = { question: 'Which?', asked_by: 'Tracker', decline: "Don't answer" };
+		expect(coreQuestionRequest(asked)).toEqual({
+			question: 'Which?',
+			options: [],
+			askedBy: 'Tracker',
+			decline: "Don't answer"
+		});
+	});
+
 	it('shows the longer text core sends under the question', () => {
 		const body = 'Open problems:\n\n- The legs float.';
 		expect(coreQuestionRequest({ question: 'Keep this model?', body }).body).toBe(body);

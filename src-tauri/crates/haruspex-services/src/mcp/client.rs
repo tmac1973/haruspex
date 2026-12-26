@@ -36,6 +36,15 @@
 //! When the ecosystem is majority-modern, retiring legacy support is deleting
 //! the fallback arm and its fixture.
 //!
+//! # Who hears that we can answer
+//!
+//! A modern server may only ask a client that declares `elicitation`, and
+//! capabilities travel with each request. So it is declared on the calls of a
+//! turn with somebody there to answer ([`McpSession::call_tool`]'s `can_ask`)
+//! and on nothing else: a job's call looks like that of a client that can't be
+//! asked, and the server falls back or refuses at once. A legacy server is
+//! told once, at the handshake, and is never told we can.
+//!
 //! # Why the MRTR loop is not here
 //!
 //! rmcp offers `call_tool`, which drives MRTR rounds itself by calling back
@@ -43,18 +52,17 @@
 //! and returns [`McpCallOutcome::InputRequired`] to its caller.
 //!
 //! The question has to reach a person, and the machinery for that already
-//! exists one layer up: `userQuestion.svelte.ts` with `UserQuestionModal`, and
-//! `ToolContext.askUser`, which already routes a question to whoever can answer
-//! it — including a remote guest rather than whoever is at this keyboard.
-//! Driving the loop down here would mean building a second path from Rust back
-//! out to that modal. Returning the question instead keeps one question path,
-//! which is the actual requirement.
+//! exists one layer up, in core's `InteractionDelegate` and the window's
+//! question dialog. Both loops (core's `tools::mcp`, the window's `mcp.ts`)
+//! read the server's form with core's `tools::mcp::elicit`.
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, ClientCapabilities, ClientConfig, Implementation,
-    InputRequest, ProtocolVersion,
+    CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult,
+    CancelledNotificationParam, ClientCapabilities, ClientConfig, ClientRequest,
+    ElicitRequestParams, ElicitationCapability, FormElicitationCapability, Implementation,
+    InputRequest, ProtocolVersion, RequestId, RequestMetaObject, ServerResult,
 };
-use rmcp::service::{NotificationContext, RunningService};
+use rmcp::service::{NotificationContext, Peer, PeerRequestOptions, RunningService, ServiceError};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, ErrorData as McpError, RoleClient,
@@ -126,7 +134,7 @@ impl ClientHandler for HaruspexClient {
     fn get_info(&self) -> ClientConfig {
         // No `sampling` or `roots` capability is declared, so a well-behaved
         // server will not ask for them at all. The refusals below are for
-        // servers that ask anyway.
+        // servers that ask anyway. `elicitation` is declared per call.
         ClientConfig::new(
             ClientCapabilities::default(),
             Implementation::new("haruspex", env!("CARGO_PKG_VERSION")),
@@ -269,20 +277,22 @@ impl McpSession {
     ///
     /// Returns [`McpCallOutcome::InputRequired`] rather than driving the MRTR
     /// retry; see the module docs. `input_responses` and `request_state` carry
-    /// the previous round's answers back.
+    /// the previous round's answers back. `can_ask` tells the server that
+    /// somebody is there to answer a question.
     pub async fn call_tool(
         &self,
         name: &str,
         arguments: Option<serde_json::Map<String, Value>>,
         input_responses: Option<std::collections::BTreeMap<String, Value>>,
         request_state: Option<String>,
+        can_ask: bool,
     ) -> Result<McpCallOutcome, String> {
         let mut params = CallToolRequestParams::new(name.to_string());
         params.arguments = arguments;
         params.input_responses = input_responses;
         params.request_state = request_state;
 
-        let reply = match self.service.call_tool_once(params.clone()).await {
+        let reply = match self.call_once(params.clone(), can_ask).await {
             // rmcp sends a tool's `x-mcp-header` arguments as `Mcp-Param-*`
             // headers from a cache it fills from `tools/list` replies, but a
             // streamed reply that the stream's end overtakes skips that cache
@@ -295,11 +305,18 @@ impl McpSession {
             Err(e) if is_param_header_mismatch(&e) => {
                 log::warn!("mcp: {name} was refused for missing parameter headers; retrying");
                 let _ = self.service.list_all_tools().await;
-                self.service.call_tool_once(params).await
+                self.call_once(params, can_ask).await
             }
             other => other,
         };
-        match reply.map_err(|e| format!("tools/call failed: {e}"))? {
+        let reply = reply.map_err(|e| {
+            if !can_ask && wants_to_ask(&e) {
+                NOBODY_TO_ASK.to_string()
+            } else {
+                format!("tools/call failed: {e}")
+            }
+        })?;
+        match reply {
             CallToolResponse::Complete(result) => Ok(McpCallOutcome::Complete {
                 content: serde_json::to_value(&result.content).unwrap_or(Value::Null),
                 structured_content: result.structured_content.clone(),
@@ -327,6 +344,43 @@ impl McpSession {
         }
     }
 
+    /// rmcp's `call_tool_once`, saying that we take questions when `can_ask`
+    /// and the server reads capabilities per request. rmcp has no such call
+    /// that also tells the server when it is dropped, hence the guard.
+    async fn call_once(
+        &self,
+        params: CallToolRequestParams,
+        can_ask: bool,
+    ) -> Result<CallToolResponse, ServiceError> {
+        if !can_ask || self.info.era != McpProtocolEra::Modern {
+            return self.service.call_tool_once(params).await;
+        }
+        let mut meta = RequestMetaObject::new();
+        meta.set_client_capabilities(asking_capabilities());
+        let handle = self
+            .service
+            .send_request_with_option(
+                ClientRequest::CallToolRequest(CallToolRequest::new(params)),
+                PeerRequestOptions::no_options().with_meta(meta),
+            )
+            .await?;
+        let mut abandoned = CancelOnDrop {
+            peer: handle.peer.clone(),
+            id: Some(handle.id.clone()),
+        };
+        let result = handle.await_response().await;
+        abandoned.id = None;
+        match result? {
+            ServerResult::CallToolResult(r) => Ok(CallToolResponse::Complete(r)),
+            ServerResult::InputRequiredResult(r) => Ok(CallToolResponse::InputRequired(r)),
+            ServerResult::CreateTaskResult(r) => Ok(CallToolResponse::Task(r)),
+            other if is_contentless(&other) => {
+                Ok(CallToolResponse::Complete(CallToolResult::default()))
+            }
+            _ => Err(ServiceError::UnexpectedResponse),
+        }
+    }
+
     /// Close the session, taking the child down with it.
     pub async fn shutdown(self) {
         if let Err(e) = self.service.cancel().await {
@@ -339,6 +393,63 @@ impl McpSession {
 /// headers its arguments call for were missing (`-32020`).
 fn is_param_header_mismatch(e: &rmcp::ServiceError) -> bool {
     matches!(e, rmcp::ServiceError::McpError(d) if d.code == rmcp::model::ErrorCode::HEADER_MISMATCH)
+}
+
+/// What a call that `can_ask` declares: forms. Not `url`, which sends the
+/// user to a page of the server's and needs a consent step of its own.
+fn asking_capabilities() -> ClientCapabilities {
+    let mut capabilities = ClientCapabilities::default();
+    capabilities.elicitation =
+        Some(ElicitationCapability::default().with_form(FormElicitationCapability::default()));
+    capabilities
+}
+
+/// What a call fails with when the server has to ask and nobody is there.
+const NOBODY_TO_ASK: &str = "it needs to ask the user something, and nobody is available to \
+     answer it here. Continue without this tool.";
+
+/// The server refused the call because it has to ask, and the call didn't
+/// declare that it may (`-32021`, which names what is missing).
+fn wants_to_ask(e: &ServiceError) -> bool {
+    let ServiceError::McpError(d) = e else {
+        return false;
+    };
+    let needs = d
+        .data
+        .as_ref()
+        .and_then(|data| data.pointer("/requiredCapabilities/elicitation"));
+    d.code == rmcp::model::ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY && needs.is_some()
+}
+
+/// A finished call that says nothing: rmcp takes one for a complete result.
+fn is_contentless(result: &ServerResult) -> bool {
+    matches!(serde_json::to_value(result), Ok(Value::Object(fields))
+        if fields.keys().all(|k| k == "_meta" || k == "resultType"))
+}
+
+/// Tells the server to stop working on a call whose caller has gone (the
+/// turn was stopped), as rmcp's own `call_tool_once` does.
+struct CancelOnDrop {
+    peer: Peer<RoleClient>,
+    /// `None` once the reply is here.
+    id: Option<RequestId>,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        let (Some(id), Ok(runtime)) = (self.id.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let peer = self.peer.clone();
+        runtime.spawn(async move {
+            let param = CancelledNotificationParam::new(
+                Some(id),
+                Some("request abandoned by the caller".into()),
+            );
+            let _ = peer.notify_cancelled(param).await;
+        });
+    }
 }
 
 /// Read back what the negotiation settled on.
@@ -397,6 +508,17 @@ fn describe_tool(tool: &rmcp::model::Tool) -> McpToolDescriptor {
 }
 
 fn describe_input_request(key: String, request: InputRequest) -> McpInputRequest {
+    // The payload's own object keys are sorted, which would ask a form's
+    // fields in the wrong order.
+    let field_order = match &request {
+        InputRequest::Elicitation(r) => match &r.params {
+            ElicitRequestParams::FormElicitationParams {
+                requested_schema, ..
+            } => requested_schema.property_order.clone().unwrap_or_default(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
     let payload = serde_json::to_value(&request).unwrap_or(Value::Null);
     let method = payload
         .get("method")
@@ -406,6 +528,7 @@ fn describe_input_request(key: String, request: InputRequest) -> McpInputRequest
         key,
         method,
         payload,
+        field_order,
     }
 }
 

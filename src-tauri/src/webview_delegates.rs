@@ -88,6 +88,9 @@ pub struct ExternalToolReply {
     /// The background task the tool started, whose card the step shows in
     /// every client and keeps when it's saved.
     pub task: Option<StepTask>,
+    /// The user closed a question the tool asked: its dialog says that stops
+    /// the turn, so the turn stops.
+    pub stop_turn: bool,
 }
 
 /// The window a request for `session_id` goes to: the session's own detached
@@ -125,6 +128,17 @@ struct PendingTool {
     window: String,
     /// Where its progress lines go: its step, when a model turn called it.
     progress: Option<StepProgress>,
+    /// Stops the turn that called it.
+    turn: CancellationToken,
+}
+
+impl PendingTool {
+    fn answer(self, reply: ExternalToolReply) {
+        if reply.stop_turn {
+            self.turn.cancel();
+        }
+        let _ = self.reply.send(reply_output(reply));
+    }
 }
 
 /// Runs tools in the Desktop WebView: emits `core://external-tool-request` to
@@ -146,7 +160,7 @@ impl WebViewExternalToolDelegate {
         let Some(pending) = self.pending.lock_or_recover().remove(request_id) else {
             return false;
         };
-        let _ = pending.reply.send(reply_output(reply));
+        pending.answer(reply);
         true
     }
 
@@ -210,6 +224,7 @@ impl WebViewExternalToolDelegate {
                 reply: tx,
                 window: window.to_string(),
                 progress: current_step_progress(),
+                turn: cancel.clone(),
             },
         );
         if let Err(e) = self
@@ -575,6 +590,27 @@ mod tests {
             assert_eq!(unattended_timeout(long), UNATTENDED_LONG_TOOL_TIMEOUT);
         }
         assert!(UNATTENDED_LONG_TOOL_TIMEOUT > UNATTENDED_TOOL_TIMEOUT);
+    }
+
+    #[test]
+    fn a_question_the_user_closed_stops_the_turn_and_a_failure_does_not() {
+        for stop_turn in [true, false] {
+            let turn = CancellationToken::new();
+            let (reply, mut answered) = oneshot::channel();
+            let pending = PendingTool {
+                reply,
+                window: "main".into(),
+                progress: None,
+                turn: turn.clone(),
+            };
+            pending.answer(ExternalToolReply {
+                content: "Aborted".into(),
+                stop_turn,
+                ..ExternalToolReply::default()
+            });
+            assert_eq!(turn.is_cancelled(), stop_turn);
+            assert_eq!(answered.try_recv().unwrap().unwrap_err(), "Aborted");
+        }
     }
 
     #[test]

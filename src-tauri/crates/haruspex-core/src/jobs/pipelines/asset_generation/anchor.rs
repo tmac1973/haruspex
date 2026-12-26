@@ -350,6 +350,7 @@ impl AnchorUser for ContextAnchorUser<'_> {
                         .collect(),
                     image: q.image.clone(),
                     body: None,
+                    ..Default::default()
                 },
                 self.ctx.cancel.clone(),
             )

@@ -229,6 +229,7 @@ impl StageAsk for RunAsk<'_> {
                         .collect(),
                     image: question.image,
                     body: question.body,
+                    ..Default::default()
                 },
                 self.ctx.cancel.clone(),
             )

@@ -1789,6 +1789,16 @@
       ]
     },
     {
+      "name": "mcp_question_next",
+      "args": "McpQuestionNextArgs",
+      "channel": null,
+      "ret": "McpQuestionStep",
+      "imports": [
+        "McpQuestionNextArgs",
+        "McpQuestionStep"
+      ]
+    },
+    {
       "name": "mcp_catalog",
       "args": null,
       "channel": null,

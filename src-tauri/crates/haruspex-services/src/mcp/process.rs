@@ -304,13 +304,14 @@ impl McpSupervisor {
         arguments: Option<serde_json::Map<String, serde_json::Value>>,
         input_responses: Option<std::collections::BTreeMap<String, serde_json::Value>>,
         request_state: Option<String>,
+        can_ask: bool,
     ) -> Result<McpCallOutcome, String> {
         let _in_flight = InFlight::start(&self.in_flight, id);
         let started = std::time::Instant::now();
         let result = self
             .session(id)
             .await?
-            .call_tool(name, arguments, input_responses, request_state)
+            .call_tool(name, arguments, input_responses, request_state, can_ask)
             .await;
         // Argument values are deliberately not logged: they carry whatever the
         // model put in them, which for these servers routinely includes
@@ -1258,7 +1259,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let sup = McpSupervisor::new(None).on_tools_changed(tx);
         sup.start(config).await.unwrap();
-        sup.call_tool("changed", "read_thing", None, None, None)
+        sup.call_tool("changed", "read_thing", None, None, None, false)
             .await
             .unwrap();
 
@@ -1281,7 +1282,7 @@ mod tests {
         };
         let sup = supervisor();
         sup.start(config).await.unwrap();
-        sup.call_tool("quiet", "read_thing", None, None, None)
+        sup.call_tool("quiet", "read_thing", None, None, None, false)
             .await
             .expect("the call succeeds whether or not anyone wants the notification");
         sup.stop("quiet").await.unwrap();
@@ -1297,7 +1298,7 @@ mod tests {
         let sup = supervisor();
         sup.start(config).await.unwrap();
         let outcome = sup
-            .call_tool("call", "read_thing", None, None, None)
+            .call_tool("call", "read_thing", None, None, None, false)
             .await
             .unwrap();
         let McpCallOutcome::Complete { content, .. } = outcome else {
@@ -1319,7 +1320,7 @@ mod tests {
         sup.start(config).await.unwrap();
 
         let first = sup
-            .call_tool("mrtr", "read_thing", None, None, None)
+            .call_tool("mrtr", "read_thing", None, None, None, false)
             .await
             .unwrap();
         let McpCallOutcome::InputRequired {
@@ -1343,7 +1344,14 @@ mod tests {
             serde_json::json!({ "action": "accept", "content": { "project": "haruspex" } }),
         )]);
         let second = sup
-            .call_tool("mrtr", "read_thing", None, Some(answers), request_state)
+            .call_tool(
+                "mrtr",
+                "read_thing",
+                None,
+                Some(answers),
+                request_state,
+                true,
+            )
             .await
             .unwrap();
         let McpCallOutcome::Complete { content, .. } = second else {
@@ -1351,6 +1359,66 @@ mod tests {
         };
         assert!(content.to_string().contains("haruspex"));
         sup.stop("mrtr").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_checks_asks_only_when_somebody_can_answer() {
+        // What the official SDKs do: no question to a client that hasn't
+        // said, with this call, that it takes one.
+        let Some(config) = era_config("strict", "mrtr-strict") else {
+            return;
+        };
+        let sup = supervisor();
+        sup.start(config).await.unwrap();
+
+        let refused = sup
+            .call_tool("strict", "read_thing", None, None, None, false)
+            .await
+            .expect_err("nobody can answer");
+        assert!(refused.contains("nobody is available"), "got {refused}");
+
+        let asked = sup
+            .call_tool("strict", "read_thing", None, None, None, true)
+            .await
+            .unwrap();
+        let McpCallOutcome::InputRequired { requests, .. } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        // Not in the order of the alphabet, which is the payload's.
+        assert_eq!(requests[0].field_order, ["project", "branch"]);
+        sup.stop("strict").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_call_dropped_while_the_server_works_is_cancelled_there() {
+        let Some(config) = era_config("slow", "never-answers") else {
+            return;
+        };
+        let sup = supervisor();
+        sup.start(config).await.unwrap();
+        for can_ask in [false, true] {
+            let before = cancels(&sup).await;
+            let call = sup.call_tool("slow", "read_thing", None, None, None, can_ask);
+            let waited = tokio::time::timeout(Duration::from_millis(300), call).await;
+            assert!(waited.is_err(), "the fixture never answers");
+            let told = async {
+                while cancels(&sup).await == before {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), told)
+                .await
+                .unwrap_or_else(|_| panic!("the server wasn't told (can_ask: {can_ask})"));
+        }
+        sup.stop("slow").await.unwrap();
+    }
+
+    /// How often the `never-answers` fixture was told to give up a call.
+    async fn cancels(sup: &McpSupervisor) -> usize {
+        let logs = sup.logs("slow").await;
+        logs.iter()
+            .filter(|l| l.contains("fixture: call cancelled"))
+            .count()
     }
 
     #[tokio::test]
@@ -1372,7 +1440,7 @@ mod tests {
 
         let result = tokio::time::timeout(
             Duration::from_secs(10),
-            sup.call_tool("elicit", "read_thing", None, None, None),
+            sup.call_tool("elicit", "read_thing", None, None, None, false),
         )
         .await
         .expect("the call must fail rather than hang");
@@ -1397,7 +1465,7 @@ mod tests {
         let sup = supervisor();
         sup.start(config).await.unwrap();
         sup.list_tools("noted").await.unwrap();
-        sup.call_tool("noted", "read_thing", None, None, None)
+        sup.call_tool("noted", "read_thing", None, None, None, false)
             .await
             .unwrap();
 
@@ -1431,7 +1499,7 @@ mod tests {
         let sup = supervisor();
         sup.start(config).await.unwrap();
         let _ = sup
-            .call_tool("failing", "read_thing", None, None, None)
+            .call_tool("failing", "read_thing", None, None, None, false)
             .await;
 
         let joined = sup.logs("failing").await.join("\n");
@@ -1452,7 +1520,7 @@ mod tests {
     async fn calling_a_server_that_is_not_connected_says_so() {
         let sup = supervisor();
         let err = sup
-            .call_tool("ghost", "read_thing", None, None, None)
+            .call_tool("ghost", "read_thing", None, None, None, false)
             .await
             .expect_err("nothing is connected");
         assert!(err.contains("not connected"), "got {err}");
@@ -1477,7 +1545,9 @@ mod tests {
     #[tokio::test]
     async fn a_failed_call_is_no_longer_in_flight() {
         let sup = supervisor();
-        let _ = sup.call_tool("ghost", "read_thing", None, None, None).await;
+        let _ = sup
+            .call_tool("ghost", "read_thing", None, None, None, false)
+            .await;
         assert_eq!(sup.calls_in_flight("ghost"), 0);
     }
 
@@ -1639,7 +1709,7 @@ mod tests {
             }
         }
         let err = sup
-            .call_tool("died", "echo", None, None, None)
+            .call_tool("died", "echo", None, None, None, false)
             .await
             .expect_err("a dead server cannot answer");
         assert!(err.contains("exited unexpectedly"), "{err}");
@@ -1867,7 +1937,7 @@ mod tests {
         assert_eq!(sup.list_tools("g").await.unwrap().len(), 1);
 
         let err = sup
-            .call_tool("g", "read_thing", None, None, None)
+            .call_tool("g", "read_thing", None, None, None, false)
             .await
             .unwrap_err();
         assert_eq!(err, CALL_NEEDS_SIGN_IN);

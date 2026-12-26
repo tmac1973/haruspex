@@ -170,6 +170,24 @@ The assistant calls the Blender server's tools to build the table, asking first 
 
 Read more: mcp-servers
 
+## Answer a question from an MCP server
+
+Some servers need one more thing partway through a call: which project, how urgent, are you sure. A dialog names the server and asks, and the call carries on with your answer.
+
+Tab: Chat
+Required settings: Settings → MCP servers → a server whose tools ask, started
+
+Prompt:
+
+> File a bug in the tracker: the export button does nothing.
+
+Example output:
+
+The tracker's tool asks for what the message left out. The dialog says **Tracker asks**, offers its projects to pick from, then asks how urgent it is, and shows both answers before they go. **Don't answer** tells the server no, and the assistant says the bug wasn't filed.
+<!-- media: The question dialog with "Tracker asks" above a list of projects, over a chat -->
+
+Read more: mcp-servers
+
 ## Connect a service you sign in to
 
 Add Notion from the catalog, sign in in your browser, and the assistant can search and read your pages. Nothing is installed, there is no key to copy, and the sign-in renews itself. Any other hosted MCP server that signs you in works the same way, added by its URL.

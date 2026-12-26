@@ -339,6 +339,7 @@ async fn voice_from_clip(args: &Value, run: &Run<'_>) -> Result<String, String> 
                 option_details: Vec::new(),
                 image: None,
                 body: None,
+                ..Default::default()
             },
             ctx.cancel.clone(),
         )

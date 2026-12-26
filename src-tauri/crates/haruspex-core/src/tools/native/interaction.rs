@@ -77,14 +77,20 @@ impl NativeTool for AskUserQuestionTool {
                 // Clicking "Cancel this session" / Esc / × in UserQuestionModal rejects
                 // with DOMException('Aborted', 'AbortError') (or "Cancelled"). Cancel the
                 // active turn token so the agent loop stops immediately instead of continuing.
-                let lower = e.to_ascii_lowercase();
-                if lower.contains("abort") || lower.contains("cancel") {
+                if closed_by_user(&e) {
                     ctx.cancel.cancel();
                 }
                 ToolOutput::err(format!("Error: {e}"))
             }
         }
     }
+}
+
+/// Whether `ask_user` failed because the user closed the question, which
+/// its dialog says stops the run.
+pub(crate) fn closed_by_user(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("abort") || lower.contains("cancel")
 }
 
 pub struct CaptureScreenTool;

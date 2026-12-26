@@ -118,6 +118,7 @@ pub async fn notebook_chat_send(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn core_external_tool_reply(
     delegate: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     request_id: String,
@@ -126,6 +127,7 @@ pub fn core_external_tool_reply(
     images: Option<Vec<String>>,
     model_images: Option<Vec<ModelImage>>,
     task: Option<StepTask>,
+    stop_turn: Option<bool>,
 ) -> Result<bool, String> {
     Ok(delegate.resolve(
         &request_id,
@@ -135,6 +137,7 @@ pub fn core_external_tool_reply(
             images: images.unwrap_or_default(),
             model_images: model_images.unwrap_or_default(),
             task,
+            stop_turn: stop_turn.unwrap_or(false),
         },
     ))
 }

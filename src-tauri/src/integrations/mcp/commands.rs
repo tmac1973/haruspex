@@ -5,6 +5,7 @@
 //! these commands is testable without a running Tauri app — this file is the
 //! only place the two worlds meet.
 
+use haruspex_core::tools::mcp::elicit::{self, McpQuestionStep};
 use haruspex_core::tools::mcp::saved;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use super::oauth;
 use super::process::McpSupervisor;
 use super::server_config::McpServerConfig;
 use super::server_config::McpServerSource;
-use super::types::{McpCallOutcome, McpConnectionInfo, McpToolDescriptor};
+use super::types::{McpCallOutcome, McpConnectionInfo, McpInputRequest, McpToolDescriptor};
 use super::update;
 use crate::proxy::ProxyConfig;
 use crate::sidecar_util::SidecarStatus;
@@ -131,6 +132,8 @@ pub async fn mcp_list_tools(
 /// modern server can ask a question mid-call. Answer it and call again with the
 /// same `name` and `arguments` plus `input_responses` and the `request_state`
 /// handed back. The round-trip cap belongs to the caller driving that loop.
+/// `can_ask` says somebody is there to answer; without it a server isn't told
+/// it may ask.
 #[tauri::command]
 pub async fn mcp_call_tool(
     supervisor: State<'_, McpSupervisor>,
@@ -139,10 +142,31 @@ pub async fn mcp_call_tool(
     arguments: Option<serde_json::Map<String, Value>>,
     input_responses: Option<BTreeMap<String, Value>>,
     request_state: Option<String>,
+    can_ask: Option<bool>,
 ) -> Result<McpCallOutcome, String> {
+    let can_ask = can_ask.unwrap_or(false);
     supervisor
-        .call_tool(&id, &name, arguments, input_responses, request_state)
+        .call_tool(
+            &id,
+            &name,
+            arguments,
+            input_responses,
+            request_state,
+            can_ask,
+        )
         .await
+}
+
+/// What to ask the user next about `server`'s question, or the reply to send
+/// it, given their answers so far: the window's loop around a call it runs
+/// (`src/lib/agent/tools/mcp.ts`).
+#[tauri::command]
+pub fn mcp_question_next(
+    request: McpInputRequest,
+    server: String,
+    answers: Vec<String>,
+) -> Result<McpQuestionStep, String> {
+    elicit::next(&request.into(), &server, &answers)
 }
 
 /// Make a fresh folder inside server `id`'s own for a file a Playwright tool
@@ -604,7 +628,9 @@ pub async fn mcp_probe_companion(
             catalog::validate_probe_tool(entry, &annotations)?;
 
             let called = companion::tool_probe_outcome(
-                supervisor.call_tool(&id, tool, None, None, None).await,
+                supervisor
+                    .call_tool(&id, tool, None, None, None, false)
+                    .await,
             );
             companion::classify_tool_probe(called, disconnected_error, &companion.hint)
         }

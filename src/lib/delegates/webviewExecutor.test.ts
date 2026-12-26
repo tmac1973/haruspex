@@ -272,6 +272,26 @@ describe('a tool that fails or is stopped', () => {
 		expect(reply).toMatchObject({ ok: false, content: 'renderer crashed' });
 	});
 
+	it('tells core to stop the turn when the user closed a question the tool asked', async () => {
+		const call = { sessionId: 'c1', toolName: 'mcp__a__plan', args: {} };
+		mocks.executeTool.mockImplementation((_name, _args, ctx: ToolContext) => {
+			ctx.stopTurn?.();
+			throw new DOMException('Aborted', 'AbortError');
+		});
+		expect(await request({ requestId: 'r1', ...call })).toMatchObject({
+			ok: false,
+			stopTurn: true
+		});
+
+		mocks.reply.mockClear();
+		mocks.executeTool.mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+		expect(await request({ requestId: 'r2', ...call })).toEqual({
+			requestId: 'r2',
+			ok: false,
+			content: 'AbortError: Aborted'
+		});
+	});
+
 	it('aborts the running tool when core cancels the request', async () => {
 		let signal: AbortSignal | undefined;
 		let finish: (out: ToolExecOutput) => void = () => {};

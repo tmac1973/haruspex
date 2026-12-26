@@ -91,6 +91,9 @@ pub struct McpInputRequest {
     pub method: Option<String>,
     #[ts(type = "unknown")]
     pub payload: serde_json::Value,
+    /// A form's fields in the server's order, which `payload` doesn't keep.
+    #[serde(default)]
+    pub field_order: Vec<String>,
 }
 
 /// The outcome of one `tools/call` round trip.

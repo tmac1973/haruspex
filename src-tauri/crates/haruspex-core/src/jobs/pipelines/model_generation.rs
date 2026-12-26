@@ -361,6 +361,7 @@ impl Run<'_> {
                         .collect(),
                     image,
                     body: q.body.clone(),
+                    ..Default::default()
                 },
                 self.ctx.cancel.clone(),
             )

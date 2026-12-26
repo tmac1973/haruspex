@@ -117,6 +117,16 @@ impl SupervisorMcpBridge {
     }
 }
 
+impl From<super::types::McpInputRequest> for McpInputRequest {
+    fn from(r: super::types::McpInputRequest) -> Self {
+        Self {
+            key: r.key,
+            payload: r.payload,
+            field_order: r.field_order,
+        }
+    }
+}
+
 /// `server_id`'s configuration in Settings → MCP servers.
 fn server_config(db: &InstanceDb, server_id: &str) -> Option<McpServerConfig> {
     let section = haruspex_core::settings::get_section_value(
@@ -213,6 +223,7 @@ impl McpToolBridge for SupervisorMcpBridge {
         args: Value,
         input_responses: Option<Map<String, Value>>,
         request_state: Option<String>,
+        can_ask: bool,
     ) -> Result<McpRound, String> {
         let outcome = self
             .supervisor
@@ -222,6 +233,7 @@ impl McpToolBridge for SupervisorMcpBridge {
                 args.as_object().cloned(),
                 input_responses.map(|m| m.into_iter().collect()),
                 request_state,
+                can_ask,
             )
             .await?;
         Ok(match outcome {
@@ -238,13 +250,7 @@ impl McpToolBridge for SupervisorMcpBridge {
                 requests,
                 request_state,
             } => McpRound::InputRequired {
-                requests: requests
-                    .into_iter()
-                    .map(|r| McpInputRequest {
-                        key: r.key,
-                        payload: r.payload,
-                    })
-                    .collect(),
+                requests: requests.into_iter().map(Into::into).collect(),
                 request_state,
             },
         })

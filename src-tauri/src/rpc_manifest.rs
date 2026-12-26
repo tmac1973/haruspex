@@ -996,6 +996,18 @@ pub struct McpListToolsArgs {
     pub label: Option<String>,
 }
 
+/// Arguments for `mcp_question_next`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct McpQuestionNextArgs {
+    pub request: haruspex_services::mcp::types::McpInputRequest,
+    /// The server's name, as Settings → MCP servers shows it.
+    pub server: String,
+    /// The user's answers so far, each as `coreAnswerText` gives it.
+    pub answers: Vec<String>,
+}
+
 /// Arguments for `mcp_server_logs` and `mcp_clear_server_logs`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1451,6 +1463,10 @@ pub struct CoreExternalToolReplyArgs {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub task: Option<haruspex_core::events::StepTask>,
+    /// The user closed a question the tool asked, which stops the turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub stop_turn: Option<bool>,
 }
 
 /// Arguments for `core_external_tool_progress`.
@@ -1848,6 +1864,7 @@ typed_commands! {
     mcp_start_server(McpConfigProxyArgs) -> ();
     mcp_probe_companion(McpProbeCompanionArgs) -> haruspex_services::mcp::companion::CompanionStatus;
     mcp_list_tools(McpListToolsArgs) -> Vec<haruspex_services::mcp::types::McpToolDescriptor>;
+    mcp_question_next(McpQuestionNextArgs) -> haruspex_core::tools::mcp::elicit::McpQuestionStep;
     mcp_catalog() -> Vec<haruspex_services::mcp::catalog::CatalogEntry>;
     mcp_server_logs(McpIdArgs) -> Vec<String>;
     mcp_clear_server_logs(McpIdArgs) -> ();
