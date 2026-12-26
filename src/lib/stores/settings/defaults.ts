@@ -186,6 +186,8 @@ export const defaults: AppSettings = {
 	audioInputDevice: '',
 	speechModel: 'nano' as const,
 	speechLanguage: 'en' as const,
+	conversationReadAll: false,
+	voiceConversationPreview: false,
 	dismissedStartupNotice: false,
 	keepRecentToolResults: true,
 	activeLocalModelFilename: '',

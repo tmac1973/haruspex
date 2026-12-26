@@ -343,6 +343,8 @@ export async function runLiveCoreChatTurn(args: {
 	customInstructions: string | null;
 	maxIterations?: number | null;
 	deepResearch?: boolean;
+	/** The reply is read aloud (core's `spoken` request field). */
+	spoken?: boolean;
 	/** What this window decides for the turn (`#lib/delegates/hostedTools.ts`). */
 	desktop?: DesktopTurnOptions | null;
 	signal: AbortSignal;
@@ -382,7 +384,8 @@ export async function runLiveCoreChatTurn(args: {
 					customInstructions: args.customInstructions,
 					images: args.images && args.images.length > 0 ? args.images : null,
 					maxIterations: args.maxIterations ?? null,
-					deepResearch: args.deepResearch ?? null
+					deepResearch: args.deepResearch ?? null,
+					...(args.spoken ? { spoken: true } : {})
 				},
 				desktop: args.desktop ?? null
 			});

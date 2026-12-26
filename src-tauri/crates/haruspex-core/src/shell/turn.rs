@@ -18,7 +18,9 @@ use crate::chat::ActiveChatTurns;
 use crate::code::turn::{history_message, TurnHistoryMessage};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::prompts::{build_shell_system_prompt, push_spoken_hint, ShellPromptContext};
+use crate::prompts::{
+    build_shell_system_prompt, push_spoken_hint, spoken_hint, ShellPromptContext,
+};
 use crate::settings::step_limit::{step_limit, SHELL_STEP_LIMIT};
 use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
@@ -406,7 +408,11 @@ impl ShellTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(summary);
         }
-        push_spoken_hint(&mut system_prompt, req.spoken.unwrap_or(false));
+        let spoken = req.spoken.unwrap_or(false);
+        push_spoken_hint(
+            &mut system_prompt,
+            spoken_hint(&self.core.db, &scope.db, spoken),
+        );
         let mut messages = vec![ChatMessage::system(system_prompt)];
         messages.extend(history.messages);
         let images = req.images.unwrap_or_default();

@@ -17,7 +17,7 @@ use crate::code::subtasks::SubtaskManager;
 use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::prompts::{build_code_system_prompt, push_spoken_hint, CodePromptContext};
+use crate::prompts::{build_code_system_prompt, push_spoken_hint, spoken_hint, CodePromptContext};
 use crate::settings::get_section_value;
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
 use crate::sync_util::LockExt;
@@ -935,7 +935,11 @@ impl CodeTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(summary);
         }
-        push_spoken_hint(&mut system_prompt, req.spoken.unwrap_or(false));
+        let spoken = req.spoken.unwrap_or(false);
+        push_spoken_hint(
+            &mut system_prompt,
+            spoken_hint(&self.core.db, &scope.db, spoken),
+        );
         let mut messages = vec![ChatMessage::system(system_prompt)];
         messages.extend(history.messages);
         // Avoid duplicating the current user turn if caller included it in `history`.

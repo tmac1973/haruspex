@@ -14,6 +14,8 @@ export interface SteeringMessage {
 	text: string;
 	/** Data URLs. */
 	images?: string[];
+	/** Said aloud in a conversation, so nobody is at the input box to send it again. */
+	spoken?: true;
 }
 
 /** Why a turn's loop called itself stuck. */

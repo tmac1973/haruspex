@@ -60,6 +60,8 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "audioOutputDevice",
     "audioInputDevice",
     "speechLanguage",
+    "conversationReadAll",
+    "voiceConversationPreview",
     // code
     "codeCustomSystemPrompt",
     "skills",

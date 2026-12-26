@@ -8,6 +8,7 @@
 	import SourceChip from '#lib/components/SourceChip.svelte';
 	import MicButton from '#lib/components/MicButton.svelte';
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
+	import { openChatTarget } from '#lib/audio/conversation/chatTarget.ts';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import ScreenCaptureButton from '#lib/components/ScreenCaptureButton.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
@@ -996,6 +997,7 @@
 							{dictation}
 							contextKey={activeConversation?.id}
 							surface="chat"
+							conversationTarget={source.peer ? undefined : openChatTarget}
 						/>
 					{/if}
 				</div>

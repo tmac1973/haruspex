@@ -14,6 +14,13 @@
 		type DictationSurface,
 		type DictationTarget
 	} from '#lib/audio/voiceCapture.svelte.ts';
+	import {
+		conversationOffered,
+		getConversation,
+		startConversation,
+		stopConversation
+	} from '#lib/audio/conversation/controller.svelte.ts';
+	import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 
 	interface Props {
 		onTranscription: (text: string) => void;
@@ -24,9 +31,18 @@
 		contextKey?: string;
 		/** Which tab's composer this is, so Shift+F2 can start listening into it. */
 		surface?: DictationSurface;
+		/** What a spoken conversation from here talks to, asked for as it starts; without it the menu has none. */
+		conversationTarget?: () => ConversationTarget;
 	}
 
-	let { onTranscription, disabled = false, dictation, contextKey, surface }: Props = $props();
+	let {
+		onTranscription,
+		disabled = false,
+		dictation,
+		contextKey,
+		surface,
+		conversationTarget
+	}: Props = $props();
 
 	const ownerToken = Symbol('mic-button');
 
@@ -38,9 +54,25 @@
 	const mine = $derived(
 		(status === 'listening' || status === 'paused') && isListeningOwner(ownerToken)
 	);
-	const pending = $derived(mine && getPendingPhrases() > 0);
+	/** This window's conversation, whichever chat it is with: it has every mic button. */
+	const conversation = $derived(getConversation());
+	// One ring at a time: a hold, then a phrase being written down, then the rest.
+	const pending = $derived(
+		conversation ? conversation.transcribing && !conversation.held : mine && getPendingPhrases() > 0
+	);
+	const starting = $derived(conversation?.activity === 'starting');
+	const ring = $derived(
+		conversation && !pending && !starting
+			? `talk-${conversation.held ? 'held' : conversation.activity}`
+			: ''
+	);
 
 	async function start() {
+		if (conversation) {
+			if (conversation.clickSilences) conversation.silence();
+			else stopConversation();
+			return;
+		}
 		if (mine) {
 			void stopListening();
 			return;
@@ -84,13 +116,24 @@
 	/** Constant listening, which a browser doesn't offer: it records push-to-talk only. */
 	const listenable = $derived(!!dictation && constantListeningAvailable());
 
-	// Right-click menu: constant listening, in place of the webview's own.
+	/** A spoken conversation can start here. */
+	const talkable = $derived(!!conversationTarget && conversationOffered());
+
+	// Right-click menu: constant listening and conversations, in place of the webview's own.
 	let menu = $state<{ x: number; y: number } | null>(null);
 
 	function openMenu(e: MouseEvent) {
-		if (!listenable) return;
+		if (!listenable && !talkable) return;
 		e.preventDefault();
 		menu = { x: e.clientX, y: e.clientY };
+	}
+
+	/** Keep the menu in the window: the mic is at its bottom edge. */
+	function placeMenu(el: HTMLElement) {
+		const { width, height } = el.getBoundingClientRect();
+		if (!menu) return;
+		el.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - width - 4))}px`;
+		el.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - height - 4))}px`;
 	}
 
 	function closeMenu() {
@@ -101,6 +144,12 @@
 		closeMenu();
 		if (mine) void stopListening();
 		else if (dictation && status === 'idle') void startListening(ownerToken, dictation);
+	}
+
+	function toggleConversation() {
+		closeMenu();
+		if (conversation) stopConversation();
+		else if (conversationTarget) void startConversation(conversationTarget);
 	}
 
 	// Switching conversation or session stops listening, so dictated text
@@ -132,19 +181,21 @@
 	});
 
 	const title = $derived(
-		downloading
-			? 'Downloading speech model...'
-			: mine && status === 'paused'
-				? 'Paused while audio plays'
-				: mine
-					? 'Listening — click to stop. Say “send it” to send, “delete that” to undo.'
-					: recording
-						? 'Release to send'
-						: processing
-							? 'Transcribing...'
-							: listenable
-								? 'Hold to talk (or hold F2) · right-click for constant listening'
-								: 'Hold to talk (or hold F2)'
+		conversation
+			? `Conversation in “${conversation.target.label()}”: ${conversation.state} · click to ${conversation.clickSilences ? 'silence it' : 'turn it off'}`
+			: downloading
+				? 'Downloading speech model...'
+				: mine && status === 'paused'
+					? 'Paused while audio plays'
+					: mine
+						? 'Listening — click to stop. Say “send it” to send, “delete that” to undo.'
+						: recording
+							? 'Release to send'
+							: processing
+								? 'Transcribing...'
+								: listenable
+									? `Hold to talk (or hold F2) · right-click for constant listening${talkable ? ' or a conversation' : ''}`
+									: 'Hold to talk (or hold F2)'
 	);
 </script>
 
@@ -156,14 +207,15 @@
 
 <div class="mic-container">
 	<button
-		class="mic-btn"
+		class={['mic-btn', ring]}
 		class:recording
 		class:listening={mine && status === 'listening'}
 		class:paused={mine && status === 'paused'}
 		class:pending
 		class:processing={processing || downloading}
-		disabled={(disabled && !mine) || downloading}
-		aria-pressed={recording || mine}
+		class:starting
+		disabled={(disabled && !mine && !conversation) || downloading}
+		aria-pressed={recording || mine || conversation !== null}
 		onmousedown={(e) => e.button === 0 && void start()}
 		onmouseup={(e) => e.button === 0 && void stop()}
 		onmouseleave={cancel}
@@ -173,7 +225,7 @@
 		oncontextmenu={openMenu}
 		{title}
 	>
-		{#if processing || downloading}
+		{#if processing || downloading || starting}
 			<span class="spinner"></span>
 		{:else}
 			<svg
@@ -195,16 +247,29 @@
 		{/if}
 	</button>
 	{#if menu}
-		<div class="context-menu" style="left: {menu.x}px; top: {menu.y}px" role="menu">
-			<button
-				role="menuitemcheckbox"
-				aria-checked={mine}
-				onclick={toggleListening}
-				disabled={!mine && status !== 'idle'}
-				title="Dictate into this box until you click the mic again. Say “send it” to send, “delete that” to remove the last phrase."
-			>
-				<span class="check">{mine ? '✓' : ''}</span>Constant listening
-			</button>
+		<div class="context-menu" role="menu" {@attach placeMenu}>
+			{#if listenable}
+				<button
+					role="menuitemcheckbox"
+					aria-checked={mine}
+					onclick={toggleListening}
+					disabled={!mine && status !== 'idle'}
+					title="Dictate into this box until you click the mic again. Say “send it” to send, “delete that” to remove the last phrase."
+				>
+					<span class="check">{mine ? '✓' : ''}</span>Constant listening
+				</button>
+			{/if}
+			{#if talkable}
+				<button
+					role="menuitemcheckbox"
+					aria-checked={conversation !== null}
+					onclick={toggleConversation}
+					disabled={!conversation && status !== 'idle'}
+					title="Talk with Haruspex and hear its answers until you click the mic again."
+				>
+					<span class="check">{conversation ? '✓' : ''}</span>Conversation
+				</button>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -262,8 +327,48 @@
 		opacity: 0.6;
 	}
 
+	/* A conversation: a thin ring that breathes while it listens, a thick one
+	   while it hears you, a grey one while it works, and a full button while it
+	   speaks. */
+	.mic-btn.talk-listening {
+		border-color: var(--accent);
+		color: var(--accent);
+		animation: breathe-listen 2s ease-in-out infinite;
+	}
+
+	.mic-btn.talk-hearing {
+		border-color: var(--accent);
+		color: var(--accent);
+		background: var(--accent-soft);
+		box-shadow: 0 0 0 4px var(--accent);
+	}
+
+	.mic-btn.talk-working {
+		border-color: var(--text-secondary);
+		color: var(--accent);
+		box-shadow: 0 0 0 2px var(--text-muted);
+	}
+
+	.mic-btn.talk-speaking,
+	.mic-btn.talk-speaking:hover:not(:disabled) {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-contrast);
+		animation: breathe-listen 1s ease-in-out infinite;
+	}
+
+	.mic-btn.talk-held {
+		border-color: var(--accent);
+		color: var(--accent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+		opacity: 0.6;
+	}
+
 	/* The ring itself spins while a phrase is transcribed, at any size of button. */
 	.mic-btn.pending {
+		position: relative;
+		border-color: var(--accent);
+		color: var(--accent);
 		box-shadow: none;
 		animation: none;
 	}
@@ -333,6 +438,11 @@
 	.mic-btn.processing {
 		opacity: 0.7;
 		cursor: wait;
+	}
+
+	/* A click turns it off again, however long a download takes. */
+	.mic-btn.starting {
+		opacity: 0.7;
 	}
 
 	.mic-btn:disabled {

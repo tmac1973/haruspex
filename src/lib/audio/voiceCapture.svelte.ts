@@ -1,5 +1,6 @@
 /**
- * Shared voice capture state: push-to-talk and constant listening.
+ * Shared voice capture state: push-to-talk and constant listening, and who
+ * has the microphone, a spoken conversation included (`conversation/`).
  *
  * Both the on-screen MicButton (hold the button to record, or right-click
  * for constant listening) and the global F2 push-to-talk hotkey go through
@@ -31,7 +32,14 @@ export function constantListeningAvailable(): boolean {
 }
 
 export type VoiceCaptureStatus =
-	'idle' | 'recording' | 'processing' | 'downloading' | 'listening' | 'paused';
+	| 'idle'
+	| 'recording'
+	| 'processing'
+	| 'downloading'
+	| 'listening'
+	| 'paused'
+	/** A spoken conversation has the microphone; its own state is in `conversation/`. */
+	| 'conversation';
 
 let status = $state<VoiceCaptureStatus>('idle');
 /** A speech model is on its way, for what was said or will be. */
@@ -154,6 +162,28 @@ export async function stopListening(): Promise<void> {
 	}
 }
 
+/** Told when sound in the page starts or stops, while a conversation is on. */
+let holdConversation: ((hold: boolean) => void) | null = null;
+
+/**
+ * Take the microphone for a spoken conversation, so nothing else here opens
+ * it. False when something has it. `onHold` is told when sound in the page
+ * starts or stops.
+ */
+export function claimForConversation(onHold: (hold: boolean) => void): boolean {
+	if (status !== 'idle') return false;
+	status = 'conversation';
+	holdConversation = onHold;
+	return true;
+}
+
+/** The conversation is over. */
+export function releaseConversation(): void {
+	if (status !== 'conversation') return;
+	status = 'idle';
+	holdConversation = null;
+}
+
 /** Which composer constant listening started from Shift+F2 dictates into. */
 export type DictationSurface = 'chat' | 'shell' | 'code';
 
@@ -180,9 +210,11 @@ export function registerDictationTarget(token: symbol, entry: RegisteredTarget):
 
 /**
  * Shift+F2: stop listening, or start it into the composer for `surface`,
- * and for session `key` when the tab has several (Code, Shell).
+ * and for session `key` when the tab has several (Code, Shell). Nothing
+ * during a conversation, which hears everything already.
  */
 export async function toggleListeningFor(surface: DictationSurface, key?: string): Promise<void> {
+	if (status === 'conversation') return;
 	if (status === 'listening' || status === 'paused') {
 		await stopListening();
 		return;
@@ -199,12 +231,19 @@ export async function toggleListeningFor(surface: DictationSurface, key?: string
 }
 
 // Audio or video playing in the page (generated speech, songs, previews):
-// listening holds while any of it is audible, as it does for read-aloud.
+// constant listening and a conversation hold while any of it is audible, as
+// they do for read-aloud.
 // Not reactive on purpose: only the hold logic reads it.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const playingMedia = new Set<HTMLMediaElement>();
 
+/** Whether the page plays sound now. */
+export function isPagePlaying(): boolean {
+	return playingMedia.size > 0;
+}
+
 function sendHold(hold: boolean): void {
+	holdConversation?.(hold);
 	if (session === null) return;
 	void rpc.voice_listen_hold({ hold }).catch((e: unknown) => {
 		console.warn('Holding constant listening failed:', e);
@@ -223,7 +262,7 @@ function onMediaEvent(e: Event): void {
 
 const MEDIA_EVENTS = ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'];
 
-/** Hold constant listening while the page plays sound; returns the remover. */
+/** Hold constant listening, or a conversation, while the page plays sound; returns the remover. */
 export function installMediaHold(doc: Document): () => void {
 	// Media events don't bubble, so listen in the capture phase.
 	for (const name of MEDIA_EVENTS) doc.addEventListener(name, onMediaEvent, true);
@@ -378,7 +417,7 @@ function micMessage(e: unknown): string {
 }
 
 /** What Settings → Audio says to hear voice input with. */
-function speechSettings(): SpeechToTextReadyArgs {
+export function speechSettings(): SpeechToTextReadyArgs {
 	const { speechModel, speechLanguage } = getSettings();
 	return { model: speechModel, language: speechLanguage };
 }
@@ -387,7 +426,7 @@ function speechSettings(): SpeechToTextReadyArgs {
 let lastNotice: string | null = null;
 
 /** Say that whisper hears in Nano's place; null when Nano is back. */
-function tellNotice(notice: string | null): void {
+export function tellNotice(notice: string | null): void {
 	if (notice && notice !== lastNotice) showToast(notice);
 	lastNotice = notice;
 }
@@ -408,24 +447,30 @@ async function showingDownload<T>(work: () => Promise<T>): Promise<T> {
 /** Whether the speech model is up for the recording under way. */
 let ready: Promise<boolean> = Promise.resolve(false);
 /** The start under way, for a second gesture that comes before it is done. */
-let starting: Promise<boolean> | null = null;
+let starting: Promise<void> | null = null;
 
 /**
  * Get the speech model Settings → Audio picks running, downloading it the
- * first time. False when it can't be had, and a toast says why.
+ * first time. Rejects with the reason in words when it can't be had.
  */
-export function ensureSpeechReady(): Promise<boolean> {
+export function startSpeechModel(): Promise<void> {
 	starting ??= showingDownload(() => rpc.speech_to_text_ready(speechSettings()))
-		.then((notice) => {
-			tellNotice(notice);
-			return true;
-		})
-		.catch((e: unknown) => {
-			toastError(`Speech recognition isn’t ready: ${errMessage(e)}`);
-			return false;
+		.then(tellNotice, (e: unknown) => {
+			throw new Error(`Speech recognition isn’t ready: ${errMessage(e)}`);
 		})
 		.finally(() => {
 			starting = null;
 		});
 	return starting;
+}
+
+/** `startSpeechModel`; false when it can't be had, and a toast says why. */
+export async function ensureSpeechReady(): Promise<boolean> {
+	try {
+		await startSpeechModel();
+		return true;
+	} catch (e) {
+		toastError(errMessage(e));
+		return false;
+	}
 }

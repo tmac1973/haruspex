@@ -4,13 +4,30 @@ import MicButton from './MicButton.svelte';
 import {
 	cancelVoiceCapture,
 	constantListeningAvailable,
+	getPendingPhrases,
 	getVoiceCaptureStatus,
 	isListeningOwner,
 	startListening,
 	startVoiceCapture,
 	stopAndTranscribe,
-	stopListening
+	stopListening,
+	type VoiceCaptureStatus
 } from '#lib/audio/voiceCapture.svelte.ts';
+import {
+	conversationOffered,
+	getConversation,
+	startConversation,
+	stopConversation,
+	type Conversation
+} from '#lib/audio/conversation/controller.svelte.ts';
+import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
+
+vi.mock('#lib/audio/conversation/controller.svelte.ts', () => ({
+	conversationOffered: vi.fn(() => true),
+	getConversation: vi.fn(() => null),
+	startConversation: vi.fn(async () => {}),
+	stopConversation: vi.fn()
+}));
 
 // The real capture module drives Tauri IPC; MicButton only needs the
 // status getter and the start / stop / cancel actions.
@@ -28,9 +45,7 @@ vi.mock('#lib/audio/voiceCapture.svelte.ts', () => ({
 
 // The component reads the status once through a $derived over the mocked
 // getter, so each test sets the status BEFORE rendering.
-function setStatus(
-	status: 'idle' | 'recording' | 'processing' | 'downloading' | 'listening' | 'paused'
-) {
+function setStatus(status: VoiceCaptureStatus) {
 	vi.mocked(getVoiceCaptureStatus).mockReturnValue(status);
 }
 
@@ -39,6 +54,9 @@ beforeEach(() => {
 	setStatus('idle');
 	vi.mocked(stopAndTranscribe).mockResolvedValue('hello world');
 	vi.mocked(isListeningOwner).mockReturnValue(false);
+	vi.mocked(getPendingPhrases).mockReturnValue(0);
+	vi.mocked(getConversation).mockReturnValue(null);
+	vi.mocked(conversationOffered).mockReturnValue(true);
 });
 
 function renderMic(onTranscription = vi.fn()) {
@@ -146,5 +164,136 @@ describe('MicButton constant listening', () => {
 		expect(stopListening).not.toHaveBeenCalled();
 		await rerender({ onTranscription: vi.fn(), dictation, contextKey: 'b' });
 		await waitFor(() => expect(stopListening).toHaveBeenCalledTimes(1));
+	});
+});
+
+describe('MicButton conversation', () => {
+	const dictation = { getText: () => '', setText: () => {}, send: async () => true };
+	const target = { label: () => 'Tides' } as ConversationTarget;
+	const conversationTarget = () => target;
+
+	/** The window's conversation, as the button sees it. */
+	function talking(now: Partial<Conversation> = {}) {
+		const state = {
+			target,
+			activity: 'listening',
+			state: 'Listening',
+			held: false,
+			transcribing: false,
+			clickSilences: false,
+			silence: vi.fn(),
+			...now
+		};
+		setStatus('conversation');
+		vi.mocked(getConversation).mockReturnValue(state as unknown as Conversation);
+		return state;
+	}
+
+	function renderChat(props: object = {}) {
+		const all = { onTranscription: vi.fn(), dictation, conversationTarget, ...props };
+		render(MicButton, { props: all });
+		return screen.getByRole('button');
+	}
+
+	async function menuOf(button: HTMLElement) {
+		await fireEvent.contextMenu(button);
+		const item = (name: RegExp) =>
+			screen.queryByRole<HTMLButtonElement>('menuitemcheckbox', { name });
+		return { listening: item(/Constant listening/), conversation: item(/Conversation/) };
+	}
+
+	it('starts from the menu with the composer’s chat', async () => {
+		const button = renderChat();
+		expect(button.title).toContain('or a conversation');
+		const { conversation } = await menuOf(button);
+		expect(conversation!.getAttribute('aria-checked')).toBe('false');
+		await fireEvent.click(conversation!);
+		expect(startConversation).toHaveBeenCalledWith(conversationTarget);
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
+	it('is not in the menu without a target, or while it is not offered', async () => {
+		expect((await menuOf(renderChat({ conversationTarget: undefined }))).conversation).toBeNull();
+	});
+
+	it('is not in the menu of a release without the preview setting', async () => {
+		vi.mocked(conversationOffered).mockReturnValue(false);
+		const button = renderChat();
+		const { listening, conversation } = await menuOf(button);
+		expect(listening).not.toBeNull();
+		expect(conversation).toBeNull();
+		expect(button.title).toBe('Hold to talk (or hold F2) · right-click for constant listening');
+	});
+
+	it('is disabled during constant listening', async () => {
+		setStatus('listening');
+		vi.mocked(isListeningOwner).mockReturnValue(true);
+		const { listening, conversation } = await menuOf(renderChat());
+		expect(conversation!.disabled).toBe(true);
+		expect(listening!.disabled).toBe(false);
+	});
+
+	it('disables constant listening, and its own item turns it off', async () => {
+		talking();
+		const { listening, conversation } = await menuOf(renderChat());
+		expect(listening!.disabled).toBe(true);
+		expect(conversation!.getAttribute('aria-checked')).toBe('true');
+		await fireEvent.click(conversation!);
+		expect(stopConversation).toHaveBeenCalledTimes(1);
+		expect(startConversation).not.toHaveBeenCalled();
+	});
+
+	it('turns off with a click on any composer’s mic, whose title names it', async () => {
+		talking();
+		const button = renderChat({ conversationTarget: undefined, disabled: true });
+		expect(button.title).toBe('Conversation in “Tides”: Listening · click to turn it off');
+		expect((button as HTMLButtonElement).disabled).toBe(false);
+		expect(button.getAttribute('aria-pressed')).toBe('true');
+		await fireEvent.mouseDown(button, { button: 0 });
+		await fireEvent.mouseUp(button, { button: 0 });
+		expect(stopConversation).toHaveBeenCalledTimes(1);
+		expect(startVoiceCapture).not.toHaveBeenCalled();
+		expect(stopAndTranscribe).not.toHaveBeenCalled();
+	});
+
+	it('is silenced by a click while it speaks and can’t be talked over', async () => {
+		const conversation = talking({ activity: 'speaking', state: 'Speaking', clickSilences: true });
+		const button = renderChat();
+		expect(button.title).toBe('Conversation in “Tides”: Speaking · click to silence it');
+		await fireEvent.mouseDown(button, { button: 0 });
+		expect(conversation.silence).toHaveBeenCalledTimes(1);
+		expect(stopConversation).not.toHaveBeenCalled();
+	});
+
+	it('can be turned off while it starts', async () => {
+		talking({ activity: 'starting', state: 'Downloading…' });
+		const button = renderChat();
+		expect(button.querySelector('.spinner')).not.toBeNull();
+		expect(button.title).toContain('Downloading…');
+		await fireEvent.mouseDown(button, { button: 0 });
+		expect(stopConversation).toHaveBeenCalledTimes(1);
+	});
+
+	const rings = (button: HTMLElement) => ({
+		own: [...button.classList].filter((c) => c.startsWith('talk-')),
+		spins: button.querySelector('.pending-ring') !== null
+	});
+
+	it.each(['listening', 'hearing', 'working', 'speaking'] as const)(
+		'has a ring of its own while %s',
+		(activity) => {
+			talking({ activity });
+			expect(rings(renderChat())).toEqual({ own: [`talk-${activity}`], spins: false });
+		}
+	);
+
+	it('spins its ring in place of the state’s while a phrase is written down', () => {
+		talking({ activity: 'working', transcribing: true });
+		expect(rings(renderChat())).toEqual({ own: [], spins: true });
+	});
+
+	it('shows a hold before anything else', () => {
+		talking({ activity: 'speaking', transcribing: true, held: true });
+		expect(rings(renderChat())).toEqual({ own: ['talk-held'], spins: false });
 	});
 });
