@@ -111,7 +111,8 @@ export function setLocalModelReasoning(
  * Which kwarg (if any) applies is entirely the descriptor's business
  * (`reasoningMode`): OpenRouter and unrecognized remote models get nothing,
  * a toolchest backend gets its server-reported kwarg, local + recognized
- * remote Qwen get `enable_thinking`.
+ * remote Qwen get `enable_thinking`. A template with effort levels and no
+ * switch (gpt-oss) gets the level alone.
  *
  * Models that expose an effort axis (Qwen 3.8's `reasoning_effort`) get a
  * second key in the same object — the template reads it from inside its
@@ -130,19 +131,40 @@ export function getChatTemplateKwargs(
 	effortOverride?: string | null
 ): Record<string, unknown> {
 	const mode = descriptor.reasoningMode;
-	if (mode.kind !== 'template-kwarg') return {};
+	if (mode.kind !== 'template-kwarg' && !hasLevelsOnly(descriptor)) return {};
 	const { thinking, effort: modelEffort } = turnReasoning(descriptor);
 	const on = thinkingOverride ?? thinking;
-	const kwargs: Record<string, unknown> = { [mode.kwarg]: on };
-	// Effort lives inside the template's thinking branch — with reasoning off
-	// there is no block for it to shape. Except the level `none`: some templates
-	// ignore the kwarg above and stop thinking only at that (Hy4.1).
+	const kwargs: Record<string, unknown> =
+		mode.kind === 'template-kwarg' ? { [mode.kwarg]: on } : {};
 	const caps = descriptor.reasoningEffort;
 	if (caps?.transport === 'template-kwarg' && caps.kwarg) {
-		const effort = resolveEffort(caps, on ? (effortOverride ?? modelEffort) : 'none');
+		const effort = on
+			? resolveEffort(caps, effortOverride ?? modelEffort)
+			: effortWhenOff(descriptor);
 		if (effort !== null) kwargs[caps.kwarg] = effort;
 	}
 	return kwargs;
+}
+
+/** True for a template that has effort levels and no thinking switch (gpt-oss). */
+function hasLevelsOnly(descriptor: BackendDescriptor): boolean {
+	return (
+		descriptor.reasoningMode.kind === 'none' &&
+		descriptor.reasoningSupported &&
+		descriptor.reasoningEffort?.transport === 'template-kwarg'
+	);
+}
+
+/**
+ * The level a template is sent with reasoning off: `none` when it lists that,
+ * since some stop thinking at nothing else (Hy4.1). Else one with no switch
+ * gets its lowest level (servers list the lowest first), and one with a switch
+ * gets nothing: its levels live inside the thinking branch that is now off.
+ */
+function effortWhenOff(descriptor: BackendDescriptor): string | null {
+	const levels = descriptor.reasoningEffort?.levels ?? [];
+	if (levels.includes('none')) return 'none';
+	return hasLevelsOnly(descriptor) ? (levels[0] ?? null) : null;
 }
 
 /**
@@ -167,13 +189,18 @@ export function turnReasoning(descriptor: Pick<BackendDescriptor, 'modelReasonin
 /**
  * How a turn on `descriptor` that chooses nothing will reason, for the status
  * badge: `'off'`, the effort level sent (or the model's own default), or null
- * when the model doesn't reason or names no level. Claude can't stop thinking,
- * so off is its lowest level.
+ * when the model doesn't reason or names no level. Claude and a template with
+ * levels only can't stop thinking, so off is their lowest level.
  */
 export function reasoningInUse(descriptor: BackendDescriptor): string | null {
 	const mode = descriptor.reasoningMode;
-	if (mode.kind === 'none') return null;
+	const levelsOnly = hasLevelsOnly(descriptor);
+	if (mode.kind === 'none' && !levelsOnly) return null;
 	const { thinking, effort } = turnReasoning(descriptor);
+	if (!thinking && levelsOnly) {
+		const level = effortWhenOff(descriptor);
+		return level === 'none' ? 'off' : level;
+	}
 	if (!thinking && !(mode.kind === 'openrouter-effort' && mode.mandatory)) {
 		return descriptor.kind === 'anthropic' ? 'low' : 'off';
 	}
@@ -224,8 +251,9 @@ export function resolveEffort(caps: EffortCaps | null, override?: string | null)
  *
  * When the user has disabled reasoning (via the global `thinkingEnabled`
  * toggle or a per-turn override) and the model is NOT `mandatory` reasoning,
- * we send `{ effort: 'none' }` to turn it off. For mandatory models we always
- * send the configured effort (the model rejects `'none'`).
+ * we send `{ effort: 'none' }` to turn it off, or nothing when the model
+ * doesn't list that level. For mandatory models we always send the configured
+ * effort (the model rejects `'none'`).
  *
  * Note the asymmetry with `getChatTemplateKwargs`: with no level selected,
  * that one omits the kwarg entirely while this one falls back to the catalog's
@@ -243,7 +271,12 @@ export function getOpenRouterReasoningParam(
 	const own = turnReasoning(descriptor);
 	const thinking = thinkingOverride ?? own.thinking;
 	if (!thinking && !mode.mandatory) {
-		return { effort: 'none' };
+		// Only where it is listed: a model that must reason refuses it, and a job
+		// saved before `mandatory` was kept can't say so. Claude's adapter makes
+		// it the lowest level.
+		const takesNone =
+			descriptor.kind === 'anthropic' || descriptor.reasoningEffort?.levels.includes('none');
+		return takesNone ? { effort: 'none' } : null;
 	}
 	// A per-turn override (a job's own level) outranks the model's own, then
 	// Model defaults; an unadvertised level falls back to the descriptor's.

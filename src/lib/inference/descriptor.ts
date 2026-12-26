@@ -502,7 +502,7 @@ function resolveRemoteDescriptor(
 		if (or) ({ reasoningMode, reasoningSupported, reasoningEffort } = or);
 	} else if (toolchest && probedCaps) {
 		// Honor the model's discovered reasoning shape: drive the reported
-		// kwarg, or send nothing when the toggle isn't chat_template_kwargs.
+		// kwarg. A `reasoning_effort` toggle has no switch, only its levels.
 		const caps = probedCaps;
 		reasoningSupported = caps.supported;
 		if (caps.supported && caps.toggle === 'chat_template_kwargs' && caps.kwarg) {
@@ -547,8 +547,8 @@ function resolveRemoteDescriptor(
  * back to the model-id guess when it was never probed.
  *
  * `supported` without a drivable mode is a real state, not a contradiction —
- * a server can report a reasoning mechanism (say `reasoning_effort`) that this
- * app cannot set through chat_template_kwargs. Sending `enable_thinking` at
+ * a server can report a model with no on/off switch: one driven by its effort
+ * levels alone (`reasoning_effort`), or by nothing. Sending `enable_thinking` at
  * such a server would be a guess that silently does nothing, which is exactly
  * how a whole overnight run ended up reasoning with no way to stop it.
  */

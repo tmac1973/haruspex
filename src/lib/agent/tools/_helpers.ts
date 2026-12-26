@@ -13,12 +13,14 @@ import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { chatCompletion, type BackendOverride, type ChatMessage } from '#lib/api.ts';
 import {
 	getChatTemplateKwargs,
+	getOpenRouterReasoningParam,
 	getSamplingParams,
 	getSettings,
 	getSearchProxy
 } from '#lib/stores/settings.ts';
 import type { FetchedPage } from '#lib/ipc/gen/FetchedPage.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { replyRoom } from '#lib/inference/replyRoom.ts';
 import { invokeFailure } from '#lib/agent/tools/_invokeError.ts';
 import { stripThinkBlocks } from '#lib/markdown.ts';
 import { toolError, type ToolContext } from '#lib/agent/tools/types.ts';
@@ -212,7 +214,8 @@ export function toolInvokeError(command: string, e: unknown): string {
  * block (truncating the actual findings before they're emitted) and, because
  * the combined content ships back verbatim as the tool result, dumps the raw
  * chain-of-thought into the orchestrator's context. Disabling it makes the
- * sub-agent answer directly and keeps the returned findings compact.
+ * sub-agent answer directly and keeps the returned findings compact. A model
+ * that can't stop gets room to think on top of `maxTokens` (`replyRoom`).
  */
 export async function runSubAgent(
 	messages: ChatMessage[],
@@ -225,15 +228,19 @@ export async function runSubAgent(
 	// turn has no override (chat).
 	const descriptor = resolveBackendDescriptor(backend ?? undefined);
 	const sampling = getSamplingParams(descriptor);
+	// `none` or nothing: a model that must reason keeps its own default.
+	const reasoning = getOpenRouterReasoningParam(descriptor, false);
+	const off = reasoning?.effort === 'none' ? { reasoning } : {};
 	const call = () =>
 		chatCompletion(
 			{
 				messages,
 				backend: backend ?? undefined,
 				...sampling,
-				max_tokens: maxTokens,
+				max_tokens: replyRoom(descriptor, maxTokens, messages),
 				// Force thinking off (second arg) rather than inheriting the global setting.
-				chat_template_kwargs: getChatTemplateKwargs(descriptor, false)
+				chat_template_kwargs: getChatTemplateKwargs(descriptor, false),
+				...off
 			},
 			signal
 		);

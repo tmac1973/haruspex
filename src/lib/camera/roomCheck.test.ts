@@ -8,10 +8,20 @@ import type { RoomShot } from '#lib/ipc/gen/RoomShot.ts';
 const mocks = vi.hoisted(() => ({
 	chatCompletion: vi.fn(),
 	notify: vi.fn(),
-	descriptor: { kind: 'local', baseUrl: 'http://127.0.0.1:8765', vision: true }
+	descriptor: {
+		kind: 'local',
+		baseUrl: 'http://127.0.0.1:8765',
+		vision: true,
+		contextSize: 32_768,
+		reasoningMode: { kind: 'none' }
+	}
 }));
 
-vi.mock('#lib/api.ts', () => ({ chatCompletion: mocks.chatCompletion, ApiError: class {} }));
+vi.mock('#lib/api.ts', async (importOriginal) => ({
+	messageText: (await importOriginal<typeof import('#lib/api.ts')>()).messageText,
+	chatCompletion: mocks.chatCompletion,
+	ApiError: class {}
+}));
 vi.mock('#lib/notify.ts', () => ({ notify: mocks.notify }));
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: (_o: unknown, fn: () => Promise<unknown>) => fn()
@@ -46,6 +56,7 @@ import {
 } from './roomCheck';
 import { _resetAlertEventsForTests, onJudged } from './alertEvents';
 import { defaultAlertConfig } from './alertConfig';
+import { JUDGE_TOKENS } from './judge';
 import { defaultWatcherConfig, updateSettings } from '#lib/stores/settings.ts';
 
 const camera: CameraConfig = {
@@ -83,7 +94,13 @@ beforeEach(() => {
 	_resetAlertEventsForTests();
 	calls = [];
 	shot = room();
-	mocks.descriptor = { kind: 'local', baseUrl: 'http://127.0.0.1:8765', vision: true };
+	mocks.descriptor = {
+		kind: 'local',
+		baseUrl: 'http://127.0.0.1:8765',
+		vision: true,
+		contextSize: 32_768,
+		reasoningMode: { kind: 'none' }
+	};
 	mocks.notify.mockReset().mockResolvedValue(undefined);
 	mocks.chatCompletion
 		.mockReset()
@@ -126,6 +143,8 @@ describe('checkRoom', () => {
 	it('has the model look when the reference is a day old, even if it matches', async () => {
 		shot = room({ similarity: 0.999, referenceAt: Date.now() - 25 * HOUR });
 		expect(await checkRoom(camera)).toBe('refreshed');
+		// This model may think whatever it is told, so it gets room for that.
+		expect(mocks.chatCompletion.mock.calls[0][0].max_tokens).toBe(JUDGE_TOKENS + 4096);
 		expect(mocks.chatCompletion).toHaveBeenCalledTimes(1);
 		expect(calls.at(-1)).toEqual({
 			cmd: 'camera_reference_set',

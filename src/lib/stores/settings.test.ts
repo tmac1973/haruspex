@@ -6,6 +6,7 @@ import {
 	getSamplingParams,
 	getChatTemplateKwargs,
 	getOpenRouterReasoningParam,
+	reasoningInUse,
 	setActiveLocalModel,
 	SETTINGS_KEY,
 	clampResponseTokens,
@@ -526,6 +527,37 @@ describe('reasoning effort', () => {
 		expect(kwargs(true)).toEqual({ enable_thinking: true, reasoning_effort: 'high' });
 	});
 
+	it('drives a template that has only levels, at its lowest with reasoning off', () => {
+		// gpt-oss: levels, and no switch.
+		const useLevels = (effort_levels: string[]) =>
+			updateInferenceBackend({
+				mode: 'remote',
+				remoteBaseUrl: 'http://toolchest:3000',
+				remoteModelId: 'gpt-oss-20b',
+				remoteBackendKind: 'llama-toolchest',
+				remoteReasoning: {
+					supported: true,
+					default_enabled: true,
+					toggle: 'reasoning_effort',
+					kwarg: null,
+					effort_levels
+				}
+			});
+		useLevels(['low', 'medium', 'high']);
+		updateSettings({ reasoningEffort: 'high' });
+		expect(kwargs(true)).toEqual({ reasoning_effort: 'high' });
+		expect(kwargs(false)).toEqual({ reasoning_effort: 'low' });
+		expect(reasoningInUse(resolveBackendDescriptor())).toBe('high');
+		updateSettings({ thinkingEnabled: false });
+		expect(reasoningInUse(resolveBackendDescriptor())).toBe('low');
+		useLevels(['none', 'low', 'high']);
+		expect(kwargs(false)).toEqual({ reasoning_effort: 'none' });
+		expect(reasoningInUse(resolveBackendDescriptor())).toBe('off');
+		useLevels([]);
+		expect(kwargs(true)).toEqual({});
+		expect(kwargs(false)).toEqual({});
+	});
+
 	it('lets a per-turn override outrank the global selection', () => {
 		updateSettings({ reasoningEffort: 'xhigh' });
 		expect(kwargs(null, 'low')).toEqual({ enable_thinking: true, reasoning_effort: 'low' });
@@ -562,7 +594,8 @@ describe('OpenRouter backend', () => {
 				supported_parameters: ['tools', 'reasoning'],
 				pricing: { prompt: '0.001', completion: '0.003', request: '0' },
 				reasoning: {
-					supported_efforts: ['high', 'medium', 'low'],
+					// Every model that may stop lists `none`, as the real catalog does.
+					supported_efforts: ['high', 'medium', 'low', 'none'],
 					default_effort: 'medium',
 					default_enabled: true,
 					mandatory: false

@@ -12,13 +12,16 @@ const mocks = vi.hoisted(() => ({
 		kind: string;
 		baseUrl: string;
 		vision: boolean;
+		contextSize?: number;
+		reasoningMode?: { kind: string; kwarg?: string };
 	}
 }));
 
 vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()
 );
-vi.mock('#lib/api.ts', () => ({
+vi.mock('#lib/api.ts', async (importOriginal) => ({
+	messageText: (await importOriginal<typeof import('#lib/api.ts')>()).messageText,
 	chatCompletion: mocks.chatCompletion,
 	ApiError: class ApiError extends Error {
 		constructor(
@@ -67,6 +70,14 @@ import { _resetAlertEventsForTests, onCannotJudge, onJudged } from '#lib/camera/
 
 const THUMB = 'data:image/jpeg;base64,AAAA';
 
+const LOCAL = {
+	kind: 'local',
+	baseUrl: 'http://127.0.0.1:8765',
+	vision: true,
+	contextSize: 32_768,
+	reasoningMode: { kind: 'template-kwarg', kwarg: 'enable_thinking' }
+};
+
 function event(id: number, over: Partial<CameraEvent> = {}): CameraEvent {
 	return {
 		id,
@@ -98,7 +109,7 @@ beforeEach(() => {
 	_resetAlertEventsForTests();
 	judgements = [];
 	mocks.notify.mockReset().mockResolvedValue(undefined);
-	mocks.descriptor = { kind: 'local', baseUrl: 'http://127.0.0.1:8765', vision: true };
+	mocks.descriptor = { ...LOCAL };
 	pending = [event(1), event(2)];
 	saved = [];
 	vi.mocked(invoke)
@@ -190,6 +201,12 @@ describe('captionPending', () => {
 		expect(options.tools).toBeUndefined();
 	});
 
+	it('leaves room for a model that cannot stop thinking', async () => {
+		mocks.descriptor = { ...LOCAL, reasoningMode: { kind: 'none' } };
+		await captionPending();
+		expect(mocks.chatCompletion.mock.calls[0][0].max_tokens).toBe(CAPTION_TOKENS + 4096);
+	});
+
 	it('sends nothing until the slot is admitted', async () => {
 		let admit: () => void = () => {};
 		mocks.withInferenceSlot.mockImplementation(
@@ -216,7 +233,7 @@ describe('captionPending', () => {
 	});
 
 	it('captions on a server the user trusts', async () => {
-		mocks.descriptor = { kind: 'remote', baseUrl: 'http://192.168.1.20:8080', vision: true };
+		mocks.descriptor = { ...LOCAL, kind: 'remote', baseUrl: 'http://192.168.1.20:8080' };
 		updateSettings({ cameraTrustedServers: ['http://192.168.1.20:8080'] });
 		await captionPending();
 		expect(saved).toHaveLength(2);

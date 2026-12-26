@@ -183,6 +183,17 @@ describe('an OpenRouter model reasons its own way', () => {
 		expect(getOpenRouterReasoningParam(d)).toEqual({ effort: 'low' });
 	});
 
+	it('is told to stop only when it lists none, whatever its saved caps say', () => {
+		const effort_levels = ['low', 'medium', 'high'];
+		const off = (caps: RemoteReasoningCaps) => {
+			const override = { baseUrl: OR, modelId: 'openai/gpt-6', discovered: { reasoning: caps } };
+			return getOpenRouterReasoningParam(resolveBackendDescriptor(override), false);
+		};
+		expect(off(orCaps)).toEqual({ effort: 'none' });
+		// A job saved before `mandatory` was kept.
+		expect(off({ ...orCaps, effort_levels, mandatory: undefined })).toBeNull();
+	});
+
 	it('does the same for a job pointed at it', () => {
 		recordFacts(OR, 'openai/gpt-6', { reasoningCaps: orCaps }, 'auto-probe');
 		const d = resolveBackendDescriptor({ baseUrl: `${OR}/v1`, modelId: 'openai/gpt-6' });

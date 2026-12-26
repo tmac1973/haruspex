@@ -20,15 +20,15 @@ The wizard reads your GPU memory (VRAM) and recommends a model and context size;
 | 24 GB | Qwen4 35B-A3B | Everything, including coding. |
 | 32 GB and up | The same, higher quality | The best local quality. |
 
-At 16 GB, Qwen4 (a 26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, Qwen 3.6 35B-A3B (smaller download) and Qwen 3.8 27B are options.
+At 16 GB, Qwen4 (26 GB download) needs 32 GB of RAM and turns on **Let models use system RAM**; with less RAM you get Bonsai. From 24 GB up, Qwen 3.6 35B-A3B (smaller download) and Qwen 3.8 27B are options.
 
-Games run worse while it uses the GPU.
+Games run worse while it runs.
 
 ## Download, switch or delete a model
 
 Settings → Inference → Models lists each model's size with **Download**, **Use** or **Delete**, and marks the active one. One download runs at a time.
 
-To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**. A model dropped from the list still runs while on disk.
+For a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**. A model dropped from the list still runs while on disk.
 
 **Multi-token prediction** appears for models that support it: faster replies, same output, more VRAM, applied on restart. The wizard skips it when VRAM is tight. Turn it off if output is wrong.
 
@@ -36,7 +36,7 @@ To use a GGUF file you already have, run Settings → Inference → **Run Setup 
 
 Settings → Inference → Context Size sets how much of the conversation the model can see at once: 32K (default), 64K, 128K or 256K. Bigger needs more VRAM; a change restarts the model after any reply. Sizes your GPU can't hold are greyed out.
 
-- **Let models use system RAM** (off by default) unlocks larger sizes. See below.
+- **Let models use system RAM** (off by default) unlocks larger sizes.
 - **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow. The wizard does this, with `q4_0`, on 8 GB cards.
 - **KV cache quantization** (`q8_0` default): `q4_0` halves context memory for dense models; `f16` leaves it uncompressed.
 
@@ -59,8 +59,8 @@ A reply that hits it is reported; no file is half-written.
 
 In Settings → Inference → Model defaults:
 
-- **Reasoning mode** (on by default) lets the model think before answering. It helps code and multi-step tasks but uses context.
-- **Reasoning effort** (default medium) sets how long it thinks; a model ignores levels it lacks. High levels can run long coding tasks out of room.
+- **Reasoning mode** (on by default) lets the model think before answering. It helps code and multi-step tasks but uses context. Some models never stop: off then means their lowest effort (on OpenRouter, their default).
+- **Reasoning effort** (default medium) sets how long it thinks; a model ignores levels it lacks. High levels can run out of room.
 
 Each model can override both in Settings → Inference → Models, Saved servers or OpenRouter; a Think toggle, Code session or job wins. The badge shows it (**think: max**).
 
@@ -70,9 +70,9 @@ For an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), 
 
 Pick a saved **Server URL** or **Another server…**, add an **API Key** if needed, and press **Probe connection**. Haruspex finds the models and, where reported, their context and image support. No models listed? Type the model ID. Each server keeps its key and what it learned per model; for that, Amazon Bedrock and Anthropic see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles it.
 
-A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
+A remote server stops the local model to free VRAM; **Local** starts it again. Each choice keeps its own address, key and model.
 
-At startup Haruspex checks that the server or OpenRouter still has your model. If not, the status badge reads **Model not found** (or **Unreachable**); click it to pick one in Settings → Inference. Haruspex never changes the model itself.
+At startup Haruspex checks that your model is still there. If not, the status badge reads **Model not found** (or **Unreachable**); click it to pick one in Settings → Inference. It never changes the model itself.
 
 The built-in model server answers only Haruspex; to share a model, run your own.
 

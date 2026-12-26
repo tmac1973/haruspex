@@ -210,7 +210,8 @@ function parseReasoningCaps(v: unknown): RemoteReasoningCaps | null {
 		toggle: typeof raw.toggle === 'string' ? raw.toggle : 'none',
 		kwarg: typeof raw.kwarg === 'string' ? raw.kwarg : null,
 		effort_levels: levels.length > 0 ? levels : null,
-		default_effort: typeof raw.default_effort === 'string' ? raw.default_effort : null
+		default_effort: typeof raw.default_effort === 'string' ? raw.default_effort : null,
+		mandatory: raw.mandatory === true
 	};
 }
 

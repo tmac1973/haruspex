@@ -127,6 +127,16 @@ describe('parseModelAdvanced', () => {
 	});
 });
 
+describe('parseModelAdvanced — a model that must reason', () => {
+	it('keeps that, so the job never tells it to stop', () => {
+		const reasoning = { supported: true, toggle: 'effort', effort_levels: ['high', 'low'] };
+		const parse = (r: object) =>
+			parseModelAdvanced(JSON.stringify({ discovered: { reasoning: r } })).discovered?.reasoning;
+		expect(parse({ ...reasoning, mandatory: true })?.mandatory).toBe(true);
+		expect(parse(reasoning)?.mandatory).toBeFalsy();
+	});
+});
+
 describe('parseModelAdvanced — slot count', () => {
 	it("keeps the model's slot count from a probe", () => {
 		const back = parseModelAdvanced(JSON.stringify({ discovered: { parallel: 2 } }));

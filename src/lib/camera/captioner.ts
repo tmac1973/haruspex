@@ -49,6 +49,7 @@ import {
 	type Judgement
 } from '#lib/camera/judge.ts';
 import { emitCannotJudge, emitJudged } from '#lib/camera/alertEvents.ts';
+import { replyRoom } from '#lib/inference/replyRoom.ts';
 
 export const CAPTION_PROMPT =
 	"Describe this camera frame in one sentence: who or what is in it and what they are doing. Mention people and animals; if there are none, say what the scene shows. Don't guess identities.";
@@ -116,10 +117,11 @@ async function captionOne(event: CameraEvent): Promise<Stop | null> {
 				const now = resolveBackendDescriptor();
 				if (!cameraDataAllowed(now)) return undefined;
 				const reasoning = getOpenRouterReasoningParam(now, false);
+				const messages = captionMessages(event, thumb);
 				const response = await chatCompletion({
-					messages: captionMessages(event, thumb),
+					messages,
 					...getSamplingParams(now),
-					max_tokens: CAPTION_TOKENS,
+					max_tokens: replyRoom(now, CAPTION_TOKENS, messages),
 					chat_template_kwargs: getChatTemplateKwargs(now, false),
 					...(reasoning ? { reasoning } : {})
 				});
@@ -202,11 +204,12 @@ async function judgeOne(event: CameraEvent, camera: CameraConfig): Promise<Stop 
 			const now = resolveBackendDescriptor();
 			if (!cameraDataAllowed(now) || !now.vision) return undefined;
 			const reasoning = getOpenRouterReasoningParam(now, false);
+			const messages = judgeMessages(event, thumb, camera, { time: stamp(at), quietHour });
 			const response = await chatCompletion({
-				messages: judgeMessages(event, thumb, camera, { time: stamp(at), quietHour }),
+				messages,
 				...getSamplingParams(now),
 				temperature: 0,
-				max_tokens: JUDGE_TOKENS,
+				max_tokens: replyRoom(now, JUDGE_TOKENS, messages),
 				chat_template_kwargs: getChatTemplateKwargs(now, false),
 				...(reasoning ? { reasoning } : {})
 			});
