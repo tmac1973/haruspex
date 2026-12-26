@@ -12,7 +12,7 @@
 	import SpeechEngineSection from '#lib/components/settings/SpeechEngineSection.svelte';
 	import SavedVoicesSection from '#lib/components/settings/SavedVoicesSection.svelte';
 	import ConversationVoiceSection from '#lib/components/settings/ConversationVoiceSection.svelte';
-	import { conversationOffered } from '#lib/audio/conversation/controller.svelte.ts';
+	import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 	import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
 
 	const voiceOptions = TTS_VOICES;
@@ -112,7 +112,7 @@
 	</InstanceOnly>
 </section>
 
-{#if conversationOffered()}
+{#if conversationAvailable()}
 	<ConversationVoiceSection voices={savedVoices} />
 {/if}
 

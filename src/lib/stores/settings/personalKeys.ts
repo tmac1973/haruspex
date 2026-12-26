@@ -35,7 +35,6 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'speechLanguage',
 	'conversationVoice',
 	'conversationReadAll',
-	'voiceConversationPreview',
 	'codeCustomSystemPrompt',
 	'skills',
 	'codeHelpers',

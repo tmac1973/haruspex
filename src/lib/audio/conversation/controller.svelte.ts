@@ -5,11 +5,7 @@
  */
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import {
-	conversationAvailable,
-	conversationIo,
-	type ConversationIo
-} from '#lib/audio/conversation/io.ts';
+import { conversationIo, type ConversationIo } from '#lib/audio/conversation/io.ts';
 import { KeptSpeech } from '#lib/audio/conversation/keptSpeech.ts';
 import { readPhrase } from '#lib/audio/conversation/phrases.ts';
 import { openAsks, screenNeeded, trustPrompt } from '#lib/audio/conversation/prompts.ts';
@@ -26,7 +22,7 @@ import {
 	tellNotice
 } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
-import { getLiveSettings, getSettings } from '#lib/stores/settings.ts';
+import { getSettings } from '#lib/stores/settings.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { copyText } from '#lib/utils/copyText.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -703,13 +699,6 @@ let current = $state.raw<Conversation | null>(null);
 /** The conversation that is on in this page. */
 export function getConversation(): Conversation | null {
 	return current;
-}
-
-/** Whether this page offers conversations: a preview, until every surface has one. */
-export function conversationOffered(): boolean {
-	return (
-		conversationAvailable() && (import.meta.env.DEV || getLiveSettings().voiceConversationPreview)
-	);
 }
 
 /** Start one with the target that `open` gives, unless the microphone is in use here. */

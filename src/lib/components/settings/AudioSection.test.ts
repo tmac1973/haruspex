@@ -9,10 +9,10 @@ vi.mock('@tauri-apps/api/event', async () =>
 	(await import('#lib/testing/event.ts')).mockTauriEvent()
 );
 
-const offered = vi.hoisted(() => ({ conversation: false }));
-vi.mock('#lib/audio/conversation/controller.svelte.ts', async (actual) => ({
-	...(await actual<typeof import('#lib/audio/conversation/controller.svelte.ts')>()),
-	conversationOffered: () => offered.conversation
+const available = vi.hoisted(() => ({ conversation: false }));
+vi.mock('#lib/audio/conversation/io.ts', async (actual) => ({
+	...(await actual<typeof import('#lib/audio/conversation/io.ts')>()),
+	conversationAvailable: () => available.conversation
 }));
 
 import AudioSection from '#lib/components/settings/AudioSection.svelte';
@@ -21,7 +21,7 @@ const pick = (label: RegExp) => screen.getByLabelText<HTMLSelectElement>(label);
 
 beforeEach(() => {
 	updateSettings({ speechModel: 'nano', speechLanguage: 'en' });
-	offered.conversation = false;
+	available.conversation = false;
 });
 
 describe('Settings → Audio, beside each heading', () => {
@@ -31,7 +31,7 @@ describe('Settings → Audio, beside each heading', () => {
 			.map((h) => h.textContent.replace(/\s+/g, ' ').trim());
 
 	it('says where each voice is used', () => {
-		offered.conversation = true;
+		available.conversation = true;
 		render(AudioSection);
 		expect(headings()).toEqual([
 			'Voice Reading answers aloud',

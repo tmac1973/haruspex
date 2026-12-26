@@ -103,7 +103,6 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	speechLanguage: 'media',
 	conversationVoice: 'media',
 	conversationReadAll: 'media',
-	voiceConversationPreview: 'media',
 	musicModels: 'media',
 	musicDefaultDurationSec: 'media',
 	soundModels: 'media',

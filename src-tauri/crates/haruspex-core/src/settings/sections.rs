@@ -199,7 +199,6 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "speechLanguage"
         | "conversationVoice"
         | "conversationReadAll"
-        | "voiceConversationPreview"
         | "musicModels"
         | "musicDefaultDurationSec"
         | "soundModels"

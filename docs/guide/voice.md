@@ -56,7 +56,7 @@ When Cohere Nano can't be downloaded or can't start, voice input uses a whisper 
 
 ## What it doesn't do
 
-- It doesn't read answers aloud by itself or hold a spoken conversation. Click the speaker icon, or press `F3`, to hear an answer (see the `speech` page).
+- It doesn't read answers aloud by itself. To talk and hear the answers, right-click the microphone button and choose **Conversation** (see the `conversation` page). To hear one answer, click the speaker icon or press `F3` (see the `speech` page).
 - Text arrives a phrase at a time, after each pause, not word by word.
-- Push-to-talk and constant listening can't run at once: only one can use the microphone.
+- Push-to-talk, constant listening and a conversation can't run at once: only one can use the microphone.
 - It doesn't type into other apps.

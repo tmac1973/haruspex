@@ -14,20 +14,21 @@ import {
 	type VoiceCaptureStatus
 } from '#lib/audio/voiceCapture.svelte.ts';
 import {
-	conversationOffered,
 	getConversation,
 	startConversation,
 	stopConversation,
 	type Conversation
 } from '#lib/audio/conversation/controller.svelte.ts';
+import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 
 vi.mock('#lib/audio/conversation/controller.svelte.ts', () => ({
-	conversationOffered: vi.fn(() => true),
 	getConversation: vi.fn(() => null),
 	startConversation: vi.fn(async () => {}),
 	stopConversation: vi.fn()
 }));
+
+vi.mock('#lib/audio/conversation/io.ts', () => ({ conversationAvailable: vi.fn(() => true) }));
 
 // The real capture module drives Tauri IPC; MicButton only needs the
 // status getter and the start / stop / cancel actions.
@@ -57,7 +58,7 @@ beforeEach(() => {
 	vi.mocked(isListeningOwner).mockReturnValue(false);
 	vi.mocked(getPendingPhrases).mockReturnValue(0);
 	vi.mocked(getConversation).mockReturnValue(null);
-	vi.mocked(conversationOffered).mockReturnValue(true);
+	vi.mocked(conversationAvailable).mockReturnValue(true);
 });
 
 function renderMic(onTranscription = vi.fn()) {
@@ -215,7 +216,7 @@ describe('MicButton conversation', () => {
 		expect(screen.queryByRole('menu')).toBeNull();
 	});
 
-	it('is not in the menu without a target, or while it is not offered', async () => {
+	it('is not in the menu without a target', async () => {
 		expect((await menuOf(renderChat({ conversationTarget: undefined }))).conversation).toBeNull();
 	});
 
@@ -228,8 +229,8 @@ describe('MicButton conversation', () => {
 		expect(conversation!.title).toBe("Conversation works with this computer's sessions.");
 	});
 
-	it('is not in the menu of a release without the preview setting', async () => {
-		vi.mocked(conversationOffered).mockReturnValue(false);
+	it('is not in the menu of a page that can hold none, such as a browser', async () => {
+		vi.mocked(conversationAvailable).mockReturnValue(false);
 		expect((await menuOf(renderChat({ elsewhere: true }))).conversation).toBeNull();
 		cleanup();
 		const button = renderChat();

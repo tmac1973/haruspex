@@ -212,6 +212,44 @@ The words you said are sent as a message, and the assistant answers as if you ha
 
 Read more: voice
 
+## Have a conversation
+
+Right-click the microphone button and choose **Conversation**, or press `Ctrl + Shift + F2`. Talk, hear the answer, and talk over it to change course. It runs on your computer, on speakers or a headset.
+
+Tab: Chat, Notebooks, Code or Shell
+Required settings: None
+
+Prompt:
+
+> What's the weather like in Halifax this weekend? … Just Saturday. … Stop.
+
+Example output:
+
+Haruspex says that it is looking it up, then starts to speak the forecast. "Just Saturday" over it ends that answer, and the next one is about Saturday only. "Stop" ends it. Your words and the answers are in the chat as text.
+
+<!-- media: the header's conversation sign and the glowing microphone ring, with the spoken exchange in Chat -->
+
+Read more: conversation, voice
+
+## Approve a command by voice
+
+In a conversation, Haruspex reads out what it wants to run and waits for your word. Anyone in the room can approve, so keep that in mind.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Run the tests, please. … Approve.
+
+Example output:
+
+"It wants to run: npm test. Shall I?" After "approve" the tests run, and Haruspex tells you the result. "No" refuses, and the dialog stays on screen for a click.
+
+<!-- media: Code tab with the command dialog open during a conversation -->
+
+Read more: conversation
+
 ## Speak to it in French
 
 Pick your language in Settings → Audio → Spoken language and push-to-talk writes down what you say in it. It knows 14 languages; Whisper large-v3-turbo knows about 99.

@@ -12,7 +12,7 @@
 	import { onMount } from 'svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { videoOverrides } from '#lib/video/binaries.ts';
-	import { conversationOffered } from '#lib/audio/conversation/controller.svelte.ts';
+	import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { VOICE_CONSENT_WARNING, VOICE_CONSENT_YES } from '#lib/audio/voiceConsent.ts';
 	import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
@@ -141,7 +141,7 @@
 			class="used-for"
 			title="A clean 5–10 s of one person speaking is enough; up to 30 s. Audio files and narration need a llama.cpp server as the speech engine."
 		>
-			{conversationOffered()
+			{conversationAvailable()
 				? 'For conversations, audio files and narration'
 				: 'For audio files and narration'}
 		</span>

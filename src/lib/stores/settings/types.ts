@@ -647,8 +647,6 @@ export interface AppSettings {
 	 * (`prompts::spoken`).
 	 */
 	conversationReadAll: boolean;
-	/** Show conversation mode in a release build, until it is ready for everyone. */
-	voiceConversationPreview: boolean;
 	dismissedStartupNotice: boolean;
 	keepRecentToolResults: boolean;
 	/**
