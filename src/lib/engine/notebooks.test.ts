@@ -140,6 +140,7 @@ describe('dispatchNotebooks', () => {
 	});
 
 	it('starts a chat turn without waiting for it', async () => {
+		m.chat.getNotebookChat.mockReturnValue({ loaded: true, busy: false });
 		let finish = () => {};
 		m.chat.sendNotebookChat.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
 		expect(await op({ type: 'notebooks.chat.send', notebookId: 'nb1', text: 'hi' })).toEqual({
