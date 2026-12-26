@@ -10,6 +10,11 @@ pub const OPENS: usize = 3;
 /// The same while Haruspex can be heard (128 ms), so that a crumb of echo
 /// doesn't.
 pub const OPENS_OVER_SPEECH: usize = 8;
+/// How many of the frames in a row the strict canceller has to leave a voice in
+/// too, before one opens over speech.
+pub const SURE_OVER_SPEECH: usize = 6;
+/// A voice that took longer to open keeps this much of its start (1 s).
+const LATE: usize = 62;
 /// Frames kept from before those, so the first sound isn't clipped (320 ms).
 const PREROLL: usize = 20;
 /// Frames of quiet after which the turn may be over (208 ms).
@@ -105,8 +110,14 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Takes one frame. An utterance opens after `opens` voiced ones in a row.
-    pub fn push(&mut self, frame: &[f32; FRAME], sound: Sound, opens: usize) -> Option<Heard> {
+    /// Takes one frame. An utterance opens after `opens` voiced ones in a row,
+    /// or as soon after that as `opens` is given.
+    pub fn push(
+        &mut self,
+        frame: &[f32; FRAME],
+        sound: Sound,
+        opens: Option<usize>,
+    ) -> Option<Heard> {
         match sound {
             Sound::Voice => {
                 if self.voiced_run == 0 {
@@ -128,13 +139,13 @@ impl Listener {
             self.recent.clear();
         } else {
             self.recent.push_back(*frame);
-            self.trim_recent(PREROLL + self.voiced_run.min(OPENS_OVER_SPEECH));
+            self.trim_recent(PREROLL + self.voiced_run.min(LATE));
         }
 
         if let Some(turn) = &mut self.turn {
             return turn.push(frame, sound);
         }
-        if self.voiced_run < opens {
+        if opens.is_none_or(|opens| self.voiced_run < opens) {
             return None;
         }
         self.turn = Some(Turn {
@@ -276,7 +287,7 @@ mod tests {
     fn feed(l: &mut Listener, n: usize, sound: Sound, value: f32) -> Vec<(usize, Heard)> {
         let frame = [value; FRAME];
         (1..=n)
-            .filter_map(|i| Some((i, l.push(&frame, sound, OPENS)?)))
+            .filter_map(|i| Some((i, l.push(&frame, sound, Some(OPENS))?)))
             .collect()
     }
 
@@ -346,12 +357,26 @@ mod tests {
         let mut l = Listener::default();
         quiet(&mut l, 50);
         let frame = [0.5; FRAME];
+        let over_speech = Some(OPENS_OVER_SPEECH);
         for _ in 1..OPENS_OVER_SPEECH {
-            assert_eq!(l.push(&frame, Sound::Voice, OPENS_OVER_SPEECH), None);
+            assert_eq!(l.push(&frame, Sound::Voice, over_speech), None);
         }
-        let opened = l.push(&frame, Sound::Voice, OPENS_OVER_SPEECH);
+        let opened = l.push(&frame, Sound::Voice, over_speech);
         assert_eq!(opened, Some(Heard::Opened));
         assert_eq!(frames_of(&l.piece().unwrap()), PREROLL + OPENS_OVER_SPEECH);
+    }
+
+    #[test]
+    fn a_voice_that_opens_late_keeps_its_start() {
+        let mut l = Listener::default();
+        quiet(&mut l, 50);
+        let frame = [0.5; FRAME];
+        for _ in 0..30 {
+            assert_eq!(l.push(&frame, Sound::Voice, None), None);
+        }
+        let opened = l.push(&frame, Sound::Voice, Some(OPENS_OVER_SPEECH));
+        assert_eq!(opened, Some(Heard::Opened));
+        assert_eq!(frames_of(&l.piece().unwrap()), PREROLL + 31);
     }
 
     #[test]
@@ -396,7 +421,7 @@ mod tests {
         for i in 0..3750 {
             let value = 0.2 + i as f32 / 10_000.0;
             said.push(value);
-            let heard = l.push(&[value; FRAME], Sound::Voice, OPENS);
+            let heard = l.push(&[value; FRAME], Sound::Voice, Some(OPENS));
             if let Some(Heard::Full(samples)) = heard {
                 assert!(samples.len() < 30 * 16_000);
                 pieces.extend(samples);

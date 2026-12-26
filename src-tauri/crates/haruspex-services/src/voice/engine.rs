@@ -6,10 +6,12 @@
 //! Everything happens on one thread, in the order it arrives, and the
 //! microphone's samples are its only clock.
 
-use super::ears::{Cancel, Ears, Frame};
+use super::ears::{Cancel, Ears, Frame, HearVoice};
 use super::echo::{EchoCanceller, RATE};
 use super::events::{ConversationEvent, ConversationStop, EventSink};
-use super::listener::{Heard, Listener, Piece, Sound, LEAST_VOICED, OPENS, OPENS_OVER_SPEECH};
+use super::listener::{
+    Heard, Listener, Piece, Sound, LEAST_VOICED, OPENS, OPENS_OVER_SPEECH, SURE_OVER_SPEECH,
+};
 use super::self_echo::{power, Audible, SelfEcho, Strikes, Voiced, MS};
 use super::speech::{Made, Speaker, SpeechOutput, Synthesize, Task, SPEECH_RATE};
 use super::turn::{TurnJudge, FINISHED};
@@ -243,8 +245,9 @@ impl Conversation {
                     EchoMode::Here => Some(Box::new(EchoCanceller::new())),
                     EchoMode::Upstream => None,
                 };
-                let detector = Box::new(Detector::default_boxed());
-                let ears = Ears::new(audio.mic_rate, SPEECH_RATE, canceller, detector);
+                let detector = || Box::new(Detector::default_boxed());
+                let detectors = std::array::from_fn(|_| detector() as Box<dyn HearVoice>);
+                let ears = Ears::new(audio.mic_rate, SPEECH_RATE, canceller, detectors);
                 let mut engine = Engine::new(session, options, host, ears, audio.to, runtime);
                 info!("Voice conversation {session} started: {options:?}");
                 engine.start();
@@ -629,7 +632,15 @@ impl Engine {
                 self.delay_before = None;
             }
         }
-        let sound = match (heard, frame.voice) {
+        // This changes only while nobody speaks, or when the sound breaks off,
+        // so an utterance hardly ever mixes the two.
+        let no_echo = self.self_echo.no_echo();
+        let (samples, voice) = if no_echo {
+            (&frame.mic, frame.voice.mic)
+        } else {
+            (&frame.gentle, frame.voice.clean)
+        };
+        let sound = match (heard, voice) {
             (false, _) => Sound::Dropped,
             (true, true) => Sound::Voice,
             (true, false) => Sound::Quiet,
@@ -639,6 +650,7 @@ impl Engine {
                 at: frame.at,
                 mic: power(&frame.mic),
                 clean,
+                sure: no_echo || frame.voice.strict,
             };
             let utterance = self.open.as_mut().map(|u| &mut u.voiced);
             utterance.unwrap_or(&mut self.run).push(voiced);
@@ -646,12 +658,16 @@ impl Engine {
             self.run.clear();
         }
 
-        let opens = if over_speech {
-            OPENS_OVER_SPEECH
-        } else {
-            OPENS
+        // A voice that began over speech may be its echo even if the speech
+        // has just ended.
+        let began = self.run.first().map_or(frame.at, |v| v.at);
+        let sure = self.run.iter().filter(|v| v.sure).count();
+        let opens = match self.audible().at(began) {
+            false => Some(OPENS),
+            true if sure >= SURE_OVER_SPEECH => Some(OPENS_OVER_SPEECH),
+            true => None,
         };
-        match self.listener.push(&frame.clean, sound, opens) {
+        match self.listener.push(samples, sound, opens) {
             None => {}
             Some(Heard::Opened) => self.open_utterance(),
             Some(Heard::WentOn) => {
