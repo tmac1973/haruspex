@@ -252,7 +252,9 @@ registerTool({
 
 		let outcome: EmailReviewOutcome;
 		try {
-			outcome = await waitOnUser(ctx, () => askEmailReview(withFile, sendableAccounts()));
+			outcome = await waitOnUser(ctx, () =>
+				askEmailReview(withFile, sendableAccounts(), { sessionId: ctx.turnSessionId })
+			);
 		} catch (e) {
 			// The dialog never opened, so nothing will drop the file.
 			await dropParts(stagedIds(withFile));

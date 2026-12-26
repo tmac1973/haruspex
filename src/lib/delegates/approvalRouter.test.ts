@@ -9,6 +9,8 @@ import {
 } from '#lib/delegates/approvalRouter.ts';
 import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
+import { getPendingMcpApproval, resolveMcpApproval } from '#lib/stores/mcpApproval.svelte.ts';
+import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
@@ -193,6 +195,25 @@ describe('routeCoreApproval, for a command', () => {
 		// "For the session" did not stick for it.
 		expect(await answer(intoTheApp('s1'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
 	});
+});
+
+it('names the session that asks for a tool or a skill', async () => {
+	const tool = routeCoreApproval({
+		session_id: 'c1',
+		kind: 'mcp',
+		payload: { server_id: 's', server_label: 'GitHub', tool_name: 'create_issue', args: {} }
+	});
+	await vi.waitFor(() => expect(getPendingMcpApproval()?.sessionId).toBe('c1'));
+	resolveMcpApproval('deny');
+	await tool;
+	const skill = routeCoreReviewEditor({
+		session_id: 'c1',
+		kind: 'skill',
+		payload: { name: 'release', text: 'v1', dir: '/s' }
+	});
+	await vi.waitFor(() => expect(getPendingSkillApproval()?.sessionId).toBe('c1'));
+	resolveSkillApproval({ kind: 'rejected', reason: '' });
+	await skill;
 });
 
 describe('routeCoreFileConflict', () => {

@@ -128,7 +128,7 @@ const QUEUE_EVENT = 'inference://queue';
 // --- window identity / request ids ----------------------------------------
 
 let windowLabel: string | null = null;
-function getWindowLabel(): string {
+export function getWindowLabel(): string {
 	if (windowLabel === null) {
 		try {
 			windowLabel = getCurrentWebviewWindow().label;

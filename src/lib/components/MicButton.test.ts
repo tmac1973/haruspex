@@ -330,7 +330,7 @@ describe('MicButton conversation', () => {
 		spins: button.querySelector('.pending-ring') !== null
 	});
 
-	it.each(['listening', 'hearing', 'working', 'speaking'] as const)(
+	it.each(['listening', 'hearing', 'working', 'speaking', 'asking'] as const)(
 		'has a ring of its own while %s',
 		(activity) => {
 			talking({ activity });

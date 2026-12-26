@@ -46,6 +46,7 @@ function record(val: unknown): Record<string, unknown> {
 
 async function routeMcpApproval(
 	payload: Record<string, unknown>,
+	sessionId: string | null,
 	signal?: AbortSignal
 ): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
@@ -60,7 +61,8 @@ async function routeMcpApproval(
 			toolName,
 			description: str(payload, 'detail') || null,
 			annotations: null,
-			args: record(inner.args)
+			args: record(inner.args),
+			sessionId
 		},
 		signal
 	);
@@ -139,7 +141,8 @@ export async function routeCoreReviewEditor(
 			current: typeof inner.current === 'string' ? inner.current : null,
 			save: async (edited) => {
 				savedText = edited;
-			}
+			},
+			sessionId: str(payload, 'session_id') || null
 		},
 		signal
 	);
@@ -169,7 +172,7 @@ export async function routeCoreApproval(
 ): Promise<ApprovalReply> {
 	const kind = str(payload, 'kind', 'command');
 	const sessionId = str(payload, 'session_id') || null;
-	if (kind === 'mcp') return routeMcpApproval(payload, signal);
+	if (kind === 'mcp') return routeMcpApproval(payload, sessionId, signal);
 	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId, signal);
 	if (kind === 'memory') return routeMemoryApproval(payload, sessionId, signal);
 	if (kind === 'skill') return routeSkillApproval(payload, signal);

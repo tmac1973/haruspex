@@ -2,6 +2,7 @@ import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 import { setNotebookChatOpen, shownNotebookId } from '#lib/notebooks/chatPanel.svelte.ts';
 import {
 	getNotebookChat,
+	resolveNotebookCheckpoint,
 	steerNotebookChat,
 	stopNotebookChat
 } from '#lib/notebooks/notebookChat.svelte.ts';
@@ -27,6 +28,8 @@ export function notebookTarget(id: string): ConversationTarget {
 		blocked: () => null,
 		send: (text, interrupts) => steerNotebookChat(id, text, { spoken: true, interrupts }),
 		cancel: () => stopNotebookChat(id),
+		checkpoint: () => getNotebookChat(id).checkpoint,
+		resolveCheckpoint: (decision) => resolveNotebookCheckpoint(id, decision),
 		show: () => {
 			closeSettings();
 			setActiveTab('notebooks');

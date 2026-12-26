@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CheckpointDecision } from '#lib/agent/turnTypes.ts';
 
 const m = vi.hoisted(() => ({
 	code: [] as Record<string, unknown>[],
@@ -30,7 +31,9 @@ vi.mock('#lib/notebooks/notebookChat.svelte.ts', () => ({
 		m.did.push(`${id}: ${text} ${JSON.stringify(opts)}`);
 		return true;
 	}),
-	stopNotebookChat: (id: string) => m.did.push(`stop ${id}`)
+	stopNotebookChat: (id: string) => m.did.push(`stop ${id}`),
+	resolveNotebookCheckpoint: (id: string, { action }: CheckpointDecision) =>
+		m.did.push(`${action} ${id}`)
 }));
 vi.mock('#lib/notebooks/chatPanel.svelte.ts', () => ({
 	setNotebookChatOpen: (open: boolean) => m.did.push(`panel ${open}`),
@@ -196,6 +199,21 @@ describe('a notebook’s chat', () => {
 		m.listed = false;
 		expect(t.closed()).toBe(false);
 	});
+});
+
+it('answers a step limit where its turn waits', () => {
+	const event = { kind: 'step_limit', stepsTaken: 9, stepBudget: 9, stepIncrement: 3 };
+	const resolveCheckpoint = ({ action }: CheckpointDecision) => void m.did.push(action);
+	m.code = [{ id: 'c1', pauseCheckpoint: event, resolveCheckpoint }];
+	m.shells = [{ id: 's1', checkpoint: event, resolveCheckpoint }];
+	m.chats = { n1: { checkpoint: event } };
+	for (const t of [codeTarget('c1'), shellTarget('s1'), notebookTarget('n1')]) {
+		expect(t.checkpoint()).toBe(event);
+		t.resolveCheckpoint({ action: 'wrap_up' });
+	}
+	expect(m.did).toEqual(['wrap_up', 'wrap_up', 'wrap_up n1']);
+	expect(codeTarget('gone').checkpoint()).toBeNull();
+	expect(shellTarget('gone').checkpoint()).toBeNull();
 });
 
 describe('the tab on screen', () => {

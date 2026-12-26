@@ -7,6 +7,7 @@ import {
 	deleteConversation,
 	getActiveConversationId,
 	getConversations,
+	getRun,
 	sendMessageTo
 } from '#lib/stores/chat/index.ts';
 import { runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
@@ -63,6 +64,22 @@ describe('a chat as a conversation’s target', () => {
 		expect(target.busy()).toBe(false);
 		getServerState().status = 'stopped';
 		expect(await target.send('hello')).toBe(false);
+	});
+
+	it('answers the step limit that its turn waits at', async () => {
+		const id = createConversation();
+		const target = chatTarget(id);
+		const sent = target.send('why are there tides');
+		await settle();
+		expect(target.checkpoint()).toBeNull();
+		const limit = { kind: 'step_limit', stepsTaken: 9, stepBudget: 9, stepIncrement: 3 } as const;
+		const decision = getRun(id).awaitCheckpoint(limit);
+		expect(target.checkpoint()).toEqual(limit);
+		target.resolveCheckpoint({ action: 'wrap_up' });
+		expect(await decision).toEqual({ action: 'wrap_up' });
+		expect(target.checkpoint()).toBeNull();
+		turns[0].finish();
+		await sent;
 	});
 
 	it('comes back on screen, and closes when it is deleted', async () => {

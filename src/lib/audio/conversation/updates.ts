@@ -14,12 +14,15 @@ const UPDATE_AFTER = [20_000, 45_000, 120_000];
 const REMARKS = ['Let me think.', 'One moment.', 'Let me see.'];
 const WHEN_WRITTEN = "I'll answer when this is written.";
 const WORKING = 'Still working';
+const NEEDS_SCREEN = 'Something needs an answer on screen.';
 
 export interface UpdateHooks {
 	/** Something may be said now. What may not be is dropped, and never said later. */
 	mayTell(): boolean;
 	/** The user's last words wait for the end of an answer that is being written. */
 	waitsForAnswer(): boolean;
+	/** The turn can't go on until something is answered that isn't asked aloud. */
+	needsScreen(): boolean;
 	tell(text: string): void;
 }
 
@@ -94,6 +97,7 @@ export class WorkingUpdates {
 	private sayUpdate(): void {
 		if (!this.hooks.mayTell()) return this.quiet();
 		this.updates++;
+		if (this.hooks.needsScreen()) return this.hooks.tell(NEEDS_SCREEN);
 		const step = [...this.steps.values()].at(-1);
 		const doing = step && spokenStep(step.toolName, step.label ?? '');
 		this.hooks.tell(doing ? `${WORKING}: ${doing}.` : `${WORKING}.`);

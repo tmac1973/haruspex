@@ -1,3 +1,5 @@
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
+
 /** Why there is no conversation with what runs on another computer. */
 export const ELSEWHERE = "Conversation works with this computer's sessions.";
 
@@ -41,6 +43,10 @@ export interface ConversationTarget {
 	send(text: string, interrupts?: boolean): Promise<boolean>;
 	/** Stop the turn that runs. */
 	cancel(): void;
+	/** The turn waits at a step limit, or because it may be stuck. Reactive. */
+	checkpoint(): CheckpointEvent | null;
+	/** Answer that wait. */
+	resolveCheckpoint(decision: CheckpointDecision): void;
 	/** Bring it on screen. */
 	show(): void;
 	/** It no longer exists. Reactive. */

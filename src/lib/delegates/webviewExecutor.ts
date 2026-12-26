@@ -17,6 +17,7 @@ import {
 	routeCoreFileConflict,
 	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
+import { subtaskParent } from '#lib/code/subtask.ts';
 import { hostedTurnContext, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
@@ -163,6 +164,8 @@ async function runExternalTool(
 		const ctx: ToolContext = {
 			...(hostedTurnContext(req.sessionId) ??
 				unboundContext(req.sessionId, workdir, forwardedAttached(attached))),
+			// A subtask asks as its parent, whose user answers.
+			turnSessionId: subtaskParent(req.sessionId) ?? req.sessionId,
 			pendingImages,
 			signal,
 			// Core puts it on the step, in every client following the turn.

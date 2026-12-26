@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	askEmailReview,
+	getEmailReviewDialog,
 	getPendingEmailReview,
 	resolveEmailReview,
+	showsEmailReview,
 	type EmailDraft
 } from './emailReview.svelte.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
@@ -29,6 +31,26 @@ describe('askEmailReview', () => {
 		expect(await second).toMatchObject({ kind: 'sent', messageId: '<m1>' });
 
 		expect(getPendingEmailReview()).toBeNull();
+	});
+
+	it('names the session whose turn wrote it, and none for one that the user started', () => {
+		void askEmailReview(draft('model draft'), [account], { sessionId: 'c1' });
+		void askEmailReview(draft('user reply'), [account]);
+		expect(getPendingEmailReview()?.sessionId).toBe('c1');
+		resolveEmailReview({ kind: 'discarded', note: '' });
+		expect(getPendingEmailReview()?.sessionId).toBeNull();
+		resolveEmailReview({ kind: 'discarded', note: '' });
+	});
+
+	it('knows the dialog that shows the draft until that one goes', () => {
+		const dialog = () => ({ edited: () => false, send: async () => true, discard: () => {} });
+		const [first, second] = [dialog(), dialog()];
+		const firstGoes = showsEmailReview(first);
+		const secondGoes = showsEmailReview(second);
+		firstGoes();
+		expect(getEmailReviewDialog()).toBe(second);
+		secondGoes();
+		expect(getEmailReviewDialog()).toBeNull();
 	});
 
 	it('ignores an answer with nothing showing', () => {

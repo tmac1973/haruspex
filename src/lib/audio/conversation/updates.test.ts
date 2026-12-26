@@ -4,6 +4,7 @@ import { WorkingUpdates } from '#lib/audio/conversation/updates.ts';
 let told: string[];
 let may: boolean;
 let written: boolean;
+let screen: boolean;
 let updates: WorkingUpdates;
 
 const wait = (seconds: number) => vi.advanceTimersByTime(seconds * 1000);
@@ -15,9 +16,11 @@ beforeEach(() => {
 	told = [];
 	may = true;
 	written = false;
+	screen = false;
 	updates = new WorkingUpdates({
 		mayTell: () => may,
 		waitsForAnswer: () => written,
+		needsScreen: () => screen,
 		// Said in no time.
 		tell: (text) => {
 			told.push(text);
@@ -88,6 +91,19 @@ describe('WorkingUpdates', () => {
 			'Still working: reading a web page.',
 			'Still working: searching the web for tides.',
 			'Still working.'
+		]);
+	});
+
+	it('says when only the screen can help, and not what runs', () => {
+		updates.began();
+		step('1', 'web_search', 'running', 'tides');
+		screen = true;
+		wait(20);
+		screen = false;
+		wait(45);
+		expect(told).toEqual([
+			'Something needs an answer on screen.',
+			'Still working: searching the web for tides.'
 		]);
 	});
 

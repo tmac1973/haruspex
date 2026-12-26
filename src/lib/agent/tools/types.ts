@@ -95,6 +95,12 @@ export interface ToolContext {
 	 * image the turn makes is linked to it, so the startup sweep keeps it.
 	 */
 	conversationId?: string;
+	/**
+	 * The session whose turn core runs this tool for, by core's id: a chat, a
+	 * Code session, a Shell tab or a notebook chat. A prompt that the tool opens
+	 * names it, so that a spoken conversation knows its own.
+	 */
+	turnSessionId?: string;
 	pendingImages: PendingImage[];
 	/**
 	 * The pictures the user attached to their newest message that has any, as

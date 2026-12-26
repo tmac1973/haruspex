@@ -42,6 +42,8 @@ export interface McpApprovalRequest {
 	annotations: McpToolAnnotations | null;
 	/** The arguments the model actually passed, shown verbatim. */
 	args: Record<string, unknown>;
+	/** The session whose turn asks, by core's id. */
+	sessionId?: string | null;
 	/** Another computer's tool, asked about here; its grant is kept there. */
 	origin?: PromptOrigin;
 }
@@ -157,4 +159,19 @@ export function adoptStoredApprovals(): void {
  */
 export function requiresApproval(annotations: McpToolAnnotations | null | undefined): boolean {
 	return annotations?.readOnlyHint !== true;
+}
+
+/** Why a tool without any annotations is asked about. */
+export const MCP_TOOL_UNKNOWN = 'This server does not say whether the tool changes anything.';
+
+/**
+ * What the server says of a tool that is worth telling, in plain words that
+ * follow "This tool". `readOnlyHint` never is: a read-only tool isn't asked about.
+ */
+export function mcpToolHints(annotations: McpToolAnnotations | null | undefined): string[] {
+	const out: string[] = [];
+	if (annotations?.destructiveHint === true) out.push('may delete or overwrite things');
+	if (annotations?.idempotentHint === false) out.push('has an effect each time it runs');
+	if (annotations?.openWorldHint === true) out.push('reaches services outside this machine');
+	return out;
 }

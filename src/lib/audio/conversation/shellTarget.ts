@@ -17,6 +17,8 @@ export function shellTarget(id: string): ConversationTarget {
 		blocked: () => (session()?.boundSessionId == null ? SHELL_NOT_READY : null),
 		send: async (text, interrupts) => (await session()?.say(text, interrupts)) ?? false,
 		cancel: () => session()?.cancelTurn(),
+		checkpoint: () => session()?.checkpoint ?? null,
+		resolveCheckpoint: (decision) => session()?.resolveCheckpoint(decision),
 		show: () => {
 			closeSettings();
 			setActiveTab('shell');

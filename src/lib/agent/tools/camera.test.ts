@@ -193,9 +193,10 @@ describe('the gate', () => {
 
 	it('takes nothing when the user denies', async () => {
 		updateSettings({ cameras: [camera({ permission: 'ask' })] });
-		const ctx = chat();
+		const ctx = chat({ turnSessionId: '7' });
 		const run = executeTool('camera_listen', { camera: 'Kitchen' }, ctx);
 		await vi.waitFor(() => expect(getPendingCameraUse()?.action).toBe('listen'));
+		expect(getPendingCameraUse()?.chatId).toBe('7');
 		resolveCameraUse('deny');
 		const out = await run;
 		expect(out.result).toContain('declined');

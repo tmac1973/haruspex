@@ -134,9 +134,10 @@ describe('email_compose', () => {
 		await executeTool(
 			'email_compose',
 			{ to: ['a@b.co'], subject: 's', body: 'b' },
-			{ ...attended, codeAutoApprove: true }
+			{ ...attended, codeAutoApprove: true, turnSessionId: 'c1' }
 		);
 		expect(mocks.askEmailReview).toHaveBeenCalledTimes(1);
+		expect(mocks.askEmailReview.mock.calls[0][2]).toEqual({ sessionId: 'c1' });
 		expect(invoke).not.toHaveBeenCalledWith('email_send', expect.anything());
 	});
 
