@@ -7,14 +7,18 @@ Conversation mode, documented and tested on all three systems, shown to everyone
 app.
 
 ## Files touched
-- `docs/guide/conversation.md`: new page. `src/lib/guide/pages.test.ts`: list it.
+- `docs/guide/conversation.md`: new page. `src/lib/guide/guide.ts` puts it after `voice`;
+  `src/lib/guide/pages.test.ts` and `site.test.ts` list and count it.
+- `src/lib/agent/tools/_leanProfile.ts`: `haruspex_docs` names every page, so lean mode's budget for
+  Lean + files grows by 100 characters.
 - `docs/guide/voice.md`: replace "It doesn't … hold a spoken conversation" with a pointer.
 - `docs/guide/shortcuts.md`, `src/lib/shortcuts.ts`: `Ctrl + Shift + F2`.
-- `docs/showcase/music-voice.md`: "Have a conversation" card.
+- `docs/guide/settings.md`: the Conversation voice section. `README.md`: the feature list.
+- `docs/showcase/music-voice.md`: "Have a conversation" and "Approve a command by voice" cards.
 - `src/lib/audio/conversation/controller.svelte.ts`, `src/lib/components/MicButton.svelte`,
-  `src/lib/components/settings/ConversationVoiceSection.svelte`, the four settings files from
-  phase 08: remove `voiceConversationPreview`.
-- `CLAUDE.md`: name the `voice` module among the services.
+  `src/lib/components/settings/AudioSection.svelte` and `SavedVoicesSection.svelte`,
+  `src/routes/+layout.svelte`, the settings files from phase 08 (TypeScript and Rust): remove
+  `voiceConversationPreview`. A value that is already stored is ignored.
 - `plan/voice-conversation/`: record results.
 
 ## Steps
@@ -27,7 +31,7 @@ app.
    Say plainly that anyone in the room can approve an action, that Python code, a tool's details, an
    email's text and the end of a long command are only on screen unless whole replies are read, and
    that a headset helps when talking over it doesn't work.
-2. Point to the new page from `voice.md` only, which has 2 800 bytes to spare. `speech.md`,
+2. Point to the new page from `voice.md`, `shortcuts.md` and `settings.md`. `speech.md`,
    `notebooks.md`, `chat.md`, `shell.md` and `troubleshooting.md` are full.
 3. Run the hand tests below. The ones marked **must** are run, and any failure fixed, before the
    setting is removed. The others can move to issue 1939 when the hardware isn't at hand.

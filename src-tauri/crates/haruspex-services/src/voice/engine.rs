@@ -831,7 +831,7 @@ impl Engine {
         if let Err(e) = &score {
             warn!("{e}");
         }
-        if score.is_ok_and(|score| score >= FINISHED) {
+        if score.is_ok_and(|score| score >= FINISHED) && !open.trails_off() {
             self.end_turn(false);
         } else {
             self.listener.not_over();
@@ -972,6 +972,18 @@ impl Engine {
 }
 
 impl Utterance {
+    /// Whether what is written down so far stops in the middle of a sentence:
+    /// the speech models put dots there. At the first look at a pause it is
+    /// mostly not written down yet.
+    fn trails_off(&self) -> bool {
+        let text = self.latest.as_ref().and_then(|w| w.text.as_ref());
+        let Some(Ok(text)) = text else {
+            return false;
+        };
+        let text = text.trim_end();
+        text.ends_with("...") || text.ends_with('…')
+    }
+
     /// Its words, once every piece is written down, or why one couldn't be.
     fn text(&self) -> Option<Result<String, String>> {
         let mut words = Vec::new();

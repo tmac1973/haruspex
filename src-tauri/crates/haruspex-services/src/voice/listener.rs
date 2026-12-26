@@ -19,8 +19,11 @@ const LATE: usize = 62;
 const PREROLL: usize = 20;
 /// Frames of quiet after which the turn may be over (208 ms).
 pub const CHECK: usize = 13;
-/// Frames of quiet after which to ask once more, when it wasn't (608 ms).
-const RECHECK: usize = 38;
+/// Frames of quiet after which to ask once more, when it wasn't (1.2 s). The
+/// longer the quiet, the more the detector takes a pause for the end: asked
+/// again after 608 ms, it ended 4 of 28 sentences at a hesitation that it had
+/// seen for what it was at first.
+const RECHECK: usize = 75;
 /// Frames of quiet that end the turn whatever the answer (3 s).
 const HARD_END: usize = 188;
 /// Fewer voiced frames than this isn't speech (160 ms). Constant listening's
@@ -320,17 +323,19 @@ mod tests {
         assert_eq!(frames_of(&piece), PREROLL + 60 + CHECK);
         assert!(!piece.kept);
         l.not_over();
-        assert_eq!(quiet(&mut l, 25), [(25, Heard::StillPaused)]);
+        let more = RECHECK - CHECK;
+        assert_eq!(quiet(&mut l, more), [(more, Heard::StillPaused)]);
         l.not_over();
         let over = Heard::Over { cut: false };
-        assert_eq!(quiet(&mut l, 150), [(150, over)]);
+        let rest = HARD_END - RECHECK;
+        assert_eq!(quiet(&mut l, rest), [(rest, over)]);
         assert!(l.clean());
     }
 
     #[test]
     fn it_waits_for_the_first_answer_before_it_asks_again() {
         let mut l = talking(60);
-        assert_eq!(quiet(&mut l, 60), [(CHECK, Heard::Paused)]);
+        assert_eq!(quiet(&mut l, RECHECK + 20), [(CHECK, Heard::Paused)]);
         l.not_over();
         assert_eq!(quiet(&mut l, 1), [(1, Heard::StillPaused)]);
     }

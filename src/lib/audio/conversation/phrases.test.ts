@@ -38,6 +38,8 @@ describe('readPhrase', () => {
 		'Okay, do it.',
 		'Uh, what time is it?',
 		'Uh-uh.',
+		'Uh-uh, hmm.',
+		'Hmm, no.',
 		'Oh, use the other file.',
 		'Thank you, that is all.',
 		'No, thank you.',
@@ -56,6 +58,7 @@ describe('readPhrase', () => {
 	it.each([
 		...['Mm.', 'Mhm.', 'Mm-hm.', 'Mm-hmm.', 'Uh-huh.', 'Hmm…', 'Hm', 'Um,', 'Uh.', 'Um, um.'],
 		...['Oh.', 'Ooh!', 'Oh, oh.', 'Ah.', 'Aah!', 'Oof.', 'Ugh.', 'Oops.', 'Ha!', 'Ha ha ha.'],
+		...['Mm-hmm, hmm,', 'MM', 'Oh, hmm.', 'Uh-huh, mm-hmm.', 'Um, uh…', 'Ah, ha ha.'],
 		...['Thank you.', 'Thank you. Thank you.']
 	])('passes over “%s” always', (text) => {
 		for (const context of [idle, working, paused, { ...working, asked: true }]) {

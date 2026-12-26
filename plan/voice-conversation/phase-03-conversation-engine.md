@@ -210,7 +210,9 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    - Keeps 20 frames from before the opening.
    - `CHECK` = 13 frames of quiet (208 ms): ask the turn detector, and start transcribing the
      same audio at once so neither waits for the other.
-   - `RECHECK` = 38 frames (608 ms) when the first answer was "unfinished".
+   - `RECHECK` = 75 frames (1.2 s) when the first answer was "unfinished". It was 38 (608 ms) until
+     phase 14: the longer the quiet, the more the detector takes a pause for the end.
+     Text that is written with dots at its end ("I need...") isn't over at this look either.
    - `HARD_END` = 188 frames (3 s): the turn ends whatever the detector says.
    - A detector error counts as "unfinished".
    - Speech before the turn ends drops both results and carries on with the same utterance.

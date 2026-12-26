@@ -67,6 +67,8 @@ struct FakeSpeechModel {
     open: watch::Sender<bool>,
     fails: Mutex<bool>,
     read: fn(&[u8]) -> String,
+    /// What it writes after the words.
+    ending: Mutex<&'static str>,
     longest_ms: AtomicUsize,
 }
 
@@ -81,7 +83,7 @@ impl Transcribe for Arc<FakeSpeechModel> {
             if *me.fails.lock().unwrap() {
                 return Err("out of memory".into());
             }
-            Ok((me.read)(&wav))
+            Ok((me.read)(&wav) + *me.ending.lock().unwrap())
         })
     }
 }
@@ -346,6 +348,7 @@ impl Room {
             open: watch::channel(true).0,
             fails: Mutex::new(false),
             read,
+            ending: Mutex::new(""),
             longest_ms: AtomicUsize::new(0),
         });
         let judge = Arc::new(FakeJudge {
@@ -658,7 +661,35 @@ fn the_second_look_can_end_it() {
     room.quiet(400);
     room.judge_says(Ok(0.9));
     let ms = 400 + room.until(0.0, |r| r.engine.open.is_none());
-    assert!((608..650).contains(&ms), "{ms} ms");
+    assert!((1200..1250).contains(&ms), "{ms} ms");
+}
+
+#[test]
+fn the_second_look_does_not_end_a_sentence_that_is_written_with_dots() {
+    for (ending, ends_after) in [("...", 3000), ("… ", 3000), (".", 1200)] {
+        let mut room = Room::new();
+        *room.model.ending.lock().unwrap() = ending;
+        room.judge_says(Ok(0.1));
+        room.say("abc", 200);
+        room.quiet(400);
+        room.judge_says(Ok(0.9));
+        let ms = 400 + room.until(0.0, |r| r.engine.open.is_none());
+        assert!((ends_after..ends_after + 50).contains(&ms), "{ms} ms");
+    }
+}
+
+#[test]
+fn a_second_of_quiet_in_a_sentence_does_not_end_it() {
+    let mut room = Room::new();
+    room.judge_says(Ok(0.1));
+    room.say("abc", 200);
+    // The detector takes any long quiet for the end.
+    room.quiet(400);
+    room.judge_says(Ok(0.9));
+    room.quiet(700);
+    room.say("def", 200);
+    room.quiet(1000);
+    assert_eq!(room.results(), ["started", "abcdef"]);
 }
 
 #[test]
@@ -2034,6 +2065,7 @@ async fn a_conversation_runs_and_ends_on_its_own_thread() {
             open: watch::channel(true).0,
             fails: Mutex::new(false),
             read: recognise,
+            ending: Mutex::new(""),
             longest_ms: AtomicUsize::new(0),
         })),
         synthesize: Arc::new(Arc::new(FakeVoice::default())),
