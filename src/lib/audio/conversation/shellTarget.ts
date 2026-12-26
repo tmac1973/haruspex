@@ -15,7 +15,7 @@ export function shellTarget(id: string): ConversationTarget {
 		spoken: () => session()?.spoken ?? false,
 		aloud: () => session()?.aloud ?? false,
 		blocked: () => (session()?.boundSessionId == null ? SHELL_NOT_READY : null),
-		send: async (text) => (await session()?.say(text)) ?? false,
+		send: async (text, interrupts) => (await session()?.say(text, interrupts)) ?? false,
 		cancel: () => session()?.cancelTurn(),
 		show: () => {
 			closeSettings();

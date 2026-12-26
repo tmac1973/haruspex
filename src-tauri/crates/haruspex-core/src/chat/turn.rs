@@ -277,19 +277,23 @@ impl ChatTurnService {
     }
 
     pub fn steer_turn(&self, conversation_id: &str, message: String) -> bool {
-        self.steer_turn_with_images(conversation_id, message, &[])
+        self.steer_turn_with_images(conversation_id, message, &[], false)
     }
 
     /// Steer the running turn with a message and the pictures attached to it.
+    /// An answer that is being written ends there when the message `interrupts`:
+    /// it was said over the reply. The turn then leaves it for the next one.
     pub fn steer_turn_with_images(
         &self,
         conversation_id: &str,
         message: String,
         images: &[String],
+        interrupts: bool,
     ) -> bool {
         self.active.steer(
             conversation_id,
             MessageContent::from_user_input(message, images),
+            interrupts,
         )
     }
 

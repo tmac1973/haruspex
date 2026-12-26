@@ -234,11 +234,17 @@ pub struct ModelResponse {
     pub served_by: Option<ServedBy>,
 }
 
+#[derive(Debug, Default)]
+struct Steering {
+    messages: VecDeque<MessageContent>,
+    interrupts: bool,
+}
+
 /// Thread-safe FIFO queue of user steering messages injected mid-turn, each
 /// with any pictures the user attached to it.
 #[derive(Clone, Debug, Default)]
 pub struct SteeringQueue {
-    inner: Arc<Mutex<VecDeque<MessageContent>>>,
+    inner: Arc<Mutex<Steering>>,
 }
 
 impl SteeringQueue {
@@ -247,16 +253,33 @@ impl SteeringQueue {
     }
 
     pub fn push(&self, message: impl Into<MessageContent>) {
-        self.inner.lock_or_recover().push_back(message.into());
+        self.inner
+            .lock_or_recover()
+            .messages
+            .push_back(message.into());
+    }
+
+    /// [`Self::push`] for words said over the reply: an answer that is being
+    /// written ends there, and they are left for the next message.
+    pub fn push_interrupting(&self, message: impl Into<MessageContent>) {
+        let mut guard = self.inner.lock_or_recover();
+        guard.messages.push_back(message.into());
+        guard.interrupts = true;
+    }
+
+    /// Whether a message that waits was said over the reply.
+    pub fn interrupts(&self) -> bool {
+        self.inner.lock_or_recover().interrupts
     }
 
     pub fn drain_all(&self) -> Vec<MessageContent> {
-        let mut guard = self.inner.lock_or_recover();
-        guard.drain(..).collect()
+        std::mem::take(&mut *self.inner.lock_or_recover())
+            .messages
+            .into()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.inner.lock_or_recover().is_empty()
+        self.inner.lock_or_recover().messages.is_empty()
     }
 }
 

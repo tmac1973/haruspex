@@ -1,6 +1,7 @@
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import type { InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
 import type {
 	AgentStopReason,
@@ -87,6 +88,17 @@ export function userMessage(body: string, images: string[]): ChatMessage {
 			...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))
 		]
 	};
+}
+
+/** How a message is sent in a session (`sendToSession`). */
+export interface SessionSendOptions {
+	images?: string[];
+	skill?: SkillDoc;
+	remote?: boolean;
+	/** It was said aloud in a conversation. */
+	spoken?: boolean;
+	/** It was said over the reply: an answer that is still being written ends there. */
+	interrupts?: boolean;
 }
 
 /** Internal mutable host interface shared between `CodeSession` and its helper modules. */

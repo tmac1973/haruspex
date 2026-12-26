@@ -208,7 +208,7 @@ export function takeReturnedNotebookChat(notebookId: string): string[] {
 export async function steerNotebookChat(
 	notebookId: string,
 	text: string,
-	{ spoken = false }: Pick<NotebookSendOptions, 'spoken'> = {}
+	{ spoken = false, interrupts = false }: { spoken?: boolean; interrupts?: boolean } = {}
 ): Promise<boolean> {
 	if (!text.trim()) return false;
 	const s = state(notebookId);
@@ -227,7 +227,11 @@ export async function steerNotebookChat(
 	// Refused, the turn has just ended in core. Its end is on its way here, and
 	// makes this the next message with any other that still waits.
 	await rpc
-		.chat_steer_turn({ conversationId: `notebook-${notebookId}`, message: text })
+		.chat_steer_turn({
+			conversationId: `notebook-${notebookId}`,
+			message: text,
+			...(interrupts ? { interrupts } : {})
+		})
 		.catch((e: unknown) => {
 			console.warn('notebook chat: steering was not delivered:', errMessage(e));
 		});

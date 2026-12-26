@@ -27,7 +27,8 @@ import {
 	userMessage,
 	waitAtMost,
 	type CodeSessionHost,
-	type ToldState
+	type ToldState,
+	type SessionSendOptions
 } from '#lib/stores/code/types.ts';
 import { giveBack, handBack, leaveSteering } from '#lib/stores/code/steering.ts';
 import { catchUp } from '#lib/stores/code/sync.ts';
@@ -95,7 +96,7 @@ function steerOrQueue(host: CodeSessionHost, message: SteeringMessage): Promise<
  * says the turn took it (`steeringTaken`); one core refuses is left (`leaveSteering`).
  */
 function steerCore(host: CodeSessionHost, message: SteeringMessage): Promise<void> {
-	const { text, images = [] } = message;
+	const { text, images = [], interrupts } = message;
 	host.steeringSent = [...host.steeringSent, message];
 	const refused = () => {
 		host.steeringSent = host.steeringSent.filter((m) => m !== message);
@@ -103,7 +104,12 @@ function steerCore(host: CodeSessionHost, message: SteeringMessage): Promise<voi
 		host.sendUnheard();
 	};
 	return rpc
-		.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
+		.code_steer_turn({
+			sessionId: host.id,
+			message: text,
+			images: images.length ? images : null,
+			...(interrupts ? { interrupts } : {})
+		})
 		.then((taken) => {
 			// The turn ended first.
 			if (!taken) refused();
@@ -154,13 +160,13 @@ async function startSentTurn(
 }
 
 /**
- * Send a message, or queue it as steering while a turn runs. `spoken`: it was
- * said aloud in a conversation. False when it couldn't be sent.
+ * Send a message, or queue it as steering while a turn runs. False when it
+ * couldn't be sent.
  */
 export async function sendToSession(
 	host: CodeSessionHost,
 	text: string,
-	opts: { images?: string[]; skill?: SkillDoc; remote?: boolean; spoken?: boolean } = {}
+	opts: SessionSendOptions = {}
 ): Promise<boolean> {
 	const trimmed = text.trim();
 	const { images = [], spoken = false } = opts;
@@ -168,7 +174,9 @@ export async function sendToSession(
 	host.remote = opts.remote ?? false;
 	host.spoken = spoken;
 	const message: SteeringMessage = { text: trimmed, images };
-	const steered = trySteerRunningCode(host, spoken ? { ...message, spoken } : message);
+	if (spoken) message.spoken = true;
+	if (opts.interrupts) message.interrupts = true;
+	const steered = trySteerRunningCode(host, message);
 	if (steered) {
 		await steered;
 		return true;

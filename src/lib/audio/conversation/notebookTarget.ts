@@ -25,7 +25,7 @@ export function notebookTarget(id: string): ConversationTarget {
 		spoken: () => getNotebookChat(id).spoken,
 		aloud: () => getNotebookChat(id).aloud,
 		blocked: () => null,
-		send: (text) => steerNotebookChat(id, text, { spoken: true }),
+		send: (text, interrupts) => steerNotebookChat(id, text, { spoken: true, interrupts }),
 		cancel: () => stopNotebookChat(id),
 		show: () => {
 			closeSettings();

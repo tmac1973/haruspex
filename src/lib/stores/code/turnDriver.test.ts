@@ -264,6 +264,16 @@ describe('steering a running turn', () => {
 		expect(h.returnedSteering).toEqual([]);
 	});
 
+	it('tells core which words were said over the reply', async () => {
+		vi.mocked(invoke).mockImplementation(invokeRouter({ code_steer_turn: true }));
+		const h = host({ status: 'running', coreTurnLive: true });
+		await sendToSession(h, 'how many tests', { spoken: true, interrupts: true });
+		await nextTask();
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([
+			{ sessionId: 'sess-1', message: 'how many tests', images: null, interrupts: true }
+		]);
+	});
+
 	it('hands it back when the turn ended first, or core could not be reached', async () => {
 		for (const answer of [
 			() => false,

@@ -276,7 +276,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	 * ended, or, while one runs, when that one has the words. False when it
 	 * couldn't be sent.
 	 */
-	say = (text: string): Promise<boolean> => sendToSession(this, text, { spoken: true });
+	say = (text: string, interrupts = false): Promise<boolean> =>
+		sendToSession(this, text, { spoken: true, interrupts });
 
 	sendUnheard = (): void => sendUnheard(this);
 

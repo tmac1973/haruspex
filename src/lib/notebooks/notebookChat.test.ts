@@ -318,6 +318,22 @@ describe('steerNotebookChat', () => {
 		expect(sent()).toEqual(['Organize this']);
 	});
 
+	it('tells core which words were said over the reply', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		await steerNotebookChat(id, 'How many cards?', { spoken: true, interrupts: true });
+		expect(m.steer).toHaveBeenLastCalledWith({
+			conversationId: `notebook-${id}`,
+			message: 'How many cards?',
+			interrupts: true
+		});
+		turn.answer('Done.');
+		await first;
+		await idle(id);
+	});
+
 	it('takes only as many as the turn did, oldest first', async () => {
 		const id = nextId();
 		const turn = heldTurn();

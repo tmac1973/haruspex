@@ -286,7 +286,7 @@ export class Conversation {
 		this.hasSent = true;
 		this.awaited = true;
 		this.lost = false;
-		const sent = await target.send(text).catch((e: unknown) => {
+		const sent = await target.send(text, interrupted).catch((e: unknown) => {
 			console.warn('conversation: the words were not sent:', errMessage(e));
 			return false;
 		});

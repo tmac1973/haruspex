@@ -230,9 +230,17 @@ export function sendMessage(
 }
 
 /** Tell core of a message for the running turn; false when the turn had ended. */
-function steerCore(conversationId: string, { text, images }: SteeringMessage): Promise<boolean> {
+function steerCore(
+	conversationId: string,
+	{ text, images, interrupts }: SteeringMessage
+): Promise<boolean> {
 	return rpc
-		.chat_steer_turn({ conversationId, message: text, images: images?.length ? images : null })
+		.chat_steer_turn({
+			conversationId,
+			message: text,
+			images: images?.length ? images : null,
+			...(interrupts ? { interrupts } : {})
+		})
 		.catch((e: unknown) => {
 			console.warn('chat: steering was not delivered:', errMessage(e));
 			return false;
@@ -261,7 +269,7 @@ function trySteerRunningChat(
 	id: string | null,
 	content: string,
 	images: string[],
-	spoken: boolean
+	{ spoken = false, interrupts = false }: SendOptions
 ): Promise<boolean> | null {
 	const running = id ? runs.get(id) : undefined;
 	if (!running?.busy || !id) return null;
@@ -272,6 +280,7 @@ function trySteerRunningChat(
 	}
 	const steering: SteeringMessage = { text: content.trim(), images };
 	if (spoken) steering.spoken = true;
+	if (interrupts) steering.interrupts = true;
 	running.steer(steering);
 	if (spoken) return steerAloud(id, running, steering);
 	void steerCore(id, steering).then((taken) => {
@@ -284,6 +293,8 @@ function trySteerRunningChat(
 export interface SendOptions {
 	/** The message was said aloud and its reply is read aloud. */
 	spoken?: boolean;
+	/** It was said over the reply: an answer that is still being written ends there. */
+	interrupts?: boolean;
 }
 
 /** Append the user's message to `id` (or a new conversation) and dispatch the turn. */
@@ -292,10 +303,10 @@ export async function sendMessageTo(
 	content: string,
 	images: string[] = [],
 	skill?: SkillDoc,
-	{ spoken = false }: SendOptions = {}
+	opts: SendOptions = {}
 ): Promise<boolean> {
 	if (!content.trim() && images.length === 0) return false;
-	const steered = trySteerRunningChat(id, content, images, spoken);
+	const steered = trySteerRunningChat(id, content, images, opts);
 	if (steered) return steered;
 	const conversation = sendableConversation(id);
 	if (!conversation) return false;
@@ -305,11 +316,11 @@ export async function sendMessageTo(
 		await leaveStoppedTurn(conversation.id);
 		await loadConversationMessages(conversation.id);
 		// Another send may have started a turn meanwhile.
-		const joined = trySteerRunningChat(id, content, images, spoken);
+		const joined = trySteerRunningChat(id, content, images, opts);
 		if (joined) return joined;
 	}
 	run.contextNotice = null;
-	run.spoken = spoken;
+	run.spoken = opts.spoken ?? false;
 	finalizeUserTurn(conversation, content, images, skill, false);
 
 	if (getServerState().status === 'starting') {

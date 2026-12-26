@@ -24,7 +24,8 @@ export function chatTarget(id: string): ConversationTarget {
 		spoken: () => getRun(id).spoken,
 		aloud: () => getRun(id).aloud,
 		blocked: () => null,
-		send: (text) => sendMessageTo(id, text, [], undefined, { spoken: true }),
+		send: (text, interrupts) =>
+			sendMessageTo(id, text, [], undefined, { spoken: true, interrupts }),
 		cancel: () => cancelGeneration(id),
 		show: () => {
 			closeSettings();

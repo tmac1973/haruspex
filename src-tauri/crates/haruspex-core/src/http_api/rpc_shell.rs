@@ -139,6 +139,9 @@ struct TurnRunningArgs {
 struct SteerShellArgs {
     session_id: String,
     message: String,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    interrupts: Option<bool>,
 }
 
 pub(crate) use crate::tools::reach::command_tools;
@@ -283,6 +286,7 @@ pub fn dispatch(
                 role.user_id(),
                 &a.session_id,
                 a.message,
+                a.interrupts.unwrap_or_default(),
             )))
         }
         "shell_cancel_turn" => {

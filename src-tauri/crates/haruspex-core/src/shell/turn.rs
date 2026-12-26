@@ -217,9 +217,18 @@ impl ShellTurnService {
         self.active.cancel(&Self::active_key(user, session_id))
     }
 
-    pub fn steer_turn(&self, user: Option<&str>, session_id: &str, message: String) -> bool {
+    /// Steer the running turn. An answer that is being written ends there when
+    /// the message `interrupts`: it was said over the reply. The turn then
+    /// leaves it for the next one.
+    pub fn steer_turn(
+        &self,
+        user: Option<&str>,
+        session_id: &str,
+        message: String,
+        interrupts: bool,
+    ) -> bool {
         self.active
-            .steer(&Self::active_key(user, session_id), message)
+            .steer(&Self::active_key(user, session_id), message, interrupts)
     }
 
     /// Whether `turn_id` is still the session's running turn.

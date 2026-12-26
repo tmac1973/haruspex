@@ -1472,8 +1472,8 @@ describe('words said aloud in a conversation', () => {
 		turn.hooks().onToolStep({ ...step, status: 'running' });
 		turn.hooks().onToolStep({ ...step, status: 'done', detail: 'ok' });
 
-		expect(await s.say(' check journalctl ')).toBe(true);
-		expect(steered).toEqual([{ sessionId: '7', message: 'check journalctl' }]);
+		expect(await s.say(' check journalctl ', true)).toBe(true);
+		expect(steered).toEqual([{ sessionId: '7', message: 'check journalctl', interrupts: true }]);
 		expect(s.waiting).toEqual(['check journalctl']);
 		expect([s.spoken, s.aloud]).toEqual([true, false]);
 		expect(texts(s)).toEqual(['why is nginx failing?']);

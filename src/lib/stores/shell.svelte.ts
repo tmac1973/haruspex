@@ -710,10 +710,11 @@ export class ShellSession {
 	/**
 	 * Send what was said aloud in a conversation. While a turn runs it is for
 	 * that turn's next model call, and what no call takes is the next message.
-	 * Resolves when the new turn has ended, or when core has the words. False
-	 * when it couldn't be sent.
+	 * What `interrupts` was said over the reply: an answer that is still being
+	 * written ends there. Resolves when the new turn has ended, or when core has
+	 * the words. False when it couldn't be sent.
 	 */
-	say = async (text: string): Promise<boolean> => {
+	say = async (text: string, interrupts = false): Promise<boolean> => {
 		const words = text.trim();
 		if (!words) return false;
 		if (!this.isSubmitting && (await this.submitChatMessage(words, [], undefined, true)))
@@ -730,7 +731,11 @@ export class ShellSession {
 		// Refused, the turn has just ended in core. Its end is on its way here,
 		// and makes this the next message.
 		await rpc
-			.shell_steer_turn({ sessionId: this.coreSessionId, message: words })
+			.shell_steer_turn({
+				sessionId: this.coreSessionId,
+				message: words,
+				...(interrupts ? { interrupts } : {})
+			})
 			.catch((e: unknown) => console.warn('shell: steering was not delivered:', errMessage(e)));
 		return true;
 	};

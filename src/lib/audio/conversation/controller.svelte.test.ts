@@ -101,6 +101,8 @@ class FakeChat implements ConversationTarget {
 	opened = false;
 	reason: string | null = null;
 	sent: string[] = [];
+	/** Those of them said over the reply. */
+	interrupting: string[] = [];
 	accepts = true;
 	private turn = 0;
 	private round = 0;
@@ -115,9 +117,10 @@ class FakeChat implements ConversationTarget {
 	show = vi.fn();
 	closed = () => this.gone;
 
-	send = async (text: string): Promise<boolean> => {
+	send = async (text: string, interrupts = false): Promise<boolean> => {
 		if (!this.accepts) return false;
 		this.sent.push(text);
+		if (interrupts) this.interrupting.push(text);
 		this.said = true;
 		// Steering a turn that runs resolves at once; a new turn, when it has ended.
 		if (this.running) return true;
@@ -328,6 +331,16 @@ describe('talking over an answer', () => {
 			'The blue whale is the biggest.',
 			'It weighs as much as 30 elephants.'
 		]);
+	});
+
+	it('ends an answer that is being written, unlike words said while nothing is', async () => {
+		await say('tell me about whales');
+		chat.starts('Whales are mammals. ');
+		await say('and sharks', true);
+		io.finishSpeaking();
+		await say('and rays');
+		expect(chat.sent).toHaveLength(3);
+		expect(chat.interrupting).toEqual(['and sharks']);
 	});
 
 	it('speaks the next turn when the words came too late for this one', async () => {

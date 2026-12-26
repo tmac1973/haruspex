@@ -60,12 +60,12 @@ import { tabTarget } from '#lib/audio/conversation/tabTarget.ts';
 import { ELSEWHERE, type ConversationTarget } from '#lib/audio/conversation/target.ts';
 
 const now = (t: ConversationTarget) => [t.busy(), t.spoken(), t.aloud()];
-const say = vi.fn(async (text: string) => text !== 'refused');
+const say = vi.fn<(text: string, interrupts?: boolean) => Promise<boolean>>();
 
 beforeEach(() => {
 	Object.assign(m, { code: [], shells: [], chats: {}, notebooks: [], views: [], did: [] });
 	Object.assign(m, { listed: true, shown: undefined, chatPeer: undefined, notebookPeer: null });
-	say.mockClear();
+	say.mockReset().mockImplementation(async (text) => text !== 'refused');
 });
 
 describe('a Code session', () => {
@@ -92,8 +92,12 @@ describe('a Code session', () => {
 			'Fix the login'
 		]);
 		expect(now(t)).toEqual([true, true, false]);
-		expect(await t.send('run the tests')).toBe(true);
+		expect(await t.send('run the tests', true)).toBe(true);
 		expect(await t.send('refused')).toBe(false);
+		expect(say.mock.calls).toEqual([
+			['run the tests', true],
+			['refused', undefined]
+		]);
 		t.cancel();
 		t.show();
 		expect(m.did).toEqual(['stop', 'settings closed', 'tab code', 'session c1']);
@@ -133,8 +137,12 @@ describe('a Shell tab', () => {
 		const t = shellTarget('s1');
 		expect([t.surface, t.key, t.sessionId(), t.label()]).toEqual(['shell', 's1', '7', 'Shell 1']);
 		expect(now(t)).toEqual([true, true, true]);
-		expect(await t.send('what does this error mean')).toBe(true);
+		expect(await t.send('what does this error mean', true)).toBe(true);
 		expect(await t.send('refused')).toBe(false);
+		expect(say.mock.calls).toEqual([
+			['what does this error mean', true],
+			['refused', undefined]
+		]);
 		t.cancel();
 		t.show();
 		expect(m.did).toEqual(['stop', 'settings closed', 'tab shell', 'shell s1', 'sidebar true']);
@@ -165,7 +173,7 @@ describe('a notebook’s chat', () => {
 			null
 		]);
 		expect(now(t)).toEqual([true, true, false]);
-		expect(await t.send('add a card')).toBe(true);
+		expect(await t.send('add a card', true)).toBe(true);
 		t.cancel();
 		m.shown = 'n2';
 		t.show();
@@ -173,7 +181,7 @@ describe('a notebook’s chat', () => {
 		t.show();
 		const shows = ['settings closed', 'tab notebooks', 'panel true'];
 		expect(m.did).toEqual([
-			'n1: add a card {"spoken":true}',
+			'n1: add a card {"spoken":true,"interrupts":true}',
 			'stop n1',
 			...shows,
 			'notebook n1',

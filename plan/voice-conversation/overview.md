@@ -29,7 +29,8 @@ and knowing when the speaker has finished.
 - Someone who can't see the screen can have whole replies read, with a setting or by asking for it.
 - During long work you hear short updates: the model's own remarks between tool calls, or the
   current step after a quiet stretch.
-- Speech during a running turn steers it. "Stop" or "cancel that", said alone, ends the turn.
+- Speech during a running turn steers it. Talk over an answer that is still being written and it
+  ends there, so the next one comes at once. "Stop" or "cancel that", said alone, ends the turn.
 - Questions and approvals are read out and answered by voice.
 - "Hold on" pauses the conversation, and "I'm back" resumes it.
 - It works in the Chat tab, the Shell tab's assistant sidebar, the Code tab and the notebook
@@ -72,7 +73,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 4. The answer is spoken sentence by sentence while it streams on screen.
 5. The user talks over it: "just Saturday". Speech pauses as soon as they start. A cough or
    "mm-hm" lets it carry on where it stopped. Real words end the speech and go to the model,
-   as steering when the turn is still running and as a new message when it isn't.
+   as steering while the turn still works and as a new message when it has ended. An answer that
+   is still being written ends there too, and what is written of it stays.
 6. The model wants to run a command. Haruspex says what the command is and asks. "Approve" or
    "yes, do it" runs it once, "no" refuses, and anything else makes it ask again. The dialog is
    on screen the whole time and can still be clicked.
@@ -160,7 +162,9 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **While it works** → short updates: the model's remarks between tool calls, or the current
   step when it has been quiet.
 - **Speech during a turn** → steers it; "stop" or "cancel that" alone cancels it; talking over
-  speech only silences the speech.
+  an answer that is still being written ends it, and what was said is the next message. (Until
+  phase 10, talking over it only silenced the speech, and the next answer waited until the old
+  one was written: 34 seconds for a long report in Code.)
 - **Stray speech** → everything counts while the mode is on; coughs and fillers are ignored;
   "hold on" pauses and "I'm back" resumes.
 - **Questions and approvals** → voice answers all of them. Two exceptions follow from how they

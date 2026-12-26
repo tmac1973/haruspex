@@ -16,6 +16,8 @@ during a turn steering it everywhere.
 - `src/lib/notebooks/notebookChat.svelte.ts`: carry `spoken`.
 - `src/lib/components/code/CodeComposer.svelte`, `notebooks/NotebookChatPanel.svelte`,
   `shell/ChatSidebar.svelte`: pass a target to `MicButton`.
+- In core, `agent/{types,model_call,loop_driver}.rs` and `chat/steering.rs`: words said over the
+  reply (`interrupts`), with the field in the three steer commands and in core's API.
 - `src/routes/+layout.svelte`: `Ctrl+Shift+F2` in each tab.
 - `src/routes/shell/[id]/+page.svelte`, `code/[id]/+page.svelte`: the conversation's sign.
 
@@ -33,6 +35,12 @@ during a turn steering it everywhere.
    In all three, core can accept words that no model call takes: a turn takes none once its last
    call has started. Words said aloud that a turn never took, or that core refused, are the next
    message, after a failed turn too. After Stop they go back to the input box.
+
+   An answer can take half a minute to write, so words said over the reply (`Utterance` with
+   `interrupted`) don't wait for it, in Chat too. `send(text, interrupts)` passes that on, and core
+   ends the model call once it has written 400 characters and no tool call. What is written is the
+   turn's answer, and the words are the next message. With less text, or a tool call, the turn goes
+   on and its next call takes them as steering: a model often writes a line before it calls a tool.
 5. A Code session or Shell tab whose folder is missing, or which is closed, refuses to start with the
    composer's own reason. Closing it during a conversation ends the conversation.
 6. When a background command finishes and the session starts a turn by itself, speak that reply
@@ -55,6 +63,8 @@ label: nothing shows in a release build.
 - Each target: send, steer, cancel, busy, label and closed, against mocked stores.
 - Shell steering during a turn is delivered, shown and saved once. Typed messages, push-to-talk
   and constant listening in the sidebar behave as before.
+- In core: words said over an answer end it, and what was written is saved. Words said over thinking
+  or a line before a tool don't, nor do typed ones.
 - By hand in a dev build: ask Code to run the tests and correct it while it works; ask the
   Shell assistant about the last command; ask a notebook to add a card.
 

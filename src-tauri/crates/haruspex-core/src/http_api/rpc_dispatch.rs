@@ -73,6 +73,9 @@ struct ChatSteerArgs {
     content: String,
     #[serde(default)]
     images: Option<Vec<String>>,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    interrupts: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -526,6 +529,7 @@ async fn dispatch(
                     &parsed.conversation_id,
                     parsed.content,
                     &parsed.images.unwrap_or_default(),
+                    parsed.interrupts.unwrap_or_default(),
                 );
             (StatusCode::OK, Json(json!(steered))).into_response()
         }

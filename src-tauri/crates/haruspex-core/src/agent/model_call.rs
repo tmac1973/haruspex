@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::context_budget::{fit_turn_to_budget, RecallArchive, TokenCalibrationMap};
 use crate::agent::heuristics::is_code_context;
+use crate::agent::parser::{has_function_style_tool_calls, has_tool_calls, strip_think_blocks};
 use crate::agent::response_room::ResponseRoom;
 use crate::agent::token_estimate::estimate_messages_tokens;
 use crate::agent::types::{
@@ -22,6 +23,13 @@ use crate::inference::{
 use crate::inference_queue::{Admission, InferenceQueue};
 use crate::secrets::SecretRedactor;
 use crate::tools::ToolDefinition;
+
+/// The finish reason of an answer that ended because the user talked over it.
+pub(crate) const INTERRUPTED: &str = "interrupted";
+
+/// How many characters a call has written before its text counts as an answer:
+/// less can be the line that a model writes ahead of a tool call.
+const ANSWER_CHARS: usize = 400;
 
 /// Options for a single streaming completion call.
 pub struct ModelCallOptions<'a> {
@@ -251,6 +259,16 @@ impl StreamAssembler {
         }
     }
 
+    /// The call writes an answer, as far as can be told: a good length of text,
+    /// and no tool call.
+    fn writes_answer(&self) -> bool {
+        self.tool_calls.is_empty()
+            && self.content.len() >= ANSWER_CHARS
+            && !has_tool_calls(&self.content)
+            && !has_function_style_tool_calls(&self.content)
+            && strip_think_blocks(&self.content).trim().chars().count() >= ANSWER_CHARS
+    }
+
     fn finish(self) -> ModelResponse {
         let mut indices: Vec<u32> = self.tool_calls.keys().copied().collect();
         indices.sort();
@@ -417,14 +435,28 @@ pub async fn call_model_with_overflow_retry(
         }
 
         let mut assembler = StreamAssembler::default();
+        let mut interrupted = false;
+        let stream = cancel.child_token();
         let stream_res = deps
             .client
-            .chat_completion_stream(&req, cancel.clone(), |chunk| {
+            .chat_completion_stream(&req, stream.clone(), |chunk| {
+                if interrupted {
+                    return;
+                }
                 assembler.push(chunk, config, deps, opts);
+                interrupted = config.steering.interrupts() && assembler.writes_answer();
+                if interrupted {
+                    stream.cancel();
+                }
             })
             .await;
 
         drop(slot);
+
+        if interrupted && !cancel.is_cancelled() {
+            assembler.finish_reason = Some(INTERRUPTED.into());
+            return Ok(assembler.finish());
+        }
 
         match stream_res {
             Ok(()) => {

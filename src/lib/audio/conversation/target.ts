@@ -34,9 +34,11 @@ export interface ConversationTarget {
 	/**
 	 * Send what was said: a new message, or steering while a turn runs. A new
 	 * message resolves when its turn has ended; steering, when core has it.
-	 * False when it couldn't be sent.
+	 * False when it couldn't be sent. What `interrupts` was said over the reply:
+	 * an answer that is still being written ends there, and the words are the
+	 * next message.
 	 */
-	send(text: string): Promise<boolean>;
+	send(text: string, interrupts?: boolean): Promise<boolean>;
 	/** Stop the turn that runs. */
 	cancel(): void;
 	/** Bring it on screen. */

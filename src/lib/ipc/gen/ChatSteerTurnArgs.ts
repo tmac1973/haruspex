@@ -4,4 +4,8 @@ export type ChatSteerTurnArgs = { conversationId: string, message: string,
 /**
  * Pictures attached to the message, as data URLs.
  */
-images?: Array<string> | null, };
+images?: Array<string> | null, 
+/**
+ * It was said over the reply: an answer that is being written ends.
+ */
+interrupts?: boolean | null, };

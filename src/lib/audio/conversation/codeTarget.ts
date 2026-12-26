@@ -22,7 +22,7 @@ export function codeTarget(id: string): ConversationTarget {
 			const s = session();
 			return s?.folderMissing ? `Folder not found: ${s.root}` : null;
 		},
-		send: async (text) => (await session()?.say(text)) ?? false,
+		send: async (text, interrupts) => (await session()?.say(text, interrupts)) ?? false,
 		cancel: () => session()?.stop(),
 		show: () => {
 			closeSettings();
