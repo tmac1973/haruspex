@@ -5,11 +5,18 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({}, { messageId: 'new@example.com' })
 );
 
+vi.mock('#lib/email/contacts.ts', async (original) => {
+	const contacts = await original<typeof import('#lib/email/contacts.ts')>();
+	return { ...contacts, loadContactAddresses: vi.fn(contacts.loadContactAddresses) };
+});
+
 import { invoke } from '@tauri-apps/api/core';
-import { allInvokeArgs } from '#lib/testing/invoke.ts';
+import { loadContactAddresses } from '#lib/email/contacts.ts';
+import { allInvokeArgs, invokeCalls } from '#lib/testing/invoke.ts';
 import EmailReviewModal from './EmailReviewModal.svelte';
 import {
 	askEmailReview,
+	getEmailReviewDialog,
 	resolveEmailReview,
 	type EmailDraft
 } from '#lib/stores/emailReview.svelte.ts';
@@ -113,6 +120,69 @@ describe('EmailReviewModal', () => {
 		await screen.findByText('Review email');
 		expect(screen.queryByLabelText('Note')).toBeNull();
 		await waitFor(() => expect(document.activeElement).toBe(field('To')));
+	});
+
+	describe('for a spoken conversation', () => {
+		it('sends the draft on screen once, also with a click at the same time', async () => {
+			vi.mocked(invoke).mockResolvedValue({ messageId: 'new@example.com' });
+			const { outcome } = await open();
+			const dialog = getEmailReviewDialog()!;
+			expect(dialog.edited()).toBe(false);
+			const spoken = dialog.send();
+			await fireEvent.click(screen.getByText(/Send/));
+			expect(await spoken).toBe(true);
+			expect(await outcome).toMatchObject({ kind: 'sent', messageId: 'new@example.com' });
+			expect(invokeCalls(vi.mocked(invoke), 'email_send')).toHaveLength(1);
+			await waitFor(() => expect(getEmailReviewDialog()).toBeNull());
+		});
+
+		it('says that the user has typed or clicked in a field, but not what the dialog focused', async () => {
+			await open();
+			await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+			const edited = () => getEmailReviewDialog()!.edited();
+			expect(edited()).toBe(false);
+			await fireEvent.click(field('Subject'));
+			expect(edited()).toBe(true);
+			resolveEmailReview({ kind: 'discarded', note: '' });
+
+			void askEmailReview(draft({ subject: 'Next' }), [sender]);
+			await waitFor(() => expect(field('Subject').value).toBe('Next'));
+			expect(edited()).toBe(false);
+			await fireEvent.input(field('Message'), { target: { value: 'No.' } });
+			expect(edited()).toBe(true);
+		});
+
+		it('says so too when the keyboard picked another contact', async () => {
+			const other = { name: 'Alice Other', email: 'alice@example.com.au' };
+			vi.mocked(loadContactAddresses).mockResolvedValueOnce({ addresses: [other] } as never);
+			await open();
+			await fireEvent.focus(field('To'));
+			await screen.findByRole('option');
+			expect(getEmailReviewDialog()!.edited()).toBe(false);
+			await fireEvent.keyDown(field('To'), { key: 'Tab' });
+			expect(field('To').value).toContain('alice@example.com.au');
+			expect(getEmailReviewDialog()!.edited()).toBe(true);
+		});
+
+		it('says why it could not send, and stays', async () => {
+			vi.mocked(invoke).mockRejectedValueOnce('smtp.example.com refused the login');
+			await open();
+			expect(await getEmailReviewDialog()!.send()).toBe(false);
+			await screen.findByText(/refused the login/);
+			resolveEmailReview({ kind: 'discarded', note: '' });
+
+			void askEmailReview(draft({ to: [] }), [sender]);
+			await waitFor(() => expect(field('To').value).toBe(''));
+			expect(await getEmailReviewDialog()!.send()).toBe(false);
+			await screen.findByText('Add who it goes to.');
+			expect(invokeCalls(vi.mocked(invoke), 'email_send')).toHaveLength(1);
+		});
+
+		it('discards', async () => {
+			const { outcome } = await open();
+			getEmailReviewDialog()!.discard();
+			expect(await outcome).toEqual({ kind: 'discarded', note: '' });
+		});
 	});
 
 	describe('a Markdown draft', () => {

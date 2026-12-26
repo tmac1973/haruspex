@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { readPhrase, type Meaning } from '#lib/audio/conversation/phrases.ts';
+import {
+	promptPhrase,
+	readPhrase,
+	type Meaning,
+	type PromptPhrase
+} from '#lib/audio/conversation/phrases.ts';
 
 const idle = { paused: false, busy: false, asked: false };
 const working = { ...idle, busy: true };
@@ -72,4 +77,58 @@ describe('readPhrase', () => {
 		'passes over “%s” in a pause',
 		(text) => expect(readPhrase(text, paused)).toBe('ignore')
 	);
+});
+
+describe('promptPhrase', () => {
+	it.each<[string, PromptPhrase]>([
+		['Approve.', 'yes'],
+		['Approved!', 'yes'],
+		['Yes, approve.', 'yes'],
+		['Yes, do it.', 'yes'],
+		['Yes, run it.', 'yes'],
+		['Yes. Send it.', 'yes'],
+		['Approve, approve.', 'yes'],
+		['Always allow.', 'always'],
+		['No.', 'no'],
+		['No, no, no!', 'no'],
+		["No, don't.", 'no'],
+		["Don't.", 'no'],
+		['Deny.', 'no'],
+		['Discard.', 'no'],
+		['Uh-uh.', 'no'],
+		['Say that again.', 'repeat'],
+		['Repeat that.', 'repeat'],
+		['Ask again.', 'repeat'],
+		['Overwrite.', 'overwrite'],
+		['Override it.', 'overwrite'],
+		['Keep both.', 'keepBoth'],
+		['Cancel.', 'cancel'],
+		['Keep going.', 'keepGoing'],
+		['Carry on.', 'keepGoing'],
+		['Wrap up.', 'wrapUp'],
+		['Finish.', 'wrapUp']
+	])('takes “%s”', (text, phrase) => {
+		expect(promptPhrase(text)).toBe(phrase);
+	});
+
+	it.each([
+		'I approve of that idea.',
+		"Don't approve.",
+		'Do not approve.',
+		'Not approved.',
+		'Approve it later.',
+		'Yes.',
+		'Yeah.',
+		'Okay.',
+		'Do it.',
+		'Run it.',
+		'Approve? No.',
+		'Yes, do it tomorrow.',
+		'No, use the other one.',
+		'Disapprove.',
+		'Mm-hm.',
+		''
+	])('leaves “%s”, which is more or less than an answer', (text) => {
+		expect(promptPhrase(text)).toBeNull();
+	});
 });

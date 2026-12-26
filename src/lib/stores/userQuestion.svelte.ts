@@ -65,6 +65,8 @@ export interface UserQuestionRequest {
 	images?: ViewerImage[];
 	/** The Code session asking, so a client elsewhere knows whose question it is. */
 	sessionId?: string;
+	/** The chat, Shell tab or notebook chat asking, by core's id. */
+	chatId?: string;
 	/** The job run asking, likewise. */
 	runId?: number;
 	/** Another computer's question, asked here. */

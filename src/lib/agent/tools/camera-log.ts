@@ -95,7 +95,7 @@ async function logCameras(ctx: ToolContext): Promise<Picked> {
 		{
 			cameras: asking.map((c) => c.name),
 			action: 'read_log',
-			chatId: ctx.conversationId ?? null,
+			chatId: ctx.conversationId ?? ctx.turnSessionId ?? null,
 			sessionId: ctx.codeSessionId ?? null
 		},
 		ctx.signal

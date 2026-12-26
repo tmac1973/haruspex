@@ -295,7 +295,7 @@ async function callRounds(
 async function resolveApproval(
 	entry: McpToolEntry,
 	args: Record<string, unknown>,
-	ctx: Pick<ToolContext, 'releaseSlot'>
+	ctx: Pick<ToolContext, 'releaseSlot' | 'turnSessionId'>
 ): Promise<boolean> {
 	const { serverId, serverLabel, descriptor } = entry;
 	if (!requiresApproval(descriptor.annotations)) return true;
@@ -310,7 +310,8 @@ async function resolveApproval(
 			toolName: descriptor.name,
 			description: descriptor.description,
 			annotations: descriptor.annotations,
-			args
+			args,
+			sessionId: ctx.turnSessionId ?? null
 		})
 	);
 	if (choice === 'allow_always') {

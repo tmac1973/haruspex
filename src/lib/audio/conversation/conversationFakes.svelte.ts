@@ -3,6 +3,7 @@
  * them by hand.
  */
 import { vi } from 'vitest';
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
 import type { ConversationIo } from '#lib/audio/conversation/io.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
@@ -15,11 +16,19 @@ export async function settle(): Promise<void> {
 	else await new Promise((r) => setTimeout(r));
 }
 
+/** How the engine heard some words. */
+type Words = { interrupted: boolean; quiet_ms: number; clean: boolean };
+
 /** The engine, as far as the controller sees it. */
 export class FakeIo implements ConversationIo {
 	/** Everything that was asked of it, in order. */
 	orders: string[] = [];
 	said: { id: number; text: string }[] = [];
+	/** What it hasn't said yet. */
+	queue: { id: number; text: string }[] = [];
+	/** The user spoke over it, and it waits to be told whether to go on. */
+	private waits = false;
+	private seq = 1000;
 	emit!: (event: ConversationEvent) => void;
 	downloading!: (on: boolean) => void;
 	begin!: () => void;
@@ -35,10 +44,18 @@ export class FakeIo implements ConversationIo {
 	}
 	say(id: number, text: string) {
 		this.said.push({ id, text });
+		this.queue.push({ id, text });
 		this.orders.push(`say ${text}`);
 	}
-	hush = () => void this.orders.push('hush');
-	resume = () => void this.orders.push('resume');
+	hush = () => {
+		this.queue = [];
+		this.waits = false;
+		this.orders.push('hush');
+	};
+	resume = () => {
+		this.waits = false;
+		this.orders.push('resume');
+	};
 	hold = (on: boolean) => void this.orders.push(`hold ${on}`);
 	stop = () => void this.orders.push('stop');
 
@@ -47,6 +64,71 @@ export class FakeIo implements ConversationIo {
 		const id = this.said.findLast((s) => s.text === text)!.id;
 		this.emit({ type: 'Speaking', session: 1, id });
 		if (whole) this.emit({ type: 'Spoken', session: 1, id });
+	}
+
+	/** The voice says the next `count` sentences to their end, or all that there are. */
+	reads(count = Infinity): string[] {
+		const read: string[] = [];
+		while (this.queue.length > 0 && read.length < count) {
+			if (this.waits) throw new Error('the voice waits for resume or hush');
+			const { id, text } = this.queue[0];
+			this.emit({ type: 'Speaking', session: 1, id });
+			if (this.queue.shift()?.id !== id) throw new Error(`“${text}” was dropped as it began`);
+			read.push(text);
+			this.emit({ type: 'Spoken', session: 1, id });
+		}
+		return read;
+	}
+
+	/** The first sound of the next sentence. */
+	starts() {
+		this.emit({ type: 'Speaking', session: 1, id: this.queue[0].id });
+	}
+
+	/** The user begins to speak. The function it returns ends that, with the words. */
+	opens(): (text: string, heard?: Partial<Words>) => Promise<void> {
+		const seq = ++this.seq;
+		const before = this.queue.length > 0;
+		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: true });
+		return async (text, heard = {}) => {
+			const interrupted = before || this.queue.length > 0;
+			this.waits = heard.interrupted ?? interrupted;
+			const words = { interrupted, quiet_ms: interrupted ? 0 : 900, clean: true, ...heard };
+			this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: false });
+			this.emit({ type: 'Utterance', session: 1, seq, text, ...words });
+			await settle();
+		};
+	}
+
+	/** The user says `text`: over the voice when it speaks, and else after a silence. */
+	hears(text: string, heard?: Partial<Words>): Promise<void> {
+		return this.opens()(text, heard);
+	}
+
+	/** The user makes a sound. The function it returns ends that, and it gave no words. */
+	makesSound(): (failed?: boolean) => Promise<void> {
+		const seq = ++this.seq;
+		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: true });
+		return async (failed = false) => {
+			this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: false });
+			this.emit({ type: 'Dismissed', session: 1, seq, own: false, failed });
+			await settle();
+		};
+	}
+
+	/** The microphone picks up the voice itself. */
+	async hearsItself() {
+		const seq = ++this.seq;
+		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: true });
+		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: false });
+		this.emit({ type: 'Dismissed', session: 1, seq, own: true, failed: false });
+		await settle();
+	}
+
+	/** Other sound starts, or ends. */
+	async holds(held: boolean) {
+		this.emit({ type: 'Held', session: 1, held });
+		await settle();
 	}
 
 	/** The voice has said everything it was given. */
@@ -84,6 +166,15 @@ export class FakeChat implements ConversationTarget {
 	aloud = () => this.opened;
 	blocked = () => this.reason;
 	cancel = vi.fn();
+	/** The turn waits at a step limit. */
+	limit = $state.raw<CheckpointEvent | null>(null);
+	/** How that was answered. */
+	decided: CheckpointDecision[] = [];
+	checkpoint = () => this.limit;
+	resolveCheckpoint = (decision: CheckpointDecision) => {
+		this.limit = null;
+		this.decided.push(decision);
+	};
 	show = vi.fn();
 	closed = () => this.gone;
 
@@ -130,6 +221,10 @@ export class FakeChat implements ConversationTarget {
 	}
 	writes(...texts: string[]) {
 		for (const delta of texts) this.emit({ type: 'tokenDelta', delta, provisional: false });
+	}
+	/** The window was cut off from core for a while. */
+	missesEvents() {
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 9 } as unknown as CoreEvent);
 	}
 	takesSteering(count = 1) {
 		this.emit({ type: 'steeringTaken', count });

@@ -55,7 +55,7 @@ async function confirmed(a: ClipArgs, ctx: ToolContext): Promise<boolean> {
 				question,
 				body: VOICE_CONSENT_WARNING,
 				options,
-				...(ctx.codeSessionId ? { sessionId: ctx.codeSessionId } : {})
+				...(ctx.codeSessionId ? { sessionId: ctx.codeSessionId } : { chatId: ctx.turnSessionId })
 			};
 	const ask = ctx.askUser ?? (await import('#lib/stores/userQuestion.svelte.ts')).askUserQuestion;
 	const answer = await waitOnUser(ctx, () => ask(request, ctx.signal));

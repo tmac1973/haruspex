@@ -378,6 +378,13 @@
 		animation: breathe-listen 1s ease-in-out infinite;
 	}
 
+	.mic-btn.talk-asking {
+		border-color: var(--accent);
+		color: var(--accent);
+		background: var(--accent-soft);
+		animation: breathe-listen 1.2s ease-in-out infinite;
+	}
+
 	.mic-btn.talk-held {
 		border-color: var(--accent);
 		color: var(--accent);

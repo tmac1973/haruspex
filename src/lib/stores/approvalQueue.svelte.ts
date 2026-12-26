@@ -46,10 +46,19 @@ export interface ApprovalQueue<Req, Res> {
 	resolve(result: Res): void;
 }
 
+/** For each queue of this window, what waits in it behind the request it shows. */
+const behind: (() => unknown[])[] = [];
+
+/** Every request of this window that isn't shown yet, because another one is. */
+export function requestsNotShown(): unknown[] {
+	return behind.flatMap((requests) => requests());
+}
+
 export function createApprovalQueue<Req, Res>(): ApprovalQueue<Req, Res> {
 	// Raw: entries are replaced, never mutated, and the abort handler finds
 	// its own entry by identity.
 	let entries = $state.raw<Entry<Req, Res>[]>([]);
+	behind.push(() => entries.slice(1).map((e) => e.request));
 
 	const remove = (entry: Entry<Req, Res>): boolean => {
 		if (!entries.includes(entry)) return false;

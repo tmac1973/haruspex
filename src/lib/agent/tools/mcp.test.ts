@@ -341,7 +341,9 @@ describe('approval flow', () => {
 	it('runs the call once allowed', async () => {
 		registerMcpTools(SERVER, 'One', [writeTool], ['create_issue']);
 		vi.mocked(invoke).mockResolvedValue(complete('created'));
-		const running = executeTool('mcp__srv-1__create_issue', { title: 'x' }, ctx());
+		const own = ctx({ turnSessionId: 'c1' });
+		const running = executeTool('mcp__srv-1__create_issue', { title: 'x' }, own);
+		await vi.waitFor(() => expect(getPendingMcpApproval()?.sessionId).toBe('c1'));
 		await answerApproval('allow_once');
 		expect((await running).result).toBe('created');
 	});

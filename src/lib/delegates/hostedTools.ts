@@ -114,9 +114,9 @@ export function desktopTurnOptions(turn: TurnToolsInput): DesktopTurnOptions {
 
 /**
  * What a turn's hosted tools run with: a `ToolContext` less the parts each
- * call gets fresh (`pendingImages`, `signal`).
+ * call gets fresh (`turnSessionId`, `pendingImages`, `signal`).
  */
-export type HostedTurnContext = Omit<ToolContext, 'pendingImages' | 'signal'>;
+export type HostedTurnContext = Omit<ToolContext, 'turnSessionId' | 'pendingImages' | 'signal'>;
 
 const turns = new Map<string, HostedTurnContext>();
 

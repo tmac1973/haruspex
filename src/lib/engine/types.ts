@@ -361,9 +361,12 @@ export interface Prompt {
 	/** `<window label>:<n>`; answers must name it, so a stale answer can't hit the next prompt. */
 	promptId: string;
 	kind: PromptKind;
-	/** The Code session that asked, when known. */
+	/**
+	 * The session that asked, by core's id, when known. A question names only a
+	 * Code session here, and any other in `chatId`.
+	 */
 	sessionId: string | null;
-	/** The chat that asked (the sandbox and memory ask for the open chat). */
+	/** The chat, Shell tab or notebook chat that asked, likewise. */
 	chatId?: string | null;
 	/** The job run that asked (guided planning's reviews, an asset job's style anchor). */
 	runId?: number | null;

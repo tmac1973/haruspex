@@ -7,6 +7,7 @@ import {
 	getActiveConversationId,
 	getConversations,
 	getRun,
+	resolveCheckpoint,
 	sendMessageTo,
 	setActiveConversation
 } from '#lib/stores/chat/index.ts';
@@ -27,6 +28,8 @@ export function chatTarget(id: string): ConversationTarget {
 		send: (text, interrupts) =>
 			sendMessageTo(id, text, [], undefined, { spoken: true, interrupts }),
 		cancel: () => cancelGeneration(id),
+		checkpoint: () => getRun(id).checkpoint,
+		resolveCheckpoint: (decision) => void resolveCheckpoint(decision, id),
 		show: () => {
 			closeSettings();
 			setActiveTab('chat');

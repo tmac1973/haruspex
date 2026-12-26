@@ -78,12 +78,14 @@ describe('coreQuestionRequest', () => {
 		}
 	});
 
-	it('names no owner for a chat, a shell, or an id it cannot read', () => {
-		for (const session_id of ['chat-uuid', 'job-4-run-x', '', 7]) {
-			const req = coreQuestionRequest({ question: 'Which?', session_id });
-			expect(req.sessionId).toBe(undefined);
-			expect(req.runId).toBe(undefined);
-		}
+	it('names a chat, a shell or a notebook by its id in core, and nothing it cannot read', () => {
+		const owner = (session_id: unknown) => {
+			const { sessionId, runId, chatId } = coreQuestionRequest({ question: 'Which?', session_id });
+			expect([sessionId, runId]).toEqual([undefined, undefined]);
+			return chatId;
+		};
+		expect(['chat-uuid', '7', 'notebook-n1'].map(owner)).toEqual(['chat-uuid', '7', 'notebook-n1']);
+		expect(['', 7].map(owner)).toEqual([undefined, undefined]);
 	});
 
 	it('drops what is not a question or an option', () => {

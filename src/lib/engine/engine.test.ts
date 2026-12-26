@@ -135,7 +135,7 @@ import { askCameraUse } from '#lib/stores/cameraApproval.svelte.ts';
 import { askFileConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
 import { dispatch, setResync } from './dispatch.ts';
 import { emptyMirror, reduce, type Mirror } from './reduce.ts';
-import { answerPrompt, currentPrompts, watchPrompts } from './prompts.svelte.ts';
+import { answerPrompt, currentPrompts, needsScreen, watchPrompts } from './prompts.svelte.ts';
 import { sessionState } from './state.ts';
 import type { PromptEvent, SessionEvent } from './types.ts';
 import { LIVE_MS, watchOpenSessions, watchSession } from './watch.svelte.ts';
@@ -537,6 +537,29 @@ describe('prompts', () => {
 		const [r] = currentPrompts('main');
 		await answerPrompt('main', r.promptId, { kind: 'skill', action: 'reject', reason: 'not now' });
 		expect(await rejected).toEqual({ kind: 'rejected', reason: 'not now' });
+	});
+
+	it('say which session waits, and that one needs the screen when they cannot', async () => {
+		const mcp = { serverId: 'gh', serverLabel: 'GitHub', toolName: 'x', description: null };
+		const ask = (sessionId?: string) =>
+			askMcpApproval({ ...mcp, annotations: null, args: {}, sessionId });
+		const asked = [ask('s1'), ask('s2'), ask()];
+		const needs = () => ['s1', 's2', 's3'].map((s) => needsScreen('main', s));
+		const deny = async () => {
+			const [p] = currentPrompts('main');
+			await answerPrompt('main', p.promptId, { kind: 'mcp', choice: 'deny' });
+			return p.sessionId;
+		};
+		// The second waits behind the first.
+		expect(needs()).toEqual([false, true, false]);
+		expect(await deny()).toBe('s1');
+		expect(needs()).toEqual([false, false, false]);
+		expect(await deny()).toBe('s2');
+		// Nobody can tell whose this one is.
+		expect(needs()).toEqual([true, true, true]);
+		expect(await deny()).toBeNull();
+		expect(needs()).toEqual([false, false, false]);
+		await Promise.all(asked);
 	});
 
 	it('send an event as a prompt shows and as it goes', async () => {

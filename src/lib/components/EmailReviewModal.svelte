@@ -19,6 +19,7 @@
 		isAddress,
 		parseAddresses,
 		resolveEmailReview,
+		showsEmailReview,
 		stagedIds
 	} from '#lib/stores/emailReview.svelte.ts';
 	import { keptAttachments, messageBody, previewHtml, sentSize } from '#lib/email/draftSend.ts';
@@ -37,6 +38,10 @@
 	let body = $state('');
 	let note = $state('');
 	let sending = $state(false);
+	/** The Send that runs: a click and a spoken "approve" at once send one message. */
+	let underway: Promise<boolean> | null = null;
+	/** The user has typed or clicked in the form. Focus that the dialog sets is no sign of that. */
+	let edited = false;
 	let error = $state<string | null>(null);
 	let bodyEl = $state<HTMLTextAreaElement | undefined>();
 	let toEl = $state<HTMLInputElement | undefined>();
@@ -66,6 +71,7 @@
 			note = '';
 			error = null;
 			sending = false;
+			edited = false;
 			removed.clear();
 			ticked = {};
 			built = {};
@@ -81,6 +87,15 @@
 			bodyEl?.focus();
 			bodyEl?.setSelectionRange(0, 0);
 			if (bodyEl) bodyEl.scrollTop = 0;
+		});
+		return showsEmailReview({
+			// Picking a contact with the keyboard is neither a click nor typing.
+			edited: () => edited || to !== p.draft.to.join(', ') || cc !== p.draft.cc.join(', '),
+			send: () => {
+				if (!canSend) error ??= whyNot();
+				return send();
+			},
+			discard
 		});
 	});
 
@@ -118,8 +133,25 @@
 		built = {};
 	}
 
-	async function send() {
-		if (!pending || !from || !canSend) return;
+	function clicked(e: MouseEvent) {
+		if (!(e.target as Element).closest('.actions')) edited = true;
+	}
+
+	/** What keeps Send off that nothing on screen says. */
+	function whyNot(): string | null {
+		if (!from) return 'Choose the account it goes from.';
+		if (toList.length === 0) return 'Add who it goes to.';
+		return subject.trim() === '' ? 'Add a subject.' : null;
+	}
+
+	/** Send what is on screen. False when it wasn't sent. */
+	function send(): Promise<boolean> {
+		underway ??= sendNow().finally(() => (underway = null));
+		return underway;
+	}
+
+	async function sendNow(): Promise<boolean> {
+		if (!pending || !from || !canSend) return false;
 		sending = true;
 		error = null;
 		try {
@@ -147,8 +179,10 @@
 				sentCopyError: out.sentCopyError,
 				attached: [...attachments.map((a) => a.name), ...extra.map((f) => f.name)]
 			});
+			return true;
 		} catch (e) {
 			error = errMessage(e);
+			return false;
 		} finally {
 			sending = false;
 		}
@@ -170,7 +204,9 @@
 	labelledBy="email-review-title"
 >
 	{#if pending}
-		<div class="form">
+		<!-- It only watches what happens in its fields. -->
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="form" oninput={() => (edited = true)} onclick={clicked}>
 			{#if pending.accounts.length > 1}
 				<label>
 					<span>From</span>

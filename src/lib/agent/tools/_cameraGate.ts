@@ -98,7 +98,7 @@ export async function cameraGate(
 		{
 			cameras: [camera.name],
 			action,
-			chatId: ctx.conversationId ?? null,
+			chatId: ctx.conversationId ?? ctx.turnSessionId ?? null,
 			sessionId: ctx.codeSessionId ?? null
 		},
 		ctx.signal

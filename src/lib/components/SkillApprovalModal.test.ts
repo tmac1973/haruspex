@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import SkillApprovalModal from './SkillApprovalModal.svelte';
-import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
+import { askSkillApproval, isSkillEdited } from '#lib/stores/skillApproval.svelte.ts';
 
 // A stand-in editor: a textarea, so a test can type into it. The real one is
 // covered by codemirror.test.ts.
@@ -50,9 +50,15 @@ describe('SkillApprovalModal', () => {
 		render(SkillApprovalModal);
 		const { save, done } = ask();
 		await screen.findByText('/data/skills/deploy-check');
+		expect(isSkillEdited()).toBe(false);
+		await type(TEXT.replace('checks', 'checks twice'));
+		expect(isSkillEdited()).toBe(true);
+		await type(TEXT);
+		expect(isSkillEdited()).toBe(false);
 		await type(TEXT.replace('checks', 'checks twice'));
 		await fireEvent.click(screen.getByText('Save skill'));
 		expect(await done).toEqual({ kind: 'saved', edited: true });
+		expect(isSkillEdited()).toBe(false);
 		expect(save).toHaveBeenCalledWith(TEXT.replace('checks', 'checks twice'));
 	});
 

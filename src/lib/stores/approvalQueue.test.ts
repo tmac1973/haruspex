@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createApprovalQueue } from './approvalQueue.svelte.ts';
+import { createApprovalQueue, requestsNotShown } from './approvalQueue.svelte.ts';
 
 type Choice = 'yes' | 'no';
 
@@ -49,6 +49,20 @@ describe('approval queue', () => {
 		stop.abort();
 		expect(await a).toBe('no');
 		expect(q.current()).toBe('b');
+	});
+
+	it('tells which requests of any queue wait behind another', () => {
+		const [q, other] = [
+			createApprovalQueue<object, Choice>(),
+			createApprovalQueue<object, Choice>()
+		];
+		const requests = ['a', 'b', 'c', 'd'].map((name) => ({ name }));
+		for (const r of requests.slice(0, 2)) void q.ask(r);
+		for (const r of requests.slice(2)) void other.ask(r);
+		const waiting = () => requests.filter((r) => requestsNotShown().includes(r));
+		expect(waiting()).toEqual([requests[1], requests[3]]);
+		q.resolve('no');
+		expect(waiting()).toEqual([requests[3]]);
 	});
 
 	it('an already aborted ask never shows', async () => {

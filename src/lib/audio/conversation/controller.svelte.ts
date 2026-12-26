@@ -12,6 +12,8 @@ import {
 } from '#lib/audio/conversation/io.ts';
 import { KeptSpeech } from '#lib/audio/conversation/keptSpeech.ts';
 import { readPhrase } from '#lib/audio/conversation/phrases.ts';
+import { openAsks, screenNeeded, trustPrompt } from '#lib/audio/conversation/prompts.ts';
+import { PromptTalk, type Before } from '#lib/audio/conversation/promptTalk.ts';
 import { REST_ON_SCREEN, SpeechFeed } from '#lib/audio/conversation/speechFeed.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 import { turnEvents } from '#lib/audio/conversation/turnEvents.ts';
@@ -31,7 +33,7 @@ import { errMessage } from '#lib/utils/error.ts';
 
 /** What a conversation is doing. `held` is apart from it (`Conversation.held`). */
 export type ConversationActivity =
-	'starting' | 'listening' | 'hearing' | 'working' | 'speaking' | 'off';
+	'starting' | 'listening' | 'hearing' | 'working' | 'speaking' | 'asking' | 'off';
 
 const IN_WORDS: Record<ConversationActivity, string> = {
 	starting: 'Starting…',
@@ -39,6 +41,7 @@ const IN_WORDS: Record<ConversationActivity, string> = {
 	hearing: 'Hearing you',
 	working: 'Working',
 	speaking: 'Speaking',
+	asking: 'Waiting for your answer',
 	off: 'Off'
 };
 
@@ -60,7 +63,13 @@ interface Phrase {
 	speaking: boolean;
 	/** Speech was playing, or waiting to, at some time since it began. */
 	overSpeech: boolean;
+	/** What was being asked when it began. */
+	before: Before;
 }
+
+/** Nothing was asked. */
+const NOTHING_ASKED: Before = { talk: null, begun: false, heard: null, at: 0 };
+type Utterance = Extract<ConversationEvent, { type: 'Utterance' }>;
 
 /** Something that was given to the voice. */
 interface Saying {
@@ -112,6 +121,8 @@ export class Conversation {
 	private writing = false;
 	/** "Stop" was said, and the turn hasn't ended yet. */
 	private stopping = $state(false);
+	/** A prompt has been read out, or is being read, and waits for its answer. */
+	private asking = $state(false);
 	/** What was said since, which that turn would only hand back to the input box. */
 	private afterStop: string[] = [];
 	/** Part of the awaited reply never came, so where it is gets said once it has ended. */
@@ -120,7 +131,24 @@ export class Conversation {
 	private readonly updates = new WorkingUpdates({
 		mayTell: () => this.mayTell(),
 		waitsForAnswer: () => this.steering !== null && this.writing,
+		needsScreen: () => screenNeeded(this.target),
 		tell: (text) => void this.say(text)
+	});
+
+	/** What the turn asks its user. */
+	private readonly prompts = new PromptTalk({
+		asks: () => openAsks(this.target),
+		trust: () => (['shell', 'code'].includes(this.target.surface) ? trustPrompt() : null),
+		starting: () => this.fresh && this.awaited && this.target.busy(),
+		say: (text) => this.say(text),
+		hush: () => this.hush(),
+		free: () => this.phase === 'on' && this.quiet() && !this.held && !this.paused,
+		held: () => this.held,
+		readsAll: () => getSettings().conversationReadAll,
+		// What the reply has said so far often explains what is asked.
+		opens: () => this.feed?.roundEnd(),
+		asking: (on) => (this.asking = on),
+		closes: (spoken) => this.promptCloses(spoken)
 	});
 
 	private stopEvents: () => void = () => {};
@@ -141,6 +169,14 @@ export class Conversation {
 			$effect(() => {
 				if (this.stopping && !target.busy()) untrack(() => this.stopped());
 			});
+			$effect(() => {
+				openAsks(target);
+				trustPrompt();
+				untrack(() => {
+					this.lookAtPrompts();
+					this.prompts.next();
+				});
+			});
 		});
 	}
 
@@ -149,6 +185,7 @@ export class Conversation {
 		const phrases = [...this.phrases.values()];
 		if (phrases.some((p) => p.speaking)) return 'hearing';
 		if (this.unsaid.size > 0) return 'speaking';
+		if (this.asking) return 'asking';
 		return this.target.busy() ? 'working' : 'listening';
 	}
 
@@ -205,6 +242,7 @@ export class Conversation {
 		if (this.phase === 'off') return;
 		this.phase = 'on';
 		if (isPagePlaying()) this.io.hold(true);
+		this.prompts.next();
 	}
 
 	/** Turn it off. A turn that runs goes on, and its reply is on screen. */
@@ -231,12 +269,16 @@ export class Conversation {
 	/** Stop speaking, and say no more of this reply. */
 	silence(): void {
 		this.hush();
+		// The reply goes on after the answer.
+		if (this.asking) return this.prompts.silenced();
 		this.kept.clear();
 		// Its turn has ended: what comes next is another reply.
-		if (this.fresh) return;
-		this.dropping = true;
-		this.awaited = this.steering !== null;
-		if (!this.awaited) this.updates.over();
+		if (!this.fresh) {
+			this.dropping = true;
+			this.awaited = this.steering !== null;
+			if (!this.awaited) this.updates.over();
+		}
+		this.prompts.next();
 	}
 
 	/** Sound in the page, which the conversation would hear, starts or stops. */
@@ -246,28 +288,47 @@ export class Conversation {
 
 	private onEvent(event: ConversationEvent): void {
 		if (this.phase === 'off') return;
+		this.handle(event);
+		this.lookAtPrompts();
+		this.prompts.next();
+	}
+
+	/** Take up what the turn asks now. One that is being stopped asks nothing more. */
+	private lookAtPrompts(): void {
+		if (this.stopping) this.prompts.turnOver();
+		else this.prompts.refresh();
+	}
+
+	private handle(event: ConversationEvent): void {
 		switch (event.type) {
 			case 'Started':
 				this.phase = 'on';
 				return;
 			case 'UserSpeaking':
 				return this.userSpeaks(event.seq, event.speaking);
-			case 'Utterance':
-				this.settle(event.seq);
+			case 'Utterance': {
+				const before = this.phrases.get(event.seq)?.before ?? NOTHING_ASKED;
+				// Words come in the order that they were said.
+				for (const seq of [...this.phrases.keys()]) if (seq <= event.seq) this.phrases.delete(seq);
 				this.failures = 0;
-				return this.heard(event.text, event.interrupted);
+				return this.heard(event, before);
+			}
 			case 'Dismissed': {
-				const overSpeech = this.phrases.get(event.seq)?.overSpeech ?? false;
-				this.settle(event.seq);
+				const { overSpeech = false, before = NOTHING_ASKED } = this.phrases.get(event.seq) ?? {};
+				// Words said before it may still be on their way.
+				this.phrases.delete(event.seq);
 				if (event.failed) this.notHeard(overSpeech);
+				this.prompts.dismissed(event.own, before);
 				return;
 			}
 			case 'Speaking':
 				return this.begins(event.id);
 			case 'Spoken':
+				this.prompts.spoken(event.id);
 				return this.ended(event.id);
 			case 'Held':
 				this.held = event.held;
+				if (!event.held) this.prompts.again();
 				return;
 			case 'TakingTurns':
 				if (this.takingTurns) return;
@@ -279,7 +340,10 @@ export class Conversation {
 			case 'Error':
 				this.lastError = event.message;
 				showToast(event.message, { kind: 'error' });
-				if (event.id !== null) this.ended(event.id);
+				if (event.id !== null) {
+					this.prompts.failed(event.id);
+					this.ended(event.id);
+				}
 				return;
 			case 'Stopped':
 				this.stop();
@@ -293,13 +357,9 @@ export class Conversation {
 	// What the user says.
 
 	private userSpeaks(seq: number, speaking: boolean): void {
-		const overSpeech = this.phrases.get(seq)?.overSpeech ?? this.unsaid.size > 0;
-		this.phrases.set(seq, { speaking, overSpeech });
-	}
-
-	/** The phrase `seq` is written down, or never will be. They end in order. */
-	private settle(seq: number): void {
-		for (const key of [...this.phrases.keys()]) if (key <= seq) this.phrases.delete(key);
+		const { overSpeech = this.unsaid.size > 0, before = this.prompts.now() } =
+			this.phrases.get(seq) ?? {};
+		this.phrases.set(seq, { speaking, overSpeech, before });
 	}
 
 	private notHeard(overSpeech: boolean): void {
@@ -319,8 +379,13 @@ export class Conversation {
 		if (this.lastError) showToast(this.lastError, { kind: 'error' });
 	}
 
-	/** A command, something to pass over, or a message. Speech that `interrupted` waits for an answer. */
-	private heard(text: string, interrupted: boolean): void {
+	/**
+	 * An answer to a prompt, a command, something to pass over, or a message.
+	 * Speech that was `interrupted` waits until it is told what to do.
+	 */
+	private heard(words: Utterance, before: Before): void {
+		if (!this.paused && this.answers(words, before)) return;
+		const { text, interrupted } = words;
 		const meaning = readPhrase(text, {
 			paused: this.paused,
 			busy: interrupted || this.target.busy(),
@@ -344,11 +409,32 @@ export class Conversation {
 		void this.send(text, interrupted);
 	}
 
+	/** Words said while the turn asks something. False when they are about anything else. */
+	private answers({ text, interrupted, quiet_ms, clean }: Utterance, before: Before): boolean {
+		this.lookAtPrompts();
+		switch (this.prompts.hears({ text, interrupted, quietMs: quiet_ms, clean }, before)) {
+			case 'message':
+				return false;
+			case 'pass':
+				if (interrupted) this.io.resume();
+				return true;
+			case 'stop':
+				this.stopTurn();
+				return true;
+			case 'pause':
+				this.pause();
+				return true;
+			case 'done':
+				return true;
+		}
+	}
+
 	/** "Stop": no more of this reply, and the end of the turn that runs. */
 	private stopTurn(): void {
 		this.hush();
 		this.feed = null;
 		this.kept.clear();
+		this.prompts.stopped();
 		this.steering = null;
 		this.awaited = false;
 		this.lost = false;
@@ -382,10 +468,11 @@ export class Conversation {
 	private goOn(): void {
 		this.paused = false;
 		this.hush();
+		this.prompts.again();
 		this.say(HERE);
 		if (this.kept.takeFailure()) return void this.say(FAILED);
 		if (!this.speaks()) return this.kept.clear();
-		for (const text of this.kept.take(getSettings().conversationReadAll)) this.sayReply(text);
+		for (const text of this.kept.take(getSettings().conversationReadAll)) this.sayNow(text);
 		if (this.kept.any) this.say(REST_ON_SCREEN);
 	}
 
@@ -394,7 +481,7 @@ export class Conversation {
 		if (!this.speaks() || !(this.kept.any || this.feed?.holdsBack)) return false;
 		if (interrupted) this.io.resume();
 		for (const text of this.kept.take(true)) {
-			if (text !== REST_ON_SCREEN) this.sayReply(text);
+			if (text !== REST_ON_SCREEN) this.sayNow(text);
 		}
 		this.feed?.readRest();
 		return true;
@@ -435,6 +522,8 @@ export class Conversation {
 		this.dropping = before;
 		this.awaited = running;
 		if (!running) this.updates.over();
+		// The words were to answer a pause, which still waits.
+		this.prompts.again();
 		this.say(NOT_SENT);
 		showToast(`Not sent: ${text}`, {
 			kind: 'error',
@@ -461,9 +550,14 @@ export class Conversation {
 		return id;
 	}
 
-	/** Say a sentence of the reply, or keep it for the end of a pause. */
+	/** Say a sentence of the reply, or keep it until a prompt is answered or a pause ends. */
 	private sayReply(text: string): void {
+		if (this.prompts.waiting) return this.kept.wait(text);
 		if (this.paused) return this.kept.add(text);
+		this.sayNow(text);
+	}
+
+	private sayNow(text: string): void {
 		this.updates.answered();
 		this.say(text, true);
 	}
@@ -474,23 +568,36 @@ export class Conversation {
 		return !this.dropping && (this.fresh || this.isOurs());
 	}
 
+	/** Neither of the two speaks. */
+	private quiet(): boolean {
+		return this.unsaid.size === 0 && this.phrases.size === 0;
+	}
+
 	/** Now is the time for a remark or an update, if one is due. */
 	private mayTell(): boolean {
-		const quiet = this.unsaid.size === 0 && this.phrases.size === 0;
-		return (
-			quiet && !this.held && !this.paused && this.awaited && this.isOurs() && this.target.busy()
-		);
+		if (!this.quiet() || this.held || this.paused || this.prompts.waiting) return false;
+		return this.awaited && this.isOurs() && this.target.busy();
+	}
+
+	/** A prompt is answered or gone, so the reply goes on. */
+	private promptCloses(spoken: boolean): void {
+		this.lastHeard = '';
+		if (spoken && this.awaited) this.updates.asked();
+		const later = this.kept.release();
+		if (this.speaks()) for (const text of later) this.sayReply(text);
 	}
 
 	/** Drop everything that was given to say. */
 	private hush(): void {
 		this.io.hush();
+		this.prompts.hushed();
 		for (const id of [...this.unsaid.keys()]) this.ended(id);
 	}
 
 	/** A sentence is heard. */
 	private begins(id: number): void {
 		this.lastHeard = this.unsaid.get(id)?.text ?? '';
+		this.prompts.begins(id);
 	}
 
 	/** A sentence was said, couldn't be, or was dropped. */
@@ -545,6 +652,7 @@ export class Conversation {
 	private failed(cancelled: boolean): void {
 		// The late end of a turn that was stopped before the last message.
 		if (this.fresh && cancelled) return;
+		this.prompts.turnOver();
 		const told = !cancelled && (this.awaited || this.lost) && this.isOurs();
 		if (cancelled && this.awaited) {
 			this.hush();
@@ -568,12 +676,14 @@ export class Conversation {
 	/** Events were lost: what is still to come of the reply may lack its start. */
 	private missed(): void {
 		if (!this.awaited || (this.target.busy() && !this.isOurs())) return;
-		this.hush();
+		// A read-back is whole: only what waits behind it may lack its start.
+		if (!this.asking) this.hush();
 		this.feed = null;
 		this.kept.clear();
 		this.awaited = false;
 		this.updates.over();
 		this.lost = true;
+		this.prompts.next();
 	}
 
 	private sayWhereItIs(): void {

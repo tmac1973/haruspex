@@ -1,9 +1,10 @@
 /**
  * The review every outgoing email goes through. `email_compose` opens a
  * draft here and waits; the dialog mounted in the root layout shows it, the
- * user edits it, and only their click on Send sends it — the dialog calls
- * `email_send` itself. Discarding (or Esc) tells the model the user declined,
- * with their note if they wrote one.
+ * user edits it, and only a click on Send, or a spoken approval of the draft
+ * on screen, sends it — the dialog calls `email_send` itself, also for a
+ * spoken conversation (`EmailReviewDialog`). Discarding (or Esc) tells the
+ * model the user declined, with their note if they wrote one.
  *
  * Nothing bypasses this: there is no auto-approve and no session-wide
  * "allow". A message goes out under the user's name, to people who cannot
@@ -81,13 +82,17 @@ export interface EmailReviewOptions {
 	 * no model is waiting. Default true.
 	 */
 	note?: boolean;
+	/** The session whose turn wrote the draft, by core's id. */
+	sessionId?: string;
 }
 
-interface PendingEmailReview {
+export interface PendingEmailReview {
 	draft: EmailDraft;
 	/** The accounts it may go from: enabled, with Allow sending on. */
 	accounts: EmailAccount[];
 	note: boolean;
+	/** Null for a message the user started, which a spoken conversation leaves alone. */
+	sessionId: string | null;
 }
 
 const queue = createApprovalQueue<PendingEmailReview, EmailReviewOutcome>();
@@ -98,11 +103,37 @@ export function askEmailReview(
 	accounts: EmailAccount[],
 	options: EmailReviewOptions = {}
 ): Promise<EmailReviewOutcome> {
-	return queue.ask({ draft, accounts, note: options.note ?? true });
+	const { note = true, sessionId = null } = options;
+	return queue.ask({ draft, accounts, note, sessionId });
 }
 
 export function getPendingEmailReview(): PendingEmailReview | null {
 	return queue.current();
+}
+
+/** The dialog as a spoken conversation uses it, for the draft it shows. */
+export interface EmailReviewDialog {
+	/** The user has typed or clicked in a field, so only they can say that it is ready. */
+	edited(): boolean;
+	/** What its Send does. False when the message wasn't sent; the dialog then says why. */
+	send(): Promise<boolean>;
+	/** What its Discard does. */
+	discard(): void;
+}
+
+let dialog = $state.raw<EmailReviewDialog | null>(null);
+
+/** The dialog that shows the pending draft, once it does. */
+export function getEmailReviewDialog(): EmailReviewDialog | null {
+	return dialog;
+}
+
+/** The dialog shows a draft. Returns the function that says it no longer does. */
+export function showsEmailReview(shown: EmailReviewDialog): () => void {
+	dialog = shown;
+	return () => {
+		if (dialog === shown) dialog = null;
+	};
 }
 
 /** Answer the draft the dialog shows; the next one, if any, opens. */

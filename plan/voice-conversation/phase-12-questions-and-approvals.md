@@ -7,9 +7,14 @@ When a turn asks something, Haruspex reads it out and takes a spoken answer. An 
 set phrase said on its own, and covers that one action.
 
 ## Files touched
-- `src/lib/audio/conversation/prompts.ts` and test: read-backs and answers.
+- `src/lib/audio/conversation/prompts.ts`: what a target's turn asks now. `ask.ts`, `askApproval.ts`
+  and `askChoice.ts`: the read-back and the answers of each kind. `spelledOut.ts` and test: symbols as
+  words.
+- `src/lib/audio/conversation/promptTalk.ts`: one prompt after another, and which words answer it.
 - `src/lib/audio/conversation/phrases.ts` and test: approval and refusal phrases.
-- `src/lib/audio/conversation/controller.svelte.ts` and test: the flag `asking`.
+- `src/lib/audio/conversation/controller.svelte.ts`: the flag `asking`. `controller.prompts.test.ts`
+  has the test plan below. `keptSpeech.ts` keeps what the reply says meanwhile, and `updates.ts`
+  says when only the screen can help.
 - `src/lib/components/MicButton.svelte`, `ConversationIndicator.svelte` and tests: "Waiting for
   your answer".
 - `src/lib/audio/conversation/target.ts`, `chatTarget.ts`, `codeTarget.ts`, `shellTarget.ts`,
@@ -18,6 +23,14 @@ set phrase said on its own, and covers that one action.
   fills the same stores for its host's prompts, so `currentPrompts` serves phase 16 as it is.
 - `src/lib/delegates/approvalRouter.ts` and test: pass the session to MCP and skill requests.
 - `src/lib/stores/mcpApproval.svelte.ts`, `skillApproval.svelte.ts`: `sessionId`.
+  `src/lib/components/SkillApprovalModal.svelte` and test: whether the user has changed the text.
+- `src/lib/stores/userQuestion.svelte.ts`, `src/lib/delegates/userQuestionReply.ts` and test: `chatId`,
+  because a question from a chat, a Shell tab or a notebook named no one.
+- `ToolContext.turnSessionId`, set in `src/lib/delegates/webviewExecutor.ts`: core's id of the turn, for
+  the prompts that tools open in the window themselves (`mcp.ts`, `_cameraGate.ts`, `camera-log.ts`,
+  `voice-from-clip.ts`, `email-compose.ts`).
+- `src/lib/stores/approvalQueue.svelte.ts` and test: which requests wait behind another's dialog, so
+  that "Something needs an answer on screen." is also said for those.
 - `src/lib/stores/emailReview.svelte.ts` and test, `src/lib/agent/tools/email-compose.ts` and
   test, `src/lib/components/EmailReviewModal.svelte` and test: `sessionId`, and Send or Discard
   by voice.
@@ -44,19 +57,25 @@ set phrase said on its own, and covers that one action.
      the reply, as above. After "I'm back" the order is "I'm here.", the sentences missed from before
      the prompt, then the read-back.
    - The dialog stays on screen all the time.
-3. Read-backs, each text cut at 160 characters with "The rest is on screen.". Every one ends in
+3. Read-backs, each text cut at 160 characters with "The rest is on screen.", and a question of several
+   sentences between two of them. Every one ends in
    "Shall I?", "Which one?" or "Which ones?", which are never answers, but for a question with no options:
    - command: "It wants to run: … Shall I?", with the first reason when there is one;
    - sandbox: "It wants to run some Python. The code is on screen. Shall I?";
    - MCP: "It wants to use <tool> from <server>. The details are on screen. Shall I?";
-   - memory: "It wants to remember: … Shall I?"; skill: "It wants to save the skill <name>. Shall I?";
-   - screen or camera: "It wants to look at your screen. Shall I?" or "… use the <name> camera.
-     Shall I?";
-   - email: "It wants to send an email to <names>, subject <subject>. The text is on screen.
-     Shall I?";
+   - memory: "It wants to remember: … Shall I?"; skill: "It wants to save the skill <name>. The text is
+     on screen. Shall I?", or "change" for one that exists, or the repo's instructions for agents;
+   - screen or camera: "It wants to look at your screen. Shall I?" or "It wants to look through the <name>
+     camera. Shall I?", with the verb of its dialog;
+   - email: "It wants to send an email to <names>, subject <subject>. It has <file names> attached. The
+     text is on screen. Shall I?"; the address in place of a name that has no letters or looks like an
+     address, since it may not be the one that the email goes to;
    - file conflict: "<file name> already exists. I can overwrite it, keep both, or cancel. Which one?";
-   - step limit: "It has taken <n> steps. I can keep going or wrap up. Which one?";
-   - question: the question, "One: …, two: …", then the recommended one as "I'd pick …. Which one?"
+   - step limit: "It has taken <n> steps. I can keep going or wrap up. Which one?"; when the turn looks
+     stuck, "It may be stuck: <why>." in place of the steps;
+   - question: the question, "One: …. Two: …." as a sentence each, so that an answer over one stops the
+     voice there, then the recommended one as "I'd pick …. Which one?" A question with a longer text
+     on screen says "The rest is on screen." too.
      When several can be picked, "You can pick several." comes before the options, and it ends in
      "Which ones?". A question with no options is said as it is, with nothing after it.
    With phase 08's `conversationReadAll` on, nothing is cut at 160 characters or left on screen. Before
@@ -65,6 +84,8 @@ set phrase said on its own, and covers that one action.
    question's longer text is read too, and its options come with their descriptions.
    - This text doesn't go through `stripMarkdownForTTS`, which drops code and web addresses. It is said
      a line at a time, with the symbols a voice skips written as words ("pipe", "dash", "slash").
+     "Space" is said where it would be missed: `rm -rf / tmp` must not sound like `rm -rf /tmp`. A
+     tool's arguments are said symbol by symbol, unless a line is only plain words.
    - Once all of it has been heard, any later repeat is the short one above, without its "on screen"
      sentence. Only Repeat says all of it again.
    The first approval of a conversation, and every repeat of an approval, starts with "When I
@@ -77,7 +98,8 @@ set phrase said on its own, and covers that one action.
    - the whole read-back was heard: its `Spoken` came before this utterance opened;
    - nothing has been a miss since that `Spoken`;
    - `interrupted` is false and `quiet_ms` is at least 250;
-   - `clean` is true, so a "don't" before it can't have been lost.
+   - `clean` is true, and no sound that gave no words (`Dismissed`) ended less than 3 s before it
+     began, so a "don't" before it can't have been lost.
    So Haruspex can't approve by hearing itself, and nobody approves without being told what the
    action is. Python code, a tool's details, an email's text and the end of a long command are only
    on screen unless whole replies are read, and the guide says so.
@@ -106,8 +128,9 @@ set phrase said on its own, and covers that one action.
    4. A no: refuse an approval, cancel a file conflict, wrap up at a step limit. At a question it is
       an ordinary answer, so it goes on to 7. Repeat: say the whole read-back again.
    5. The prompt's own phrases, under step 5.
-   6. Filler: ignored. So is Agreement said over the read-back of a question that has options, also
-      when phase 11 step 4 would take it as an answer. Both let the read-back carry on.
+   6. Filler: ignored. So is Agreement said over the read-back of a question that has options, or of a
+      step limit, where it would go to the model and end the wait. Also when phase 11 step 4 would
+      take it as an answer. Both let the read-back carry on.
    7. Anything else, Agreement included: at a question, the free-text answer, under step 5; at a step
       limit, steering, as a typed message does, and if the limit is still open after that, its
       read-back again; at an approval or file conflict, a miss.
@@ -123,7 +146,8 @@ set phrase said on its own, and covers that one action.
 9. Email: only a draft from `email_compose` carries a chat id. One the user opened from Home or
    Share has none and is never voiced. The modal registers its own Send and Discard handlers with
    the store while it shows, and voice calls those, so the message on screen is what goes out. Once
-   the user has typed or clicked in a field, voice can't send: "You're editing it, so press Send."
+   the user has typed or clicked in a field, or picked another contact, voice can't send: "You're
+   editing it, so press Send." A skill whose text the user has changed is the same, with "press Save."
    The focus the dialog sets when it opens doesn't count. If sending fails, say "It wasn't sent. The
    reason is on screen." and go on as after the third miss. Rewrite the store's "only their click on
    Send sends it" comment to say a click, or a spoken approval of the draft on screen.

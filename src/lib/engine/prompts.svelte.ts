@@ -30,6 +30,7 @@ import { getPendingCameraUse, resolveCameraUse } from '#lib/stores/cameraApprova
 import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import { getPendingQuestion, resolveUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import type { Prompt, PromptAnswer, PromptEvent } from '#lib/engine/types.ts';
+import { requestsNotShown } from '#lib/stores/approvalQueue.svelte.ts';
 import { snapshot } from '#lib/utils/snapshot.ts';
 
 const ids = new WeakMap<object, string>();
@@ -79,6 +80,7 @@ export function currentPrompts(label: string): Prompt[] {
 			promptId: idFor(label, question),
 			kind: 'question',
 			sessionId: question.sessionId ?? null,
+			chatId: question.chatId ?? null,
 			runId: question.runId ?? null,
 			answerable: true,
 			requester: null,
@@ -120,7 +122,7 @@ export function currentPrompts(label: string): Prompt[] {
 		out.push({
 			promptId: idFor(label, mcp),
 			kind: 'mcp',
-			sessionId: null,
+			sessionId: mcp.sessionId ?? null,
 			answerable: true,
 			requester: null,
 			detail: {
@@ -137,7 +139,7 @@ export function currentPrompts(label: string): Prompt[] {
 		out.push({
 			promptId: idFor(label, skill),
 			kind: 'skill',
-			sessionId: null,
+			sessionId: skill.sessionId ?? null,
 			answerable: true,
 			requester: null,
 			detail: {
@@ -204,6 +206,19 @@ export function currentPrompts(label: string): Prompt[] {
 		});
 	}
 	return snapshot(out);
+}
+
+/**
+ * Whether something has to be answered on screen before the turn of `session`
+ * can go on: a prompt of its own waits behind another's, or one shows that
+ * doesn't say who asks.
+ */
+export function needsScreen(label: string, session: string): boolean {
+	const own = requestsNotShown().some((request) => {
+		const { sessionId, chatId } = request as { sessionId?: unknown; chatId?: unknown };
+		return (sessionId ?? chatId) === session;
+	});
+	return own || currentPrompts(label).some((p) => !(p.sessionId ?? p.chatId ?? p.runId));
 }
 
 /**

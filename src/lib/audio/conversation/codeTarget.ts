@@ -24,6 +24,8 @@ export function codeTarget(id: string): ConversationTarget {
 		},
 		send: async (text, interrupts) => (await session()?.say(text, interrupts)) ?? false,
 		cancel: () => session()?.stop(),
+		checkpoint: () => session()?.pauseCheckpoint ?? null,
+		resolveCheckpoint: (decision) => session()?.resolveCheckpoint(decision),
 		show: () => {
 			closeSettings();
 			setActiveTab('code');

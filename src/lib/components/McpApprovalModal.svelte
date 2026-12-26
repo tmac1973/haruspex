@@ -16,23 +16,16 @@
 	import PromptOriginLabel from '#lib/components/PromptOriginLabel.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import ModalButton from '#lib/components/ModalButton.svelte';
-	import { getPendingMcpApproval, resolveMcpApproval } from '#lib/stores/mcpApproval.svelte.ts';
+	import {
+		getPendingMcpApproval,
+		MCP_TOOL_UNKNOWN,
+		mcpToolHints,
+		resolveMcpApproval
+	} from '#lib/stores/mcpApproval.svelte.ts';
 
 	const pending = $derived(getPendingMcpApproval());
 
-	/**
-	 * The hints worth surfacing, in plain words. `readOnlyHint` is never shown:
-	 * a read-only tool does not reach this modal at all.
-	 */
-	const hints = $derived.by(() => {
-		const a = pending?.annotations;
-		if (!a) return [];
-		const out: string[] = [];
-		if (a.destructiveHint === true) out.push('may delete or overwrite things');
-		if (a.idempotentHint === false) out.push('repeating it has additional effect');
-		if (a.openWorldHint === true) out.push('reaches services outside this machine');
-		return out;
-	});
+	const hints = $derived(mcpToolHints(pending?.annotations));
 
 	/**
 	 * True when the server published no annotations at all. Worth saying out
@@ -60,7 +53,7 @@
 		{#if hints.length}
 			<p class="hints">This tool {hints.join('; ')}.</p>
 		{:else if unannotated}
-			<p class="hints">This server does not say whether the tool changes anything.</p>
+			<p class="hints">{MCP_TOOL_UNKNOWN}</p>
 		{/if}
 		{#if argsPreview}
 			<pre class="code-preview"><code>{argsPreview}</code></pre>

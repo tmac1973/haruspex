@@ -16,6 +16,7 @@
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import {
 		getPendingSkillApproval,
+		noteSkillEdited,
 		resolveSkillApproval
 	} from '#lib/stores/skillApproval.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -42,6 +43,11 @@
 			showCurrent = false;
 		}
 	});
+
+	function edit(changed: string) {
+		text = changed;
+		noteSkillEdited(text !== pending?.text);
+	}
 
 	async function save() {
 		if (!pending || saving) return;
@@ -90,7 +96,7 @@
 			{#if showCurrent && pending.current !== null}
 				<pre class="current" aria-label="Current {file}">{pending.current}</pre>
 			{:else}
-				<CodeEditor value={text} onchange={(v) => (text = v)} onsave={save} label={file} />
+				<CodeEditor value={text} onchange={edit} onsave={save} label={file} />
 			{/if}
 		</div>
 		{#if error}

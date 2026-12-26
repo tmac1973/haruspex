@@ -3,6 +3,8 @@
  * remote page (Settings → Remote control), which must not import the store.
  */
 
+import { joinWords } from '#lib/utils/joinWords.ts';
+
 /** What the assistant wants to do with the cameras. */
 export type CameraAction = 'look' | 'listen' | 'move' | 'save_preset' | 'read_log';
 
@@ -14,12 +16,18 @@ const VERBS: Record<CameraAction, string> = {
 	read_log: 'read the log of'
 };
 
-/** "Let the assistant look through Kitchen and Porch?" */
-export function cameraUseQuestion(request: { cameras: string[]; action: CameraAction }): string {
-	return `Let the assistant ${VERBS[request.action] ?? 'use'} ${joinNames(request.cameras)}?`;
+export interface CameraUse {
+	cameras: string[];
+	action: CameraAction;
 }
 
-function joinNames(names: string[]): string {
-	if (names.length <= 1) return names[0] ?? 'a camera';
-	return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** "Let the assistant look through Kitchen and Porch?" */
+export function cameraUseQuestion({ cameras, action }: CameraUse): string {
+	return `Let the assistant ${VERBS[action] ?? 'use'} ${joinWords(cameras) || 'a camera'}?`;
+}
+
+/** The same to be heard: "look through the Kitchen and Porch cameras". */
+export function cameraUseAloud({ cameras, action }: CameraUse): string {
+	const which = cameras.length === 0 ? 'a camera' : `the ${joinWords(cameras)} camera`;
+	return `${VERBS[action] ?? 'use'} ${which}${cameras.length > 1 ? 's' : ''}`;
 }

@@ -161,6 +161,14 @@ describe('a tool request from a turn this window did not start', () => {
 });
 
 describe('a tool request from a turn this window started', () => {
+	it.each([
+		['code-1', 'code-1'],
+		['code-1#subtask-0123456789ab', 'code-1']
+	])('of session %s asks its user as %s', async (sessionId, asker) => {
+		await request({ requestId: 'r8', sessionId, toolName: 'show_preview', args: {} });
+		expect(ran().ctx.turnSessionId).toBe(asker);
+	});
+
 	it('runs with the context the turn registered', async () => {
 		const end = beginHostedTurn('code-1', {
 			workingDir: '/repo',
@@ -310,7 +318,8 @@ describe('a prompt core asks this window to show', () => {
 		await vi.waitFor(() => expect(mocks.interactionReply).toHaveBeenCalled());
 		expect(mocks.askUserQuestion.mock.calls[0][0]).toEqual({
 			question: 'Approve?',
-			options: [{ label: 'Approve' }]
+			options: [{ label: 'Approve' }],
+			chatId: 's'
 		});
 		expect(mocks.interactionReply).toHaveBeenCalledWith({
 			requestId: 'q1',

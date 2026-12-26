@@ -29,6 +29,8 @@ export interface SkillApprovalRequest {
 	current: string | null;
 	/** Write the approved text; rejects with what is wrong with it. */
 	save: (text: string) => Promise<void>;
+	/** The session whose turn asks, by core's id. */
+	sessionId?: string | null;
 	/** Another computer's prompt, asked here (plan/archive/instance-sync/). */
 	origin?: PromptOrigin;
 }
@@ -54,6 +56,18 @@ export function askSkillApproval(
 
 export function getPendingSkillApproval(): SkillApprovalRequest | null {
 	return queue.current();
+}
+
+let edited = $state.raw<SkillApprovalRequest | null>(null);
+
+/** The dialog tells whether its text differs from the one that was asked about. */
+export function noteSkillEdited(differs: boolean): void {
+	edited = differs ? queue.current() : null;
+}
+
+/** The user has changed the text on screen, so only the dialog's Save has what they want. */
+export function isSkillEdited(): boolean {
+	return edited !== null && edited === queue.current();
 }
 
 export function resolveSkillApproval(result: SkillApprovalResult): void {

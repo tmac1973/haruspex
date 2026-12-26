@@ -50,15 +50,15 @@ function imageUrlOf(image: unknown): string | null {
 
 /**
  * Who asks, from core's `session_id`: a job run's is `job-<job>-run-<run>`
- * (the pipelines' `format!`), and a Code session's is its own id. A chat and
- * a shell send their ids too, which look like a Code session's; one this
- * window doesn't have open as a Code session is left unnamed.
+ * (the pipelines' `format!`), and a Code session's is its own id. A chat, a
+ * shell and a notebook send their ids too, which look like a Code session's:
+ * one this window doesn't have open as a Code session is named as a chat.
  */
-function ownerOf(sessionId: unknown): Pick<UserQuestionRequest, 'sessionId' | 'runId'> {
+function ownerOf(sessionId: unknown): Pick<UserQuestionRequest, 'sessionId' | 'chatId' | 'runId'> {
 	if (typeof sessionId !== 'string' || !sessionId) return {};
 	const run = /^job-\d+-run-(\d+)$/.exec(sessionId);
 	if (run) return { runId: Number(run[1]) };
-	return getOpenViews().some((v) => v.id === sessionId) ? { sessionId } : {};
+	return getOpenViews().some((v) => v.id === sessionId) ? { sessionId } : { chatId: sessionId };
 }
 
 /** The dialog request for a question core sent. */

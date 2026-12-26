@@ -22,6 +22,22 @@ const COMMANDS: [Meaning, string[]][] = [
 	['pause', ['hold on', 'hold on a second', 'pause']],
 	['readOn', ['read the rest', 'read it all', 'read the whole thing']]
 ];
+/** What a phrase says while a prompt waits for an answer. */
+export type PromptPhrase =
+	'yes' | 'always' | 'no' | 'repeat' | 'overwrite' | 'keepBoth' | 'cancel' | 'keepGoing' | 'wrapUp';
+
+const PROMPT_PHRASES: [PromptPhrase, string[]][] = [
+	['yes', ['approve', 'approved', 'yes approve', 'yes do it', 'yes run it', 'yes send it']],
+	['always', ['always', 'always allow', 'always allow it', 'allow always', 'always approve']],
+	['no', ['no', "no don't", "don't", 'deny', 'discard']],
+	['repeat', ['say that again', 'repeat that', 'ask again']],
+	// Speech models often write "override" for "overwrite".
+	['overwrite', ['overwrite', 'overwrite it', 'override', 'override it']],
+	['keepBoth', ['keep both']],
+	['cancel', ['cancel']],
+	['keepGoing', ['keep going', 'continue', 'carry on']],
+	['wrapUp', ['wrap up', 'finish']]
+];
 const RESUME = ["i'm back", 'im back', 'i am back', 'resume', 'carry on'];
 const AGREEMENT = ['ok', 'o k', 'okay', 'right', 'yeah', 'yep', 'sure', 'got it', 'i see'];
 /** "Mm", "mhm", "mm-hm", "mm-hmm", "uh-huh", "hmm", "um" and "uh", however long they are written. */
@@ -34,10 +50,29 @@ function phraseOf(text: string): string {
 	return normalise(text).replace(/^(.+?)(?: \1)+$/, '$1');
 }
 
+const saysNo = (text: string): boolean => normalise(text) === NO;
+
+/** "Mm" and the like, which never are an answer. */
+export function isFiller(text: string): boolean {
+	return FILLER.test(phraseOf(text)) && !saysNo(text);
+}
+
+/** "Okay", "yeah" and the like. */
+export function isAgreement(text: string): boolean {
+	return AGREEMENT.includes(phraseOf(text));
+}
+
+/** What all of `text` says as an answer to a prompt, or null. */
+export function promptPhrase(text: string): PromptPhrase | null {
+	if (saysNo(text)) return 'no';
+	const phrase = phraseOf(text);
+	return PROMPT_PHRASES.find(([, phrases]) => phrases.includes(phrase))?.[0] ?? null;
+}
+
 export function readPhrase(text: string, { paused, busy, asked }: PhraseContext): Meaning | null {
 	const phrase = phraseOf(text);
 	if (paused) return RESUME.includes(phrase) ? 'resume' : 'ignore';
-	if (FILLER.test(phrase) && normalise(text) !== NO) return 'ignore';
-	if (AGREEMENT.includes(phrase)) return busy && !asked ? 'ignore' : null;
+	if (isFiller(text)) return 'ignore';
+	if (isAgreement(text)) return busy && !asked ? 'ignore' : null;
 	return COMMANDS.find(([, phrases]) => phrases.includes(phrase))?.[0] ?? null;
 }
