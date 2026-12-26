@@ -162,7 +162,8 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 - **While it works** → short updates: the model's remarks between tool calls, or the current
   step when it has been quiet.
 - **Speech during a turn** → steers it; "stop" or "cancel that" alone cancels it; talking over
-  an answer that is still being written ends it, and what was said is the next message. (Until
+  an answer that is still being written ends it, and what was said is the next message. Said while
+  the voice is quiet, it waits for the answer's end, and Haruspex says that it will answer then. (Until
   phase 10, talking over it only silenced the speech, and the next answer waited until the old
   one was written: 34 seconds for a long report in Code.)
 - **Stray speech** → everything counts while the mode is on; coughs and fillers are ignored;
