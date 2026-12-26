@@ -956,6 +956,7 @@ impl haruspex_core::tools::McpToolBridge for TwoServers {
         _: Value,
         _: Option<serde_json::Map<String, Value>>,
         _: Option<String>,
+        _: bool,
     ) -> Result<haruspex_core::tools::mcp::McpRound, String> {
         Err("not called".into())
     }

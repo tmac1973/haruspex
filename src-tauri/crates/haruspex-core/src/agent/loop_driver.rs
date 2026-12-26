@@ -975,6 +975,7 @@ mod tests {
             _: Value,
             _: Option<Map<String, Value>>,
             _: Option<String>,
+            _: bool,
         ) -> Result<McpRound, String> {
             Err("not called".into())
         }

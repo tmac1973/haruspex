@@ -153,6 +153,7 @@ async function runExternalTool(
 	req: ExternalToolRequest,
 	signal: AbortSignal
 ): Promise<Omit<CoreExternalToolReplyArgs, 'requestId'>> {
+	let stopTurn = false;
 	try {
 		const {
 			[FORWARDED_WORKDIR_ARG]: forwarded,
@@ -171,6 +172,9 @@ async function runExternalTool(
 			// Core puts it on the step, in every client following the turn.
 			onProgress: (line) => {
 				void rpc.core_external_tool_progress({ requestId: req.requestId, line }).catch(() => {});
+			},
+			stopTurn: () => {
+				stopTurn = true;
 			}
 		};
 		const out = await executeTool(req.toolName, args, ctx);
@@ -186,7 +190,7 @@ async function runExternalTool(
 			...(task ? { task } : {})
 		};
 	} catch (e) {
-		return { ok: false, content: errMessage(e) };
+		return { ok: false, content: errMessage(e), ...(stopTurn ? { stopTurn } : {}) };
 	}
 }
 

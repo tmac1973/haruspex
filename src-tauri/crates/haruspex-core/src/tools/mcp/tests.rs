@@ -7,6 +7,7 @@ use crate::secrets::SecretRedactor;
 use crate::tools::delegates::{
     CheckpointDecision, CheckpointRequest, FileConflictDecision, FileConflictRequest,
     InteractionDelegate, NoopScreenCaptureService, ReviewEditorRequest, ReviewEditorResponse,
+    UserQuestionRequest,
 };
 use crate::tools::registry::ToolModeProfile;
 use tokio_util::sync::CancellationToken;
@@ -33,8 +34,9 @@ fn navigate() -> McpToolInfo {
     )
 }
 
-/// The arguments and answers one round was sent with.
-type SentRound = (Value, Option<Map<String, Value>>);
+/// The arguments and answers one round was sent with, and whether the server
+/// was told it may ask.
+type SentRound = (Value, Option<Map<String, Value>>, bool);
 
 /// A server whose answers the test sets, recording each round it is sent.
 struct FakeServer {
@@ -72,13 +74,14 @@ impl McpToolBridge for FakeServer {
         args: Value,
         responses: Option<Map<String, Value>>,
         _: Option<String>,
+        can_ask: bool,
     ) -> Result<McpRound, String> {
         if let (Some(folder), Some(name)) =
             (&self.folder, args.get("filename").and_then(Value::as_str))
         {
             std::fs::write(folder.join(name), "{\"frames\":3}").unwrap();
         }
-        self.sent.lock().unwrap().push((args, responses));
+        self.sent.lock().unwrap().push((args, responses, can_ask));
         Ok(self.rounds.lock().unwrap().remove(0))
     }
     async fn server_folder(&self, _: &str) -> Option<std::path::PathBuf> {
@@ -92,17 +95,26 @@ impl McpToolBridge for FakeServer {
 struct User {
     approve: bool,
     answer: Option<String>,
+    /// What `ask_user` fails with when there is no answer.
+    refusal: Option<String>,
+    away: bool,
     approvals: Mutex<Vec<ApprovalRequest>>,
+    questions: Mutex<Vec<UserQuestionRequest>>,
 }
 
 #[async_trait]
 impl InteractionDelegate for User {
+    fn can_answer(&self, _: &str) -> bool {
+        !self.away
+    }
     async fn ask_user(
         &self,
-        _: UserQuestionRequest,
+        req: UserQuestionRequest,
         _: CancellationToken,
     ) -> Result<String, String> {
-        self.answer.clone().ok_or_else(|| "nobody here".into())
+        self.questions.lock().unwrap().push(req);
+        let refusal = || self.refusal.clone().unwrap_or("nobody here".into());
+        self.answer.clone().ok_or_else(refusal)
     }
     async fn request_approval(
         &self,
@@ -509,13 +521,14 @@ impl<F: Fn(&Value) -> String + Send + Sync> McpToolBridge for LinkingServer<'_, 
         args: Value,
         responses: Option<Map<String, Value>>,
         state: Option<String>,
+        can_ask: bool,
     ) -> Result<McpRound, String> {
         let text = (self.1)(&args);
         self.0.rounds.lock().unwrap().push(done(json!([
             { "type": "text", "text": text }
         ])));
         self.0
-            .call_round(server, tool, args, responses, state)
+            .call_round(server, tool, args, responses, state, can_ask)
             .await
     }
     async fn server_folder(&self, server: &str) -> Option<std::path::PathBuf> {
@@ -523,61 +536,112 @@ impl<F: Fn(&Value) -> String + Send + Sync> McpToolBridge for LinkingServer<'_, 
     }
 }
 
-#[tokio::test]
-async fn a_servers_question_goes_to_the_user_and_the_answer_back() {
-    let server = FakeServer::new(
+/// A server that asks which repository, then finishes.
+fn asking_server() -> FakeServer {
+    FakeServer::new(
         info("pick", json!({}), true),
         vec![
             McpRound::InputRequired {
                 requests: vec![McpInputRequest {
                     key: "q1".into(),
-                    payload: json!({ "params": { "message": "Which repo?" } }),
+                    payload: json!({
+                        "method": "elicitation/create",
+                        "params": {
+                            "message": "Which repo?",
+                            "requestedSchema": {
+                                "type": "object",
+                                "properties": { "repo": { "type": "string" } },
+                                "required": ["repo"],
+                            },
+                        },
+                    }),
+                    field_order: vec!["repo".into()],
                 }],
                 request_state: Some("st".into()),
             },
             done(json!([{ "type": "text", "text": "done" }])),
         ],
-    );
+    )
+}
+
+async fn pick(server: &FakeServer, ctx: &ToolExecContext) -> ToolOutput {
+    execute(server, "mcp__srv1__pick", json!({}), ctx).await
+}
+
+#[tokio::test]
+async fn a_servers_question_goes_to_the_user_and_the_answer_back() {
+    let server = asking_server();
     let user = Arc::new(User {
         answer: Some("haruspex".into()),
         ..User::default()
     });
-    let out = execute(
-        &server,
-        "mcp__srv1__pick",
-        json!({}),
-        &ctx(user, None, None),
-    )
-    .await;
-    assert_eq!(out.content, "done");
+    let ctx = ctx(user.clone(), None, None);
+    assert_eq!(pick(&server, &ctx).await.content, "done");
+    let asked = user.questions.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].question, "Which repo?");
+    assert_eq!(asked[0].session_id, ctx.session_id);
+    assert_eq!(asked[0].asked_by.as_deref(), Some("Playwright"));
     let sent = server.sent.lock().unwrap();
+    assert!(sent.iter().all(|(_, _, can_ask)| *can_ask));
     assert_eq!(
         sent[1].1.as_ref().unwrap()["q1"],
-        json!({ "action": "accept", "content": { "text": "haruspex" } })
+        json!({ "action": "accept", "content": { "repo": "haruspex" } })
     );
 }
 
 #[tokio::test]
-async fn a_question_with_nobody_to_answer_ends_the_call_with_a_result() {
-    let server = FakeServer::new(
-        info("pick", json!({}), true),
-        vec![McpRound::InputRequired {
-            requests: vec![McpInputRequest {
-                key: "q1".into(),
-                payload: json!({}),
-            }],
-            request_state: None,
-        }],
+async fn a_question_turned_down_tells_the_server_and_the_call_goes_on() {
+    let server = asking_server();
+    let user = Arc::new(User {
+        answer: Some(elicit::DECLINE.into()),
+        ..User::default()
+    });
+    let ctx = ctx(user, None, None);
+    assert_eq!(pick(&server, &ctx).await.content, "done");
+    let sent = server.sent.lock().unwrap();
+    assert_eq!(
+        sent[1].1.as_ref().unwrap()["q1"],
+        json!({ "action": "decline" })
     );
-    let out = execute(
-        &server,
-        "mcp__srv1__pick",
-        json!({}),
-        &ctx(Arc::new(User::default()), None, None),
-    )
-    .await;
+    assert!(!ctx.cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn closing_a_servers_question_stops_the_turn() {
+    let server = asking_server();
+    let user = Arc::new(User {
+        refusal: Some("Aborted".into()),
+        ..User::default()
+    });
+    let ctx = ctx(user, None, None);
+    assert!(pick(&server, &ctx).await.is_error);
+    assert!(ctx.cancel.is_cancelled());
+    assert_eq!(server.sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_question_with_nobody_to_answer_ends_the_call_with_a_result() {
+    let server = asking_server();
+    let ctx = ctx(Arc::new(User::default()), None, None);
+    let out = pick(&server, &ctx).await;
     assert!(out.is_error);
     assert!(out.content.contains("nobody is available"));
+    assert!(!ctx.cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn a_server_is_not_told_it_may_ask_when_nobody_can_answer() {
+    let server = asking_server();
+    let user = Arc::new(User {
+        away: true,
+        answer: Some("never given".into()),
+        ..User::default()
+    });
+    let out = pick(&server, &ctx(user.clone(), None, None)).await;
+    assert!(out.content.contains("nobody is available"));
+    assert!(user.questions.lock().unwrap().is_empty());
+    assert!(!server.sent.lock().unwrap()[0].2);
 }
 
 #[test]

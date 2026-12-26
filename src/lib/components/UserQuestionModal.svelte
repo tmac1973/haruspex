@@ -46,7 +46,8 @@
 			formFor = pending;
 			selected = [];
 			freeText = '';
-			useFreeText = false;
+			// With nothing to pick, the answer can only be typed.
+			useFreeText = pending?.options.length === 0;
 		}
 	});
 
@@ -135,6 +136,11 @@
 					<img class="subject" src={pending.imageUrl} alt="" />
 				{/if}
 				<PromptOriginLabel origin={pending.origin} />
+				{#if pending.askedBy}
+					<p class="asked-by" title="An MCP server asks this. Your answer goes to it.">
+						{pending.askedBy} asks
+					</p>
+				{/if}
 				<h2 id="user-question-title">{pending.question}</h2>
 				{#if pending.body}
 					<!-- Sanitised by renderMarkdown, as chat answers are. -->
@@ -165,48 +171,50 @@
 					<p class="hint">Tick all that apply.</p>
 				{/if}
 
-				<div class="options">
-					{#each pending.options as opt (opt.label)}
+				{#if pending.options.length > 0}
+					<div class="options">
+						{#each pending.options as opt (opt.label)}
+							<button
+								type="button"
+								class="option"
+								class:selected={(pending.allowMultiple || !useFreeText) &&
+									selected.includes(opt.label)}
+								aria-pressed={selected.includes(opt.label)}
+								onclick={() => toggleOption(opt.label)}
+							>
+								<span class="marker" class:multi={pending.allowMultiple} aria-hidden="true"></span>
+								<span class="body">
+									<span class="label">
+										{opt.label}
+										{#if opt.recommended}<span class="badge">Recommended</span>{/if}
+									</span>
+									{#if opt.description}<span class="desc">{opt.description}</span>{/if}
+								</span>
+							</button>
+						{/each}
+
+						<!-- "Other". Single choice: an exclusive alternative, round marker.
+					     Multi-select: one more checkbox whose text joins the ticks. -->
 						<button
 							type="button"
 							class="option"
-							class:selected={(pending.allowMultiple || !useFreeText) &&
-								selected.includes(opt.label)}
-							aria-pressed={selected.includes(opt.label)}
-							onclick={() => toggleOption(opt.label)}
+							class:selected={useFreeText}
+							aria-pressed={useFreeText}
+							onclick={chooseFreeText}
 						>
 							<span class="marker" class:multi={pending.allowMultiple} aria-hidden="true"></span>
 							<span class="body">
-								<span class="label">
-									{opt.label}
-									{#if opt.recommended}<span class="badge">Recommended</span>{/if}
-								</span>
-								{#if opt.description}<span class="desc">{opt.description}</span>{/if}
+								{#if pending.allowMultiple}
+									<span class="label">Add something else</span>
+									<span class="desc">Type an answer of your own, alongside any ticks.</span>
+								{:else}
+									<span class="label">Write your own answer</span>
+									<span class="desc">Type a different answer instead of picking above.</span>
+								{/if}
 							</span>
 						</button>
-					{/each}
-
-					<!-- "Other". Single choice: an exclusive alternative, round marker.
-				     Multi-select: one more checkbox whose text joins the ticks. -->
-					<button
-						type="button"
-						class="option"
-						class:selected={useFreeText}
-						aria-pressed={useFreeText}
-						onclick={chooseFreeText}
-					>
-						<span class="marker" class:multi={pending.allowMultiple} aria-hidden="true"></span>
-						<span class="body">
-							{#if pending.allowMultiple}
-								<span class="label">Add something else</span>
-								<span class="desc">Type an answer of your own, alongside any ticks.</span>
-							{:else}
-								<span class="label">Write your own answer</span>
-								<span class="desc">Type a different answer instead of picking above.</span>
-							{/if}
-						</span>
-					</button>
-				</div>
+					</div>
+				{/if}
 
 				{#if useFreeText}
 					<textarea
@@ -222,7 +230,22 @@
 				<button type="button" class="cancel" onclick={() => cancelUserQuestion()}>
 					Cancel run
 				</button>
-				<button type="button" class="submit" disabled={!canSubmit} onclick={submit}>Submit</button>
+				<div class="answer">
+					{#if pending.decline}
+						{@const label = pending.decline}
+						<button
+							type="button"
+							class="cancel"
+							title="Turn the question down and go on"
+							onclick={() => resolveUserQuestion({ kind: 'selected', labels: [label] })}
+						>
+							{label}
+						</button>
+					{/if}
+					<button type="button" class="submit" disabled={!canSubmit} onclick={submit}>
+						Submit
+					</button>
+				</div>
 			</div>
 		</div>
 	{/if}
@@ -453,11 +476,26 @@
 
 	.actions {
 		display: flex;
+		/* Three buttons don't fit one row on a phone. */
+		flex-wrap: wrap;
 		justify-content: space-between;
 		align-items: center;
 		gap: 12px;
 		margin-top: 16px;
 		flex-shrink: 0;
+	}
+
+	.answer {
+		display: flex;
+		gap: 8px;
+		margin-left: auto;
+	}
+
+	.asked-by {
+		margin: 0 24px 6px 0;
+		font-size: 0.8rem;
+		font-weight: 600;
+		color: var(--text-secondary);
 	}
 
 	.cancel {

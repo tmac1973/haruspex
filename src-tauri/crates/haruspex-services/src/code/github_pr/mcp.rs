@@ -55,7 +55,7 @@ impl McpCall for SupervisorCall {
                 _ => None,
             };
             let outcome = supervisor
-                .call_tool(&server, &tool, arguments, None, None)
+                .call_tool(&server, &tool, arguments, None, None, false)
                 .await
                 .map_err(|_| PrError::Unavailable)?;
             outcome_text(outcome)

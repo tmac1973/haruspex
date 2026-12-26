@@ -88,7 +88,9 @@ export function currentPrompts(label: string): Prompt[] {
 				question: question.question,
 				body: question.body ?? null,
 				options: question.options,
-				allowMultiple: question.allowMultiple ?? false
+				allowMultiple: question.allowMultiple ?? false,
+				...(question.askedBy ? { askedBy: question.askedBy } : {}),
+				...(question.decline ? { decline: question.decline } : {})
 			}
 		});
 	}

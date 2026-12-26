@@ -1618,6 +1618,7 @@ command_groups! {
         integrations::mcp::commands::mcp_connection_info,
         integrations::mcp::commands::mcp_list_tools,
         integrations::mcp::commands::mcp_call_tool,
+        integrations::mcp::commands::mcp_question_next,
         integrations::mcp::commands::mcp_saved_file_stage,
         integrations::mcp::commands::mcp_saved_file_save,
         integrations::mcp::commands::mcp_saved_file_discard,

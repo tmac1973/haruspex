@@ -17,10 +17,9 @@
  *
  * # The MRTR loop lives here
  *
- * Phase 03 deliberately stopped at one round trip: a modern server can answer a
- * `tools/call` with a question instead of a result, and the machinery for asking
- * a person is here, not in Rust. A question goes to `ToolContext.askUser`, or
- * without one to this window's question dialog, as `ask_user_question`'s does.
+ * A modern server can answer a `tools/call` with a question instead of a
+ * result. The question goes to `ToolContext.askUser`, or without one to this
+ * window's question dialog, as `ask_user_question`'s does.
  *
  * Only a turn this window started runs its MCP tools here (`hostedTools.ts`).
  * Core runs them for any other turn, with its own loop (`tools/mcp.rs`).
@@ -30,6 +29,9 @@ import { invoke } from '@tauri-apps/api/core';
 import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 import type { McpInputRequest } from '#lib/ipc/gen/McpInputRequest.ts';
+import type { McpQuestionStep } from '#lib/ipc/gen/McpQuestionStep.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { registerTool, unregisterTool } from '#lib/agent/tools/registry.ts';
 import {
 	clearMcpDefaultTools,
@@ -48,7 +50,11 @@ import {
 	rememberAlwaysAllow,
 	requiresApproval
 } from '#lib/stores/mcpApproval.svelte.ts';
-import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import {
+	askUserQuestion,
+	type UserAnswer,
+	type UserQuestionRequest
+} from '#lib/stores/userQuestion.svelte.ts';
 import { MAX_PENDING_IMAGES } from '#lib/agent/tools/fs-read.ts';
 import { waitOnUser } from '#lib/agent/tools/_helpers.ts';
 import { capWithSpill } from '#lib/agent/tools/_ptyExec.ts';
@@ -264,7 +270,8 @@ async function callRounds(
 				name: descriptor.name,
 				arguments: args,
 				inputResponses,
-				requestState
+				requestState,
+				canAsk: canAsk(ctx)
 			});
 		} catch (e) {
 			onToolFailure?.(serverId);
@@ -323,8 +330,12 @@ async function resolveApproval(
 	return choice === 'allow_once';
 }
 
+/** Somebody is there to answer a question. A server is told so with each call. */
+const canAsk = (ctx: ToolContext): boolean => Boolean(ctx.askUser || ctx.interactive);
+
 /**
- * Put the server's questions to the user, one at a time.
+ * Put the server's questions to the user, one at a time. Core reads the
+ * server's form and says what to ask next (`tools/mcp/elicit.rs`).
  *
  * Returns the `inputResponses` map on success, or an error string to fail the
  * call with. A string rather than a throw, for the same reason as everywhere
@@ -338,7 +349,7 @@ async function answerInputRequests(
 	// Fail safe rather than hang. A background or scheduled run has nobody to
 	// answer, and blocking forever there is the failure `ask_user_question`
 	// already refuses to have.
-	if (!ctx.askUser && !ctx.interactive) {
+	if (!canAsk(ctx)) {
 		return (
 			`${entry.descriptor.name} needs to ask a question, but nobody is available to ` +
 			`answer it in this context. Continue without this tool.`
@@ -348,32 +359,43 @@ async function answerInputRequests(
 		return `${entry.descriptor.name} asked for input without saying what it needed.`;
 	}
 
-	const ask = ctx.askUser ?? askUserQuestion;
-	const asker = ctx.codeSessionId
-		? { sessionId: ctx.codeSessionId }
-		: { chatId: ctx.turnSessionId };
 	const responses: Record<string, unknown> = {};
 	for (const request of requests) {
-		const question = elicitationMessage(request) ?? `${entry.serverLabel} needs more information.`;
-		// Deliberately unguarded: `ask` rejects with an AbortError when the
-		// user cancels, and that has to unwind the turn the way a job-cancel
-		// does. Catching it here would feed the model an answer nobody gave.
-		const answer = await waitOnUser(ctx, () =>
-			ask({ question, options: [], ...asker }, ctx.signal)
-		);
-		responses[request.key] =
-			answer.kind === 'freeText'
-				? { action: 'accept', content: { text: answer.text } }
-				: { action: 'accept', content: { text: answer.labels.join(', ') } };
+		const answers: string[] = [];
+		for (;;) {
+			let step: McpQuestionStep;
+			try {
+				step = await rpc.mcp_question_next({ request, server: entry.serverLabel, answers });
+			} catch (e) {
+				// It asked for something that is no question, or that can't be shown.
+				return `${entry.descriptor.name} ${errMessage(e)}`;
+			}
+			if (step.type === 'done') {
+				responses[request.key] = step.response;
+				break;
+			}
+			answers.push(coreAnswerText(await askForServer(coreQuestionRequest(step.question), ctx)));
+		}
 	}
 	return responses;
 }
 
-/** The human-readable prompt inside an elicitation payload, if there is one. */
-export function elicitationMessage(request: McpInputRequest): string | null {
-	const payload = request.payload as { params?: { message?: unknown } } | null;
-	const message = payload?.params?.message;
-	return typeof message === 'string' && message.trim() ? message : null;
+/**
+ * One question of a server's, to whoever answers this turn's. Closing it
+ * stops the turn, as its dialog says: the AbortError has to unwind the call,
+ * or the model would be told of an answer nobody gave.
+ */
+async function askForServer(question: UserQuestionRequest, ctx: ToolContext): Promise<UserAnswer> {
+	const ask = ctx.askUser ?? askUserQuestion;
+	const asker = ctx.codeSessionId
+		? { sessionId: ctx.codeSessionId }
+		: { chatId: ctx.turnSessionId };
+	try {
+		return await waitOnUser(ctx, () => ask({ ...question, ...asker }, ctx.signal));
+	} catch (e) {
+		if (!ctx.signal?.aborted) ctx.stopTurn?.();
+		throw e;
+	}
 }
 
 type CompleteOutcome = Extract<McpCallOutcome, { type: 'complete' }>;

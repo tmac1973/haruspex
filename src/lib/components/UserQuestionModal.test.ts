@@ -91,6 +91,43 @@ describe('UserQuestionModal with pictures', () => {
 	});
 });
 
+describe("UserQuestionModal and an MCP server's question", () => {
+	async function serverAsks(options: string[] = []) {
+		render(UserQuestionModal);
+		const answer = askUserQuestion({
+			question: 'Which project?',
+			options: options.map((label) => ({ label })),
+			askedBy: 'Tracker',
+			decline: "Don't answer"
+		});
+		await tick();
+		return { answer };
+	}
+
+	it('says which server asks, and opens on the text box when there is nothing to pick', async () => {
+		const { answer } = await serverAsks();
+		screen.getByText('Tracker asks');
+		expect(screen.queryByText('Write your own answer')).toBeNull();
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: ' haruspex ' } });
+		await fireEvent.click(screen.getByText('Submit'));
+		await expect(answer).resolves.toEqual({ kind: 'freeText', text: 'haruspex' });
+	});
+
+	it('turns the question down from its own button, whatever is picked', async () => {
+		const { answer } = await serverAsks(['main', 'next']);
+		await fireEvent.click(screen.getByText('main'));
+		await fireEvent.click(screen.getByText("Don't answer"));
+		await expect(answer).resolves.toEqual({ kind: 'selected', labels: ["Don't answer"] });
+	});
+
+	it("shows neither for a question of Haruspex's own", async () => {
+		await ask({ question: 'Pick one' });
+		expect(screen.queryByText(/ asks$/)).toBeNull();
+		expect(screen.queryByText("Don't answer")).toBeNull();
+		screen.getByText('Write your own answer');
+	});
+});
+
 describe('UserQuestionModal and Escape', () => {
 	it('cancels the question on Escape', async () => {
 		await ask({ question: 'Approve them?' });

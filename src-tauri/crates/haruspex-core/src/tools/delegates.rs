@@ -196,6 +196,13 @@ pub struct UserQuestionRequest {
     /// for what one short sentence cannot hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// Who asks, when it isn't Haruspex: an MCP server's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<String>,
+    /// The button that turns the question down and lets the turn go on. Its
+    /// answer is this label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decline: Option<String>,
 }
 
 /// One option's description and mark (`UserQuestionOption`).

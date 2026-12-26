@@ -180,6 +180,7 @@ impl McpToolBridge for Bridge {
         args: Value,
         _input_responses: Option<Map<String, Value>>,
         _request_state: Option<String>,
+        _can_ask: bool,
     ) -> Result<McpRound, String> {
         assert_eq!(server_id, "gh");
         if tool_name == "list_issues" && *self.0.rate_limited.lock().unwrap() {

@@ -324,6 +324,11 @@ export interface ToolContext {
 	 * finishes. No-op if the caller doesn't provide it.
 	 */
 	onProgress?: (status: string) => void;
+	/**
+	 * Stop the turn that called this tool: the user closed a question it asked,
+	 * and the dialog says that stops the run.
+	 */
+	stopTurn?: () => void;
 }
 
 /**

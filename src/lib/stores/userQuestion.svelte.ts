@@ -63,6 +63,13 @@ export interface UserQuestionRequest {
 	 * There can be dozens, so they never take the space `imageUrl` does.
 	 */
 	images?: ViewerImage[];
+	/** The MCP server asking, by its name in Settings → MCP servers. */
+	askedBy?: string;
+	/**
+	 * The button that turns the question down while the turn goes on. Its
+	 * label is then the answer, as an option's is.
+	 */
+	decline?: string;
 	/** The Code session asking, so a client elsewhere knows whose question it is. */
 	sessionId?: string;
 	/** The chat, Shell tab or notebook chat asking, by core's id. */

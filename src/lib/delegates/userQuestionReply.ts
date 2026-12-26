@@ -2,10 +2,10 @@
  * A question core asks through `InteractionDelegate::ask_user`, and the answer
  * it takes back. Core sends `{ question, options: string[], multi_select }`,
  * and may add `option_details` (an option's description and mark, by label),
- * `image` (a picture in the image cache the question is about) and `body`
- * (longer markdown shown under the question), and names who asks in
- * `session_id`. It reads
- * the reply's `answer` as ONE STRING: an answer sent in the dialog's own shape
+ * `image` (a picture in the image cache the question is about), `body`
+ * (longer markdown shown under the question), `asked_by` (the MCP server that
+ * asks) and `decline` (the button that turns it down), and names the turn that
+ * asks in `session_id`. It reads the reply's `answer` as ONE STRING: an answer sent in the dialog's own shape
  * reached the model, and a job's approval check, as a blob of JSON. The
  * desktop window and the browser page both answer through here.
  */
@@ -67,13 +67,18 @@ export function coreQuestionRequest(payload: Record<string, unknown>): UserQuest
 		? payload.options.filter((v): v is string => typeof v === 'string')
 		: [];
 	const imageUrl = imageUrlOf(payload.image);
-	const body = typeof payload.body === 'string' && payload.body.trim() ? payload.body : null;
+	const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+	const body = text(payload.body);
+	const askedBy = text(payload.asked_by);
+	const decline = text(payload.decline);
 	return {
 		question: typeof payload.question === 'string' ? payload.question : '',
 		options: options.map((label) => optionOf(label, payload.option_details)),
 		...(payload.multi_select === true ? { allowMultiple: true } : {}),
 		...(imageUrl ? { imageUrl } : {}),
 		...(body ? { body } : {}),
+		...(askedBy ? { askedBy } : {}),
+		...(decline ? { decline } : {}),
 		...ownerOf(payload.session_id)
 	};
 }

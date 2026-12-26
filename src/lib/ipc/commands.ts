@@ -448,6 +448,7 @@ export const IPC = {
 	mcp_outputs_bring: 'mcp_outputs_bring',
 	mcp_place_setup_file: 'mcp_place_setup_file',
 	mcp_probe_companion: 'mcp_probe_companion',
+	mcp_question_next: 'mcp_question_next',
 	mcp_remote_clear_own_app: 'mcp_remote_clear_own_app',
 	mcp_remote_own_app: 'mcp_remote_own_app',
 	mcp_remote_set_own_app: 'mcp_remote_set_own_app',

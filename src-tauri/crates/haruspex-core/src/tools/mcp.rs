@@ -14,9 +14,8 @@ use base64::Engine;
 use serde_json::{json, Map, Value};
 
 use crate::settings::{get_section_value, SettingsSection};
-use crate::tools::delegates::{
-    ApprovalDecision, ApprovalRequest, ModelImage, ToolOutput, UserQuestionRequest,
-};
+use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ModelImage, ToolOutput};
+use crate::tools::native::interaction::closed_by_user;
 use crate::tools::registry::{ToolDefinition, ToolExecContext};
 
 /// Prefix of every tool a connected MCP server contributes (`mcp__<server>__<tool>`).
@@ -58,6 +57,8 @@ pub struct McpInputRequest {
     /// Echoed back as the answer's key.
     pub key: String,
     pub payload: Value,
+    /// The fields of its form in the server's order: `payload` sorts them.
+    pub field_order: Vec<String>,
 }
 
 /// How one `tools/call` round trip ended.
@@ -99,7 +100,8 @@ pub trait McpToolBridge: Send + Sync {
             .any(|t| t.function.name.starts_with(&prefix))
     }
 
-    /// One round trip of a call.
+    /// One round trip of a call. `can_ask`: somebody is there to answer a
+    /// question, which the server is told.
     async fn call_round(
         &self,
         server_id: &str,
@@ -107,6 +109,7 @@ pub trait McpToolBridge: Send + Sync {
         args: Value,
         input_responses: Option<Map<String, Value>>,
         request_state: Option<String>,
+        can_ask: bool,
     ) -> Result<McpRound, String>;
     /// The folder a local server runs in, where it saves a file given a
     /// relative name. `None` for a remote server.
@@ -386,18 +389,8 @@ fn write_into(workdir: &Path, filename: &str, bytes: &[u8]) -> Result<(), String
     crate::file_util::write_atomic(&path, bytes)
 }
 
-/// The question inside an elicitation, when it has one.
-fn elicitation_message(request: &McpInputRequest) -> Option<String> {
-    request
-        .payload
-        .pointer("/params/message")
-        .and_then(Value::as_str)
-        .filter(|m| !m.trim().is_empty())
-        .map(String::from)
-}
-
 /// Put the server's questions to the user, one at a time: the answers, or
-/// why the call can't go on.
+/// why the call can't go on. Closing one stops the turn, as its dialog says.
 async fn answer_requests(
     requests: &[McpInputRequest],
     info: &McpToolInfo,
@@ -409,36 +402,39 @@ async fn answer_requests(
             info.tool_name
         ));
     }
-    let mut answers = Map::new();
-    for request in requests {
-        let question = elicitation_message(request)
-            .unwrap_or_else(|| format!("{} needs more information.", info.server_label));
-        let answer = ctx
-            .interaction
-            .ask_user(
-                UserQuestionRequest {
-                    session_id: ctx.session_id.clone(),
-                    question,
-                    options: Vec::new(),
-                    multi_select: false,
-                    ..Default::default()
-                },
-                ctx.cancel.clone(),
-            )
-            .await
-            .map_err(|_| {
-                format!(
-                    "{} needs to ask a question, but nobody is available to answer it here. \
-                     Continue without this tool.",
-                    info.tool_name
-                )
-            })?;
-        answers.insert(
-            request.key.clone(),
-            json!({ "action": "accept", "content": { "text": answer } }),
-        );
+    let nobody = || {
+        format!(
+            "{} needs to ask a question, but nobody is available to answer it here. \
+             Continue without this tool.",
+            info.tool_name
+        )
+    };
+    if !ctx.interaction.can_answer(&ctx.session_id) {
+        return Err(nobody());
     }
-    Ok(answers)
+    let mut replies = Map::new();
+    for request in requests {
+        let mut answers = Vec::new();
+        let reply = loop {
+            let step = elicit::next(request, &info.server_label, &answers)
+                .map_err(|why| format!("{} {why}", info.tool_name))?;
+            let mut question = match step {
+                elicit::McpQuestionStep::Done { response } => break response,
+                elicit::McpQuestionStep::Ask { question } => *question,
+            };
+            question.session_id = ctx.session_id.clone();
+            match ctx.interaction.ask_user(question, ctx.cancel.clone()).await {
+                Ok(answer) => answers.push(answer),
+                Err(e) if closed_by_user(&e) => {
+                    ctx.cancel.cancel();
+                    return Err(format!("{}'s question was closed.", info.tool_name));
+                }
+                Err(_) => return Err(nobody()),
+            }
+        };
+        replies.insert(request.key.clone(), reply);
+    }
+    Ok(replies)
 }
 
 /// Whether the user lets this call run: without asking when the window
@@ -521,6 +517,7 @@ pub async fn execute(
                 sent.clone(),
                 responses.take(),
                 state.take(),
+                ctx.interaction.can_answer(&ctx.session_id),
             )
             .await;
         match round {
@@ -565,6 +562,7 @@ pub async fn execute(
 }
 
 pub mod access;
+pub mod elicit;
 pub mod families;
 pub mod saved;
 

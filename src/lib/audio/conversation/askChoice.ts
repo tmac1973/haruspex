@@ -127,6 +127,10 @@ export interface Question {
 	body: string | null;
 	options: UserQuestionOption[];
 	allowMultiple: boolean;
+	/** The MCP server that asks. */
+	askedBy?: string;
+	/** The answer that turns it down. */
+	decline?: string;
 }
 
 /** The labels that `text` picks: one, or several joined with "and" where that is allowed. */
@@ -164,6 +168,7 @@ function opened(sentences: string[]): string[] {
 function readQuestion(q: Question, amount: ReadAmount): string[] {
 	const all = amount === 'all';
 	const text = splitSentences(q.question).map((s) => s.trim());
+	if (q.askedBy) text.unshift(`${q.askedBy} asks:`);
 	// Its last sentence is what the user answers, so nothing comes after it.
 	if (q.options.length === 0) {
 		return [...(all ? proseLines(q.body ?? '') : []), ...text.map((s) => proseAloud(s))];
@@ -207,13 +212,20 @@ export function askQuestion(
 		},
 		phrase: (text) => {
 			const labels = picked(text, q);
+			if (!labels && q.decline && normalise(text) === normalise(q.decline)) {
+				return pick([q.decline]);
+			}
 			return labels && pick(labels);
 		},
-		words: (text) => ({
-			needs: 'clear',
-			echo: text.length < MOST_ECHOED ? closed(`Okay, ${text}`) : 'Okay.',
-			give: () => answer({ kind: 'question', answer: { kind: 'freeText', text } })
-		}),
+		words: (said) => {
+			// A server keeps the words as a value, without the speech model's full stop.
+			const text = q.askedBy ? said.replace(/\.$/, '') : said;
+			return {
+				needs: 'clear',
+				echo: text.length < MOST_ECHOED ? closed(`Okay, ${text}`) : 'Okay.',
+				give: () => answer({ kind: 'question', answer: { kind: 'freeText', text } })
+			};
+		},
 		// Stopping the turn takes the question away.
 		refuse: () => {}
 	};

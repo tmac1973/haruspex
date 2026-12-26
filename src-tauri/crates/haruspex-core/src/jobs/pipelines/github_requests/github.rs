@@ -243,7 +243,7 @@ impl GitHub {
     async fn call_text(&self, name: &str, args: Value) -> Result<String, String> {
         let round = self
             .bridge
-            .call_round(&self.server_id, name, args, None, None)
+            .call_round(&self.server_id, name, args, None, None, false)
             .await?;
         let McpRound::Complete {
             content, is_error, ..
