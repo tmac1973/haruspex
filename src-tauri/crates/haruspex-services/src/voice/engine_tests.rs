@@ -1800,7 +1800,7 @@ fn nothing_it_says_in_a_real_room_comes_back_as_words() {
         let recording = room_check(name);
         // The overview allows one stray phrase with a mic that lets echo
         // through. With a canceller that does nothing, the third takes turns.
-        let stray = usize::from(PASSED.iter().all(|(passed, _)| *passed != name));
+        let stray = usize::from(name == "windows-webcam");
         let mut told = format!("{name}\n");
         let mut right = true;
         for quiet in [0, 1, 3] {

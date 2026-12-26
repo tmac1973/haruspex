@@ -38,7 +38,8 @@ With someone talking over it, 74–177 of 210 frames were still voiced.
      and render both `StreamConfig::new(16_000, 1)`, `.echo_detector(true)`.
    - `render(&mut self, samples: &[f32])` buffers to 160-sample frames and calls
      `process_render_f32`; `capture(&mut self, frame: &[f32; 160]) -> [f32; 160]` calls
-     `process_capture_f32`. No call to `set_stream_delay_ms`: the built-in estimator found
+     `process_capture_f32`. Since the work before phase 14 there are three behind it, and it returns
+     `Cleaned`; see "Three cancellers" in phase 03. No call to `set_stream_delay_ms`: the built-in estimator found
      every delay tried.
    - `stats(&self) -> EchoStats { erle_db, delay_ms, residual_likelihood }` from `statistics()`.
 4. Unit tests with a synthetic room (direct path plus 150 ms of decaying seeded noise) over
