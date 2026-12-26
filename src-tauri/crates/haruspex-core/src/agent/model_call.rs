@@ -131,16 +131,21 @@ fn build_request_body(
             kwargs.insert(kwarg.clone(), json!(config.thinking_enabled));
             // Effort lives inside the template's thinking branch, and is sent
             // only when chosen (`getChatTemplateKwargs` in settings/inference.ts).
+            // Some templates ignore the kwarg above and stop thinking only at
+            // their own level `none` (Hy4.1), so thinking off sends it too.
             if let Some(caps) = config.descriptor.reasoning_effort.as_ref() {
                 let effort_kwarg = caps.kwarg.as_deref().filter(|k| !k.is_empty());
-                if let (true, "template-kwarg", Some(k)) = (
-                    config.thinking_enabled,
+                let wanted = if config.thinking_enabled {
+                    config.reasoning_effort.as_str()
+                } else {
+                    "none"
+                };
+                if let ("template-kwarg", Some(k), Some(effort)) = (
                     caps.transport.as_str(),
                     effort_kwarg,
+                    listed_effort(caps, wanted),
                 ) {
-                    if let Some(effort) = listed_effort(caps, &config.reasoning_effort) {
-                        kwargs.insert(k.to_string(), json!(effort));
-                    }
+                    kwargs.insert(k.to_string(), json!(effort));
                 }
             }
             body.insert("chat_template_kwargs".into(), Value::Object(kwargs));
@@ -623,6 +628,34 @@ mod tests {
         assert_eq!(
             body(&cfg)["chat_template_kwargs"],
             json!({ "enable_thinking": false })
+        );
+    }
+
+    /// Hy4.1's template ignores `enable_thinking: false` and stops thinking
+    /// only at its own level `none`.
+    #[test]
+    fn thinking_off_is_also_the_level_none_where_the_model_lists_it() {
+        let mut cfg = config(BackendKind::Remote, SamplingSource::Profile);
+        cfg.descriptor.reasoning_mode = ReasoningMode::TemplateKwarg {
+            kwarg: "enable_thinking".into(),
+        };
+        cfg.descriptor.reasoning_effort = Some(crate::inference::EffortCaps {
+            transport: "template-kwarg".into(),
+            kwarg: Some("reasoning_effort".into()),
+            levels: vec!["none".into(), "minimal".into(), "high".into()],
+            model_default: None,
+            mandatory: false,
+        });
+        cfg.reasoning_effort = "high".into();
+        cfg.thinking_enabled = false;
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": false, "reasoning_effort": "none" })
+        );
+        cfg.thinking_enabled = true;
+        assert_eq!(
+            body(&cfg)["chat_template_kwargs"],
+            json!({ "enable_thinking": true, "reasoning_effort": "high" })
         );
     }
 
