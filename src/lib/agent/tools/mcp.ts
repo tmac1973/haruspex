@@ -19,10 +19,11 @@
  *
  * Phase 03 deliberately stopped at one round trip: a modern server can answer a
  * `tools/call` with a question instead of a result, and the machinery for asking
- * a person is here, not in Rust. `ToolContext.askUser` already routes a question
- * to whoever can answer it — including a remote guest rather than whoever is at
- * this keyboard — so the loop is driven from this side and there is exactly one
- * question path in the app.
+ * a person is here, not in Rust. A question goes to `ToolContext.askUser`, or
+ * without one to this window's question dialog, as `ask_user_question`'s does.
+ *
+ * Only a turn this window started runs its MCP tools here (`hostedTools.ts`).
+ * Core runs them for any other turn, with its own loop (`tools/mcp.rs`).
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -47,6 +48,7 @@ import {
 	rememberAlwaysAllow,
 	requiresApproval
 } from '#lib/stores/mcpApproval.svelte.ts';
+import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { MAX_PENDING_IMAGES } from '#lib/agent/tools/fs-read.ts';
 import { waitOnUser } from '#lib/agent/tools/_helpers.ts';
 import { capWithSpill } from '#lib/agent/tools/_ptyExec.ts';
@@ -336,7 +338,7 @@ async function answerInputRequests(
 	// Fail safe rather than hang. A background or scheduled run has nobody to
 	// answer, and blocking forever there is the failure `ask_user_question`
 	// already refuses to have.
-	if (!ctx.askUser || !ctx.interactive) {
+	if (!ctx.askUser && !ctx.interactive) {
 		return (
 			`${entry.descriptor.name} needs to ask a question, but nobody is available to ` +
 			`answer it in this context. Continue without this tool.`
@@ -346,13 +348,19 @@ async function answerInputRequests(
 		return `${entry.descriptor.name} asked for input without saying what it needed.`;
 	}
 
+	const ask = ctx.askUser ?? askUserQuestion;
+	const asker = ctx.codeSessionId
+		? { sessionId: ctx.codeSessionId }
+		: { chatId: ctx.turnSessionId };
 	const responses: Record<string, unknown> = {};
 	for (const request of requests) {
 		const question = elicitationMessage(request) ?? `${entry.serverLabel} needs more information.`;
-		// Deliberately unguarded: `askUser` rejects with an AbortError when the
+		// Deliberately unguarded: `ask` rejects with an AbortError when the
 		// user cancels, and that has to unwind the turn the way a job-cancel
 		// does. Catching it here would feed the model an answer nobody gave.
-		const answer = await waitOnUser(ctx, () => ctx.askUser!({ question, options: [] }, ctx.signal));
+		const answer = await waitOnUser(ctx, () =>
+			ask({ question, options: [], ...asker }, ctx.signal)
+		);
 		responses[request.key] =
 			answer.kind === 'freeText'
 				? { action: 'accept', content: { text: answer.text } }

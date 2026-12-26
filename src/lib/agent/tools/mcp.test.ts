@@ -28,6 +28,11 @@ import {
 	resolveMcpApproval,
 	type McpApprovalChoice
 } from '#lib/stores/mcpApproval.svelte.ts';
+import {
+	cancelUserQuestion,
+	getPendingQuestion,
+	resolveUserQuestion
+} from '#lib/stores/userQuestion.svelte.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 
 const SERVER = 'srv-1';
@@ -451,6 +456,55 @@ describe('multi round-trip requests', () => {
 		expect(out.result).toBe('done');
 	});
 
+	/** Run the asking tool as a turn this window started, up to its question. */
+	async function askedHere(over: Parameters<typeof ctx>[0]) {
+		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
+		vi.mocked(invoke)
+			.mockResolvedValueOnce(inputRequired('state-1'))
+			.mockResolvedValueOnce(complete('done'));
+		const run = executeTool('mcp__srv-1__plan', {}, ctx(over));
+		await vi.waitFor(() => expect(getPendingQuestion()).not.toBeNull());
+		return { run, question: getPendingQuestion() };
+	}
+
+	it('shows the question in this window and retries with the answer', async () => {
+		const releaseSlot = vi.fn();
+		const { run, question } = await askedHere({ turnSessionId: 'chat-1', releaseSlot });
+		expect(question).toEqual({ question: 'Which project?', options: [], chatId: 'chat-1' });
+		expect(releaseSlot).toHaveBeenCalled();
+
+		resolveUserQuestion({ kind: 'freeText', text: 'haruspex' });
+		expect((await run).result).toBe('done');
+		expect(getPendingQuestion()).toBeNull();
+		expect(vi.mocked(invoke).mock.calls[1][1]).toMatchObject({
+			requestState: 'state-1',
+			inputResponses: { q1: { action: 'accept', content: { text: 'haruspex' } } }
+		});
+	});
+
+	it('names the Code session that asks', async () => {
+		const { run, question } = await askedHere({ codeSessionId: 'code-1', turnSessionId: 'code-1' });
+		expect(question).toEqual({ question: 'Which project?', options: [], sessionId: 'code-1' });
+		resolveUserQuestion({ kind: 'freeText', text: 'x' });
+		await run;
+	});
+
+	it('sends the server nothing when the user closes the question', async () => {
+		const { run } = await askedHere({ turnSessionId: 'chat-1' });
+		cancelUserQuestion();
+		await expect(run).rejects.toThrow('Aborted');
+		expect(invoke).toHaveBeenCalledTimes(1);
+	});
+
+	it('takes the question down when the turn stops', async () => {
+		const stop = new AbortController();
+		const { run } = await askedHere({ turnSessionId: 'chat-1', signal: stop.signal });
+		stop.abort();
+		await expect(run).rejects.toThrow('Aborted');
+		expect(getPendingQuestion()).toBeNull();
+		expect(invoke).toHaveBeenCalledTimes(1);
+	});
+
 	it('fails cleanly with nobody present rather than hanging', async () => {
 		// A scheduled or background run has no one to answer. Blocking there is
 		// the failure ask_user_question already refuses to have.
@@ -462,6 +516,7 @@ describe('multi round-trip requests', () => {
 			ctx({ interactive: false, toolAllowlist: new Set(['mcp__srv-1__plan']) })
 		);
 		expect(out.result).toContain('nobody is available');
+		expect(getPendingQuestion()).toBeNull();
 		expect(invoke).toHaveBeenCalledTimes(1);
 	});
 
