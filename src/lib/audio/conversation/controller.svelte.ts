@@ -78,8 +78,6 @@ export class Conversation {
 	private hasSent = false;
 	/** No turn is known to run: the next sign of one is a new turn's. */
 	private fresh = true;
-	/** The turn that runs, or comes next, was started by speech, so its reply is written for it. */
-	private startedAloud = true;
 	/** The reply that is spoken; kept after its end, for what it held back. */
 	private feed: SpeechFeed | null = null;
 	/** What the reply says now came before the user's last words, or was silenced. */
@@ -280,12 +278,7 @@ export class Conversation {
 		const running = target.busy() && !this.fresh;
 		const steering = running ? { accepted: false } : null;
 		const before = this.dropping;
-		if (!target.busy()) {
-			this.fresh = true;
-			this.startedAloud = true;
-		} else if (this.fresh) {
-			this.startedAloud = target.spoken();
-		}
+		if (!target.busy()) this.fresh = true;
 		// The reply so far is to what was said before: drop it until the model has
 		// these words. Before sending, since that can be at once.
 		if (running && (interrupted || !this.isOurs())) this.dropping = true;
@@ -293,7 +286,7 @@ export class Conversation {
 		this.hasSent = true;
 		this.awaited = true;
 		this.lost = false;
-		const sent = await target.send(text).catch((e: unknown) => {
+		const sent = await target.send(text, interrupted).catch((e: unknown) => {
 			console.warn('conversation: the words were not sent:', errMessage(e));
 			return false;
 		});
@@ -345,7 +338,7 @@ export class Conversation {
 	private newFeed(): SpeechFeed {
 		const { conversationReadAll, ttsReadTablesByColumn } = getSettings();
 		return new SpeechFeed({
-			read: conversationReadAll ? 'all' : this.startedAloud ? 'opening' : 'short',
+			read: conversationReadAll ? 'all' : this.target.aloud() ? 'opening' : 'short',
 			tablesByColumn: ttsReadTablesByColumn,
 			onSentence: (text) => {
 				// After the turn's end only `readRest` gives any.
@@ -360,7 +353,6 @@ export class Conversation {
 		if (!this.fresh) return;
 		this.fresh = false;
 		this.awaited = this.isOurs();
-		if (!this.target.spoken()) this.startedAloud = false;
 		this.feed = this.awaited ? this.newFeed() : null;
 	}
 
@@ -391,7 +383,6 @@ export class Conversation {
 
 	private turnEnds(awaited: boolean): void {
 		this.fresh = true;
-		this.startedAloud = true;
 		this.dropping = false;
 		this.steering = null;
 		this.awaited = awaited;
@@ -438,7 +429,14 @@ export async function startConversation(open: () => ConversationTarget): Promise
 		}
 		return;
 	}
-	current = new Conversation(open(), io, () => {
+	const target = open();
+	const blocked = target.blocked();
+	if (blocked) {
+		releaseConversation();
+		showToast(blocked, { kind: 'error' });
+		return;
+	}
+	current = new Conversation(target, io, () => {
 		current = null;
 		releaseConversation();
 	});

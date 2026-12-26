@@ -4,6 +4,7 @@
 	import { emitTo } from '@tauri-apps/api/event';
 	import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 	import { page } from '$app/state';
+	import ConversationIndicator from '#lib/components/ConversationIndicator.svelte';
 	import ShellPane from '#lib/components/shell/ShellPane.svelte';
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 	import { followSettingsStorage, getLiveSettings } from '#lib/stores/settings.ts';
@@ -74,6 +75,7 @@
 <div class="detached">
 	<div class="bar">
 		<span class="title">{session.name}</span>
+		<ConversationIndicator />
 		<button class="reattach" title="Move back into the main window" onclick={() => void handBack()}>
 			⇤ Re-attach
 		</button>
@@ -117,6 +119,7 @@
 	}
 
 	.title {
+		margin-right: auto;
 		font-size: 0.8rem;
 		color: var(--text-secondary);
 	}

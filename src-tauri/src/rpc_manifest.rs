@@ -1380,6 +1380,10 @@ pub struct ChatSteerTurnArgs {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub images: Option<Vec<String>>,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub interrupts: Option<bool>,
 }
 
 /// Arguments for `model_judge_reply`.
@@ -1519,6 +1523,10 @@ pub struct CodeSteerTurnArgs {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub images: Option<Vec<String>>,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub interrupts: Option<bool>,
 }
 
 /// Arguments for `shell_steer_turn`.
@@ -1528,6 +1536,10 @@ pub struct CodeSteerTurnArgs {
 pub struct ShellSteerTurnArgs {
     pub session_id: String,
     pub message: String,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub interrupts: Option<bool>,
 }
 
 #[derive(Serialize, ts_rs::TS)]

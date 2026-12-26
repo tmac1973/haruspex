@@ -7,6 +7,7 @@
 	import { untrack } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { appendPhrase } from '#lib/audio/dictation.ts';
+	import { notebookTarget } from '#lib/audio/conversation/notebookTarget.ts';
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
 	import MicButton from '#lib/components/MicButton.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
@@ -302,7 +303,14 @@
 			}}></textarea>
 		<div class="actions">
 			<div class="top">
-				<MicButton onTranscription={say} {dictation} contextKey={notebookId} surface="notebook" />
+				<MicButton
+					onTranscription={say}
+					{dictation}
+					contextKey={notebookId}
+					surface="notebook"
+					conversationTarget={() => notebookTarget(notebookId)}
+					elsewhere={!!peer}
+				/>
 				{#if chat.busy}
 					<button
 						class="send stop"

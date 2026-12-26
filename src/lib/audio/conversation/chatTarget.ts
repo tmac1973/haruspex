@@ -22,7 +22,10 @@ export function chatTarget(id: string): ConversationTarget {
 		label: () => chat()?.title ?? 'Chat',
 		busy: () => getRun(id).busy,
 		spoken: () => getRun(id).spoken,
-		send: (text) => sendMessageTo(id, text, [], undefined, { spoken: true }),
+		aloud: () => getRun(id).aloud,
+		blocked: () => null,
+		send: (text, interrupts) =>
+			sendMessageTo(id, text, [], undefined, { spoken: true, interrupts }),
 		cancel: () => cancelGeneration(id),
 		show: () => {
 			closeSettings();

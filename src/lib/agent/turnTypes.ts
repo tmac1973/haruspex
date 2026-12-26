@@ -16,6 +16,8 @@ export interface SteeringMessage {
 	images?: string[];
 	/** Said aloud in a conversation, so nobody is at the input box to send it again. */
 	spoken?: true;
+	/** Said over the reply: an answer that is being written ends there. */
+	interrupts?: true;
 }
 
 /** Why a turn's loop called itself stuck. */

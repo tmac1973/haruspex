@@ -12,12 +12,17 @@ vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) =>
 );
 
 /** Whether core takes steering, and when it answers. */
-const core = vi.hoisted(() => ({ takes: true, answer: Promise.resolve() }));
+const core = vi.hoisted(() => ({
+	takes: true,
+	answer: Promise.resolve(),
+	steered: [] as unknown[]
+}));
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore(
 		{
-			chat_steer_turn: async () => {
+			chat_steer_turn: async (args) => {
+				core.steered.push(args);
 				await core.answer;
 				return core.takes;
 			}
@@ -45,6 +50,7 @@ beforeEach(() => {
 	turns = [];
 	core.takes = true;
 	core.answer = Promise.resolve();
+	core.steered = [];
 	vi.mocked(runLiveCoreChatTurn).mockImplementation(
 		(args) =>
 			new Promise<string>((resolve, reject) => {
@@ -105,6 +111,19 @@ describe('a message said aloud', () => {
 		turns[0].finish();
 		await first;
 		expect(turns).toHaveLength(1);
+	});
+
+	it('tells core which words were said over the reply', async () => {
+		void aloud(id, 'tell me a story');
+		await settle();
+		await aloud(id, 'a short one');
+		await sendMessageTo(id, 'stop', [], undefined, { spoken: true, interrupts: true });
+		const steer = { conversationId: id, images: null };
+		expect(core.steered).toEqual([
+			{ ...steer, message: 'a short one' },
+			{ ...steer, message: 'stop', interrupts: true }
+		]);
+		turns[0].finish();
 	});
 
 	it('resolves a steering message only when core has answered', async () => {

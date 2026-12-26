@@ -3,4 +3,8 @@
 /**
  * Arguments for `shell_steer_turn`.
  */
-export type ShellSteerTurnArgs = { sessionId: string, message: string, };
+export type ShellSteerTurnArgs = { sessionId: string, message: string, 
+/**
+ * It was said over the reply: an answer that is being written ends.
+ */
+interrupts?: boolean | null, };

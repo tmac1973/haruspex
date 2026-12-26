@@ -17,7 +17,9 @@ use crate::agent::forced_final::{
 };
 use crate::agent::heuristics::has_non_thinking_content;
 use crate::agent::iteration::{execute_tool_batch, ToolBatchState};
-use crate::agent::model_call::{call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions};
+use crate::agent::model_call::{
+    call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions, INTERRUPTED,
+};
 use crate::agent::nudges::{NudgeState, MAX_MID_ANSWER_LENGTH_CONTINUES};
 use crate::agent::parser::{resolve_tool_calls, strip_think_blocks, ToolCallResolution};
 use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_call};
@@ -526,6 +528,18 @@ pub async fn run_agent_loop(
         if let Some(u) = response.usage.clone() {
             add_spend(&mut spent_usd, &mut spent_tokens, &u);
             last_usage = Some(u);
+        }
+
+        // The user talked over the answer: what is written is the turn's answer.
+        // Their words stay in the queue, as those that come too late do.
+        if response.finish_reason == INTERRUPTED {
+            let text = response.content.clone().unwrap_or_default();
+            answer_parts.push(if answer_parts.is_empty() {
+                text
+            } else {
+                next_part(text)
+            });
+            break;
         }
 
         match resolve_tool_calls(&response, Some(&offered_tools)) {

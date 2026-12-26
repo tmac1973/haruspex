@@ -29,6 +29,7 @@ const rows = new Map<string, Row>();
 /** Sessions the (one) window has open. */
 const claimed = new Set<string>();
 let seq = 0;
+let turns = 0;
 
 function row(id: unknown): Row {
 	const r = rows.get(String(id));
@@ -155,6 +156,15 @@ export const CODE_DB: Record<string, Handler> = {
 	},
 	// Every folder is there; a spec that wants one gone mocks this.
 	code_folder_exists: () => true,
+	// The agent: a turn starts, takes every message sent meanwhile, and runs
+	// until the page goes.
+	code_send_turn: (a) => {
+		const { sessionId } = (a as { req: { sessionId: string } }).req;
+		return { sessionId, turnId: `code-turn-${++turns}` };
+	},
+	code_steer_turn: () => true,
+	code_cancel_turn: () => true,
+	code_turn_outcome: () => null,
 	code_wsl_distros: () => [],
 	code_powershell: () => null,
 	// No scratch folder: the prompts then say nothing about one.

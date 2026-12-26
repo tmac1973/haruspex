@@ -54,6 +54,9 @@ struct CodeSteerArgs {
     message: String,
     #[serde(default)]
     images: Option<Vec<String>>,
+    /// It was said over the reply: an answer that is being written ends.
+    #[serde(default)]
+    interrupts: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -389,6 +392,7 @@ pub fn dispatch(
                         &a.session_id,
                         a.message,
                         &a.images.unwrap_or_default(),
+                        a.interrupts.unwrap_or_default(),
                     ),
             )
         }

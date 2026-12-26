@@ -20,7 +20,7 @@
 		startConversation,
 		stopConversation
 	} from '#lib/audio/conversation/controller.svelte.ts';
-	import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
+	import { ELSEWHERE, type ConversationTarget } from '#lib/audio/conversation/target.ts';
 
 	interface Props {
 		onTranscription: (text: string) => void;
@@ -33,6 +33,8 @@
 		surface?: DictationSurface;
 		/** What a spoken conversation from here talks to, asked for as it starts; without it the menu has none. */
 		conversationTarget?: () => ConversationTarget;
+		/** The composer is for another computer's chat or session, which no conversation can have. */
+		elsewhere?: boolean;
 	}
 
 	let {
@@ -41,7 +43,8 @@
 		dictation,
 		contextKey,
 		surface,
-		conversationTarget
+		conversationTarget,
+		elsewhere = false
 	}: Props = $props();
 
 	const ownerToken = Symbol('mic-button');
@@ -117,13 +120,15 @@
 	const listenable = $derived(!!dictation && constantListeningAvailable());
 
 	/** A spoken conversation can start here. */
-	const talkable = $derived(!!conversationTarget && conversationOffered());
+	const talkable = $derived(!!conversationTarget && !elsewhere && conversationOffered());
+	/** The menu has the item, also where it can't be used. */
+	const talkShown = $derived(talkable || (elsewhere && conversationOffered()));
 
 	// Right-click menu: constant listening and conversations, in place of the webview's own.
 	let menu = $state<{ x: number; y: number } | null>(null);
 
 	function openMenu(e: MouseEvent) {
-		if (!listenable && !talkable) return;
+		if (!listenable && !talkShown) return;
 		e.preventDefault();
 		menu = { x: e.clientX, y: e.clientY };
 	}
@@ -260,13 +265,15 @@
 					<span class="check">{mine ? '✓' : ''}</span>Constant listening
 				</button>
 			{/if}
-			{#if talkable}
+			{#if talkShown}
 				<button
 					role="menuitemcheckbox"
 					aria-checked={conversation !== null}
 					onclick={toggleConversation}
-					disabled={!conversation && status !== 'idle'}
-					title="Talk with Haruspex and hear its answers until you click the mic again."
+					disabled={!conversation && (elsewhere || status !== 'idle')}
+					title={elsewhere
+						? ELSEWHERE
+						: 'Talk with Haruspex and hear its answers until you click the mic again.'}
 				>
 					<span class="check">{conversation ? '✓' : ''}</span>Conversation
 				</button>

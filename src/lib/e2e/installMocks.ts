@@ -49,6 +49,7 @@ const SHELL_CONTEXT = {
 };
 let messageId = 0;
 let partId = 0;
+let shellTurns = 0;
 const empty: Handler = () => [];
 
 /** Answers for the commands the covered flows make. */
@@ -378,6 +379,14 @@ const TABLE: Record<string, Handler> = {
 	shell_get_recent_commands: empty,
 	shell_mark_ready: none,
 	shell_resize: none,
+	// The assistant: as a Code session's agent.
+	shell_send_turn: (a) => {
+		const { sessionId } = (a as { req: { sessionId: string } }).req;
+		return { sessionId, turnId: `shell-turn-${++shellTurns}` };
+	},
+	shell_steer_turn: () => true,
+	shell_cancel_turn: () => true,
+	shell_turn_outcome: none,
 	shell_write: none,
 	shell_get_context: () => ({
 		context: SHELL_CONTEXT,

@@ -95,8 +95,14 @@ class FakeChat implements ConversationTarget {
 	readonly key = 'c';
 	running = $state(false);
 	gone = $state(false);
-	aloud = false;
+	/** The last message was said aloud. */
+	said = false;
+	/** One that was opened the turn. */
+	opened = false;
+	reason: string | null = null;
 	sent: string[] = [];
+	/** Those of them said over the reply. */
+	interrupting: string[] = [];
 	accepts = true;
 	private turn = 0;
 	private round = 0;
@@ -104,26 +110,37 @@ class FakeChat implements ConversationTarget {
 	sessionId = () => 'c';
 	label = () => 'Tides';
 	busy = () => this.running;
-	spoken = () => this.aloud;
+	spoken = () => this.said;
+	aloud = () => this.opened;
+	blocked = () => this.reason;
 	cancel = vi.fn();
 	show = vi.fn();
 	closed = () => this.gone;
 
-	send = async (text: string): Promise<boolean> => {
+	send = async (text: string, interrupts = false): Promise<boolean> => {
 		if (!this.accepts) return false;
 		this.sent.push(text);
-		this.aloud = true;
+		if (interrupts) this.interrupting.push(text);
+		this.said = true;
 		// Steering a turn that runs resolves at once; a new turn, when it has ended.
 		if (this.running) return true;
-		this.running = true;
+		this.running = this.opened = true;
 		await new Promise<void>((r) => (this.turnOver = r));
 		return true;
 	};
 
 	/** The user types: a new turn, or steering. */
 	type() {
-		this.aloud = false;
+		this.said = false;
+		if (!this.running) this.opened = false;
 		this.running = true;
+	}
+
+	/** The session starts a turn itself, when a background command has finished. */
+	startsItself(...texts: string[]) {
+		this.running = true;
+		this.opened = false;
+		this.starts(...texts);
 	}
 
 	emit(event: object) {
@@ -149,7 +166,6 @@ class FakeChat implements ConversationTarget {
 	}
 	private over() {
 		this.running = false;
-		this.aloud = false;
 		this.turnOver();
 	}
 	/** The event comes first; the window has the turn's end a little later. */
@@ -317,6 +333,16 @@ describe('talking over an answer', () => {
 		]);
 	});
 
+	it('ends an answer that is being written, unlike words said while nothing is', async () => {
+		await say('tell me about whales');
+		chat.starts('Whales are mammals. ');
+		await say('and sharks', true);
+		io.finishSpeaking();
+		await say('and rays');
+		expect(chat.sent).toHaveLength(3);
+		expect(chat.interrupting).toEqual(['and sharks']);
+	});
+
 	it('speaks the next turn when the words came too late for this one', async () => {
 		await say('tell me about whales');
 		chat.starts('Whales are mammals. ');
@@ -397,6 +423,71 @@ describe('a second message while it works', () => {
 	});
 });
 
+describe('a turn that the session starts itself', () => {
+	const NEWS = 'The tests passed. All of them. It took a minute. Two were skipped. ';
+
+	it('is spoken in short after words said aloud', async () => {
+		await say('run the tests');
+		chat.starts('I started them. ');
+		await chat.ends();
+		chat.startsItself(NEWS);
+		await chat.ends();
+		expect(said()).toEqual([
+			'I started them.',
+			'The tests passed.',
+			'All of them.',
+			'It took a minute.',
+			'The rest is on screen.'
+		]);
+		// The next message said aloud gets its reply as before.
+		await say('which were skipped');
+		chat.starts('One is here. Two is here. Three is here. Four is here. ');
+		expect(said().slice(5)).toHaveLength(4);
+	});
+
+	it('is read out whole when whole replies are', async () => {
+		h.settings.conversationReadAll = true;
+		await say('run the tests');
+		chat.starts('I started them. ');
+		await chat.ends();
+		chat.startsItself(NEWS);
+		await chat.ends();
+		h.settings.conversationReadAll = false;
+		expect(said()).toContain('Two were skipped.');
+	});
+
+	it('is spoken in short from the next model call when speech steers it', async () => {
+		await say('run the tests');
+		chat.starts('I started them. ');
+		await chat.ends();
+		chat.startsItself('The tests');
+		await say('only the failures', true);
+		chat.writes(' passed. ');
+		chat.calls();
+		chat.takesSteering();
+		chat.writes('One is here. Two is here. Three is here. Four is here. ');
+		await chat.ends();
+		expect(said().slice(1)).toEqual([
+			'One is here.',
+			'Two is here.',
+			'Three is here.',
+			'The rest is on screen.'
+		]);
+	});
+
+	it('is silent after a typed message', async () => {
+		await say('run the tests');
+		chat.starts('I started them. ');
+		await chat.ends();
+		chat.type();
+		chat.starts('Typed. ');
+		await chat.ends();
+		chat.startsItself(NEWS);
+		await chat.ends();
+		expect(said()).toEqual(['I started them.']);
+	});
+});
+
 describe('a typed message in the same chat', () => {
 	it('gets a silent answer', async () => {
 		chat.type();
@@ -420,7 +511,7 @@ describe('a typed message in the same chat', () => {
 	});
 
 	it('does not speak an answer to what an earlier conversation said', async () => {
-		chat.aloud = true;
+		chat.said = true;
 		chat.running = true;
 		chat.starts('This was asked before. ');
 		await chat.ends();
@@ -484,7 +575,7 @@ describe('events that were lost', () => {
 		await say('tell me about whales');
 		chat.starts('Whales are mammals. ');
 		chat.running = false;
-		chat.aloud = false;
+		chat.said = false;
 		loseEvents();
 		await settle();
 		expect(said()).toEqual(['Whales are mammals.', 'The answer is on screen.']);
@@ -760,6 +851,14 @@ describe('the page’s conversation', () => {
 		expect(open).not.toHaveBeenCalled();
 		expect(getConversation()).toBeNull();
 		releaseConversation();
+	});
+
+	it('says why there is none where nothing can be sent, and lets go of the microphone', async () => {
+		chat.reason = 'Folder not found: /w';
+		await startConversation(() => chat);
+		expect(getConversation()).toBeNull();
+		expect(toasts()).toEqual(['Folder not found: /w']);
+		expect(getVoiceCaptureStatus()).toBe('idle');
 	});
 
 	it('is offered in development, or with the preview setting, where the page can hold one', () => {

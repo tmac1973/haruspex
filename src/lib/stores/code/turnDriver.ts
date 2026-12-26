@@ -27,20 +27,13 @@ import {
 	userMessage,
 	waitAtMost,
 	type CodeSessionHost,
-	type ToldState
+	type ToldState,
+	type SessionSendOptions
 } from '#lib/stores/code/types.ts';
+import { giveBack, handBack, leaveSteering } from '#lib/stores/code/steering.ts';
 import { catchUp } from '#lib/stores/code/sync.ts';
 import { takeSessionAutoFix, takeSessionNotice } from '#lib/stores/code/worktrees.ts';
 import { buildTurnCallbacks, type TurnTracking } from '#lib/stores/code/turnCallbacks.ts';
-
-export function giveBack(host: CodeSessionHost, text: string, images: string[]): void {
-	if (text) host.returnedSteering = [...host.returnedSteering, text];
-	if (images.length) host.returnedImages = [...host.returnedImages, ...images];
-}
-
-export function handBack(host: CodeSessionHost, steers: SteeringMessage[]): void {
-	for (const m of steers) giveBack(host, m.text, m.images ?? []);
-}
 
 export function clearLive(host: CodeSessionHost): void {
 	host.live.clear();
@@ -74,14 +67,17 @@ function resolveFirstTurnName(
 	return trimmed && !isSlashCommand(trimmed) ? trimmed : null;
 }
 
-function trySteerRunningCode(host: CodeSessionHost, text: string, images: string[]): boolean {
+/** Give `message` to the session's running turn, or null when none runs. */
+function trySteerRunningCode(
+	host: CodeSessionHost,
+	message: SteeringMessage
+): Promise<void> | null {
 	if (host.pauseCheckpoint) {
+		const { text, images } = message;
 		host.checkpointGate.resolve({ action: 'continue', steering: { text, images } });
-		return true;
+		return Promise.resolve();
 	}
-	if (!host.busy) return false;
-	steerOrQueue(host, { text, images });
-	return true;
+	return host.busy ? steerOrQueue(host, message) : null;
 }
 
 /**
@@ -89,26 +85,33 @@ function trySteerRunningCode(host: CodeSessionHost, text: string, images: string
  * yet admitted, `/compact`, a rewind), keep it: an admitted turn gets the
  * queue then, and a turn that ends, or never starts, hands it back.
  */
-function steerOrQueue(host: CodeSessionHost, message: SteeringMessage): void {
-	if (host.coreTurnLive) steerCore(host, message);
-	else host.steering = [...host.steering, message];
+function steerOrQueue(host: CodeSessionHost, message: SteeringMessage): Promise<void> {
+	if (host.coreTurnLive) return steerCore(host, message);
+	host.steering = [...host.steering, message];
+	return Promise.resolve();
 }
 
 /**
  * Send `message` into core's running turn. It shows as waiting until core
- * says the turn took it (`steeringTaken`); one core refuses goes back to the input.
+ * says the turn took it (`steeringTaken`); one core refuses is left (`leaveSteering`).
  */
-function steerCore(host: CodeSessionHost, message: SteeringMessage): void {
-	const { text, images = [] } = message;
+function steerCore(host: CodeSessionHost, message: SteeringMessage): Promise<void> {
+	const { text, images = [], interrupts } = message;
 	host.steeringSent = [...host.steeringSent, message];
 	const refused = () => {
 		host.steeringSent = host.steeringSent.filter((m) => m !== message);
-		giveBack(host, text, images);
+		leaveSteering(host, [message]);
+		host.sendUnheard();
 	};
-	void rpc
-		.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
+	return rpc
+		.code_steer_turn({
+			sessionId: host.id,
+			message: text,
+			images: images.length ? images : null,
+			...(interrupts ? { interrupts } : {})
+		})
 		.then((taken) => {
-			// The turn ended first: hand the message back to the composer.
+			// The turn ended first.
 			if (!taken) refused();
 		})
 		.catch((e: unknown) => {
@@ -122,33 +125,67 @@ function coreTurnAdmitted(host: CodeSessionHost): void {
 	host.coreTurnLive = true;
 	const queued = host.steering;
 	host.steering = [];
-	for (const message of queued) steerCore(host, message);
+	for (const message of queued) void steerCore(host, message);
 }
 
-/** Send a message or queue it as steering while a turn runs. */
-export async function sendToSession(
+/** Send the words that no turn took (`leaveSteering`), unless one runs that they can wait for. */
+export function sendUnheard(host: CodeSessionHost): void {
+	if (host.busy || host.closed) return;
+	const words = [...host.unheard, ...host.steering.filter((m) => m.spoken)].map((m) => m.text);
+	if (words.length === 0) return;
+	host.unheard = [];
+	host.steering = host.steering.filter((m) => !m.spoken);
+	void sendToSession(host, words.join('\n\n'), { spoken: true });
+}
+
+/** Open a turn with `message`, which names a session that has no name yet. */
+async function startSentTurn(
 	host: CodeSessionHost,
-	text: string,
-	opts: { images?: string[]; skill?: SkillDoc; remote?: boolean } = {}
-): Promise<void> {
-	const trimmed = text.trim();
-	const images = opts.images ?? [];
-	if (host.closed || (!trimmed && images.length === 0)) return;
-	host.remote = opts.remote ?? false;
-	if (trySteerRunningCode(host, trimmed, images)) return;
-	if (host.folderMissing) {
-		giveBack(host, trimmed, images);
-		return;
-	}
-	const body = opts.skill ? renderSlashMessage(opts.skill, trimmed) : trimmed;
-	const namesFrom = resolveFirstTurnName(host, trimmed, opts.skill);
+	{ text, images = [] }: SteeringMessage,
+	aloud: boolean,
+	skill?: SkillDoc
+): Promise<boolean> {
+	const body = skill ? renderSlashMessage(skill, text) : text;
+	const namesFrom = resolveFirstTurnName(host, text, skill);
 	// Core names the session when this turn ends (`code::session_title`),
 	// and says so with `codeSessionRenamed`.
 	if (namesFrom) host.named = true;
 	host.nameFrom = namesFrom;
-	const sent = await runSessionTurn(host, userMessage(body, images), { typed: true });
-	host.nameFrom = null;
+	const sent = await runSessionTurn(host, userMessage(body, images), { typed: true, aloud });
+	// Unless what was said meanwhile has started the next turn.
+	if (host.nameFrom === namesFrom) host.nameFrom = null;
 	if (namesFrom && !sent) host.named = false;
+	// One that the user stopped before it started was sent.
+	return sent || !host.folderMissing;
+}
+
+/**
+ * Send a message, or queue it as steering while a turn runs. False when it
+ * couldn't be sent.
+ */
+export async function sendToSession(
+	host: CodeSessionHost,
+	text: string,
+	opts: SessionSendOptions = {}
+): Promise<boolean> {
+	const trimmed = text.trim();
+	const { images = [], spoken = false } = opts;
+	if (host.closed || (!trimmed && images.length === 0)) return false;
+	host.remote = opts.remote ?? false;
+	host.spoken = spoken;
+	const message: SteeringMessage = { text: trimmed, images };
+	if (spoken) message.spoken = true;
+	if (opts.interrupts) message.interrupts = true;
+	const steered = trySteerRunningCode(host, message);
+	if (steered) {
+		await steered;
+		return true;
+	}
+	if (host.folderMissing) {
+		giveBack(host, trimmed, images);
+		return false;
+	}
+	return startSentTurn(host, message, spoken, opts.skill);
 }
 
 /**
@@ -197,7 +234,7 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 	}
 	if (!content) return;
 	if (host.busy) {
-		steerOrQueue(host, { text: content, images: [] });
+		void steerOrQueue(host, { text: content, images: [] });
 		await host.turnDone;
 	} else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
 	// A turn the user stopped is theirs to go on with.
@@ -211,10 +248,11 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 export function runSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	opts: { typed?: boolean; autoFix?: boolean; attach?: string } = {}
+	opts: { typed?: boolean; aloud?: boolean; autoFix?: boolean; attach?: string } = {}
 ): Promise<boolean> {
 	if (host.busy || host.closed) return Promise.resolve(false);
 	if (opts.typed) host.noticesHeld = false;
+	host.aloud = opts.aloud ?? false;
 	host.status = 'running';
 	const done = executeSessionTurn(
 		host,
@@ -227,6 +265,7 @@ export function runSessionTurn(
 		host.shellWait = null;
 		host.turnDone = null;
 		void host.checkFolder();
+		host.sendUnheard();
 		queueMicrotask(() => void host.flushWatchNotifications());
 	});
 	host.turnDone = done.then(() => {});
@@ -280,8 +319,6 @@ async function executeSessionTurn(
 	host.lastError = null;
 	host.contextNotice = null;
 	clearLive(host);
-	host.returnedSteering = [];
-	host.returnedImages = [];
 	host.messages = [...host.messages, opening];
 
 	const abort = new AbortController();
@@ -355,7 +392,8 @@ function unsendTurn(
 	host.branchSeenByAgent = told.branch;
 	host.fileNotes = told.notes;
 	host.lastError = null;
-	const queued = host.steering;
+	const queued = [...host.unheard, ...host.steering];
+	host.unheard = [];
 	host.steering = [];
 	if (!typed) {
 		handBack(host, queued);
@@ -406,8 +444,12 @@ function commitTurnResult(
 		host.lastError = result.error ?? 'The turn failed.';
 		logDebug('code', 'turn failed', { id: host.id, error: host.lastError });
 	}
-	// Core hands back what it was sent and never took.
-	handBack(host, [...result.undeliveredSteering, ...host.steering]);
+	// Core hands back what it was sent and never took, without who said it.
+	const said = host.steeringSent.filter((m) => m.spoken).map((m) => m.text);
+	const undelivered = result.undeliveredSteering.map((m): SteeringMessage =>
+		said.includes(m.text) ? { ...m, spoken: true } : m
+	);
+	leaveSteering(host, [...undelivered, ...host.steering], result.outcome === 'aborted');
 	host.steering = [];
 	host.steeringSent = [];
 }

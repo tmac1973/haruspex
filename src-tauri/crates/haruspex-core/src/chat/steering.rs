@@ -91,14 +91,24 @@ impl ActiveChatTurns {
         (cancel, steering)
     }
 
-    pub fn steer(&self, conversation_id: &str, message: impl Into<MessageContent>) -> bool {
+    /// Give the running turn a message. One that `interrupts` was said over the
+    /// reply ([`SteeringQueue::push_interrupting`]).
+    pub fn steer(
+        &self,
+        conversation_id: &str,
+        message: impl Into<MessageContent>,
+        interrupts: bool,
+    ) -> bool {
         let guard = self.inner.lock_or_recover();
-        if let Some(active) = guard.get(conversation_id) {
-            active.steering.push(message);
-            true
+        let Some(active) = guard.get(conversation_id) else {
+            return false;
+        };
+        if interrupts {
+            active.steering.push_interrupting(message);
         } else {
-            false
+            active.steering.push(message);
         }
+        true
     }
 
     pub fn cancel(&self, conversation_id: &str) -> bool {

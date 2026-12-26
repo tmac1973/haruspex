@@ -35,9 +35,17 @@ is never silent.
 4. Filler is always ignored. Agreement is ignored when it interrupted speech or while a turn runs,
    unless the last sentence spoken ends in "?", when it is an answer and is sent. An ignored
    phrase that interrupted speech sends `resume`, so speech carries on where it stopped, and the
-   sentences after it follow. With Haruspex idle, "okay" is an ordinary message.
+   sentences after it follow. It isn't given to the target, so it doesn't end the answer. With
+   Haruspex idle, "okay" is an ordinary message.
 5. If 3 s pass after sending with nothing to say, say one of "Let me think.", "One moment." or
    "Let me see.", in turn. Once per user message.
+
+   A question can come while a long answer is still being written and the voice, which said only its
+   opening, is quiet. It waits for the answer's end, since that text is probably still wanted: only
+   talking over the voice ends an answer (phase 10). The sentence after 3 s is then "I'll answer when
+   this is written." That is when the words went to a running turn, `steered` hasn't come for them,
+   and the model call has written text since they were sent. Someone who doesn't want to wait says
+   "stop" first.
 6. While a turn runs, a silence clock starts when speech ends, or when the message is sent if
    nothing was said. The first update comes after 20 s of silence, the next after 45 s more, then
    one every 120 s. A reply sentence sets the clock back to the start. An update is the current
@@ -65,6 +73,9 @@ is never silent.
 - Each phrase with the punctuation and capitals the speech model gives it ("Hold on.", "I'm back!").
 - "Okay" during the second of four sentences resumes it, and the third and fourth are spoken; "okay" when idle is sent; "yeah" over the end of "Do you want
   me to fix it?" is sent.
+- A question while an answer streams in silence: "I'll answer when this is written." after 3 s, once,
+  and the answer is written to its end. While a tool runs, or once the words are `steered`, the
+  ordinary sentence. "Okay" there sends nothing.
 - While paused, ten utterances send nothing, some of them over "Okay, I'll wait."; no update or
   failure is spoken; Resume is then audible, also when said over that sentence, and speaks the waiting reply. A
   video that plays and ends meanwhile leaves it paused.

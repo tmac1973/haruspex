@@ -35,8 +35,14 @@ pub fn chat_steer_turn(
     conversation_id: String,
     message: String,
     images: Option<Vec<String>>,
+    interrupts: Option<bool>,
 ) -> Result<bool, String> {
-    Ok(service.steer_turn_with_images(&conversation_id, message, &images.unwrap_or_default()))
+    Ok(service.steer_turn_with_images(
+        &conversation_id,
+        message,
+        &images.unwrap_or_default(),
+        interrupts.unwrap_or_default(),
+    ))
 }
 
 #[tauri::command]

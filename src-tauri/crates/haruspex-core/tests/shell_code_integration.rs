@@ -1765,7 +1765,7 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
     assert!(svc.turn_running(Some("bob"), sid, &bob));
     assert!(!svc.turn_running(Some("cat"), sid, &ann));
     assert!(!svc.cancel_turn(Some("cat"), sid), "Cat has no turn there");
-    assert!(!svc.steer_turn(Some("cat"), sid, "rm -rf".into()));
+    assert!(!svc.steer_turn(Some("cat"), sid, "rm -rf".into(), false));
 
     assert!(svc.cancel_turn(Some("bob"), sid));
     assert_eq!(svc.cancel_user("ann"), 1);

@@ -318,6 +318,22 @@ describe('steerNotebookChat', () => {
 		expect(sent()).toEqual(['Organize this']);
 	});
 
+	it('tells core which words were said over the reply', async () => {
+		const id = nextId();
+		const turn = heldTurn();
+		const first = sendNotebookChat(id, 'go');
+		await turn.running();
+		await steerNotebookChat(id, 'How many cards?', { spoken: true, interrupts: true });
+		expect(m.steer).toHaveBeenLastCalledWith({
+			conversationId: `notebook-${id}`,
+			message: 'How many cards?',
+			interrupts: true
+		});
+		turn.answer('Done.');
+		await first;
+		await idle(id);
+	});
+
 	it('takes only as many as the turn did, oldest first', async () => {
 		const id = nextId();
 		const turn = heldTurn();
@@ -451,5 +467,77 @@ describe('steerNotebookChat', () => {
 		expect(await steerNotebookChat(id, '  ')).toBe(false);
 		expect(sent()).toEqual(['Hello']);
 		expect(m.steer).not.toHaveBeenCalled();
+	});
+
+	describe('said aloud', () => {
+		const say = (id: string, text: string) => steerNotebookChat(id, text, { spoken: true });
+		const marks = () => m.send.mock.calls.map(([args]) => args.spoken as boolean | undefined);
+		const now = (id: string) => [getNotebookChat(id).spoken, getNotebookChat(id).aloud];
+
+		it('opens a turn whose reply is written to be heard, until a message is typed', async () => {
+			const id = nextId();
+			expect(await say(id, 'Add a card')).toBe(true);
+			expect(now(id)).toEqual([true, true]);
+			await sendNotebookChat(id, 'typed');
+			expect(now(id)).toEqual([false, false]);
+			expect(marks()).toEqual([true, undefined]);
+		});
+
+		it('steers a typed turn, and is still said aloud when it comes too late', async () => {
+			const id = nextId();
+			const turn = heldTurn();
+			const first = sendNotebookChat(id, 'Organize this');
+			await turn.running();
+			await say(id, 'Skip the prices');
+			expect(now(id)).toEqual([true, false]);
+			turn.answer('Organized.');
+			await first;
+			await idle(id);
+			expect(sent()).toEqual(['Organize this', 'Skip the prices']);
+			expect(marks()).toEqual([undefined, true]);
+			expect(now(id)).toEqual([true, true]);
+		});
+
+		it('is the next message after a failure, and goes back to the box after Stop', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			for (const stopped of [false, true]) {
+				m.send.mockClear();
+				const id = nextId();
+				const turn = heldTurn();
+				const first = sendNotebookChat(id, 'go');
+				await turn.running();
+				await say(id, 'Wait');
+				await steerNotebookChat(id, 'typed');
+				if (stopped) stopNotebookChat(id);
+				turn.fail(new Error('no more'));
+				await first;
+				await idle(id);
+				expect(sent()).toEqual(stopped ? ['go'] : ['go', 'Wait']);
+				expect(takeReturnedNotebookChat(id)).toEqual(stopped ? ['Wait', 'typed'] : ['typed']);
+			}
+			warn.mockRestore();
+		});
+
+		it('is not lost when two messages come while the chat is being read', async () => {
+			const id = nextId();
+			expect(await Promise.all([say(id, 'one'), say(id, 'two')])).toEqual([true, true]);
+			await idle(id);
+			expect(sent().join()).toContain('one');
+			expect(texts(id).join()).toContain('two');
+		});
+
+		it('says so when the chat cannot be read', async () => {
+			const { dbLoadMessages } = await import('#lib/stores/db.ts');
+			vi.mocked(dbLoadMessages).mockRejectedValueOnce(new Error('db locked'));
+			const { invoke } = await import('@tauri-apps/api/core');
+			vi.mocked(invoke).mockRejectedValueOnce(new Error('db locked'));
+			const id = nextId();
+			expect(await say(id, 'Hello')).toBe(false);
+			expect(getNotebookChat(id).error).toBe('db locked');
+			vi.mocked(dbLoadMessages).mockReset();
+			vi.mocked(dbLoadMessages).mockImplementation(
+				async (key: string) => [...(m.stored.get(key) ?? [])] as ChatMessage[]
+			);
+		});
 	});
 });

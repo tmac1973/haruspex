@@ -997,7 +997,8 @@
 							{dictation}
 							contextKey={activeConversation?.id}
 							surface="chat"
-							conversationTarget={source.peer ? undefined : openChatTarget}
+							conversationTarget={openChatTarget}
+							elsewhere={!!source.peer}
 						/>
 					{/if}
 				</div>

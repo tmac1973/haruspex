@@ -1368,3 +1368,287 @@ describe('what later turns are told of the tools a turn ran', () => {
 		expect(other.messageStats[3]?.completionTokens).toBe(40);
 	});
 });
+
+describe('words said aloud in a conversation', () => {
+	type Hooks = {
+		sessionId: string;
+		startTurn: () => Promise<string>;
+		cancelTurn: () => void;
+		onRound: (r: object) => void;
+		onToolStep: (s: object) => void;
+		onSteeringTaken: (count: number) => void;
+	};
+	const PTY = 7;
+	let sent: { sessionId: string; content: string; spoken?: boolean }[];
+	let steered: { sessionId: string; message: string }[];
+	let takes: boolean;
+	let outcome: object | null;
+
+	function bound(): ShellSession {
+		const s = createShellSession();
+		s.bindSession({
+			sessionId: PTY,
+			context: {} as never,
+			getSelection: () => '',
+			restart: async () => {},
+			serialize: () => ''
+		});
+		return s;
+	}
+
+	beforeEach(() => {
+		sent = [];
+		steered = [];
+		takes = true;
+		outcome = null;
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				shell_get_context: { current_cwd: '/w', completed_total: 0 },
+				shell_get_recent_history: [],
+				shell_get_recent_commands: [],
+				shell_pending_command: null,
+				shell_integration_status: { marker_count: 0, completed_commands: 0 },
+				shell_send_turn: (args) => {
+					sent.push((args as { req: (typeof sent)[0] }).req);
+					return { sessionId: '7', turnId: `t${sent.length}` };
+				},
+				shell_steer_turn: (args) => {
+					steered.push(args as (typeof steered)[0]);
+					return takes;
+				},
+				shell_turn_outcome: () => outcome
+			})
+		);
+		// A turn answers at once unless a test holds it.
+		coreTurn.mockImplementation(async (opts: Hooks) => {
+			await opts.startTurn();
+			return 'ok';
+		});
+	});
+
+	/** A turn that runs until the test ends it. */
+	function heldTurn() {
+		let hooks!: Hooks;
+		let end!: { resolve: (answer: string) => void; reject: (e: unknown) => void };
+		coreTurn.mockImplementationOnce(async (opts: Hooks & { signal: AbortSignal }) => {
+			hooks = opts;
+			const ended = new Promise<string>((resolve, reject) => (end = { resolve, reject }));
+			ended.catch(() => {});
+			opts.signal.addEventListener('abort', () =>
+				end.reject(new DOMException('Aborted', 'AbortError'))
+			);
+			await opts.startTurn();
+			return ended;
+		});
+		return {
+			running: () => vi.waitFor(() => expect(sent.length).toBeGreaterThan(0)),
+			hooks: () => hooks,
+			answer: (text: string) => end.resolve(text),
+			fail: () => end.reject(new Error('server went away'))
+		};
+	}
+	const texts = (s: ShellSession) => s.messages.map((m) => m.content);
+	const idle = (s: ShellSession) => vi.waitFor(() => expect(s.isSubmitting).toBe(false));
+
+	it('open a turn whose reply is written to be heard, until a message is typed', async () => {
+		const s = bound();
+		expect(await s.say('what does this error mean')).toBe(true);
+		expect([s.spoken, s.aloud]).toEqual([true, true]);
+		expect(sent[0]).toMatchObject({ content: 'what does this error mean', spoken: true });
+
+		expect(await s.submitChatMessage('typed')).toBe(true);
+		expect([s.spoken, s.aloud]).toEqual([false, false]);
+		expect(sent[1]).not.toHaveProperty('spoken');
+	});
+
+	it('are given to the running turn, and go in the thread once, where it took them', async () => {
+		const s = bound();
+		const turn = heldTurn();
+		const asked = s.submitChatMessage('why is nginx failing?');
+		await turn.running();
+		const step = { stepId: 'a', toolName: 'shell_read', label: 'a', detail: null };
+		turn.hooks().onRound({ display: '', text: '', reasoning: '' });
+		turn.hooks().onRound({ display: 'Reading.', text: 'Reading.', reasoning: '' });
+		turn.hooks().onToolStep({ ...step, status: 'running' });
+		turn.hooks().onToolStep({ ...step, status: 'done', detail: 'ok' });
+
+		expect(await s.say(' check journalctl ', true)).toBe(true);
+		expect(steered).toEqual([{ sessionId: '7', message: 'check journalctl', interrupts: true }]);
+		expect(s.waiting).toEqual(['check journalctl']);
+		expect([s.spoken, s.aloud]).toEqual([true, false]);
+		expect(texts(s)).toEqual(['why is nginx failing?']);
+
+		turn.hooks().onSteeringTaken(1);
+		expect(s.waiting).toEqual([]);
+		expect(texts(s)).toEqual(['why is nginx failing?', 'check journalctl']);
+		const call = (id: string) => ({
+			role: 'assistant',
+			content: '',
+			toolCalls: [{ id, type: 'function', function: { name: 'shell_read', arguments: '{}' } }]
+		});
+		outcome = {
+			turnId: 't1',
+			added: [
+				call('a'),
+				{ role: 'tool', content: 'log', toolCallId: 'a' },
+				{ role: 'user', content: 'check journalctl' },
+				{ role: 'assistant', content: 'Port 80 is taken.' }
+			],
+			fromUser: [2],
+			finished: true
+		};
+		turn.answer('Reading.Port 80 is taken.');
+		await asked;
+		// The call stays ahead of the words that came after it.
+		expect(s.messages.map((m) => m.role)).toEqual([
+			'user',
+			'assistant',
+			'tool',
+			'user',
+			'assistant'
+		]);
+		expect(texts(s).filter((t) => t === 'check journalctl')).toHaveLength(1);
+		expect(texts(s).at(-1)).toBe('Port 80 is taken.');
+		await new Promise((r) => setTimeout(r));
+		expect(sent).toHaveLength(1);
+	});
+
+	it('are the next message when the turn refused them, or never took them', async () => {
+		for (const taken of [false, true]) {
+			takes = taken;
+			sent = [];
+			const s = bound();
+			const turn = heldTurn();
+			const first = s.say('list the big files');
+			await turn.running();
+			await s.say('only in home');
+			await s.say('and sort them');
+			expect(sent).toHaveLength(1);
+			turn.answer('Here.');
+			await first;
+			await vi.waitFor(() => expect(sent).toHaveLength(2));
+			await idle(s);
+			expect(texts(s)).toEqual([
+				'list the big files',
+				'Here.',
+				'only in home\n\nand sort them',
+				'ok'
+			]);
+			expect(sent[1].spoken).toBe(true);
+			expect(s.waiting).toEqual([]);
+			expect(s.returned).toEqual([]);
+			closeShellSession(s.id);
+		}
+	});
+
+	it('are sent after a failure, and go back to the box after Stop', async () => {
+		for (const stopped of [false, true]) {
+			sent = [];
+			const s = bound();
+			const turn = heldTurn();
+			const first = s.say('list the big files');
+			await turn.running();
+			await s.say('wait');
+			if (stopped) s.cancelTurn();
+			else turn.fail();
+			await first;
+			if (!stopped) await vi.waitFor(() => expect(sent).toHaveLength(2));
+			await idle(s);
+			expect(texts(s)).toEqual(
+				stopped ? ['list the big files'] : ['list the big files', 'wait', 'ok']
+			);
+			expect(s.takeReturned()).toEqual(stopped ? ['wait'] : []);
+			expect(s.returned).toEqual([]);
+			closeShellSession(s.id);
+		}
+	});
+
+	it('wait until core has the turn, which refuses words before that', async () => {
+		const s = bound();
+		let start = () => {};
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await new Promise<void>((r) => (start = r));
+			await opts.startTurn();
+			opts.onSteeringTaken(1);
+			return 'ok';
+		});
+		const first = s.say('one');
+		await vi.waitFor(() => expect(coreTurn).toHaveBeenCalled());
+		const second = s.say('two');
+		await new Promise((r) => setTimeout(r));
+		expect(steered).toEqual([]);
+		start();
+		expect(await Promise.all([first, second])).toEqual([true, true]);
+		expect(steered).toHaveLength(1);
+		expect(texts(s)).toEqual(['one', 'two', 'ok']);
+	});
+
+	it('both arrive when they come one right after the other', async () => {
+		const s = bound();
+		expect(await Promise.all([s.say('one'), s.say('two')])).toEqual([true, true]);
+		await vi.waitFor(() => expect(texts(s).join()).toContain('two'));
+		await idle(s);
+		expect(texts(s).join().match(/one/g)).toHaveLength(1);
+		expect(texts(s).join().match(/two/g)).toHaveLength(1);
+	});
+
+	it('answer a checkpoint, and typed guidance silences the reply', async () => {
+		const s = bound();
+		const ask = (sessionId: string) =>
+			promptSessionCheckpoint(sessionId, {
+				kind: 'stuck',
+				reason: 'r',
+				detail: 'd',
+				stepsTaken: 3
+			} as never);
+		const decisions: unknown[] = [];
+		coreTurn.mockImplementationOnce(async (opts: Hooks) => {
+			await opts.startTurn();
+			decisions.push(await ask(opts.sessionId));
+			decisions.push(await ask(opts.sessionId));
+			return 'fixed';
+		});
+		const turn = s.say('why?');
+		await vi.waitFor(() => expect(s.checkpoint).not.toBeNull());
+		expect(await s.say('check journalctl')).toBe(true);
+		expect(steered).toEqual([]);
+		await vi.waitFor(() => expect(decisions).toHaveLength(1));
+		await vi.waitFor(() => expect(s.checkpoint).not.toBeNull());
+		expect(s.spoken).toBe(true);
+		s.resolveCheckpoint({ action: 'continue', steering: { text: 'typed', images: [] } });
+		expect(s.spoken).toBe(false);
+		await turn;
+		expect(texts(s)).toEqual(['why?', 'check journalctl', 'typed', 'fixed']);
+	});
+
+	it('leave the reply to a finished command spoken, though not written for it', async () => {
+		const s = bound();
+		await s.say('run the tests');
+		await s.submitShell({
+			body: 'Your background command finished.',
+			sessionContext: {} as never,
+			currentCwd: '/w',
+			recentHistory: []
+		});
+		expect([s.spoken, s.aloud]).toEqual([true, false]);
+		expect(sent[1]).not.toHaveProperty('spoken');
+	});
+
+	it('are not sent without a terminal, and the turn keeps its id when that is restarted', async () => {
+		const s = createShellSession();
+		expect(s.coreSessionId).toBe(`shell-${s.name}`);
+		expect(await s.say('hello')).toBe(false);
+		expect(await s.say('  ')).toBe(false);
+		expect(s.messages).toEqual([]);
+
+		const other = bound();
+		const turn = heldTurn();
+		const first = other.say('hello');
+		await turn.running();
+		other.unbindSession();
+		expect(other.coreSessionId).toBe('7');
+		turn.answer('hi');
+		await first;
+		expect(other.coreSessionId).toBe(`shell-${other.name}`);
+	});
+});

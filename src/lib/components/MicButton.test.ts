@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import MicButton from './MicButton.svelte';
 import {
 	cancelVoiceCapture,
@@ -216,8 +216,19 @@ describe('MicButton conversation', () => {
 		expect((await menuOf(renderChat({ conversationTarget: undefined }))).conversation).toBeNull();
 	});
 
+	it('is there but disabled for another computer’s chat, and says why', async () => {
+		const button = renderChat({ elsewhere: true });
+		expect(button.title).toBe('Hold to talk (or hold F2) · right-click for constant listening');
+		const { listening, conversation } = await menuOf(button);
+		expect(listening!.disabled).toBe(false);
+		expect(conversation!.disabled).toBe(true);
+		expect(conversation!.title).toBe("Conversation works with this computer's sessions.");
+	});
+
 	it('is not in the menu of a release without the preview setting', async () => {
 		vi.mocked(conversationOffered).mockReturnValue(false);
+		expect((await menuOf(renderChat({ elsewhere: true }))).conversation).toBeNull();
+		cleanup();
 		const button = renderChat();
 		const { listening, conversation } = await menuOf(button);
 		expect(listening).not.toBeNull();

@@ -265,7 +265,8 @@ function codeTurnRequest(
 		maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null,
 		title: host.title,
 		checkpointAt,
-		nameFrom: host.nameFrom
+		nameFrom: host.nameFrom,
+		...(host.aloud ? { spoken: true } : {})
 	};
 }
 

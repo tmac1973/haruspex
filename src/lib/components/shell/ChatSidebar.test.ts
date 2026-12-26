@@ -2,7 +2,7 @@
 // tools that followed, what the user answered, and what came after that.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
@@ -27,7 +27,10 @@ beforeEach(() => {
 	turns = 0;
 	vi.mocked(invoke).mockReset();
 	vi.mocked(invoke).mockImplementation(
-		invokeRouter({ shell_send_turn: () => ({ sessionId: SESSION, turnId: `t${++turns}` }) })
+		invokeRouter({
+			shell_send_turn: () => ({ sessionId: SESSION, turnId: `t${++turns}` }),
+			shell_steer_turn: true
+		})
 	);
 });
 
@@ -131,5 +134,40 @@ describe('the order of the assistant log', () => {
 		emit({ type: 'turnComplete' });
 		await waitFor(() => expect(session.isSubmitting).toBe(false));
 		await waitFor(() => expect(order(...log)).toEqual(log));
+	});
+});
+
+describe('what is said aloud during a turn', () => {
+	const box = () => screen.getByRole<HTMLTextAreaElement>('textbox');
+
+	it('waits at the end of the log until the turn takes it, and then stays in its place', async () => {
+		const { session, order, ask } = open();
+		const log = ['QUESTION', 'TOOL-A', 'SAID', 'TOOL-B', 'ANSWER'];
+		void ask('QUESTION');
+		await waitFor(() => expect(turns).toBe(1));
+		round('', 'TOOL-A');
+		await session.say('SAID');
+		const waiting = () => screen.queryByTitle('Given to the assistant at its next step.');
+		await waitFor(() => expect(waiting()?.textContent).toContain('SAID'));
+
+		emit({ type: 'steeringTaken', count: 1 });
+		round('', 'TOOL-B');
+		await waitFor(() => expect(waiting()).toBeNull());
+		round('ANSWER');
+		emit({ type: 'turnComplete' });
+		await waitFor(() => expect(session.isSubmitting).toBe(false));
+		await waitFor(() => expect(order(...log)).toEqual(log));
+	});
+
+	it('goes in the box, before what is typed there, when the turn is stopped', async () => {
+		const { session, ask } = open();
+		void ask('QUESTION');
+		await waitFor(() => expect(turns).toBe(1));
+		await session.say('SAID');
+		await fireEvent.input(box(), { target: { value: 'typed' } });
+		session.cancelTurn();
+		emit({ type: 'turnError', message: 'cancelled', cancelled: true });
+		await waitFor(() => expect(box().value).toBe('SAID\n\ntyped'));
+		expect(session.returned).toEqual([]);
 	});
 });

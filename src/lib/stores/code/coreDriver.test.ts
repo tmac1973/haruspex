@@ -369,6 +369,17 @@ describe('runLiveCoreCodeTurn', () => {
 		expect(mocks.hostedEnd).toHaveBeenCalledOnce();
 	});
 
+	it('tells core when the message was said aloud', async () => {
+		route({ code_turn_outcome: outcome(), code_send_turn: { turnId: 't1' } });
+		coreRuns();
+		for (const aloud of [true, false]) {
+			const { signal } = new AbortController();
+			await runLiveCoreCodeTurn(host({ aloud }), signal, null, hooks(), { pushed: false });
+		}
+		const sent = invokeCalls<{ req: { spoken?: boolean } }>(vi.mocked(invoke), 'code_send_turn');
+		expect(sent.map(({ req }) => req.spoken)).toEqual([true, undefined]);
+	});
+
 	it('ends its hosted tools when core refuses the turn', async () => {
 		route({
 			code_send_turn: () => {

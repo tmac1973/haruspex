@@ -51,6 +51,7 @@ pub fn shell_steer_turn(
     service: tauri::State<'_, Arc<ShellTurnService>>,
     session_id: String,
     message: String,
+    interrupts: Option<bool>,
 ) -> Result<bool, String> {
-    Ok(service.steer_turn(None, &session_id, message))
+    Ok(service.steer_turn(None, &session_id, message, interrupts.unwrap_or_default()))
 }

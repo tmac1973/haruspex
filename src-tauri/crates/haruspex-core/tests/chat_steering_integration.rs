@@ -262,6 +262,97 @@ async fn words_no_model_call_took_are_not_saved() {
     assert_eq!(rig.saved(CHAT), ["user: Organize this", "assistant: Done."]);
 }
 
+/// `text` a few characters at a time, as a model writes it, and then a call to
+/// a tool when `then_asks`.
+fn slowly(text: &str, then_asks: bool) -> (axum::http::StatusCode, String) {
+    let chars: Vec<char> = text.chars().collect();
+    let words = chars.chunks(10).map(|part| {
+        let part: String = part.iter().collect();
+        let chunk = json!({ "choices": [{ "delta": { "content": part } }] });
+        format!("data: {chunk}\n\n")
+    });
+    let end = if then_asks { asks().1 } else { sse_text("") };
+    ok(words.collect::<String>() + &end)
+}
+
+/// Say `words` over the reply.
+fn talk_over(svc: &ChatTurnService, words: &str) {
+    assert!(svc.steer_turn_with_images(CHAT, words.into(), &[], true));
+}
+
+#[tokio::test]
+async fn talking_over_an_answer_ends_it_and_keeps_what_was_written() {
+    let answer = "The first quarter went well. ".repeat(100);
+    let whole = answer.clone();
+    let rig = rig(Box::new(move |idx, svc| {
+        if idx == 0 {
+            talk_over(svc, "How many tests are there?");
+        }
+        slowly(&whole, false)
+    }))
+    .await;
+    rig.send("Write the report").await;
+    assert_eq!(rig.calls(), 1, "the turn is over");
+    let saved = rig.saved(CHAT);
+    // Not the words: they are their sender's to send as the next message.
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let kept = saved[1].strip_prefix("assistant: ").unwrap();
+    assert!(answer.starts_with(kept));
+    assert!(
+        (400..500).contains(&kept.len()),
+        "{} characters",
+        kept.len()
+    );
+
+    // The next turn's answer is written to its end.
+    rig.send("How many tests are there?").await;
+    let next = format!("assistant: {}", answer.trim_end());
+    assert_eq!(rig.saved(CHAT).pop(), Some(next));
+}
+
+/// A line that a model writes ahead of a tool is no answer, nor is a call that
+/// it writes out: the turn goes on, and its next model call has the words.
+#[tokio::test]
+async fn talking_over_a_turn_that_still_works_steers_it() {
+    let thoughts = format!("<think>{}</think>Let me look.", "Hm. ".repeat(200));
+    for before_the_tool in ["Let me run the tests.", &thoughts] {
+        let text = before_the_tool.to_string();
+        let rig = rig(Box::new(move |idx, svc| match idx {
+            0 => {
+                talk_over(svc, "Only the unit tests");
+                slowly(&text, true)
+            }
+            _ => slowly(&"All of them pass. ".repeat(50), false),
+        }))
+        .await;
+        rig.send("Run the tests").await;
+        assert_eq!(
+            rig.saved(CHAT),
+            [
+                "user: Run the tests".to_string(),
+                "user: Only the unit tests".to_string(),
+                format!("assistant: {}", "All of them pass. ".repeat(50).trim_end()),
+            ],
+            "after {before_the_tool:.20}"
+        );
+    }
+}
+
+/// A typed message waits for the answer's end.
+#[tokio::test]
+async fn a_message_sent_during_an_answer_does_not_end_it() {
+    let answer = "The first quarter went well. ".repeat(100);
+    let whole = answer.clone();
+    let rig = rig(Box::new(move |_, svc| {
+        assert!(svc.steer_turn(CHAT, "Too late".into()));
+        slowly(&whole, false)
+    }))
+    .await;
+    rig.send("Write the report").await;
+    let end = format!("assistant: {}", answer.trim_end());
+    assert_eq!(rig.saved(CHAT).pop(), Some(end));
+}
+
 #[tokio::test]
 async fn a_picture_sent_into_a_turn_is_saved_with_its_words() {
     const PICTURE: &str = "data:image/png;base64,iVBORw0KGgo=";
@@ -269,7 +360,7 @@ async fn a_picture_sent_into_a_turn_is_saved_with_its_words() {
         if idx > 0 {
             return ok(sse_text("A cat."));
         }
-        assert!(svc.steer_turn_with_images(CHAT, "Like this".into(), &[PICTURE.into()]));
+        assert!(svc.steer_turn_with_images(CHAT, "Like this".into(), &[PICTURE.into()], false));
         asks()
     }))
     .await;

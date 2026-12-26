@@ -83,6 +83,7 @@ export async function executeCoreChatTurn(
 	const hosted = hostChatTurn(conversation, workdir, descriptor.vision, exhaustive, images);
 	let reply: string;
 	let stop: AgentStopReason | null = null;
+	run.aloud = run.spoken;
 	try {
 		reply = await runLiveCoreChatTurn({
 			conversationId: conversation.id,
@@ -100,7 +101,7 @@ export async function executeCoreChatTurn(
 				s.chatMaxIterationsEnabled
 			),
 			deepResearch: exhaustive,
-			spoken: run.spoken,
+			spoken: run.aloud,
 			signal,
 			onDelta: (text) => {
 				run.streamingContent = text;

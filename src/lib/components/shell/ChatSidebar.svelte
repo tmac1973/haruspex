@@ -5,13 +5,14 @@
 	import { autosizeTextarea } from '#lib/utils/autosize.ts';
 	import { isWatchNotification, watchNotificationCommands } from '#lib/shell/backgroundWatch.ts';
 	import AgentsMdBadge from '#lib/components/shell/AgentsMdBadge.svelte';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
 	import { imageDropTarget } from '#lib/utils/imageDrop.ts';
 	import MicButton from '#lib/components/MicButton.svelte';
+	import { shellTarget } from '#lib/audio/conversation/shellTarget.ts';
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
 	import ShellSteps from '#lib/components/shell/ShellSteps.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
@@ -187,6 +188,15 @@
 		});
 	});
 
+	// What was said to a turn that was stopped before it had the words.
+	$effect(() => {
+		if (session.returned.length === 0) return;
+		untrack(() => {
+			composerText = [...session.takeReturned(), composerText].filter((t) => t.trim()).join('\n\n');
+		});
+		void tick().then(autosize);
+	});
+
 	const slashHost: SlashHost = {
 		projectRoot: () => session.slashProjectRoot(),
 		codeMode: () => session.fullAccess,
@@ -329,6 +339,7 @@
 		// to re-fire.
 		void messages.length;
 		void searchSteps.length;
+		void session.waiting.length;
 		void throttledStreamingContent;
 		if (!threadEl) return;
 		queueMicrotask(() => {
@@ -520,6 +531,11 @@
 			{:else if submitting && !session.checkpoint}
 				<ThinkingIndicator />
 			{/if}
+			{#each session.waiting as words, k (k)}
+				<div class="waiting" title="Given to the assistant at its next step.">
+					<ChatMessage message={{ role: 'user', content: words }} />
+				</div>
+			{/each}
 			{#if contextNotice}
 				<div class="context-notice">ⓘ {contextNotice}</div>
 			{/if}
@@ -618,6 +634,7 @@
 				{dictation}
 				contextKey={session.id}
 				surface="shell"
+				conversationTarget={() => shellTarget(session.id)}
 			/>
 			{#if submitting}
 				{#if session.checkpoint}
@@ -805,6 +822,13 @@
 		color: var(--text-secondary);
 		font-style: italic;
 		padding: 8px 4px;
+	}
+
+	.waiting {
+		border: 1px dashed var(--border-strong);
+		border-radius: 6px;
+		padding: 0 6px;
+		opacity: 0.85;
 	}
 
 	.context-notice {

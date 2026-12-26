@@ -72,7 +72,8 @@ import {
 	countSessionCall,
 	flushPrEventsOn,
 	flushWatchNotificationsOn,
-	sendToSession
+	sendToSession,
+	sendUnheard
 } from '#lib/stores/code/turnDriver.ts';
 
 let onConstructedHook: (() => void) | null = null;
@@ -134,6 +135,9 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	readonly checkpointGate = new CheckpointGate((e) => {
 		this.pauseCheckpoint = e;
 	});
+	spoken = false;
+	aloud = false;
+	unheard: SteeringMessage[] = [];
 	coreTurnLive = false;
 	steering = $state<SteeringMessage[]>([]);
 	steeringSent = $state.raw<SteeringMessage[]>([]);
@@ -265,7 +269,17 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	send = (
 		text: string,
 		opts: { images?: string[]; skill?: SkillDoc; remote?: boolean } = {}
-	): Promise<void> => sendToSession(this, text, opts);
+	): Promise<void> => sendToSession(this, text, opts).then(() => {});
+
+	/**
+	 * Send what was said aloud in a conversation. Resolves when its turn has
+	 * ended, or, while one runs, when that one has the words. False when it
+	 * couldn't be sent.
+	 */
+	say = (text: string, interrupts = false): Promise<boolean> =>
+		sendToSession(this, text, { spoken: true, interrupts });
+
+	sendUnheard = (): void => sendUnheard(this);
 
 	continueTurn = (): Promise<void> => this.send(CONTINUE_PROMPT);
 
@@ -399,7 +413,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	rewind = (
 		index: number,
 		opts: { restoreFiles: boolean; overwrite?: string[] }
-	): Promise<RewindReport & { prefill: Prefill | null }> => rewindSession(this, index, opts);
+	): Promise<RewindReport & { prefill: Prefill | null }> =>
+		rewindSession(this, index, opts).finally(this.sendUnheard);
 
 	dispose = async (): Promise<void> => {
 		this.closed = true;

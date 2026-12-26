@@ -56,6 +56,8 @@ export class ChatRun {
 	 * is read aloud. A typed message, a retry and the turn's end clear it.
 	 */
 	spoken = false;
+	/** Core was told so of the turn that runs, or ran last. */
+	aloud = false;
 	currentTurnId: number | null = null;
 	abortController: AbortController | null = null;
 	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
