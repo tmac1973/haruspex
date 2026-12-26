@@ -43,6 +43,20 @@ export async function chatView(notebookId: string): Promise<NotebookChatView> {
 	};
 }
 
+/**
+ * Start a turn on a client's message. Throws when the chat can't take it now,
+ * so that the client keeps the words.
+ */
+async function sendFromClient(notebookId: string, text: string): Promise<{ sent: true }> {
+	await loadNotebookChat(notebookId);
+	const c = getNotebookChat(notebookId);
+	if (c.busy) throw new Error("the notebook's agent is busy; try again when its turn ends");
+	if (!c.loaded) throw new Error(c.error ?? "the notebook's chat could not be opened");
+	// The turn runs on; the client follows it through `notebook-chat` events.
+	void sendNotebookChat(notebookId, text, { remote: true });
+	return { sent: true };
+}
+
 type ArrangeOp = Extract<
 	NotebookOp,
 	{ type: 'notebooks.rename' | 'notebooks.pin' | 'notebooks.trash' }
@@ -130,9 +144,7 @@ export async function dispatchNotebooks(op: NotebookOp): Promise<unknown> {
 		case 'notebooks.chat.get':
 			return chatView(op.notebookId);
 		case 'notebooks.chat.send':
-			// The turn runs on; the client follows it through `notebook-chat` events.
-			void sendNotebookChat(op.notebookId, op.text, { remote: true });
-			return { sent: true };
+			return sendFromClient(op.notebookId, op.text);
 		case 'notebooks.chat.stop':
 			stopNotebookChat(op.notebookId);
 			return { stopped: true };
