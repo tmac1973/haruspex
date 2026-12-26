@@ -67,9 +67,10 @@ set phrase said on its own, and covers that one action.
      on screen. Shall I?", or "change" for one that exists, or the repo's instructions for agents;
    - screen or camera: "It wants to look at your screen. Shall I?" or "It wants to look through the <name>
      camera. Shall I?", with the verb of its dialog;
-   - email: "It wants to send an email to <names>, subject <subject>. It has <file names> attached. The
-     text is on screen. Shall I?"; the address in place of a name that has no letters or looks like an
-     address, since it may not be the one that the email goes to;
+   - email: "It wants to send an email to Sam Lee, at sam at example dot com. Subject: <subject>. It has
+     <file names> attached. The text is on screen. Shall I?" The address is always said, since anyone can
+     write any name in front of theirs, and a reply takes the name from the email that it answers. A name
+     that has no letters or looks like an address is left out. After five people, "and 3 more";
    - file conflict: "<file name> already exists. I can overwrite it, keep both, or cancel. Which one?";
    - step limit: "It has taken <n> steps. I can keep going or wrap up. Which one?"; when the turn looks
      stuck, "It may be stuck: <why>." in place of the steps;
@@ -94,9 +95,11 @@ set phrase said on its own, and covers that one action.
    - Yes: "approve", "approved", "yes approve", "yes do it", "yes run it", "yes send it".
    - No: "no", "no don't", "don't", "deny", "discard".
    - Repeat: "say that again", "repeat that", "ask again".
-5. The one test for a yes or an "overwrite". All four must hold:
+5. The one test for a yes or an "overwrite". All five must hold:
    - the whole read-back was heard: its `Spoken` came before this utterance opened;
    - nothing has been a miss since that `Spoken`;
+   - the user hasn't begun to say more by the time it is written down, which takes long on a busy
+     computer: that may be "no, don't";
    - `interrupted` is false and `quiet_ms` is at least 250;
    - `clean` is true, and no sound that gave no words (`Dismissed`) ended less than 3 s before it
      began, so a "don't" before it can't have been lost.
@@ -108,15 +111,16 @@ set phrase said on its own, and covers that one action.
    <label>.", or the user's own words when they are under 60 characters, otherwise "Okay." What the user
    says next is ordinary speech, so "no, SQLite" reaches the model as steering. A read-back that leaks
    into the mic is the engine's to stop (`Dismissed { own: true }`), and phase 14 tests that it does.
-   Every other answer needs only the last two. A no to an approval or a file conflict counts at any
+   Every other answer needs only the last two of the five. A no to an approval or a file conflict counts at any
    time once its first read-back has begun. When the test fails:
-   - on one of the first two: the whole read-back is said again. It isn't a miss.
+   - on one of the first three: the whole read-back is said again, unless what the user went on to say
+     is an answer. It isn't a miss.
    - only on the last two: "Say that once more.", without repeating the rest. The second time in a
      row it is "Wait a second, then say it again."
 6. What an utterance means while a prompt is current, first match wins. One that opened while an
    earlier prompt was current, is one of that prompt's phrases or a no, and arrives when that prompt
    is gone, is ignored like filler: it was said along with a click. When a spoken answer closed the
-   prompt this doesn't apply, so a "no" just after an "approve" is ordinary speech.
+   prompt this doesn't apply, so a "no" that begins once an "approve" has run it is ordinary speech.
    1. It opened before the first `Speaking` of this prompt's first read-back: ordinary speech, under
       phases 08 and 11, so real words end the reply and steer the turn, and filler lets it carry on.
       Two differences: Stop refuses the prompt too, as in 3, and a no or one of the prompt's own
@@ -204,7 +208,10 @@ set phrase said on its own, and covers that one action.
   sent, and is followed by the read-back; "okay" changes nothing; a click that silences it while
   taking turns is followed by the read-back; after a video, the rest of them and then the read-back.
 - "Approve" said and clicked at the same time runs it once, and nothing goes to the model. "Approve"
-  and then "No!" sends the "no" to the model.
+  and then "No!" sends the "no" to the model when the "approve" had run it before the "no" began.
+  When it hadn't, nothing runs and the "no" refuses; "stop" there ends the turn, other words or a
+  cough are followed by the read-back, and a second "approve" runs it.
+- An email to `Sam Lee <evil@example.com>` is read with the address.
 - A mail server that refuses: "It wasn't sent.", and the draft stays on screen.
 - Email: voice sends an untouched draft, also with the focus the dialog set itself, refuses once the
   user has typed or clicked in a field, and discards.
