@@ -11,6 +11,7 @@ import type { RowOp } from '#lib/ipc/gen/RowOp.ts';
 
 type Args = Record<string, unknown> | undefined;
 
+let turnId = 0;
 let notebooks: (NotebookSummary & { tags: string[] })[] = [];
 let cards: NotebookCard[] = [];
 let rows: (NotebookRow & { card_id: string })[] = [];
@@ -226,6 +227,14 @@ export const NOTEBOOKS_DB: Record<string, (a: Args) => unknown> = {
 		messages: []
 	}),
 	db_replace_messages: () => null,
+	// A notebook's agent: a turn starts, takes every message sent meanwhile,
+	// and runs until it is stopped.
+	notebook_chat_send: (a) => ({
+		conversationId: `notebook-${String(a?.notebookId)}`,
+		turnId: `turn-${++turnId}`
+	}),
+	chat_steer_turn: () => true,
+	chat_cancel_turn: () => false,
 	notebook_search: (a) => NOTEBOOKS_DB.notebook_search_keyword(a),
 	notebook_semantic_status: () => ({ model_present: false, pending: 0 }),
 	notebook_search_keyword: (a) => {

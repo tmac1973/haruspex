@@ -67,6 +67,25 @@ export function documentBlock(file: NotebookFile, text: string): string {
 	return `Attached document: ${file.name} (file: ${file.hash})\n\`\`\`\n${body}\n\`\`\``;
 }
 
+/** A document read into a message. */
+export interface MessageDocument {
+	name: string;
+	block: string;
+}
+
+const DOCUMENT_BLOCK = /Attached document: (.+?) \(file: [0-9a-f]{64}\)\n```[\s\S]*?\n```/g;
+
+/** A message as the chat shows it: a document is its name, without its text. */
+export function withoutDocumentText(content: string): string {
+	return content.replace(DOCUMENT_BLOCK, '📎 $1');
+}
+
+/** Take a message apart again: what was typed, and the documents sent with it. */
+export function splitDocuments(content: string): { text: string; docs: MessageDocument[] } {
+	const docs = [...content.matchAll(DOCUMENT_BLOCK)].map(([block, name]) => ({ name, block }));
+	return { text: content.replace(DOCUMENT_BLOCK, '').trim(), docs };
+}
+
 /** Keep and read a dropped document; returns its message block. */
 export async function attachDocument(path: string): Promise<{ file: NotebookFile; block: string }> {
 	const [file, text] = await Promise.all([api.storeFilePath(path), readDocument(path)]);

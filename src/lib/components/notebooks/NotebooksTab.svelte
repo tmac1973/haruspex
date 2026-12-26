@@ -12,8 +12,13 @@
 	import NotebookChatPanel from '#lib/components/notebooks/NotebookChatPanel.svelte';
 	import PeerNotebooks from '#lib/components/notebooks/PeerNotebooks.svelte';
 	import { PeerNotebookChat } from '#lib/notebooks/backend.svelte.ts';
+	import {
+		getOpenPeerChat,
+		isNotebookChatOpen,
+		setNotebookChatOpen,
+		setOpenPeerChat
+	} from '#lib/notebooks/chatPanel.svelte.ts';
 	import { peerView } from '#lib/peers/store.svelte.ts';
-	import { persistItem } from '#lib/persist.ts';
 	import type { NotebookCard } from '#lib/notebooks/api.ts';
 	import { pickFilesAsCards } from '#lib/notebooks/files.ts';
 	import { canWorkThrough, runbookPrompt } from '#lib/notebooks/runbook.ts';
@@ -42,24 +47,6 @@
 	});
 
 	const open = $derived(getOpenNotebook());
-
-	const CHAT_KEY = 'haruspex.notebookChatOpen';
-	function chatOpenAtStart(): boolean {
-		try {
-			return localStorage.getItem(CHAT_KEY) !== 'false';
-		} catch {
-			return true;
-		}
-	}
-	let chatOpen = $state(chatOpenAtStart());
-	function setChatOpen(open: boolean) {
-		chatOpen = open;
-		try {
-			persistItem(CHAT_KEY, String(open));
-		} catch {
-			// a convenience only
-		}
-	}
 
 	const EXPORTS: [NotebookFormat, string][] = [
 		['pdf', 'PDF'],
@@ -201,19 +188,18 @@
 		el.addEventListener('animationend', () => el.classList.remove('link-flash'), { once: true });
 	}
 
-	/** The open notebook's chat when it's on another computer. */
-	let peerChat = $state<PeerNotebookChat | null>(null);
+	// The open notebook's chat, when it's on another computer.
 	$effect(() => {
 		const be = getOpenBackend();
 		const id = open?.notebook.id;
 		const client = be.peerId ? peerView(be.peerId)?.client : undefined;
-		if (!client || !id) {
-			peerChat = null;
-			return;
-		}
+		if (!client || !id) return;
 		const chat = new PeerNotebookChat(client, id);
-		peerChat = chat;
-		return () => chat.dispose();
+		setOpenPeerChat(chat);
+		return () => {
+			chat.dispose();
+			setOpenPeerChat(null);
+		};
 	});
 
 	/** The card whose History is showing. */
@@ -242,15 +228,19 @@
 				<SourceBadge {card} />
 			{/snippet}
 		</NotebookView>
-		{#if chatOpen}
+		{#if isNotebookChatOpen()}
 			<NotebookChatPanel
 				notebookId={open.notebook.id}
 				title={open.notebook.title}
-				peer={peerChat}
-				onclose={() => setChatOpen(false)}
+				peer={getOpenPeerChat()}
+				onclose={() => setNotebookChatOpen(false)}
 			/>
 		{:else}
-			<button class="chat-tab" onclick={() => setChatOpen(true)} title="Ask about this notebook">
+			<button
+				class="chat-tab"
+				onclick={() => setNotebookChatOpen(true)}
+				title="Ask about this notebook"
+			>
 				«&nbsp;Ask
 			</button>
 		{/if}

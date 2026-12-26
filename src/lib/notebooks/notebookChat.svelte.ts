@@ -6,6 +6,11 @@
  * the notebook's chat or its scratch folder (`chatFolder.ts`), and holds it to
  * Settings → Notebooks → Max steps. The window hosts its own tools for the
  * turn, as Chat does, and the turn keeps going while you look at another tab.
+ *
+ * A message sent while the agent works (`steerNotebookChat`) waits in the
+ * thread until the turn takes it, before its next model call. One that no
+ * call took is the next message, or goes back to the input box when the turn
+ * failed or was stopped.
  */
 import { callRpc } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -24,6 +29,8 @@ import { errMessage } from '#lib/utils/error.ts';
 export interface NotebookChatMessage {
 	role: 'user' | 'assistant';
 	content: string;
+	/** Sent into the running turn, which has not taken it yet. */
+	waiting?: boolean;
 }
 
 interface ChatState {
@@ -38,12 +45,17 @@ interface ChatState {
 	error: string | null;
 	abort: AbortController | null;
 	checkpoint: CheckpointEvent | null;
+	/** Messages a stopped or failed turn never took, for the input box to take back. */
+	returned: string[];
 }
 
 const chats = $state<Record<string, ChatState>>({});
 // Non-reactive per-notebook checkpoint gates (kept outside `$state` proxy).
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const gates = new Map<string, CheckpointGate>();
+/** For each notebook's running turn: true once core has it, false when it ended before that. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const begun = new Map<string, Promise<boolean>>();
 
 function gateFor(notebookId: string): CheckpointGate {
 	let g = gates.get(notebookId);
@@ -66,7 +78,8 @@ function blank(): ChatState {
 		step: null,
 		error: null,
 		abort: null,
-		checkpoint: null
+		checkpoint: null,
+		returned: []
 	};
 }
 
@@ -134,6 +147,115 @@ async function hostNotebookTurn(
 	);
 }
 
+/**
+ * Core saves a turn's answer just after it says that the turn has ended. Wait
+ * for that, so that a message sent at once is saved after the answer.
+ */
+async function answerSaved(conversationId: string, turnId: string): Promise<void> {
+	for (let tries = 0; tries < 40; tries++) {
+		const running = await rpc.chat_turn_running({ conversationId, turnId }).catch(() => false);
+		if (!running) return;
+		await new Promise((r) => setTimeout(r, 25));
+	}
+}
+
+/** Keep words the agent has heard, which core doesn't save. */
+function saveHeard(conversationId: string, texts: string[]): void {
+	void (async () => {
+		for (const content of texts) await dbSaveMessage(conversationId, { role: 'user', content });
+	})().catch((e: unknown) => console.warn('notebook chat: steering was not saved:', errMessage(e)));
+}
+
+const isWaiting = (m: NotebookChatMessage) => m.waiting === true;
+
+/** The turn took the next `count` waiting messages, oldest first. */
+function steeringTaken(s: ChatState, conversationId: string, count: number): void {
+	const taken = s.messages.filter(isWaiting).slice(0, count);
+	s.messages = s.messages.map((m) =>
+		taken.includes(m) ? { role: m.role, content: m.content } : m
+	);
+	saveHeard(
+		conversationId,
+		taken.map((m) => m.content)
+	);
+}
+
+/** Take the messages the turn never took out of the thread, as it ends. */
+function takeWaiting(s: ChatState): string[] {
+	const left = s.messages.filter(isWaiting).map((m) => m.content);
+	if (left.length) s.messages = s.messages.filter((m) => !isWaiting(m));
+	return left;
+}
+
+/** Take what a turn gave back for the input box, clearing it. */
+export function takeReturnedNotebookChat(notebookId: string): string[] {
+	const s = state(notebookId);
+	const back = s.returned;
+	s.returned = [];
+	return back;
+}
+
+/**
+ * Give a message to the notebook's running turn, or send it as a new one when
+ * none runs. At a checkpoint it is the user's guidance to go on. Resolves when
+ * core has answered (for a new message, when its turn has ended); false when
+ * there was nothing to send.
+ */
+export async function steerNotebookChat(notebookId: string, text: string): Promise<boolean> {
+	if (!text.trim()) return false;
+	const s = state(notebookId);
+	if (!s.busy) {
+		await sendNotebookChat(notebookId, text);
+		return true;
+	}
+	if (s.checkpoint && s.conversationId) {
+		s.messages = [...s.messages, { role: 'user', content: text }];
+		saveHeard(s.conversationId, [text]);
+		resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text } });
+		return true;
+	}
+	s.messages = [...s.messages, { role: 'user', content: text, waiting: true }];
+	if (!(await begun.get(notebookId))) return true;
+	// Refused, the turn has just ended in core. Its end is on its way here, and
+	// makes this the next message with any other that still waits.
+	await rpc
+		.chat_steer_turn({ conversationId: `notebook-${notebookId}`, message: text })
+		.catch((e: unknown) => {
+			console.warn('notebook chat: steering was not delivered:', errMessage(e));
+		});
+	return true;
+}
+
+/** Run one turn in core: its answer, once core has it. */
+async function runCoreTurn(
+	s: ChatState,
+	signal: AbortSignal,
+	send: Parameters<typeof rpc.notebook_chat_send>[0],
+	begin: (inCore: boolean) => void
+): Promise<string> {
+	const conversationId = `notebook-${send.notebookId}`;
+	let turnId = '';
+	const answer = await awaitCoreTurn({
+		sessionId: conversationId,
+		signal,
+		startTurn: async () => {
+			turnId = (await rpc.notebook_chat_send(send)).turnId;
+			begin(true);
+			return turnId;
+		},
+		cancelTurn: () => rpc.chat_cancel_turn({ conversationId }),
+		onDelta: (full) => {
+			s.streaming = full;
+		},
+		onStep: (label) => {
+			s.step = label;
+		},
+		onSteeringTaken: (count) => steeringTaken(s, conversationId, count)
+	});
+	if (s.messages.some(isWaiting)) await answerSaved(conversationId, turnId);
+	return answer.trim() || '(No answer.)';
+}
+
 /** Send a message in a notebook's chat and run the turn. */
 export async function sendNotebookChat(
 	notebookId: string,
@@ -153,6 +275,8 @@ export async function sendNotebookChat(
 	s.streaming = '';
 	s.step = null;
 	s.messages = [...s.messages, { role: 'user', content: text }];
+	let begin: (inCore: boolean) => void = () => {};
+	begun.set(notebookId, new Promise((r) => (begin = r)));
 
 	const unregisterCheckpoint = opts?.remote
 		? () => {}
@@ -160,31 +284,18 @@ export async function sendNotebookChat(
 				gateFor(notebookId).prompt(event, abort.signal, withdrawn)
 			);
 	let hosted: HostedTurn | null = null;
+	let answered = false;
 	try {
 		hosted = await hostNotebookTurn(conversationId, notebookId, s.messages);
-		const desktop = hosted.desktop;
-		const streamed = await awaitCoreTurn({
-			sessionId: `notebook-${notebookId}`,
-			signal: abort.signal,
-			startTurn: async () => {
-				const ack = await rpc.notebook_chat_send({
-					notebookId,
-					content: text,
-					desktop,
-					remote: opts?.remote ?? null
-				});
-				return ack.turnId;
-			},
-			cancelTurn: () => rpc.chat_cancel_turn({ conversationId: `notebook-${notebookId}` }),
-			onDelta: (full) => {
-				s.streaming = full;
-			},
-			onStep: (label) => {
-				s.step = label;
-			}
-		});
-		const answer = streamed.trim() || '(No answer.)';
+		const message = {
+			notebookId,
+			content: text,
+			desktop: hosted.desktop,
+			remote: opts?.remote ?? null
+		};
+		const answer = await runCoreTurn(s, abort.signal, message, begin);
 		s.messages = [...s.messages, { role: 'assistant', content: answer }];
+		answered = !abort.signal.aborted;
 	} catch (e) {
 		const aborted = abort.signal.aborted;
 		if (!aborted) console.warn('notebook chat turn failed', e);
@@ -203,8 +314,23 @@ export async function sendNotebookChat(
 		s.streaming = '';
 		s.step = null;
 		s.abort = null;
+		begin(false);
+		begun.delete(notebookId);
 		emitNotebookChanged(notebookId);
 	}
+	passOnWaiting(s, notebookId, answered);
+}
+
+/**
+ * What the ended turn never took: the next message, or back to the input box
+ * when the turn failed or was stopped. Core takes no more words once it has
+ * started a turn's last model call, so most of what is sent while an answer
+ * is written comes here.
+ */
+function passOnWaiting(s: ChatState, notebookId: string, answered: boolean): void {
+	const left = takeWaiting(s);
+	if (!answered) s.returned = [...s.returned, ...left];
+	else if (left.length) void sendNotebookChat(notebookId, left.join('\n\n'));
 }
 
 /** Resolve an active mid-turn checkpoint on a notebook's chat turn. */
