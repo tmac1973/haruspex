@@ -9,8 +9,8 @@
 //! `CoreEvent::CodeSessionRenamed`.
 //!
 //! The call queues for an inference slot like any turn, so it waits behind
-//! running turns instead of racing them. No tools, a few tokens, reasoning
-//! off.
+//! running turns instead of racing them. No tools, and reasoning off where
+//! the model can turn it off.
 
 use std::sync::Arc;
 
@@ -26,8 +26,10 @@ use crate::tools::HeadlessInteractionDelegate;
 
 /// Longest title, generated or taken from the message.
 pub const TITLE_MAX: usize = 60;
-/// Room for six words, with a little to spare.
-const TITLE_TOKENS: u32 = 48;
+/// Room for six words, and for the thinking of a model that can't stop it:
+/// one took up to 2,513 tokens over a title. A model that answers at once
+/// ends long before.
+const TITLE_TOKENS: u32 = 4096;
 /// How much of the first message the model is shown.
 const MESSAGE_MAX: usize = 2000;
 
@@ -132,7 +134,7 @@ pub async fn name_session(
     cfg.thinking_enabled = false;
     cfg.scope = Some(scope.clone());
     cfg.max_iterations = Some(1);
-    cfg.max_response_tokens = TITLE_TOKENS;
+    cfg.max_response_tokens = TITLE_TOKENS.min((cfg.descriptor.context_size / 2).max(1));
     cfg.override_tools = Some(Vec::new());
     cfg.record_only_tools = true;
     let reply = core

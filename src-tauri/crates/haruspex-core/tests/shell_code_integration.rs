@@ -24,7 +24,9 @@ use haruspex_core::tools::{
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
-use common::sse::{spawn_scripted_llm, spawn_scripted_llm_async, sse_text, sse_tool};
+use common::sse::{
+    spawn_scripted_llm, spawn_scripted_llm_async, sse_stream, sse_text, sse_tool, text_delta, usage,
+};
 
 fn mock_descriptor(base_url: String) -> BackendDescriptor {
     BackendDescriptor {
@@ -1465,10 +1467,23 @@ async fn background_is_refused_outside_a_code_session() {
 /// Send one turn in a new session, naming it from `name_from`, and return
 /// the events core sent until it named the session or gave up waiting.
 async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String, Vec<String>) {
-    let (base_url, _recorded) = spawn_scripted_llm(|_, req| {
+    name_a_session_with(title_before, name_from, |_| {
+        sse_text("Title: \"Fix the build.\"")
+    })
+    .await
+}
+
+/// [`name_a_session`] on a model that answers the naming call with whatever
+/// `title_reply` returns for its request.
+async fn name_a_session_with(
+    title_before: &str,
+    name_from: Option<&str>,
+    title_reply: impl Fn(&Value) -> String + Send + Sync + 'static,
+) -> (String, Vec<String>) {
+    let (base_url, _recorded) = spawn_scripted_llm(move |_, req| {
         let system = req["messages"][0]["content"].as_str().unwrap_or_default();
         if system.starts_with("You name coding sessions") {
-            sse_text("Title: \"Fix the build.\"")
+            title_reply(req)
         } else {
             sse_text("Done.")
         }
@@ -1558,6 +1573,25 @@ async fn core_names_a_code_session_after_its_first_turn() {
     let (title, renamed) = name_a_session("", None).await;
     assert_eq!(title, "");
     assert!(renamed.is_empty());
+}
+
+/// A model that can't stop thinking spends the naming call's room on it
+/// first: a real one took up to 2,513 tokens over a title.
+#[tokio::test]
+async fn a_model_that_always_thinks_still_names_the_session() {
+    const THINKS: u64 = 2_600;
+    let (title, renamed) = name_a_session_with("", Some("fix the build"), |req| {
+        let room = req["max_tokens"].as_u64().unwrap();
+        let thought = json!({ "reasoning_content": "The build fails, so..." });
+        if room < THINKS {
+            return sse_stream(&[thought], "length", Some(usage(20, room)));
+        }
+        let deltas = [thought, text_delta("Repair the broken build")];
+        sse_stream(&deltas, "stop", Some(usage(20, THINKS)))
+    })
+    .await;
+    assert_eq!(title, "Repair the broken build");
+    assert_eq!(renamed, vec!["Repair the broken build".to_string()]);
 }
 
 /// A Code turn that may not run commands (a server user who isn't an

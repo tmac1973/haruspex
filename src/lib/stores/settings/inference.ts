@@ -135,10 +135,11 @@ export function getChatTemplateKwargs(
 	const on = thinkingOverride ?? thinking;
 	const kwargs: Record<string, unknown> = { [mode.kwarg]: on };
 	// Effort lives inside the template's thinking branch — with reasoning off
-	// there is no block for it to shape, so sending it would be noise.
+	// there is no block for it to shape. Except the level `none`: some templates
+	// ignore the kwarg above and stop thinking only at that (Hy4.1).
 	const caps = descriptor.reasoningEffort;
-	if (on && caps?.transport === 'template-kwarg' && caps.kwarg) {
-		const effort = resolveEffort(caps, effortOverride ?? modelEffort);
+	if (caps?.transport === 'template-kwarg' && caps.kwarg) {
+		const effort = resolveEffort(caps, on ? (effortOverride ?? modelEffort) : 'none');
 		if (effort !== null) kwargs[caps.kwarg] = effort;
 	}
 	return kwargs;

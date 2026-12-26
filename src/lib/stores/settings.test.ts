@@ -480,6 +480,9 @@ describe('reasoning effort', () => {
 		updateSettings({ thinkingEnabled: true, reasoningEffort: null });
 	});
 
+	// The levels a server reported would reach the other suites.
+	afterEach(() => updateInferenceBackend({ mode: 'local', remoteReasoning: null }));
+
 	it('sends effort alongside the thinking kwarg, in one object', () => {
 		updateSettings({ reasoningEffort: 'medium' });
 		expect(kwargs()).toEqual({ enable_thinking: true, reasoning_effort: 'medium' });
@@ -501,6 +504,26 @@ describe('reasoning effort', () => {
 		expect(kwargs(false)).toEqual({ enable_thinking: false });
 		updateSettings({ thinkingEnabled: false });
 		expect(kwargs()).toEqual({ enable_thinking: false });
+	});
+
+	it('sends the level none with reasoning off, for a model that lists it', () => {
+		// Hy4.1's template ignores enable_thinking and stops only at `none`.
+		updateInferenceBackend({
+			mode: 'remote',
+			remoteBaseUrl: 'http://toolchest:3000',
+			remoteModelId: 'hy4.1-flash',
+			remoteBackendKind: 'llama-toolchest',
+			remoteReasoning: {
+				supported: true,
+				default_enabled: true,
+				toggle: 'chat_template_kwargs',
+				kwarg: 'enable_thinking',
+				effort_levels: ['none', 'minimal', 'high']
+			}
+		});
+		updateSettings({ reasoningEffort: 'high' });
+		expect(kwargs(false)).toEqual({ enable_thinking: false, reasoning_effort: 'none' });
+		expect(kwargs(true)).toEqual({ enable_thinking: true, reasoning_effort: 'high' });
 	});
 
 	it('lets a per-turn override outrank the global selection', () => {
