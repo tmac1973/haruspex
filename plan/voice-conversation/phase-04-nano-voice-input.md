@@ -77,7 +77,8 @@ as "Não.".
    message `<|verbatim|><|en|>` with the language, unless it is to be detected. That is what
    `/v1/audio/transcriptions` sends underneath, and unlike it, it can give `logprobs`: up to 9 tokens
    that are less than 8 times as likely as "no words" are "", since Nano writes "Yeah." and "Thank
-   you." for coughs. `speechLanguage` goes only to Nano. A chosen large-v3-turbo
+   you." for coughs. "No words" is an end, or a blank and then an end. Chinese and Japanese phrases
+   begin with that blank too, so there the token after it decides. `speechLanguage` goes only to Nano. A chosen large-v3-turbo
    is asked with `language=auto`. Today only a browser's recording is: the desktop names no language, so
    whisper-server assumes English, and a French sentence comes back as wrong English.
 8. Settings → Audio → **Speech model** offers "Cohere Nano (14 languages)" and "Whisper large-v3-turbo

@@ -47,7 +47,9 @@ const TRY_AGAIN: Duration = Duration::from_secs(600);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 /// Nano writes a word or two for a cough or a sneeze. For so few tokens it has
 /// to be this much surer of them than of "no words". Of 424 such sounds, 142
-/// gave words without this and 70 with it; of 380 short words, 4 were lost.
+/// gave words without this and 70 with it, when English was named. Of 180 short
+/// phrases in 14 languages that it heard right, 7 were lost, and with no
+/// language named 7 of 148.
 const NEARLY: f32 = 8.0;
 /// "Go, go, go, go!" and the token that ends it.
 const FEW_TOKENS: usize = 9;
@@ -767,7 +769,7 @@ async fn ask(nano: &Running, wav: Vec<u8>, language: Option<&str>) -> Result<Str
     let Some(choice) = answer.choices.into_iter().next() else {
         return Err(Failed::Refused("Cohere Nano's answer is empty.".into()));
     };
-    if choice.logprobs.is_some_and(|l| l.are_a_guess()) {
+    if choice.logprobs.is_some_and(|l| l.are_a_guess(language)) {
         return Ok(String::new());
     }
     Ok(choice.message.content.unwrap_or_default())
@@ -804,17 +806,45 @@ struct Token {
     top_logprobs: Vec<Token>,
 }
 
+impl Token {
+    /// How likely those of the tokens it could have been were that `are` so.
+    fn others(&self, are: impl Fn(&Token) -> bool) -> f32 {
+        let alike = self.top_logprobs.iter().filter(|t| are(t));
+        alike.map(|t| t.logprob.exp()).sum()
+    }
+
+    fn is_blank(&self) -> bool {
+        self.token.trim().is_empty()
+    }
+
+    /// Whether the writing stops here.
+    fn is_end(&self) -> bool {
+        self.token.is_empty()
+    }
+}
+
 impl Tokens {
     /// Whether these few words are what Nano makes of a cough: "no words" was
-    /// nearly as likely.
-    fn are_a_guess(&self) -> bool {
+    /// nearly as likely. It writes "no words" as an end, or as a blank and then
+    /// an end.
+    fn are_a_guess(&self, language: Option<&str>) -> bool {
         let Some(first) = self.content.first() else {
             return false;
         };
-        let none = first.top_logprobs.iter();
-        let none = none.filter(|t| t.token.trim().is_empty());
-        let none: f32 = none.map(|t| t.logprob.exp()).sum();
-        self.content.len() <= FEW_TOKENS && none * NEARLY >= first.logprob.exp()
+        let (word, none) = match self.content.get(1) {
+            // Most Chinese and many Japanese phrases begin with a blank too, so
+            // what follows it tells whether there were words.
+            Some(second) if first.is_blank() && !second.is_blank() => {
+                (second, second.others(Token::is_end))
+            }
+            // So a blank instead of a word in their writing may have begun
+            // other words. But when Japanese is named, it is mostly a cough.
+            _ if first.token.contains(unspaced) && language != Some("ja") => {
+                (first, first.others(Token::is_end))
+            }
+            _ => (first, first.others(Token::is_blank)),
+        };
+        self.content.len() <= FEW_TOKENS && none * NEARLY >= word.logprob.exp()
     }
 }
 
@@ -833,10 +863,14 @@ fn wav_of(samples: &[f32]) -> Vec<u8> {
     crate::wav::wav_from_pcm16(&pcm, RATE)
 }
 
+/// Chinese and Japanese characters, which have no spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+}
+
 /// Pieces of speech as one line. Chinese and Japanese put no space between
 /// sentences.
 fn joined<'a>(pieces: impl Iterator<Item = &'a str>) -> String {
-    let unspaced = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
     let mut line = String::new();
     for piece in pieces.map(str::trim).filter(|p| !p.is_empty()) {
         if line.chars().last().is_some_and(|c| !unspaced(c)) {

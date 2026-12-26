@@ -243,11 +243,17 @@ async fn a_word_that_nano_only_guesses_is_nothing() {
     assert_eq!(rig.languages().len(), 1);
 }
 
+fn guessed(answer: serde_json::Value, language: Option<&str>) -> bool {
+    let mut answer: Answer = serde_json::from_value(answer).unwrap();
+    let tokens = answer.choices.remove(0).logprobs.unwrap();
+    tokens.are_a_guess(language)
+}
+
 #[test]
 fn only_a_few_unlikely_words_are_a_guess() {
     let guess = |none, tokens: &[(&str, f32)]| {
-        let mut answer: Answer = serde_json::from_value(answer(none, tokens)).unwrap();
-        answer.choices.remove(0).logprobs.unwrap().are_a_guess()
+        let answer = answer(none, tokens);
+        guessed(answer, Some("en"))
     };
     // As Nano answered sneezes, a "Yeah." that somebody said, and nothing.
     let yeah = [(" Yeah", 0.39), (".", 0.9), ("", 1.0)];
@@ -266,7 +272,56 @@ fn only_a_few_unlikely_words_are_a_guess() {
     let long = [(" No", 0.3); 10];
     assert!(!guess(0.3, &long));
     let silent: Tokens = serde_json::from_str(r#"{ "content": [] }"#).unwrap();
-    assert!(!silent.are_a_guess());
+    assert!(!silent.are_a_guess(None));
+}
+
+/// As Nano answered recordings in Chinese and Japanese, and coughs.
+#[test]
+fn a_phrase_that_begins_with_a_blank_is_judged_by_what_follows_it() {
+    // The blank, the word behind it, and an end in the place of that word.
+    let phrase = |blank: f32, word: (&str, f32), end: f32| {
+        let mut said = answer(blank, &[(" ", blank), word, ("。", 0.9), ("", 1.0)]);
+        let second = &mut said["choices"][0]["logprobs"]["content"][1];
+        let others = [
+            serde_json::json!({ "token": second["token"], "logprob": second["logprob"] }),
+            serde_json::json!({ "token": "", "logprob": end.ln() }),
+        ];
+        second["top_logprobs"] = others.into_iter().collect();
+        said
+    };
+    for language in [Some("zh"), Some("ja"), None] {
+        assert!(!guessed(phrase(1.0, ("北京", 0.99), 1e-6), language));
+        assert!(!guessed(phrase(0.89, ("東京", 0.98), 1e-6), language));
+        assert!(!guessed(phrase(0.98, ("不是", 0.58), 0.004), language));
+        // A phrase it wasn't sure of, and a cough.
+        assert!(guessed(phrase(0.97, ("啊", 0.63), 0.13), language));
+        assert!(guessed(phrase(0.61, ("ふ", 0.41), 0.16), language));
+        // Nothing but blanks.
+        assert!(guessed(answer(0.9, &[(" ", 0.9), ("", 1.0)]), language));
+    }
+}
+
+#[test]
+fn beside_a_chinese_or_japanese_word_a_blank_may_begin_other_words() {
+    let un = || answer(0.10, &[(" う", 0.68), ("ん", 0.9), ("。", 0.9), ("", 1.0)]);
+    let i_agree = || {
+        answer(
+            0.21,
+            &[(" 我", 0.79), ("同意", 0.9), ("。", 0.9), ("", 1.0)],
+        )
+    };
+    assert!(!guessed(un(), None));
+    assert!(!guessed(i_agree(), None));
+    assert!(!guessed(i_agree(), Some("zh")));
+    // Coughs are often written down as "うん。" when Japanese is named.
+    assert!(guessed(un(), Some("ja")));
+    // An end is "no words" in any language.
+    let mut ends = un();
+    ends["choices"][0]["logprobs"]["content"][0]["top_logprobs"][1]["token"] = "".into();
+    assert!(guessed(ends, None));
+    // In other writing a blank begins nothing.
+    let oh = || answer(0.10, &[(" Oh", 0.68), (".", 0.9), ("", 1.0)]);
+    assert!(guessed(oh(), None) && guessed(oh(), Some("en")));
 }
 
 #[tokio::test]
