@@ -1,5 +1,5 @@
 import type { BackendOverride, ChatMessage } from '#lib/api.ts';
-import type { SearchStep, SteeringMessage } from '#lib/agent/turnTypes.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { compactCodeThread } from '#lib/code/compaction.ts';
@@ -17,6 +17,7 @@ import {
 } from '#lib/code/checkpoints.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { leaveSteering } from '#lib/stores/code/steering.ts';
 import { mergeStored, turnHoldsThread } from '#lib/stores/code/sync.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
 
@@ -58,8 +59,8 @@ export async function rewindSession(
 		);
 	} finally {
 		host.rewinding = false;
-		// No turn ran meanwhile to take what was sent: it goes back to the input.
-		handBackSteering(host, host.steering);
+		// No turn ran meanwhile to take what was sent.
+		leaveSteering(host, host.steering);
 		host.steering = [];
 	}
 	const cut = cutThread(host.snapshot(), at);
@@ -150,13 +151,6 @@ export function checkpointSession(host: CodeSessionHost, added: ChatMessage[]): 
 	});
 }
 
-function handBackSteering(host: CodeSessionHost, steers: SteeringMessage[]): void {
-	for (const m of steers) {
-		if (m.text) host.returnedSteering = [...host.returnedSteering, m.text];
-		if (m.images?.length) host.returnedImages = [...host.returnedImages, ...m.images];
-	}
-}
-
 /** `/compact`: summarise older turns immediately without a follow-up turn. */
 export async function compactSessionNow(
 	host: CodeSessionHost,
@@ -215,8 +209,9 @@ export async function compactSessionNow(
 		host.abortController = null;
 		host.ticket = null;
 		host.status = 'idle';
-		handBackSteering(host, host.steering);
+		leaveSteering(host, host.steering, abort.signal.aborted);
 		host.steering = [];
+		host.sendUnheard();
 		queueMicrotask(() => void host.flushWatchNotifications());
 	}
 }

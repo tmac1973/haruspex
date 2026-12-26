@@ -1,3 +1,6 @@
+/** Why there is no conversation with what runs on another computer. */
+export const ELSEWHERE = "Conversation works with this computer's sessions.";
+
 /**
  * Where a spoken conversation's words go and whose replies it speaks: one
  * stored chat or session. It works on the store and not on a mounted composer,
@@ -5,7 +8,7 @@
  */
 export interface ConversationTarget {
 	/** The tab it is in. */
-	readonly surface: 'chat';
+	readonly surface: 'chat' | 'shell' | 'code' | 'notebook';
 	/** Its id within the surface, which stays the same. */
 	readonly key: string;
 	/** Its id in core's turn events. Asked for on each event, since it can change. */
@@ -20,6 +23,14 @@ export interface ConversationTarget {
 	 * the event that ends the turn comes.
 	 */
 	spoken(): boolean;
+	/**
+	 * The turn that runs opened with words said aloud, so core was told to write
+	 * its reply to be heard. Not so for a typed message that speech steers, or a
+	 * turn that the session started by itself.
+	 */
+	aloud(): boolean;
+	/** Why nothing can be sent there now, as its composer says it, or null. */
+	blocked(): string | null;
 	/**
 	 * Send what was said: a new message, or steering while a turn runs. A new
 	 * message resolves when its turn has ended; steering, when core has it.

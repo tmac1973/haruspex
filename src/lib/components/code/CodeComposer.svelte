@@ -8,6 +8,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import MicButton from '#lib/components/MicButton.svelte';
+	import { codeTarget } from '#lib/audio/conversation/codeTarget.ts';
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
 	import SlashMenu from '#lib/components/SlashMenu.svelte';
 	import ScreenCaptureButton from '#lib/components/ScreenCaptureButton.svelte';
@@ -232,6 +233,8 @@
 			{dictation}
 			contextKey={session.id}
 			surface="code"
+			conversationTarget={() => codeTarget(session.id)}
+			elsewhere={!!session.peer}
 		/>
 	{/if}
 	{#if busy}

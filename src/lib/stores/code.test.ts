@@ -1462,6 +1462,20 @@ describe('rewind to here', () => {
 		expect(s.takePrefill()).toEqual({ text: 'second question', images: [] });
 	});
 
+	it('sends what was said aloud meanwhile, on the thread as it is after', async () => {
+		const s = await twoTurns();
+		const real = vi.mocked(invoke).getMockImplementation()!;
+		vi.mocked(invoke).mockImplementation(async (cmd, args, options) => {
+			if (cmd === 'code_checkpoint_rewind') expect(await s.say('try it with a map')).toBe(true);
+			return real(cmd, args, options);
+		});
+		await s.rewind(1, { restoreFiles: true });
+		vi.mocked(invoke).mockImplementation(real);
+		await vi.waitFor(() => expect(s.messages).toHaveLength(4));
+		expect(s.messages[2]).toEqual({ role: 'user', content: 'try it with a map' });
+		await vi.waitFor(() => expect(s.busy).toBe(false));
+	});
+
 	it("saves each turn's files under where the turn began", async () => {
 		const s = await newSession('/proj');
 		await s.send('first');
@@ -1964,6 +1978,28 @@ describe('a long Code session', () => {
 		expect(s.compaction).toBeNull();
 		expect(s.status).toBe('idle');
 		await vi.waitFor(() => expect(s.takeReturnedSteering()).toEqual(['typed while summarising']));
+	});
+
+	it('sends what was said aloud while it summarised, unless the user stopped that', async () => {
+		for (const stopped of [false, true]) {
+			const s = await newSession('/proj');
+			turns.mockImplementation(answers('x'.repeat(3000)));
+			await s.send('one');
+			await s.send('two');
+			mocks.chatCompletion.mockReset().mockImplementation(async () => {
+				await s.send('typed');
+				await s.say('and now the tests');
+				if (stopped) s.stop();
+				return { content: 'Short so far.' };
+			});
+			await s.compactNow();
+			await vi.waitFor(() => expect(s.status).toBe('idle'));
+			const asked = s.messages.filter((m) => m.role === 'user').map((m) => m.content);
+			expect(asked.slice(2)).toEqual(stopped ? [] : ['and now the tests']);
+			expect(s.takeReturnedSteering()).toEqual(
+				stopped ? ['typed', 'and now the tests'] : ['typed']
+			);
+		}
 	});
 
 	it('runs the turn as before when the summary fails', async () => {

@@ -7,31 +7,45 @@ The same conversation in the Shell sidebar, Code sessions and the notebook chat,
 during a turn steering it everywhere.
 
 ## Files touched
-- `src/lib/audio/conversation/codeTarget.ts`, `shellTarget.ts`, `notebookTarget.ts`, and tests.
-- `src/lib/stores/shell.svelte.ts`: `steer(text)`, `spoken`, `coreSessionId`.
-- `src/lib/stores/code/turnDriver.ts`, `coreDriver.ts`, `types.ts`: carry `spoken`.
+- `src/lib/audio/conversation/codeTarget.ts`, `shellTarget.ts`, `notebookTarget.ts`, and tests;
+  `tabTarget.ts` (what a tab's conversation talks to, for the key).
+- `src/lib/audio/conversation/target.ts`: `surface`, `aloud()`, `blocked()`.
+- `src/lib/stores/shell.svelte.ts`: `say(text)`, `spoken`, `aloud`, `coreSessionId`.
+- `src/lib/stores/code/turnDriver.ts`, `coreDriver.ts`, `types.ts`, `steering.ts`: carry `spoken`,
+  and what becomes of words no turn took.
 - `src/lib/notebooks/notebookChat.svelte.ts`: carry `spoken`.
 - `src/lib/components/code/CodeComposer.svelte`, `notebooks/NotebookChatPanel.svelte`,
   `shell/ChatSidebar.svelte`: pass a target to `MicButton`.
 - `src/routes/+layout.svelte`: `Ctrl+Shift+F2` in each tab.
+- `src/routes/shell/[id]/+page.svelte`, `code/[id]/+page.svelte`: the conversation's sign.
 
 ## Steps
 1. Core session ids, for phase 07's events: the Code session's id; `notebook-<id>`; and for Shell
    `String(boundSessionId ?? 'shell-' + name)`, now a getter the turn uses as well.
-2. Shell: `steer(text)` calls `rpc.shell_steer_turn` and adds to `liveSteering`, which already
-   shows and saves. Refused means the turn has ended, so send it as a new message. Only the
-   conversation calls it: typing and dictating in the sidebar stay as they are.
-3. Code: `send(text, { spoken: true })`. `sendToSession` already steers.
-4. Notebook: `sendNotebookChat(id, text, { spoken: true })`, or phase 09's steering when busy.
+2. Shell: `say(text)` sends a message, or calls `rpc.shell_steer_turn` while a turn runs. The words
+   wait at the end of the thread, and go in it when the turn takes them (`steeringTaken`), as
+   checkpoint guidance does. Only the conversation calls it: typing and dictating in the sidebar
+   stay as they are.
+3. Code: `say(text)`, which is `sendToSession` with `spoken: true`. It already steers.
+4. Notebook: phase 09's `steerNotebookChat(id, text, { spoken: true })`, which sends a new message
+   when no turn runs.
+
+   In all three, core can accept words that no model call takes: a turn takes none once its last
+   call has started. Words said aloud that a turn never took, or that core refused, are the next
+   message, after a failed turn too. After Stop they go back to the input box.
 5. A Code session or Shell tab whose folder is missing, or which is closed, refuses to start with the
    composer's own reason. Closing it during a conversation ends the conversation.
 6. When a background command finishes and the session starts a turn by itself, speak that reply
    if the last message from the user was spoken: in `short`, or in `all` when whole replies are read
-   (phase 07).
+   (phase 07). The target's `aloud()` says whether the turn that runs was opened by speech, so
+   that core was told to write its reply to be heard.
 7. For a session, chat or notebook on another computer (`peer`), the menu item is disabled:
    `title` "Conversation works with this computer's sessions."
 8. In a detached Code or Shell window the conversation belongs to that window. Starting a second
-   one elsewhere gives phase 05's "in use" message.
+   one elsewhere gives phase 05's "in use" message. That window has no header, so its bar shows
+   the conversation's sign: the Shell sidebar can be hidden while the microphone is on.
+9. `Ctrl+Shift+F2` opens the notebook's chat or the Shell sidebar first when it is hidden. Where a
+   tab has nothing to talk to, a toast says so.
 
 ## Build gate
 `npm run check`, `lint`, `format:check`, `test`, `npm run e2e:ui`. The PR gets the `no-docs`

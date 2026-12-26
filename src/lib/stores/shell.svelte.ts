@@ -104,6 +104,9 @@ export interface ShellSubmission {
 	images?: string[];
 }
 
+/** Why the assistant takes no message before the tab's terminal has started. */
+export const SHELL_NOT_READY = 'Shell session not ready yet.';
+
 export interface ActiveShellSession {
 	sessionId: number;
 	context: ShellSessionContext;
@@ -266,6 +269,19 @@ export class ShellSession {
 	// Per-session reasoning override (the sidebar Think toggle), seeded at
 	// construction from the model's own choice, then Model defaults.
 	thinkingEnabled = $state(turnReasoning(resolveBackendDescriptor()).thinking);
+	/** The user's last message was said aloud in a conversation, so replies are spoken. */
+	spoken = false;
+	/** The turn that runs opened with such a message, so its reply is written to be heard. */
+	aloud = false;
+	/** What was said during the turn, until the turn takes it (`say`). */
+	waiting = $state.raw<string[]>([]);
+	/** What was said and never taken by a turn that the user stopped, for the input box. */
+	returned = $state.raw<string[]>([]);
+	/** Settles for the turn that runs: true once core has it, false if it ended before that. */
+	private begun = Promise.resolve(false);
+	private begin: (inCore: boolean) => void = () => {};
+	/** What core knows the turn that runs as. */
+	private runningAs: string | null = null;
 	private abortController: AbortController | null = null;
 	/** The turn core has run for the latest message, once it has started one. */
 	private coreTurn: ShellCoreTurn | null = null;
@@ -359,6 +375,11 @@ export class ShellSession {
 
 	get boundSessionId(): number | null {
 		return this.activeSession?.sessionId ?? null;
+	}
+
+	/** What core knows this tab's turns by. A turn keeps its own when the terminal is restarted. */
+	get coreSessionId(): string {
+		return this.runningAs ?? String(this.boundSessionId ?? `shell-${this.name}`);
 	}
 
 	/**
@@ -544,6 +565,7 @@ export class ShellSession {
 
 	/** Resolve an active mid-turn step-limit or stuckness checkpoint. */
 	resolveCheckpoint = (decision: CheckpointDecision): void => {
+		if (decision.action !== 'wrap_up' && decision.steering) this.spoken = false;
 		this.checkpointGate.resolve(decision);
 	};
 
@@ -600,7 +622,7 @@ export class ShellSession {
 		if (this.isSubmitting) return null;
 		const session = this.activeSession;
 		if (!session) {
-			this.lastError = 'Shell session not ready yet.';
+			this.lastError = SHELL_NOT_READY;
 			return null;
 		}
 		const live = await this.fetchLiveContext();
@@ -643,12 +665,15 @@ export class ShellSession {
 		text: string,
 		images: string[] = [],
 		/** A skill the user ran with `/name`, sent ahead of what they typed. */
-		skill?: SkillDoc
-	): Promise<void> => {
+		skill?: SkillDoc,
+		/** It was said aloud in a conversation. */
+		spoken = false
+	): Promise<boolean> => {
 		const trimmed = text.trim();
-		if (!trimmed && images.length === 0) return;
+		if (!trimmed && images.length === 0) return false;
 		const pre = await this.prepareSubmit();
-		if (!pre) return;
+		if (!pre) return false;
+		this.spoken = spoken;
 		const { session, live, limit } = pre;
 		// Only attach *completed* commands that finished since our last attach —
 		// anything older is already in the chat history, so re-sending it just
@@ -671,15 +696,70 @@ export class ShellSession {
 		const maxBytesPerCapture = Math.max(0, getSettings().shellMaxBytesPerCapture);
 		const request = skill ? renderSlashMessage(skill, trimmed) : trimmed;
 		const body = `${formatRecentCommands(recent, maxBytesPerCapture)}${request}`;
-
-		await this.submitShell({
+		const payload: ShellSubmission = {
 			body,
 			sessionContext: session.context,
 			currentCwd: live.currentCwd,
 			recentHistory: live.recentHistory,
 			nestedSession: live.nestedSession,
 			images
-		});
+		};
+		return this.submitShell(payload, spoken);
+	};
+
+	/**
+	 * Send what was said aloud in a conversation. While a turn runs it is for
+	 * that turn's next model call, and what no call takes is the next message.
+	 * Resolves when the new turn has ended, or when core has the words. False
+	 * when it couldn't be sent.
+	 */
+	say = async (text: string): Promise<boolean> => {
+		const words = text.trim();
+		if (!words) return false;
+		if (!this.isSubmitting && (await this.submitChatMessage(words, [], undefined, true)))
+			return true;
+		// Not sent: another message got in first, or there is no terminal.
+		if (!this.isSubmitting) return false;
+		this.spoken = true;
+		if (this.checkpoint) {
+			this.checkpointGate.resolve({ action: 'continue', steering: { text: words } });
+			return true;
+		}
+		this.waiting = [...this.waiting, words];
+		if (!(await this.begun)) return true;
+		// Refused, the turn has just ended in core. Its end is on its way here,
+		// and makes this the next message.
+		await rpc
+			.shell_steer_turn({ sessionId: this.coreSessionId, message: words })
+			.catch((e: unknown) => console.warn('shell: steering was not delivered:', errMessage(e)));
+		return true;
+	};
+
+	/** What the ended turn never took: the next message, or back to the box after Stop. */
+	private passOnWaiting(stopped: boolean): void {
+		const left = this.waiting;
+		this.waiting = [];
+		if (left.length === 0) return;
+		const giveBack = () => (this.returned = [...this.returned, ...left]);
+		if (stopped) {
+			giveBack();
+			return;
+		}
+		void this.say(left.join('\n\n'))
+			.catch((e: unknown) => {
+				console.warn('shell: spoken words were not sent:', errMessage(e));
+				return false;
+			})
+			.then((sent) => {
+				if (!sent) giveBack();
+			});
+	}
+
+	/** Take what was given back for the input box, clearing it. */
+	takeReturned = (): string[] => {
+		const back = this.returned;
+		this.returned = [];
+		return back;
 	};
 
 	/**
@@ -761,6 +841,7 @@ export class ShellSession {
 					: 'Recent-command attaching is disabled (Settings → Shell sets it to 0).';
 			return;
 		}
+		this.spoken = false;
 		// This is an explicit dump, so it sends regardless of the dedup
 		// watermark — but advance the watermark past it so the composer's
 		// auto-attach doesn't immediately re-send the same commands next turn.
@@ -930,12 +1011,26 @@ export class ShellSession {
 			const decision = await this.checkpointGate.prompt(event, signal, withdrawn);
 			// Core is sent the text alone (`approvalRouter.ts`).
 			const said = decision.action !== 'wrap_up' ? decision.steering?.text?.trim() : '';
-			if (said) {
-				this.commitReply(text.take());
-				this.messages = [...this.messages, { role: 'user', content: said }];
-			}
+			if (said) this.hear([said], text);
 			return decision;
 		});
+	}
+
+	/** The user's words during the turn, after what the turn did before it had them. */
+	private hear(words: string[], text: TurnText): void {
+		this.commitReply(text.take());
+		this.messages = [
+			...this.messages,
+			...words.map((content) => ({ role: 'user' as const, content }))
+		];
+	}
+
+	/** The turn took the next `count` of the words that wait, oldest first. */
+	private steeringTaken(count: number, text: TurnText): void {
+		const taken = this.waiting.slice(0, count);
+		if (taken.length === 0) return;
+		this.waiting = this.waiting.slice(taken.length);
+		this.hear(taken, text);
 	}
 
 	/** What core is sent to run this turn. */
@@ -965,7 +1060,8 @@ export class ShellSession {
 			history,
 			images: images.length > 0 ? images : null,
 			thinkingEnabled: this.thinkingEnabled,
-			projectInstructions: this.turnInstructions || null
+			projectInstructions: this.turnInstructions || null,
+			...(this.aloud ? { spoken: true } : {})
 		};
 	}
 
@@ -1015,7 +1111,7 @@ export class ShellSession {
 		const contextSize = descriptor.contextSize;
 		const opening = this.messages.length - 1;
 		await this.compactIfDue(turnMessages, contextSize, descriptor.calibrationKey, signal);
-		const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
+		const sessionId = (this.runningAs = this.coreSessionId);
 		// The summary and what follows it, less the message this turn sends.
 		const thread = $state.snapshot(this.messages) as ChatMessage[];
 		const history = toTurnHistory(shellModelThread(thread, this.compaction).slice(0, -1));
@@ -1047,6 +1143,7 @@ export class ShellSession {
 					const req = this.turnRequest(payload, sessionId, history, notice);
 					const { turnId } = await rpc.shell_send_turn({ req, desktop: hosted.desktop });
 					this.coreTurn = { sessionId, turnId };
+					this.begin(true);
 					return turnId;
 				},
 				cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
@@ -1067,6 +1164,7 @@ export class ShellSession {
 					this.lastUsage = { promptTokens: u.promptTokens, contextSize };
 					completionTokens = u.completionTokens;
 				},
+				onSteeringTaken: (count) => this.steeringTaken(count, text),
 				onContextNotice: (detail) => (this.contextNotice = detail),
 				onComplete: (reason) => (stop = agentStopReason(reason))
 			});
@@ -1085,11 +1183,14 @@ export class ShellSession {
 	/**
 	 * Lower-level entry: append a user turn with the given body and run one
 	 * agent iteration. The system prompt is rebuilt every call so the freshest
-	 * session context lands in it.
+	 * session context lands in it. `aloud`: it was said in a conversation. False
+	 * when another turn runs.
 	 */
-	submitShell = async (payload: ShellSubmission): Promise<void> => {
-		if (this.isSubmitting) return;
+	submitShell = async (payload: ShellSubmission, aloud = false): Promise<boolean> => {
+		if (this.isSubmitting) return false;
 		this.lastError = null;
+		this.aloud = aloud;
+		this.begun = new Promise((r) => (this.begin = r));
 
 		this.sidebarOpen = true;
 		this.isSubmitting = true;
@@ -1140,11 +1241,15 @@ export class ShellSession {
 			this.searchSteps = [];
 			this.isSubmitting = false;
 			this.abortController = null;
+			this.runningAs = null;
+			this.begin(false);
+			this.passOnWaiting(abort.signal.aborted);
 			// A watched background command may have finished while this turn ran;
 			// deliver its notification now that we're idle (deferred so this turn
 			// fully unwinds first).
 			queueMicrotask(() => void this.tryFlushWatchNotifications());
 		}
+		return true;
 	};
 }
 

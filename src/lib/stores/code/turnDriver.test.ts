@@ -48,7 +48,8 @@ import {
 	flushPrEventsOn,
 	flushWatchNotificationsOn,
 	runSessionTurn,
-	sendToSession
+	sendToSession,
+	sendUnheard
 } from '#lib/stores/code/turnDriver.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
 import { CLEANUP_WAIT_MS } from '#lib/stores/code/types.ts';
@@ -76,6 +77,12 @@ function host(over: Record<string, unknown> = {}): Host {
 		messageSteps: {},
 		messageStats: {},
 		messageStops: {},
+		spoken: false,
+		aloud: false,
+		unheard: [],
+		sendUnheard(): void {
+			sendUnheard(h as unknown as CodeSessionHost);
+		},
 		steering: [],
 		steeringSent: [],
 		steeringDelivered: [],
@@ -276,7 +283,7 @@ describe('steering a running turn', () => {
 	it('queues it until core takes the turn, then sends the queue', async () => {
 		vi.mocked(invoke).mockImplementation(invokeRouter({ code_steer_turn: true }));
 		const h = host();
-		let steered: Promise<void> = Promise.resolve();
+		let steered: Promise<unknown> = Promise.resolve();
 		mocks.runLive.mockImplementation(async () => {
 			steered = sendToSession(h, 'queued');
 			await steered;
@@ -300,6 +307,158 @@ describe('steering a running turn', () => {
 			steering: { text: 'go on', images: [] }
 		});
 		expect(mocks.runLive).not.toHaveBeenCalled();
+	});
+});
+
+describe('words said aloud', () => {
+	const say = (h: Host, text: string) => sendToSession(h, text, { spoken: true });
+	/** What the user said and typed, turn by turn. */
+	const asked = (h: Host) => h.messages.filter((m) => m.role === 'user').map((m) => m.content);
+	const idle = (h: Host) => vi.waitFor(() => expect(h.busy).toBe(false));
+	/** Let the first turn run what `meanwhile` does once core has it, and end with `result`. */
+	function firstTurn(meanwhile: (h: Host) => unknown, result: Partial<CodeTurnResult> = {}) {
+		mocks.runLive.mockImplementationOnce(async (h: Host) => {
+			admit();
+			await meanwhile(h);
+			return answered(result);
+		});
+	}
+
+	beforeEach(() => {
+		vi.mocked(invoke).mockImplementation(invokeRouter({ code_steer_turn: true }));
+	});
+
+	it('open a turn whose reply is written to be heard, until a message is typed', async () => {
+		const h = host();
+		const during: boolean[][] = [];
+		mocks.runLive.mockImplementation(async (hh: Host) => {
+			during.push([hh.spoken, hh.aloud]);
+			return answered();
+		});
+		expect(await say(h, 'run the tests')).toBe(true);
+		// A turn that the session starts itself follows what the user said last.
+		h.subtaskNotices = ['Subtask A done.'];
+		await flushWatchNotificationsOn(h);
+		await sendToSession(h, 'typed');
+		h.subtaskNotices = ['Subtask B done.'];
+		await flushWatchNotificationsOn(h);
+		expect(during).toEqual([
+			[true, true],
+			[true, false],
+			[false, false],
+			[false, false]
+		]);
+	});
+
+	it('steer a running turn, and are the next message when it never took them', async () => {
+		const h = host();
+		firstTurn(
+			async (hh) => {
+				expect(await say(hh, 'only the unit tests')).toBe(true);
+				await sendToSession(hh, 'typed too');
+				await say(hh, 'and be quick');
+			},
+			{
+				undeliveredSteering: [
+					{ text: 'only the unit tests' },
+					{ text: 'typed too' },
+					{ text: 'and be quick' }
+				]
+			}
+		);
+		await sendToSession(h, 'run the tests');
+		await idle(h);
+		expect(asked(h)).toEqual(['run the tests', 'only the unit tests\n\nand be quick']);
+		expect([h.spoken, h.aloud]).toEqual([true, true]);
+		// What was typed goes back to the box, as ever.
+		expect(h.returnedSteering).toEqual(['typed too']);
+	});
+
+	it('that core refused wait for the end of the turn, or go at once after it', async () => {
+		vi.mocked(invoke).mockImplementation(invokeRouter({ code_steer_turn: false }));
+		const h = host();
+		firstTurn(async (hh) => {
+			await say(hh, 'and the docs');
+			expect(asked(hh)).toEqual(['fix it']);
+		});
+		await say(h, 'fix it');
+		await idle(h);
+		expect(asked(h)).toEqual(['fix it', 'and the docs']);
+
+		// The refusal comes back after the turn's end.
+		let refuse!: (taken: boolean) => void;
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ code_steer_turn: () => new Promise((r) => (refuse = r as never)) })
+		);
+		let steered: Promise<unknown> = Promise.resolve();
+		firstTurn(async (hh) => {
+			steered = say(hh, 'one more');
+		});
+		await say(h, 'again');
+		await vi.waitFor(() => expect(refuse).toBeDefined());
+		refuse(false);
+		await steered;
+		await idle(h);
+		expect(asked(h).slice(2)).toEqual(['again', 'one more']);
+		expect(h.returnedSteering).toEqual([]);
+	});
+
+	it('are the next message after a failure too, and go back to the box after Stop', async () => {
+		const late = { undeliveredSteering: [{ text: 'wait' }], added: [] };
+		const failed = host();
+		firstTurn((h) => say(h, 'wait'), { outcome: 'error', error: 'No model.', ...late });
+		await say(failed, 'fix it');
+		await idle(failed);
+		expect(asked(failed)).toEqual(['fix it', 'wait']);
+
+		const stopped = host();
+		firstTurn((h) => say(h, 'wait'), { outcome: 'aborted', ...late });
+		await say(stopped, 'fix it');
+		await idle(stopped);
+		expect(asked(stopped)).toEqual(['fix it']);
+		expect(stopped.returnedSteering).toEqual(['wait']);
+	});
+
+	it('are sent when they came while the ended turn was being saved', async () => {
+		const h = host();
+		h.persist = vi.fn(async () => {
+			if (asked(h).length === 1) await say(h, 'and push it');
+		});
+		firstTurn(() => {});
+		await say(h, 'fix it');
+		await idle(h);
+		expect(asked(h)).toEqual(['fix it', 'and push it']);
+		expect(h.steering).toEqual([]);
+	});
+
+	it('keep the name that they give the session after a turn that gave none', async () => {
+		const h = host();
+		const names: (string | null)[] = [];
+		firstTurn((hh) => {
+			names.push(hh.nameFrom);
+			hh.unheard = [{ text: 'fix the login page', spoken: true }];
+		});
+		mocks.runLive.mockImplementation(async (hh: Host) => {
+			names.push(hh.nameFrom);
+			return answered();
+		});
+		await sendToSession(h, '/skills');
+		await idle(h);
+		expect(names).toEqual([null, 'fix the login page']);
+		expect(h.nameFrom).toBeNull();
+	});
+
+	it('say whether they were sent', async () => {
+		expect(await say(host({ closed: true }), 'hi')).toBe(false);
+		expect(await say(host(), ' ')).toBe(false);
+		const missing = host({ folderMissing: true });
+		expect(await say(missing, 'hi')).toBe(false);
+		expect(missing.returnedSteering).toEqual(['hi']);
+		mocks.folderExists.mockResolvedValueOnce(false);
+		expect(await say(host(), 'hi')).toBe(false);
+		// The user stopped it before it started: nobody has to be told.
+		mocks.runLive.mockResolvedValueOnce(answered({ outcome: 'aborted', added: [] }));
+		expect(await say(host(), 'hi')).toBe(true);
 	});
 });
 

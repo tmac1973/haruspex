@@ -110,7 +110,10 @@ test('the notebook chat has a mic, and F2 sends what was said', async ({ app }) 
 	const mic = panel(app).locator('.mic-btn');
 	await expect(mic).toBeVisible();
 	await mic.click({ button: 'right' });
-	await expect(app.getByRole('menuitemcheckbox')).toHaveText(['Constant listening']);
+	await expect(app.getByRole('menuitemcheckbox')).toHaveText([
+		'Constant listening',
+		'Conversation'
+	]);
 	await app.keyboard.press('Escape');
 
 	// The key works with the panel hidden: it opens it.

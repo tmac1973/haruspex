@@ -22,6 +22,8 @@ export function chatTarget(id: string): ConversationTarget {
 		label: () => chat()?.title ?? 'Chat',
 		busy: () => getRun(id).busy,
 		spoken: () => getRun(id).spoken,
+		aloud: () => getRun(id).aloud,
+		blocked: () => null,
 		send: (text) => sendMessageTo(id, text, [], undefined, { spoken: true }),
 		cancel: () => cancelGeneration(id),
 		show: () => {

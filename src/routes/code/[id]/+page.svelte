@@ -13,6 +13,7 @@
 	import { page } from '$app/state';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import CodePane from '#lib/components/code/CodePane.svelte';
+	import ConversationIndicator from '#lib/components/ConversationIndicator.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { useShellRelay } from '#lib/code/shellBridge.ts';
 	import { createShellRelay } from '#lib/code/shellRelay.ts';
@@ -114,6 +115,7 @@
 <div class="detached">
 	<div class="bar">
 		<span class="title">{session ? codeWindowTitle(session) : 'Code session'}</span>
+		<ConversationIndicator />
 		<button
 			class="reattach"
 			class:blocked={!!blocked}
@@ -176,6 +178,7 @@
 	}
 
 	.title {
+		margin-right: auto;
 		font-size: 0.8rem;
 		color: var(--text-secondary);
 		overflow: hidden;

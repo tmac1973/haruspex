@@ -121,6 +121,12 @@ export interface CodeSessionHost {
 	pauseCheckpoint: CheckpointEvent | null;
 	readonly checkpointGate: CheckpointGate;
 	steering: SteeringMessage[];
+	/** The user's last message was said aloud in a conversation, so replies are spoken. */
+	spoken: boolean;
+	/** The turn that runs opened with such a message, so its reply is written to be heard. */
+	aloud: boolean;
+	/** Words said aloud that no turn took: the next message, once the session is free. */
+	unheard: SteeringMessage[];
 	/** Core has admitted the session's turn and takes steering into it. */
 	coreTurnLive: boolean;
 	/** A turn core started with no page asking, which this page follows (`noticeTurnWatch.ts`). */
@@ -174,5 +180,6 @@ export interface CodeSessionHost {
 	refreshBackground(): Promise<void>;
 	checkFolder(): Promise<boolean>;
 	flushWatchNotifications(): Promise<void>;
+	sendUnheard(): void;
 	countCall(usage: Usage, subagent?: boolean, ownModel?: boolean): void;
 }

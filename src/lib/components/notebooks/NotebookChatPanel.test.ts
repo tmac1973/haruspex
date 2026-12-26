@@ -126,6 +126,11 @@ async function dictate(text: string) {
 	flushSync();
 }
 
+async function talkItem() {
+	await fireEvent.contextMenu(mic());
+	return screen.getByRole<HTMLButtonElement>('menuitemcheckbox', { name: /Conversation/ });
+}
+
 async function type(text: string) {
 	await fireEvent.input(box(), { target: { value: text } });
 }
@@ -170,10 +175,9 @@ describe('the notebook chat’s mic', () => {
 		await waitFor(() => expect(getVoiceCaptureStatus()).toBe('idle'));
 	});
 
-	it('offers no conversation yet', async () => {
+	it('offers a conversation', async () => {
 		open();
-		await fireEvent.contextMenu(mic());
-		expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(1);
+		expect((await talkItem()).disabled).toBe(false);
 	});
 
 	it('sends nothing while a document is read, then sends it with the words', async () => {
@@ -277,6 +281,13 @@ describe('another computer’s notebook', () => {
 		await dictate('And another, send it.');
 		expect(chat.send).toHaveBeenLastCalledWith('And another');
 		expect(h.sent).toEqual([]);
+	});
+
+	it('has no conversation, and says so in the menu', async () => {
+		open(peer(false).props);
+		const item = await talkItem();
+		expect(item.disabled).toBe(true);
+		expect(item.title).toBe("Conversation works with this computer's sessions.");
 	});
 
 	it('leaves the words in the box when that computer didn’t take them', async () => {

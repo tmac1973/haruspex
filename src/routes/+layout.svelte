@@ -153,7 +153,7 @@
 		setNotebookChatOpen,
 		shownNotebookId
 	} from '#lib/notebooks/chatPanel.svelte.ts';
-	import { openChatTarget } from '#lib/audio/conversation/chatTarget.ts';
+	import { tabTarget } from '#lib/audio/conversation/tabTarget.ts';
 	import {
 		conversationOffered,
 		getConversation,
@@ -178,7 +178,6 @@
 	import { listenForJobDrafts } from '#lib/agent/jobs/openDraft.ts';
 	import { listenForOtherWindowsNotebookChanges } from '#lib/stores/notebooks.svelte.ts';
 	import { listenForSendToChat } from '#lib/editor/chatBridge.ts';
-	import { getActiveChatSource } from '#lib/stores/activeChatSource.svelte.ts';
 	import { getActiveConversation, sendMessage } from '#lib/stores/chat.svelte.ts';
 	import { getActiveShellSession } from '#lib/stores/shell.svelte.ts';
 	import { isDetachedRoute, isPageOnlyRoute, rendersAgentModals } from '#lib/windowRoutes.ts';
@@ -837,20 +836,24 @@
 	}
 
 	// Ctrl+Shift+F2: turn this window's conversation off, from any tab, or start
-	// one with the tab's chat. Only the Chat tab has one so far.
+	// one with the tab's chat or session.
 	function handleConversationKey(event: KeyboardEvent): boolean {
 		const pressed = event.key === 'F2' && event.ctrlKey && event.shiftKey;
 		if (!pressed || event.altKey || event.metaKey) return false;
 		event.preventDefault();
 		if (event.repeat) return true;
 		if (getConversation()) stopConversation();
-		else if (mayTalkHere()) void startConversation(openChatTarget);
+		else if (isMainPage() && !showSettings && conversationOffered()) talkHere();
 		return true;
 	}
 
-	function mayTalkHere(): boolean {
-		const chat = isMainPage() && !showSettings && hotkeyTab() === 'chat';
-		return chat && !getActiveChatSource().peer && conversationOffered();
+	function talkHere(): void {
+		const tab = hotkeyTab();
+		if (tab === 'notebooks' && !showNotebookPanel()) return;
+		if (tab === 'shell') getActiveShellSession()?.setSidebarOpen(true);
+		const target = tabTarget(tab);
+		if (typeof target === 'string') showToast(target);
+		else void startConversation(target);
 	}
 
 	// Switching tab, notebook, or Code / Shell session, stops constant listening so
