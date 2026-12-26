@@ -48,7 +48,7 @@ $target = (rustc --print host-tuple)
 foreach ($d in 'node-modules', 'libs', 'sd-libs', 'media', 'espeak-ng-data\lang\placeholder') {
     New-Item -ItemType Directory -Force -Path "src-tauri\binaries\$d" | Out-Null
 }
-foreach ($name in 'llama-server', 'whisper-server', 'koko', 'ruff', 'node', 'uv', 'sd-server', 'ffmpeg', 'ffprobe', 'melt') {
+foreach ($name in 'llama-server', 'whisper-server', 'koko', 'pocket-tts', 'ruff', 'node', 'uv', 'sd-server', 'ffmpeg', 'ffprobe', 'melt') {
     $name = "haruspex-$name"
     $bin = "src-tauri\binaries\$name-$target.exe"
     if (-not (Test-Path $bin)) { Set-Content -Path $bin -Value '@echo off' }

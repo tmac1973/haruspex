@@ -2076,6 +2076,42 @@
       ]
     },
     {
+      "name": "pocket_tts_status",
+      "args": null,
+      "channel": null,
+      "ret": "PocketStatus",
+      "imports": [
+        "PocketStatus"
+      ]
+    },
+    {
+      "name": "pocket_tts_download",
+      "args": "PocketTtsDownloadArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "PocketTtsDownloadArgs"
+      ]
+    },
+    {
+      "name": "pocket_tts_cloning_model_add",
+      "args": "PocketTtsCloningModelAddArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "PocketTtsCloningModelAddArgs"
+      ]
+    },
+    {
+      "name": "pocket_tts_voice_copy",
+      "args": "PocketTtsVoiceCopyArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "PocketTtsVoiceCopyArgs"
+      ]
+    },
+    {
       "name": "voice_conversation_start",
       "args": "VoiceConversationStartArgs",
       "channel": null,

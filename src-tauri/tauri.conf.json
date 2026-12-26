@@ -42,6 +42,7 @@
       "binaries/haruspex-llama-server",
       "binaries/haruspex-whisper-server",
       "binaries/haruspex-koko",
+      "binaries/haruspex-pocket-tts",
       "binaries/haruspex-ruff",
       "binaries/haruspex-node",
       "binaries/haruspex-uv",

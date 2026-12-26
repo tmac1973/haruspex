@@ -223,3 +223,26 @@ test('one in a notebook is told of its own notebook only', async ({ app }) => {
 	await expect(app.getByLabel('Notebook title')).toHaveValue('Trip');
 	await expect(panel.getByText('Add a card about speakers.')).toBeVisible();
 });
+
+test('its settings are reached and changed with the keyboard, and say what they are', async ({
+	app
+}) => {
+	await app.getByRole('button', { name: 'Settings' }).click();
+	const rail = app.getByRole('navigation', { name: 'Settings categories' });
+	await rail.getByRole('button', { name: 'Audio' }).click();
+	const voice = app.getByRole('combobox', { name: 'Conversation voice' });
+	await expect(voice).toHaveValue('pocket:alba');
+	const all = app.getByRole('checkbox', { name: 'Read whole replies aloud' });
+	await expect(all).toHaveAccessibleDescription(/^Reads tables, lists and all of what you approve/);
+	await expect(all).not.toBeChecked();
+
+	await voice.focus();
+	await app.keyboard.press('Tab');
+	await expect(all).toBeFocused();
+	await app.keyboard.press('Space');
+	await expect(all).toBeChecked();
+
+	await app.keyboard.press('Shift+Tab');
+	await app.keyboard.type('Bill');
+	await expect(voice).toHaveValue('pocket:bill');
+});

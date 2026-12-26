@@ -11,10 +11,14 @@
 	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import SpeechEngineSection from '#lib/components/settings/SpeechEngineSection.svelte';
 	import SavedVoicesSection from '#lib/components/settings/SavedVoicesSection.svelte';
+	import ConversationVoiceSection from '#lib/components/settings/ConversationVoiceSection.svelte';
+	import { conversationOffered } from '#lib/audio/conversation/controller.svelte.ts';
+	import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
 
 	const voiceOptions = TTS_VOICES;
 
 	let ttsVoice = $state(getSettings().ttsVoice);
+	let savedVoices = $state<SavedVoice[]>([]);
 	let ttsReadTablesByColumn = $state(getSettings().ttsReadTablesByColumn);
 	let outputDevices = $state<string[]>(['System Default']);
 	let inputDevices = $state<string[]>(['System Default']);
@@ -101,11 +105,15 @@
 	<p class="hint">Click the speaker icon on any assistant message to hear it read aloud.</p>
 </section>
 
+{#if conversationOffered()}
+	<ConversationVoiceSection voices={savedVoices} />
+{/if}
+
 <InstanceOnly>
 	<SpeechEngineSection />
 </InstanceOnly>
 
-<SavedVoicesSection />
+<SavedVoicesSection bind:voices={savedVoices} />
 
 <section class="settings-section">
 	<h2>Audio Devices</h2>

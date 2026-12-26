@@ -67,6 +67,7 @@ mod notifier;
 mod orphans;
 mod owner;
 mod peers;
+mod pocket_tts;
 mod power;
 mod preview;
 mod print;
@@ -833,6 +834,7 @@ pub fn run() {
         .manage(voice_listen::VoiceListener::new())
         .manage(voice_conversation::VoiceConversation::default())
         .manage(stt::SpeechToText::new())
+        .manage(pocket_tts::PocketTts::new())
         .manage(whisper::WhisperServer::video())
         .manage(camera::watcher::WatcherRegistry::default())
         .manage(integrations::email::watch::EmailWatch::default())
@@ -885,6 +887,8 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
     // Let the machine sleep again if a run was still holding the
     // inhibit when the window closed.
     app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
+    app.state::<voice_conversation::VoiceConversation>()
+        .end_all();
     // What ends from here on is told at the next launch.
     app.state::<haruspex_services::host_tools::task_notices::TaskNoticer>()
         .stop();
@@ -920,6 +924,7 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
         .stop_all();
     let _ = app.state::<whisper::VideoWhisper>().0.stop().await;
     let _ = tts.stop().await;
+    app.state::<pocket_tts::PocketTts>().stop().await;
     // ~7 GB of VRAM for Ming: left behind, it outlived the app.
     app.state::<image_engine::ImageEngine>().stop().await;
     browser.shutdown().await;
@@ -1283,6 +1288,10 @@ command_groups! {
         stt::speech_to_text_clear_logs,
         whisper::whisper_video_logs,
         whisper::whisper_video_clear_logs,
+        pocket_tts::pocket_tts_status,
+        pocket_tts::pocket_tts_download,
+        pocket_tts::pocket_tts_cloning_model_add,
+        pocket_tts::pocket_tts_voice_copy,
         tts::tts_initialize,
         tts::tts_synthesize_and_play,
         tts::tts_synthesize_to_cache,

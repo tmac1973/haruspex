@@ -80,6 +80,11 @@ const pairs = [
 		rs: extract(rs, /const TTS: u16 = (\d+);/, 'ports::TTS', 'sidecar_util.rs')
 	},
 	{
+		name: 'pocket port',
+		ts: extract(ts, /pocket:\s*(\d+)/, 'PORTS.pocket', 'ports.ts'),
+		rs: extract(rs, /const POCKET: u16 = (\d+);/, 'ports::POCKET', 'sidecar_util.rs')
+	},
+	{
 		name: 'nano port',
 		ts: extract(ts, /nano:\s*(\d+)/, 'PORTS.nano', 'ports.ts'),
 		rs: extract(rs, /const NANO: u16 = (\d+);/, 'ports::NANO', 'sidecar_util.rs')

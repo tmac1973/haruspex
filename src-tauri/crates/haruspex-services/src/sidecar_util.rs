@@ -94,6 +94,8 @@ pub mod ports {
     pub const LLAMA: u16 = 8765;
     pub const WHISPER: u16 = 8766;
     pub const TTS: u16 = 3001;
+    /// Pocket TTS, while a conversation speaks with it.
+    pub const POCKET: u16 = 3002;
     /// The bundled image engine (sd-server), when it runs.
     pub const IMAGE: u16 = 8767;
     /// A second whisper-server for the video tools, while they transcribe.

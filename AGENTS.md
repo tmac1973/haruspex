@@ -70,7 +70,8 @@ wrapper works from a browser only for commands that core's
 
 Sidecar binaries in `src-tauri/binaries/` are gitignored and built/fetched
 separately. Localhost ports: llama-server `8765`, whisper-server `8766`,
-koko `3001`, and a second llama-server on `8769` that hears voice input.
+koko `3001`, Pocket TTS `3002` while a conversation speaks, and a second
+llama-server on `8769` that hears voice input.
 
 - `./scripts/build-sidecars.sh --target <triple>` (or `make sidecars`) —
   builds llama-server, whisper-server, koko. `make ensure-sidecars` only

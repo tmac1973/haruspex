@@ -7,6 +7,7 @@ mod ears;
 pub mod echo;
 pub mod engine;
 pub mod events;
+mod in_words;
 mod listener;
 pub mod mel;
 pub mod pieces;
@@ -18,6 +19,7 @@ pub mod speech;
 pub mod synth;
 #[cfg(test)]
 pub(crate) mod test_room;
+mod text_pieces;
 pub mod turn;
 
 /// Scores how likely each 16 ms frame is to hold a voice.

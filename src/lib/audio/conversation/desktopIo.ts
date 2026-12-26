@@ -1,7 +1,8 @@
 /** A spoken conversation on this computer's microphone and speakers (Rust's `voice_conversation`). */
 import { listen } from '@tauri-apps/api/event';
 import type { ConversationIo } from '#lib/audio/conversation/io.ts';
-import { speechSettings, startSpeechModel } from '#lib/audio/voiceCapture.svelte.ts';
+import { KOKORO } from '#lib/audio/pocketVoices.ts';
+import { speechSettings, startSpeechModel, tellNotice } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { listenDownloadProgress } from '#lib/models/progress.ts';
@@ -10,7 +11,7 @@ import { errMessage } from '#lib/utils/error.ts';
 
 const EVENT = 'voice://conversation';
 /** The downloads a start can make; another one may run at the same time. */
-const OURS = /speech|turn detector/i;
+const OURS = /speech|turn detector|conversation voice/i;
 
 /** The last conversation's end, which the next one waits for: they share the microphone. */
 let ending: Promise<void> = Promise.resolve();
@@ -47,14 +48,12 @@ export function desktopIo(): ConversationIo {
 			});
 	};
 
-	const prepare = async (): Promise<string> => {
+	const prepare = async () => {
 		await startSpeechModel();
 		checkGoing();
 		const turnModel = await turnModelPath();
 		checkGoing();
-		await rpc.tts_initialize();
-		checkGoing();
-		return turnModel;
+		return { turnModel, voice: await readyVoice(checkGoing) };
 	};
 
 	const start = async (onDownloading: (downloading: boolean) => void) => {
@@ -62,7 +61,7 @@ export function desktopIo(): ConversationIo {
 		if (stopped) stopListening();
 		else unlisten = stopListening;
 		checkGoing();
-		const turnModel = await showingDownload(prepare, onDownloading);
+		const { turnModel, voice } = await showingDownload(prepare, onDownloading);
 		await ending;
 		checkGoing();
 		const { audioInputDevice, audioOutputDevice, ttsVoice } = getSettings();
@@ -70,7 +69,8 @@ export function desktopIo(): ConversationIo {
 		starting = rpc.voice_conversation_start({
 			deviceName: audioInputDevice || null,
 			outputDevice: audioOutputDevice || null,
-			voice: ttsVoice || DEFAULT_TTS_VOICE,
+			voice,
+			ttsVoice: ttsVoice || DEFAULT_TTS_VOICE,
 			speechModel: model,
 			speechLanguage: language,
 			turnModelPath: turnModel
@@ -117,6 +117,26 @@ async function end(starting: Promise<number>): Promise<void> {
 		() => false
 	);
 	if (started) await stop();
+}
+
+/**
+ * The setting for the voice, or Kokoro when that one can't be had.
+ * `checkGoing` throws once nobody waits for it any more.
+ */
+async function readyVoice(checkGoing: () => void): Promise<string> {
+	const { conversationVoice: voice } = getSettings();
+	const pocket = await rpc.pocket_tts_download({ voice }).catch((e: unknown) => {
+		checkGoing();
+		tellNotice(
+			`Kokoro is speaking, because the conversation voice wasn't downloaded: ${errMessage(e)}`
+		);
+		return false;
+	});
+	checkGoing();
+	if (pocket) return voice;
+	await rpc.tts_initialize();
+	checkGoing();
+	return KOKORO;
 }
 
 /** The turn detector's file, downloaded the first time. */

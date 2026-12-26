@@ -618,6 +618,12 @@ describe('what the engine tells', () => {
 		expect(conversation.activity).toBe('off');
 		expect(toasts()).toEqual(['The microphone or speakers were disconnected.']);
 	});
+
+	it('turns off when nothing can speak any more', () => {
+		io.emit({ type: 'Stopped', session: 1, reason: 'Speech' });
+		expect(conversation.activity).toBe('off');
+		expect(toasts()).toEqual(["Haruspex can't speak now. The answer is on screen."]);
+	});
 });
 
 describe('turning it off', () => {

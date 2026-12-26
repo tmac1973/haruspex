@@ -33,7 +33,7 @@ export const MODEL_ID = 'fake-model';
 const SCENARIO_DIR = join(dirname(fileURLToPath(import.meta.url)), 'scenarios');
 
 /** Ports Haruspex's own sidecars use; the fake must never take one. */
-const RESERVED_PORTS = new Set([1420, 3001, 8765, 8766, 8767]);
+const RESERVED_PORTS = new Set([1420, 3001, 3002, 8765, 8766, 8767]);
 
 /** A scenario file's turns. */
 export function loadScenario(name, dir = SCENARIO_DIR) {

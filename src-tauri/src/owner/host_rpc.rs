@@ -57,6 +57,9 @@ impl HostRpcEnv for AppEnv {
     fn speech_to_text(&self) -> &crate::stt::SpeechToText {
         self.0.state::<crate::stt::SpeechToText>().inner()
     }
+    fn pocket_tts(&self) -> &crate::pocket_tts::PocketTts {
+        self.0.state::<crate::pocket_tts::PocketTts>().inner()
+    }
     fn web(&self) -> &WebHandles {
         self.0.state::<WebHandles>().inner()
     }

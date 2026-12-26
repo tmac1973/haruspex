@@ -63,6 +63,8 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     fn engine_host(&self) -> EngineHost;
     /// What hears voice input.
     fn speech_to_text(&self) -> &crate::stt::SpeechToText;
+    /// What speaks conversations.
+    fn pocket_tts(&self) -> &crate::pocket_tts::PocketTts;
     fn web(&self) -> &WebHandles;
     fn mcp(&self) -> &McpSupervisor;
     /// Installs MCP servers, one at a time, with a cancel.
@@ -1154,7 +1156,8 @@ async fn call(
         }
         "voice_delete" => {
             let a: VoiceId = parse(args)?;
-            crate::voices::delete(&voices_root()?, &a.id).map(|()| Value::Null)
+            let deleted = e.pocket_tts().delete_voice(&voices_root()?, &a.id);
+            deleted.map(|()| Value::Null)
         }
         "voice_add_upload" => {
             let a: VoiceAddUpload = parse(args)?;

@@ -379,6 +379,7 @@ async fn run(options: Options) -> Result<(), String> {
     s.cameras.stop_all().await;
     let _ = s.llama.stop().await;
     s.speech_to_text.stop().await;
+    s.pocket_tts.stop().await;
     let _ = s.video_whisper.0.stop().await;
     let _ = s.koko.stop().await;
     s.image_engine.stop().await;
@@ -677,6 +678,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         llama: haruspex_services::server::LlamaServer::new(),
         image_engine: Arc::new(haruspex_services::image_engine::ImageEngine::new()),
         speech_to_text: haruspex_services::stt::SpeechToText::new(),
+        pocket_tts: haruspex_services::pocket_tts::PocketTts::new(),
         video_whisper: haruspex_services::whisper::WhisperServer::video(),
         koko: Arc::new(haruspex_services::tts::KokoServer::new()),
         mcp: mcp.clone(),

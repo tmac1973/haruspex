@@ -24,6 +24,7 @@ LLAMA="$(pin LLAMA_CPP_VERSION)"
 WHISPER="$(pin WHISPER_CPP_VERSION)"
 UV="$(pin UV_VERSION)"
 RUFF="$(pin RUFF_VERSION)"
+POCKET_TTS="$(pin POCKET_TTS_VERSION)"
 SDCPP="$(sed -n 's/^SDCPP_VERSION="\(.*\)"/\1/p' "$SCRIPT_DIR/fetch-sdcpp.sh")"
 PDFIUM="$(sed -n 's/^PDFIUM_VERSION="\${PDFIUM_VERSION:-\(.*\)}"/\1/p' "$SCRIPT_DIR/fetch-pdfium.sh")"
 
@@ -185,6 +186,7 @@ webui vite '# Licenses of bundled dependencies'
 get sidecars/uv/LICENSE-MIT astral-sh/uv "$UV" LICENSE-MIT
 get sidecars/uv/LICENSE-APACHE astral-sh/uv "$UV" LICENSE-APACHE
 get sidecars/ruff/LICENSE astral-sh/ruff "$RUFF" LICENSE
+get sidecars/pocket-tts/LICENSE kyutai-labs/pocket-tts "$POCKET_TTS" LICENSE
 
 # pdfium's notices (its own and its third-party code) are in the release archive.
 gh release download "$PDFIUM" -R bblanchon/pdfium-binaries -p pdfium-linux-x64.tgz -D "$TMP"

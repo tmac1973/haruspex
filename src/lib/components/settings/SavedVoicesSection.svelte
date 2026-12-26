@@ -16,7 +16,8 @@
 	import { VOICE_CONSENT_WARNING, VOICE_CONSENT_YES } from '#lib/audio/voiceConsent.ts';
 	import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
 
-	let voices = $state<SavedVoice[]>([]);
+	/** The saved voices, listed here for Settings → Audio's other sections too. */
+	let { voices = $bindable([]) }: { voices?: SavedVoice[] } = $props();
 	let error = $state<string | null>(null);
 	/**
 	 * A file picked to add, waiting on a name and the consent box: a path on

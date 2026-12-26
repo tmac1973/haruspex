@@ -142,7 +142,7 @@ jobs:
           ref: ${{ github.event.inputs.tag || needs.release-please.outputs.tag_name }}
 
       # The windows-2025-vs2026 image (2026-12) has no unzip in Git Bash, and
-      # the ruff step and fetch-node/uv/sdcpp.sh all unzip on Windows. This
+      # the ruff step and fetch-node/uv/sdcpp/pocket-tts.sh all unzip on Windows. This
       # `unzip` takes the `[-q] [-o] ARCHIVE -d DIR` they use and hands it to
       # Windows' own bsdtar, which reads zip (Git Bash's GNU tar doesn't).
       - name: Put an unzip on PATH (Windows)
@@ -316,6 +316,12 @@ jobs:
           # unauthenticated requests per hour per IP — and runners share IPs.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-sdcpp.sh --target ${{ matrix.target }}
+
+      # Speaks conversations. tauri-build needs the binary, and the script
+      # checks its SHA-256.
+      - name: Download Pocket TTS (conversation voice)
+        shell: bash
+        run: ./scripts/fetch-pocket-tts.sh --target ${{ matrix.target }}
 
       # GitHub's hosted MCP server lets no app register itself, so Haruspex
       # signs in to it as its own OAuth app (docs/github-sign-in.md). Secret

@@ -9,6 +9,9 @@ use crate::audio::{
     find_output_device, safe_cpal, stream_error_log, MicGuard, MicLock, MicUser, Microphone,
 };
 use crate::audio_line::{Line, Watch, LOOK};
+use crate::models::ModelManager;
+use crate::pocket_tts::PocketTts;
+use crate::sidecar_util::sidecar_host;
 use crate::stt::{ConversationSpeech, SpeechModel};
 use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
@@ -17,7 +20,7 @@ use haruspex_services::voice::engine::{
     RoomAudio,
 };
 use haruspex_services::voice::events::{ConversationEvent, ConversationStop, EventSink};
-use haruspex_services::voice::synth::KokoVoice;
+use haruspex_services::voice::synth::{ConversationVoice, KokoVoice, VoiceParts};
 use haruspex_services::voice::turn::TurnDetector;
 use log::{info, warn};
 use output::{endless_speech, Progress};
@@ -90,14 +93,21 @@ impl VoiceConversation {
     /// For a window or a page that is gone too: nobody would be left to turn
     /// the microphone off.
     pub fn end_in(&self, window: &str) {
+        self.end_where(|w| w == window);
+    }
+
+    /// Ends whatever conversation there is, before its voice is stopped: it
+    /// would start that again.
+    pub fn end_all(&self) {
+        self.end_where(|_| true);
+    }
+
+    fn end_where(&self, which: impl Fn(&str) -> bool) {
         match &mut *self.stage.lock_or_recover() {
-            Stage::Starting {
-                window: w,
-                cancelled,
-            } if w == window => *cancelled = true,
+            Stage::Starting { window, cancelled } if which(window) => *cancelled = true,
             _ => {}
         }
-        self.end(ConversationStop::User, |active| active.window == window);
+        self.end(ConversationStop::User, |active| which(&active.window));
     }
 
     fn end(&self, reason: ConversationStop, which: impl Fn(&Active) -> bool) {
@@ -189,7 +199,10 @@ fn watch(app: AppHandle, session: u32, lines: [Arc<Line>; 2]) {
 
 /// Start a conversation in the window that asks; returns its session id. Its
 /// events go to that window. The page gets speech to text, the turn detector
-/// and koko ready first, so that a download shows its progress.
+/// and the voice ready first, so that a download shows its progress.
+///
+/// `voice` is Settings → Audio → Conversation voice, or `kokoro` when that
+/// one's download failed. `tts_voice` is the one Kokoro speaks in.
 ///
 /// `Started` can arrive before this returns.
 #[allow(clippy::too_many_arguments)]
@@ -200,18 +213,18 @@ pub async fn voice_conversation_start(
     conversations: State<'_, VoiceConversation>,
     mic: State<'_, MicLock>,
     tts: State<'_, TtsEngine>,
+    pocket: State<'_, PocketTts>,
+    models: State<'_, ModelManager>,
     device_name: Option<String>,
     output_device: Option<String>,
     voice: String,
+    tts_voice: String,
     speech_model: SpeechModel,
     speech_language: String,
     turn_model_path: String,
 ) -> Result<u32, String> {
     let guard = mic.try_take(MicUser::Conversation)?;
     conversations.begin(window.label());
-    if !tts.is_ready().await {
-        return Err("Text to speech isn't ready.".into());
-    }
     let lease = crate::stt::lease(&app, speech_model, speech_language).await?;
     let judge = tokio::task::spawn_blocking(move || TurnDetector::load(turn_model_path.as_ref()))
         .await
@@ -224,11 +237,32 @@ pub async fn voice_conversation_start(
             let _ = app.emit_to(&label, EVENT, event);
         })
     };
-    let tell = Arc::clone(&events);
-    let speech_to_text = ConversationSpeech::new(lease, move |message| {
-        tell(ConversationEvent::Notice { session, message });
-    });
-    let transcribe = Arc::new(speech_to_text.await);
+    let tell = {
+        let events = Arc::clone(&events);
+        move |message| events(ConversationEvent::Notice { session, message })
+    };
+    let gone = {
+        let app = app.clone();
+        move || {
+            warn!("Voice conversation {session} has no voice any more");
+            let this = |active: &Active| active.session == session;
+            app.state::<VoiceConversation>()
+                .end(ConversationStop::Speech, this);
+        }
+    };
+    let parts = VoiceParts {
+        pocket: &pocket,
+        kokoro: KokoVoice {
+            koko: tts.koko(),
+            voice: tts_voice,
+            sidecars: sidecar_host(&app),
+            data_dir: crate::app_paths::data_dir(&app).ok(),
+        },
+        models_dir: models.models_dir(),
+        voices_root: &crate::voices::voices_dir(&app)?,
+    };
+    let synthesize = Arc::new(ConversationVoice::ready(&voice, parts, tell.clone(), gone).await?);
+    let transcribe = Arc::new(ConversationSpeech::new(lease, tell).await);
 
     let microphone = Microphone::find(device_name.as_deref())?;
     let (room, room_end) = room_audio(microphone.rate());
@@ -266,10 +300,7 @@ pub async fn voice_conversation_start(
     };
     let host = ConversationHost {
         transcribe,
-        synthesize: Arc::new(KokoVoice {
-            koko: tts.koko(),
-            voice,
-        }),
+        synthesize,
         judge: Arc::new(judge),
         output: Box::new(output),
         events,

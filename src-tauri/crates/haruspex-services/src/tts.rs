@@ -13,9 +13,9 @@ use tokio::sync::Mutex;
 use tokio::time::sleep;
 
 use crate::sidecar_util::{
-    base_url, clear_logs, kill_child, new_log_buffer, ports, require_ready, resource_roots,
-    snapshot_logs, start_sidecar, timing, LogBuffer, SidecarHost, SidecarStart, SidecarStatus,
-    LOOPBACK,
+    base_url, clear_logs, http_client, kill_child, new_log_buffer, ports, require_ready,
+    resource_roots, snapshot_logs, start_sidecar, timing, LogBuffer, SidecarHost, SidecarStart,
+    SidecarStatus, LOOPBACK,
 };
 
 const TTS_PORT: u16 = ports::TTS;
@@ -38,6 +38,9 @@ pub struct KokoServer {
     log_buffer: LogBuffer,
     /// How long the start under way may take: longer while koko downloads.
     ready_wait: std::sync::Mutex<Duration>,
+    /// Held while [`KokoServer::revive`] looks and starts, so that two callers
+    /// don't stop each other's start.
+    reviving: Mutex<()>,
 }
 
 impl Default for KokoServer {
@@ -85,6 +88,19 @@ fn resolve_koko_path(
     None
 }
 
+/// koko's model and its voices. Preferred location is a resource root (the
+/// source tree's src-tauri/{checkpoints,data}/ in dev, the resource dir in
+/// prod when tauri.conf.json's bundle.resources ships them). Falls back to a
+/// writable path under app_data_dir/tts/ so koko's built-in download won't hit
+/// a read-only AppImage mount if the bundle was built without the models.
+fn koko_files(roots: &[PathBuf], data_dir: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {
+    let data_dir = data_dir.map(Path::to_path_buf);
+    (
+        resolve_koko_path(roots, &data_dir, "checkpoints", "kokoro-v1.0.onnx"),
+        resolve_koko_path(roots, &data_dir, "data", "voices-v1.0.bin"),
+    )
+}
+
 impl KokoServer {
     pub fn new() -> Self {
         Self {
@@ -92,6 +108,7 @@ impl KokoServer {
             status: Arc::new(Mutex::new(TtsStatus::Stopped)),
             log_buffer: new_log_buffer(),
             ready_wait: std::sync::Mutex::new(READY_WAIT),
+            reviving: Mutex::new(()),
         }
     }
 
@@ -109,18 +126,8 @@ impl KokoServer {
 
         info!("Starting Kokoro TTS server on port {}", TTS_PORT);
 
-        // Resolve model + voices paths. Preferred location is a resource
-        // root (the source tree's src-tauri/{checkpoints,data}/ in dev, the
-        // resource dir in prod when tauri.conf.json's bundle.resources ships
-        // them). Falls back to a writable path under
-        // app_data_dir/tts/ so koko's built-in download won't hit a
-        // read-only AppImage mount if the bundle was built without the
-        // models.
         let roots = resource_roots(host.resource_dir.as_deref());
-        let app_data_dir = data_dir.map(Path::to_path_buf);
-        let model_path =
-            resolve_koko_path(&roots, &app_data_dir, "checkpoints", "kokoro-v1.0.onnx");
-        let data_path = resolve_koko_path(&roots, &app_data_dir, "data", "voices-v1.0.bin");
+        let (model_path, data_path) = koko_files(&roots, data_dir);
         let downloads = [&model_path, &data_path]
             .into_iter()
             .any(|p| p.as_deref().is_some_and(|p| !p.exists()));
@@ -219,6 +226,32 @@ impl KokoServer {
         Err("TTS server failed to become ready".to_string())
     }
 
+    /// Whether koko answers, whatever it says.
+    pub async fn answers(&self) -> bool {
+        let client = http_client(timing::SHORT_HTTP_TIMEOUT);
+        client.get(base_url(TTS_PORT)).send().await.is_ok()
+    }
+
+    /// For a caller in the middle of speaking: start koko again if it is gone,
+    /// or for the first time. An error when it can't be up soon, also because
+    /// its files would have to be downloaded first.
+    pub async fn revive(&self, host: &SidecarHost, data_dir: Option<&Path>) -> Result<(), String> {
+        let _one = self.reviving.lock().await;
+        // The bare status can still be `Ready` just after a crash.
+        if self.is_ready().await && self.answers().await {
+            return Ok(());
+        }
+        let roots = resource_roots(host.resource_dir.as_deref());
+        let (model, voices) = koko_files(&roots, data_dir);
+        if ![model, voices].iter().flatten().all(|p| p.exists()) {
+            return Err("Kokoro's files aren't on this computer".into());
+        }
+        if *self.status.lock().await != TtsStatus::Starting {
+            self.stop().await?;
+        }
+        self.start_and_wait(host, data_dir).await
+    }
+
     pub async fn get_logs(&self) -> Vec<String> {
         snapshot_logs(&self.log_buffer).await
     }
@@ -278,15 +311,15 @@ impl KokoServer {
 pub const KOKO_SAMPLE_RATE: u32 = 24_000;
 pub const SAMPLE_RATE: std::num::NonZeroU32 = std::num::NonZeroU32::new(KOKO_SAMPLE_RATE).unwrap();
 
-/// Turns koko's streamed PCM into samples. A network chunk can end halfway
+/// Turns streamed 16-bit PCM into samples. A network chunk can end halfway
 /// through a sample, so its odd byte waits for the next chunk.
 #[derive(Default)]
-struct PcmDecoder {
+pub(crate) struct PcmDecoder {
     carry: Option<u8>,
 }
 
 impl PcmDecoder {
-    fn push(&mut self, bytes: &[u8]) -> Vec<f32> {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<f32> {
         let joined;
         let bytes = match self.carry.take() {
             Some(first) => {
