@@ -13,7 +13,7 @@
 {#if conversation}
 	<div
 		class="conversation-badge"
-		class:quiet={conversation.held}
+		class:quiet={conversation.held || conversation.paused}
 		role="group"
 		aria-label="Conversation"
 	>

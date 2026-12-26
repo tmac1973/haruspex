@@ -19,9 +19,10 @@ export function cleanPhrase(raw: string): string {
 }
 
 /** Lowercase words only, for matching the spoken commands. */
-function normalise(s: string): string {
+export function normalise(s: string): string {
 	return s
 		.toLowerCase()
+		.replace(/’/g, "'")
 		.replace(/[^\p{L}\p{N}\s']/gu, ' ')
 		.replace(/\s+/g, ' ')
 		.trim();

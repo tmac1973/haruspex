@@ -1534,12 +1534,16 @@ async fn name_a_session_with(
     .unwrap();
     let mut renamed = Vec::new();
     let mut complete_at = None;
+    let mut reply = String::new();
     for i in 0..150 {
         while let Some(ev) = rx.try_recv() {
             match ev.event {
                 CoreEvent::CodeSessionRenamed { session_id, title } if session_id == row.id => {
                     renamed.push(title)
                 }
+                CoreEvent::TokenDelta {
+                    session_id, delta, ..
+                } if session_id == row.id => reply.push_str(&delta),
                 CoreEvent::TurnComplete { .. } => complete_at = Some(i),
                 _ => {}
             }
@@ -1550,6 +1554,9 @@ async fn name_a_session_with(
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // The naming call's words are not the session's: a spoken conversation
+    // would read them out.
+    assert_eq!(reply, "Done.");
     let title = user.load_code_session(&row.id).unwrap().title;
     (title, renamed)
 }

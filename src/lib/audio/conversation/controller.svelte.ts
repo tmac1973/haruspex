@@ -10,9 +10,12 @@ import {
 	conversationIo,
 	type ConversationIo
 } from '#lib/audio/conversation/io.ts';
-import { SpeechFeed } from '#lib/audio/conversation/speechFeed.ts';
+import { KeptSpeech } from '#lib/audio/conversation/keptSpeech.ts';
+import { readPhrase } from '#lib/audio/conversation/phrases.ts';
+import { REST_ON_SCREEN, SpeechFeed } from '#lib/audio/conversation/speechFeed.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
 import { turnEvents } from '#lib/audio/conversation/turnEvents.ts';
+import { WorkingUpdates } from '#lib/audio/conversation/updates.ts';
 import {
 	claimForConversation,
 	getVoiceCaptureStatus,
@@ -43,6 +46,12 @@ const NOT_SENT = "I couldn't send that.";
 const NOT_HEARD = "I didn't get that. Please say it again.";
 const CANT_HEAR = "I can't hear you now. The reason is on screen.";
 const ON_SCREEN = 'The answer is on screen.';
+const STOPPED = 'Stopped.';
+const WAITING = "Okay, I'll wait.";
+const HERE = "I'm here.";
+const FAILED = 'Something went wrong. The details are on screen.';
+/** A question, also one in quotes. */
+const ASKS = /\?["'”’)]*$/;
 /** So many phrases in a row that couldn't be written down turn it off. */
 const MOST_FAILED = 3;
 
@@ -53,20 +62,33 @@ interface Phrase {
 	overSpeech: boolean;
 }
 
+/** Something that was given to the voice. */
+interface Saying {
+	text: string;
+	/** A sentence of a reply, and not the conversation's own words. */
+	reply: boolean;
+}
+
 export class Conversation {
 	private phase = $state<'starting' | 'on' | 'off'>('starting');
 	/** A model that it needs is downloading. */
 	downloading = $state(false);
 	/** Sound that isn't the conversation's plays, so it neither listens nor speaks. */
 	held = $state(false);
+	/** "Hold on" was said: nothing is sent or spoken until "I'm back". */
+	paused = $state(false);
 	/** The speakers echo too much to be talked over. */
 	takingTurns = $state(false);
 
 	/** By the engine's `seq`. */
 	private readonly phrases = new SvelteMap<number, Phrase>();
 	/** What was given to say and hasn't been said, by id. */
-	private readonly unsaid = new SvelteMap<number, string>();
+	private readonly unsaid = new SvelteMap<number, Saying>();
 	private lastId = 0;
+	/** The last sentence that was heard, or began to be, since the user's last words. */
+	private lastHeard = '';
+	/** What a pause kept from being said. */
+	private readonly kept = new KeptSpeech();
 
 	/** Phrases in a row that couldn't be written down. */
 	private failures = 0;
@@ -86,8 +108,20 @@ export class Conversation {
 	private awaited = false;
 	/** The last words given to a running turn, until the model has them. */
 	private steering: { accepted: boolean } | null = null;
+	/** The model call that runs has written text since the user's last words. */
+	private writing = false;
+	/** "Stop" was said, and the turn hasn't ended yet. */
+	private stopping = $state(false);
+	/** What was said since, which that turn would only hand back to the input box. */
+	private afterStop: string[] = [];
 	/** Part of the awaited reply never came, so where it is gets said once it has ended. */
 	private lost = $state(false);
+
+	private readonly updates = new WorkingUpdates({
+		mayTell: () => this.mayTell(),
+		waitsForAnswer: () => this.steering !== null && this.writing,
+		tell: (text) => void this.say(text)
+	});
 
 	private stopEvents: () => void = () => {};
 	private readonly stopEffects: () => void;
@@ -104,6 +138,9 @@ export class Conversation {
 			$effect(() => {
 				if (this.lost && !target.busy()) untrack(() => this.sayWhereItIs());
 			});
+			$effect(() => {
+				if (this.stopping && !target.busy()) untrack(() => this.stopped());
+			});
 		});
 	}
 
@@ -119,6 +156,7 @@ export class Conversation {
 	get state(): string {
 		if (this.downloading) return 'Downloading…';
 		if (this.held) return 'On hold while audio plays';
+		if (this.paused) return "Paused. Say “I'm back”.";
 		return IN_WORDS[this.activity];
 	}
 
@@ -131,16 +169,19 @@ export class Conversation {
 		this.stopEvents = turnEvents(() => this.target.sessionId(), {
 			text: (delta) => {
 				this.turnBegins();
+				this.writing = true;
 				this.feed?.push(delta);
 			},
 			round: () => {
 				this.turnBegins();
+				this.writing = false;
+				this.updates.round();
 				this.feed?.roundEnd();
 				// Steering that answers a checkpoint is never reported as taken. All
 				// that core has when a model call starts is in that call.
 				if (this.steering?.accepted) this.steered();
 			},
-			step: () => {},
+			step: (step) => this.updates.step(step),
 			steered: () => {
 				this.turnBegins();
 				this.steered();
@@ -175,6 +216,7 @@ export class Conversation {
 		this.unsaid.clear();
 		this.feed = null;
 		this.lost = false;
+		this.updates.over();
 		this.stopEvents();
 		this.stopEffects();
 		this.io.stop();
@@ -189,8 +231,12 @@ export class Conversation {
 	/** Stop speaking, and say no more of this reply. */
 	silence(): void {
 		this.hush();
+		this.kept.clear();
+		// Its turn has ended: what comes next is another reply.
+		if (this.fresh) return;
 		this.dropping = true;
 		this.awaited = this.steering !== null;
+		if (!this.awaited) this.updates.over();
 	}
 
 	/** Sound in the page, which the conversation would hear, starts or stops. */
@@ -209,15 +255,15 @@ export class Conversation {
 			case 'Utterance':
 				this.settle(event.seq);
 				this.failures = 0;
-				if (event.interrupted) this.hush();
-				void this.send(event.text, event.interrupted);
-				return;
+				return this.heard(event.text, event.interrupted);
 			case 'Dismissed': {
 				const overSpeech = this.phrases.get(event.seq)?.overSpeech ?? false;
 				this.settle(event.seq);
 				if (event.failed) this.notHeard(overSpeech);
 				return;
 			}
+			case 'Speaking':
+				return this.begins(event.id);
 			case 'Spoken':
 				return this.ended(event.id);
 			case 'Held':
@@ -259,7 +305,7 @@ export class Conversation {
 	private notHeard(overSpeech: boolean): void {
 		this.failures++;
 		if (this.failures === MOST_FAILED) {
-			if (this.held) return this.giveUp();
+			if (this.held || this.paused) return this.giveUp();
 			this.farewell = this.say(CANT_HEAR);
 		} else if (!overSpeech && this.farewell === null) {
 			// Speech that carries on already shows that it wasn't heard.
@@ -273,12 +319,100 @@ export class Conversation {
 		if (this.lastError) showToast(this.lastError, { kind: 'error' });
 	}
 
+	/** A command, something to pass over, or a message. Speech that `interrupted` waits for an answer. */
+	private heard(text: string, interrupted: boolean): void {
+		const meaning = readPhrase(text, {
+			paused: this.paused,
+			busy: interrupted || this.target.busy(),
+			asked: ASKS.test(this.lastHeard)
+		});
+		switch (meaning) {
+			case 'ignore':
+				if (interrupted && this.paused) this.hush();
+				else if (interrupted) this.io.resume();
+				return;
+			case 'stop':
+				return this.stopTurn();
+			case 'pause':
+				return this.pause();
+			case 'resume':
+				return this.goOn();
+			case 'readOn':
+				if (this.readOn(interrupted)) return;
+		}
+		if (interrupted) this.hush();
+		void this.send(text, interrupted);
+	}
+
+	/** "Stop": no more of this reply, and the end of the turn that runs. */
+	private stopTurn(): void {
+		this.hush();
+		this.feed = null;
+		this.kept.clear();
+		this.steering = null;
+		this.awaited = false;
+		this.lost = false;
+		this.afterStop = [];
+		this.updates.over();
+		if (!this.target.busy()) return;
+		this.dropping = true;
+		this.stopping = true;
+		this.target.cancel();
+		this.say(STOPPED);
+	}
+
+	/** The turn that "stop" was for has ended. */
+	private stopped(): void {
+		this.stopping = false;
+		const words = this.afterStop.splice(0).join('\n\n');
+		if (words) void this.send(words, false);
+	}
+
+	/** "Hold on": a turn that runs goes on, and what it says is kept. */
+	private pause(): void {
+		const unsaid = [...this.unsaid.values()];
+		this.kept.cut(unsaid.filter((s) => s.reply).map((s) => s.text));
+		if (unsaid.some((s) => s.text === FAILED)) this.kept.fail();
+		this.hush();
+		this.say(WAITING);
+		this.paused = true;
+	}
+
+	/** "I'm back". */
+	private goOn(): void {
+		this.paused = false;
+		this.hush();
+		this.say(HERE);
+		if (this.kept.takeFailure()) return void this.say(FAILED);
+		if (!this.speaks()) return this.kept.clear();
+		for (const text of this.kept.take(getSettings().conversationReadAll)) this.sayReply(text);
+		if (this.kept.any) this.say(REST_ON_SCREEN);
+	}
+
+	/** "Read the rest". False when nothing was kept back. */
+	private readOn(interrupted: boolean): boolean {
+		if (!this.speaks() || !(this.kept.any || this.feed?.holdsBack)) return false;
+		if (interrupted) this.io.resume();
+		for (const text of this.kept.take(true)) {
+			if (text !== REST_ON_SCREEN) this.sayReply(text);
+		}
+		this.feed?.readRest();
+		return true;
+	}
+
 	private async send(text: string, interrupted: boolean): Promise<void> {
+		if (this.stopping) {
+			this.afterStop.push(text);
+			return;
+		}
 		const { target } = this;
 		const running = target.busy() && !this.fresh;
 		const steering = running ? { accepted: false } : null;
 		const before = this.dropping;
-		if (!target.busy()) this.fresh = true;
+		if (!target.busy()) {
+			this.fresh = true;
+			this.dropping = false;
+		}
 		// The reply so far is to what was said before: drop it until the model has
 		// these words. Before sending, since that can be at once.
 		if (running && (interrupted || !this.isOurs())) this.dropping = true;
@@ -286,6 +420,9 @@ export class Conversation {
 		this.hasSent = true;
 		this.awaited = true;
 		this.lost = false;
+		this.writing = false;
+		this.lastHeard = '';
+		this.updates.asked();
 		const sent = await target.send(text, interrupted).catch((e: unknown) => {
 			console.warn('conversation: the words were not sent:', errMessage(e));
 			return false;
@@ -297,6 +434,7 @@ export class Conversation {
 		this.steering = null;
 		this.dropping = before;
 		this.awaited = running;
+		if (!running) this.updates.over();
 		this.say(NOT_SENT);
 		showToast(`Not sent: ${text}`, {
 			kind: 'error',
@@ -312,15 +450,36 @@ export class Conversation {
 
 	// What Haruspex says.
 
-	private say(text: string): number {
+	private say(text: string, reply = false): number {
 		const id = ++this.lastId;
-		if (this.phase !== 'on') return id;
-		this.unsaid.set(id, text);
+		if (this.phase !== 'on' || this.paused) return id;
+		this.unsaid.set(id, { text, reply });
 		for (const [seq, phrase] of this.phrases) {
 			this.phrases.set(seq, { ...phrase, overSpeech: true });
 		}
 		this.io.say(id, text);
 		return id;
+	}
+
+	/** Say a sentence of the reply, or keep it for the end of a pause. */
+	private sayReply(text: string): void {
+		if (this.paused) return this.kept.add(text);
+		this.updates.answered();
+		this.say(text, true);
+	}
+
+	/** What the reply says now is for the user's ears. */
+	private speaks(): boolean {
+		// After the turn's end only what was kept back is still to come.
+		return !this.dropping && (this.fresh || this.isOurs());
+	}
+
+	/** Now is the time for a remark or an update, if one is due. */
+	private mayTell(): boolean {
+		const quiet = this.unsaid.size === 0 && this.phrases.size === 0;
+		return (
+			quiet && !this.held && !this.paused && this.awaited && this.isOurs() && this.target.busy()
+		);
 	}
 
 	/** Drop everything that was given to say. */
@@ -329,9 +488,14 @@ export class Conversation {
 		for (const id of [...this.unsaid.keys()]) this.ended(id);
 	}
 
+	/** A sentence is heard. */
+	private begins(id: number): void {
+		this.lastHeard = this.unsaid.get(id)?.text ?? '';
+	}
+
 	/** A sentence was said, couldn't be, or was dropped. */
 	private ended(id: number): void {
-		this.unsaid.delete(id);
+		if (this.unsaid.delete(id) && this.unsaid.size === 0) this.updates.quiet();
 		if (id === this.farewell) this.giveUp();
 	}
 
@@ -341,8 +505,7 @@ export class Conversation {
 			read: conversationReadAll ? 'all' : this.target.aloud() ? 'opening' : 'short',
 			tablesByColumn: ttsReadTablesByColumn,
 			onSentence: (text) => {
-				// After the turn's end only `readRest` gives any.
-				if (!this.dropping && (this.fresh || this.isOurs())) this.say(text);
+				if (this.speaks()) this.sayReply(text);
 			}
 		});
 	}
@@ -352,14 +515,20 @@ export class Conversation {
 	private turnBegins(): void {
 		if (!this.fresh) return;
 		this.fresh = false;
-		this.awaited = this.isOurs();
+		// "Stop" can come before the first sign of the turn that it is for.
+		this.awaited = this.isOurs() && !this.dropping;
 		this.feed = this.awaited ? this.newFeed() : null;
+		if (!this.paused || !this.awaited) this.kept.clear();
+		if (this.awaited) this.updates.began();
 	}
 
 	/** The model has everything that was sent. */
 	private steered(): void {
 		this.steering = null;
-		if (!this.isOurs() || (this.feed && !this.dropping)) return;
+		if (!this.isOurs()) return this.kept.clear();
+		if (this.feed && !this.dropping) return;
+		this.kept.clear();
+		this.updates.began();
 		this.dropping = false;
 		this.awaited = true;
 		this.lost = false;
@@ -376,9 +545,15 @@ export class Conversation {
 	private failed(cancelled: boolean): void {
 		// The late end of a turn that was stopped before the last message.
 		if (this.fresh && cancelled) return;
-		if (cancelled && this.awaited) this.hush();
+		const told = !cancelled && (this.awaited || this.lost) && this.isOurs();
+		if (cancelled && this.awaited) {
+			this.hush();
+			this.kept.clear();
+		}
 		this.lost = false;
 		this.turnEnds(!cancelled && this.steering !== null);
+		if (told && this.paused) this.kept.fail();
+		else if (told) this.say(FAILED);
 	}
 
 	private turnEnds(awaited: boolean): void {
@@ -386,6 +561,8 @@ export class Conversation {
 		this.dropping = false;
 		this.steering = null;
 		this.awaited = awaited;
+		if (awaited) this.updates.round();
+		else this.updates.over();
 	}
 
 	/** Events were lost: what is still to come of the reply may lack its start. */
@@ -393,13 +570,15 @@ export class Conversation {
 		if (!this.awaited || (this.target.busy() && !this.isOurs())) return;
 		this.hush();
 		this.feed = null;
+		this.kept.clear();
 		this.awaited = false;
+		this.updates.over();
 		this.lost = true;
 	}
 
 	private sayWhereItIs(): void {
 		this.lost = false;
-		this.say(ON_SCREEN);
+		this.sayReply(ON_SCREEN);
 	}
 }
 

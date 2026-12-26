@@ -85,6 +85,27 @@ test('Ctrl+Shift+F2 starts one where there is a chat, and turns it off from any 
 	await expect(sign).toBeHidden();
 });
 
+test('“hold on” pauses it, and both signs say how it goes on', async ({ app }) => {
+	await app.keyboard.press('Control+Shift+F2');
+	const sign = talk(app);
+	const mic = app.locator('.mic-btn:visible');
+	await expect(sign).toContainText('Listening');
+	await say(app, 1, 'Hold on.');
+	await expect(sign).toContainText("Paused. Say “I'm back”.");
+	await expect(mic).toHaveAttribute('title', /Paused\. Say “I'm back”\./);
+	await expect(mic).toHaveClass(/talk-held/);
+
+	await say(app, 2, 'What is the weather?');
+	await expect(sign).toContainText('Paused');
+	expect(await calls(app, 'chat_send_turn')).toBe(0);
+	await say(app, 3, "I'm back!");
+	await expect(sign).not.toContainText('Paused');
+	const spoken = (await callsOf(app, 'voice_conversation_say')).map((c) => JSON.stringify(c));
+	expect(spoken).toHaveLength(2);
+	expect(spoken[0]).toContain("Okay, I'll wait.");
+	expect(spoken[1]).toContain("I'm here.");
+});
+
 test('a lost device turns it off and says so', async ({ app }) => {
 	await app.keyboard.press('Control+Shift+F2');
 	const sign = app.getByRole('group', { name: 'Conversation' });

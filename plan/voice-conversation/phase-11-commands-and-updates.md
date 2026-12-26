@@ -9,29 +9,38 @@ is never silent.
 ## Files touched
 - `src/lib/audio/conversation/phrases.ts` and test: what a phrase means.
 - `src/lib/audio/conversation/updates.ts` and test: what to say while working.
-- `src/lib/audio/conversation/controller.svelte.ts` and test: use both, and the flag `paused`.
+- `src/lib/audio/conversation/keptSpeech.ts`: what a pause kept from being said.
+- `src/lib/audio/conversation/controller.svelte.ts`: use them, and the flag `paused`. Its test is
+  `controller.commands.test.ts`; the fake engine and chat are in `conversationFakes.svelte.ts`, for
+  both of its tests.
 - `src/lib/components/MicButton.svelte`, `ConversationIndicator.svelte` and tests: "Paused. Say
   “I'm back”."
 - `src/lib/audio/dictation.ts`: export `normalise` for reuse.
 - `src/lib/components/searchStepLabels.ts` and test: `spokenStep(toolName, query)`.
+- `src-tauri/crates/haruspex-core/src/code/session_title.rs` and its integration test: the call that names a
+  Code session ran under the session's id, so its answer was spoken after the first reply, and its
+  failure would have been told as the turn's.
 
 ## Steps
-1. `readPhrase(text, context)` matches the whole phrase after `normalise`, never part of one:
+1. `readPhrase(text, context)` matches the whole phrase after `normalise`, never part of one. Said twice
+   in one breath ("stop, stop") it counts too, but "uh-uh" is a no and not a filler:
    - Stop: "stop", "stop it", "please stop", "cancel", "cancel that".
    - Pause: "hold on", "hold on a second", "pause".
-   - Resume: "i'm back", "resume", "carry on".
+   - Resume: "i'm back" (also "i am back" and "im back"), "resume", "carry on".
    - Read on: "read the rest", "read it all", "read the whole thing".
    - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh".
    - Agreement: "ok", "okay", "right", "yeah", "yep", "sure", "got it", "i see".
 2. Stop: `hush` and discard the rest of the reply's text; when a turn runs, `cancel()` it and say
-   "Stopped." With nothing running it only silences. The words are not sent to the model.
+   "Stopped." With nothing running it only silences. The words are not sent to the model. A turn can
+   take a while to end, and gives what it is sent then back to the input box (phase 10): what is said
+   after "stop" waits until the turn has ended, and is the next message.
 3. Pause: `hush`, say "Okay, I'll wait.", and set `paused`. Until Resume:
    - every utterance but Resume is ignored, and one that is `interrupted` also sends `hush`;
    - nothing is spoken: no reply, remark, update, failure or phase 08 sentence. A running turn carries on.
    Resume sends `hush` first, then says "I'm here.", then what was missed: the failure of step 8, or
    the sentences phase 07 gave that weren't `Spoken`. Of those it says 3 and then "The rest is on
-   screen.", or all of them when whole replies are read. A turn that is still running then goes on
-   being spoken as it streams.
+   screen.", or all of them when whole replies are read. "Read the rest" then says the others. A turn
+   that is still running goes on being spoken as it streams.
 4. Filler is always ignored. Agreement is ignored when it interrupted speech or while a turn runs,
    unless the last sentence spoken ends in "?", when it is an answer and is sent. An ignored
    phrase that interrupted speech sends `resume`, so speech carries on where it stopped, and the
@@ -49,9 +58,10 @@ is never silent.
 6. While a turn runs, a silence clock starts when speech ends, or when the message is sent if
    nothing was said. The first update comes after 20 s of silence, the next after 45 s more, then
    one every 120 s. A reply sentence sets the clock back to the start. An update is the current
-   step: "Still working: reading the weather page." `spokenStep` has short wording for the tools
-   in `searchStepLabels.ts` and leaves out paths, URLs and queries over 60 characters. With no
-   step running it says "Still working."
+   step: "Still working: reading a web page." `spokenStep` has short wording for the tools
+   in `searchStepLabels.ts` and for the slow ones, such as commands and pictures. It leaves out paths,
+   URLs and queries over 60 characters, and core knows a page only by its URL. With no step running, or
+   one it has no words for, it says "Still working."
 7. Remarks, updates and step 8's sentence are only for a turn whose reply this conversation speaks
    (phase 08 step 4), so a typed message stays silent. Remarks and updates are dropped, not queued,
    when a reply sentence arrives, when the user is speaking, while `held`, and while there is no

@@ -34,7 +34,7 @@ const SHORT_SENTENCE = 12;
 /** How many sentences `short` says of each model call. */
 const SHORT_LIMIT = 3;
 
-const REST_ON_SCREEN = 'The rest is on screen.';
+export const REST_ON_SCREEN = 'The rest is on screen.';
 const ALL_ON_SCREEN = "It's on screen.";
 const REMARKS: Partial<Record<BlockKind, string>> = {
 	code: "There's code on screen.",
@@ -155,13 +155,18 @@ export class SpeechFeed {
 		}
 	}
 
+	/** The reply has kept something back. */
+	get holdsBack(): boolean {
+		const reading = this.scanner.reading;
+		return this.held.length > 0 || (reading !== null && !this.says(reading));
+	}
+
 	/**
 	 * Say what this reply has kept back so far, and then all that still comes.
 	 * False, and nothing changes, when it has kept nothing back.
 	 */
 	readRest(): boolean {
-		const reading = this.scanner.reading;
-		if (this.held.length === 0 && (reading === null || this.says(reading))) return false;
+		if (!this.holdsBack) return false;
 		this.read = 'all';
 		for (const text of this.held.splice(0)) this.say(text);
 		if (this.round.ended) this.sayWaiting();

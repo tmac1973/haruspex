@@ -19,9 +19,9 @@ beforeEach(() => {
 	vi.mocked(getConversation).mockReturnValue(null);
 });
 
-function talking(state: string) {
+function talking(state: string, now: Partial<Conversation> = {}) {
 	const target = { label: () => 'Why are there tides', show };
-	vi.mocked(getConversation).mockReturnValue({ target, state } as unknown as Conversation);
+	vi.mocked(getConversation).mockReturnValue({ target, state, ...now } as unknown as Conversation);
 }
 
 describe('ConversationIndicator', () => {
@@ -37,6 +37,13 @@ describe('ConversationIndicator', () => {
 		await fireEvent.click(open);
 		expect(show).toHaveBeenCalledTimes(1);
 		expect(stopConversation).not.toHaveBeenCalled();
+	});
+
+	it('says how to end a pause, and looks quiet meanwhile', () => {
+		talking("Paused. Say “I'm back”.", { paused: true });
+		render(ConversationIndicator);
+		expect(screen.getByRole('button', { name: /Paused\. Say “I'm back”\./ })).toBeTruthy();
+		expect(screen.getByRole('group').classList).toContain('quiet');
 	});
 
 	it('turns it off with the ×', async () => {
