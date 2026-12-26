@@ -12,6 +12,7 @@ use super::events::{ConversationEvent, ConversationStop, EventSink};
 use super::listener::{
     Heard, Listener, Piece, Sound, LEAST_VOICED, OPENS, OPENS_OVER_SPEECH, SURE_OVER_SPEECH,
 };
+use super::segmenter::FRAME;
 use super::self_echo::{power, Audible, SelfEcho, Strikes, Voiced, MS};
 use super::speech::{Made, Speaker, SpeechOutput, Synthesize, Task, SPEECH_RATE};
 use super::turn::{TurnJudge, FINISHED};
@@ -45,6 +46,12 @@ const HOLD_TAIL: i64 = 400 * MS;
 /// The most audio that may wait for the conversation, in seconds. What comes
 /// after that is dropped.
 const MOST_WAITING: u32 = 2;
+/// The microphone hears the speech from this score on; see [`Ears::alike`]. Of
+/// recorded echoes 86% get it, and of a person's phrases 0.4%: over 8, 2.2% do.
+const ALIKE: f32 = 9.0;
+/// How many frames longer an echo sounds like a voice while nothing takes it out
+/// (160 ms).
+const RINGS_ON: usize = 10;
 
 /// Writes speech down.
 pub trait Transcribe: Send + Sync {
@@ -725,15 +732,31 @@ impl Engine {
         });
     }
 
-    fn verdict(&self) -> Verdict {
+    /// Whether this is the speech coming back, though no echo had shown before
+    /// that the canceller works.
+    fn echo_began(&self, open: &Utterance, audible: &Audible) -> bool {
+        let last = open.voiced.last().map(|v| v.at + FRAME as i64);
+        self.self_echo.no_echo()
+            && audible.can_be_echo(open.opened)
+            && audible.after(&open.voiced) < LEAST_VOICED + RINGS_ON
+            && last.is_some_and(|end| self.ears.alike(end) >= ALIKE)
+    }
+
+    fn verdict(&mut self) -> Verdict {
+        let audible = self.audible();
         let Some(open) = &self.open else {
             return Verdict::NotSpeech;
         };
-        let audible = self.audible();
+        let began = self.echo_began(open, &audible);
+        if began {
+            info!("Voice conversation {}: an echo began", self.session);
+            self.self_echo.doubt();
+        }
+        let is_own =
+            || audible.can_be_echo(open.opened) && self.self_echo.is_own(&open.voiced, &audible);
         if open.voiced.len() < LEAST_VOICED {
             Verdict::NotSpeech
-        } else if audible.can_be_echo(open.opened) && self.self_echo.is_own(&open.voiced, &audible)
-        {
+        } else if began || is_own() {
             Verdict::Own
         } else {
             Verdict::User

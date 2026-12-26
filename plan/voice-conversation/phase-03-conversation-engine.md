@@ -57,6 +57,34 @@ When nothing at all comes back of the speech, as on headphones, the engine hears
 -80 dBFS. A canceller expects an echo until it has learned better, and took a person for one in the first
 seconds. At 75% the weak echo on `desk` passes for none, and comes back as phrases.
 
+That lasts until 15% of the last 5 s of speech was heard, so it doesn't end by itself when an echo begins
+during a reply: when headphones come off with the same output, or speakers are turned up. The bare
+microphone then hands Haruspex its own words, up to five phrases in a row. So an utterance that opens over
+speech is compared with what was played (`alike.rs`). An echo is the same sound a moment later; a person
+isn't. A match of 9 or more makes it the engine's own, and the canceller has to prove itself again. An echo
+that nothing takes out rings on past the stop, so up to 19 voiced frames after it still count as one here.
+
+The five recordings with the echo let in from 24 moments of a reply on, 2 to 20 s after it began:
+
+| Of 120 replays | Without the comparison | With it |
+| --- | --- | --- |
+| Its own words came back | 120 | 24 |
+| Phrases of its own | 283 | 24 |
+| Took turns | 89 | 15 |
+
+What is left is one phrase at most each time: the first, when it scores under the limit. A person can score
+as high by chance, and is then dismissed on headphones, unless they go on for 20 voiced frames after the
+stop. So the limit weighs a rare fault against a common use. The last two columns are 61 phrases of real and
+generated voices, each against 30 moments of a reply, and the 32 of them that last 0.64 s or less:
+
+| Limit | Replays with a phrase of its own | A person's phrases | Short ones |
+| --- | --- | --- | --- |
+| 8 | 17 of 120 | 2.2% | 3.0% |
+| 9 | 24 of 120 | 0.4% | 0.7% |
+| 10 | 31 of 120 | 0.2% | 0.4% |
+
+Asking for a match in both halves of the last 512 ms instead loses more echoes for the same gain.
+
 Nine pauses of 0 to 4 s, at the start or in the middle, on each of the five recordings; then the same with
 four phrases said over each, written down by Nano:
 
@@ -81,6 +109,7 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
 - `speech.rs`: `SpeechOutput` trait and the speaking task.
 - `self_echo.rs`: recognises its own voice.
 - `ears.rs`: resampling, cancelling and voice detection, frame by frame.
+- `alike.rs`: whether the microphone hears what was just played.
 - `echo.rs`: `ECHO_LIKELY` goes, since nothing uses it.
 - `engine.rs`: `Conversation`, the worker thread and its traits.
 - `mod.rs`: exports.
@@ -170,6 +199,9 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
      sample, also on headphones: an echo that is weak enough to pass for headphones would otherwise
      go on after the stop, count as a person and never as a short one. On the `desk` recording that let
      five phrases through instead of two, and an echo 400 ms late never stopped.
+   - When no echo has come back so far, as on headphones: its own if the last 512 ms of it match what was
+     played (see "Three cancellers") and it has fewer than 20 voiced frames after the stop. If not, the
+     user's.
    - 10 or more voiced frames (160 ms) after the stop, or none before it: the user's.
    - Otherwise, with `EchoMode::Here`, it is its own when the canceller took 6 dB or more off its voiced
      frames before the stop, comparing the mic with the cleaned audio, or when the canceller hasn't
@@ -254,12 +286,15 @@ Fakes for every trait and a scripted clock:
   least 250.
 - What only `strict` takes out opens nothing, and a voice that it lets through late is still whole.
 - With no echo, a person is heard whom the canceller takes out.
+- In the synthetic room, an echo that begins 4 to 12.5 s into a reply gives no `Utterance`. With no echo, the
+  phase 02 fixtures said over the reply arrive whole.
 - An ignored test replays phase 01's room recordings from the folder in `HARUSPEX_ROOM_CHECKS`, and
   fades the recorded echo out over 100 ms once a pause has reached the mic. It does so at once, after 1 s
   and after 3 s of quiet, with the canceller and with two that do nothing. The canceller's quiet halves
   give no `Utterance`, apart from one in a run of `windows-webcam`, which failed phase 01's check. The
   others give at most two. Another puts pauses in the middle, and has the phase 02 fixtures said
   over the speech: on the three that passed, nothing comes back, and at most one of 24 is missed.
+  A third lets the echo in during the speech.
 - A sentence queued while an utterance is still being transcribed makes that utterance `interrupted`.
 - An utterance that opens right after dropped audio isn't `clean`; an ordinary one after 200 ms of
   quiet is, and its `quiet_ms` is right to a frame.
