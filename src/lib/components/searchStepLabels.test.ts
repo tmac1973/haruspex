@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AGENT_CHECK_STEP } from '#lib/agent/steps.ts';
-import { stepLabel, stepIcon } from './searchStepLabels';
+import { spokenStep, stepLabel, stepIcon } from './searchStepLabels';
 
 describe('stepLabel', () => {
 	it('quotes the query for search tools', () => {
@@ -33,6 +33,45 @@ describe('stepLabel', () => {
 
 	it('falls back to "<tool>: <query>" for unknown tools', () => {
 		expect(stepLabel('mystery_tool', 'arg')).toBe('mystery_tool: arg');
+	});
+});
+
+describe('spokenStep', () => {
+	it('says what a search is for, when that can be said', () => {
+		expect(spokenStep('web_search', 'cats')).toBe('searching the web for cats');
+		expect(spokenStep('image_search', 'cats')).toBe('searching for pictures of cats');
+		expect(spokenStep('web_search', 'x'.repeat(60))).toBe(
+			`searching the web for ${'x'.repeat(60)}`
+		);
+	});
+
+	it.each([
+		['a long query', 'x'.repeat(61)],
+		['a path', 'src/lib/audio'],
+		['a Windows path', 'C:\\notes'],
+		['a web address', 'https://example.com/a'],
+		['a site', 'site:example.com tides'],
+		['a file', 'opening hours.pdf'],
+		['nothing', ' '],
+		['the name of the tool, which core sends when there is nothing', 'web_search']
+	])('leaves out %s', (_, query) => {
+		expect(spokenStep('web_search', query)).toBe('searching the web');
+	});
+
+	it('never says what a page or a file is called', () => {
+		expect(spokenStep('fetch_url', 'https://weather.example/today')).toBe('reading a web page');
+		expect(spokenStep('fs_read_text', 'notes')).toBe('reading a file');
+		expect(spokenStep('run_command', 'cargo test')).toBe('running a command');
+	});
+
+	it('says that a connected tool is used, and nothing of one it doesn’t know', () => {
+		expect(spokenStep('mcp__1753ca52__browser_click', 'Click')).toBe('using a connected tool');
+		expect(spokenStep('mystery_tool', 'arg')).toBeNull();
+	});
+
+	it('says an agent check in its own words', () => {
+		expect(spokenStep(AGENT_CHECK_STEP, 'Finding real images')).toBe('finding real images');
+		expect(spokenStep(AGENT_CHECK_STEP, '')).toBeNull();
 	});
 });
 

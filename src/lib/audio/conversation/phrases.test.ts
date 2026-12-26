@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { readPhrase, type Meaning } from '#lib/audio/conversation/phrases.ts';
+
+const idle = { paused: false, busy: false, asked: false };
+const working = { ...idle, busy: true };
+const paused = { ...idle, paused: true };
+
+describe('readPhrase', () => {
+	it.each<[string, Meaning]>([
+		['Stop.', 'stop'],
+		['stop it', 'stop'],
+		['Please stop!', 'stop'],
+		['Cancel.', 'stop'],
+		['Cancel that.', 'stop'],
+		['Stop, stop, stop!', 'stop'],
+		['Hold on.', 'pause'],
+		['Hold on a second…', 'pause'],
+		['Pause', 'pause'],
+		['Read the rest.', 'readOn'],
+		['Read it all.', 'readOn'],
+		['Read the whole thing, read the whole thing.', 'readOn']
+	])('takes “%s” for a command, idle or not', (text, meaning) => {
+		expect(readPhrase(text, idle)).toBe(meaning);
+		expect(readPhrase(text, working)).toBe(meaning);
+	});
+
+	it.each([
+		'Stop the server when the tests finish.',
+		'Hold on to that thought.',
+		'Cancel that order.',
+		"Don't stop.",
+		'Read the rest of the file.',
+		'Okay, do it.',
+		'Uh, what time is it?',
+		'Uh-uh.',
+		'No.',
+		'',
+		'…'
+	])('leaves “%s” to the model', (text) => {
+		expect(readPhrase(text, idle)).toBeNull();
+		expect(readPhrase(text, working)).toBeNull();
+	});
+
+	it.each(['Mm.', 'Mhm.', 'Mm-hm.', 'Mm-hmm.', 'Uh-huh.', 'Hmm…', 'Hm', 'Um,', 'Uh.', 'Um, um.'])(
+		'passes over “%s” always',
+		(text) => {
+			for (const context of [idle, working, paused, { ...working, asked: true }]) {
+				expect(readPhrase(text, context)).toBe('ignore');
+			}
+		}
+	);
+
+	it.each(['OK.', 'O.K.', 'Okay.', 'Right.', 'Yeah.', 'Yep!', 'Sure.', 'Got it.', 'I see.'])(
+		'passes over “%s” during work, unless it answers a question',
+		(text) => {
+			expect(readPhrase(text, working)).toBe('ignore');
+			expect(readPhrase(text, { ...working, asked: true })).toBeNull();
+			expect(readPhrase(text, idle)).toBeNull();
+		}
+	);
+
+	it.each(["I'm back!", 'I’m back.', 'Im back', 'I am back.', 'Resume.', 'Carry on.'])(
+		'ends a pause with “%s”, which is a message otherwise',
+		(text) => {
+			expect(readPhrase(text, paused)).toBe('resume');
+			expect(readPhrase(text, idle)).toBeNull();
+			expect(readPhrase(text, working)).toBeNull();
+		}
+	);
+
+	it.each(['Stop.', 'Hold on.', 'Read the rest.', 'Okay.', "I'm back in the office.", 'Hello?'])(
+		'passes over “%s” in a pause',
+		(text) => expect(readPhrase(text, paused)).toBe('ignore')
+	);
+});

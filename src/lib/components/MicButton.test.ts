@@ -180,6 +180,7 @@ describe('MicButton conversation', () => {
 			activity: 'listening',
 			state: 'Listening',
 			held: false,
+			paused: false,
 			transcribing: false,
 			clickSilences: false,
 			silence: vi.fn(),
@@ -284,6 +285,15 @@ describe('MicButton conversation', () => {
 		expect(conversation.silence).not.toHaveBeenCalled();
 		expect(stopConversation).not.toHaveBeenCalled();
 		expect(startVoiceCapture).not.toHaveBeenCalled();
+	});
+
+	it('says how to end a pause, and looks as it does on hold', () => {
+		talking({ paused: true, state: "Paused. Say “I'm back”." });
+		const button = renderChat();
+		expect(button.title).toBe(
+			"Conversation in “Tides”: Paused. Say “I'm back”. · click to turn it off"
+		);
+		expect(rings(button).own).toEqual(['talk-held']);
 	});
 
 	it('shows on a composer’s mic again when its chat comes back', async () => {

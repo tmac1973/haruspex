@@ -77,7 +77,7 @@
 	const starting = $derived(conversation?.activity === 'starting');
 	const ring = $derived(
 		conversation && !pending && !starting
-			? `talk-${conversation.held ? 'held' : conversation.activity}`
+			? `talk-${conversation.held || conversation.paused ? 'held' : conversation.activity}`
 			: ''
 	);
 

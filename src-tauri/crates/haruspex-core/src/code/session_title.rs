@@ -126,8 +126,10 @@ pub async fn name_session(
     if from.trim().is_empty() || has_title(&scope.db, &session_id) {
         return;
     }
+    // Under an id of its own: what goes by the session's is its reply, which a
+    // spoken conversation reads out.
     let mut cfg = AgentTurnConfig::new(
-        session_id.clone(),
+        format!("title-{session_id}"),
         format!("title-{}", uuid::Uuid::new_v4()),
         descriptor,
     );
