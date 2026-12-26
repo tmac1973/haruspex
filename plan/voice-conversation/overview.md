@@ -63,8 +63,9 @@ and knowing when the speaker has finished.
 Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 
 1. Right-click the mic in a chat → **Conversation**. The first time, the speech, turn-detection
-   and voice models download. The mic button shows the conversation state, and an indicator in
-   the window names the conversation it belongs to.
+   and voice models download. That chat's mic button shows the conversation state, and an
+   indicator in the window names the conversation it belongs to. Other chats' mics are off until
+   it ends.
 2. "What's the weather doing this weekend… in Halifax?" At the pause after "weekend" the turn
    detector hears an unfinished thought and waits. After "Halifax" it sends. The words appear
    as an ordinary user message.
@@ -81,7 +82,7 @@ Anyone who uses Haruspex by voice, with hands or eyes busy elsewhere.
 7. The user switches to another tab to look at a file. The conversation carries on with the
    chat it started in.
 8. "Hold on." It stops reacting while the user talks to someone else. "I'm back" resumes.
-9. A click on the mic button, the indicator's ×, or `Ctrl+Shift+F2` turns it off. A click on the
+9. A click on its chat's mic button, the indicator's ×, or `Ctrl+Shift+F2` turns it off. A click on the
    indicator itself goes back to the conversation. Once it is taking turns, a click on the mic
    while it speaks only silences it, since talking over it doesn't work then.
 

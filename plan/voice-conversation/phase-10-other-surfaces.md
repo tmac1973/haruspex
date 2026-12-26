@@ -52,6 +52,10 @@ during a turn steering it everywhere.
 8. In a detached Code or Shell window the conversation belongs to that window. Starting a second
    one elsewhere gives phase 05's "in use" message. That window has no header, so its bar shows
    the conversation's sign: the Shell sidebar can be hidden while the microphone is on.
+
+   In one window, only the mic of the chat or session it belongs to shows the conversation: same
+   tab (`surface`) and same `key`. Every other mic is disabled, and its `title` says which
+   conversation uses the microphone. The header's sign shows it everywhere.
 9. `Ctrl+Shift+F2` opens the notebook's chat or the Shell sidebar first when it is hidden. Where a
    tab has nothing to talk to, a toast says so.
 

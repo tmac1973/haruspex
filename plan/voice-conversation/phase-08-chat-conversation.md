@@ -81,8 +81,9 @@ answer, talk over it. The menu item is hidden in release builds until phase 14.
    come before `voice_conversation_start` has returned the id, as `Started` can.
 6. `MicButton` takes an optional `conversationTarget`. The menu gets **Conversation** under
    **Constant listening** only when it has one, so in this phase only in Chat. One item is
-   disabled while the other is on. While a conversation is on in this window, a click on any mic
-   button turns it off, and the `title` names the conversation. After `TakingTurns`, a click while
+   disabled while the other is on. While a conversation is on in this window, a click on its
+   composer's mic button turns it off, and the `title` names the conversation. (Phase 10: the mics of
+   other chats and tabs showed it too until then.) After `TakingTurns`, a click while
    it speaks silences it instead, and drops the rest of that reply. Each state has its own ring and `title`.
    One ring shows at a time: `held` first, then the spinning one while words are written down (as constant
    listening has it), then the state's. The menu stays inside the window, now that it has two items.
