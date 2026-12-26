@@ -17,7 +17,7 @@ export class ChatRun {
 	 * yet. Core holds them, so they can't be taken back.
 	 */
 	steering = $state.raw<SteeringMessage[]>([]);
-	/** Messages the running turn has taken; the saved thread shows them once it ends. */
+	/** Messages the running turn has taken, which core saves; the thread shows them once it ends. */
 	steeringDelivered = $state<SteeringMessage[]>([]);
 	/**
 	 * Steering the turn ended without delivering (stopped, or typed after
@@ -150,6 +150,15 @@ export class ChatRun {
 		const taken = this.steering.slice(0, count);
 		this.steering = this.steering.slice(taken.length);
 		this.steeringDelivered = [...this.steeringDelivered, ...taken];
+	}
+
+	/**
+	 * Answer the checkpoint with the user's words. The turn takes them as it
+	 * goes on, and doesn't report them as taken steering.
+	 */
+	guide(message: SteeringMessage): void {
+		this.steeringDelivered = [...this.steeringDelivered, message];
+		this.resolveCheckpoint({ action: 'continue', steering: message });
 	}
 
 	/** Take the messages the turn never took, as it ends. */

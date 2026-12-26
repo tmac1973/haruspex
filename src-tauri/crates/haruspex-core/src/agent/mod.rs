@@ -33,6 +33,6 @@ pub use loop_driver::{run_agent_loop, AgentRuntime};
 pub use transcript::TurnTranscript;
 pub use types::{
     AgentTurnConfig, AgentTurnResult, ChatMessage, CommandReach, EndTurnWhen, HostTurnOptions,
-    ImageUrlPart, MessageContent, MessageContentPart, ModelResponse, SteeringQueue, WireToolCall,
-    WireToolCallFunction,
+    ImageUrlPart, MessageContent, MessageContentPart, ModelResponse, OnUserWords, SteeringQueue,
+    WireToolCall, WireToolCallFunction,
 };

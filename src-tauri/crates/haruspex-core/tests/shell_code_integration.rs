@@ -1906,6 +1906,9 @@ async fn a_shell_turn_leaves_its_messages_and_the_next_one_is_sent_them() {
         "another user's tab of the same name"
     );
     assert!(svc.turn_outcome(None, sid).is_none());
+    // The tab keeps the thread: core saves none of it.
+    let ann = core.scopes.get(Some("ann")).unwrap().db;
+    assert!(ann.get_conversation(sid).is_err());
 
     // Sent back as the next turn's history, the model is shown all of it.
     send("say that again", Some(outcome.added));

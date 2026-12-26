@@ -99,15 +99,16 @@
 		if (!peer) void loadNotebookChat(notebookId);
 	});
 
-	// What a stopped or failed turn never took comes back into the box, ahead
-	// of anything typed since.
+	/** Put messages that no turn took back into the box, ahead of anything typed since. */
+	function putBack(messages: string[]) {
+		const back = messages.map(splitDocuments);
+		draft = [...back.map((b) => b.text), draft].filter((t) => t.trim()).join('\n\n');
+		docs = [...back.flatMap((b) => b.docs), ...docs];
+	}
+
 	$effect(() => {
 		if (peer || getNotebookChat(notebookId).returned.length === 0) return;
-		untrack(() => {
-			const back = takeReturnedNotebookChat(notebookId).map(splitDocuments);
-			draft = [...back.map((b) => b.text), draft].filter((t) => t.trim()).join('\n\n');
-			docs = [...back.flatMap((b) => b.docs), ...docs];
-		});
+		untrack(() => putBack(takeReturnedNotebookChat(notebookId)));
 	});
 
 	// Keep the newest message in view.
@@ -155,7 +156,7 @@
 		const message = [text.trim(), ...docs.map((d) => d.block)].filter(Boolean).join('\n\n');
 		if (!message) return true;
 		docs = [];
-		if (peer) void peer.send(message);
+		if (peer) void peer.send(message).then((taken) => taken || putBack([message]));
 		else if (chat.busy) void steerNotebookChat(notebookId, message);
 		else void sendNotebookChat(notebookId, message);
 		return true;

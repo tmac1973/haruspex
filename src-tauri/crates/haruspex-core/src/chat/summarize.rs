@@ -239,6 +239,7 @@ mod tests {
             created_at: 0,
             sort_order: id,
             steps: None,
+            went_on: false,
         }
     }
 

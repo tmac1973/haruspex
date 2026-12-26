@@ -62,6 +62,11 @@ pub struct DbMessage {
     /// bodies so the chat can re-render inline plots / DataFrames after
     /// app restart. Null for non-assistant rows.
     pub steps: Option<String>,
+    /// The next message was sent while this one's turn ran, and that turn
+    /// took it in ([`UserDb::save_steering`]). Only core asks.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub went_on: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -1379,6 +1384,9 @@ impl InstanceDb {
         // 'research' via the column default.
         for stmt in [
             "ALTER TABLE messages ADD COLUMN steps TEXT",
+            // The message's turn went on to take in the next one, sent while
+            // it ran: `UserDb::save_steering`.
+            "ALTER TABLE messages ADD COLUMN went_on INTEGER NOT NULL DEFAULT 0",
             // The credit a song's model licence asks to show where it
             // plays (ACE Music's link to acemusic.ai); db/audio.rs.
             "ALTER TABLE audio ADD COLUMN credit_text TEXT",

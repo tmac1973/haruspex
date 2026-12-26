@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::response_room::turn_response_cap_for;
+use crate::agent::stored::stored_content;
 use crate::agent::{
     AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, TurnTranscript, WireToolCall,
 };
@@ -243,16 +244,6 @@ pub struct CodeTurnOutcome {
     /// Steering sent too late for the model to see it, as stored content, for
     /// the session to hand back to the user.
     pub undelivered_steering: Vec<String>,
-}
-
-/// One message as a session's thread stores its content.
-fn stored_content(content: &MessageContent) -> String {
-    match content {
-        MessageContent::Text(text) => text.clone(),
-        parts @ MessageContent::Parts(_) => crate::chat::turn::encode_stored_message_parts(
-            &serde_json::to_value(parts).unwrap_or(serde_json::Value::Null),
-        ),
-    }
 }
 
 /// One message the loop appended, as a session's thread stores it.

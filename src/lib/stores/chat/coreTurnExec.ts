@@ -10,7 +10,7 @@ import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts'
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { processCitations } from '#lib/markdown.ts';
 import {
-	adoptSummaries,
+	adoptSaved,
 	agentStopReason,
 	applyCoreToolStep,
 	runLiveCoreChatTurn
@@ -133,7 +133,7 @@ export async function executeCoreChatTurn(
 			onContextNotice: (detail) => (run.contextNotice = detail),
 			onSteeringTaken: (count) => run.steeringTaken(count),
 			onComplete: (reason) => (stop = agentStopReason(reason)),
-			onSaved: (saved) => adoptSummaries(conversation, saved)
+			onSaved: (saved) => adoptSaved(conversation, saved)
 		});
 	} finally {
 		unregisterCheckpoint();

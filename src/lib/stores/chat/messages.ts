@@ -161,8 +161,8 @@ export async function keepUnansweredSteps(
 	if (!kept) return;
 	conversation.messageSteps[kept.at] = kept.steps;
 	conversation.searchSteps = [];
-	// The user's message is the last saved: core saves nothing for a turn
-	// that did not answer.
+	// A message of the user's is the last saved, the one that opened the turn
+	// or one it took in since: core saves no answer for a turn that gave none.
 	await dbUpdateLastMessageSteps(conversation.id, JSON.stringify(kept.steps));
 }
 

@@ -267,7 +267,7 @@ function trySteerRunningChat(
 	if (!running?.busy || !id) return null;
 	running.spoken = spoken;
 	if (running.generating && running.checkpoint) {
-		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		running.guide({ text: content.trim(), images });
 		return Promise.resolve(true);
 	}
 	const steering: SteeringMessage = { text: content.trim(), images };

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
 
-import { peerBackend } from './backend.svelte';
+import { peerBackend, PeerNotebookChat } from './backend.svelte';
 
 function fakeClient() {
 	const ops: Record<string, unknown>[] = [];
@@ -88,5 +88,48 @@ describe('a paired computer’s notebooks', () => {
 		expect(await be.fileUrl('h', 'image/png')).toBe('blob:x');
 		expect(invoke).toHaveBeenCalledTimes(1);
 		expect(invoke).toHaveBeenCalledWith('peer_image', { peerId: 'p2', hash: 'h' });
+	});
+});
+
+describe('a paired computer’s notebook chat', () => {
+	const idle = { messages: [], busy: false, streaming: '', step: null, error: null };
+
+	/** Its computer answers `get` with `there`, and `send` as told. */
+	async function openChat(send: (there: typeof idle) => Promise<unknown>) {
+		const there = { ...idle };
+		const client = {
+			onNotebookChat: () => () => {},
+			op: vi.fn(async (o: { type: string }) =>
+				o.type === 'notebooks.chat.send' ? send(there) : { ...there, messages: [] }
+			)
+		} as unknown as EngineClient;
+		const chat = new PeerNotebookChat(client, 'n1');
+		await chat.refresh();
+		return chat;
+	}
+
+	it('says why a message was not sent, and leaves it to its sender', async () => {
+		let refuse: (error: Error) => void = () => {};
+		const chat = await openChat(() => new Promise((_, reject) => (refuse = reject)));
+		const sent = chat.send('Add the hotel');
+		expect(chat.view).toMatchObject({
+			busy: true,
+			messages: [{ role: 'user', content: 'Add the hotel' }]
+		});
+		refuse(new Error('Laptop is not reachable.'));
+		expect(await sent).toBe(false);
+		expect(chat.view).toMatchObject({
+			busy: false,
+			messages: [],
+			error: 'Laptop is not reachable.'
+		});
+	});
+
+	it('shows what that computer has once it took the message', async () => {
+		const chat = await openChat(async (there) => {
+			there.busy = true;
+		});
+		expect(await chat.send('Add the hotel')).toBe(true);
+		expect(chat.view.busy).toBe(true);
 	});
 });

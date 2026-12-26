@@ -222,14 +222,29 @@ export class PeerNotebookChat {
 		}
 	}
 
-	async send(text: string): Promise<void> {
+	/**
+	 * Send a message there. False when that computer didn't take it: the view
+	 * says why, and the words are still the sender's.
+	 */
+	async send(text: string): Promise<boolean> {
+		const before = this.view;
 		this.view = {
-			...this.view,
+			...before,
 			busy: true,
-			messages: [...this.view.messages, { role: 'user', content: text }]
+			error: null,
+			messages: [...before.messages, { role: 'user', content: text }]
 		};
-		await this.client.op({ type: 'notebooks.chat.send', notebookId: this.notebookId, text });
+		const shown = this.view;
+		try {
+			await this.client.op({ type: 'notebooks.chat.send', notebookId: this.notebookId, text });
+		} catch (e) {
+			// A view read again meanwhile is what that computer has.
+			const now = this.view === shown ? before : this.view;
+			this.view = { ...now, error: errMessage(e) };
+			return false;
+		}
 		await this.refresh();
+		return true;
 	}
 
 	async stop(): Promise<void> {
