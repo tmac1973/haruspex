@@ -106,6 +106,30 @@ the room check:
 Its own phrases were "Okay.", "Thank you.", "So.", "Yeah." and the like. None of 26 stood in the sentence that
 was being spoken, so their words can't tell.
 
+The same day Tim took a microphone off hold twice while Haruspex spoke, and said "Stop." a second after the
+second time. On hold it sends silence, which looks like headphones. So each time an echo began that the canceller didn't know. It
+was its own, rightly, and the canceller had to prove itself again. That made the "Stop." Haruspex's own as well,
+though it was as loud as Tim always is and matched what was played with only 6. The two echoes and the "Stop."
+were three of its own within a minute, so it took turns for the rest of the conversation. Now an utterance that is
+as loud as the user and unlike the speech is the user's before that proof too (step 9), and the first echo doesn't
+count towards taking turns (step 10). Replayed, Tim's recording gives every "Stop.", one of them only without
+the one 3 s before it: the replay talks on after a "Stop.", and three short phrases in 10 s are too many (step 10).
+
+Phase 01's recordings, all five together, with a generated phrase begun 0.5 to 2.5 s after the echo began, or 0.2
+to 2 s after a break in the sound. Runs with nobody speaking are counted under its own phrases and taking turns too:
+
+| | Before | Now |
+| --- | --- | --- |
+| Echo begins: a person is heard, of 160 | 140 | 148 |
+| Phrases of its own, 320 replays | 54 | 54 |
+| Took turns, 320 replays | 39 | 20 |
+| Break in the sound: a person is heard, of 200 | 142 | 157 |
+| Phrases of its own, 400 replays | 1 | 1 |
+| Took turns, 400 replays | 67 | 67 |
+
+The table before this one stays as it was. A very short word is still easily lost in the first second or so after
+an echo began: in a simulated room, 99 of 144 words of 0.3 or 0.4 s were heard, and 93 before.
+
 Asking for a match in both halves of the last 512 ms instead loses more echoes for the same gain.
 
 Nine pauses of 0 to 4 s, at the start or in the middle, on each of the five recordings; then the same with
@@ -230,8 +254,10 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    - When no echo has come back so far, anything else is the user's.
    - 10 or more voiced frames (160 ms) after the stop, or none before it: the user's.
    - Otherwise, with `EchoMode::Here`, it is its own when the canceller took 6 dB or more off its voiced
-     frames before the stop, comparing the mic with the cleaned audio, when the canceller hasn't
-     proved itself, or when it is 12 dB or more quieter than the user's usual voice.
+     frames before the stop, comparing the mic with the cleaned audio, or when it is 12 dB or more
+     quieter than the user's usual voice. While the canceller hasn't proved itself, it is also its own,
+     unless it is less than 5 dB quieter than the user's usual voice and matches what was played with
+     less than 9.
    - The canceller has proved itself when, over the last 5 s of speech played, at least 30 frames
      were good and there were at least twice as many good as bad. Only frames with no utterance open
      count, while the reference, `delay_ms` earlier, is over -45 dBFS. A frame is good when the mic
@@ -254,7 +280,9 @@ All in `src-tauri/crates/haruspex-services/src/voice/`:
    about half a second.
 10. Taking turns: enter it for the rest of the session at the first of these, where *short* means fewer
     than 10 voiced frames after the stop:
-    - the third utterance that was its own within 60 s of playback;
+    - the third utterance that was its own within 60 s of playback. An echo that begins where none had
+      come back doesn't count: the canceller couldn't have known it. A microphone that goes on and off
+      hold does that each time;
     - the third short one within 10 s of playback that step 9 judged, whoever it said it was. Echo that
       is too loud for step 9 opens again as soon as speech starts: with a canceller that did nothing,
       the third came within 3.3 s. A person's short words seldom come that close together;

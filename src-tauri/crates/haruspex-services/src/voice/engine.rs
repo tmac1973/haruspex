@@ -342,6 +342,8 @@ struct Utterance {
 enum Verdict {
     NotSpeech,
     Own,
+    /// Its own, before the canceller has had an echo to learn from.
+    FirstEcho,
     User,
 }
 
@@ -683,6 +685,7 @@ impl Engine {
             Some(Heard::Paused) => match self.verdict() {
                 Verdict::NotSpeech => self.dismiss(false),
                 Verdict::Own => self.dismiss(true),
+                Verdict::FirstEcho => self.drop_utterance(true),
                 Verdict::User => {
                     self.write_down();
                     self.ask_if_over();
@@ -729,37 +732,41 @@ impl Engine {
         });
     }
 
-    /// Whether this is the speech coming back past the canceller. No echo had
-    /// shown before that it works, or the echo takes another way now.
-    fn echo_got_past(&self, open: &Utterance, audible: &Audible) -> bool {
-        let last = open.voiced.last().map(|v| v.at + FRAME as i64);
-        let alike = self.self_echo.alike(&open.voiced);
-        audible.can_be_echo(open.opened)
-            && audible.after(&open.voiced) < LEAST_VOICED + RINGS_ON
-            && last.is_some_and(|end| alike.is_some_and(|alike| self.ears.alike(end) >= alike))
-    }
-
     fn verdict(&mut self) -> Verdict {
         let audible = self.audible();
         let Some(open) = &self.open else {
             return Verdict::NotSpeech;
         };
         let is_speech = open.voiced.len() >= LEAST_VOICED;
-        let is_own =
-            audible.can_be_echo(open.opened) && self.self_echo.is_own(&open.voiced, &audible);
+        let end = open.voiced.last().map(|v| v.at + FRAME as i64);
+        let Some(end) = end.filter(|_| audible.can_be_echo(open.opened)) else {
+            return if is_speech {
+                Verdict::User
+            } else {
+                Verdict::NotSpeech
+            };
+        };
+        let no_echo = self.self_echo.no_echo();
+        let alike = self.ears.alike(end);
+        let is_own = self.self_echo.is_own(&open.voiced, &audible, alike);
+        // The canceller let it through: no echo had shown before that it works, or
+        // the echo takes another way now.
         let got_past = !is_own
-            && (is_speech || self.self_echo.no_echo())
-            && self.echo_got_past(open, &audible);
+            && (is_speech || no_echo)
+            && audible.after(&open.voiced) < LEAST_VOICED + RINGS_ON
+            && self
+                .self_echo
+                .alike(&open.voiced)
+                .is_some_and(|least| alike >= least);
         if got_past {
             info!("Voice conversation {}: an echo got past", self.session);
             self.self_echo.doubt();
         }
-        if !is_speech {
-            Verdict::NotSpeech
-        } else if is_own || got_past {
-            Verdict::Own
-        } else {
-            Verdict::User
+        match (is_speech, got_past) {
+            (false, _) => Verdict::NotSpeech,
+            (true, true) if no_echo => Verdict::FirstEcho,
+            (true, got_past) if got_past || is_own => Verdict::Own,
+            _ => Verdict::User,
         }
     }
 
@@ -836,6 +843,7 @@ impl Engine {
         match self.verdict() {
             Verdict::NotSpeech => return self.dismiss(false),
             Verdict::Own => return self.dismiss(true),
+            Verdict::FirstEcho => return self.drop_utterance(true),
             Verdict::User => {}
         }
         if self.strike(false) {

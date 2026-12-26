@@ -259,8 +259,9 @@ impl SelfEcho {
         self.usual_voice().map(|usual| usual - level(voiced))
     }
 
-    /// Whether an utterance that can be an echo is one.
-    pub fn is_own(&self, voiced: &[Voiced], audible: &Audible) -> bool {
+    /// Whether an utterance that can be an echo is one, when it sounds like what
+    /// was played with this score.
+    pub fn is_own(&self, voiced: &[Voiced], audible: &Audible, alike: f32) -> bool {
         let after = audible.after(voiced);
         if after >= LEAST_VOICED || after == voiced.len() || self.no_echo() {
             return false;
@@ -271,8 +272,10 @@ impl SelfEcho {
                 let before = voiced.iter().filter(|v| v.at < stop);
                 let (mic, clean) =
                     before.fold((0.0, 0.0), |(mic, clean), v| (mic + v.mic, clean + v.clean));
-                let past = || self.quieter(voiced).is_some_and(|q| q >= QUIETER);
-                clean * SIX_DB <= mic || !self.proven() || past()
+                let quieter = self.quieter(voiced);
+                let past = quieter.is_some_and(|q| q >= QUIETER);
+                let like_the_user = alike < ALIKE && quieter.is_some_and(|q| q < SOFTER);
+                clean * SIX_DB <= mic || past || !self.proven() && !like_the_user
             }
             EchoMode::Upstream => self.quieter(voiced).is_none_or(|q| q >= QUIETER),
         }
@@ -362,6 +365,8 @@ mod tests {
     use super::*;
 
     const F: i64 = FRAME as i64;
+    /// The score of an utterance that has nothing in common with the speech.
+    const UNLIKE: f32 = 5.0;
 
     /// Speech that stopped being audible at frame `end`.
     fn ended_at(end: i64) -> Audible {
@@ -429,7 +434,7 @@ mod tests {
         let mut echo = after_speech(30, 0.0012, 0.0012);
         assert!(echo.no_echo());
         // Then nothing can be its own.
-        assert!(!echo.is_own(&word, &ended_at(20)));
+        assert!(!echo.is_own(&word, &ended_at(20), UNLIKE));
         // The sixth frame with something in it is too much.
         hear_speech(&mut echo, 5, 0.1, 0.1);
         assert!(echo.no_echo());
@@ -438,7 +443,7 @@ mod tests {
         // Nor does a faint echo count as none.
         let faint = after_speech(300, 0.002, 0.001);
         assert!(faint.proven() && !faint.no_echo());
-        assert!(faint.is_own(&word, &ended_at(20)));
+        assert!(faint.is_own(&word, &ended_at(20), UNLIKE));
     }
 
     #[test]
@@ -499,13 +504,13 @@ mod tests {
         let echo = after_speech(100, 0.1, 0.01);
         let stopped = ended_at(20);
         // 50 ms are a little over 3 frames, so these all came before the stop.
-        assert!(echo.is_own(&voice(0..24, -30.0, 6.1), &stopped));
-        assert!(!echo.is_own(&voice(0..24, -30.0, 5.9), &stopped));
+        assert!(echo.is_own(&voice(0..24, -30.0, 6.1), &stopped, UNLIKE));
+        assert!(!echo.is_own(&voice(0..24, -30.0, 5.9), &stopped, UNLIKE));
         // Up to 9 frames may come after it.
-        assert!(echo.is_own(&voice(0..33, -30.0, 10.0), &stopped));
-        assert!(!echo.is_own(&voice(0..34, -30.0, 10.0), &stopped));
+        assert!(echo.is_own(&voice(0..33, -30.0, 10.0), &stopped, UNLIKE));
+        assert!(!echo.is_own(&voice(0..34, -30.0, 10.0), &stopped, UNLIKE));
         // None before it.
-        assert!(!echo.is_own(&voice(24..34, -30.0, 10.0), &stopped));
+        assert!(!echo.is_own(&voice(24..34, -30.0, 10.0), &stopped, UNLIKE));
     }
 
     #[test]
@@ -513,13 +518,13 @@ mod tests {
         let mut echo = after_speech(100, 0.1, 0.01);
         let (stopped, word) = (ended_at(20), |db| voice(0..15, db, 2.0));
         // Nobody has spoken, so nothing is quieter than usual.
-        assert!(!echo.is_own(&word(-60.0), &stopped));
+        assert!(!echo.is_own(&word(-60.0), &stopped, UNLIKE));
         assert_eq!(echo.alike(&word(-60.0)), Some(SURELY_ALIKE));
         echo.learn_voice(&voice(0..50, -30.0, 0.0));
-        assert!(echo.is_own(&word(-40.1), &stopped));
-        assert!(!echo.is_own(&word(-39.9), &stopped));
+        assert!(echo.is_own(&word(-40.1), &stopped, UNLIKE));
+        assert!(!echo.is_own(&word(-39.9), &stopped, UNLIKE));
         // It is still a person who goes on after the speech.
-        assert!(!echo.is_own(&voice(0..34, -40.1, 2.0), &stopped));
+        assert!(!echo.is_own(&voice(0..34, -40.1, 2.0), &stopped, UNLIKE));
         // One that also sounds like the speech may be louder.
         assert_eq!(echo.alike(&word(-33.1)), Some(ALIKE));
         assert_eq!(echo.alike(&word(-32.9)), Some(SURELY_ALIKE));
@@ -529,7 +534,7 @@ mod tests {
     fn with_no_echo_a_quiet_voice_is_a_person() {
         let mut echo = after_speech(100, 0.0012, 0.0012);
         echo.learn_voice(&voice(0..50, -30.0, 0.0));
-        assert!(!echo.is_own(&voice(0..15, -60.0, 0.0), &ended_at(20)));
+        assert!(!echo.is_own(&voice(0..15, -60.0, 0.0), &ended_at(20), UNLIKE));
         // Unless it is what was played: then an echo has begun.
         assert_eq!(echo.alike(&voice(0..15, -10.0, 0.0)), Some(ALIKE));
     }
@@ -539,14 +544,26 @@ mod tests {
         let echo = after_speech(100, 0.1, 0.01);
         let mut voiced = voice(0..15, -30.0, 10.0);
         voiced.extend(voice(24..33, -10.0, 0.0));
-        assert!(echo.is_own(&voiced, &ended_at(20)));
+        assert!(echo.is_own(&voiced, &ended_at(20), UNLIKE));
     }
 
     #[test]
     fn everything_is_own_until_the_canceller_has_proved_itself() {
         let echo = after_speech(20, 0.1, 0.01);
-        assert!(echo.is_own(&voice(0..15, -30.0, 0.0), &ended_at(20)));
-        assert!(!echo.is_own(&voice(0..34, -30.0, 0.0), &ended_at(20)));
+        assert!(echo.is_own(&voice(0..15, -30.0, 0.0), &ended_at(20), UNLIKE));
+        assert!(!echo.is_own(&voice(0..34, -30.0, 0.0), &ended_at(20), UNLIKE));
+    }
+
+    #[test]
+    fn but_a_user_as_loud_as_usual_is_heard_before_that() {
+        let mut echo = after_speech(20, 0.1, 0.01);
+        let (stopped, word) = (ended_at(20), |db| voice(0..15, db, 0.0));
+        echo.learn_voice(&voice(0..50, -30.0, 0.0));
+        assert!(!echo.is_own(&word(-34.9), &stopped, UNLIKE));
+        assert!(echo.is_own(&word(-35.1), &stopped, UNLIKE));
+        // Not when it sounds like the speech, or the canceller took it away.
+        assert!(echo.is_own(&word(-30.0), &stopped, ALIKE));
+        assert!(echo.is_own(&voice(0..15, -20.0, 6.1), &stopped, UNLIKE));
     }
 
     #[test]
@@ -557,7 +574,7 @@ mod tests {
             until: Some(0),
             unsure: 0,
         };
-        assert!(echo.is_own(&voice(0..200, -30.0, 10.0), &going_on));
+        assert!(echo.is_own(&voice(0..200, -30.0, 10.0), &going_on, UNLIKE));
         assert_eq!(going_on.quiet_ms(500 * F), 0);
     }
 
@@ -565,14 +582,14 @@ mod tests {
     fn a_browser_goes_by_how_loud_the_user_is() {
         let mut echo = SelfEcho::new(EchoMode::Upstream);
         let stopped = ended_at(20);
-        assert!(echo.is_own(&voice(0..15, -10.0, 0.0), &stopped));
-        assert!(!echo.is_own(&voice(0..34, -10.0, 0.0), &stopped));
+        assert!(echo.is_own(&voice(0..15, -10.0, 0.0), &stopped, UNLIKE));
+        assert!(!echo.is_own(&voice(0..34, -10.0, 0.0), &stopped, UNLIKE));
         for db in [-90.0, -10.0, -28.0, -30.0, -32.0, -34.0] {
             echo.learn_voice(&voice(0..50, db, 0.0));
         }
         // The first is forgotten, so the median is -30.
-        assert!(echo.is_own(&voice(0..15, -42.1, 0.0), &stopped));
-        assert!(!echo.is_own(&voice(0..15, -41.9, 0.0), &stopped));
+        assert!(echo.is_own(&voice(0..15, -42.1, 0.0), &stopped, UNLIKE));
+        assert!(!echo.is_own(&voice(0..15, -41.9, 0.0), &stopped, UNLIKE));
         // It has no canceller here for an echo to get past.
         assert_eq!(echo.alike(&voice(0..15, -60.0, 0.0)), None);
     }

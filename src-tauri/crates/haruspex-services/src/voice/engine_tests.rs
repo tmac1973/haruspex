@@ -1595,6 +1595,43 @@ fn an_echo_that_begins_during_a_reply_is_its_own() {
 }
 
 #[test]
+fn a_short_word_is_heard_right_after_an_echo_began() {
+    // As when a microphone comes off hold during a reply, to say "stop". The
+    // canceller hasn't shown yet that it works.
+    let from = 8 * SECOND;
+    let words = [(400, 1000), (300, 1000), (400, 1200), (400, 1000)];
+    for ((name, wav, _), (ms, after)) in test_room::CLIPS.into_iter().zip(words) {
+        let clip = test_room::samples(wav);
+        let first = loudness(&clip).iter().position(|l| *l > 0.01).unwrap() * FRAME;
+        let word = &clip[first..first + ms * 16];
+        let gain = 0.1 / power(word).sqrt();
+        let word: Vec<f32> = word.iter().map(|s| s * gain).collect();
+        let mut room = test_room::Room::ringing(100, 150);
+        let air = |played: &[f32], at: std::ops::Range<usize>| {
+            let echo = room.hear(if at.start < from { &[] } else { played }, at);
+            echo.iter().map(|s| s * 0.2).collect()
+        };
+        let said = (&word[..], from + after * 16);
+        let results = reply_heard_through(air, said, |_| "words".into(), 13);
+        let heard = results.iter().any(|r| r == "words (interrupts)");
+        assert!(heard, "{name}: {results:?}");
+    }
+}
+
+#[test]
+fn an_echo_that_begins_again_and_again_is_no_reason_to_take_turns() {
+    // As when a microphone goes on and off hold.
+    let mut room = test_room::Room::ringing(100, 150);
+    let air = |played: &[f32], at: std::ops::Range<usize>| {
+        let on_hold = at.start / SECOND % 6 < 5;
+        room.hear(if on_hold { &[] } else { played }, at)
+    };
+    let results = reply_heard_through(air, (&[], 0), |_| "words".into(), 20);
+    assert!(results.len() >= 3, "{results:?}");
+    assert!(results.iter().all(|r| r == "own voice"), "{results:?}");
+}
+
+#[test]
 fn an_echo_that_takes_another_way_is_its_own() {
     // As when somebody moves, and the canceller has to learn the room again.
     for (delay, moves) in [(20, 4.0f32), (20, 11.1), (30, 9.3), (40, 9.3), (60, 9.3)] {
