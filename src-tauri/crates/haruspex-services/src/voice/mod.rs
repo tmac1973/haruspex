@@ -3,6 +3,7 @@
 //! and taking Haruspex's own voice out of what the microphone hears. Nothing
 //! here opens an audio device.
 
+mod alike;
 mod ears;
 pub mod echo;
 pub mod engine;

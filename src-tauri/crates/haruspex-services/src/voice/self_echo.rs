@@ -190,7 +190,8 @@ impl SelfEcho {
     }
 
     /// The sound broke off, so the canceller compares the microphone with the
-    /// wrong moment. It has to show again that it works.
+    /// wrong moment, or an echo began that it doesn't know. It has to show again
+    /// that it works.
     pub fn doubt(&mut self) {
         self.speech.clear();
         self.settling = SETTLING;

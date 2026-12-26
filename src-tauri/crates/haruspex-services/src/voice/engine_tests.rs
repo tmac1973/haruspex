@@ -28,8 +28,9 @@ fn word(letter: char) -> f32 {
     0.05 + 0.01 * (letter as u8 - b'a') as f32
 }
 
-fn samples<const N: usize>(level: f32) -> [f32; N] {
-    std::array::from_fn(|i| if i % 2 == 0 { level } else { -level })
+/// Noise of exactly this level, so that it is never like the speech.
+fn samples<const N: usize>(level: f32, noise: &mut test_room::Noise) -> [f32; N] {
+    std::array::from_fn(|_| level.copysign(noise.next()))
 }
 
 /// Reads the words out of a WAV. Sound that is no word is an echo, which the
@@ -293,6 +294,7 @@ struct Room {
     says_stopped_after: usize,
     stopped_ago: Option<usize>,
     was_sounding: bool,
+    noise: test_room::Noise,
     /// Milliseconds since the start.
     now: usize,
 }
@@ -383,6 +385,7 @@ impl Room {
             says_stopped_after: 0,
             stopped_ago: None,
             was_sounding: false,
+            noise: test_room::Noise(1226),
             now: 0,
         }
     }
@@ -450,7 +453,7 @@ impl Room {
                     lost: 0,
                 };
                 self.give(Input::Speakers(block));
-                let clean = samples::<{ 16 * STEP }>(clean);
+                let clean = samples::<{ 16 * STEP }>(clean, &mut self.noise);
                 self.clean.borrow_mut().extend(clean);
                 mic
             }
@@ -459,10 +462,8 @@ impl Room {
                 clean
             }
         };
-        self.give(Input::Mic(Block {
-            samples: samples::<{ 16 * STEP }>(heard).to_vec(),
-            lost: 0,
-        }));
+        let samples = samples::<{ 16 * STEP }>(heard, &mut self.noise).to_vec();
+        self.give(Input::Mic(Block { samples, lost: 0 }));
         self.now += STEP;
     }
 
@@ -1526,6 +1527,81 @@ fn words_said_over_a_reply_in_a_real_room_arrive() {
     assert!(!real.room.engine.taking_turns);
 }
 
+/// Plays a reply after a second of quiet, with the real canceller. The
+/// microphone hears it from `echo_from` on, in a room that rings for `ring_ms`,
+/// and `clip` from `clip_at` on. Gives what came of it in `seconds`.
+fn reply_heard_from(
+    (echo_from, ring_ms): (usize, usize),
+    (clip, clip_at): (&[f32], usize),
+    read: fn(&[u8]) -> String,
+    seconds: usize,
+) -> Vec<String> {
+    let mut real = RealRoom::new(Box::new(EchoCanceller::new()), read);
+    real.room.judge_says(Ok(0.1));
+    let mut air = test_room::Room::ringing(100, ring_ms);
+    let reply = [vec![0.0; SECOND], test_room::speech(20, 110.0, 1)].concat();
+    let mut results = vec![];
+    for block in reply[..seconds * SECOND].as_chunks::<160>().0 {
+        let from = real.heard;
+        if from == SECOND {
+            real.start_reply();
+        }
+        real.play(block);
+        let speakers = if from < echo_from {
+            &[]
+        } else {
+            &real.played[..]
+        };
+        let mut mic = air.hear(speakers, from..from + 160);
+        if from >= clip_at {
+            let person = clip.iter().skip(from - clip_at);
+            mic.iter_mut().zip(person).for_each(|(m, c)| *m += c);
+        }
+        real.hear(mic);
+        if real.room.engine.unanswered {
+            real.room.give(Input::Resume);
+        }
+        results.extend(real.room.results());
+    }
+    results.retain(|r| r != "started" && r != "1 begins");
+    results
+}
+
+#[test]
+fn an_echo_that_begins_during_a_reply_is_its_own() {
+    // As when headphones come off, and the sound stays on the same output.
+    let results = |begins: f32, ring_ms| {
+        let from = (begins * SECOND as f32) as usize / 160 * 160;
+        let seconds = begins as usize + 6;
+        reply_heard_from((from, ring_ms), (&[], 0), |_| "words".into(), seconds)
+    };
+    for begins in [4.0, 6.1, 9.3, 12.5] {
+        let results = results(begins, 150);
+        assert!(!results.is_empty(), "from {begins} s");
+        assert!(
+            results.iter().all(|r| r == "own voice"),
+            "from {begins} s: {results:?}"
+        );
+    }
+    // Where sound rings on, its end alone is as long as a word.
+    for begins in [4.0, 9.3] {
+        let results = results(begins, 600);
+        assert_eq!(results[0], "own voice", "from {begins} s: {results:?}");
+    }
+}
+
+#[test]
+fn on_headphones_a_person_is_no_echo() {
+    for (words, wav, _) in test_room::CLIPS {
+        let clip = test_room::samples(wav);
+        for at in [4, 8] {
+            let said = (&clip[..], at * SECOND);
+            let results = reply_heard_from((usize::MAX, 150), said, recognise, at + 8);
+            assert_eq!(results, [format!("{words} (interrupts)")]);
+        }
+    }
+}
+
 /// A recording that the `echo_check` example left.
 #[derive(Clone)]
 struct Recording {
@@ -1967,4 +2043,36 @@ fn audio_that_piles_up_is_dropped_and_counted() {
         panic!("there is room again");
     };
     assert_eq!((next.samples.len(), next.lost), (10, 500));
+}
+
+/// Also needs the recordings.
+#[test]
+#[ignore]
+fn an_echo_that_begins_in_a_real_room_is_mostly_its_own() {
+    let replay = |(name, delay_ms): (&'static str, i64)| {
+        let recording = room_check(name);
+        let room = recording.quiet_room().iter().copied();
+        let mut told = String::new();
+        let mut words = vec![];
+        for from in (2 * SECOND..20 * SECOND).step_by(2 * SECOND + 3200) {
+            let mut later = recording.clone();
+            let headphones = room.clone().cycle().zip(&mut later.mic[..from]);
+            headphones.for_each(|(quiet, mic)| *mic = quiet);
+            let replayed = later.replay(Box::new(EchoCanceller::new()), delay_ms, 1);
+            let begins = from as f32 / RATE as f32;
+            told += &format!("{name}, an echo from {begins} s on: {replayed}\n");
+            words.push(replayed.words());
+        }
+        (told, words)
+    };
+    let results = std::thread::scope(|threads| {
+        let running = ROOM_CHECKS.map(|r| threads.spawn(move || replay(r)));
+        running.map(|thread| thread.join().unwrap())
+    });
+    let told: String = results.iter().map(|(told, _)| told.as_str()).collect();
+    println!("{told}");
+    // 3 of these 45 let one phrase through, and 17 of 120. None let more.
+    let words = results.into_iter().flat_map(|(_, words)| words);
+    let through: Vec<usize> = words.filter(|w| *w > 0).collect();
+    assert!(through.iter().all(|w| *w == 1) && through.len() <= 5);
 }

@@ -1,6 +1,7 @@
 //! Turns what the microphone hears into scored 16 ms frames without
 //! Haruspex's own voice in them.
 
+use super::alike::{self, Alike};
 use super::echo::{self, Cleaned, EchoCanceller, RATE};
 use super::segmenter::{FRAME, VOICE_THRESHOLD};
 use super::self_echo::{power, MS};
@@ -12,8 +13,9 @@ use std::ops::Range;
 /// A sample below this is silence (-60 dBFS). Kokoro ends a sentence with
 /// about half a second of it.
 pub const SILENCE: f32 = 0.001;
-/// How much of what was played is kept, for the longest delay there can be.
-const PLAYED: usize = RATE as usize;
+/// How much of both sides is kept: an utterance may be judged 3 s after its
+/// last word, and is compared with what was played up to a second before that.
+const KEPT: usize = 5 * RATE as usize;
 
 /// What takes the echo out. [`EchoCanceller`] does; tests have their own.
 pub trait Cancel {
@@ -87,8 +89,11 @@ pub struct Ears {
     at: i64,
     /// Where samples are missing, if any of `mic` or what follows is.
     gap: Range<i64>,
-    /// The last second of what the speakers were given.
+    /// The last of what the speakers were given.
     played: VecDeque<f32>,
+    /// The last of what the microphone heard, up to the end of `mic`.
+    heard: VecDeque<f32>,
+    alike: Alike,
     last_sound: Option<i64>,
     sound: usize,
     deaf: bool,
@@ -114,7 +119,9 @@ impl Ears {
             strict: Vec::new(),
             at: 0,
             gap: 0..0,
-            played: std::iter::repeat_n(0.0, PLAYED).collect(),
+            played: std::iter::repeat_n(0.0, KEPT).collect(),
+            heard: std::iter::repeat_n(0.0, KEPT).collect(),
+            alike: Alike::new(),
             last_sound: None,
             sound: 0,
             deaf: false,
@@ -145,8 +152,7 @@ impl Ears {
             canceller.render(&played);
         }
         self.played.extend(played);
-        let old = self.played.len() - PLAYED;
-        self.played.drain(..old);
+        self.played.drain(..self.played.len() - KEPT);
     }
 
     /// What the microphone heard, after `lost` samples that didn't get here.
@@ -172,7 +178,9 @@ impl Ears {
             self.strict.extend(cleaned.strict);
         }
         let whole = self.raw.len() / echo::FRAME * echo::FRAME;
-        self.raw.drain(..whole);
+        self.heard
+            .extend(self.raw.drain(..whole).map(echo::in_range));
+        self.heard.drain(..self.heard.len() - KEPT);
     }
 
     /// The next frame, once it is complete. When `deaf`, nobody asks whether
@@ -222,6 +230,21 @@ impl Ears {
         let end = self.played.len().saturating_sub(back.max(0) as usize);
         let frame = self.played.range(end.saturating_sub(FRAME)..end);
         power(&frame.copied().collect::<Vec<_>>())
+    }
+
+    /// How much the sound that the microphone heard until `end` is like what
+    /// was played before; see [`Alike::score`].
+    pub fn alike(&self, end: i64) -> f32 {
+        let until = |kept: &VecDeque<f32>, back: i64, long: usize| {
+            let end = kept.len().saturating_sub(back.max(0) as usize).max(long);
+            kept.range(end - long..end).copied().collect::<Vec<f32>>()
+        };
+        let after = self.at + self.mic.len() as i64 - end;
+        let heard = until(&self.heard, after, alike::HEARD);
+        let played = until(&self.played, self.now() - end, alike::PLAYED);
+        let heard = heard.first_chunk().expect("as long as asked for");
+        let played = played.first_chunk().expect("as long as asked for");
+        self.alike.score(heard, played)
     }
 
     /// How long the canceller finds a sound takes from the speakers to the
