@@ -81,6 +81,44 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - Headphones and a Bluetooth speaker: full duplex or taking turns, never
   answering itself.
 
+## Results, 2026-12-26
+Release-like builds of this branch, without the preview setting. The Linux runs used a virtual microphone and
+virtual speakers with a simulated room between them, a generated voice as the user, and `hy4.1-flash` as the model.
+"Loud" means that the room returns the voice 6 dB lower than it was played, where a desk returns it about 22 dB lower or
+less. So these runs don't replace a real room.
+
+| Must | Result |
+| --- | --- |
+| A one-minute reply, loud | 97 s of its own voice, and the first 95 s of another reply: none of its words sent, never took turns |
+| Ten approvals and five questions, loud, nobody speaking | 10 of 10 and 5 of 5 stayed open. Nothing ran, nothing was answered |
+| Ten short things over long speech | 10 of 10 in each of two runs, full duplex. Real speakers and headphones: by hand |
+| Silent within 300 ms | From the first voiced sound: 9 of 10, the tenth 305 ms. From the first noise of the word: median 275 ms, longest 425 ms, because "stop" begins with about 150 ms of hiss. The first word was kept every time |
+| Two "mm-hm"s and a cough within a minute | All of the reply was spoken, nothing was sent, full duplex |
+| A question with a 1 s pause | 9 of 10 hesitations spoken as such ("Could you find the... the file"). Fluent sentences cut in the middle: 6 of 10, see below |
+| End of speech to first sound | Median 1.66 s of ten questions (1.39 to 4.17 s), thinking off |
+| Anna, a copied voice, Kokoro | Each held a conversation. Haruspex made the copy itself |
+| Whole replies off | The voice stopped at the table, and "read the rest" read it |
+| Push-to-talk, constant listening, F3 | As before |
+| A long Code task | 9.1 minutes: a remark was followed, two approvals ran what they were for, six updates, and "stop" ended it. Full duplex |
+| An hour left on | @HOUR@ |
+| `haruspex-mac`, `haruspex-win` | Both packages hold `haruspex-pocket-tts`, and both apps start. The menu item and the voice settings are there on Windows (the Mac's window can't be read from outside). The packaged voice and hearing work: a spoken sentence, saved to a file, was written down word for word. The microphone prompt and a conversation: by hand |
+
+Found and fixed here:
+- **A pause in a sentence.** The engine asked the turn detector again after 608 ms of quiet. The longer the quiet, the more
+  the detector takes it for the end, so it ended sentences at a hesitation that it had seen for what it was at first. Of 28
+  generated sentences with a hesitation, 21 survived a second of quiet. The second look now comes at 1.2 s, where 25 do, and
+  text that Nano writes with dots at its end isn't over then either. Finished sentences are nearly always decided at the
+  first look, after 208 ms, so answers come as fast as before. 6 of 96 wait 0.6 s longer.
+- **Memory.** In the first hour's run, `haruspex-pocket-tts` grew from 556 MB to 1,220 MB in 34 minutes. It isn't a
+  leak: glibc keeps a pool of memory for each of its 20 threads. With `MALLOC_ARENA_MAX=2` it stays at about 540 MB over
+  240 sentences and speaks as fast.
+- **Several sounds of agreement in a row** ("Mm-hmm, hmm") were sent as a message.
+
+What stays: when the words before the pause are a whole sentence ("Can you make the title? … A bit larger, please."), the
+first part is sent, and the rest steers the work.
+
+By hand, with a person in the room: see the PR.
+
 ## Commit
 `feat(voice): spoken conversation in every composer`
 
