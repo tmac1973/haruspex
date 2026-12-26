@@ -57,8 +57,19 @@
 	const mine = $derived(
 		(status === 'listening' || status === 'paused') && isListeningOwner(ownerToken)
 	);
-	/** This window's conversation, whichever chat it is with: it has every mic button. */
-	const conversation = $derived(getConversation());
+	/** This window's conversation, whichever chat it is with. */
+	const anyConversation = $derived(getConversation());
+	/** The conversation, when it is with this composer's chat or session. */
+	const conversation = $derived(
+		anyConversation &&
+			!elsewhere &&
+			anyConversation.target.surface === surface &&
+			anyConversation.target.key === contextKey
+			? anyConversation
+			: null
+	);
+	/** Another composer's conversation has the microphone, so this button can do nothing. */
+	const taken = $derived(anyConversation !== null && !conversation);
 	// One ring at a time: a hold, then a phrase being written down, then the rest.
 	const pending = $derived(
 		conversation ? conversation.transcribing && !conversation.held : mine && getPendingPhrases() > 0
@@ -189,19 +200,21 @@
 	const title = $derived(
 		conversation
 			? `Conversation in “${conversation.target.label()}”: ${conversation.state} · click to ${conversation.clickSilences ? 'silence it' : 'turn it off'}`
-			: downloading
-				? 'Downloading speech model...'
-				: mine && status === 'paused'
-					? 'Paused while audio plays'
-					: mine
-						? 'Listening — click to stop. Say “send it” to send, “delete that” to undo.'
-						: recording
-							? 'Release to send'
-							: processing
-								? 'Transcribing...'
-								: listenable
-									? `Hold to talk (or hold F2) · right-click for constant listening${talkable ? ' or a conversation' : ''}`
-									: 'Hold to talk (or hold F2)'
+			: anyConversation
+				? `The conversation in “${anyConversation.target.label()}” uses the microphone`
+				: downloading
+					? 'Downloading speech model...'
+					: mine && status === 'paused'
+						? 'Paused while audio plays'
+						: mine
+							? 'Listening — click to stop. Say “send it” to send, “delete that” to undo.'
+							: recording
+								? 'Release to send'
+								: processing
+									? 'Transcribing...'
+									: listenable
+										? `Hold to talk (or hold F2) · right-click for constant listening${talkable ? ' or a conversation' : ''}`
+										: 'Hold to talk (or hold F2)'
 	);
 </script>
 
@@ -220,7 +233,7 @@
 		class:pending
 		class:processing={processing || downloading}
 		class:starting
-		disabled={(disabled && !mine && !conversation) || downloading}
+		disabled={(disabled && !mine && !conversation) || downloading || taken}
 		aria-pressed={recording || mine || conversation !== null}
 		onmousedown={(e) => e.button === 0 && void start()}
 		onmouseup={(e) => e.button === 0 && void stop()}

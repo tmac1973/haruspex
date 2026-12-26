@@ -192,7 +192,7 @@ test('the voice keys ask for a notebook when none is open', async ({ app }) => {
 	expect(await callsOf(app, 'voice_listen_start')).toHaveLength(0);
 });
 
-test('a conversation keeps the notebook’s mic and keys to itself', async ({ app }) => {
+test('a conversation in Chat keeps the notebook’s mic and keys off', async ({ app }) => {
 	await newNotebook(app, 'Trip');
 	await panel(app).getByRole('button', { name: 'Hide the chat' }).click();
 	await app.getByRole('tab', { name: 'Chat', exact: true }).click();
@@ -208,8 +208,11 @@ test('a conversation keeps the notebook’s mic and keys to itself', async ({ ap
 	expect(await callsOf(app, 'voice_listen_start')).toHaveLength(0);
 
 	await app.getByRole('button', { name: 'Ask', exact: false }).last().click();
-	await panel(app).locator('.mic-btn').click();
+	const mic = panel(app).locator('.mic-btn');
+	await expect(mic).toBeDisabled();
+	await sign.getByRole('button', { name: 'Turn the conversation off' }).click();
 	await expect(sign).toBeHidden();
+	await expect(mic).toBeEnabled();
 	expect(await callsOf(app, 'start_recording')).toHaveLength(0);
 });
 

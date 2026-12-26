@@ -39,6 +39,7 @@ vi.mock('#lib/audio/voiceCapture.svelte.ts', () => ({
 	stopAndTranscribe: vi.fn(async () => 'hello world'),
 	getPendingPhrases: vi.fn(() => 0),
 	isListeningOwner: vi.fn(() => false),
+	registerDictationTarget: vi.fn(() => () => {}),
 	startListening: vi.fn(async () => {}),
 	stopListening: vi.fn(async () => {})
 }));
@@ -169,7 +170,7 @@ describe('MicButton constant listening', () => {
 
 describe('MicButton conversation', () => {
 	const dictation = { getText: () => '', setText: () => {}, send: async () => true };
-	const target = { label: () => 'Tides' } as ConversationTarget;
+	const target = { surface: 'chat', key: 'a', label: () => 'Tides' } as ConversationTarget;
 	const conversationTarget = () => target;
 
 	/** The window's conversation, as the button sees it. */
@@ -190,7 +191,8 @@ describe('MicButton conversation', () => {
 	}
 
 	function renderChat(props: object = {}) {
-		const all = { onTranscription: vi.fn(), dictation, conversationTarget, ...props };
+		const own = { surface: 'chat' as const, contextKey: 'a', conversationTarget };
+		const all = { onTranscription: vi.fn(), dictation, ...own, ...props };
 		render(MicButton, { props: all });
 		return screen.getByRole('button');
 	}
@@ -254,9 +256,9 @@ describe('MicButton conversation', () => {
 		expect(startConversation).not.toHaveBeenCalled();
 	});
 
-	it('turns off with a click on any composer’s mic, whose title names it', async () => {
+	it('turns off with a click on its composer’s mic, whose title names it', async () => {
 		talking();
-		const button = renderChat({ conversationTarget: undefined, disabled: true });
+		const button = renderChat({ disabled: true });
 		expect(button.title).toBe('Conversation in “Tides”: Listening · click to turn it off');
 		expect((button as HTMLButtonElement).disabled).toBe(false);
 		expect(button.getAttribute('aria-pressed')).toBe('true');
@@ -265,6 +267,34 @@ describe('MicButton conversation', () => {
 		expect(stopConversation).toHaveBeenCalledTimes(1);
 		expect(startVoiceCapture).not.toHaveBeenCalled();
 		expect(stopAndTranscribe).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['tab', { surface: 'shell' }],
+		['chat of the same tab', { contextKey: 'b' }],
+		['computer’s chat', { elsewhere: true }]
+	])('leaves the mic of another %s off, and says who has it', async (_, props) => {
+		const conversation = talking({ activity: 'speaking', transcribing: true, clickSilences: true });
+		const button = renderChat(props);
+		expect(button.title).toBe('The conversation in “Tides” uses the microphone');
+		expect((button as HTMLButtonElement).disabled).toBe(true);
+		expect(button.getAttribute('aria-pressed')).toBe('false');
+		expect(rings(button)).toEqual({ own: [], spins: false });
+		await fireEvent.mouseDown(button, { button: 0 });
+		expect(conversation.silence).not.toHaveBeenCalled();
+		expect(stopConversation).not.toHaveBeenCalled();
+		expect(startVoiceCapture).not.toHaveBeenCalled();
+	});
+
+	it('shows on a composer’s mic again when its chat comes back', async () => {
+		talking();
+		const props = { onTranscription: vi.fn(), surface: 'chat' as const };
+		const { rerender } = render(MicButton, { props: { ...props, contextKey: 'b' } });
+		const button = screen.getByRole('button');
+		expect(rings(button).own).toEqual([]);
+		await rerender({ ...props, contextKey: 'a' });
+		expect(rings(button).own).toEqual(['talk-listening']);
+		expect((button as HTMLButtonElement).disabled).toBe(false);
 	});
 
 	it('is silenced by a click while it speaks and can’t be talked over', async () => {

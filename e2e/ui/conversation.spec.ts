@@ -35,11 +35,19 @@ test('a conversation starts from the mic’s menu and goes on in another tab', a
 	// It stays on in another tab, and its sign leads back.
 	await app.getByRole('tab', { name: 'Jobs', exact: true }).click();
 	await expect(sign).toContainText('Hearing you');
+
+	// The mic there isn't the conversation's: it can't be used until that ends.
+	await tab(app, 'Shell').click();
+	await app.keyboard.press('Control+Shift+A');
+	await expect(mic).toHaveAttribute('title', /^The conversation in “.*” uses the microphone$/);
+	await expect(mic).toBeDisabled();
+	await expect(mic).not.toHaveClass(/talk-/);
 	await sign.getByRole('button', { name: /Hearing you/ }).click();
 	await expect(app.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute(
 		'aria-selected',
 		'true'
 	);
+	await expect(mic).toHaveClass(/talk-hearing/);
 
 	await mic.click();
 	await expect(sign).toBeHidden();
@@ -136,10 +144,7 @@ test('one in the Shell opens the assistant, and what is said goes to its turn', 
 	await talk(app)
 		.getByRole('button', { name: /Working/ })
 		.click();
-	await expect(app.getByRole('tab', { name: /^Shell ●/ })).toHaveAttribute(
-		'aria-selected',
-		'true'
-	);
+	await expect(app.getByRole('tab', { name: /^Shell ●/ })).toHaveAttribute('aria-selected', 'true');
 	await mic.click();
 	await expect(talk(app)).toBeHidden();
 });
