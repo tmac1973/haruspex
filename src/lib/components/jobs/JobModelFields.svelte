@@ -242,7 +242,12 @@
 			return "This server reports a reasoning_effort control but doesn't say which levels it accepts, so effort can't be set from here.";
 		}
 		if (form.reasoning === 'inherit') return null;
-		if (caps && caps.supported && caps.toggle !== 'chat_template_kwargs') {
+		if (caps?.supported && caps.toggle === 'reasoning_effort') {
+			if (form.reasoning !== 'off' || effortCaps?.levels.includes('none')) return null;
+			return `This model can't stop thinking, so off uses its lowest effort (${effortCaps?.levels[0]}).`;
+		}
+		// `effort` is OpenRouter's and Claude's, and this app sets it.
+		if (caps?.supported && !['chat_template_kwargs', 'effort'].includes(caps.toggle)) {
 			return `This server reports its reasoning toggle as "${caps.toggle}", which this app can't set. The choice above will not reach the model — configure it server-side.`;
 		}
 		if (caps && !caps.supported) {

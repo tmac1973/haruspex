@@ -17,7 +17,7 @@ import {
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { splitThinkChannels, stripThinkBlocks } from '#lib/markdown.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
-import { getChatTemplateKwargs } from '#lib/stores/settings.ts';
+import { getChatTemplateKwargs, getOpenRouterReasoningParam } from '#lib/stores/settings.ts';
 
 /** A part too big for one request is cut; this ends its marker, not a shell command's. */
 const CLIPPED_PART_HINT = 'Summarise what is here; the cut middle is not available';
@@ -89,6 +89,9 @@ export async function summarizeInChunks(opts: {
 }): Promise<string> {
 	const descriptor = resolveBackendDescriptor(opts.backend ?? undefined);
 	const maxTokens = summaryMaxTokens(opts.contextSize);
+	// `none` or nothing: a model that must reason keeps its own default.
+	const reasoning = getOpenRouterReasoningParam(descriptor, false);
+	const off = reasoning?.effort === 'none' ? { reasoning } : {};
 	const instructions = opts.instructions?.trim() ?? '';
 	// The request's room, in the raw estimate the calibration scales.
 	const room = Math.floor(
@@ -130,6 +133,7 @@ export async function summarizeInChunks(opts: {
 				temperature: 0.3,
 				// Reasoning would spend the reply budget before the summary.
 				chat_template_kwargs: getChatTemplateKwargs(descriptor, false),
+				...off,
 				backend: opts.backend ?? undefined
 			},
 			opts.signal

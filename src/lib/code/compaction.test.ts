@@ -16,7 +16,8 @@ vi.mock('#lib/inference/descriptor.ts', () => ({
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		getChatTemplateKwargs: mocks.getChatTemplateKwargs
+		getChatTemplateKwargs: mocks.getChatTemplateKwargs,
+		getOpenRouterReasoningParam: () => null
 	})
 );
 

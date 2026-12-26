@@ -220,3 +220,36 @@ describe('JobModelFields and saved servers', () => {
 		expect(f.form).toMatchObject({ apiKeyId: 'k2', contextSize: '', vision: 'auto' });
 	});
 });
+
+describe('JobModelFields and a model that thinks its own way', () => {
+	/** The note under Reasoning for a job set to `off` on a model with this toggle. */
+	async function noteWhenOff(toggle: string, effort_levels: string[]) {
+		const reasoning = { supported: true, default_enabled: true, toggle, effort_levels };
+		const form = $state({
+			...emptyModelForm('remote'),
+			baseUrl: OTHER,
+			modelId: 'gpt-oss-20b',
+			reasoning: 'off' as const,
+			discovered: { reasoning, sampling: null, parallel: null }
+		});
+		const { container } = render(JobModelFields, { form, name: 'src', showAdvanced: true });
+		const summary = screen.getByText('Advanced model behavior');
+		if (!container.querySelector('.adv-hint')) await fireEvent.click(summary);
+		expect(container.querySelector('.adv-hint')).not.toBeNull();
+		return container.querySelector('.adv-note')?.textContent ?? null;
+	}
+
+	it('says that off is the lowest effort for one with levels only', async () => {
+		expect(await noteWhenOff('reasoning_effort', ['low', 'high'])).toBe(
+			"This model can't stop thinking, so off uses its lowest effort (low)."
+		);
+	});
+
+	it('says nothing where off reaches the model', async () => {
+		expect(await noteWhenOff('reasoning_effort', ['none', 'high'])).toBeNull();
+	});
+
+	it('says nothing for OpenRouter and Claude, which take an effort', async () => {
+		expect(await noteWhenOff('effort', ['none', 'high'])).toBeNull();
+	});
+});

@@ -1,14 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const api = vi.hoisted(() => ({ chatCompletion: vi.fn() }));
-vi.mock('#lib/api.ts', () => ({ chatCompletion: api.chatCompletion }));
-const descriptor = vi.hoisted(() => ({ resolveBackendDescriptor: vi.fn(() => ({ kind: 'x' })) }));
+vi.mock('#lib/api.ts', async (importOriginal) => ({
+	messageText: (await importOriginal<typeof import('#lib/api.ts')>()).messageText,
+	chatCompletion: api.chatCompletion
+}));
+const settings = vi.hoisted(() => ({ reasoning: vi.fn(() => ({ effort: 'none' })) }));
+const descriptor = vi.hoisted(() => ({
+	resolveBackendDescriptor: vi.fn(() => ({
+		kind: 'x',
+		contextSize: 32_768,
+		reasoningMode: { kind: 'none' }
+	}))
+}));
 vi.mock('#lib/inference/descriptor.ts', () => descriptor);
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		settings: () => ({}),
 		getSamplingParams: () => ({}),
-		getChatTemplateKwargs: () => ({})
+		getChatTemplateKwargs: () => ({}),
+		getOpenRouterReasoningParam: settings.reasoning
 	})
 );
 
@@ -33,6 +44,19 @@ describe('runSubAgent', () => {
 		await runSubAgent([], 100);
 		expect(api.chatCompletion.mock.calls[0][0].backend).toBeUndefined();
 		expect(descriptor.resolveBackendDescriptor).toHaveBeenCalledWith(undefined);
+	});
+
+	it('tells the model to stop thinking, and leaves room for one that will not', async () => {
+		await runSubAgent([], 100);
+		const [request] = api.chatCompletion.mock.calls[0];
+		expect(request.reasoning).toEqual({ effort: 'none' });
+		expect(request.max_tokens).toBe(4196);
+	});
+
+	it('leaves a model that must reason on its own default', async () => {
+		settings.reasoning.mockReturnValueOnce({ effort: 'max' });
+		await runSubAgent([], 100);
+		expect(api.chatCompletion.mock.calls[0][0].reasoning).toBeUndefined();
 	});
 
 	it('makes its model call inside the slot it is handed', async () => {

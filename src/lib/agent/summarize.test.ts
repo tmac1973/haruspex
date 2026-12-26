@@ -12,7 +12,8 @@ vi.mock('#lib/inference/descriptor.ts', () => ({
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		getChatTemplateKwargs: () => ({})
+		getChatTemplateKwargs: () => ({}),
+		getOpenRouterReasoningParam: () => ({ effort: 'none' })
 	})
 );
 
@@ -122,6 +123,7 @@ describe('summarizeInChunks', () => {
 		expect(out).toBe('summary 1');
 		const [req] = requests();
 		expect(requests()).toHaveLength(1);
+		expect(mocks.chatCompletion.mock.calls[0][0].reasoning).toEqual({ effort: 'none' });
 		expect(req[0]).toEqual({ role: 'system', content: 'Summarise this.' });
 		expect(transcriptOf(req)).toBe('user: hi\n\nassistant: hello');
 	});

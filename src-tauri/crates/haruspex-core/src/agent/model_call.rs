@@ -127,47 +127,66 @@ fn build_request_body(
     }
     match &config.descriptor.reasoning_mode {
         ReasoningMode::TemplateKwarg { kwarg } => {
-            let mut kwargs = serde_json::Map::new();
+            let mut kwargs = Map::new();
             kwargs.insert(kwarg.clone(), json!(config.thinking_enabled));
-            // Effort lives inside the template's thinking branch, and is sent
-            // only when chosen (`getChatTemplateKwargs` in settings/inference.ts).
-            // Some templates ignore the kwarg above and stop thinking only at
-            // their own level `none` (Hy4.1), so thinking off sends it too.
-            if let Some(caps) = config.descriptor.reasoning_effort.as_ref() {
-                let effort_kwarg = caps.kwarg.as_deref().filter(|k| !k.is_empty());
-                let wanted = if config.thinking_enabled {
-                    config.reasoning_effort.as_str()
-                } else {
-                    "none"
-                };
-                if let ("template-kwarg", Some(k), Some(effort)) = (
-                    caps.transport.as_str(),
-                    effort_kwarg,
-                    listed_effort(caps, wanted),
-                ) {
-                    kwargs.insert(k.to_string(), json!(effort));
-                }
+            if let Some((k, effort)) = template_effort(config) {
+                kwargs.insert(k.to_string(), json!(effort));
             }
             body.insert("chat_template_kwargs".into(), Value::Object(kwargs));
         }
-        ReasoningMode::OpenrouterEffort { effort, .. } if config.thinking_enabled => {
-            let chosen = config
-                .descriptor
-                .reasoning_effort
-                .as_ref()
-                .and_then(|caps| listed_effort(caps, &config.reasoning_effort))
-                .unwrap_or(effort);
-            body.insert("reasoning".into(), json!({ "effort": chosen }));
+        // No switch, but maybe effort levels (gpt-oss).
+        ReasoningMode::None if config.descriptor.reasoning_supported => {
+            if let Some((k, effort)) = template_effort(config) {
+                body.insert("chat_template_kwargs".into(), json!({ k: effort }));
+            }
         }
-        // Claude can't stop thinking; `none` asks the adapter for the least.
-        ReasoningMode::OpenrouterEffort { .. }
-            if config.descriptor.kind == BackendKind::Anthropic =>
-        {
-            body.insert("reasoning".into(), json!({ "effort": "none" }));
+        ReasoningMode::None => {}
+        ReasoningMode::OpenrouterEffort { effort, .. } => {
+            let caps = config.descriptor.reasoning_effort.as_ref();
+            let listed = |level| caps.and_then(|c| listed_effort(c, level));
+            let sent = if config.thinking_enabled {
+                Some(listed(&config.reasoning_effort).unwrap_or(effort))
+            } else if config.descriptor.kind == BackendKind::Anthropic {
+                // Claude can't stop thinking; `none` asks the adapter for the least.
+                Some("none")
+            } else {
+                // Only where it is listed: a model that must reason refuses it.
+                listed("none")
+            };
+            if let Some(sent) = sent {
+                body.insert("reasoning".into(), json!({ "effort": sent }));
+            }
         }
-        _ => {}
     }
     Value::Object(body)
+}
+
+/// The template kwarg that carries the effort level, and the level to send.
+/// Mirrors `getChatTemplateKwargs` in settings/inference.ts.
+///
+/// With thinking on, the chosen level, when the model lists it. With it off,
+/// `none` when the model lists that, since some templates stop at nothing else
+/// (Hy4.1). Else a template with no switch gets its lowest level (servers list
+/// the lowest first), and one with a switch gets none: its levels live inside
+/// the thinking branch that the switch turns off.
+fn template_effort(config: &AgentTurnConfig) -> Option<(&str, &str)> {
+    let caps = config.descriptor.reasoning_effort.as_ref()?;
+    let kwarg = caps.kwarg.as_deref().filter(|k| !k.is_empty())?;
+    if caps.transport != "template-kwarg" {
+        return None;
+    }
+    let level = if config.thinking_enabled {
+        listed_effort(caps, &config.reasoning_effort)
+    } else {
+        listed_effort(caps, "none").or_else(|| {
+            let no_switch = config.descriptor.reasoning_mode == ReasoningMode::None;
+            caps.levels
+                .first()
+                .filter(|_| no_switch)
+                .map(String::as_str)
+        })
+    };
+    Some((kwarg, level?))
 }
 
 /// `effort` when the model lists it, else `None`: a level from another
@@ -586,11 +605,76 @@ mod tests {
         assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "high" }));
         cfg.thinking_enabled = false;
         assert_eq!(body(&cfg)["reasoning"], json!({ "effort": "none" }));
+    }
 
-        let mut or = config(BackendKind::Openrouter, SamplingSource::Profile);
-        or.descriptor.reasoning_mode = cfg.descriptor.reasoning_mode.clone();
-        or.thinking_enabled = false;
-        assert!(body(&or).get("reasoning").is_none());
+    /// A turn at effort `high` on a server whose probe or catalog saved
+    /// `levels` with the model.
+    fn on_saved_levels(kind: &str, toggle: &str, levels: &[&str], mandatory: bool) -> Value {
+        let url = match kind {
+            "openrouter" => "https://openrouter.ai/api",
+            _ => "http://localhost:3000",
+        };
+        let input = crate::inference::ResolveDescriptorInput {
+            mode: "remote".into(),
+            remote_base_url: url.into(),
+            remote_model_id: "vendor/some-model".into(),
+            remote_backend_kind: kind.into(),
+            remote_reasoning: Some(crate::inference::RemoteReasoningCaps {
+                supported: true,
+                toggle: Some(toggle.into()),
+                kwarg: None,
+                effort_levels: levels.iter().map(|l| l.to_string()).collect(),
+                default_effort: Some("medium".into()),
+                mandatory,
+            }),
+            ..Default::default()
+        };
+        let d = crate::inference::resolve_backend_descriptor(&input, None);
+        let mut cfg = AgentTurnConfig::new("s", "t", d);
+        cfg.reasoning_effort = "high".into();
+        cfg.thinking_enabled = true;
+        let on = body(&cfg);
+        cfg.thinking_enabled = false;
+        json!({ "on": on, "off": body(&cfg) })
+    }
+
+    #[test]
+    fn openrouter_is_told_to_stop_thinking_where_the_model_can() {
+        let levels = ["high", "medium", "low", "none"];
+        let sent = on_saved_levels("openrouter", "effort", &levels, false);
+        assert_eq!(sent["on"]["reasoning"], json!({ "effort": "high" }));
+        assert_eq!(sent["off"]["reasoning"], json!({ "effort": "none" }));
+
+        // One that must reason refuses `none`, and doesn't list it. A job saved
+        // before `mandatory` was kept can't say that it must.
+        for mandatory in [true, false] {
+            let sent = on_saved_levels("openrouter", "effort", &levels[..3], mandatory);
+            assert_eq!(sent["on"]["reasoning"], json!({ "effort": "high" }));
+            assert!(sent["off"].get("reasoning").is_none(), "{sent}");
+        }
+    }
+
+    /// gpt-oss: its template has effort levels and no switch.
+    #[test]
+    fn a_template_with_only_levels_is_sent_the_chosen_one_or_its_lowest() {
+        let toolchest = |levels: &[&str]| {
+            let sent = on_saved_levels("llama-toolchest", "reasoning_effort", levels, false);
+            (
+                sent["on"]["chat_template_kwargs"].clone(),
+                sent["off"]["chat_template_kwargs"].clone(),
+            )
+        };
+        let (on, off) = toolchest(&["low", "medium", "high"]);
+        assert_eq!(on, json!({ "reasoning_effort": "high" }));
+        assert_eq!(off, json!({ "reasoning_effort": "low" }));
+
+        let (_, off) = toolchest(&["minimal", "none", "high"]);
+        assert_eq!(off, json!({ "reasoning_effort": "none" }));
+
+        // A level it doesn't list is not sent, and neither is a guess.
+        let (on, _) = toolchest(&["low", "medium"]);
+        assert_eq!(on, Value::Null);
+        assert_eq!(toolchest(&[]), (Value::Null, Value::Null));
     }
 
     #[test]

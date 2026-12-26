@@ -34,6 +34,7 @@ import { videoOverrides } from '#lib/video/binaries.ts';
 import { cameraDataAllowed } from '#lib/camera/trust.ts';
 import { emitCannotJudge, emitJudged, onJudged } from '#lib/camera/alertEvents.ts';
 import { JUDGE_TOKENS, MAX_REASON } from '#lib/camera/judge.ts';
+import { replyRoom } from '#lib/inference/replyRoom.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -183,11 +184,12 @@ function compareRoom(
 		const d = resolveBackendDescriptor();
 		if (!cameraDataAllowed(d) || !d.vision) return undefined;
 		const reasoning = getOpenRouterReasoningParam(d, false);
+		const messages = roomJudgeMessages(reference, now, camera, urgent);
 		const response = await chatCompletion({
-			messages: roomJudgeMessages(reference, now, camera, urgent),
+			messages,
 			...getSamplingParams(d),
 			temperature: 0,
-			max_tokens: JUDGE_TOKENS,
+			max_tokens: replyRoom(d, JUDGE_TOKENS, messages),
 			chat_template_kwargs: getChatTemplateKwargs(d, false),
 			...(reasoning ? { reasoning } : {})
 		});

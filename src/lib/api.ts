@@ -258,7 +258,7 @@ export interface ChatCompletionOptions {
 	/**
 	 * OpenRouter reasoning param `{ reasoning: { effort } }`. Added to the body
 	 * instead of the llama.cpp `chat_template_kwargs` when the active backend is
-	 * OpenRouter and the model is reasoning-capable. Built by
+	 * OpenRouter and the model is reasoning-capable, or Claude. Built by
 	 * `getOpenRouterReasoningParam` in the settings store and threaded through
 	 * by the agent loop.
 	 */
@@ -673,7 +673,8 @@ function buildRequestBody(
 	if (!isOpenRouter && options.chat_template_kwargs !== undefined) {
 		body.chat_template_kwargs = options.chat_template_kwargs;
 	}
-	if (isOpenRouter && options.reasoning !== undefined) {
+	// Only for OpenRouter and Claude: `getOpenRouterReasoningParam` is null for others.
+	if (options.reasoning !== undefined) {
 		body.reasoning = options.reasoning;
 	}
 	// Asks OpenRouter for each call's cost in `usage.cost`.
