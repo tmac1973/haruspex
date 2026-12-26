@@ -412,7 +412,9 @@ export class Conversation {
 	/** Words said while the turn asks something. False when they are about anything else. */
 	private answers({ text, interrupted, quiet_ms, clean }: Utterance, before: Before): boolean {
 		this.lookAtPrompts();
-		switch (this.prompts.hears({ text, interrupted, quietMs: quiet_ms, clean }, before)) {
+		// Only what began after these words is left.
+		const goesOn = this.phrases.size > 0;
+		switch (this.prompts.hears({ text, interrupted, quietMs: quiet_ms, clean, goesOn }, before)) {
 			case 'message':
 				return false;
 			case 'pass':

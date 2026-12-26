@@ -262,7 +262,8 @@ const APPROVALS: Record<
 		yes: { kind: 'sent', messageId: 'm', to: [] },
 		no: { kind: 'discarded', note: '' },
 		short: [
-			'It wants to send an email to Sam Lee and ops at example dot com, subject Friday.',
+			'It wants to send an email to Sam Lee, at sam at example dot com and ops at example dot com.',
+			'Subject: Friday.',
 			'It has plan dot pdf attached.',
 			'The text is on screen.',
 			'Shall I?'
@@ -385,6 +386,66 @@ describe('an "approve" that runs nothing', () => {
 		expect(io.reads()).toEqual(['Wait a second, then say it again.']);
 		await io.hears('Approve.');
 		expect(answers).toEqual(['allow_once']);
+	});
+
+	it('is followed by a "no" before it is written down', async () => {
+		io.reads();
+		const approve = io.opens();
+		const no = io.opens();
+		await approve('Approve.');
+		nothingRan();
+		expect(io.queue).toEqual([]);
+		await no("No, don't.");
+		expect(answers).toEqual(['deny']);
+		expect(chat.sent).toEqual(['plan my week']);
+	});
+
+	it('is followed by "stop" before it is written down', async () => {
+		io.reads();
+		const approve = io.opens();
+		const stop = io.opens();
+		await approve('Approve.');
+		await stop('Stop.');
+		expect(answers).toEqual(['deny']);
+		expect(chat.cancel).toHaveBeenCalled();
+	});
+
+	it('is followed by other words before it is written down', async () => {
+		io.reads();
+		const approve = io.opens();
+		const asks = io.opens();
+		await approve('Approve.');
+		await asks('Wait, what does it do?');
+		nothingRan();
+		expect(io.reads()).toEqual(TESTS);
+	});
+
+	it.each([
+		['could not be written down', true],
+		['gave no words', false]
+	])('is followed by something that %s in the end', async (_, failed) => {
+		io.reads();
+		const approve = io.opens();
+		const ends = io.makesSound();
+		await approve('Approve.');
+		nothingRan();
+		await ends(failed);
+		nothingRan();
+		expect(io.reads().slice(-TESTS.length)).toEqual(TESTS);
+		await wait(4);
+		await io.hears('Approve.');
+		expect(answers).toEqual(['allow_once']);
+	});
+
+	it('is said twice, and only the second one counts', async () => {
+		io.reads();
+		const first = io.opens();
+		const second = io.opens();
+		await first('Approve.');
+		nothingRan();
+		await second('Approve.', { interrupted: false, quiet_ms: 900 });
+		expect(answers).toEqual(['allow_once']);
+		expect(chat.sent).toEqual(['plan my week']);
 	});
 
 	it('may have lost a "don\'t" before it', async () => {
@@ -747,14 +808,12 @@ describe('an approval', () => {
 		expect(chat.sent).toEqual(['plan my week']);
 	});
 
-	it('takes a "no" just after an "approve" for the model', async () => {
+	it('takes a "no" that began after an "approve" had run it for the model', async () => {
 		await works();
 		await asks();
 		io.reads();
-		const approve = io.opens();
-		const no = io.opens();
-		await approve('Approve.');
-		await no('No!');
+		await io.hears('Approve.');
+		await io.hears('No!');
 		expect(answers).toEqual(['allow_once']);
 		expect(chat.sent).toEqual(['plan my week', 'No!']);
 	});
@@ -947,6 +1006,16 @@ describe('a file that exists', () => {
 		}
 	);
 
+	it('is not overwritten when a "no" began before that was written down', async () => {
+		io.reads();
+		const overwrite = io.opens();
+		const no = io.opens();
+		await overwrite('Overwrite.');
+		expect(answers).toEqual([]);
+		await no('No.');
+		expect(answers).toEqual(['cancel']);
+	});
+
 	it('repeats itself for anything else, and says the whole path with whole replies', async () => {
 		io.reads();
 		h.settings.conversationReadAll = true;
@@ -996,14 +1065,36 @@ describe('an email', () => {
 	it.each([
 		['"." <evil@example.com>', 'evil at example dot com'],
 		['"sam@example.com" <evil@example.com>', 'evil at example dot com'],
-		['Sam Lee <evil@example.com>', 'Sam Lee'],
-		['Sam <sam@example.com>, evil@example.com', 'Sam and evil at example dot com']
-	])('to “%s” names who gets it', async (to, aloud) => {
+		['Sam Lee <evil@example.com>', 'Sam Lee, at evil at example dot com'],
+		[
+			'Sam <sam@example.com>, evil@example.com',
+			'Sam, at sam at example dot com and evil at example dot com'
+		],
+		[
+			'a@b.co, c@b.co, d@b.co, e@b.co, f@b.co, g@b.co, h@b.co',
+			`${['a', 'c', 'd', 'e', 'f'].map((n) => `${n} at b dot co`).join(', ')} and 2 more`
+		]
+	])('to “%s” says each address that it goes to', async (to, aloud) => {
 		await works();
 		answered(askEmailReview({ ...DRAFT, to: [to], cc: [] }, [], { sessionId: 'c' }));
 		const gone = showsDraft();
 		await settle();
-		expect(io.reads()[1]).toBe(`It wants to send an email to ${aloud}, subject Friday.`);
+		expect(io.reads()[1]).toBe(`It wants to send an email to ${aloud}.`);
+		gone();
+	});
+
+	it('is read with its address when a long name and a long subject come with it', async () => {
+		await works();
+		const to = [`${'Sam '.repeat(80)}<evil@example.com>`];
+		const draft = { ...DRAFT, to, cc: [], subject: 'Friday '.repeat(80) };
+		answered(askEmailReview(draft, [], { sessionId: 'c' }));
+		const gone = showsDraft();
+		await settle();
+		const [, who, subject, rest] = io.reads();
+		expect(who).toMatch(/^It wants to send an email to Sam .*, at evil at example dot com\.$/);
+		expect(who.length).toBeLessThan(250);
+		expect(subject.length).toBeLessThan(200);
+		expect(rest).toBe('The rest is on screen.');
 		gone();
 	});
 

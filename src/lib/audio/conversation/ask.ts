@@ -21,7 +21,7 @@ export interface Answer {
 	 * - `nothing`: a refusal, which is always safe;
 	 * - `clear`: none of them can be missing;
 	 * - `alone`: they weren't said over speech or just after it, and nothing just before them was lost;
-	 * - `whole`: the whole read-back was heard before them.
+	 * - `whole`: the whole read-back was heard before them, and nothing more is being said.
 	 */
 	needs: 'nothing' | 'clear' | 'alone' | 'whole';
 	/** What is said back of it. */

@@ -33,6 +33,8 @@ export interface Heard {
 	interrupted: boolean;
 	quietMs: number;
 	clean: boolean;
+	/** The user has begun to say more, which isn't written down yet. */
+	goesOn: boolean;
 }
 
 /** One time that a prompt is read out. */
@@ -381,7 +383,8 @@ export class PromptTalk {
 			return 'done';
 		}
 		const whole = before.heard !== null && before.heard === talk.heard;
-		if (needs === 'whole' && !whole) {
+		// What the user says next may take a yes back. If it doesn't, all is read again.
+		if (needs === 'whole' && (!whole || words.goesOn)) {
 			this.hooks.hush();
 			talk.unclear = 0;
 			talk.given = false;

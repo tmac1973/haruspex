@@ -2,6 +2,7 @@
 import {
 	answerIn,
 	closed,
+	cut,
 	give,
 	opening,
 	SHALL_I,
@@ -194,21 +195,19 @@ function readBackOf({ kind, detail }: Prompt): Pick<Approval, 'short' | 'all'> |
 
 // An email that the model wrote.
 
+/** So many of the people that an email goes to are named, unless whole replies are read. */
+const MOST_NAMED = 5;
+
 /**
- * The name in `Sam Lee <sam@example.com>`, and the address to be heard. The name
- * is empty when it can't be heard, or looks like an address, which may be another.
+ * `Sam Lee <sam@example.com>` to be heard: always the address, since anyone can
+ * write any name in front of theirs. A name that can't be heard is left out, and
+ * so is one that looks like an address, which may be another.
  */
-function mailbox(text: string): { name: string; address: string } {
+function mailbox(text: string): string {
 	const [, name, address] = /^\s*"?(.*?)"?\s*<([^<>]*)>\s*$/.exec(text) ?? ['', '', text];
 	const says = /\p{L}/u.test(name) && !/[@<>]/.test(name);
-	return { name: says ? name : '', address: spellOut(address) };
+	return says ? `${cut(name).start}, at ${spellOut(address)}` : spellOut(address);
 }
-
-const nameOf = (text: string): string => mailbox(text).name || mailbox(text).address;
-const nameAndAddress = (text: string): string => {
-	const { name, address } = mailbox(text);
-	return name ? `${name}, at ${address}` : address;
-};
 
 export function askEmail(id: string, { draft }: PendingEmailReview): Ask {
 	// As the dialog takes them apart to send it.
@@ -219,17 +218,19 @@ export function askEmail(id: string, { draft }: PendingEmailReview): Ask {
 	return approval({
 		id,
 		short: (amount) => {
-			const everyone = joinWords([...to, ...cc].map(nameOf)) || 'nobody yet';
-			const what = `${everyone}, subject ${proseAloud(subject)}`;
+			const all = [...to, ...cc];
+			const people = all.slice(0, MOST_NAMED).map(mailbox);
+			if (all.length > MOST_NAMED) people.push(`${all.length - MOST_NAMED} more`);
 			return [
-				...opening('It wants to send an email to', what, (line) => line, amount),
+				`It wants to send an email to ${joinWords(people) || 'nobody yet'}.`,
+				...opening('Subject:', subject, proseAloud, amount),
 				...attached,
 				...onScreen('The text is on screen.', amount)
 			];
 		},
 		all: () => [
-			`It wants to send an email to ${joinWords(to.map(nameAndAddress)) || 'nobody yet'}.`,
-			...(cc.length > 0 ? [`With a copy to ${joinWords(cc.map(nameAndAddress))}.`] : []),
+			`It wants to send an email to ${joinWords(to.map(mailbox)) || 'nobody yet'}.`,
+			...(cc.length > 0 ? [`With a copy to ${joinWords(cc.map(mailbox))}.`] : []),
 			closed(`Subject: ${proseAloud(subject)}`),
 			...proseLines(draft.body),
 			...(draft.quoted ? ['Then it quotes the message that it answers.'] : []),
