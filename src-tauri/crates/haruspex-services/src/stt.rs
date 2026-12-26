@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use log::{info, warn, Level};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -43,6 +45,12 @@ const IDLE_STOP: Duration = Duration::from_secs(300);
 const TRY_AGAIN: Duration = Duration::from_secs(600);
 /// The longest wait for one piece's words. They take a second at most.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+/// Nano writes a word or two for a cough or a sneeze. For so few tokens it has
+/// to be this much surer of them than of "no words". Of 424 such sounds, 142
+/// gave words without this and 70 with it; of 380 short words, 4 were lost.
+const NEARLY: f32 = 8.0;
+/// "Go, go, go, go!" and the token that ends it.
+const FEW_TOKENS: usize = 9;
 /// What Nano hears, and what every recording is resampled to.
 const RATE: u32 = 16_000;
 
@@ -199,13 +207,16 @@ fn nano_args(files: &NanoFiles, threads: usize) -> Vec<String> {
     args
 }
 
-/// The computer's physical cores, at most 8: more doesn't make it faster.
+/// Half the computer's physical cores, at most 3. They wait for each other all
+/// the time, so on a busy computer each more makes it slower: with 8 other
+/// programs at work on 8 cores, a phrase of 2 s took 0.3 s with 3 threads and
+/// over 9 s with 8. With nothing else at work, 3 are 50 ms slower than 8.
 fn threads() -> usize {
-    sysinfo::System::physical_core_count()
+    let cores = sysinfo::System::physical_core_count()
         .ok()
         .or_else(|| std::thread::available_parallelism().ok().map(Into::into))
-        .unwrap_or(4)
-        .clamp(1, 8)
+        .unwrap_or(4);
+    (cores / 2).clamp(1, 3)
 }
 
 fn start_nano(
@@ -720,28 +731,28 @@ impl Transcribe for ConversationSpeech {
     }
 }
 
-/// One piece's words, from Nano's `POST /v1/audio/transcriptions`.
+/// One piece's words. Nano's `/v1/audio/transcriptions` is this request
+/// underneath, but doesn't say how likely the words are.
 async fn ask(nano: &Running, wav: Vec<u8>, language: Option<&str>) -> Result<String, Failed> {
-    #[derive(Deserialize)]
-    struct Answer {
-        text: String,
-    }
-    let part = reqwest::multipart::Part::bytes(wav)
-        .file_name("speech.wav")
-        .mime_str("audio/wav")
-        .map_err(|e| Failed::Refused(format!("Multipart error: {e}")))?;
-    let mut form = reqwest::multipart::Form::new()
-        .part("file", part)
-        .text("response_format", "json")
-        .text("temperature", "0");
+    let sound = serde_json::json!({
+        "type": "input_audio",
+        "input_audio": { "data": BASE64.encode(wav), "format": "wav" },
+    });
+    let mut messages = vec![serde_json::json!({ "role": "user", "content": [sound] })];
     if let Some(language) = language {
-        form = form.text("language", language.to_string());
+        let task = format!("<|verbatim|><|{language}|>");
+        messages.insert(0, serde_json::json!({ "role": "system", "content": task }));
     }
     let gone = |e: reqwest::Error| Failed::Gone(e.without_url().to_string());
     let answer = nano
         .client
-        .post(format!("{}/v1/audio/transcriptions", nano.url))
-        .multipart(form)
+        .post(format!("{}/v1/chat/completions", nano.url))
+        .json(&serde_json::json!({
+            "messages": messages,
+            "temperature": 0,
+            "logprobs": true,
+            "top_logprobs": 20,
+        }))
         .send()
         .await
         .map_err(gone)?;
@@ -751,9 +762,60 @@ async fn ask(nano: &Running, wav: Vec<u8>, language: Option<&str>) -> Result<Str
         let start: String = body.chars().take(300).collect();
         return Err(Failed::Refused(format!("Cohere Nano: {status}: {start}")));
     }
-    serde_json::from_str::<Answer>(&body)
-        .map(|a| a.text)
-        .map_err(|e| Failed::Refused(format!("Cohere Nano's answer: {e}")))
+    let answer: Answer = serde_json::from_str(&body)
+        .map_err(|e| Failed::Refused(format!("Cohere Nano's answer: {e}")))?;
+    let Some(choice) = answer.choices.into_iter().next() else {
+        return Err(Failed::Refused("Cohere Nano's answer is empty.".into()));
+    };
+    if choice.logprobs.is_some_and(|l| l.are_a_guess()) {
+        return Ok(String::new());
+    }
+    Ok(choice.message.content.unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: Message,
+    logprobs: Option<Tokens>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    content: Option<String>,
+}
+
+/// What Nano wrote, token by token, the one that ends it too.
+#[derive(Deserialize)]
+struct Tokens {
+    content: Vec<Token>,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    token: String,
+    logprob: f32,
+    /// This one and the others it could have been.
+    #[serde(default)]
+    top_logprobs: Vec<Token>,
+}
+
+impl Tokens {
+    /// Whether these few words are what Nano makes of a cough: "no words" was
+    /// nearly as likely.
+    fn are_a_guess(&self) -> bool {
+        let Some(first) = self.content.first() else {
+            return false;
+        };
+        let none = first.top_logprobs.iter();
+        let none = none.filter(|t| t.token.trim().is_empty());
+        let none: f32 = none.map(|t| t.logprob.exp()).sum();
+        self.content.len() <= FEW_TOKENS && none * NEARLY >= first.logprob.exp()
+    }
 }
 
 /// The samples of a mono 16-bit WAV.

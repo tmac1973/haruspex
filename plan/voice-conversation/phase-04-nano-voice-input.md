@@ -59,9 +59,10 @@ as "Não.".
      `8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c`.
 3. `NanoServer` runs the bundled llama-server on the shared sidecar lifecycle, apart from the chat
    model's `LlamaServer`, whose settings and restarts don't concern it: `--host 127.0.0.1 --port 8769
-   --device none -t <physical cores, at most 8> -c 2048 --parallel 1`, with the chat server's key and
+   --device none -t <half the physical cores, at most 3> -c 2048 --parallel 1`, with the chat server's key and
    origin rules. It never uses the GPU: it is fast enough without, and the chat model keeps that
-   memory.
+   memory. It took 8 threads until phase 14 was near: on a busy computer they wait for each other, and
+   a phrase that takes 0.3 s with 3 took over 9 s.
 4. `SpeechToText::lease(model, language)` starts the right server and gives a handle with
    `transcribe(wav)`. Nano starts in under a second and stops 5 minutes after its last lease, as the
    video tools' whisper does. Constant listening holds a lease while it is on. Push-to-talk takes one
@@ -72,8 +73,11 @@ as "Não.".
    asked, so silence never becomes words. Whisper keeps its own detector.
 6. `split_at_pauses` cuts audio over 28 s at the longest pause between 15 s and 28 s, or, with none,
    at the quietest frame of the last 2 s. The pieces are written down in order and joined.
-7. Ask with `POST /v1/audio/transcriptions`: `file`, `response_format=json`, `temperature=0`, and
-   `language` unless it is to be detected. `speechLanguage` goes only to Nano. A chosen large-v3-turbo
+7. Ask with `POST /v1/chat/completions`: the WAV as `input_audio`, `temperature: 0`, and the system
+   message `<|verbatim|><|en|>` with the language, unless it is to be detected. That is what
+   `/v1/audio/transcriptions` sends underneath, and unlike it, it can give `logprobs`: up to 9 tokens
+   that are less than 8 times as likely as "no words" are "", since Nano writes "Yeah." and "Thank
+   you." for coughs. `speechLanguage` goes only to Nano. A chosen large-v3-turbo
    is asked with `language=auto`. Today only a browser's recording is: the desktop names no language, so
    whisper-server assumes English, and a French sentence comes back as wrong English.
 8. Settings → Audio → **Speech model** offers "Cohere Nano (14 languages)" and "Whisper large-v3-turbo

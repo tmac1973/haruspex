@@ -42,6 +42,8 @@ const RESUME = ["i'm back", 'im back', 'i am back', 'resume', 'carry on'];
 const AGREEMENT = ['ok', 'o k', 'okay', 'right', 'yeah', 'yep', 'sure', 'got it', 'i see'];
 /** "Mm", "mhm", "mm-hm", "mm-hmm", "uh-huh", "hmm", "um" and "uh", however long they are written. */
 const FILLER = /^(?:m+|h+m+|m+ ?h+m+|u+h+ ?h+u+h+|u+m+|u+h+)$/;
+/** "Oh", "ah", "oof", "ugh", "oops" and "ha ha", which the speech models also write for a cough. */
+const SOUND = /^(?:o+h+|a+h+|o{2,}f+|u+g+h+|o+ps|h+a+h*)$/;
 /** "Uh-uh", which is a no. */
 const NO = 'uh uh';
 
@@ -52,9 +54,10 @@ function phraseOf(text: string): string {
 
 const saysNo = (text: string): boolean => normalise(text) === NO;
 
-/** "Mm" and the like, which never are an answer. */
+/** "Mm", "oh" and the like, which never are an answer. */
 export function isFiller(text: string): boolean {
-	return FILLER.test(phraseOf(text)) && !saysNo(text);
+	const phrase = phraseOf(text);
+	return (FILLER.test(phrase) || SOUND.test(phrase)) && !saysNo(text);
 }
 
 /** "Okay", "yeah" and the like. */

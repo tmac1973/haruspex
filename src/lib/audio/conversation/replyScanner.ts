@@ -13,10 +13,12 @@ import {
 	splitSentences,
 	tableSentences
 } from '#lib/audio/conversation/sentences.ts';
+import { isOnlyLinks, isSourcesLabel, startsSources } from '#lib/audio/conversation/sources.ts';
 
 /** What is meant for the screen more than for the ear. */
-export type BlockKind = 'heading' | 'list' | 'table' | 'code';
-export type PartKind = 'text' | BlockKind;
+export type BlockKind = 'heading' | 'list' | 'table' | 'code' | 'sources';
+/** A `title` is a line of bold text alone, right above a block. */
+export type PartKind = 'text' | 'title' | BlockKind;
 
 export interface ReplyScannerHandlers {
 	/** A block starts. For a list, each of its items. */
@@ -26,6 +28,9 @@ export interface ReplyScannerHandlers {
 	/** Something to say is whole: a sentence, or a heading. */
 	part(kind: PartKind, text: string): void;
 }
+
+/** What can be open: a paragraph, a list item, a heading or a table. */
+type OpenKind = Exclude<PartKind, 'code' | 'title'>;
 
 /** What a line starts, or goes on with. */
 type LineStart = 'blank' | 'rule' | 'text' | 'fence' | 'indented' | 'heading' | 'list' | 'table';
@@ -45,6 +50,12 @@ const HEADING = /^ {0,3}#{1,6}[ \t]/;
 const ITEM = /^\s*(?:[-*+]|(\d{1,9})[.)])[ \t]+(?=\S)/;
 const CHECKBOX = /^\[[ xX]\]\s+/;
 const INDENTED = /^(?: {4}| {0,3}\t)/;
+/** A line that starts with bold text, and what follows it. */
+const BOLD_START = /^\s*(\*{2,3}|__)(?=\S)(.*?\S)\1(?![*_])(.*)$/;
+/** One that starts with bold text which is still open. */
+const IN_BOLD = /^\s*(\*{2,3}|__)(?=\S)(?!.*\S\1).*$/;
+/** Bold text that is longer than this is no title. */
+const TITLE_LENGTH = 80;
 /** The row of dashes under a table's header. */
 const DELIMITER = /^[\s|:-]*$/;
 /** Too little of a line to tell: a fence, heading or item may come of it. */
@@ -53,6 +64,13 @@ const UNDECIDED = /^\s*(?:`{1,2}|~{1,2}|#{1,6}|[-*+][ \t]*|\d{1,9}[.)]?[ \t]*)$/
 /** Whether a line can be a table's header: it has a "|" that isn't in a code span. */
 function mayBeHeader(line: string): boolean {
 	return line.includes('|') && line.replace(/`[^`]*(?:`|$)/g, '').includes('|');
+}
+
+/** Whether a paragraph is only a line of bold text, and no sentence: "**Weight**" or "**Weight:**". */
+function isTitle(paragraph: string): boolean {
+	const [, , bold, after] = BOLD_START.exec(paragraph.trimEnd()) ?? [];
+	if (bold === undefined || bold.length > TITLE_LENGTH) return false;
+	return /^\s*[:：]?$/.test(after) && !/[.!…。！]$/.test(bold);
 }
 
 /** What a line starts that only the whole of it shows. */
@@ -89,7 +107,11 @@ export class ReplyScanner {
 	/** What it starts, once that is certain. */
 	private start: LineStart | null = null;
 	/** The paragraph, item, heading or table that is open: its markdown that hasn't been given. */
-	private open: { kind: Exclude<PartKind, 'code'>; raw: string } | null = null;
+	private open: { kind: OpenKind; raw: string } | null = null;
+	/** A line of bold text, which what comes next makes a title or not. */
+	private bold = '';
+	/** The last heading or title was "Sources", so what follows it names them. */
+	private underSources = false;
 	/** The code block that is open: its fence, null when it is an indented one, and its length. */
 	private code: { fence: string | null; lines: number; blanks: number } | null = null;
 	private inList = false;
@@ -106,7 +128,8 @@ export class ReplyScanner {
 	/** What is open and has something in it that hasn't been given yet. */
 	get reading(): PartKind | null {
 		if (this.code) return 'code';
-		return this.open?.raw.trim() ? this.open.kind : null;
+		if (this.open?.raw.trim()) return this.open.kind;
+		return this.bold ? 'text' : null;
 	}
 
 	push(text: string): void {
@@ -124,7 +147,9 @@ export class ReplyScanner {
 	end(): void {
 		if (this.line) this.endLine();
 		this.close();
+		this.giveBold('text');
 		this.inList = false;
+		this.underSources = false;
 	}
 
 	private read(ch: string): void {
@@ -154,7 +179,8 @@ export class ReplyScanner {
 		else if (start === 'heading') this.openAs('heading', body);
 		else if (start === 'fence' || start === 'indented') {
 			this.code = { fence: FENCE.exec(body)?.[1] ?? null, lines: 0, blanks: 0 };
-			this.on.block('code');
+			this.underSources = false;
+			this.startBlock('code');
 		}
 	}
 
@@ -180,11 +206,19 @@ export class ReplyScanner {
 		this.openAs('table', `${header}\n${delimiter}`);
 	}
 
-	private openAs(kind: Exclude<PartKind, 'code'>, raw: string): void {
-		this.open = { kind, raw };
+	private openAs(kind: OpenKind, raw: string): void {
 		this.lineAt = 0;
-		if (kind === 'text') this.on.paragraph();
-		else this.on.block(kind);
+		const named = this.underSources && (kind === 'text' || kind === 'list');
+		// One paragraph names them, or every item of a list.
+		this.underSources = named && kind === 'list';
+		this.open = { kind: named ? 'sources' : kind, raw };
+		if (this.open.kind === 'text') this.on.paragraph();
+		else this.startBlock(this.open.kind);
+	}
+
+	private startBlock(kind: BlockKind): void {
+		this.giveBold(kind === 'sources' ? 'text' : 'title');
+		this.on.block(kind);
 	}
 
 	private endLine(): void {
@@ -247,6 +281,12 @@ export class ReplyScanner {
 	private release(lineEnded = false): void {
 		const open = this.open;
 		if (open?.kind !== 'text' || mayBeHeader(this.line)) return;
+		if (startsSources(lineEnded ? `${open.raw}\n` : open.raw)) {
+			open.kind = 'sources';
+			return this.startBlock('sources');
+		}
+		// Until the bold text closes, it may be a title.
+		if (lineEnded ? isTitle(open.raw) : IN_BOLD.test(open.raw)) return;
 		// A line break is white space, so the sentence before it is whole.
 		const text = () => (lineEnded ? `${open.raw}\n` : open.raw);
 		for (let end = sentenceEnd(text()); end !== -1; end = sentenceEnd(text())) {
@@ -267,12 +307,34 @@ export class ReplyScanner {
 		if (!open) return;
 		if (open.kind === 'table') {
 			for (const s of tableSentences(open.raw, this.tablesByColumn)) this.on.part('table', s);
+		} else if (open.kind === 'text' && isTitle(open.raw)) {
+			this.giveBold('text');
+			this.bold = open.raw;
 		} else if (open.kind === 'heading') this.give('heading', open.raw);
 		else for (const s of splitSentences(open.raw.replace(CHECKBOX, ''))) this.give(open.kind, s);
+		if (
+			(open.kind === 'heading' || open.kind === 'sources') &&
+			isSourcesLabel(speakable(open.raw))
+		) {
+			this.underSources = true;
+		}
 	}
 
 	private give(kind: PartKind, markdown: string): void {
 		const text = speakable(markdown);
+		if (!text) return;
+		this.giveBold('text');
+		if (kind === 'text' && isOnlyLinks(markdown)) {
+			this.on.block('sources');
+			kind = 'sources';
+		}
+		this.on.part(kind, text);
+	}
+
+	/** Give the line of bold text that waited for what comes after it. */
+	private giveBold(kind: 'text' | 'title'): void {
+		const text = this.bold && speakable(this.bold);
+		this.bold = '';
 		if (text) this.on.part(kind, text);
 	}
 }

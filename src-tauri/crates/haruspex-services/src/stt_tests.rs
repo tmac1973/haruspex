@@ -16,6 +16,8 @@ use std::collections::VecDeque;
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
     Works,
+    /// The same, but "no words" was nearly as likely as each word.
+    Guesses,
     /// Up, but every request finds it dead.
     Dies,
     Fails,
@@ -32,17 +34,24 @@ struct Seen {
 
 type Notes = Arc<std::sync::Mutex<Seen>>;
 
+/// What `/v1/chat/completions` answers when Nano writes `tokens`: each with
+/// its likelihood, and before that "no words" with `none`.
+fn answer(none: f32, tokens: &[(&str, f32)]) -> serde_json::Value {
+    let token = |token: &str, p: f32| serde_json::json!({ "token": token, "logprob": p.ln() });
+    let mut content: Vec<_> = tokens.iter().map(|(t, p)| token(t, *p)).collect();
+    content[0]["top_logprobs"] = [&content[0], &token(" ", none), &token(" Um", 0.01)]
+        .into_iter()
+        .cloned()
+        .collect();
+    let text: String = tokens.iter().map(|(t, _)| *t).collect();
+    serde_json::json!({ "choices": [{ "message": { "content": text }, "logprobs": { "content": content } }] })
+}
+
 /// The value of `name` in a multipart body.
 fn field(body: &[u8], name: &str) -> Option<String> {
     let text = String::from_utf8_lossy(body);
     let (_, rest) = text.split_once(&format!("name=\"{name}\"\r\n\r\n"))?;
     Some(rest.split("\r\n").next()?.to_string())
-}
-
-/// The seconds of the WAV in a multipart body.
-fn seconds(body: &[u8]) -> f64 {
-    let at = body.windows(4).position(|w| w == b"RIFF").unwrap();
-    crate::wav::wav_seconds(&body[at..])
 }
 
 /// Serve `app` on a port of its own.
@@ -54,16 +63,26 @@ async fn serve(app: axum::Router) -> u16 {
 }
 
 /// A Nano that answers its first request "one", its second "two", and so on.
-async fn working_nano(notes: Notes) -> u16 {
-    let hear = move |body: Bytes| async move {
-        assert_eq!(field(&body, "response_format").as_deref(), Some("json"));
-        assert_eq!(field(&body, "temperature").as_deref(), Some("0"));
+/// "No words" has the likelihood `none`.
+async fn working_nano(notes: Notes, none: f32) -> u16 {
+    let hear = move |axum::Json(body): axum::Json<serde_json::Value>| async move {
+        assert_eq!(body["temperature"], 0);
+        let messages = body["messages"].as_array().unwrap();
+        let sound = &messages.last().unwrap()["content"][0]["input_audio"];
+        assert_eq!(sound["format"], "wav");
+        let wav = BASE64.decode(sound["data"].as_str().unwrap()).unwrap();
+        let language = (messages.len() == 2).then(|| {
+            let task = messages[0]["content"].as_str().unwrap();
+            let task = task.strip_prefix("<|verbatim|><|").unwrap();
+            task.strip_suffix("|>").unwrap().to_string()
+        });
         let mut seen = notes.lock().unwrap();
-        seen.asked.push((field(&body, "language"), seconds(&body)));
-        let word = ["one", "two", "three", "four", "five", "six", "seven"][seen.asked.len() - 1];
-        axum::Json(serde_json::json!({ "text": format!(" {word} ") }))
+        seen.asked.push((language, crate::wav::wav_seconds(&wav)));
+        let words = [" one", " two", " three", " four", " five", " six", " seven"];
+        let word = words[seen.asked.len() - 1];
+        axum::Json(answer(none, &[(word, 0.6), (" ", 0.9), ("", 1.0)]))
     };
-    serve(axum::Router::new().route("/v1/audio/transcriptions", post(hear))).await
+    serve(axum::Router::new().route("/v1/chat/completions", post(hear))).await
 }
 
 /// A server that hangs up on everyone.
@@ -118,7 +137,8 @@ async fn rig(starts: &[Start], files: &[&str]) -> Rig {
         Box::pin(async move {
             notes.lock().unwrap().starts += 1;
             let port = match how {
-                Start::Works => working_nano(notes.clone()).await,
+                Start::Works => working_nano(notes.clone(), 0.001).await,
+                Start::Guesses => working_nano(notes.clone(), 0.3).await,
                 Start::Dies => dead_nano().await,
                 Start::Fails => return Err("no such program".into()),
             };
@@ -213,6 +233,40 @@ async fn silence_is_nothing_and_nano_is_not_asked() {
     assert_eq!(lease.transcribe(silence).await.unwrap(), said(""));
     assert!(rig.languages().is_empty());
     assert!(lease.transcribe(b"no wav".to_vec()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_word_that_nano_only_guesses_is_nothing() {
+    let rig = rig(&[Start::Guesses], &NANO).await;
+    let lease = rig.lease(wants("en")).await.unwrap();
+    assert_eq!(lease.transcribe(sentence()).await.unwrap(), said(""));
+    assert_eq!(rig.languages().len(), 1);
+}
+
+#[test]
+fn only_a_few_unlikely_words_are_a_guess() {
+    let guess = |none, tokens: &[(&str, f32)]| {
+        let mut answer: Answer = serde_json::from_value(answer(none, tokens)).unwrap();
+        answer.choices.remove(0).logprobs.unwrap().are_a_guess()
+    };
+    // As Nano answered sneezes, a "Yeah." that somebody said, and nothing.
+    let yeah = [(" Yeah", 0.39), (".", 0.9), ("", 1.0)];
+    let twice = [
+        (" Yeah", 0.33),
+        (",", 0.5),
+        (" yeah", 0.9),
+        (".", 0.9),
+        ("", 1.0),
+    ];
+    assert!(guess(0.12, &yeah));
+    assert!(guess(0.17, &twice));
+    assert!(!guess(0.007, &[(" Yeah", 0.64), (".", 0.9), ("", 1.0)]));
+    assert!(guess(0.9, &[(" ", 0.9), ("", 1.0)]));
+    // A sentence that began with a cough.
+    let long = [(" No", 0.3); 10];
+    assert!(!guess(0.3, &long));
+    let silent: Tokens = serde_json::from_str(r#"{ "content": [] }"#).unwrap();
+    assert!(!silent.are_a_guess());
 }
 
 #[tokio::test]
@@ -394,7 +448,7 @@ fn nano_never_gets_the_gpu_and_lets_no_page_in() {
     ] {
         assert!(args.contains(part), "{part} not in {args}");
     }
-    assert!((1..=8).contains(&threads()));
+    assert!((1..=3).contains(&threads()));
 }
 
 #[test]
