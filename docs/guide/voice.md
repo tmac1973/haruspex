@@ -32,7 +32,7 @@ While it listens the button has a glowing ring, which spins while a phrase is be
 ## When it stops or pauses by itself
 
 - It stops when you switch tab, conversation, notebook, or Code or Shell session, so text never lands in the wrong box.
-- It stops after 5 minutes without speech, and when the microphone is unplugged or the computer's sound stops working. A message says so. On Linux it may go on instead when the microphone is unplugged: with another microphone that is connected, or, while another program plays sound, by waiting until you plug one in.
+- It stops after 5 minutes without speech, and when the microphone is unplugged or the computer's sound stops working. A message says so. On Linux it may go on instead when the microphone is unplugged: with another microphone that is connected, or, while another program plays sound, by waiting until you plug one in. A message then asks whether the microphone is muted.
 - It pauses while an answer is read aloud, or audio or video plays in the page, so it doesn't type out what the speakers say. It carries on afterwards.
 
 ## Pick the speech model
@@ -49,6 +49,16 @@ Settings → Audio → **Audio input (microphone)** picks the microphone. Silenc
 ## Speak another language
 
 With Cohere Nano, Settings → Audio → **Spoken language** names the language you speak: English (the default), Arabic, Chinese, Dutch, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish or Vietnamese. Naming it helps with short phrases. **Detect** finds it out from each phrase, for when you switch between languages. "Send it" and "delete that" are English only.
+
+## A message says "The microphone sends no sound. Is it muted?"
+
+The microphone sends complete silence, which even a quiet room never is. Check these:
+
+- the mute button on the microphone or headset (some mute themselves);
+- the microphone in your system's sound settings;
+- Settings → Audio → **Audio input (microphone)**, in case it names another one. On a web page, the browser picks the microphone.
+
+Push-to-talk says it when you let go. Constant listening says it after four seconds, keeps listening, and says it again only when sound has come back and stopped once more. A microphone or program that cuts out all sound while nobody speaks (a noise gate) brings the message too: set it to let a little through.
 
 ## A message says voice input uses Whisper
 

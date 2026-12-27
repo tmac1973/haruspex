@@ -333,6 +333,9 @@ async function onListenEvent(e: ListenEvent): Promise<void> {
 		case 'Notice':
 			tellNotice(e.message);
 			break;
+		case 'NoSound':
+			tellNoSound();
+			break;
 		case 'Stopped':
 			resetListening();
 			if (e.reason === 'Idle') showToast('Constant listening stopped after 5 minutes of silence');
@@ -390,8 +393,9 @@ export async function cancelVoiceCapture(): Promise<void> {
 
 /**
  * Stop the in-flight recording and return the transcribed text. Resolves
- * to null on no-speech-detected, a speech model that can't be had, or any
- * other error path — the reason surfaces as an error toast.
+ * to null on no-speech-detected, a muted microphone, a speech model that
+ * can't be had, or any other error path — the reason surfaces as an error
+ * toast.
  */
 export async function stopAndTranscribe(): Promise<string | null> {
 	if (status !== 'recording') return null;
@@ -399,6 +403,10 @@ export async function stopAndTranscribe(): Promise<string | null> {
 	try {
 		const heard = await (isTauriRuntime() ? hearRecording() : hearBrowserRecording());
 		if (!heard) return null;
+		if (heard === 'silence') {
+			tellNoSound();
+			return null;
+		}
 		tellNotice(heard.notice);
 		const text = heard.text.trim();
 		if (!text) toastError('No speech detected');
@@ -412,14 +420,15 @@ export async function stopAndTranscribe(): Promise<string | null> {
 }
 
 /** What this computer's microphone recorded; null without a speech model. */
-async function hearRecording(): Promise<Heard | null> {
-	const audio = await rpc.stop_recording();
+async function hearRecording(): Promise<Heard | 'silence' | null> {
+	const { wav: audio, silent } = await rpc.stop_recording();
+	if (silent) return 'silence';
 	if (!(await ready)) return null;
 	return rpc.speech_to_text_transcribe({ audio, ...speechSettings() });
 }
 
 /** What the browser recorded, transcribed where Haruspex runs. */
-function hearBrowserRecording(): Promise<Heard> {
+function hearBrowserRecording(): Promise<Heard | 'silence'> {
 	return showingDownload(() => stopBrowserRecording(speechSettings()));
 }
 
@@ -445,6 +454,11 @@ let lastNotice: string | null = null;
 export function tellNotice(notice: string | null): void {
 	if (notice && notice !== lastNotice) showToast(notice);
 	lastNotice = notice;
+}
+
+/** Say that the microphone gives only zeros, which even a quiet room doesn't. */
+export function tellNoSound(): void {
+	toastError('The microphone sends no sound. Is it muted?');
 }
 
 /** Run `work`, showing on the mic button when it downloads a speech model. */

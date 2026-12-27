@@ -12,6 +12,10 @@ import { stageFile } from '#lib/ipc/upload.ts';
 
 /** Shorter than this is a tap, not speech: nothing is sent. */
 export const MIN_CLIP_MS = 300;
+/** A shorter one without a sound, in seconds, may be over before the microphone has begun. */
+const MIN_SILENT_S = 0.5;
+/** Below this (-120 dB) there is no sound, as in Rust's `voice/silence.rs`. */
+const NO_SOUND = 1e-6;
 
 interface Recording {
 	recorder: MediaRecorder;
@@ -77,12 +81,33 @@ export function clipName(mime: string): string {
 }
 
 /**
- * Stop recording and return what was said: "" for a tap or silence. `speech`
- * is Settings → Audio's speech model and spoken language.
+ * Whether there is no sound at all in a clip, as from a muted microphone. Only
+ * the page can tell: the 16 bits that the clip is heard with have no room for
+ * a very quiet one. False when the browser can't read its own clip.
  */
-export async function stopBrowserRecording(speech: SpeechToTextReadyArgs): Promise<Heard> {
+async function isSilent(clip: Blob): Promise<boolean> {
+	try {
+		const reader = new OfflineAudioContext(1, 1, 48_000);
+		const sound = await reader.decodeAudioData(await clip.arrayBuffer());
+		if (sound.duration < MIN_SILENT_S) return false;
+		return sound.getChannelData(0).every((sample) => Math.abs(sample) < NO_SOUND);
+	} catch (e) {
+		console.warn('The recording could not be looked at:', e);
+		return false;
+	}
+}
+
+/**
+ * Stop recording and return what was said: "" for a tap or when nobody spoke,
+ * and 'silence' when the microphone sent no sound at all. `speech` is Settings →
+ * Audio's speech model and spoken language.
+ */
+export async function stopBrowserRecording(
+	speech: SpeechToTextReadyArgs
+): Promise<Heard | 'silence'> {
 	const clip = await finish();
 	if (!clip) return { text: '', notice: null };
 	const upload = await stageFile(new File([clip], clipName(clip.type), { type: clip.type }));
-	return callRpc<Heard>('voice_transcribe_upload', { upload, ...speech });
+	const heard = await callRpc<Heard>('voice_transcribe_upload', { upload, ...speech });
+	return !heard.text.trim() && (await isSilent(clip)) ? 'silence' : heard;
 }

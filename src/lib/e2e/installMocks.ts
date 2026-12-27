@@ -321,7 +321,7 @@ const TABLE: Record<string, Handler> = {
 	whisper_video_model_path: none,
 	// Push-to-talk, which always hears the same words.
 	start_recording: none,
-	stop_recording: empty,
+	stop_recording: () => ({ wav: [], silent: false }),
 	speech_to_text_transcribe: () => ({ text: 'Add a table of hotels.', notice: null }),
 	// Reading an answer aloud: silent, and over at once.
 	tts_is_initialized: () => true,

@@ -22,6 +22,10 @@
  * the two place differently is saved in one section and read from another,
  * so Rust sees the default for ever.
  *
+ * And how quiet a microphone that sends no sound is: Rust decides it for the
+ * window's microphone and for a spoken conversation, and the page for its own
+ * push-to-talk and for the frames it sends to the host.
+ *
  * Deliberately NOT covered: context-size defaults — server/mod.rs
  * documents that the user-facing default lives in TS and the Rust side
  * requires the parameter, so there is nothing to drift.
@@ -53,6 +57,14 @@ function quotedList(body) {
 
 const jobTypesTs = 'src/lib/agent/jobs/rustBridge.ts';
 const jobTypesRs = 'src-tauri/crates/haruspex-core/src/jobs/pipelines/mod.rs';
+
+const silenceRs = 'src-tauri/crates/haruspex-services/src/voice/silence.rs';
+const noSoundRs = extract(
+	readFileSync(join(root, silenceRs), 'utf8'),
+	/const NO_SOUND: f32 = ([\de.-]+);/,
+	'NO_SOUND',
+	silenceRs
+);
 
 const sdcpp = readFileSync(join(root, 'scripts/fetch-sdcpp.sh'), 'utf8');
 const sdcppDoc = readFileSync(join(root, 'docs/image-generation.md'), 'utf8');
@@ -109,6 +121,20 @@ const pairs = [
 		ts: extract(ts, /LOOPBACK = '([^']+)'/, 'LOOPBACK', 'ports.ts'),
 		rs: extract(rs, /const LOOPBACK: &str = "([^"]+)";/, 'LOOPBACK', 'sidecar_util.rs')
 	},
+	...['src/lib/audio/browserMic.ts', 'src/lib/audio/conversation/voiceWorklet.js'].map(
+		(tsFile) => ({
+			name: 'the level of no sound',
+			tsFile,
+			rsFile: silenceRs,
+			ts: extract(
+				readFileSync(join(root, tsFile), 'utf8'),
+				/const NO_SOUND = ([\de.-]+);/,
+				'NO_SOUND',
+				tsFile
+			),
+			rs: noSoundRs
+		})
+	),
 	{
 		// The job types haruspex-core runs. The window's runner skips them and
 		// the core's refuses the rest, so a type in one list only would run

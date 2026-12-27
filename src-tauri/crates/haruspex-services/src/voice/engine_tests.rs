@@ -296,6 +296,10 @@ struct Room {
     says_stopped_after: usize,
     stopped_ago: Option<usize>,
     was_sounding: bool,
+    /// The microphone gives only zeros.
+    muted: bool,
+    /// Upstream: how long the browser still adds its own noise to them.
+    adds_noise: usize,
     noise: test_room::Noise,
     /// Milliseconds since the start.
     now: usize,
@@ -388,6 +392,8 @@ impl Room {
             says_stopped_after: 0,
             stopped_ago: None,
             was_sounding: false,
+            muted: false,
+            adds_noise: 0,
             noise: test_room::Noise(1226),
             now: 0,
         }
@@ -462,8 +468,15 @@ impl Room {
             }
             EchoMode::Upstream => {
                 self.tell_when_stopped(level > 0.0);
+                let left = self.adds_noise.saturating_sub(STEP);
+                self.adds_noise = if level > 0.0 { 600 } else { left };
                 clean
             }
+        };
+        let heard = match (self.muted, self.adds_noise) {
+            (false, _) => heard,
+            (true, 0) => 0.0,
+            (true, _) => ROOM_NOISE,
         };
         let samples = samples::<{ 16 * STEP }>(heard, &mut self.noise).to_vec();
         self.give(Input::Mic(Block { samples, lost: 0 }));
@@ -596,6 +609,7 @@ fn short(event: &ConversationEvent) -> String {
         SpeechIdle { .. } => "idle".into(),
         Held { held, .. } => if *held { "held" } else { "released" }.into(),
         TakingTurns { .. } => "takes turns".into(),
+        NoSound { .. } => "no sound".into(),
         Notice { message, .. } => format!("notice: {message}"),
         Error { message, id, .. } => format!("error {id:?}: {message}"),
         Stopped { reason, .. } => format!("stopped: {reason:?}"),
@@ -1303,6 +1317,121 @@ fn upstream_taking_turns_waits_until_the_page_has_gone_quiet() {
     room.quiet(500);
     let log = ["started", "takes turns", "1 begins", "1 ends", "idle", "b"];
     assert_eq!(room.results(), log);
+}
+
+// A muted microphone.
+
+/// Mutes the microphone, or gives it back its sound.
+fn mutes(room: &mut Room, muted: bool, ms: usize) -> Vec<String> {
+    room.muted = muted;
+    room.quiet(ms);
+    room.results()
+}
+
+#[test]
+fn a_microphone_that_is_muted_is_told_of_once_each_time() {
+    for echo in [EchoMode::Here, EchoMode::Upstream] {
+        let mut room = Room::with(echo, false);
+        assert_eq!(room.results(), ["started"]);
+        assert!(mutes(&mut room, true, 3900).is_empty(), "{echo:?}");
+        assert_eq!(mutes(&mut room, true, 200), ["no sound"], "{echo:?}");
+        assert!(mutes(&mut room, true, 10_000).is_empty(), "{echo:?}");
+        // A room where nobody speaks is enough.
+        assert!(mutes(&mut room, false, 10_000).is_empty(), "{echo:?}");
+        assert_eq!(mutes(&mut room, true, 10_000), ["no sound"], "{echo:?}");
+        room.muted = false;
+        room.say("abc", 200);
+        room.quiet(1000);
+        assert_eq!(room.results(), ["abc"], "{echo:?}");
+    }
+}
+
+#[test]
+fn a_microphone_that_is_muted_from_the_start_is_told_of() {
+    let ears = Ears::new(
+        48_000,
+        SPEECH_RATE,
+        None,
+        std::array::from_fn(|_| Box::new(Loud) as _),
+    );
+    let options = ConversationOptions {
+        echo: EchoMode::Upstream,
+        take_turns: false,
+    };
+    let mut room = Room::build(options, ears, read_words);
+    let seconds = |n: usize, room: &mut Room| {
+        for _ in 0..n * 100 {
+            let samples = vec![0.0; 480];
+            room.give(Input::Mic(Block { samples, lost: 0 }));
+        }
+    };
+    // As long as a slow device may take to begin.
+    seconds(3, &mut room);
+    assert_eq!(room.log(), ["started"]);
+    seconds(2, &mut room);
+    assert_eq!(room.log(), ["no sound"]);
+}
+
+#[test]
+fn a_hold_is_no_muted_microphone() {
+    for source in [HoldSource::Page, HoldSource::ReadAloud] {
+        let mut room = Room::new();
+        room.muted = true;
+        room.quiet(3000);
+        room.give(Input::Hold(source, true));
+        room.quiet(6000);
+        room.give(Input::Hold(source, false));
+        room.quiet(3500);
+        assert_eq!(room.results(), ["started", "held", "released"]);
+        room.quiet(1000);
+        assert_eq!(room.results(), ["no sound"]);
+        // It was told, and no sound has come since.
+        room.give(Input::Hold(source, true));
+        room.quiet(1000);
+        room.give(Input::Hold(source, false));
+        room.quiet(6000);
+        assert_eq!(room.results(), ["held", "released"]);
+    }
+}
+
+#[test]
+fn a_muted_microphone_is_told_of_during_a_reply() {
+    let mut room = during_a_reply(2000);
+    assert_eq!(mutes(&mut room, true, 5000), ["no sound"]);
+}
+
+#[test]
+fn upstream_the_noise_that_a_browser_adds_is_no_sound_of_the_microphone() {
+    let mut room = Room::with(EchoMode::Upstream, false);
+    room.says_stopped_after = 200;
+    assert_eq!(mutes(&mut room, true, 5000), ["started", "no sound"]);
+    for id in 1..4 {
+        room.speak(id, "3000");
+        room.quiet(10_000);
+        let log = [format!("{id} begins"), format!("{id} ends"), "idle".into()];
+        assert_eq!(room.results(), log);
+    }
+    assert!(mutes(&mut room, false, 1000).is_empty());
+    // Muted again while it speaks: that shows only after the speech.
+    room.speak(4, "8000");
+    room.quiet(1000);
+    assert_eq!(mutes(&mut room, true, 6500), ["4 begins"]);
+    assert_eq!(mutes(&mut room, true, 6000), ["4 ends", "idle", "no sound"]);
+}
+
+#[test]
+fn audio_that_was_lost_is_no_muted_microphone() {
+    let mut room = Room::new();
+    room.muted = true;
+    room.quiet(3000);
+    let samples = vec![0.0; 160];
+    room.clean.borrow_mut().extend([0.0; 1760]);
+    room.give(Input::Mic(Block {
+        samples,
+        lost: 1600,
+    }));
+    room.quiet(3500);
+    assert_eq!(room.results(), ["started"]);
 }
 
 // What an utterance says about itself.

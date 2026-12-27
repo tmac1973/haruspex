@@ -14,6 +14,7 @@ use super::listener::{
 };
 use super::segmenter::FRAME;
 use super::self_echo::{power, Audible, SelfEcho, Strikes, Voiced, MS};
+use super::silence::Silence;
 use super::speech::{Made, Speaker, SpeechOutput, Synthesize, Task, SPEECH_RATE};
 use super::turn::{TurnJudge, FINISHED};
 use super::Detector;
@@ -43,6 +44,9 @@ const TURN_TAIL: i64 = 200 * MS;
 /// After a hold, what was playing may still sound in the room this long.
 /// Constant listening waits as long.
 const HOLD_TAIL: i64 = 400 * MS;
+/// A browser that takes the echo out puts a faint noise in its place, which
+/// sounds on for about 600 ms after the speech.
+const ADDED_NOISE: i64 = 1000 * MS;
 /// The most audio that may wait for the conversation, in seconds. What comes
 /// after that is dropped.
 const MOST_WAITING: u32 = 2;
@@ -364,6 +368,7 @@ struct Engine {
     to_self: Sender<Input>,
     ears: Ears,
     listener: Listener,
+    silence: Silence,
     self_echo: SelfEcho,
     strikes: Strikes,
     speaker: Speaker,
@@ -426,6 +431,7 @@ impl Engine {
             to_self,
             ears,
             listener: Listener::default(),
+            silence: Silence::new(RATE),
             self_echo: SelfEcho::new(options.echo),
             strikes: Strikes::default(),
             speaker,
@@ -609,11 +615,32 @@ impl Engine {
         if self.held() || at < self.deaf_until {
             return true;
         }
+        self.taking_turns && self.audible_until(TURN_TAIL).at(at)
+    }
+
+    /// [`audible`](Self::audible), and for `tail` after the last echo.
+    fn audible_until(&self, tail: i64) -> Audible {
         let audible = self.audible();
-        let until = audible
-            .until
-            .map(|until| until + audible.unsure + TURN_TAIL);
-        self.taking_turns && Audible { until, ..audible }.at(at)
+        let until = audible.until.map(|until| until + audible.unsure + tail);
+        Audible { until, ..audible }
+    }
+
+    /// Tells the user when the microphone sends no sound at all.
+    fn mind_silence(&mut self, frame: &Frame) {
+        // What a browser adds would pass for a sound of the microphone's.
+        let adds_noise = self.mode == EchoMode::Upstream;
+        let unclear = adds_noise && self.audible_until(ADDED_NOISE).at(frame.at);
+        if self.held() || frame.lost || unclear {
+            self.silence.start_over();
+        } else if self.silence.hears(&frame.mic) {
+            info!(
+                "Voice conversation {}: the microphone sends no sound",
+                self.session
+            );
+            self.tell(ConversationEvent::NoSound {
+                session: self.session,
+            });
+        }
     }
 
     fn mic(&mut self, block: &Block) {
@@ -626,6 +653,7 @@ impl Engine {
             let Some(frame) = self.ears.next(deaf) else {
                 return;
             };
+            self.mind_silence(&frame);
             self.frame(&frame, deaf);
             self.settle();
         }

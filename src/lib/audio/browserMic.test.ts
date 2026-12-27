@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
 	staged: [] as File[],
 	rpc: [] as { command: string; args?: Record<string, unknown> }[],
-	answer: { text: 'Hello there.', notice: null }
+	answer: { text: 'Hello there.', notice: null },
+	/** What the browser reads in its own clip, at 48 kHz; null when it can't. */
+	sound: null as Float32Array | null
 }));
 
 vi.mock('#lib/ipc/upload.ts', () => ({
@@ -45,16 +47,27 @@ class FakeRecorder extends EventTarget {
 	}
 }
 
+class FakeReader {
+	async decodeAudioData() {
+		const { sound } = h;
+		if (!sound) throw new Error('unknown format');
+		return { duration: sound.length / 48_000, getChannelData: () => sound };
+	}
+}
+
 const stopTrack = vi.fn();
 const SPEECH = { model: 'nano' as const, language: 'de' };
 
 beforeEach(() => {
 	h.staged = [];
 	h.rpc = [];
+	h.answer = { text: 'Hello there.', notice: null };
+	h.sound = null;
 	stopTrack.mockClear();
 	vi.useFakeTimers({ toFake: ['Date'] });
 	Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 	vi.stubGlobal('MediaRecorder', FakeRecorder);
+	vi.stubGlobal('OfflineAudioContext', FakeReader);
 	Object.defineProperty(navigator, 'mediaDevices', {
 		configurable: true,
 		value: {
@@ -86,13 +99,33 @@ describe('push-to-talk in a browser', () => {
 
 	it('sends nothing for a tap, or for a cancelled recording', async () => {
 		await startBrowserRecording();
-		expect((await stopBrowserRecording(SPEECH)).text).toBe('');
+		expect(await stopBrowserRecording(SPEECH)).toEqual({ text: '', notice: null });
 		await startBrowserRecording();
 		vi.advanceTimersByTime(MIN_CLIP_MS + 100);
 		await cancelBrowserRecording();
-		expect((await stopBrowserRecording(SPEECH)).text).toBe('');
+		expect(await stopBrowserRecording(SPEECH)).toEqual({ text: '', notice: null });
 		expect(h.staged).toHaveLength(0);
 		expect(stopTrack).toHaveBeenCalledTimes(2);
+	});
+
+	it('tells a muted microphone from a quiet room, a tap and words', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const level = (loud: number, seconds = 1) => new Float32Array(48_000 * seconds).fill(loud);
+		const records = async (text: string, sound: Float32Array | null) => {
+			h.answer = { text, notice: null };
+			h.sound = sound;
+			await startBrowserRecording();
+			vi.advanceTimersByTime(MIN_CLIP_MS + 100);
+			return stopBrowserRecording(SPEECH);
+		};
+		const nothing = { text: '', notice: null };
+		// Opus gives back zeros as something like this.
+		expect(await records('', level(2e-34))).toBe('silence');
+		// Nothing of it is left in the 16 bits that the host hears.
+		expect(await records('', level(1e-5))).toEqual(nothing);
+		expect(await records('', level(0, 0.4))).toEqual(nothing);
+		expect(await records('', null)).toEqual(nothing);
+		expect(await records('Hello.', level(0))).toEqual({ text: 'Hello.', notice: null });
 	});
 
 	it('says why it cannot record', () => {
