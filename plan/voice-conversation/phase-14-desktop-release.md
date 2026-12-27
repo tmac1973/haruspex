@@ -100,8 +100,12 @@ less. So these runs don't replace a real room.
 | Whole replies off | The voice stopped at the table, and "read the rest" read it |
 | Push-to-talk, constant listening, F3 | As before |
 | A long Code task | 9.1 minutes: a remark was followed, two approvals ran what they were for, six updates, and "stop" ended it. Full duplex |
-| An hour left on | @HOUR@ |
+| An hour left on | 60 minutes with a question every five to six minutes, all 11 heard right. With swap counted, the voice server stayed between 437 and 479 MB, the app and its window at about 530 MB together, and Nano at 564 MB. The microphone closed at the end |
 | `haruspex-mac`, `haruspex-win` | Both packages hold `haruspex-pocket-tts`, and both apps start. The menu item and the voice settings are there on Windows (the Mac's window can't be read from outside). The packaged voice and hearing work: a spoken sentence, saved to a file, was written down word for word. The microphone prompt and a conversation: by hand |
+
+On the desk speakers with the Shure MV7+, nobody speaking, and the requests put in as events: an 86-second story and a second
+long answer sent none of their words (one phrase of its own was recognised and dropped), and ten approvals and five
+questions with the speakers turned up all stayed open, full duplex.
 
 Found and fixed here:
 - **A pause in a sentence.** The engine asked the turn detector again after 608 ms of quiet. The longer the quiet, the more
