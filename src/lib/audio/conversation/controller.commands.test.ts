@@ -93,9 +93,72 @@ describe('"stop"', () => {
 		await say('Stop.', true);
 		expect(io.orders).toEqual(['hush']);
 		expect(chat.cancel).not.toHaveBeenCalled();
+	});
+
+	it('keeps the rest of the reply, and "start reading again" goes on where it was cut off', async () => {
+		await say('tell me about laptops');
+		chat.starts(`${WHALES}${TABLE}`);
+		await chat.ends();
+		io.speaks('Whales are mammals.');
+		io.speaks('They are big.', false);
+		await say('Stop.', true);
+		const next = saysNext();
+		await say('Start reading again.');
+		const rest = next();
+		expect(rest.slice(0, 3)).toEqual([
+			'They are big.',
+			'They sing to each other.',
+			'Here are both laptops.'
+		]);
+		expect(rest.join(' ')).toContain('Air');
+		expect(rest.at(-1)).toBe('That is all.');
+		expect(chat.sent).toEqual(['tell me about laptops']);
+		// Stopped again, it goes on from there.
+		io.speaks('They are big.');
+		await say('Stop.', true);
+		const again = saysNext();
+		await say('Keep reading.');
+		expect(again()).toEqual(rest.slice(1));
+	});
+
+	it('keeps what a stopped turn had written, until the next reply', async () => {
+		await say('tell me about whales');
+		chat.starts(WHALES);
+		await say('Stop.', true);
+		await chat.fails(true);
+		const next = saysNext();
+		await say('Read the rest.');
+		expect(next()).toEqual(['Whales are mammals.', 'They are big.', 'They sing to each other.']);
+		await say('Stop.', true);
+		await say('and sharks');
+		chat.starts('Sharks are fish. ');
+		await chat.ends();
+		io.speaks('Sharks are fish.');
 		// Nothing is left to read, so this is for the model.
 		await say('Read the rest.');
-		expect(chat.sent).toHaveLength(2);
+		expect(chat.sent).toEqual(['tell me about whales', 'and sharks', 'Read the rest.']);
+	});
+
+	it('before the first sign of a turn leaves nothing to read, also of the reply before', async () => {
+		await say('tell me about laptops');
+		chat.starts(TABLE);
+		await chat.ends();
+		await say('and sharks');
+		await say('Stop.');
+		await chat.fails(true);
+		await say('Read the rest.');
+		expect(chat.sent).toEqual(['tell me about laptops', 'and sharks', 'Read the rest.']);
+	});
+
+	it('"keep reading" over a reply with nothing kept back lets it go on', async () => {
+		await say('tell me about whales');
+		chat.starts(WHALES);
+		await chat.ends();
+		io.speaks('Whales are mammals.', false);
+		io.orders = [];
+		await say('Keep reading.', true);
+		expect(io.orders).toEqual(['resume']);
+		expect(chat.sent).toEqual(['tell me about whales']);
 	});
 
 	it('ends a turn before its first sign, which is then not spoken', async () => {

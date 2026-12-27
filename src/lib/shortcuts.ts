@@ -24,6 +24,7 @@ export const SHORTCUTS: ShortcutSection[] = [
 				keys: 'Shift + F2',
 				action: 'Constant listening — dictate into the chat box (toggle)'
 			},
+			{ keys: 'Ctrl + Shift + F2', action: 'Conversation — talk and hear the answers (toggle)' },
 			{ keys: 'F3', action: 'Read the last reply aloud (toggle)' },
 			{ keys: 'Ctrl / ⌘ + N', action: 'New conversation (Chat tab)' },
 			{

@@ -6,13 +6,11 @@ import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 const h = vi.hoisted(() => ({
 	settings: {
 		conversationReadAll: false,
-		ttsReadTablesByColumn: true,
-		voiceConversationPreview: false
+		ttsReadTablesByColumn: true
 	},
 	toasts: [] as { message: string; onAction?: () => void }[],
 	copied: [] as string[],
-	io: null as unknown,
-	tauri: true
+	io: null as unknown
 }));
 
 vi.mock('#lib/stores/settings.ts', () => ({
@@ -27,13 +25,11 @@ vi.mock('#lib/utils/copyText.ts', () => ({
 	copyText: async (text: string) => void h.copied.push(text)
 }));
 vi.mock('#lib/audio/conversation/io.ts', () => ({
-	conversationIo: () => (h.tauri ? h.io : null),
-	conversationAvailable: () => h.tauri
+	conversationIo: () => h.io
 }));
 
 import {
 	Conversation,
-	conversationOffered,
 	getConversation,
 	startConversation,
 	stopConversation
@@ -94,9 +90,7 @@ beforeEach(async () => {
 	seq = 0;
 	h.toasts = [];
 	h.copied = [];
-	h.tauri = true;
 	h.settings.conversationReadAll = false;
-	h.settings.voiceConversationPreview = false;
 	await begin();
 	return () => conversation.stop();
 });
@@ -744,19 +738,5 @@ describe('the page’s conversation', () => {
 		expect(getConversation()).toBeNull();
 		expect(toasts()).toEqual(['Folder not found: /w']);
 		expect(getVoiceCaptureStatus()).toBe('idle');
-	});
-
-	it('is offered in development, or with the preview setting, where the page can hold one', () => {
-		vi.stubEnv('DEV', false);
-		expect(conversationOffered()).toBe(false);
-		h.settings.voiceConversationPreview = true;
-		expect(conversationOffered()).toBe(true);
-		h.tauri = false;
-		expect(conversationOffered()).toBe(false);
-		vi.stubEnv('DEV', true);
-		h.settings.voiceConversationPreview = false;
-		h.tauri = true;
-		expect(conversationOffered()).toBe(true);
-		vi.unstubAllEnvs();
 	});
 });

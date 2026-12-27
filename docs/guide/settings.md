@@ -95,6 +95,7 @@ See the `skills` page.
 Voice input and spoken replies.
 
 - **Text-to-speech voice**: Heart (Female). **Read tables by subject**: on.
+- **Conversation voice**: Anna. **Read whole replies aloud**: off. See the `conversation` page.
 - **Speech engine**: Kokoro, on this computer. **llama.cpp server** speaks through a llama-server v0.8.0 or newer, or llama-toolchest, with an address, key and speech model; reading answers aloud stays on Kokoro.
 - **Saved voices**: none. **Add from file…** saves a reference clip once you tick that it is your voice or one you may use.
 - **Audio output (TTS playback)** and **Audio input (microphone)**: pick a device.

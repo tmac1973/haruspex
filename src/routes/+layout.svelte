@@ -153,9 +153,9 @@
 		setNotebookChatOpen,
 		shownNotebookId
 	} from '#lib/notebooks/chatPanel.svelte.ts';
+	import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 	import { tabTarget } from '#lib/audio/conversation/tabTarget.ts';
 	import {
-		conversationOffered,
 		getConversation,
 		startConversation,
 		stopConversation
@@ -843,7 +843,7 @@
 		event.preventDefault();
 		if (event.repeat) return true;
 		if (getConversation()) stopConversation();
-		else if (isMainPage() && !showSettings && conversationOffered()) talkHere();
+		else if (isMainPage() && !showSettings && conversationAvailable()) talkHere();
 		return true;
 	}
 

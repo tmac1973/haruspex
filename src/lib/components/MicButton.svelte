@@ -15,11 +15,11 @@
 		type DictationTarget
 	} from '#lib/audio/voiceCapture.svelte.ts';
 	import {
-		conversationOffered,
 		getConversation,
 		startConversation,
 		stopConversation
 	} from '#lib/audio/conversation/controller.svelte.ts';
+	import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 	import { ELSEWHERE, type ConversationTarget } from '#lib/audio/conversation/target.ts';
 
 	interface Props {
@@ -131,9 +131,9 @@
 	const listenable = $derived(!!dictation && constantListeningAvailable());
 
 	/** A spoken conversation can start here. */
-	const talkable = $derived(!!conversationTarget && !elsewhere && conversationOffered());
+	const talkable = $derived(!!conversationTarget && !elsewhere && conversationAvailable());
 	/** The menu has the item, also where it can't be used. */
-	const talkShown = $derived(talkable || (elsewhere && conversationOffered()));
+	const talkShown = $derived(talkable || (elsewhere && conversationAvailable()));
 
 	// Right-click menu: constant listening and conversations, in place of the webview's own.
 	let menu = $state<{ x: number; y: number } | null>(null);

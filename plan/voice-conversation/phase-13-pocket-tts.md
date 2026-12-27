@@ -74,6 +74,7 @@ preset-only model. One running server spoke two voices in turn, with first sound
    port, under a random path and a name that is the file's SHA-256. Pocket TTS keeps what it fetches
    under its home folder: give it one of ours, `<models>/voice/pocket/home`, made new at each start and
    deleted when it stops. A fixed place, so what a crash leaves there goes at the next start.
+   `MALLOC_ARENA_MAX=2` (added in phase 14) keeps glibc from holding on to over 1 GB.
 6. `stream(text, on)`: `POST /tts` as a form with `text` and `voice_url`; skip the 44-byte WAV
    header; 16-bit to `f32` at 24 kHz. Dropping the request stops the synthesis, which is how `hush`
    cancels it. It makes one sentence at a time, about 20 times faster than it is spoken, so two

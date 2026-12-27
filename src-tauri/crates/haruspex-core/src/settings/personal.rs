@@ -62,7 +62,6 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "speechLanguage",
     "conversationVoice",
     "conversationReadAll",
-    "voiceConversationPreview",
     // code
     "codeCustomSystemPrompt",
     "skills",

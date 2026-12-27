@@ -7,14 +7,18 @@ Conversation mode, documented and tested on all three systems, shown to everyone
 app.
 
 ## Files touched
-- `docs/guide/conversation.md`: new page. `src/lib/guide/pages.test.ts`: list it.
+- `docs/guide/conversation.md`: new page. `src/lib/guide/guide.ts` puts it after `voice`;
+  `src/lib/guide/pages.test.ts` and `site.test.ts` list and count it.
+- `src/lib/agent/tools/_leanProfile.ts`: `haruspex_docs` names every page, so lean mode's budget for
+  Lean + files grows by 100 characters.
 - `docs/guide/voice.md`: replace "It doesn't … hold a spoken conversation" with a pointer.
 - `docs/guide/shortcuts.md`, `src/lib/shortcuts.ts`: `Ctrl + Shift + F2`.
-- `docs/showcase/music-voice.md`: "Have a conversation" card.
+- `docs/guide/settings.md`: the Conversation voice section. `README.md`: the feature list.
+- `docs/showcase/music-voice.md`: "Have a conversation" and "Approve a command by voice" cards.
 - `src/lib/audio/conversation/controller.svelte.ts`, `src/lib/components/MicButton.svelte`,
-  `src/lib/components/settings/ConversationVoiceSection.svelte`, the four settings files from
-  phase 08: remove `voiceConversationPreview`.
-- `CLAUDE.md`: name the `voice` module among the services.
+  `src/lib/components/settings/AudioSection.svelte` and `SavedVoicesSection.svelte`,
+  `src/routes/+layout.svelte`, the settings files from phase 08 (TypeScript and Rust): remove
+  `voiceConversationPreview`. A value that is already stored is ignored.
 - `plan/voice-conversation/`: record results.
 
 ## Steps
@@ -27,7 +31,7 @@ app.
    Say plainly that anyone in the room can approve an action, that Python code, a tool's details, an
    email's text and the end of a long command are only on screen unless whole replies are read, and
    that a headset helps when talking over it doesn't work.
-2. Point to the new page from `voice.md` only, which has 2 800 bytes to spare. `speech.md`,
+2. Point to the new page from `voice.md`, `shortcuts.md` and `settings.md`. `speech.md`,
    `notebooks.md`, `chat.md`, `shell.md` and `troubleshooting.md` are full.
 3. Run the hand tests below. The ones marked **must** are run, and any failure fixed, before the
    setting is removed. The others can move to issue 1939 when the hardware isn't at hand.
@@ -76,6 +80,52 @@ Hand tests, results in the PR. Tim runs the ones that need a person in the room.
 - Talking and interrupting on the Mac and on Windows, with a person at the machine.
 - Headphones and a Bluetooth speaker: full duplex or taking turns, never
   answering itself.
+
+## Results, 2026-12-26
+Release-like builds of this branch, without the preview setting. The Linux runs used a virtual microphone and
+virtual speakers with a simulated room between them, a generated voice as the user, and `hy4.1-flash` as the model.
+"Loud" means that the room returns the voice 6 dB lower than it was played, where a desk returns it about 22 dB lower or
+less. So these runs don't replace a real room.
+
+| Must | Result |
+| --- | --- |
+| A one-minute reply, loud | 97 s of its own voice, and the first 95 s of another reply: none of its words sent, never took turns |
+| Ten approvals and five questions, loud, nobody speaking | 10 of 10 and 5 of 5 stayed open. Nothing ran, nothing was answered |
+| Ten short things over long speech | 10 of 10 in each of two runs, full duplex. Real speakers and headphones: by hand |
+| Silent within 300 ms | From the first voiced sound: 9 of 10, the tenth 305 ms. From the first noise of the word: median 275 ms, longest 425 ms, because "stop" begins with about 150 ms of hiss. The first word was kept every time |
+| Two "mm-hm"s and a cough within a minute | All of the reply was spoken, nothing was sent, full duplex |
+| A question with a 1 s pause | 9 of 10 hesitations spoken as such ("Could you find the... the file"). Fluent sentences cut in the middle: 6 of 10, see below |
+| End of speech to first sound | Median 1.66 s of ten questions (1.39 to 4.17 s), thinking off |
+| Anna, a copied voice, Kokoro | Each held a conversation. Haruspex made the copy itself |
+| Whole replies off | The voice stopped at the table, and "read the rest" read it |
+| Push-to-talk, constant listening, F3 | As before |
+| A long Code task | 9.1 minutes: a remark was followed, two approvals ran what they were for, six updates, and "stop" ended it. Full duplex |
+| An hour left on | 60 minutes with a question every five to six minutes, all 11 heard right. With swap counted, the voice server stayed between 437 and 479 MB, the app and its window at about 530 MB together, and Nano at 564 MB. The microphone closed at the end |
+| `haruspex-mac`, `haruspex-win` | Both packages hold `haruspex-pocket-tts`, and both apps start. The menu item and the voice settings are there on Windows (the Mac's window can't be read from outside). The packaged voice and hearing work: a spoken sentence, saved to a file, was written down word for word. The microphone prompt and a conversation: by hand |
+
+On the desk speakers with the Shure MV7+, nobody speaking, and the requests put in as events: an 86-second story and a second
+long answer sent none of their words (one phrase of its own was recognised and dropped), and ten approvals and five
+questions with the speakers turned up all stayed open, full duplex.
+
+Found and fixed here:
+- **A pause in a sentence.** The engine asked the turn detector again after 608 ms of quiet. The longer the quiet, the more
+  the detector takes it for the end, so it ended sentences at a hesitation that it had seen for what it was at first. Of 28
+  generated sentences with a hesitation, 21 survived a second of quiet. The second look now comes at 1.2 s, where 25 do, and
+  text that Nano writes with dots at its end isn't over then either. Finished sentences are nearly always decided at the
+  first look, after 208 ms, so answers come as fast as before. 6 of 96 wait 0.6 s longer.
+- **Memory.** In the first hour's run, `haruspex-pocket-tts` grew from 556 MB to 1,220 MB in 34 minutes. It isn't a
+  leak: glibc keeps a pool of memory for each of its 20 threads. With `MALLOC_ARENA_MAX=2` it stays at about 540 MB over
+  240 sentences and speaks as fast.
+- **Reading on after "stop"** (from the hand checks). "Stop" threw the rest of the answer away, so "start reading again"
+  went to the model, which reached for the tool that makes audio files. Now the rest is kept until the next reply, and
+  "read the rest", "keep reading" and "start reading again" go on with the sentence that was cut off. The hint for spoken
+  replies says that the reply is read aloud already, for requests such as "read that again".
+- **Several sounds of agreement in a row** ("Mm-hmm, hmm") were sent as a message.
+
+What stays: when the words before the pause are a whole sentence ("Can you make the title? … A bit larger, please."), the
+first part is sent, and the rest steers the work.
+
+By hand, with a person in the room: see the PR.
 
 ## Commit
 `feat(voice): spoken conversation in every composer`

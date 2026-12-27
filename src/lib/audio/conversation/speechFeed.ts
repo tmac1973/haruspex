@@ -100,7 +100,7 @@ function newRound(): Round {
 
 export class SpeechFeed {
 	private read: ReadAmount;
-	private readonly onSentence: (text: string) => void;
+	private onSentence: (text: string) => void;
 	private readonly scanner: ReplyScanner;
 	/** Text whose meaning isn't certain yet: hidden, or the start of a tag. */
 	private raw = '';
@@ -174,6 +174,15 @@ export class SpeechFeed {
 		for (const text of this.held.splice(0)) this.say(text);
 		if (this.round.ended) this.sayWaiting();
 		return true;
+	}
+
+	/** End the reply here, and give what it had still to say, with what it kept back. */
+	takeRest(): string[] {
+		const rest: string[] = [];
+		this.onSentence = (text) => rest.push(text);
+		this.readRest();
+		this.finish();
+		return rest;
 	}
 
 	private scan(markdown: string): void {

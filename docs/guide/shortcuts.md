@@ -14,6 +14,7 @@ Press **F1**, or click the **?** in the header, to see the shortcut list in the 
 | F1 | Show the keyboard shortcuts |
 | F2 (hold) | Push-to-talk voice input; release to send |
 | Shift + F2 | Constant listening: dictate into the chat box (press again to stop) |
+| Ctrl + Shift + F2 | Conversation: talk and hear the answers (press again to turn it off; see the `conversation` page) |
 | F3 | Read the last reply aloud (press again to stop) |
 | Ctrl / ⌘ + N | New conversation (Chat tab) |
 | Ctrl / ⌘ + 1–6 | Switch to the Home, Chat, Notebooks, Jobs, Shell or Code tab (Chat and Jobs only in lean mode) |

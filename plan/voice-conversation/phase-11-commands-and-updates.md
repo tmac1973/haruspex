@@ -27,7 +27,8 @@ is never silent.
    - Stop: "stop", "stop it", "please stop", "cancel", "cancel that".
    - Pause: "hold on", "hold on a second", "pause".
    - Resume: "i'm back" (also "i am back" and "im back"), "resume", "carry on".
-   - Read on: "read the rest", "read it all", "read the whole thing".
+   - Read on: "read the rest", "read it all", "read the whole thing". Since phase 14 also "keep reading",
+     "start reading again" and the like, and after "stop" too: it goes on with the sentence cut off.
    - Filler: "mm", "mhm", "mm hm", "mm-hm", "uh huh", "hmm", "um", "uh". Also "oh", "ah", "oof", "ugh",
      "oops" and "ha ha", which the speech models write for a cough, and "thank you". Tim got that one
      without saying it, and it cut off the answer being spoken. Of 20 generated coughs and sneezes that

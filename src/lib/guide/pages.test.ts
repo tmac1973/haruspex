@@ -64,6 +64,7 @@ const PAGES = [
 	'music-scores',
 	'sound-effects',
 	'voice',
+	'conversation',
 	'speech',
 	'video-generation',
 	'video-upscaling',

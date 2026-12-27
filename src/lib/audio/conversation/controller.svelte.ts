@@ -5,11 +5,7 @@
  */
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import {
-	conversationAvailable,
-	conversationIo,
-	type ConversationIo
-} from '#lib/audio/conversation/io.ts';
+import { conversationIo, type ConversationIo } from '#lib/audio/conversation/io.ts';
 import { KeptSpeech } from '#lib/audio/conversation/keptSpeech.ts';
 import { readPhrase } from '#lib/audio/conversation/phrases.ts';
 import { openAsks, screenNeeded, trustPrompt } from '#lib/audio/conversation/prompts.ts';
@@ -26,7 +22,7 @@ import {
 	tellNotice
 } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
-import { getLiveSettings, getSettings } from '#lib/stores/settings.ts';
+import { getSettings } from '#lib/stores/settings.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { copyText } from '#lib/utils/copyText.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -98,6 +94,8 @@ export class Conversation {
 	private lastHeard = '';
 	/** What a pause kept from being said. */
 	private readonly kept = new KeptSpeech();
+	/** What "stop" kept from being said, from the sentence that it cut off, until the next reply. */
+	private cutOff: string[] = [];
 
 	/** Phrases in a row that couldn't be written down. */
 	private failures = 0;
@@ -435,6 +433,10 @@ export class Conversation {
 
 	/** "Stop": no more of this reply, and the end of the turn that runs. */
 	private stopTurn(): void {
+		// Until a turn's first sign, the reply here is the one before it.
+		const begun = !(this.fresh && this.target.busy());
+		const rest = begun && this.speaks() ? this.takeRest() : [];
+		if (rest.length > 0 || !begun) this.cutOff = rest;
 		this.hush();
 		this.feed = null;
 		this.kept.clear();
@@ -449,6 +451,14 @@ export class Conversation {
 		this.stopping = true;
 		this.target.cancel();
 		this.say(STOPPED);
+	}
+
+	/** All that the reply still had to say. */
+	private takeRest(): string[] {
+		const unsaid = [...this.unsaid.values()].filter((s) => s.reply).map((s) => s.text);
+		const kept = [...this.kept.take(true), ...this.kept.release()];
+		const rest = [...unsaid, ...kept, ...(this.feed?.takeRest() ?? [])];
+		return rest.filter((text) => text !== REST_ON_SCREEN);
 	}
 
 	/** The turn that "stop" was for has ended. */
@@ -480,10 +490,14 @@ export class Conversation {
 		if (this.kept.any) this.say(REST_ON_SCREEN);
 	}
 
-	/** "Read the rest". False when nothing was kept back. */
+	/** "Read the rest", also after "stop". False when there is nothing more to say. */
 	private readOn(interrupted: boolean): boolean {
-		if (!this.speaks() || !(this.kept.any || this.feed?.holdsBack)) return false;
+		const more = this.speaks() && (this.kept.any || this.feed?.holdsBack);
+		const speaking = interrupted && [...this.unsaid.values()].some((s) => s.reply);
+		if (!more && !speaking && this.cutOff.length === 0) return false;
 		if (interrupted) this.io.resume();
+		for (const text of this.cutOff.splice(0)) this.sayNow(text);
+		if (!more) return true;
 		for (const text of this.kept.take(true)) {
 			if (text !== REST_ON_SCREEN) this.sayNow(text);
 		}
@@ -626,6 +640,7 @@ export class Conversation {
 	private turnBegins(): void {
 		if (!this.fresh) return;
 		this.fresh = false;
+		this.cutOff = [];
 		// "Stop" can come before the first sign of the turn that it is for.
 		this.awaited = this.isOurs() && !this.dropping;
 		this.feed = this.awaited ? this.newFeed() : null;
@@ -703,13 +718,6 @@ let current = $state.raw<Conversation | null>(null);
 /** The conversation that is on in this page. */
 export function getConversation(): Conversation | null {
 	return current;
-}
-
-/** Whether this page offers conversations: a preview, until every surface has one. */
-export function conversationOffered(): boolean {
-	return (
-		conversationAvailable() && (import.meta.env.DEV || getLiveSettings().voiceConversationPreview)
-	);
 }
 
 /** Start one with the target that `open` gives, unless the microphone is in use here. */

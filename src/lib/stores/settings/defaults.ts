@@ -189,7 +189,6 @@ export const defaults: AppSettings = {
 	speechLanguage: 'en' as const,
 	conversationVoice: DEFAULT_CONVERSATION_VOICE,
 	conversationReadAll: false,
-	voiceConversationPreview: false,
 	dismissedStartupNotice: false,
 	keepRecentToolResults: true,
 	activeLocalModelFilename: '',

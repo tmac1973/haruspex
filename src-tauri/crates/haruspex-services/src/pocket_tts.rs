@@ -258,6 +258,10 @@ fn environment(home: &Path) -> Vec<(&'static str, String)> {
         ("no_proxy", LOOPBACK.into()),
         // Else a sentence that it can't end is cut off without a word.
         ("KPOCKET_TTS_ERROR_WITHOUT_EOS", "1".into()),
+        // glibc gives each of its threads (one per core) a pool of memory that
+        // it doesn't give back: 1.2 GB after half an hour's talk, 0.5 GB with
+        // two pools. Other systems ignore this.
+        ("MALLOC_ARENA_MAX", "2".into()),
     ]
 }
 
