@@ -351,7 +351,8 @@ cd haruspex
 
 # Required on the first run. This checks your system for the build tools,
 # builds the sidecars, downloads the other binaries the app bundles (sd-server,
-# FFmpeg and MLT, ruff, PDFium, Node and uv) and downloads the default models.
+# FFmpeg and MLT, ruff, Pocket TTS, PDFium, Node and uv) and downloads the
+# default models.
 ./scripts/dev-setup.sh
 
 # Run the app. It builds or fetches anything missing or out of date first,
@@ -379,7 +380,7 @@ Run `make help` to see all targets:
 | `make check`         | Run all checks (lint, format, typecheck, tests, Rust and CI guards) |
 | `make fmt`           | Auto-format all code (Prettier + cargo fmt)                         |
 | `make sidecars`      | Build sidecar binaries (llama-server, whisper-server, koko)         |
-| `make app`           | Build the Tauri app packages (needs sidecars)                       |
+| `make app`           | Build the Tauri app packages (checks sidecars)                      |
 | `make release-local` | Build everything: sidecars + app packages                           |
 | `make clean`         | Remove built sidecars, forcing a rebuild                            |
 | `make clean-all`     | Remove sidecars + Rust/frontend build artifacts                     |

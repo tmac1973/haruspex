@@ -29,6 +29,10 @@ ensure-resource-dirs:
 ensure-ruff: ## Download the ruff Python-linter sidecar when missing
 	@./scripts/fetch-ruff.sh --target $(TARGET)
 
+.PHONY: ensure-pocket-tts
+ensure-pocket-tts: ## Download the Pocket TTS sidecar when missing or its pin changed
+	@./scripts/fetch-pocket-tts.sh --target $(TARGET)
+
 .PHONY: ensure-node
 ensure-node: ## Download the node + npm sidecar (runs npm-packaged MCP servers) when missing
 	@./scripts/fetch-node.sh --target $(TARGET)
@@ -88,7 +92,7 @@ ensure-web-client: ensure-node-modules ## Build the unified SvelteKit SPA (build
 	fi
 
 .PHONY: app
-app: ensure-resource-dirs ## Build the Tauri app (requires sidecars)
+app: ensure-all-sidecars ensure-resource-dirs ## Build the Tauri app, with any sidecars that are missing
 	npm ci
 ifeq ($(OS),Windows_NT)
 	source scripts/msvc-path-fix.sh && npm run tauri build -- --bundles nsis,msi $(TAURI_ARGS)
@@ -134,8 +138,13 @@ ensure-sidecars: ## Rebuild sidecars only when missing or their pinned version c
 		echo ">> Sidecars up to date"; \
 	fi
 
+# tauri-build fails when any externalBin is missing, so a new sidecar needs its
+# target here. check-sidecar-coverage.mjs fails when one is left out.
+.PHONY: ensure-all-sidecars
+ensure-all-sidecars: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-pocket-tts ensure-node ensure-uv ## Build or download every sidecar that is missing or out of date
+
 .PHONY: dev
-dev: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-node ensure-uv ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
+dev: ensure-all-sidecars ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
 	GDK_BACKEND=x11 npm run tauri dev; stty sane
 
 # The two check-*.mjs guards mirror the frontend CI job. They used to run ONLY
