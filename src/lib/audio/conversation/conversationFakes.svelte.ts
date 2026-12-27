@@ -4,9 +4,8 @@
  */
 import { vi } from 'vitest';
 import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
-import type { ConversationIo } from '#lib/audio/conversation/io.ts';
+import type { ConversationIo, IoEvent } from '#lib/audio/conversation/io.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
-import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 
@@ -29,12 +28,12 @@ export class FakeIo implements ConversationIo {
 	/** The user spoke over it, and it waits to be told whether to go on. */
 	private waits = false;
 	private seq = 1000;
-	emit!: (event: ConversationEvent) => void;
+	emit!: (event: IoEvent) => void;
 	downloading!: (on: boolean) => void;
 	begin!: () => void;
 	refuse!: (why: unknown) => void;
 
-	start(onEvent: (e: ConversationEvent) => void, onDownloading: (on: boolean) => void) {
+	start(onEvent: (e: IoEvent) => void, onDownloading: (on: boolean) => void) {
 		this.emit = onEvent;
 		this.downloading = onDownloading;
 		return new Promise<void>((resolve, reject) => {
@@ -122,6 +121,23 @@ export class FakeIo implements ConversationIo {
 		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: true });
 		this.emit({ type: 'UserSpeaking', session: 1, seq, speaking: false });
 		this.emit({ type: 'Dismissed', session: 1, seq, own: true, failed: false });
+		await settle();
+	}
+
+	/** The connection breaks off, and with it goes the engine. */
+	async loses(late = false) {
+		this.queue = [];
+		this.waits = false;
+		this.orders = [];
+		this.emit({ type: 'Lost', late });
+		await settle();
+	}
+
+	/** There is another engine. What it is given now is all that it knows. */
+	async returns() {
+		this.queue = [];
+		this.orders = [];
+		this.emit({ type: 'Started', session: 1 });
 		await settle();
 	}
 

@@ -1476,7 +1476,7 @@
 		display: grid;
 		grid-template-rows: repeat(2, 28px);
 		grid-auto-flow: column;
-		grid-auto-columns: 28px;
+		grid-auto-columns: minmax(28px, max-content);
 		gap: 4px;
 		flex-shrink: 0;
 	}
@@ -1485,6 +1485,11 @@
 	.tool-grid :global(.capture-btn),
 	.tool-grid :global(.mic-btn) {
 		width: 28px;
+		height: 28px;
+	}
+
+	/* The arrow beside the mic on a touch screen. */
+	.tool-grid :global(.more) {
 		height: 28px;
 	}
 

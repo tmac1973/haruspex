@@ -1,11 +1,24 @@
 /**
  * The ears and the voice of a spoken conversation, as its controller uses
- * them: this computer's microphone and speakers in the window. A browser page
- * will have its own.
+ * them: this computer's microphone and speakers in the window, and in a
+ * browser the page's own, with the engine at the other end of a socket.
  */
+import { browserCanTalk, browserIo } from '#lib/audio/conversation/browserIo.ts';
 import { desktopIo } from '#lib/audio/conversation/desktopIo.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+
+/** What the controller is told: the engine's events, and in a browser those of the way to it. */
+export type IoEvent =
+	| ConversationEvent
+	/**
+	 * The connection was lost, and with it the engine and all that it was given.
+	 * Orders do nothing until `Started` comes again, from a new engine. `late`
+	 * when it was found out only after a silence.
+	 */
+	| { type: 'Lost'; late: boolean }
+	/** It is over, and why, in words for the user. */
+	| { type: 'Ended'; why: string };
 
 /** One conversation's, from `start` to `stop`: not used again after that. */
 export interface ConversationIo {
@@ -16,7 +29,7 @@ export interface ConversationIo {
 	 * Rejects with the reason in words. After `stop` it may do either.
 	 */
 	start(
-		onEvent: (event: ConversationEvent) => void,
+		onEvent: (event: IoEvent) => void,
 		onDownloading: (downloading: boolean) => void
 	): Promise<void>;
 	/** Say `text` after what has been given before. An `Error` names `id` if it can't. */
@@ -33,10 +46,11 @@ export interface ConversationIo {
 
 /** Whether this page can hold a conversation. */
 export function conversationAvailable(): boolean {
-	return isTauriRuntime();
+	return isTauriRuntime() || browserCanTalk();
 }
 
 /** This page's, for one conversation; null when it can't hold any. */
 export function conversationIo(): ConversationIo | null {
-	return conversationAvailable() ? desktopIo() : null;
+	if (isTauriRuntime()) return desktopIo();
+	return browserCanTalk() ? browserIo() : null;
 }

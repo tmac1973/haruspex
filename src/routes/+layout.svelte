@@ -361,8 +361,8 @@
 		if (!isTauriRuntime()) {
 			void resolveSessionRole();
 		}
-		// The Playwright mock build has no core to listen to.
-		if (!pageOnly && typeof window !== 'undefined' && !('__e2e' in window)) {
+		// The Playwright mock build has no core to listen to, but as a browser.
+		if (!pageOnly && !('__e2e' in window && isTauriRuntime())) {
 			void startCoreEventBridge();
 			// The job runs haruspex-core owns.
 			const driver = new CoreJobRunsDriver({

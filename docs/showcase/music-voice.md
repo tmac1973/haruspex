@@ -231,6 +231,25 @@ Haruspex says that it is looking it up, then starts to speak the forecast. "Just
 
 Read more: conversation, voice
 
+## Talk to it from your phone
+
+With Remote control on, open its web page on your phone, tap the arrow beside the microphone button and choose **Conversation**. Your voice goes only to the computer Haruspex runs on. Keep the page open and the screen on.
+
+Tab: a phone's browser on your network
+Required settings: Settings → Remote control → Let your other computers use this Haruspex
+
+Prompt:
+
+> What should I pack for a weekend in Halifax? … It's going to rain.
+
+Example output:
+
+Haruspex answers aloud from the phone's speaker. "It's going to rain" over it ends that answer, and the next one has a raincoat in it. The chat is on the computer as well.
+
+<!-- media: Remote control's web page on a phone with the arrow's menu open, then the conversation sign in the header -->
+
+Read more: conversation, remote-control
+
 ## Approve a command by voice
 
 In a conversation, Haruspex reads out what it wants to run and waits for your word. Anyone in the room can approve, so keep that in mind.

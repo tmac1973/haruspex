@@ -17,7 +17,7 @@ In the Notebooks tab, open a notebook first. `F2` and `Shift + F2` show its chat
 
 ## Talk from a browser
 
-On the web page for Settings → Remote control, or on haruspex-server, push-to-talk records with the microphone of the device you're using, and the computer Haruspex runs on turns it into text. The browser asks to use the microphone the first time; the page has to be open over HTTPS, as it is. Constant listening needs the desktop app.
+On the web page for Settings → Remote control, or on haruspex-server, push-to-talk records with the microphone of the device you're using, and the computer Haruspex runs on turns it into text. The browser asks to use the microphone the first time; the page has to be open over HTTPS, as it is. A spoken conversation works there too (see the `conversation` page). Constant listening needs the desktop app.
 
 ## Dictate with constant listening
 
@@ -56,7 +56,7 @@ When Cohere Nano can't be downloaded or can't start, voice input uses a whisper 
 
 ## What it doesn't do
 
-- It doesn't read answers aloud by itself. To talk and hear the answers, right-click the microphone button and choose **Conversation** (see the `conversation` page). To hear one answer, click the speaker icon or press `F3` (see the `speech` page).
+- It doesn't read answers aloud by itself. To talk and hear the answers, right-click the microphone button, or tap the arrow beside it on a touch screen, and choose **Conversation** (see the `conversation` page). To hear one answer, click the speaker icon or press `F3` (see the `speech` page).
 - Text arrives a phrase at a time, after each pause, not word by word.
 - Push-to-talk, constant listening and a conversation can't run at once: only one can use the microphone.
 - It doesn't type into other apps.

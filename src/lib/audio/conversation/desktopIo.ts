@@ -1,17 +1,15 @@
 /** A spoken conversation on this computer's microphone and speakers (Rust's `voice_conversation`). */
 import { listen } from '@tauri-apps/api/event';
 import type { ConversationIo } from '#lib/audio/conversation/io.ts';
+import { showingDownload } from '#lib/audio/conversation/showingDownload.ts';
 import { KOKORO } from '#lib/audio/pocketVoices.ts';
 import { speechSettings, startSpeechModel, tellNotice } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { listenDownloadProgress } from '#lib/models/progress.ts';
 import { DEFAULT_TTS_VOICE, getSettings } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 const EVENT = 'voice://conversation';
-/** The downloads a start can make; another one may run at the same time. */
-const OURS = /speech|turn detector|conversation voice/i;
 
 /** The last conversation's end, which the next one waits for: they share the microphone. */
 let ending: Promise<void> = Promise.resolve();
@@ -142,20 +140,4 @@ async function readyVoice(checkGoing: () => void): Promise<string> {
 /** The turn detector's file, downloaded the first time. */
 async function turnModelPath(): Promise<string> {
 	return (await rpc.voice_turn_model_path()) ?? (await rpc.voice_turn_model_download());
-}
-
-/** Run `work`, telling `on` when it downloads something and when it is done. */
-async function showingDownload<T>(
-	work: () => Promise<T>,
-	on: (downloading: boolean) => void
-): Promise<T> {
-	const stop = await listenDownloadProgress((p) => {
-		if (OURS.test(p.stage)) on(true);
-	}).catch(() => () => {});
-	try {
-		return await work();
-	} finally {
-		stop();
-		on(false);
-	}
 }

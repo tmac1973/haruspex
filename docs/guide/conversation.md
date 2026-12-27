@@ -1,6 +1,6 @@
 ---
 title: Spoken conversation
-description: Talking with Haruspex and hearing it answer, talking over it, "stop" and "hold on", answering questions and approving actions by voice, and choosing or copying its voice.
+description: Talking with Haruspex and hearing it answer, on this computer, in a browser or on a phone; "stop" and "hold on", approving actions by voice, and choosing or copying its voice.
 ---
 
 # Spoken conversation
@@ -41,6 +41,15 @@ Know this before you approve by voice:
 - Python code, a tool's details, an email's text and the end of a long command are **only on screen**, unless whole replies are read aloud.
 - An approval counts once. "Always allow" and trusting a folder need a click.
 
+## Talk from a browser or a phone
+
+It works the same on the web page for Settings → Remote control, and on haruspex-server. Your voice goes only to the computer Haruspex runs on. On a touch screen, tap the small arrow beside the microphone button and choose **Conversation**.
+
+- Keep the page open and the phone's screen on. When you lock the phone or switch to another app, the conversation ends.
+- If the connection drops, it tries again for a few seconds. It asks you to repeat what it may have missed.
+- A second tab of the same browser takes the conversation over from the first.
+- An email draft to look over opens in Haruspex on the computer, not in the browser.
+
 ## Have whole replies read aloud
 
 If you can't see the screen, turn on Settings → Audio → Conversation voice → **Read whole replies aloud**. Then it also reads tables and lists, and everything you are asked to approve. Code in a reply isn't read out: it says that there is code and how long it is.
@@ -62,6 +71,6 @@ To speak in a saved voice (see the `speech` page), it needs a file from Kyutai, 
 
 - "Stop", "approve" and the other set phrases are English only. You can talk in any language that voice input knows, but the voices are made for English.
 - It doesn't tell people apart, and it can take a TV or another app's music for you. It waits while a song or video plays in Haruspex.
-- It doesn't work in a browser, or with a chat or session on another computer.
+- It doesn't work in guest chat, or with a chat or session on another computer (see the `other-computers` page).
 - It doesn't send a "thank you" said on its own, because speech models also write that for a cough.
 - It can't start by itself: there is no wake word.
