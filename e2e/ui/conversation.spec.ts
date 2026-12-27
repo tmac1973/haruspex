@@ -246,3 +246,24 @@ test('its settings are reached and changed with the keyboard, and say what they 
 	await app.keyboard.type('Bill');
 	await expect(voice).toHaveValue('pocket:bill');
 });
+
+test.describe('in a narrow window', () => {
+	test.use({ viewport: { width: 800, height: 600 } });
+
+	test('a notice leaves the conversation’s sign free', async ({ app }) => {
+		await app.locator('.mic-btn:visible').click({ button: 'right' });
+		await app.getByRole('menuitemcheckbox', { name: 'Conversation' }).click();
+		await expect(talk(app)).toContainText('Listening');
+		await engine(app, { type: 'NoSound' });
+		const notice = app.getByRole('alert').filter({ hasText: 'The microphone sends no sound' });
+		await expect(notice).toBeVisible();
+
+		// A click fails when the notice would get it.
+		await talk(app)
+			.getByRole('button', { name: 'Listening' })
+			.click({ trial: true, timeout: 3000 });
+		await app.getByRole('button', { name: 'Turn the conversation off' }).click({ timeout: 3000 });
+		await expect(talk(app)).toBeHidden();
+		await expect(notice).toBeVisible();
+	});
+});

@@ -407,6 +407,10 @@ impl ChatTurnService {
         &self.core
     }
 
+    pub(crate) fn active_turns(&self) -> &ActiveChatTurns {
+        &self.active
+    }
+
     /// Start a turn with no page to ask or to run tools for it.
     pub(crate) fn start_turn_with(
         &self,
@@ -622,6 +626,7 @@ impl ChatTurnService {
         let conv_id_clone = conv_id.clone();
         let context_size = descriptor.context_size;
         let mem_scheduler = self.memory_scheduler.clone();
+        scope.events.tape_start(&conv_id, &turn_id);
 
         tokio::spawn(async move {
             let external = external.or_else(|| core.external_delegate());
@@ -708,6 +713,7 @@ impl ChatTurnService {
             // After the save, so whoever is told, or asks `turn_running`, can
             // read the answer back.
             active.finish(&conv_id_clone, &turn_id_clone);
+            scope.events.tape_end(&conv_id_clone, &turn_id_clone);
             if let Some(done) = done {
                 let _ = done.send(outcome);
             }

@@ -366,8 +366,8 @@ export async function runLiveCoreChatTurn(args: {
 	onUsage?: (usage: CoreUsageUpdate) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice: (detail: string) => void;
-	/** The turn took the next `count` steering messages. */
-	onSteeringTaken?: (count: number) => void;
+	/** The turn took the next `count` steering messages: these, whichever page sent them. */
+	onSteeringTaken?: (count: number, messages?: string[]) => void;
 	/** How the turn ended: core's stop reason, or null (`agentStopReason`). */
 	onComplete?: (stopReason: string | null) => void;
 	/** The chat as saved, once the turn ended, failed or was stopped. */

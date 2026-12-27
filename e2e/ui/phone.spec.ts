@@ -1,6 +1,6 @@
 /** Remote control on a phone: what a finger needs is on the screen. */
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, callsOf } from './fixtures';
+import { test, expect, callsOf, offScreen } from './fixtures';
 
 /** As high as Chrome's address bar on Android. */
 const ADDRESS_BAR = 56;
@@ -352,5 +352,35 @@ test.describe('one pixel wider than a phone', () => {
 		await tab(app, 'Jobs').tap();
 		await expect(app.getByRole('button', { name: '+ New' })).toBeVisible();
 		await expect(app.getByRole('button', { name: /^(Show|Hide) / })).toHaveCount(0);
+	});
+});
+
+test.describe('signed in on a server with users', () => {
+	test.use({ session: { role: 'owner', user_id: 'ann-id', shell: 'own' } });
+
+	test('the whole header is on the screen once a turn has used the context', async ({ app }) => {
+		await tab(app, 'Chat').tap();
+		await app.getByPlaceholder(/^Type a message/).fill('How do whales sing?');
+		await app.getByRole('button', { name: 'Send', exact: true }).tap();
+		await expect.poll(async () => (await callsOf(app, 'chat_send_turn')).length).toBe(1);
+		const [sent] = await callsOf(app, 'chat_send_turn');
+		await app.evaluate(
+			(session_id) =>
+				window.__e2e!.tell({
+					type: 'usageUpdate',
+					session_id,
+					prompt_tokens: 28_400,
+					completion_tokens: 900,
+					total_tokens: 29_300
+				} as never),
+			(sent as { req: { conversationId: string } }).req.conversationId
+		);
+		const used = app.locator('header').getByText('28K / 33K');
+		for (const width of [360, 393, 412, 480, 600]) {
+			await app.setViewportSize({ width, height: 616 });
+			await expect(used).toBeInViewport({ ratio: 1 });
+			await expect(app.getByRole('button', { name: 'Sign out' })).toBeInViewport({ ratio: 1 });
+			expect(await offScreen(app), `at ${width}px`).toEqual([]);
+		}
 	});
 });

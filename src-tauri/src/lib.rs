@@ -985,6 +985,8 @@ command_groups! {
         chat_commands::chat_steer_turn,
         chat_commands::chat_cancel_turn,
         chat_commands::chat_turn_running,
+        chat_commands::chat_turns_active,
+        chat_commands::chat_turn_live,
         chat_commands::chat_compact,
         chat_commands::core_ephemeral_turn,
         chat_commands::core_ephemeral_cancel,

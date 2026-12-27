@@ -28,10 +28,7 @@ vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
 	askCommandApproval: mocks.askCommandApproval
 }));
 
-import {
-	registerCheckpointPlace,
-	registerSessionCheckpointHandler
-} from '#lib/agent/checkpointGate.ts';
+import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import type { CheckpointDecision } from '#lib/agent/turnTypes.ts';
 import {
 	__emitCoreEventForTest,
@@ -217,7 +214,7 @@ describe('coreEventBridge browser prompt handlers', () => {
 		it('asks in the tab that shows the session, once however often core tells it', async () => {
 			let answer: (decision: CheckpointDecision) => void = () => {};
 			const asked = vi.fn(() => new Promise<CheckpointDecision>((r) => (answer = r)));
-			registerCheckpointPlace((id) => (id === 'placed-1' ? asked : null));
+			const leave = registerSessionCheckpointHandler('placed-1', asked);
 			__emitCoreEventForTest(limit('placed-1', 'placed'));
 			// The stream was cut off and came back.
 			__emitCoreEventForTest(limit('placed-1', 'placed'));
@@ -233,15 +230,17 @@ describe('coreEventBridge browser prompt handlers', () => {
 					payload: { action: 'unlimited' }
 				})
 			);
+			leave();
 		});
 
 		it('says nothing when its bar closes without an answer', async () => {
-			registerCheckpointPlace((id) =>
-				id === 'closed-1' ? () => Promise.reject(new DOMException('Aborted', 'AbortError')) : null
+			const leave = registerSessionCheckpointHandler('closed-1', () =>
+				Promise.reject(new DOMException('Aborted', 'AbortError'))
 			);
 			__emitCoreEventForTest(limit('closed-1', 'closed'));
 			await settled();
 			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
+			leave();
 		});
 
 		/** Its thread is gone with the page that sent it: nobody else could answer. */

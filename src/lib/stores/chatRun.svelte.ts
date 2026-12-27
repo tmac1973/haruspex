@@ -147,10 +147,19 @@ export class ChatRun {
 		this.refusedSpeech = [...this.refusedSpeech, message];
 	}
 
-	/** The turn took the next `count` messages, oldest first. */
-	steeringTaken(count: number): void {
-		const taken = this.steering.slice(0, count);
-		this.steering = this.steering.slice(taken.length);
+	/**
+	 * The turn took the next `count` messages, oldest first. `said` is what
+	 * they say, when core tells: another page may have sent some of them.
+	 */
+	steeringTaken(count: number, said?: SteeringMessage[]): void {
+		const waiting = [...this.steering];
+		const taken = said
+			? said.map((m) => {
+					const mine = waiting.findIndex((w) => w.text === m.text);
+					return mine < 0 ? m : waiting.splice(mine, 1)[0];
+				})
+			: waiting.splice(0, count);
+		this.steering = waiting;
 		this.steeringDelivered = [...this.steeringDelivered, ...taken];
 	}
 

@@ -38,6 +38,8 @@ declare global {
 		__e2e?: E2eHooks;
 		/** Set by a test before the page loads; the window when it isn't. */
 		__e2eRuns?: 'window' | 'browser';
+		/** Who is signed in, for a browser page: what the session route answers. */
+		__e2eSession?: Record<string, unknown>;
 	}
 }
 
@@ -168,6 +170,9 @@ const TABLE: Record<string, Handler> = {
 		const { conversationId } = (a as { req: { conversationId: string } }).req;
 		return { conversationId, turnId: 'turn-1' };
 	},
+	chat_turns_active: empty,
+	chat_turn_live: none,
+	chat_turn_running: () => false,
 	conversation_memory_cursor: none,
 	db_rename_conversation: none,
 	conversation_set_working_dir: none,
@@ -447,7 +452,9 @@ function installHost(answer: Answer): E2eHooks['tell'] {
 	let seq = 0;
 	window.fetch = async (input, init) => {
 		const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
-		if (pathname === '/api/v1/session') return Response.json({ role: 'owner' });
+		if (pathname === '/api/v1/session') {
+			return Response.json(window.__e2eSession ?? { role: 'owner' });
+		}
 		if (pathname === '/api/v1/voice/ready') return Response.json({ ready: true, reason: null });
 		const [, cmd] = /^\/api\/v1\/rpc\/(\w+)$/.exec(pathname) ?? [];
 		if (!cmd) return fetch(input, init);
@@ -462,6 +469,7 @@ function installHost(answer: Answer): E2eHooks['tell'] {
 		constructor() {
 			super();
 			streams.add(this);
+			setTimeout(() => this.dispatchEvent(new MessageEvent('ready')));
 		}
 		close() {
 			streams.delete(this);

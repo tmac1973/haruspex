@@ -212,8 +212,8 @@
 		const run = getRun(conv.id);
 		if (run.queuedForStartup) return { kind: 'queued', title: 'Waiting for the model to start' };
 		if (run.waitingForSlot) return { kind: 'queued', title: 'Waiting for another turn to finish' };
-		if (run.generating || run.compacting) return { kind: 'running', title: 'Working' };
 		if (run.checkpoint) return { kind: 'asking', title: 'Waiting for you' };
+		if (run.generating || run.compacting) return { kind: 'running', title: 'Working' };
 		if (conv.unread) return { kind: 'unread', title: 'Finished while you were elsewhere' };
 		return null;
 	}

@@ -13,6 +13,9 @@ import type { CardSize } from '#lib/home/cardTypes.ts';
 /** The cards a new user starts with, in order. */
 const SEED_TYPES = ['jobs', 'code_sessions'];
 
+/** A starting card's id: the same at every try, so a card is never made twice. */
+const seedId = (type: string) => `seed-${type}`;
+
 let cards = $state<HomeCard[]>([]);
 let loaded = $state(false);
 let loading: Promise<void> | null = null;
@@ -49,6 +52,22 @@ async function reload(): Promise<void> {
 }
 
 /**
+ * Give a new Home its starting cards. A first load can be cut off between any
+ * two writes (signing in reloads a browser's page), so Home counts as started
+ * only once they are all there, and the next load makes those that are missing.
+ */
+async function seed(): Promise<void> {
+	const seeds = SEED_TYPES.map(seedId);
+	const missing = () => SEED_TYPES.filter((type) => !cards.some((c) => c.id === seedId(type)));
+	if (cards.every((c) => seeds.includes(c.id)) && missing().length > 0) {
+		for (const type of missing()) await create(type, {}, null, 'normal', seedId(type));
+		await reload();
+		if (missing().length > 0) return;
+	}
+	updateSettings({ homeSeeded: true });
+}
+
+/**
  * Load the cards. The first load on a new install adds the Jobs and Code
  * sessions cards; it happens once, so a user who removes them keeps them
  * removed.
@@ -56,13 +75,7 @@ async function reload(): Promise<void> {
 export function loadHomeCards(): Promise<void> {
 	loading ??= (async () => {
 		await reload();
-		if (!getSettings().homeSeeded) {
-			updateSettings({ homeSeeded: true });
-			if (cards.length === 0) {
-				for (const type of SEED_TYPES) await create(type, {}, null, 'normal');
-				await reload();
-			}
-		}
+		if (!getSettings().homeSeeded) await seed();
 		loaded = true;
 	})().finally(() => {
 		loading = null;
@@ -74,12 +87,13 @@ function create(
 	cardType: string,
 	config: Record<string, unknown>,
 	jobId: number | null,
-	size: CardSize
+	size: CardSize,
+	id = newId('card')
 ): Promise<HomeCard | null> {
 	return dbQuery<HomeCard | null>({
 		cmd: 'db_home_cards_create',
 		category: 'home',
-		args: { id: newId('card'), cardType, jobId, size, config: JSON.stringify(config) },
+		args: { id, cardType, jobId, size, config: JSON.stringify(config) },
 		fallback: null,
 		onError: 'adding a Home card failed',
 		ctx: { cardType }

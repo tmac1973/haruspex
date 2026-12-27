@@ -94,6 +94,25 @@ describe('homeCards', () => {
 		expect(types()).toEqual([]);
 	});
 
+	/** Signing in reloads the page, which can come between any two of the writes. */
+	it('adds the starting cards that a cut-off first load left out', async () => {
+		const table = vi.mocked(invoke).getMockImplementation()!;
+		let left = 1;
+		vi.mocked(invoke).mockImplementation(((cmd: string, args: never) => {
+			if (cmd === 'db_home_cards_create' && left-- <= 0) return new Promise(() => {});
+			return table(cmd, args);
+		}) as typeof invoke);
+		void loadHomeCards();
+		await vi.waitFor(() => expect(left).toBe(-1));
+		expect(rows.map((r) => r.card_type)).toEqual(['jobs']);
+
+		_resetForTests();
+		vi.mocked(invoke).mockImplementation(table);
+		await loadHomeCards();
+		expect(types()).toEqual(['jobs', 'code_sessions']);
+		expect(settings.homeSeeded).toBe(true);
+	});
+
 	it('does not add the starting cards to a Home that already has cards', async () => {
 		rows.push(row('x', 'pinned_job'));
 		await loadHomeCards();

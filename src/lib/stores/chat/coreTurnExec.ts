@@ -13,8 +13,11 @@ import {
 	adoptSaved,
 	agentStopReason,
 	applyCoreToolStep,
-	runLiveCoreChatTurn
+	runLiveCoreChatTurn,
+	type CoreToolStepUpdate,
+	type CoreUsageUpdate
 } from '#lib/stores/chat/coreDriver.ts';
+import { steeringFrom } from '#lib/stores/code/coreOutcome.ts';
 import {
 	computeStats,
 	extractUrlsFromSteps,
@@ -63,6 +66,38 @@ function hostChatTurn(
 	);
 }
 
+/** How a turn's events show in its chat as they come. */
+export function chatTurnView(conversation: Conversation, run: ChatRun) {
+	const { contextSize } = resolveBackendDescriptor();
+	return {
+		onUsage: (u: CoreUsageUpdate) => {
+			conversation.contextUsage = {
+				promptTokens: u.promptTokens,
+				completionTokens: u.completionTokens
+			};
+			if (getActiveConversationId() !== conversation.id) return;
+			updateContextUsage(
+				{
+					prompt_tokens: u.promptTokens,
+					completion_tokens: u.completionTokens,
+					total_tokens: u.totalTokens
+				},
+				contextSize
+			);
+		},
+		onToolStep: (step: CoreToolStepUpdate) => {
+			// The call that asked for the tool was working, not the answer.
+			run.streamingContent = '';
+			conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
+		},
+		onContextNotice: (detail: string) => {
+			run.contextNotice = detail;
+		},
+		onSteeringTaken: (count: number, messages?: string[]) =>
+			run.steeringTaken(count, messages?.map(steeringFrom))
+	};
+}
+
 export async function executeCoreChatTurn(
 	conversation: Conversation,
 	run: ChatRun,
@@ -73,7 +108,6 @@ export async function executeCoreChatTurn(
 	const s = getSettings();
 	const descriptor = resolveBackendDescriptor();
 	const reasoning = turnReasoning(descriptor);
-	const ctxSize = descriptor.contextSize;
 	const workdir = getWorkingDirFor(conversation.id) ?? null;
 	const images = lastUserImages(conversation);
 	const unregisterCheckpoint = registerSessionCheckpointHandler(
@@ -81,6 +115,7 @@ export async function executeCoreChatTurn(
 		(event, withdrawn) => run.awaitCheckpoint(event, signal, withdrawn)
 	);
 	const hosted = hostChatTurn(conversation, workdir, descriptor.vision, exhaustive, images);
+	const view = chatTurnView(conversation, run);
 	let reply: string;
 	let stop: AgentStopReason | null = null;
 	run.aloud = run.spoken;
@@ -106,33 +141,14 @@ export async function executeCoreChatTurn(
 			onDelta: (text) => {
 				run.streamingContent = text;
 			},
+			...view,
 			onUsage: (u) => {
-				conversation.contextUsage = {
-					promptTokens: u.promptTokens,
-					completionTokens: u.completionTokens
-				};
-				if (getActiveConversationId() === conversation.id) {
-					updateContextUsage(
-						{
-							prompt_tokens: u.promptTokens,
-							completion_tokens: u.completionTokens,
-							total_tokens: u.totalTokens
-						},
-						ctxSize
-					);
-				}
+				view.onUsage(u);
 				turnStats.lastCallStats = {
 					durationMs: Math.max(1, Date.now() - turnStats.startedAt),
 					completionTokens: u.completionTokens
 				};
 			},
-			onToolStep: (step) => {
-				// The call that asked for the tool was working, not the answer.
-				run.streamingContent = '';
-				conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
-			},
-			onContextNotice: (detail) => (run.contextNotice = detail),
-			onSteeringTaken: (count) => run.steeringTaken(count),
 			onComplete: (reason) => (stop = agentStopReason(reason)),
 			onSaved: (saved) => adoptSaved(conversation, saved)
 		});

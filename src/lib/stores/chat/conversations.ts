@@ -66,24 +66,26 @@ export function isCurrent(conv: Conversation): boolean {
 /**
  * Load a chat's messages from the database, unless it has the latest.
  * `fresh` reads them again anyway. A chat whose turn runs here, or that
- * changed here during the read, keeps what it shows and stays stale.
+ * changed here during the read, keeps what it shows and stays stale: but not
+ * with `running`, for a turn that another page sent.
  */
 export async function loadConversationMessages(
 	id: string,
-	opts: { fresh?: boolean } = {}
+	opts: { fresh?: boolean; running?: boolean } = {}
 ): Promise<void> {
 	const conv = getConversations().find((c) => c.id === id);
 	if (!conv) return;
 	void refreshMemoryFlag(conv);
 	if (!isDbAvailable() || (isCurrent(conv) && !opts.fresh)) return;
-	if (runs.get(id)?.busy) return;
+	const taken = () => !opts.running && runs.get(id)?.busy === true;
+	if (taken()) return;
 	const shown = conv.messages;
 	const count = shown.length;
 	// Cleared first: a turn that ends during the read marks it again.
 	conv.stale = false;
 	const read = await dbLoadConversation(id);
 	const changedHere = conv.messages !== shown || shown.length !== count;
-	if (!read || changedHere || runs.get(id)?.busy) {
+	if (!read || changedHere || taken()) {
 		conv.stale = true;
 		return;
 	}

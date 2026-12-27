@@ -12,6 +12,13 @@
 	import { getToasts, dismissToast, type Toast } from '#lib/stores/toasts.svelte.ts';
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 
+	interface Props {
+		/** Leave the header, this many pixels high, and the tabs under it free. */
+		below?: number;
+	}
+
+	const { below = 0 }: Props = $props();
+	const TABS_HEIGHT = 36;
 	const toasts = $derived(getToasts());
 
 	function runAction(toast: Toast): void {
@@ -20,7 +27,7 @@
 	}
 </script>
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" aria-live="polite" style:--top={below > 0 ? `${below + TABS_HEIGHT}px` : '0px'}>
 	{#each toasts as toast (toast.id)}
 		<div class="toast {toast.kind}" role={toast.kind === 'error' ? 'alert' : undefined}>
 			<span class="message">{toast.message}</span>
@@ -42,16 +49,17 @@
 
 <style>
 	/* Top centre: every composer's microphone and Send are at the bottom, and
-	   the header's middle is empty. A tall stack scrolls before it gets there.
+	   the header's middle is empty, but for a conversation's sign (`below`).
+	   A tall stack scrolls before it gets to the composer.
 	   The padding leaves room for the shadows, which scrolling would clip. */
 	.toasts {
 		position: fixed;
-		inset: 0 0 auto;
+		inset: var(--top) 0 auto;
 		z-index: 1100;
 		box-sizing: border-box;
 		width: fit-content;
 		max-width: 440px;
-		max-height: 60vh;
+		max-height: calc(60vh - var(--top));
 		margin-inline: auto;
 		padding: 6px 16px 20px;
 		overflow-y: auto;

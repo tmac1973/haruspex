@@ -264,6 +264,22 @@ describe('sessionRole store', () => {
 			expect(window.location.hash).toBe('');
 		});
 
+		it('says so on a server with users, beside its name and password form', async () => {
+			globalThis.fetch = vi
+				.fn()
+				.mockResolvedValueOnce(refusal())
+				.mockResolvedValueOnce(
+					new Response(JSON.stringify({ error: 'Unauthorized', passwordLogin: true }), {
+						status: 401
+					})
+				) as unknown as typeof fetch;
+			expect(await resolveSessionRole()).toEqual({
+				status: 'unauthenticated',
+				error: 'This link was already used or has expired. Open a new one.',
+				passwordLogin: true
+			});
+		});
+
 		it('says so to one that isn’t', async () => {
 			globalThis.fetch = vi
 				.fn()

@@ -12,6 +12,7 @@ import {
 	serve,
 	writeInfo
 } from './control.mjs';
+import { promptsOfChat } from './prompts.mjs';
 import { summarize, transcript } from './render.mjs';
 
 describe('the control channel', () => {
@@ -127,4 +128,17 @@ describe('the transcript', () => {
 			lastAssistant: 'Done.'
 		});
 	});
+});
+
+it('finds what a chat waits for, a server’s question included', () => {
+	const python = { promptId: 'python', chatId: 'chat' };
+	const question = { promptId: 'question', sessionId: 'chat' };
+	const mcp = { promptId: 'mcp', sessionId: null };
+	const others = [
+		{ promptId: 'their-python', chatId: 'other' },
+		{ promptId: 'their-question', sessionId: 'other' }
+	];
+	const all = [...others, python, question, mcp];
+	expect(promptsOfChat(all, 'chat', true)).toEqual([python, question, mcp]);
+	expect(promptsOfChat(all, 'chat', false)).toEqual([python, question]);
 });

@@ -69,6 +69,23 @@ impl ActiveChatTurns {
             .is_some_and(|a| a.user.as_deref() == user)
     }
 
+    /// The turn that runs in the conversation now, when it is `user`'s.
+    pub fn turn_of(&self, user: Option<&str>, conversation_id: &str) -> Option<String> {
+        let guard = self.inner.lock_or_recover();
+        let active = guard.get(conversation_id)?;
+        (active.user.as_deref() == user).then(|| active.turn_id.clone())
+    }
+
+    /// `user`'s running turns: each one's conversation and its id.
+    pub fn of_user(&self, user: Option<&str>) -> Vec<(String, String)> {
+        self.inner
+            .lock_or_recover()
+            .iter()
+            .filter(|(_, a)| a.user.as_deref() == user)
+            .map(|(conversation, a)| (conversation.clone(), a.turn_id.clone()))
+            .collect()
+    }
+
     fn insert(
         turns: &mut HashMap<String, ActiveTurn>,
         user: Option<&str>,
@@ -191,6 +208,12 @@ mod tests {
         active.register_for(Some("ann"), "c1", "t3".into()).unwrap();
         assert!(cancel.is_cancelled(), "her own next turn replaces it");
         assert!(!active.belongs_to(Some("ann"), "c2"), "none runs there");
+
+        assert_eq!(active.turn_of(Some("ann"), "c1").as_deref(), Some("t3"));
+        assert_eq!(active.turn_of(Some("bob"), "c1"), None);
+        let _ = active.register("c2", "t4".into());
+        assert_eq!(active.of_user(Some("ann")), [("c1".into(), "t3".into())]);
+        assert_eq!(active.of_user(None), [("c2".into(), "t4".into())]);
     }
 
     #[test]
