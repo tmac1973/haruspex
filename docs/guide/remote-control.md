@@ -39,7 +39,7 @@ The page lists your Code sessions, the open ones first. Pick one to follow it, s
 
 Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). File names in a session are links: click one to read the file (not edit it). Click a picture in a message for full size. A picture, song or clip made in the background shows its card, with Stop; its chat or session hears when it ends.
 
-**Home**, first in the switch atop the list, shows this computer's Home band and cards, read-only (see `home`); tap a Code session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
+On a phone, the arrow at the left opens the chats or sessions. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
 In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** label; turn it off at this computer.
 

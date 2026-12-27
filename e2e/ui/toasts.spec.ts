@@ -16,11 +16,7 @@ const tab = (app: Page, name: string) => app.getByRole('tab', { name, exact: tru
 
 /** Each tab with a composer, and the way to it. */
 const COMPOSERS: Record<string, (app: Page) => Promise<void>> = {
-	Chat: async (app) => {
-		await tab(app, 'Chat');
-		// On a phone the list of chats leaves no room for the composer.
-		await app.getByTitle('Collapse sidebar').click();
-	},
+	Chat: (app) => tab(app, 'Chat'),
 	Notebooks: async (app) => {
 		await tab(app, 'Notebooks');
 		await app.getByRole('button', { name: '+ New' }).click();
@@ -36,7 +32,6 @@ const COMPOSERS: Record<string, (app: Page) => Promise<void>> = {
 		await tab(app, 'Code');
 		await app.getByRole('button', { name: 'New session' }).first().click();
 		await app.getByRole('button', { name: 'Start session' }).click();
-		await app.getByRole('button', { name: 'Hide sessions' }).click();
 	}
 };
 

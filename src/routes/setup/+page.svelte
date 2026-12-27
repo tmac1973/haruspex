@@ -540,7 +540,7 @@
 	.wizard {
 		display: flex;
 		box-sizing: border-box;
-		height: calc(100vh - 45px);
+		height: 100%;
 		overflow-y: auto;
 		padding: 32px;
 	}

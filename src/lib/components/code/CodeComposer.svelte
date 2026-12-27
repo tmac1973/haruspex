@@ -361,4 +361,21 @@
 		color: var(--text-primary);
 		border: 1px solid var(--border-strong);
 	}
+
+	/* A phone: the text gets a row of its own, above the buttons. */
+	@media (max-width: 720px) {
+		textarea {
+			box-sizing: border-box;
+			flex: 1 0 100%;
+		}
+
+		textarea::placeholder {
+			white-space: nowrap;
+		}
+
+		.send,
+		.stop {
+			margin-left: auto;
+		}
+	}
 </style>

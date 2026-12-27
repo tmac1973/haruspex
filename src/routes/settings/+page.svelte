@@ -13,10 +13,9 @@
 
 <style>
 	/* Laid out like +layout.svelte's .settings-overlay: the panel's rail and
-	   pane scroll, the page doesn't. Sized like the main page, below the
-	   45px header. */
+	   pane scroll, the page doesn't. */
 	.settings-page {
-		height: calc(100vh - 45px);
+		height: 100%;
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;

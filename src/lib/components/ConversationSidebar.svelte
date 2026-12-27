@@ -12,6 +12,8 @@
 	 * messages match (each computer's own full-text index). Select turns on a
 	 * checkbox per row, shift-click for a range, to delete many at once.
 	 * Dragging the right edge sets the width (Settings' `chatSidebarWidth`).
+	 * On a phone it starts closed, opens over the chat, and closes once one is
+	 * picked.
 	 *
 	 * Right-click a row (or the Menu key) to rename or delete it; double-click
 	 * also renames. Enter commits a rename, Escape (or blur) cancels it.
@@ -41,9 +43,14 @@
 	import { startDragResize } from '#lib/utils/dragResize.ts';
 	import { rowMenu } from '#lib/actions/rowMenu.ts';
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
+	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
 
-	let collapsed = $state(false);
+	let collapsed = $state(isNarrowScreen());
+	/** A chat was opened: on a phone the list would cover it. */
+	function picked() {
+		if (isNarrowScreen()) collapsed = true;
+	}
 	let renamingId = $state<string | null>(null);
 	let renameText = $state('');
 
@@ -197,6 +204,7 @@
 		}
 		closeRemoteChat();
 		void setActiveConversation(id);
+		picked();
 	}
 
 	/** What a row's dot shows: a turn working, one waiting, or an answer not yet seen. */
@@ -251,6 +259,7 @@
 				onclick={() => {
 					closeRemoteChat();
 					createConversation();
+					picked();
 				}}
 			>
 				+ New Chat
@@ -364,6 +373,7 @@
 					{selecting}
 					isSelected={(id) => selection.has(rowKey(peer.id, id))}
 					ontoggle={(id, range) => selection.toggle(rowKey(peer.id, id), range)}
+					onopen={picked}
 				/>
 			{/each}
 		</div>
@@ -417,6 +427,16 @@
 	}
 	.sidebar.collapsed {
 		width: 40px;
+	}
+	@media (max-width: 720px) {
+		.sidebar:not(.collapsed) {
+			position: absolute;
+			inset: 0 auto 0 0;
+			/* Above the chat's own button that scrolls down. */
+			z-index: 11;
+			max-width: 85%;
+			box-shadow: 4px 0 16px rgba(0, 0, 0, 0.2);
+		}
 	}
 	.sidebar-header {
 		display: flex;
