@@ -35,6 +35,12 @@ export interface CoreUsageUpdate {
 	cost?: number;
 }
 
+/** What a running turn has published up to event `seq` (`CodeTurnLive`). */
+export interface CoreTurnTape {
+	events: CoreEvent[];
+	seq: number;
+}
+
 export interface AwaitCoreTurnOptions {
 	sessionId: string;
 	signal: AbortSignal;
@@ -57,8 +63,20 @@ export interface AwaitCoreTurnOptions {
 	onStep?: (label: string | null) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
-	/** The turn took the next `count` steering messages, oldest first. */
-	onSteeringTaken?: (count: number) => void;
+	/**
+	 * The turn took the next `count` steering messages, oldest first: these,
+	 * as stored content, whichever page sent them.
+	 */
+	onSteeringTaken?: (count: number, messages?: string[]) => void;
+	/**
+	 * What the turn published before this page came to it, read by the time
+	 * `startTurn` resolves. It is applied first, then the events after it.
+	 */
+	tape?: () => CoreTurnTape | null;
+	/** An event of one of the turn's subtasks, or its card's, from the tape. */
+	onTapedSubtask?: (event: CoreEvent) => void;
+	/** The tape has been applied: what comes now is new. */
+	onCaughtUp?: () => void;
 	/**
 	 * The turn ended: why core stopped it (`agentStopReason` reads it), or
 	 * null when the model finished on its own.
@@ -83,6 +101,9 @@ export class CoreTurnLostError extends Error {
 		this.name = 'CoreTurnLostError';
 	}
 }
+
+/** The turn was stopped, and not by the page that waits for it. */
+export class CoreTurnStoppedError extends Error {}
 
 /**
  * What a core turn's stop reason means to a view: the step limit, an answer
@@ -145,7 +166,7 @@ function applyNoticeEvent(event: CoreEvent, opts: AwaitCoreTurnOptions): boolean
 	} else if (event.type === 'toolStep') {
 		opts.onStep?.(event.label ?? event.tool_name);
 		opts.onToolStep?.(toCoreToolStepUpdate(event));
-	} else if (event.type === 'steeringTaken') opts.onSteeringTaken?.(event.count);
+	} else if (event.type === 'steeringTaken') opts.onSteeringTaken?.(event.count, event.messages);
 	else if (event.type === 'contextManaged') opts.onContextNotice?.(event.detail);
 	else return false;
 	return true;
@@ -155,13 +176,15 @@ function applyStreamEvent(
 	event: CoreEvent,
 	opts: AwaitCoreTurnOptions,
 	acc: CoreTurnStream
-): 'done' | string | null {
+): 'done' | Error | null {
 	if (applyTextEvent(event, opts, acc) || applyNoticeEvent(event, opts)) return null;
 	if (event.type === 'turnComplete') {
 		opts.onComplete?.(event.stop_reason ?? null);
 		return 'done';
 	}
-	if (event.type === 'turnError') return event.message;
+	if (event.type === 'turnError') {
+		return event.cancelled ? new CoreTurnStoppedError(event.message) : new Error(event.message);
+	}
 	return null;
 }
 
@@ -199,27 +222,41 @@ export function endStoppedTurn(sessionId: string): void {
 /**
  * A turn's own events, in order. A turn stopped before it can still be ending
  * in core, so an event that names another turn is left out, and those that
- * come before `start` says which turn this one is wait for it.
+ * come before `start` says which turn this one is wait for it. A turn that
+ * ran before this page came to it starts with its tape.
  */
 function followTurnEvents(
 	sessionId: string,
 	onEvent: (event: CoreEvent) => void
-): { start: (turnId: string) => void; stop: () => void } {
+): {
+	start: (turnId: string, opts: Pick<AwaitCoreTurnOptions, 'tape' | 'onTapedSubtask'>) => void;
+	stop: () => void;
+} {
 	let turnId: string | null = null;
-	const early: CoreEvent[] = [];
+	const early: { event: CoreEvent; seq: number }[] = [];
 	const deliver = (event: CoreEvent) => {
 		if (!('turn_id' in event) || event.turn_id === turnId) onEvent(event);
 	};
-	const stop = registerCoreEventListener((event) => {
-		if (!('session_id' in event) || event.session_id !== sessionId) return;
-		if (turnId === null) early.push(event);
-		else deliver(event);
+	const ofSubtask = (event: CoreEvent) =>
+		event.type === 'subtaskUpdate' ||
+		('session_id' in event && event.session_id.startsWith(`${sessionId}#`));
+	const stop = registerCoreEventListener((event, seq) => {
+		if (!('session_id' in event)) return;
+		if (turnId === null) {
+			if (event.session_id === sessionId || ofSubtask(event)) early.push({ event, seq });
+		} else if (event.session_id === sessionId) deliver(event);
 	});
 	return {
 		stop,
-		start: (id) => {
+		start: (id, { tape: read, onTapedSubtask }) => {
 			turnId = id;
-			for (const event of early.splice(0)) deliver(event);
+			const tape = read?.() ?? null;
+			const since = early.splice(0).filter(({ seq }) => !tape || seq > tape.seq);
+			for (const event of [...(tape?.events ?? []), ...since.map((e) => e.event)]) {
+				if (!ofSubtask(event)) deliver(event);
+				// Outside a tape, whoever keeps the cards has had these.
+				else if (tape) onTapedSubtask?.(event);
+			}
 		}
 	};
 }
@@ -303,12 +340,13 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 			const outcome = applyStreamEvent(event, opts, acc);
 			if (outcome === 'done') {
 				if (settle()) resolve(acc.fullText);
-			} else if (outcome !== null) fail(new Error(outcome));
+			} else if (outcome !== null) fail(outcome);
 		});
 		void opts.startTurn().then((id) => {
 			turnId = id;
-			events.start(id);
+			events.start(id, opts);
 			if (settled) return;
+			opts.onCaughtUp?.();
 			if (opts.signal.aborted) stopper.cancel();
 			else if (resyncPending) checkStillRunning(id);
 		}, fail);

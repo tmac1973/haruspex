@@ -847,12 +847,31 @@
     },
     {
       "name": "code_turn_outcome",
-      "args": "ShellSessionIdArgs",
+      "args": "CodeTurnOutcomeArgs",
       "channel": null,
       "ret": "CodeTurnOutcome | null",
       "imports": [
         "CodeTurnOutcome",
+        "CodeTurnOutcomeArgs"
+      ]
+    },
+    {
+      "name": "code_turn_live",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "CodeTurnLive | null",
+      "imports": [
+        "CodeTurnLive",
         "ShellSessionIdArgs"
+      ]
+    },
+    {
+      "name": "code_subtask_notice_take",
+      "args": "CodeSubtaskNoticeTakeArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CodeSubtaskNoticeTakeArgs"
       ]
     },
     {

@@ -47,6 +47,10 @@ export function registerResyncListener(listener: ResyncListener): () => void {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const asking = new Map<string, AbortController>();
 
+/** Prompts core has said are answered, so a tape read just before asks none of them again. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const answered = new Set<string>();
+
 /** Answer a prompt with the dialog its kind has in this page, as the desktop window does. */
 async function askHere(
 	kind: string,
@@ -98,11 +102,21 @@ async function handleBrowserPrompt(
 	}
 }
 
+/** Ask what a turn this page has just come to still waits for (its tape's prompts). */
+export function askOpenPrompts(events: CoreEvent[]): void {
+	for (const event of events) {
+		if (event.type !== 'promptRequest') continue;
+		if (asking.has(event.prompt_id) || answered.has(event.prompt_id)) continue;
+		void handleBrowserPrompt(event);
+	}
+}
+
 function dispatchEnvelope(envelope: SequencedEvent): void {
 	lastSeq = Math.max(lastSeq, Number(envelope.seq));
 	if (envelope.event.type === 'promptRequest') {
 		void handleBrowserPrompt(envelope.event);
 	} else if (envelope.event.type === 'promptResolved') {
+		answered.add(envelope.event.prompt_id);
 		asking.get(envelope.event.prompt_id)?.abort();
 	}
 	for (const listener of eventListeners) {

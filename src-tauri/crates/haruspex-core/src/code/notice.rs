@@ -97,16 +97,20 @@ impl CodeTurnService {
             checkpoint_at: Some(checkpoint_at as i64),
             name_from: None,
             spoken: None,
+            shown: None,
             user_id: user.map(str::to_string),
         };
         // A page that follows the turn answers its questions; with none,
         // they are declined (`code::notice_prompts`).
         let (prompts, prompts_turn) = self.notice_delegate(user, session_id);
-        let ack =
-            match self.start_turn(req, Some(prompts), None, policy, HostTurnOptions::default()) {
-                Ok(ack) => ack,
-                Err(e) => return NoticeEnd::Failed(e),
-            };
+        let host = HostTurnOptions {
+            notice: true,
+            ..Default::default()
+        };
+        let ack = match self.start_turn(req, Some(prompts), None, policy, host) {
+            Ok(ack) => ack,
+            Err(e) => return NoticeEnd::Failed(e),
+        };
         let turn_id = ack.turn_id;
         let _ = prompts_turn.set(turn_id.clone());
         scope.events.publish(CoreEvent::CodeSessionTurn {
@@ -119,15 +123,11 @@ impl CodeTurnService {
         let superseded = !self.is_latest_turn(session_id, &turn_id);
         let end = match outcome {
             Some(outcome) if !superseded => {
-                let ending = match &outcome.error {
-                    None => Ending::Complete,
-                    Some(e) if was_stopped(e) => Ending::Stopped,
-                    Some(_) => Ending::Failed,
-                };
+                let ending = Ending::of(outcome.error.as_deref());
                 let kept = kept_messages(&outcome.added, &outcome.from_user, ending);
                 let (end, wrote) = save_turn(&scope.db, session_id, checkpoint_at, &body, &kept);
                 if wrote {
-                    self.unseen_turns().note(session_id, &body, kept);
+                    self.unseen_turns().note(session_id, body.as_str(), kept);
                 }
                 end
             }
@@ -172,7 +172,8 @@ fn save_turn(
 /// messages it kept.
 #[derive(Clone, Debug)]
 struct UnseenTurn {
-    opening: String,
+    /// Its content, as the thread holds it.
+    opening: Value,
     kept: Vec<Value>,
 }
 
@@ -183,13 +184,13 @@ struct UnseenTurn {
 pub(crate) struct UnseenTurns(Arc<Mutex<HashMap<String, Vec<UnseenTurn>>>>);
 
 impl UnseenTurns {
-    fn note(&self, session_id: &str, opening: &str, kept: Vec<Value>) {
+    pub(crate) fn note(&self, session_id: &str, opening: impl Into<Value>, kept: Vec<Value>) {
         self.0
             .lock_or_recover()
             .entry(session_id.to_string())
             .or_default()
             .push(UnseenTurn {
-                opening: opening.to_string(),
+                opening: opening.into(),
                 kept,
             });
     }
@@ -205,12 +206,7 @@ impl UnseenTurns {
         let mut unseen = self.0.lock_or_recover();
         let turns = unseen.get_mut(session_id)?;
         let messages = thread_messages(&parse_thread(raw));
-        let holds = |opening: &str| {
-            messages.iter().any(|m| {
-                m.get("role").and_then(Value::as_str) == Some("user")
-                    && m.get("content").and_then(Value::as_str) == Some(opening)
-            })
-        };
+        let holds = |opening: &Value| messages.iter().any(|m| is_message(m, "user", opening));
         turns.retain(|t| !holds(&t.opening));
         if turns.is_empty() {
             unseen.remove(session_id);
@@ -220,7 +216,7 @@ impl UnseenTurns {
         for turn in turns.iter() {
             let at = thread_messages(&parse_thread(&out)).len();
             let now = crate::time_util::now_ms_u64();
-            if let Some(next) = place_turn(&out, at, &turn.opening, turn.kept.clone(), now) {
+            if let Some(next) = place_turn(&out, at, turn.opening.clone(), turn.kept.clone(), now) {
                 out = next;
             }
         }
@@ -249,7 +245,7 @@ impl CodeTurnService {
 }
 
 /// A stored thread, or an empty object when there is none.
-fn parse_thread(raw: &str) -> Value {
+pub(crate) fn parse_thread(raw: &str) -> Value {
     serde_json::from_str::<Value>(raw)
         .ok()
         .filter(|v| v.get("version").and_then(Value::as_u64) == Some(CODE_SESSION_VERSION))
@@ -257,7 +253,7 @@ fn parse_thread(raw: &str) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-fn thread_messages(thread: &Value) -> Vec<Value> {
+pub(crate) fn thread_messages(thread: &Value) -> Vec<Value> {
     thread
         .get("messages")
         .and_then(Value::as_array)
@@ -296,10 +292,21 @@ fn model_history(thread: &Value) -> Vec<TurnHistoryMessage> {
 
 /// How the turn ended, as `turnResultFromOutcome` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ending {
+pub(crate) enum Ending {
     Complete,
     Stopped,
     Failed,
+}
+
+impl Ending {
+    /// How a turn that ended with `error` ended.
+    pub(crate) fn of(error: Option<&str>) -> Self {
+        match error {
+            None => Ending::Complete,
+            Some(e) if was_stopped(e) => Ending::Stopped,
+            Some(_) => Ending::Failed,
+        }
+    }
 }
 
 /// What the page answers a call stopped before it returned with
@@ -332,7 +339,11 @@ fn thread_message(m: &TurnHistoryMessage) -> Value {
 /// (`collectTurnMessages`): whole call/result batches, the user's steering
 /// and the answer it interrupted, and the answer the turn ended on. A
 /// stopped turn keeps its unfinished calls, answered as stopped.
-fn kept_messages(added: &[TurnHistoryMessage], from_user: &[usize], ending: Ending) -> Vec<Value> {
+pub(crate) fn kept_messages(
+    added: &[TurnHistoryMessage],
+    from_user: &[usize],
+    ending: Ending,
+) -> Vec<Value> {
     let stopped = ending == Ending::Stopped;
     let steered: HashSet<usize> = from_user.iter().copied().collect();
     let answered: HashSet<&str> = added
@@ -388,6 +399,25 @@ fn kept_messages(added: &[TurnHistoryMessage], from_user: &[usize], ending: Endi
     out
 }
 
+/// Whether `m` is `role`'s message with `content`, pictures aside.
+pub(crate) fn is_message(m: &Value, role: &str, content: &Value) -> bool {
+    m.get("role").and_then(Value::as_str) == Some(role)
+        && text_of(m.get("content")) == text_of(Some(content))
+}
+
+/// A stored message's text, whether it is one string or in parts.
+fn text_of(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
 /// The keys of a thread's index-keyed sidecars (`messageSteps` and the
 /// rest), as `fork_thread` names them.
 const INDEX_KEYED: [&str; 4] = [
@@ -402,13 +432,14 @@ const INDEX_KEYED: [&str; 4] = [
 /// What a page saved of it part way through (its opening, the steps so far)
 /// is replaced. Otherwise the turn goes after the thread's messages. A thread
 /// the page can't read (none yet, or another version) starts again.
-fn place_turn(
+pub(crate) fn place_turn(
     raw: &str,
     at: usize,
-    opening: &str,
+    opening: impl Into<Value>,
     kept: Vec<Value>,
     now_ms: u64,
 ) -> Option<String> {
+    let opening = opening.into();
     let mut thread = match parse_thread(raw) {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -418,10 +449,9 @@ fn place_turn(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let ours = messages.get(at).is_some_and(|m| {
-        m.get("role").and_then(Value::as_str) == Some("user")
-            && m.get("content").and_then(Value::as_str) == Some(opening)
-    });
+    let ours = messages
+        .get(at)
+        .is_some_and(|m| is_message(m, "user", &opening));
     if ours {
         if messages.len() >= at + 1 + kept.len() {
             return None;

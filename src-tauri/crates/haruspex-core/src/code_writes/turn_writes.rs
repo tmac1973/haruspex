@@ -144,6 +144,10 @@ pub struct CodeFileChange {
     /// The text after it. `None`: the file is gone.
     #[ts(optional = nullable)]
     pub after: Option<String>,
+    /// The tool call that made it, for its step's card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub call_id: Option<String>,
 }
 
 /// What a file held before a tool wrote it, or after: enough to tell whether
@@ -360,8 +364,8 @@ impl TurnWriteGuard {
         Ok(paths.iter().map(|path| self.held(path)).collect())
     }
 
-    /// After the tool ran: note what the files hold now.
-    pub async fn after_write(&self, paths: &[String], before: Vec<Held>) {
+    /// After the tool ran, for the call `call_id`: note what the files hold now.
+    pub async fn after_write(&self, call_id: Option<String>, paths: &[String], before: Vec<Held>) {
         if let (Some(turn_at), Some(user)) = (self.turn_at, &self.user) {
             self.host
                 .note_after(user, &self.session_id, turn_at, &self.folder, paths)
@@ -385,6 +389,7 @@ impl TurnWriteGuard {
                 path: path.clone(),
                 before: before.text,
                 after: after.text,
+                call_id: call_id.clone(),
             });
         }
     }
@@ -461,7 +466,7 @@ mod tests {
         let before = guard.before_write(&paths).await.unwrap();
         std::fs::write(dir.path().join("redrawn.png"), png(2)).unwrap();
         std::fs::write(dir.path().join("new.png"), png(3)).unwrap();
-        guard.after_write(&paths, before).await;
+        guard.after_write(None, &paths, before).await;
 
         assert!(guard.changes().is_empty());
         let changed = guard.state.lock_or_recover().changed.clone();
@@ -559,7 +564,7 @@ mod tests {
         let before = guard.before_write(&paths).await.unwrap();
         std::fs::write(dir.path().join("edited.txt"), "new text").unwrap();
         std::fs::write(dir.path().join("new.txt"), "made").unwrap();
-        guard.after_write(&paths, before).await;
+        guard.after_write(Some("c1".into()), &paths, before).await;
 
         // A file the tool left as it was is not a change.
         assert_eq!(
@@ -569,11 +574,13 @@ mod tests {
                     path: "edited.txt".into(),
                     before: Some("old".into()),
                     after: Some("new text".into()),
+                    call_id: Some("c1".into()),
                 },
                 CodeFileChange {
                     path: "new.txt".into(),
                     before: None,
                     after: Some("made".into()),
+                    call_id: Some("c1".into()),
                 },
             ]
         );

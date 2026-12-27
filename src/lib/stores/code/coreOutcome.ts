@@ -33,6 +33,8 @@ export interface CodeTurnResult {
 	stopReason: AgentStopReason;
 	/** Steering the model never saw, for the caller to hand back to the user. */
 	undeliveredSteering: SteeringMessage[];
+	/** It was stopped by a turn that another page started. */
+	replaced?: boolean;
 }
 
 /** What a stopped turn records for a call that had not returned. */
@@ -95,6 +97,14 @@ export function collectTurnMessages(
 export type CoreTurnEnding =
 	{ how: 'complete' } | { how: 'aborted' } | { how: 'error'; message: string };
 
+/** How a finished turn ended, for a page that missed its last event. */
+export function endingOf(outcome: Pick<CodeTurnOutcome, 'error'>): CoreTurnEnding {
+	if (!outcome.error) return { how: 'complete' };
+	return /cancel/i.test(outcome.error)
+		? { how: 'aborted' }
+		: { how: 'error', message: outcome.error };
+}
+
 /** The outcome's messages, and which of them are the user's own words. */
 export function messagesOf(outcome: Pick<CodeTurnOutcome, 'added' | 'fromUser'>): {
 	added: ChatMessage[];
@@ -127,13 +137,11 @@ export function stopReasonOf(outcome: CodeTurnOutcome | null): AgentStopReason {
 	return reason === 'max_iterations' || reason === 'length' ? reason : 'forced_stop';
 }
 
-/** Steering core never gave the model, for the composer. */
-function undelivered(outcome: CodeTurnOutcome | null): SteeringMessage[] {
-	return (outcome?.undeliveredSteering ?? []).map((stored) => {
-		const content = deserializeMessageContent(stored);
-		const images = imagesOf({ role: 'user', content });
-		return { text: messageText(content), ...(images.length > 0 ? { images } : {}) };
-	});
+/** A steering message core holds as stored content. */
+export function steeringFrom(stored: string): SteeringMessage {
+	const content = deserializeMessageContent(stored);
+	const images = imagesOf({ role: 'user', content });
+	return { text: messageText(content), ...(images.length > 0 ? { images } : {}) };
 }
 
 /**
@@ -161,7 +169,8 @@ export function turnResultFromOutcome(
 		...(ending.how === 'error' ? { error: ending.message } : {}),
 		added: collectTurnMessages(added, steered, final, stopped),
 		stopReason: stopReasonOf(outcome),
-		undeliveredSteering: undelivered(outcome)
+		undeliveredSteering: (outcome?.undeliveredSteering ?? []).map(steeringFrom),
+		...(stopped && outcome?.replaced ? { replaced: true } : {})
 	};
 }
 

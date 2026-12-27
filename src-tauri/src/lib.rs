@@ -1008,6 +1008,8 @@ command_groups! {
         code_commands::code_steer_turn,
         code_commands::code_cancel_turn,
         code_commands::code_turn_outcome,
+        code_commands::code_turn_live,
+        code_commands::code_subtask_notice_take,
         code_commands::code_notice_follow,
         code_commands::code_cancel_subtask,
         code_commands::code_subtasks_live,

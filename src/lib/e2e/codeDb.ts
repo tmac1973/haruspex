@@ -165,6 +165,8 @@ export const CODE_DB: Record<string, Handler> = {
 	code_steer_turn: () => true,
 	code_cancel_turn: () => true,
 	code_turn_outcome: () => null,
+	code_turn_live: () => null,
+	code_subtask_notice_take: () => true,
 	code_wsl_distros: () => [],
 	code_powershell: () => null,
 	// No scratch folder: the prompts then say nothing about one.

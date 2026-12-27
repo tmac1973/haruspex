@@ -57,9 +57,11 @@ import { SessionPr } from '#lib/code/pr.svelte.ts';
 import type {
 	CodeSessionHost,
 	CodeSessionStatus,
-	DeliveredSteering
+	DeliveredSteering,
+	SubtaskNotice
 } from '#lib/stores/code/types.ts';
-import { syncedFrom, type SyncedThread } from '#lib/stores/code/sync.ts';
+import { followNext } from '#lib/stores/code/followTurn.ts';
+import { showThread, syncedFrom, type SyncedThread } from '#lib/stores/code/sync.ts';
 import {
 	compactSessionNow,
 	enqueueSessionSave,
@@ -135,7 +137,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	outsideFolder = $state<boolean | null>(null);
 	messages = $state<ChatMessage[]>([]);
 	messageSteps = $state<Record<number, SearchStep[]>>({});
-	subtaskNotices: string[] = [];
+	subtaskNotices: SubtaskNotice[] = [];
 	messageStats = $state<Record<number, MessageStats>>({});
 	messageStops = $state<Record<number, AgentStopReason>>({});
 	messageHistorySent = $state<Record<number, string[]>>({});
@@ -152,6 +154,9 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	aloud = false;
 	unheard: SteeringMessage[] = [];
 	coreTurnLive = false;
+	coreTurn: string | null = null;
+	runningTurn: string | null = null;
+	followed = false;
 	steering = $state<SteeringMessage[]>([]);
 	steeringSent = $state.raw<SteeringMessage[]>([]);
 	steeringDelivered = $state<DeliveredSteering[]>([]);
@@ -217,15 +222,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.outsideFolder = record.outside_folder ?? null;
 		const thread = decodeCodeSession(record.thread);
 		this.synced = syncedFrom(record.updated_at, thread);
-		if (thread) {
-			this.messages = thread.messages;
-			this.messageSteps = thread.messageSteps;
-			this.messageStats = thread.messageStats;
-			this.messageStops = thread.messageStops;
-			this.messageHistorySent = thread.messageHistorySent;
-			this.compaction = thread.compaction ?? null;
-			this.totals = thread.usage ?? emptyUsage();
-		}
+		if (thread) showThread(this, thread);
 		this.unwatch = setCodeWatchCompletionHandler(this.id, () => {
 			void this.flushWatchNotifications();
 		});
@@ -293,6 +290,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		sendToSession(this, text, { spoken: true, interrupts });
 
 	sendUnheard = (): void => sendUnheard(this);
+
+	followNext = (): boolean => followNext(this);
 
 	continueTurn = (): Promise<void> => this.send(CONTINUE_PROMPT);
 
@@ -431,7 +430,9 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 
 	dispose = async (): Promise<void> => {
 		this.closed = true;
-		this.stop();
+		// A turn another page sent goes on there.
+		if (this.followed) this.abortController?.abort();
+		else this.stop();
 		this.unwatch();
 		this.unwatchShell();
 		this.unwatchTasks();
@@ -450,6 +451,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	}
 
 	persist(): Promise<void> {
+		// The page that sent the turn saves it.
+		if (this.followed) return this.saving;
 		return enqueueSessionSave(this, () => this.snapshot());
 	}
 }

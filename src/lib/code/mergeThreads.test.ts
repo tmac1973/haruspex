@@ -34,6 +34,17 @@ describe('mergeThreads', () => {
 		expect(merged.movedTo(2)).toBe(4);
 	});
 
+	it('keeps a place past the last message right after that message', () => {
+		const merged = mergeThreads(
+			thread(base),
+			thread([...base, you('mine')]),
+			thread([...base, you('theirs'), model('their answer')])
+		);
+		expect(texts(merged.state).at(-1)).toBe('mine');
+		expect(merged.movedTo(3)).toBe(5);
+		expect(mergeThreads(thread([]), thread([]), thread(base)).movedTo(0)).toBe(0);
+	});
+
 	it('takes a turn both sides have once', () => {
 		const both = [...base, you('told'), model('done')];
 		const merged = mergeThreads(thread(base), thread(both), thread(both));

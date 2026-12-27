@@ -57,6 +57,10 @@ pub enum CoreEvent {
         session_id: String,
         turn_id: String,
         count: u32,
+        /// The messages, as stored content: another page may have sent them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        messages: Option<Vec<String>>,
     },
     /// Loop recovery / self-check nudge notice.
     Nudge {
@@ -144,13 +148,13 @@ pub enum CoreEvent {
     /// Core named a Code session after its first turn
     /// (`code::session_title`), so an open session and the list show it.
     CodeSessionRenamed { session_id: String, title: String },
-    /// A turn no page started runs in a Code session: on the server, the
-    /// turn that tells it a watched background command has ended
-    /// (`code::notice`). `finished` is false when it starts, and true once it
+    /// A turn runs in a Code session, for every page that has the session
+    /// open to show it. `finished` is false when it starts, and true once it
     /// has ended and its messages are in the session's saved thread, for an
-    /// open session to read again. A started one carries its opening
-    /// message, for a page that has the session open to follow the turn as
-    /// its own.
+    /// open session to read again. A started one that no page sent (the turn
+    /// that tells the session a watched background command has ended,
+    /// `code::notice`) carries its opening message, for a page to follow the
+    /// turn as its own.
     CodeSessionTurn {
         session_id: String,
         turn_id: String,

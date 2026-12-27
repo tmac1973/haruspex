@@ -24,6 +24,7 @@ use crate::agent::nudges::{NudgeState, MAX_MID_ANSWER_LENGTH_CONTINUES};
 use crate::agent::parser::{resolve_tool_calls, strip_think_blocks, ToolCallResolution};
 use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_call};
 use crate::agent::skill_gate::SkillGate;
+use crate::agent::stored::stored_content;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::token_estimate::{estimate_messages_tokens, estimate_tokens};
 use crate::agent::types::{
@@ -478,16 +479,17 @@ pub async fn run_agent_loop(
         }
 
         let steered = config.steering.drain_all();
-        let taken = steered.len() as u32;
+        let taken: Vec<String> = steered.iter().map(stored_content).collect();
         for words in steered {
             push_user_words(&config, &mut messages, ChatMessage::user(words));
         }
         // Once they are kept, so whoever is told can read them back.
-        if taken > 0 {
+        if !taken.is_empty() {
             runtime.bus.publish(CoreEvent::SteeringTaken {
                 session_id: config.session_id.clone(),
                 turn_id: config.turn_id.clone(),
-                count: taken,
+                count: taken.len() as u32,
+                messages: Some(taken),
             });
         }
 

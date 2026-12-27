@@ -91,6 +91,9 @@ function mergeMap<T>(
 	return out;
 }
 
+/** An index a search gave, or null when it found nothing. */
+const found = (index: number): number | null => (index < 0 ? null : index);
+
 /** The summary covering the most messages of those that still cover what they did. */
 function mergeCompaction(
 	entries: Entry[],
@@ -148,8 +151,11 @@ export function mergeThreads(
 		},
 		gained: storedTail.length > 0,
 		movedTo(index) {
-			const at = entries.findIndex((e) => e.local === index);
-			return at < 0 ? null : at;
+			const place = (i: number) => entries.findIndex((e) => e.local === i);
+			if (index < local.messages.length) return found(place(index));
+			// Past the last message: still right after it.
+			const last = index > 0 ? found(place(index - 1)) : -1;
+			return last === null ? null : last + 1;
 		}
 	};
 }

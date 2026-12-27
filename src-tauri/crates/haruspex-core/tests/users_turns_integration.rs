@@ -10,6 +10,7 @@ use axum::{extract::State, routing::post, Json, Router};
 use haruspex_core::chat::ChatTurnService;
 use haruspex_core::code::CodeTurnService;
 use haruspex_core::db::InstanceDb;
+use haruspex_core::events::{CoreEvent, EventReceiver};
 use haruspex_core::http_api::{build_router, AuthConfig, HttpApiState, Role, TokenValidator};
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -69,6 +70,7 @@ async fn answer(
 struct Server {
     dir: tempfile::TempDir,
     url: String,
+    core: Arc<HaruspexCore>,
     code: Arc<CodeTurnService>,
     model: Model,
 }
@@ -138,11 +140,12 @@ async fn server() -> Server {
     let auth = AuthConfig::new();
     auth.set_token_validator(Some(Arc::new(Users(users))));
     let jobs = Arc::new(JobRunner::new(core.clone()));
-    let state = HttpApiState::new(core, chat, jobs, auth).with_code(code.clone());
+    let state = HttpApiState::new(core.clone(), chat, jobs, auth).with_code(code.clone());
     let url = serve(build_router(state)).await;
     Server {
         dir,
         url,
+        core,
         code,
         model,
     }
@@ -189,6 +192,23 @@ impl Server {
         panic!("the model was not asked {n} times");
     }
 
+    fn code_events(&self) -> EventReceiver {
+        self.core.events.subscribe()
+    }
+
+    /// What the latest turn of `ann`'s session `id` left, once it is over.
+    async fn finished(&self, id: &str) -> Value {
+        for _ in 0..500 {
+            let args = json!({ "sessionId": id });
+            let seen = self.ok("ann", "code_turn_outcome", args).await;
+            if seen["finished"] == true {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the turn did not end");
+    }
+
     fn folder(&self, who: &str) -> String {
         let folder = self.dir.path().join("ws").join(who);
         folder.to_string_lossy().into_owned()
@@ -208,11 +228,159 @@ impl Server {
             .ok("ann", "code_session_create", json!({ "root": root }))
             .await;
         let id = row["id"].as_str().unwrap().to_string();
-        let req = json!({ "sessionId": id, "repoRoot": root, "content": "hi" });
+        let req = json!({ "sessionId": id, "repoRoot": root, "content": "hi",
+            "checkpointAt": 0 });
         self.ok("ann", "code_send_turn", json!({ "req": req }))
             .await;
         self.asked(1).await;
         id
+    }
+}
+
+/// The next `CodeSessionTurn` of `session`: the turn's id, and whether it
+/// has finished.
+async fn next_turn_event(events: &mut EventReceiver, session: &str) -> (String, bool) {
+    let next = async {
+        loop {
+            if let CoreEvent::CodeSessionTurn {
+                session_id,
+                turn_id,
+                finished,
+                ..
+            } = events.recv().await.unwrap().event
+            {
+                if session_id == session {
+                    return (turn_id, finished);
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), next)
+        .await
+        .expect("the turn is told")
+}
+
+fn thread(messages: Value) -> String {
+    json!({ "version": 1, "messages": messages }).to_string()
+}
+
+#[tokio::test]
+async fn a_page_that_comes_late_reads_the_running_turn_and_is_told_when_it_is_saved() {
+    let s = server().await;
+    s.model.tool_first.store(true, Ordering::SeqCst);
+    let mut events = s.code_events();
+    let id = s.anns_session().await;
+    let session = json!({ "sessionId": id });
+    let (turn, finished) = next_turn_event(&mut events, &id).await;
+    assert!(!finished);
+
+    // It has called its tool, and waits for the model again.
+    s.model.gate.add_permits(1);
+    s.asked(2).await;
+    let live = s.ok("ann", "code_turn_live", session.clone()).await;
+    assert_eq!(live["turnId"], turn);
+    assert_eq!(
+        (&live["opening"], &live["at"]),
+        (&json!("hi"), &json!(0)),
+        "{live}"
+    );
+    assert_eq!(live["notice"], false);
+    let kinds: Vec<&str> = live["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["type"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["toolRoundStart", "toolStep", "toolStep", "toolRoundStart"]
+    );
+    assert!(live["seq"].as_u64().unwrap() >= 5);
+    let bobs = s.ok("bob", "code_turn_live", session.clone()).await;
+    assert_eq!(bobs, Value::Null);
+
+    s.model.gate.add_permits(10);
+    let done = s.finished(&id).await;
+    let over = s.ok("ann", "code_turn_live", session).await;
+    assert_eq!(over, Value::Null);
+
+    // Told only once the page that sent it has saved it.
+    let quiet = tokio::time::timeout(
+        Duration::from_millis(400),
+        next_turn_event(&mut events, &id),
+    );
+    assert!(quiet.await.is_err());
+    let mut messages = vec![json!({ "role": "user", "content": "hi" })];
+    messages.push(
+        json!({ "role": "assistant", "content": done["added"].as_array().unwrap()
+        .last().unwrap()["content"] }),
+    );
+    let save = json!({ "id": id, "thread": thread(json!(messages)) });
+    s.ok("ann", "code_session_save", save).await;
+    assert_eq!(next_turn_event(&mut events, &id).await, (turn, true));
+}
+
+#[tokio::test]
+async fn a_turn_whose_page_is_gone_is_saved_by_core() {
+    let s = server().await;
+    s.code.set_test_save_wait(Duration::from_millis(100));
+    let mut events = s.code_events();
+    let id = s.anns_session().await;
+    s.model.gate.add_permits(10);
+    let (turn, _) = next_turn_event(&mut events, &id).await;
+    assert_eq!(next_turn_event(&mut events, &id).await, (turn, true));
+    let row = s.ok("ann", "code_session_load", json!({ "id": id })).await;
+    let saved: Value = serde_json::from_str(row["thread"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        saved["messages"],
+        json!([
+            { "role": "user", "content": "hi" },
+            { "role": "assistant", "content": "the answer" }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_turn_another_page_replaces_says_so() {
+    let s = server().await;
+    let id = s.anns_session().await;
+    let first = s
+        .ok("ann", "code_turn_live", json!({ "sessionId": id }))
+        .await;
+    let req = json!({ "sessionId": id, "repoRoot": s.folder("ann"), "content": "mine" });
+    let ack = s.ok("ann", "code_send_turn", json!({ "req": req })).await;
+    let outcome = |turn: &Value| json!({ "sessionId": id, "turnId": turn });
+    let mut seen = Value::Null;
+    for _ in 0..500 {
+        seen = s
+            .ok("ann", "code_turn_outcome", outcome(&first["turnId"]))
+            .await;
+        if seen["finished"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        (&seen["finished"], &seen["replaced"]),
+        (&json!(true), &json!(true))
+    );
+    let running = s
+        .ok("ann", "code_turn_outcome", outcome(&ack["turnId"]))
+        .await;
+    assert_eq!(running["finished"], false);
+    assert_eq!(running.get("replaced"), None);
+}
+
+#[tokio::test]
+async fn one_page_gives_the_agent_a_background_subtasks_result() {
+    let s = server().await;
+    let id = s.anns_session().await;
+    let take = json!({ "sessionId": id, "subtaskId": "call-1" });
+    let bobs = s.ok("bob", "code_subtask_notice_take", take.clone()).await;
+    assert_eq!(bobs, false);
+    for first in [true, false] {
+        let taken = s.ok("ann", "code_subtask_notice_take", take.clone()).await;
+        assert_eq!(taken, first);
     }
 }
 

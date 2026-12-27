@@ -28,6 +28,21 @@ struct SessionIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TurnOutcomeArgs {
+    session_id: String,
+    #[serde(default)]
+    turn_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NoticeTakeArgs {
+    session_id: String,
+    subtask_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NoticeFollowArgs {
     session_id: String,
     turn_id: String,
@@ -347,6 +362,24 @@ pub fn dispatch(
             let Some(code_svc) = state.code.as_ref() else {
                 return Some(err_500(state, "Code turn service is not configured"));
             };
+            let a: TurnOutcomeArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(
+                code_svc
+                    .turn_belongs_to(role.user_id(), &a.session_id)
+                    .then(|| match &a.turn_id {
+                        Some(turn_id) => code_svc.outcome_of(&a.session_id, turn_id),
+                        None => code_svc.turn_outcome(&a.session_id),
+                    })
+                    .flatten(),
+            )
+        }
+        "code_turn_live" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
             let a: SessionIdArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
@@ -354,8 +387,21 @@ pub fn dispatch(
             ok_json(
                 code_svc
                     .turn_belongs_to(role.user_id(), &a.session_id)
-                    .then(|| code_svc.turn_outcome(&a.session_id))
+                    .then(|| code_svc.turn_live(role.user_id(), &a.session_id))
                     .flatten(),
+            )
+        }
+        "code_subtask_notice_take" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: NoticeTakeArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(
+                code_svc.turn_belongs_to(role.user_id(), &a.session_id)
+                    && code_svc.take_subtask_notice(&a.session_id, &a.subtask_id),
             )
         }
         "code_subtasks_live" => {

@@ -308,7 +308,9 @@ async fn run_tool(
                 Err(refusal) => return ToolOutput::err(refusal),
             };
             let out = registry.execute(name, args, exec_ctx).await;
-            guard.after_write(&paths, before).await;
+            guard
+                .after_write(current_tool_call_id(), &paths, before)
+                .await;
             out
         }
     }

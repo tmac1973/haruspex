@@ -24,7 +24,14 @@ describe('steeringTaken', () => {
 		expect(h.steeringSent).toEqual([{ text: 'three' }]);
 	});
 
-	it('ignores steering this window never sent', () => {
+	it('shows what another page sent, in the order the turn took them', () => {
+		const h = host(['mine', 'later'], 1);
+		steeringTaken(h, 2, ['theirs', 'mine']);
+		expect(h.steeringDelivered.map((d) => d.steer.text)).toEqual(['theirs', 'mine']);
+		expect(h.steeringSent).toEqual([{ text: 'later' }]);
+	});
+
+	it('ignores steering this window never sent, when core does not say what it was', () => {
 		const h = host([], 1);
 		steeringTaken(h, 1);
 		expect(h.steeringDelivered).toEqual([]);

@@ -637,15 +637,15 @@ describe('a Code session', () => {
 
 	it('hands back steering the turn never delivered', async () => {
 		const s = await newSession('/proj');
-		turns.mockImplementationOnce(
-			answers('', {
-				stopReason: 'max_iterations',
-				undeliveredSteering: [
-					{ text: 'and lint' },
-					{ text: 'like this', images: ['data:image/png;base64,AAAA'] }
-				]
-			})
-		);
+		const undeliveredSteering = [
+			{ text: 'and lint' },
+			{ text: 'like this', images: ['data:image/png;base64,AAAA'] }
+		];
+		const ends = answers('', { stopReason: 'max_iterations', undeliveredSteering });
+		turns.mockImplementationOnce((...args) => {
+			s.steeringSent = undeliveredSteering;
+			return ends(...args);
+		});
 		await s.send('go');
 		expect(s.takeReturnedSteering()).toEqual(['and lint', 'like this']);
 		expect(s.returnedSteering).toEqual([]);

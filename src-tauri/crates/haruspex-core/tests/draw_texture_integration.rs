@@ -153,6 +153,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
                     checkpoint_at: None,
                     name_from: None,
                     spoken: None,
+                    shown: None,
                 },
                 None,
                 None,

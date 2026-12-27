@@ -2,7 +2,6 @@ import { messageText, type ChatMessage, type Usage } from '#lib/api.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
-import { computeMessageStats } from '#lib/stores/chat.svelte.ts';
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import {
 	buildWatchNotification,
@@ -13,7 +12,6 @@ import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 import { folderExists } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { attachCoreCodeTurn, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
-import { stepsToKeep, type CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { branchSeen } from '#lib/code/git.ts';
@@ -32,6 +30,7 @@ import {
 } from '#lib/stores/code/types.ts';
 import { giveBack, handBack, leaveSteering } from '#lib/stores/code/steering.ts';
 import { catchUp } from '#lib/stores/code/sync.ts';
+import { commitTurnResult } from '#lib/stores/code/turnResult.ts';
 import { takeSessionAutoFix, takeSessionNotice } from '#lib/stores/code/worktrees.ts';
 import { buildTurnCallbacks, type TurnTracking } from '#lib/stores/code/turnCallbacks.ts';
 
@@ -121,7 +120,7 @@ function steerCore(host: CodeSessionHost, message: SteeringMessage): Promise<voi
 }
 
 /** Core has taken the turn: from now on steering goes to it, the queue first. */
-function coreTurnAdmitted(host: CodeSessionHost): void {
+export function coreTurnAdmitted(host: CodeSessionHost): void {
 	host.coreTurnLive = true;
 	const queued = host.steering;
 	host.steering = [];
@@ -130,7 +129,7 @@ function coreTurnAdmitted(host: CodeSessionHost): void {
 
 /** Send the words that no turn took (`leaveSteering`), unless one runs that they can wait for. */
 export function sendUnheard(host: CodeSessionHost): void {
-	if (host.busy || host.closed) return;
+	if (host.busy || host.closed || host.followNext()) return;
 	const words = [...host.unheard, ...host.steering.filter((m) => m.spoken)].map((m) => m.text);
 	if (words.length === 0) return;
 	host.unheard = [];
@@ -195,11 +194,13 @@ export async function sendToSession(
  */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
-	if (host.subtaskNotices.length > 0) {
-		const notices = host.subtaskNotices.splice(0);
+	if (host.subtaskNotices.length > 0 && (await takeSubtaskNotices(host))) {
+		if (host.busy || host.closed) return;
+		const notices = host.subtaskNotices.splice(0).map((n) => n.text);
 		await runSessionTurn(host, { role: 'user', content: buildSubtaskNotification(notices) });
 		return;
 	}
+	if (host.busy || host.closed) return;
 	const completed = peekCompletedCodeWatches(host.id);
 	if (completed.length === 0) {
 		await flushPrEventsOn(host);
@@ -215,6 +216,28 @@ export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<
 	if (host.busy || host.closed) return;
 	consumeWatches(completed.map((w) => w.id));
 	await runSessionTurn(host, { role: 'user', content: body });
+}
+
+/**
+ * Keep the subtasks' results that this page gives the agent: every page with
+ * the session open hears of them, and the first to ask takes each. True when
+ * there are some.
+ */
+async function takeSubtaskNotices(host: CodeSessionHost): Promise<boolean> {
+	host.flushing = true;
+	try {
+		for (const notice of host.subtaskNotices) {
+			if (notice.taken) continue;
+			const mine = await rpc
+				.code_subtask_notice_take({ sessionId: host.id, subtaskId: notice.id })
+				.catch(() => true);
+			if (mine) notice.taken = true;
+			else host.subtaskNotices = host.subtaskNotices.filter((n) => n !== notice);
+		}
+	} finally {
+		host.flushing = false;
+	}
+	return host.subtaskNotices.length > 0;
 }
 
 /** Auto-fix (#1391): hand pending PR events to a turn once idle. */
@@ -404,52 +427,4 @@ function unsendTurn(
 		...imagesOf(opening),
 		...queued.flatMap((m) => m.images ?? [])
 	]);
-}
-
-function keepSteps(host: CodeSessionHost, result: CodeTurnResult, answerIndex: number): void {
-	const kept = stepsToKeep(result, host.searchSteps, answerIndex, host.messages.length - 1);
-	if (kept) host.messageSteps = { ...host.messageSteps, [kept.at]: kept.steps };
-}
-
-function commitTurnResult(
-	host: CodeSessionHost,
-	result: CodeTurnResult,
-	lastCallStats: { durationMs: number; completionTokens: number } | null,
-	startedAt: number
-): void {
-	const start = host.messages.length;
-	host.messages = [...host.messages, ...result.added];
-	const last = result.added[result.added.length - 1];
-	const answerIndex =
-		last && last.role === 'assistant' && !last.tool_calls ? start + result.added.length - 1 : -1;
-	keepSteps(host, result, answerIndex);
-	if (answerIndex >= 0) {
-		const stats =
-			result.outcome === 'complete'
-				? computeMessageStats(lastCallStats, Date.now() - startedAt)
-				: null;
-		if (stats) host.messageStats = { ...host.messageStats, [answerIndex]: stats };
-		if (result.outcome === 'complete' && result.stopReason !== 'complete') {
-			host.messageStops = { ...host.messageStops, [answerIndex]: result.stopReason };
-		}
-	}
-	if (result.outcome === 'aborted') host.lastError = 'Stopped.';
-	if (
-		result.outcome === 'aborted' ||
-		(result.outcome === 'complete' && result.stopReason !== 'complete')
-	) {
-		host.noticesHeld = true;
-	}
-	if (result.outcome === 'error') {
-		host.lastError = result.error ?? 'The turn failed.';
-		logDebug('code', 'turn failed', { id: host.id, error: host.lastError });
-	}
-	// Core hands back what it was sent and never took, without who said it.
-	const said = host.steeringSent.filter((m) => m.spoken).map((m) => m.text);
-	const undelivered = result.undeliveredSteering.map((m): SteeringMessage =>
-		said.includes(m.text) ? { ...m, spoken: true } : m
-	);
-	leaveSteering(host, [...undelivered, ...host.steering], result.outcome === 'aborted');
-	host.steering = [];
-	host.steeringSent = [];
 }

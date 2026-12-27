@@ -88,8 +88,11 @@ import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMe
 import type { CodeSteerTurnArgs } from '#lib/ipc/gen/CodeSteerTurnArgs.ts';
 import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
 import type { CodeSubtaskIdsArgs } from '#lib/ipc/gen/CodeSubtaskIdsArgs.ts';
+import type { CodeSubtaskNoticeTakeArgs } from '#lib/ipc/gen/CodeSubtaskNoticeTakeArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
+import type { CodeTurnLive } from '#lib/ipc/gen/CodeTurnLive.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
+import type { CodeTurnOutcomeArgs } from '#lib/ipc/gen/CodeTurnOutcomeArgs.ts';
 import type { CodeWriteOverflowArgs } from '#lib/ipc/gen/CodeWriteOverflowArgs.ts';
 import type { CombinedSearchStats } from '#lib/ipc/gen/CombinedSearchStats.ts';
 import type { CompanionStatus } from '#lib/ipc/gen/CompanionStatus.ts';
@@ -510,10 +513,16 @@ export const rpc = {
 	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_steer_turn, { ...args });
 	},
+	code_subtask_notice_take(args: CodeSubtaskNoticeTakeArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.code_subtask_notice_take, { ...args });
+	},
 	code_subtasks_live(args: CodeSubtaskIdsArgs): Promise<Array<string>> {
 		return callRpc<Array<string>>(IPC.code_subtasks_live, { ...args });
 	},
-	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
+	code_turn_live(args: ShellSessionIdArgs): Promise<CodeTurnLive | null> {
+		return callRpc<CodeTurnLive | null>(IPC.code_turn_live, { ...args });
+	},
+	code_turn_outcome(args: CodeTurnOutcomeArgs): Promise<CodeTurnOutcome | null> {
 		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
 	},
 	code_write_overflow(args: CodeWriteOverflowArgs): Promise<string> {
