@@ -110,10 +110,10 @@ jobs:
       # a guide page that doesn't exist.
       - name: Build the showcase's web pages
         run: node scripts/build-showcase.mjs "$RUNNER_TEMP/showcase"
-      # An externalBin nothing fetches fails the release build outright, and CI
-      # cannot see it: CI stubs every sidecar, and the build matrix only runs
-      # when a tag is cut. Checked here so the gap surfaces before the tag.
-      - name: Check sidecar release coverage
+      # An externalBin nothing fetches fails the release build, `make dev`,
+      # `make app` or dev-setup.sh outright, and CI cannot see it: CI stubs
+      # every sidecar, and the build matrix only runs when a tag is cut.
+      - name: Check sidecar coverage
         run: node scripts/check-sidecar-coverage.mjs
 
   # Vitest, split by file across runners: one runner took four to six
