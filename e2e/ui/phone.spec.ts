@@ -110,6 +110,17 @@ test('a notebook has the screen, and the list opens over it', async ({ app }) =>
 	const { width } = (await card.boundingBox())!;
 	expect(width).toBeGreaterThan(290);
 
+	// A long item wraps, so all of it can be read.
+	const item = card.getByLabel('Item');
+	await item.fill('Passports, the printed tickets and the letter from the hotel');
+	const cutOff = await item.evaluate(
+		(el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight
+	);
+	expect(cutOff).toBe(false);
+	await item.press('Enter');
+	await expect(item).toHaveCount(2);
+	await expect(item.first()).toHaveValue(/hotel$/);
+
 	await app.getByRole('button', { name: 'Show notebooks' }).tap();
 	await expect(search).toBeInViewport({ ratio: 1 });
 	expect((await card.boundingBox())!.width).toBe(width);
