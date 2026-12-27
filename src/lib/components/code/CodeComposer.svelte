@@ -227,7 +227,7 @@
 					? 'Steer the agent… (Enter queues it for its next step)'
 					: 'Ask for a change… (Enter to send, / for commands)'}></textarea>
 	{#if !blocked}
-		<ScreenCaptureButton onCapture={(url) => images.addUrls([url])} />
+		<ScreenCaptureButton onCapture={(url) => images.addUrls([url])} onFiles={images.addFiles} />
 		<MicButton
 			onTranscription={(t) => send(t)}
 			{dictation}
@@ -375,6 +375,7 @@
 
 		.send,
 		.stop {
+			min-height: 40px;
 			margin-left: auto;
 		}
 	}

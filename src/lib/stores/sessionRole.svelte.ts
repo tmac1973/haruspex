@@ -4,8 +4,10 @@
  * - On Desktop (`isTauriRuntime()`): always `owner` with zero network calls.
  * - In Remote Browser: queries `GET /api/v1/session` using the `HttpOnly`
  *   session cookie, or exchanges `?invite=<token>` via `POST /api/v1/auth/session`
- *   and strips the token from the address bar. On a server with users it
- *   signs in with a name and password (`POST /api/v1/auth/login`).
+ *   and strips the token from the address bar. A pairing link works once, and
+ *   a phone opens it again from its history or with Back: a refused one still
+ *   lets in a browser that is signed in. On a server with users it signs in
+ *   with a name and password (`POST /api/v1/auth/login`).
  */
 
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -216,11 +218,23 @@ export async function signInWithPassword(name: string, password: string): Promis
 	}
 }
 
+/** The refusal of a link's code, which nobody typed: a "token" says nothing to them. */
+function linkRefused(): SessionRoleState {
+	const { error } = roleState as { error?: string | null };
+	return signedOut(
+		error === 'Invalid token'
+			? 'This link was already used or has expired. Open a new one.'
+			: (error ?? null)
+	);
+}
+
 export async function resolveSessionRole(): Promise<SessionRoleState> {
 	if (isTauriRuntime()) {
 		roleState = WINDOW_ROLE;
 		return roleState;
 	}
+	/** The sign-in page for a link that was refused. */
+	let refused: SessionRoleState | null = null;
 	if (typeof window !== 'undefined') {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const url = new URL(window.location.href);
@@ -228,8 +242,8 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 		if (invite) {
 			url.searchParams.delete('invite');
 			window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-			await authenticateRemoteToken(invite);
-			return roleState;
+			if (await authenticateRemoteToken(invite)) return roleState;
+			refused = linkRefused();
 		}
 		const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -243,8 +257,8 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 				'',
 				url.pathname + url.search + (nextHash ? `#${nextHash}` : '')
 			);
-			await authenticateRemoteToken(pair);
-			return roleState;
+			if (await authenticateRemoteToken(pair)) return roleState;
+			refused = linkRefused();
 		}
 	}
 	try {
@@ -261,14 +275,14 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 			};
 			const error =
 				res.status === 503 && typeof body.error === 'string' && body.error ? body.error : null;
-			roleState = signedOut(error, body.passwordLogin === true);
+			roleState = refused ?? signedOut(error, body.passwordLogin === true);
 			return roleState;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
 		roleState = parseRolePayload(data);
 		return roleState;
 	} catch {
-		roleState = signedOut('Unable to reach Haruspex server.');
+		roleState = refused ?? signedOut('Unable to reach Haruspex server.');
 		return roleState;
 	}
 }

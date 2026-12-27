@@ -348,22 +348,6 @@
 		min-height: 0;
 	}
 
-	@media (max-width: 720px) {
-		.panel {
-			position: absolute;
-			inset: 0;
-			/* Above the cards and their menus, below Settings. */
-			z-index: 15;
-			box-sizing: border-box;
-			/* Over the width it has beside a notebook. */
-			min-width: 100%;
-		}
-
-		.resize-handle {
-			display: none;
-		}
-	}
-
 	.panel.file-over {
 		outline: 2px dashed var(--accent);
 		outline-offset: -6px;
@@ -537,5 +521,30 @@
 	.resize-handle:hover,
 	.resize-handle:active {
 		background: color-mix(in srgb, var(--accent) 40%, transparent);
+	}
+
+	@media (max-width: 720px) {
+		.panel {
+			position: absolute;
+			inset: 0;
+			/* Above the cards and their menus, below Settings. */
+			z-index: 15;
+			box-sizing: border-box;
+			/* Over the width it has beside a notebook. */
+			min-width: 100%;
+		}
+
+		.resize-handle {
+			display: none;
+		}
+
+		.actions :global(.mic-btn) {
+			width: 40px;
+			height: 40px;
+		}
+
+		.send {
+			min-height: 40px;
+		}
 	}
 </style>

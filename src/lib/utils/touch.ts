@@ -2,3 +2,7 @@
 export function isTouchScreen(): boolean {
 	return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 }
+
+export function isAndroid(): boolean {
+	return typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent);
+}
