@@ -61,4 +61,3 @@ It also ends when a message is over 64 KB, when two pings in a row get no answer
 
 - It keeps no sound and doesn't write down what was said, in a log or anywhere else.
 - It doesn't take the echo of its speech out of your microphone.
-- The web page for Remote control has no button for it: there, use push-to-talk (see the `voice` page).

@@ -21,6 +21,7 @@ import {
 } from '#lib/audio/conversation/controller.svelte.ts';
 import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 import type { ConversationTarget } from '#lib/audio/conversation/target.ts';
+import { isTouchScreen } from '#lib/utils/touch.ts';
 
 vi.mock('#lib/audio/conversation/controller.svelte.ts', () => ({
 	getConversation: vi.fn(() => null),
@@ -29,6 +30,7 @@ vi.mock('#lib/audio/conversation/controller.svelte.ts', () => ({
 }));
 
 vi.mock('#lib/audio/conversation/io.ts', () => ({ conversationAvailable: vi.fn(() => true) }));
+vi.mock('#lib/utils/touch.ts', () => ({ isTouchScreen: vi.fn(() => false) }));
 
 // The real capture module drives Tauri IPC; MicButton only needs the
 // status getter and the start / stop / cancel actions.
@@ -59,6 +61,8 @@ beforeEach(() => {
 	vi.mocked(getPendingPhrases).mockReturnValue(0);
 	vi.mocked(getConversation).mockReturnValue(null);
 	vi.mocked(conversationAvailable).mockReturnValue(true);
+	vi.mocked(constantListeningAvailable).mockReturnValue(true);
+	vi.mocked(isTouchScreen).mockReturnValue(false);
 });
 
 function renderMic(onTranscription = vi.fn()) {
@@ -229,7 +233,7 @@ describe('MicButton conversation', () => {
 		expect(conversation!.title).toBe("Conversation works with this computer's sessions.");
 	});
 
-	it('is not in the menu of a page that can hold none, such as a browser', async () => {
+	it('is not in the menu of a page that can hold none', async () => {
 		vi.mocked(conversationAvailable).mockReturnValue(false);
 		expect((await menuOf(renderChat({ elsewhere: true }))).conversation).toBeNull();
 		cleanup();
@@ -238,6 +242,55 @@ describe('MicButton conversation', () => {
 		expect(listening).not.toBeNull();
 		expect(conversation).toBeNull();
 		expect(button.title).toBe('Hold to talk (or hold F2) · right-click for constant listening');
+	});
+
+	it('is alone in the menu in a browser, which has no constant listening', async () => {
+		vi.mocked(constantListeningAvailable).mockReturnValue(false);
+		const button = renderChat();
+		expect(button.title).toBe('Hold to talk (or hold F2) · right-click for a conversation');
+		const { listening, conversation } = await menuOf(button);
+		expect(listening).toBeNull();
+		expect(conversation!.disabled).toBe(false);
+	});
+
+	describe('on a touch screen, which can’t right-click', () => {
+		const arrow = () =>
+			screen.queryByRole<HTMLButtonElement>('button', { name: 'More ways to talk' });
+		const mic = { onTranscription: vi.fn(), surface: 'chat' as const, contextKey: 'a' };
+
+		beforeEach(() => {
+			vi.mocked(constantListeningAvailable).mockReturnValue(false);
+			vi.mocked(isTouchScreen).mockReturnValue(true);
+		});
+
+		it('starts from the menu that an arrow opens', async () => {
+			render(MicButton, { props: { ...mic, conversationTarget } });
+			await fireEvent.click(arrow()!);
+			expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(1);
+			await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Conversation/ }));
+			expect(startConversation).toHaveBeenCalledWith(conversationTarget);
+			expect(startVoiceCapture).not.toHaveBeenCalled();
+			expect(screen.queryByRole('menu')).toBeNull();
+		});
+
+		it('closes the menu with a tap elsewhere', async () => {
+			render(MicButton, { props: { ...mic, conversationTarget } });
+			await fireEvent.click(arrow()!);
+			expect(screen.queryByRole('menu')).not.toBeNull();
+			await fireEvent.click(document.body);
+			expect(screen.queryByRole('menu')).toBeNull();
+		});
+
+		it('has no arrow where the menu would be empty', () => {
+			render(MicButton, { props: mic });
+			expect(arrow()).toBeNull();
+		});
+
+		it('has one that does nothing beside a mic that another chat uses', () => {
+			talking();
+			render(MicButton, { props: { ...mic, contextKey: 'b', conversationTarget } });
+			expect(arrow()!.disabled).toBe(true);
+		});
 	});
 
 	it('is disabled during constant listening', async () => {

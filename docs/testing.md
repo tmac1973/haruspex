@@ -76,6 +76,9 @@ real-app spec (below).
   aborted and listed in the test's annotations.
 - **From a spec:** `window.__e2e.mock(cmd, value)` changes one command's
   answer, and `window.__e2e.calls` lists the calls made.
+- **As a browser on Remote control:** `test.use({ runs: 'browser' })` leaves
+  Tauri out and answers the same table over the web API. `window.__e2e.tell()`
+  sends the page a core event.
 
 **Screenshots** (`e2e/ui/visual.spec.ts`, tagged `@visual`) are compared only
 inside the pinned Playwright image, because fonts and rendering differ between

@@ -8,12 +8,20 @@ a phone.
 
 ## Files touched
 - `src/lib/audio/conversation/browserIo.ts` and test: `ConversationIo` over the socket.
-- `src/lib/audio/conversation/voiceWorklet.js`: capture and playback processors, in plain JavaScript.
+- `src/lib/audio/conversation/browserSound.ts`: the page's microphone, speakers and `AudioContext`.
+- `src/lib/audio/conversation/voiceWorklet.js` and test: one processor for capture and playback, in
+  plain JavaScript. Two would post through two ports, which have no order between them, and step 2
+  needs one.
+- `src/lib/audio/conversation/showingDownload.ts`: what `desktopIo.ts` did for a model's download,
+  now for both.
 - `src/lib/audio/conversation/io.ts`: pick the browser's when not in Tauri.
 - `src/lib/audio/conversation/controller.svelte.ts` and test: the email remark, and an open prompt
   after a reconnect.
-- `src/lib/components/MicButton.svelte` and test: the menu on touch screens.
-- `src/lib/e2e/`, `e2e/ui/conversation.spec.ts`: a fake socket and a spoken exchange.
+- `src/lib/components/MicButton.svelte` and test, `src/lib/utils/touch.ts`: the menu on touch screens.
+  `ChatView.svelte`: room for the arrow among the chat's small buttons.
+- `src/lib/e2e/`, `e2e/ui/fixtures.ts`, `src/routes/+layout.svelte`: a page that runs as a browser.
+  `e2e/ui/conversation-browser.spec.ts`: a fake socket and a spoken exchange. It is a file of its own,
+  because the fake microphone is an option of the whole browser.
 - `docs/guide/conversation.md`, `docs/guide/voice.md` ("Talk from a browser") and the showcase card.
   `remote-control.md` and `server-users.md` are full, and need no change.
 
@@ -21,7 +29,7 @@ a phone.
 1. Ask for the mic with `echoCancellation`, `noiseSuppression` and `autoGainControl` on and one
    channel. If `track.getSettings().echoCancellation` isn't true, tell the engine to take turns
    from the start with `start { takeTurns: true }`.
-2. The worklet resamples the mic to 16 kHz and posts 20 ms frames. Another plays 24 kHz audio by
+2. The worklet resamples the mic to 16 kHz and posts 20 ms frames. It also plays 24 kHz audio by
    utterance id, with `pause`, `resume`, `clear` and `end`, and reports `played`, with `done: true`
    only for an id that has ended and that it played to its last sample. When an id goes on after a pause, it reports `played` again. When
    its sound stops, `silent` goes out in order with the mic frames. Its `latencyMs` is
@@ -39,7 +47,7 @@ a phone.
 5. Before connecting, and before each retry, ask `/api/v1/voice/ready`; when it isn't, stop and show
    its reason. A request that gets no answer counts as a failed try. A socket that closes without
    one of phase 15's codes dropped: retry after 1, 2 and 5 s, then stop with "The connection to
-   Haruspex was lost." A retry sends `takeTurns: true` when the old socket had changed to it,
+   Haruspex was lost." Until then the sign says "Reconnecting…". A retry sends `takeTurns: true` when the old socket had changed to it,
    without a second notice, and restores `hold`. If an utterance had opened and neither its
    `Utterance` nor its `Dismissed` had come, or the drop was found by 45 s of silence from the host,
    say "I lost the connection for a moment. If you said something, please say it again.", but not
@@ -58,7 +66,8 @@ a phone.
    - After `Stopped`, a close is expected: don't retry. When the mic's track ends, stop with "The
      microphone or speakers were disconnected."
 7. Hold a screen wake lock while it is on. A phone that locks or changes app stops the
-   microphone: stop the conversation then and say so when the page is back.
+   microphone: stop the conversation then and say so when the page is back. On a computer it goes on
+   while another tab is in front.
 8. Touch: with `(pointer: coarse)` a small arrow beside the mic opens the menu, since iOS sends no
    right-click. It has **Conversation** only; constant listening still needs the desktop app.
 9. Guest chat doesn't get the item.

@@ -117,8 +117,11 @@ export interface PromptTalkHooks {
 	trust(): string | null;
 	/** The user's words wait to open a turn. */
 	starting(): boolean;
-	/** Say something of the conversation's own, and name it. */
-	say(text: string): number;
+	/**
+	 * Say something of the conversation's own, and name it. `passing`: it only
+	 * leads to an answer, so it isn't said again after a lost connection.
+	 */
+	say(text: string, passing?: boolean): number;
 	/** Drop everything that is being said, or waits to be. */
 	hush(): void;
 	/** Nothing is being said, nobody speaks, and it may speak now. */
@@ -203,6 +206,12 @@ export class PromptTalk {
 		if (!talk?.begun) return;
 		if (this.saying.size > 0) this.hooks.hush();
 		this.restart(talk);
+	}
+
+	/** The voice has lost all that it was given, so what is asked counts as not read yet. */
+	afresh(): void {
+		this.saying.clear();
+		if (this.talk) this.talk = newTalk(this.talk.ask);
 	}
 
 	/** How things stand, for words that begin now. */
@@ -472,7 +481,7 @@ export class PromptTalk {
 	}
 
 	private tell(text: string): number {
-		const id = this.hooks.say(text);
+		const id = this.hooks.say(text, true);
 		this.saying.add(id);
 		return id;
 	}

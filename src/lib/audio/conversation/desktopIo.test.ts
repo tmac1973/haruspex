@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IoEvent } from '#lib/audio/conversation/io.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
 
 type Handler = (e: { payload: unknown }) => void;
@@ -61,7 +62,7 @@ function gate<T>() {
 	return { wait, open, refuse };
 }
 
-let events: ConversationEvent[];
+let events: IoEvent[];
 let downloading: boolean[];
 const begin = (io = desktopIo()) => ({
 	io,

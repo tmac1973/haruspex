@@ -9,8 +9,12 @@
  *
  * Tests reach in through `window.__e2e`: the calls made so far, and `mock()`
  * to replace one command's answer for the rest of the page's life.
+ *
+ * With `window.__e2eRuns` set to `browser`, the page is one on Remote control:
+ * the same table answers its web API, and there is no Tauri.
  */
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { JOBS_DB } from '#lib/e2e/jobsDb.ts';
 import { CODE_DB } from '#lib/e2e/codeDb.ts';
 import { HOME_DB } from '#lib/e2e/homeDb.ts';
@@ -19,16 +23,21 @@ import { NOTEBOOKS_DB } from '#lib/e2e/notebooksDb.ts';
 
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown;
+type Answer = (cmd: string, args: unknown) => unknown;
 
 interface E2eHooks {
 	calls: { cmd: string; args: Args }[];
 	/** Answer `cmd` with `value` from now on. */
 	mock: (cmd: string, value: unknown) => void;
+	/** Send a browser page a core event. */
+	tell: (event: CoreEvent) => void;
 }
 
 declare global {
 	interface Window {
 		__e2e?: E2eHooks;
+		/** Set by a test before the page loads; the window when it isn't. */
+		__e2eRuns?: 'window' | 'browser';
 	}
 }
 
@@ -154,6 +163,11 @@ const TABLE: Record<string, Handler> = {
 
 	// Chat: persistence is write-only here, and the queue admits at once.
 	db_create_conversation: none,
+	// Core takes a browser's turn; the test says what comes of it (`tell`).
+	chat_send_turn: (a) => {
+		const { conversationId } = (a as { req: { conversationId: string } }).req;
+		return { conversationId, turnId: 'turn-1' };
+	},
 	conversation_memory_cursor: none,
 	db_rename_conversation: none,
 	conversation_set_working_dir: none,
@@ -359,6 +373,7 @@ const TABLE: Record<string, Handler> = {
 
 	// Jobs: an in-memory database, so a job made in a test can be run.
 	...JOBS_DB,
+	jobs_list_active: empty,
 	...HOME_DB,
 	...EMAIL_DB,
 	...NOTEBOOKS_DB,
@@ -416,28 +431,68 @@ const TABLE: Record<string, Handler> = {
 	]
 };
 
-export function installMocks(): void {
-	const calls: E2eHooks['calls'] = [];
-	const overrides = new Map<string, unknown>();
+/** The window's `invoke`, answered by `answer`. */
+function installWindow(answer: Answer): void {
 	mockWindows('main');
 	// The flag the real runtime sets; code that picks IPC over `fetch` when
 	// it is inside Tauri reads it (the ComfyUI client does).
 	(globalThis as { isTauri?: boolean }).isTauri = true;
-	mockIPC(
-		(cmd, args) => {
-			calls.push({ cmd, args: args as Args });
-			if (overrides.has(cmd)) return overrides.get(cmd);
-			const handler = TABLE[cmd];
-			if (!handler) {
-				const message = `e2e: no mock for IPC command "${cmd}" (src/lib/e2e/installMocks.ts)`;
-				// Logged as well as thrown: app code often catches IPC errors and
-				// carries on, and the fixture fails the test on this line.
-				console.error(message);
-				throw new Error(message);
-			}
-			return handler(args as Args);
-		},
-		{ shouldMockEvents: true }
-	);
-	window.__e2e = { calls, mock: (cmd, value) => overrides.set(cmd, value) };
+	mockIPC(answer, { shouldMockEvents: true });
+}
+
+/** The web API that Remote control serves, as far as the flows use it. */
+function installHost(answer: Answer): E2eHooks['tell'] {
+	const { fetch } = window;
+	const streams = new Set<EventTarget>();
+	let seq = 0;
+	window.fetch = async (input, init) => {
+		const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
+		if (pathname === '/api/v1/session') return Response.json({ role: 'owner' });
+		if (pathname === '/api/v1/voice/ready') return Response.json({ ready: true, reason: null });
+		const [, cmd] = /^\/api\/v1\/rpc\/(\w+)$/.exec(pathname) ?? [];
+		if (!cmd) return fetch(input, init);
+		try {
+			const result = await answer(cmd, JSON.parse(String(init?.body ?? '{}')));
+			return Response.json(result ?? null);
+		} catch (e) {
+			return Response.json({ error: String(e) }, { status: 500 });
+		}
+	};
+	window.EventSource = class extends EventTarget {
+		constructor() {
+			super();
+			streams.add(this);
+		}
+		close() {
+			streams.delete(this);
+		}
+	} as unknown as typeof EventSource;
+	return (event) => {
+		const data = JSON.stringify({ seq: ++seq, event });
+		for (const stream of streams) stream.dispatchEvent(new MessageEvent('core-event', { data }));
+	};
+}
+
+export function installMocks(): void {
+	const calls: E2eHooks['calls'] = [];
+	const overrides = new Map<string, unknown>();
+	const answer: Answer = (cmd, args) => {
+		calls.push({ cmd, args: args as Args });
+		if (overrides.has(cmd)) return overrides.get(cmd);
+		const handler = TABLE[cmd];
+		if (!handler) {
+			const message = `e2e: no mock for IPC command "${cmd}" (src/lib/e2e/installMocks.ts)`;
+			// Logged as well as thrown: app code often catches IPC errors and
+			// carries on, and the fixture fails the test on this line.
+			console.error(message);
+			throw new Error(message);
+		}
+		return handler(args as Args);
+	};
+	let tell: E2eHooks['tell'] = () => {
+		throw new Error('e2e: only a browser page has a stream of core events');
+	};
+	if (window.__e2eRuns === 'browser') tell = installHost(answer);
+	else installWindow(answer);
+	window.__e2e = { calls, mock: (cmd, value) => overrides.set(cmd, value), tell };
 }

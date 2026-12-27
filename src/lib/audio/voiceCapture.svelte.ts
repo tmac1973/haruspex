@@ -424,7 +424,7 @@ function hearBrowserRecording(): Promise<Heard> {
 }
 
 /** The browser's refusal, in words: "Permission denied" says little. */
-function micMessage(e: unknown): string {
+export function micMessage(e: unknown): string {
 	if (e instanceof DOMException && e.name === 'NotAllowedError') {
 		return "the browser wasn't allowed to use the microphone. Allow it in the site's settings.";
 	}

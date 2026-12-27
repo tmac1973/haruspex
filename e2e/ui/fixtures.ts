@@ -35,10 +35,16 @@ export const SEEDED_SETTINGS = {
  * A page with the settings seeded before the app loads, and a check after
  * each test that nothing called an IPC command the mock table lacks.
  */
-export const test = base.extend<{ app: Page; settings: Record<string, unknown> }>({
+export const test = base.extend<{
+	app: Page;
+	settings: Record<string, unknown>;
+	runs: 'window' | 'browser';
+}>({
 	/** Settings merged over SEEDED_SETTINGS for one test, with `test.use`. */
 	settings: [{}, { option: true }],
-	app: async ({ page, settings }, use) => {
+	/** The app's own window, or a browser on Remote control. */
+	runs: ['window', { option: true }],
+	app: async ({ page, settings, runs }, use) => {
 		const missing: string[] = [];
 		page.on('console', (m) => {
 			const hit = /e2e: no mock for IPC command "([^"]+)"/.exec(m.text());
@@ -58,14 +64,15 @@ export const test = base.extend<{ app: Page; settings: Record<string, unknown> }
 			return route.abort('blockedbyclient');
 		});
 		await page.addInitScript(
-			(settings) => {
+			({ settings, runs }) => {
+				window.__e2eRuns = runs;
 				if (!sessionStorage.getItem('e2e-seeded')) {
 					localStorage.clear();
 					localStorage.setItem('haruspex-settings', JSON.stringify(settings));
 					sessionStorage.setItem('e2e-seeded', '1');
 				}
 			},
-			{ ...SEEDED_SETTINGS, ...settings }
+			{ settings: { ...SEEDED_SETTINGS, ...settings }, runs }
 		);
 		await page.goto('/');
 		await use(page);

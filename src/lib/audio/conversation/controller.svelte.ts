@@ -5,7 +5,7 @@
  */
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { conversationIo, type ConversationIo } from '#lib/audio/conversation/io.ts';
+import { conversationIo, type ConversationIo, type IoEvent } from '#lib/audio/conversation/io.ts';
 import { KeptSpeech } from '#lib/audio/conversation/keptSpeech.ts';
 import { readPhrase } from '#lib/audio/conversation/phrases.ts';
 import { openAsks, screenNeeded, trustPrompt } from '#lib/audio/conversation/prompts.ts';
@@ -22,7 +22,9 @@ import {
 	tellNotice
 } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
+import type { CoreToolStepUpdate } from '#lib/stores/chat/coreTurnAwait.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { copyText } from '#lib/utils/copyText.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -49,6 +51,9 @@ const STOPPED = 'Stopped.';
 const WAITING = "Okay, I'll wait.";
 const HERE = "I'm here.";
 const FAILED = 'Something went wrong. The details are on screen.';
+const RECONNECTED =
+	'I lost the connection for a moment. If you said something, please say it again.';
+const EMAIL_WAITS = 'The email is waiting in Haruspex on your computer.';
 /** A question, also one in quotes. */
 const ASKS = /\?["'”’)]*$/;
 /** So many phrases in a row that couldn't be written down turn it off. */
@@ -70,8 +75,11 @@ type Utterance = Extract<ConversationEvent, { type: 'Utterance' }>;
 /** Something that was given to the voice. */
 interface Saying {
 	text: string;
-	/** A sentence of a reply, and not the conversation's own words. */
-	reply: boolean;
+	/**
+	 * A sentence of a reply, or the conversation's own words. Those in `passing`
+	 * are worth nothing later, so a lost connection drops them.
+	 */
+	kind: 'reply' | 'own' | 'passing';
 }
 
 export class Conversation {
@@ -84,6 +92,10 @@ export class Conversation {
 	paused = $state(false);
 	/** The speakers echo too much to be talked over. */
 	takingTurns = $state(false);
+	/** The connection to the engine was lost, and there is no other yet. */
+	private offline = $state(false);
+	/** Something that the user said may have been lost with it. */
+	private lostWords = false;
 
 	/** By the engine's `seq`. */
 	private readonly phrases = new SvelteMap<number, Phrase>();
@@ -130,7 +142,7 @@ export class Conversation {
 		mayTell: () => this.mayTell(),
 		waitsForAnswer: () => this.steering !== null && this.writing,
 		needsScreen: () => screenNeeded(this.target),
-		tell: (text) => void this.say(text)
+		tell: (text) => void this.say(text, 'passing')
 	});
 
 	/** What the turn asks its user. */
@@ -138,9 +150,9 @@ export class Conversation {
 		asks: () => openAsks(this.target),
 		trust: () => (['shell', 'code'].includes(this.target.surface) ? trustPrompt() : null),
 		starting: () => this.fresh && this.awaited && this.target.busy(),
-		say: (text) => this.say(text),
+		say: (text, passing) => this.say(text, passing ? 'passing' : 'own'),
 		hush: () => this.hush(),
-		free: () => this.phase === 'on' && this.quiet() && !this.held && !this.paused,
+		free: () => this.phase === 'on' && this.maySpeak(),
 		held: () => this.held,
 		readsAll: () => getSettings().conversationReadAll,
 		// What the reply has said so far often explains what is asked.
@@ -180,6 +192,7 @@ export class Conversation {
 
 	get activity(): ConversationActivity {
 		if (this.phase !== 'on') return this.phase;
+		if (this.offline) return 'starting';
 		const phrases = [...this.phrases.values()];
 		if (phrases.some((p) => p.speaking)) return 'hearing';
 		if (this.unsaid.size > 0) return 'speaking';
@@ -190,6 +203,7 @@ export class Conversation {
 	/** What it is doing, in words for the user. */
 	get state(): string {
 		if (this.downloading) return 'Downloading…';
+		if (this.offline) return 'Reconnecting…';
 		if (this.held) return 'On hold while audio plays';
 		if (this.paused) return "Paused. Say “I'm back”.";
 		return IN_WORDS[this.activity];
@@ -216,7 +230,10 @@ export class Conversation {
 				// that core has when a model call starts is in that call.
 				if (this.steering?.accepted) this.steered();
 			},
-			step: (step) => this.updates.step(step),
+			step: (step) => {
+				this.updates.step(step);
+				this.tellOfEmail(step);
+			},
 			steered: () => {
 				this.turnBegins();
 				this.steered();
@@ -234,7 +251,7 @@ export class Conversation {
 			// It was turned off meanwhile: that isn't a failure.
 			if (this.phase === 'off') return;
 			this.stop();
-			showToast(errMessage(e), { kind: 'error' });
+			tellEnd(errMessage(e));
 			return;
 		}
 		if (this.phase === 'off') return;
@@ -284,7 +301,7 @@ export class Conversation {
 		if (this.phase === 'on') this.io.hold(on);
 	}
 
-	private onEvent(event: ConversationEvent): void {
+	private onEvent(event: IoEvent): void {
 		if (this.phase === 'off') return;
 		this.handle(event);
 		this.lookAtPrompts();
@@ -297,11 +314,17 @@ export class Conversation {
 		else this.prompts.refresh();
 	}
 
-	private handle(event: ConversationEvent): void {
+	private handle(event: IoEvent): void {
 		switch (event.type) {
 			case 'Started':
 				this.phase = 'on';
+				if (this.offline) this.goesOnline();
 				return;
+			case 'Lost':
+				return this.goesOffline(event.late);
+			case 'Ended':
+				this.stop();
+				return tellEnd(event.why);
 			case 'UserSpeaking':
 				return this.userSpeaks(event.seq, event.speaking);
 			case 'Utterance': {
@@ -351,6 +374,29 @@ export class Conversation {
 					showToast("Haruspex can't speak now. The answer is on screen.", { kind: 'error' });
 				}
 				return;
+		}
+	}
+
+	/** The engine is gone, and with it what it was hearing. */
+	private goesOffline(late: boolean): void {
+		this.offline = true;
+		this.lostWords ||= late || this.phrases.size > 0;
+		this.phrases.clear();
+		this.held = false;
+	}
+
+	/** Another engine listens, which has yet to say what the one before didn't. */
+	private goesOnline(): void {
+		this.offline = false;
+		if (isPagePlaying()) this.io.hold(true);
+		this.prompts.afresh();
+		const left = [...this.unsaid];
+		const told = left.some(([, { text }]) => text === RECONNECTED);
+		if (this.lostWords && !told) this.say(RECONNECTED);
+		this.lostWords = false;
+		for (const [id, { text, kind }] of left) {
+			if (kind === 'passing' || this.paused) this.ended(id);
+			else this.io.say(id, text);
 		}
 	}
 
@@ -455,7 +501,7 @@ export class Conversation {
 
 	/** All that the reply still had to say. */
 	private takeRest(): string[] {
-		const unsaid = [...this.unsaid.values()].filter((s) => s.reply).map((s) => s.text);
+		const unsaid = [...this.unsaid.values()].filter((s) => s.kind === 'reply').map((s) => s.text);
 		const kept = [...this.kept.take(true), ...this.kept.release()];
 		const rest = [...unsaid, ...kept, ...(this.feed?.takeRest() ?? [])];
 		return rest.filter((text) => text !== REST_ON_SCREEN);
@@ -471,7 +517,7 @@ export class Conversation {
 	/** "Hold on": a turn that runs goes on, and what it says is kept. */
 	private pause(): void {
 		const unsaid = [...this.unsaid.values()];
-		this.kept.cut(unsaid.filter((s) => s.reply).map((s) => s.text));
+		this.kept.cut(unsaid.filter((s) => s.kind === 'reply').map((s) => s.text));
 		if (unsaid.some((s) => s.text === FAILED)) this.kept.fail();
 		this.hush();
 		this.say(WAITING);
@@ -493,7 +539,7 @@ export class Conversation {
 	/** "Read the rest", also after "stop". False when there is nothing more to say. */
 	private readOn(interrupted: boolean): boolean {
 		const more = this.speaks() && (this.kept.any || this.feed?.holdsBack);
-		const speaking = interrupted && [...this.unsaid.values()].some((s) => s.reply);
+		const speaking = interrupted && [...this.unsaid.values()].some((s) => s.kind === 'reply');
 		if (!more && !speaking && this.cutOff.length === 0) return false;
 		if (interrupted) this.io.resume();
 		for (const text of this.cutOff.splice(0)) this.sayNow(text);
@@ -557,10 +603,10 @@ export class Conversation {
 
 	// What Haruspex says.
 
-	private say(text: string, reply = false): number {
+	private say(text: string, kind: Saying['kind'] = 'own'): number {
 		const id = ++this.lastId;
 		if (this.phase !== 'on' || this.paused) return id;
-		this.unsaid.set(id, { text, reply });
+		this.unsaid.set(id, { text, kind });
 		for (const [seq, phrase] of this.phrases) {
 			this.phrases.set(seq, { ...phrase, overSpeech: true });
 		}
@@ -577,7 +623,7 @@ export class Conversation {
 
 	private sayNow(text: string): void {
 		this.updates.answered();
-		this.say(text, true);
+		this.say(text, 'reply');
 	}
 
 	/** What the reply says now is for the user's ears. */
@@ -591,10 +637,21 @@ export class Conversation {
 		return this.unsaid.size === 0 && this.phrases.size === 0;
 	}
 
+	/** Nothing is in the way of something new to say. */
+	private maySpeak(): boolean {
+		return this.quiet() && !this.held && !this.paused && !this.offline;
+	}
+
 	/** Now is the time for a remark or an update, if one is due. */
 	private mayTell(): boolean {
-		if (!this.quiet() || this.held || this.paused || this.prompts.waiting) return false;
+		if (!this.maySpeak() || this.prompts.waiting) return false;
 		return this.awaited && this.isOurs() && this.target.busy();
+	}
+
+	/** An email to look over opens in the window, which a browser's user may not see. */
+	private tellOfEmail({ toolName, status }: CoreToolStepUpdate): void {
+		if (isTauriRuntime() || toolName !== 'email_compose' || status !== 'running') return;
+		if (this.awaited && this.speaks()) this.sayReply(EMAIL_WAITS);
 	}
 
 	/** A prompt is answered or gone, so the reply goes on. */
@@ -709,6 +766,12 @@ export class Conversation {
 		this.lost = false;
 		this.sayReply(ON_SCREEN);
 	}
+}
+
+/** Say why it ended, once the page is seen: a toast is gone after some seconds. */
+function tellEnd(why: string): void {
+	if (!document.hidden) return showToast(why, { kind: 'error' });
+	document.addEventListener('visibilitychange', () => tellEnd(why), { once: true });
 }
 
 // The one conversation of this page.

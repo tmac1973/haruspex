@@ -21,6 +21,7 @@
 	} from '#lib/audio/conversation/controller.svelte.ts';
 	import { conversationAvailable } from '#lib/audio/conversation/io.ts';
 	import { ELSEWHERE, type ConversationTarget } from '#lib/audio/conversation/target.ts';
+	import { isTouchScreen } from '#lib/utils/touch.ts';
 
 	interface Props {
 		onTranscription: (text: string) => void;
@@ -135,12 +136,18 @@
 	/** The menu has the item, also where it can't be used. */
 	const talkShown = $derived(talkable || (elsewhere && conversationAvailable()));
 
+	const hasMenu = $derived(listenable || talkShown);
+	/** A finger can't right-click, so there an arrow opens the menu. */
+	const touch = isTouchScreen();
+
 	// Right-click menu: constant listening and conversations, in place of the webview's own.
 	let menu = $state<{ x: number; y: number } | null>(null);
 
 	function openMenu(e: MouseEvent) {
-		if (!listenable && !talkShown) return;
+		if (!hasMenu) return;
 		e.preventDefault();
+		// Or the window's handler closes it at once.
+		e.stopPropagation();
 		menu = { x: e.clientX, y: e.clientY };
 	}
 
@@ -197,6 +204,11 @@
 		if (isListeningOwner(ownerToken)) void stopListening();
 	});
 
+	/** What its menu has to start, in words. */
+	const offers = $derived(
+		[listenable && 'constant listening', talkable && 'a conversation'].filter(Boolean).join(' or ')
+	);
+
 	const title = $derived(
 		conversation
 			? `Conversation in “${conversation.target.label()}”: ${conversation.state} · click to ${conversation.clickSilences ? 'silence it' : 'turn it off'}`
@@ -212,9 +224,7 @@
 								? 'Release to send'
 								: processing
 									? 'Transcribing...'
-									: listenable
-										? `Hold to talk (or hold F2) · right-click for constant listening${talkable ? ' or a conversation' : ''}`
-										: 'Hold to talk (or hold F2)'
+									: `Hold to talk (or hold F2)${offers ? ` · right-click for ${offers}` : ''}`
 	);
 </script>
 
@@ -265,6 +275,28 @@
 			<span class="pending-ring" aria-label="Transcribing"></span>
 		{/if}
 	</button>
+	{#if touch && hasMenu}
+		<button
+			class="more"
+			aria-label="More ways to talk"
+			aria-haspopup="menu"
+			aria-expanded={menu !== null}
+			disabled={taken}
+			onclick={openMenu}
+		>
+			<svg
+				width="12"
+				height="12"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="3"
+				aria-hidden="true"
+			>
+				<path d="M5 15l7-7 7 7"></path>
+			</svg>
+		</button>
+	{/if}
 	{#if menu}
 		<div class="context-menu" role="menu" {@attach placeMenu}>
 			{#if listenable}
@@ -316,6 +348,25 @@
 		justify-content: center;
 		flex-shrink: 0;
 		transition: all 0.15s;
+	}
+
+	/* Wider than it looks, for a finger. */
+	.more {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 40px;
+		margin-left: -8px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-secondary);
+		cursor: pointer;
+	}
+
+	.more:disabled {
+		opacity: 0.4;
 	}
 
 	.mic-btn:hover:not(:disabled) {
@@ -440,6 +491,13 @@
 	.context-menu button:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	@media (pointer: coarse) {
+		.context-menu button {
+			padding: 12px 16px;
+			font-size: 0.95rem;
+		}
 	}
 
 	.check {
