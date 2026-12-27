@@ -41,7 +41,7 @@
 </div>
 
 <style>
-	/* Bottom left: the toasts own the bottom right. */
+	/* Bottom left: the composers' buttons are at the bottom right. */
 	.lean-notice {
 		position: fixed;
 		left: 16px;

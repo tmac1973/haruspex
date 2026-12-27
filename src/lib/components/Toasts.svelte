@@ -41,13 +41,23 @@
 </div>
 
 <style>
+	/* Top centre: every composer's microphone and Send are at the bottom, and
+	   the header's middle is empty. A tall stack scrolls before it gets there.
+	   The padding leaves room for the shadows, which scrolling would clip. */
 	.toasts {
 		position: fixed;
-		right: 16px;
-		bottom: 16px;
+		inset: 0 0 auto;
 		z-index: 1100;
+		box-sizing: border-box;
+		width: fit-content;
+		max-width: 440px;
+		max-height: 60vh;
+		margin-inline: auto;
+		padding: 6px 16px 20px;
+		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
+		align-items: center;
 		gap: 8px;
 		/* The container is always mounted (live region); don't let it eat
 		   clicks aimed at the page underneath. */
@@ -56,17 +66,19 @@
 
 	.toast {
 		pointer-events: auto;
+		flex: none;
+		box-sizing: border-box;
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-width: 240px;
-		max-width: 380px;
+		min-width: 268px;
+		max-width: 100%;
 		padding: 10px 12px;
 		background: var(--bg-primary);
 		border: 1px solid var(--border);
 		border-left: 3px solid var(--accent);
 		border-radius: 8px;
-		box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 		font-size: 0.85rem;
 		color: var(--text-primary);
 		animation: toast-in 0.18s ease-out;
@@ -79,7 +91,8 @@
 	.toast.error {
 		border-color: var(--error-border);
 		border-left-color: var(--error-text);
-		background: var(--error-bg);
+		/* --error-bg is see-through, and there is text underneath. */
+		background: linear-gradient(var(--error-bg), var(--error-bg)) var(--bg-primary);
 		color: var(--error-text);
 	}
 
@@ -124,7 +137,7 @@
 	@keyframes toast-in {
 		from {
 			opacity: 0;
-			transform: translateY(8px);
+			transform: translateY(-8px);
 		}
 		to {
 			opacity: 1;
