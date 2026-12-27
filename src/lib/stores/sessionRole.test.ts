@@ -241,6 +241,41 @@ describe('sessionRole store', () => {
 		expect(window.location.search).toBe('');
 	});
 
+	describe('a link that was already used', () => {
+		const refusal = () => new Response(JSON.stringify({ error: 'Invalid token' }), { status: 401 });
+
+		beforeEach(() => {
+			__setTransportRuntimeForTest('browser');
+			window.history.replaceState({}, '', '/#pair=used');
+		});
+
+		it('still lets in a browser that is signed in', async () => {
+			const fetchMock = vi
+				.fn()
+				.mockResolvedValueOnce(refusal())
+				.mockResolvedValueOnce(new Response(JSON.stringify({ role: 'owner', device_id: 'phone' })));
+			globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+			expect(await resolveSessionRole()).toMatchObject({ status: 'owner', deviceId: 'phone' });
+			expect(fetchMock.mock.calls.map(([url]) => url as string)).toEqual([
+				'/api/v1/auth/session',
+				'/api/v1/session'
+			]);
+			expect(window.location.hash).toBe('');
+		});
+
+		it('says so to one that isn’t', async () => {
+			globalThis.fetch = vi
+				.fn()
+				.mockResolvedValueOnce(refusal())
+				.mockResolvedValueOnce(new Response(null, { status: 401 })) as unknown as typeof fetch;
+			expect(await resolveSessionRole()).toMatchObject({
+				status: 'unauthenticated',
+				error: 'This link was already used or has expired. Open a new one.'
+			});
+		});
+	});
+
 	it('reads a guest-chat guest, and starts its next chat', async () => {
 		__setTransportRuntimeForTest('browser');
 		window.history.replaceState({}, '', '/');

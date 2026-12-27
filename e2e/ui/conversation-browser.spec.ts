@@ -167,6 +167,43 @@ test('a lost connection comes back, and one that another page took does not', as
 	expect(host.sockets).toHaveLength(2);
 });
 
+test.describe('on Android, where the speakers start after the microphone', () => {
+	test.use({
+		userAgent:
+			'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36'
+	});
+
+	test('an answer still sounds', async ({ app }) => {
+		await app.evaluate(() => {
+			const order: string[] = [];
+			const { mediaDevices } = navigator;
+			const ask = mediaDevices.getUserMedia.bind(mediaDevices);
+			mediaDevices.getUserMedia = async (want) => {
+				const stream = await ask(want);
+				order.push('microphone');
+				return stream;
+			};
+			window.AudioContext = class extends AudioContext {
+				constructor() {
+					super();
+					order.push('speakers');
+				}
+			};
+			(window as never as { order: string[] }).order = order;
+		});
+		await app.keyboard.press('Control+Shift+F2');
+		await expect(talk(app)).toContainText('Listening');
+		host.speaks(7, 0.3);
+		await expect
+			.poll(() => host.of('played'))
+			.toContainEqual({ type: 'played', id: 7, done: true });
+		expect(await app.evaluate(() => (window as never as { order: string[] }).order)).toEqual([
+			'microphone',
+			'speakers'
+		]);
+	});
+});
+
 test.describe('on a touch screen', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 700 } });
 

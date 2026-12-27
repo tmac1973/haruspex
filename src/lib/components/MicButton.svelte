@@ -369,6 +369,12 @@
 		opacity: 0.4;
 	}
 
+	@media (max-width: 720px) {
+		.more {
+			width: 40px;
+		}
+	}
+
 	.mic-btn:hover:not(:disabled) {
 		color: var(--text-primary);
 		border-color: var(--text-secondary);

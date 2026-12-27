@@ -397,4 +397,23 @@
 		color: var(--text-secondary);
 		font-variant-numeric: tabular-nums;
 	}
+
+	/* A phone: large enough for a finger. */
+	@media (max-width: 720px) {
+		.message-footer {
+			flex-wrap: wrap;
+			gap: 0 4px;
+		}
+
+		.message-footer :global(button) {
+			min-width: 40px;
+			min-height: 40px;
+			justify-content: center;
+		}
+
+		/* No pointer hovers there to bring them up. */
+		.user-footer {
+			opacity: 1;
+		}
+	}
 </style>

@@ -1,5 +1,5 @@
 /** Remote control on a phone: what a finger needs is on the screen. */
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, callsOf } from './fixtures';
 
 /** As high as Chrome's address bar on Android. */
@@ -46,6 +46,107 @@ test('the chat box and its buttons are on the screen', async ({ app }) => {
 	]) {
 		await expect(button).toBeInViewport({ ratio: 1 });
 	}
+});
+
+/** The buttons in `within` that a finger would miss. */
+const tooSmall = (within: Locator) =>
+	within.getByRole('button').evaluateAll((buttons) =>
+		buttons
+			.map((b) => ({
+				name: b.getAttribute('aria-label') ?? b.title,
+				box: b.getBoundingClientRect()
+			}))
+			.filter(({ box }) => box.width > 0 && (box.width < 40 || box.height < 40))
+			.map(({ name, box }) => `${name}: ${box.width} x ${box.height}`)
+	);
+
+test('the buttons under a message are on show and large enough for a finger', async ({ app }) => {
+	await tab(app, 'Chat').tap();
+	await app.getByPlaceholder(/^Type a message/).fill('How do whales sing?');
+	await app.getByRole('button', { name: 'Send', exact: true }).tap();
+	await expect.poll(async () => (await callsOf(app, 'chat_send_turn')).length).toBe(1);
+	const [sent] = await callsOf(app, 'chat_send_turn');
+	const id = (sent as { req: { conversationId: string } }).req.conversationId;
+	const saved = { id, title: 'Whales', created_at: 1, updated_at: 1 };
+	const message = (n: number, role: string, content: string) => ({
+		id: n,
+		conversation_id: id,
+		role,
+		content,
+		tool_calls: null,
+		tool_call_id: null,
+		created_at: 1,
+		sort_order: n,
+		steps: null
+	});
+	await app.evaluate(
+		({ list, chat, id }) => {
+			window.__e2e!.mock('db_list_conversations', list);
+			window.__e2e!.mock('db_get_conversation', chat);
+			window.__e2e!.tell({ type: 'turnComplete', session_id: id, turn_id: 'turn-1' } as never);
+		},
+		{
+			list: [{ ...saved, unread: false, working_dir: null }],
+			chat: {
+				...saved,
+				messages: [message(1, 'user', 'How do whales sing?'), message(2, 'assistant', 'With air.')]
+			},
+			id
+		}
+	);
+	await expect(app.getByText('With air.')).toBeVisible();
+	const footers = app.locator('.message-footer');
+	await expect(footers).toHaveCount(2);
+	for (const footer of await footers.all()) {
+		await expect(footer).toHaveCSS('opacity', '1');
+		expect(await footer.getByRole('button').count()).toBeGreaterThan(0);
+		expect(await tooSmall(footer)).toEqual([]);
+	}
+});
+
+test('the buttons under a message box are large enough for a finger', async ({ app }) => {
+	await tab(app, 'Chat').tap();
+	const chat = app.locator('.input-row');
+	await expect(chat.getByRole('button', { name: 'Print conversation' })).toBeInViewport({
+		ratio: 1
+	});
+	expect(await tooSmall(chat)).toEqual([]);
+
+	await tab(app, 'Code').tap();
+	await app.getByRole('button', { name: 'New session', exact: true }).tap();
+	await app.getByRole('button', { name: 'Start session' }).tap();
+	const code = app.locator('footer.composer').filter({ visible: true });
+	await expect(code).toBeVisible();
+	expect(await tooSmall(code)).toEqual([]);
+
+	await tab(app, 'Shell').tap();
+	await app.getByRole('button', { name: 'Open assistant sidebar' }).tap();
+	const shell = app.locator('.composer').filter({ visible: true });
+	await expect(shell).toBeVisible();
+	expect(await tooSmall(shell)).toEqual([]);
+
+	await newNotebook(app, 'Trip');
+	await app.getByTitle('Ask about this notebook').tap();
+	const notebook = app.getByRole('complementary', { name: 'Notebook chat' }).locator('.actions');
+	await expect(notebook).toBeVisible();
+	expect(await tooSmall(notebook)).toEqual([]);
+});
+
+test('a picture from the phone goes with a message', async ({ app }) => {
+	await tab(app, 'Chat').tap();
+	const choosing = app.waitForEvent('filechooser');
+	await app.locator('.input-row').getByRole('button', { name: 'Attach pictures' }).tap();
+	const chooser = await choosing;
+	expect(chooser.isMultiple()).toBe(true);
+	await chooser.setFiles({
+		name: 'photo.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+			'base64'
+		)
+	});
+	await expect(app.getByRole('img', { name: 'attachment' })).toBeVisible();
 });
 
 test('the list of chats opens over the chat, and closes once one is picked', async ({ app }) => {

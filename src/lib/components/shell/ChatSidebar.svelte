@@ -624,6 +624,7 @@
 			</button>
 			<ScreenCaptureButton
 				onCapture={sendCapture}
+				onFiles={pendingImages.addFiles}
 				disabled={submitting}
 				title="Send a screenshot to the assistant. With text in the box, that is sent with it."
 				label="Send a screenshot"
@@ -1122,6 +1123,7 @@
 
 		.composer .send,
 		.composer .cancel {
+			min-height: 40px;
 			margin-left: auto;
 		}
 

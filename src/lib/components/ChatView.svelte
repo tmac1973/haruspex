@@ -849,7 +849,10 @@
 				{/if}
 				<div class="tool-grid">
 					{#if can.screenCapture}
-						<ScreenCaptureButton onCapture={(url) => pendingImages.addUrls([url])} />
+						<ScreenCaptureButton
+							onCapture={(url) => pendingImages.addUrls([url])}
+							onFiles={pendingImages.addFiles}
+						/>
 					{/if}
 					<!-- Lean mode has no Shell tab to open it in, nor a server's non-admin. -->
 					{#if !getLiveSettings().leanMode && can.openInShell && mayUseShell()}
@@ -1489,26 +1492,6 @@
 		height: 28px;
 	}
 
-	/* A phone: the text gets a row of its own, above the buttons. */
-	@media (max-width: 720px) {
-		.input-row {
-			flex-wrap: wrap;
-		}
-
-		.input-row textarea {
-			box-sizing: border-box;
-			flex: 1 0 100%;
-		}
-
-		.input-row textarea::placeholder {
-			white-space: nowrap;
-		}
-
-		.send-btn {
-			margin-left: auto;
-		}
-	}
-
 	/* The arrow beside the mic on a touch screen. */
 	.tool-grid :global(.more) {
 		height: 28px;
@@ -1522,6 +1505,53 @@
 	.tool-grid :global(.spinner) {
 		width: 12px;
 		height: 12px;
+	}
+
+	/* A phone: the text gets a row of its own, above the buttons, which are
+	   large enough for a finger and fill as many rows as they need. */
+	@media (max-width: 720px) {
+		.input-row {
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+
+		.input-row textarea {
+			box-sizing: border-box;
+			flex: 1 0 100%;
+		}
+
+		.input-row textarea::placeholder {
+			white-space: nowrap;
+		}
+
+		.tool-grid {
+			display: contents;
+		}
+
+		.tool-grid > button,
+		.tool-grid :global(.capture-btn),
+		.tool-grid :global(.mic-btn) {
+			width: 40px;
+			height: 40px;
+		}
+
+		.tool-grid :global(.more) {
+			height: 40px;
+		}
+
+		.tool-grid :global(svg) {
+			width: 18px;
+			height: 18px;
+		}
+
+		.send-btn {
+			margin-left: auto;
+		}
+
+		.send-btn,
+		.stop-btn {
+			min-height: 40px;
+		}
 	}
 
 	.open-shell-btn,

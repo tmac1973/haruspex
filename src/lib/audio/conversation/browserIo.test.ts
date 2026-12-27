@@ -220,6 +220,18 @@ describe('starting in a browser', () => {
 		expect(device.contexts.map((c) => c.state)).toEqual(['running']);
 	});
 
+	it('waits for the microphone with it on Android, where only then it has the call’s volume', async () => {
+		vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (Linux; Android 10; K)' });
+		let allow = () => {};
+		device.asks = new Promise<void>((r) => (allow = r));
+		await begin();
+		expect(device.contexts).toEqual([]);
+		allow();
+		await settle();
+		expect(device.tracks).toHaveLength(1);
+		expect(device.contexts.map((c) => c.state)).toEqual(['running']);
+	});
+
 	it('takes turns when the browser doesn’t take the echo out', async () => {
 		device.takesEchoOut = false;
 		await begin();

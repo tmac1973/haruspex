@@ -437,6 +437,22 @@
 			max-width: 85%;
 			box-shadow: 4px 0 16px rgba(0, 0, 0, 0.2);
 		}
+
+		/* A finger needs more than the arrow: the whole strip opens the list. */
+		.sidebar.collapsed {
+			position: relative;
+		}
+
+		.sidebar.collapsed .collapse-btn::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+		}
+
+		.sidebar:not(.collapsed) .collapse-btn {
+			min-width: 40px;
+			min-height: 40px;
+		}
 	}
 	.sidebar-header {
 		display: flex;
