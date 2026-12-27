@@ -159,7 +159,7 @@
 		if (!message) return true;
 		docs = [];
 		if (peer) void peer.send(message).then((taken) => taken || putBack([message]));
-		else if (chat.busy) void steerNotebookChat(notebookId, message);
+		else if (chat.busy || checkpoint) void steerNotebookChat(notebookId, message);
 		else void sendNotebookChat(notebookId, message);
 		return true;
 	}

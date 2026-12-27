@@ -272,6 +272,11 @@ function trySteerRunningChat(
 	{ spoken = false, interrupts = false }: SendOptions
 ): Promise<boolean> | null {
 	const running = id ? runs.get(id) : undefined;
+	if (running?.checkpoint && !running.busy) {
+		// Another page's turn, or this one's from before a reload, waits for this.
+		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		return Promise.resolve(true);
+	}
 	if (!running?.busy || !id) return null;
 	running.spoken = spoken;
 	if (running.generating && running.checkpoint) {

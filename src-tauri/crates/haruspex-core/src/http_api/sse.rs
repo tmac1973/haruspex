@@ -8,6 +8,7 @@
 //! A stream ends when the server stops or its access does ([`StreamAccess`]);
 //! a browser then connects again, and is refused if it may no longer.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -15,8 +16,9 @@ use futures_util::stream::Stream;
 use tokio::sync::watch;
 
 use crate::access::AccessWatch;
-use crate::events::{CoreEvent, EventBus, EventReceiver};
+use crate::events::{CoreEvent, EventBus, EventReceiver, SequencedEvent};
 use crate::http_api::auth::Role;
+use crate::http_api::web_interaction::WebInteractionDelegate;
 
 /// True if `event`, stamped with `user` (the user whose work it is), is
 /// permitted to be delivered to a client with `role`.
@@ -82,10 +84,13 @@ pub struct StreamAccess {
 
 /// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
 /// `resync` event unless the client's `last_event_id` is the current sequence of
-/// this run of Haruspex. `db` checks whether `CoreEvent::ShellOutput`/`ShellExit`
-/// may be streamed. The stream ends when `access` does.
+/// this run of Haruspex. Then come the step-limit questions of `asking` that
+/// still wait: whoever they were asked may be gone. `db` checks whether
+/// `CoreEvent::ShellOutput`/`ShellExit` may be streamed. The stream ends when
+/// `access` does.
 pub fn event_stream(
     bus: EventBus,
+    asking: &WebInteractionDelegate,
     role: Role,
     last_event_id: Option<&str>,
     db: Option<std::sync::Arc<crate::db::InstanceDb>>,
@@ -109,8 +114,24 @@ pub fn event_stream(
             .data(r#"{"type":"ready"}"#)
     };
 
+    let mut first = VecDeque::from([first]);
+    // Read after `subscribe`, so that none asked meanwhile is missed: a client
+    // may get one twice, with the same prompt id.
+    for (user_id, event) in asking.open_checkpoints() {
+        if event_visible_to(&event, user_id.as_deref(), &role) {
+            first.push_back(core_event(
+                &bus,
+                &SequencedEvent {
+                    seq: current,
+                    event,
+                    user_id,
+                },
+            ));
+        }
+    }
+
     let stream = async_stream(Streaming {
-        first: Some(first),
+        first,
         rx,
         bus,
         role,
@@ -120,10 +141,23 @@ pub fn event_stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// `next` as the stream sends it.
+fn core_event(bus: &EventBus, next: &SequencedEvent) -> Event {
+    let name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
+        "resync"
+    } else {
+        "core-event"
+    };
+    Event::default()
+        .event(name)
+        .id(bus.event_id(next.seq))
+        .data(serde_json::to_string(next).unwrap_or_else(|_| "{}".into()))
+}
+
 /// An open stream's state between events.
 struct Streaming {
-    /// `ready` or `resync`, until it is sent.
-    first: Option<Event>,
+    /// `ready` or `resync`, and the open questions, until they are sent.
+    first: VecDeque<Event>,
     rx: EventReceiver,
     bus: EventBus,
     role: Role,
@@ -158,7 +192,7 @@ fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::InstanceDb>>) -> b
 
 fn async_stream(state: Streaming) -> impl Stream<Item = Result<Event, Infallible>> {
     futures_util::stream::unfold(state, |mut s| async move {
-        if let Some(first) = s.first.take() {
+        if let Some(first) = s.first.pop_front() {
             return Some((Ok(first), s));
         }
         loop {
@@ -189,17 +223,7 @@ fn async_stream(state: Streaming) -> impl Stream<Item = Result<Event, Infallible
             {
                 continue;
             }
-            let ev_name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
-                "resync"
-            } else {
-                "core-event"
-            };
-            let data = serde_json::to_string(&next).unwrap_or_else(|_| "{}".into());
-            let ev = Event::default()
-                .event(ev_name)
-                .id(s.bus.event_id(next.seq))
-                .data(data);
-            return Some((Ok(ev), s));
+            return Some((Ok(core_event(&s.bus, &next)), s));
         }
     })
 }
@@ -207,6 +231,8 @@ fn async_stream(state: Streaming) -> impl Stream<Item = Result<Event, Infallible
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::{CheckpointRequest, InteractionDelegate};
+    use axum::response::IntoResponse;
 
     #[test]
     fn a_background_task_reaches_the_owner_and_no_guest() {
@@ -245,6 +271,57 @@ mod tests {
         // The desktop's owner, and a server's own token, are no one in
         // particular and get everything.
         assert!(event_visible_to(&turn, Some("bob"), &Role::owner_all()));
+    }
+
+    /// All that a stream says before its first new event, to `user`.
+    async fn said_first(bus: &EventBus, asking: &WebInteractionDelegate, user: &str) -> String {
+        let role = Role::Owner {
+            scopes: crate::http_api::auth::OwnerScopes::ALL,
+            device_id: None,
+            user_id: Some(user.into()),
+        };
+        // The server is stopping, so the stream ends there.
+        let (_stop, stopping) = watch::channel(true);
+        let access = StreamAccess {
+            watch: AccessWatch::start(),
+            token: None,
+            role_now: Box::new(|| None),
+            stopping: Some(stopping),
+        };
+        let stream = event_stream(bus.clone(), asking, role, None, None, access);
+        let body = axum::body::to_bytes(stream.into_response().into_body(), usize::MAX);
+        String::from_utf8(body.await.unwrap().to_vec()).unwrap()
+    }
+
+    /// The page that was asked may have been closed or reloaded.
+    #[tokio::test]
+    async fn a_page_that_connects_hears_of_its_users_open_step_limit() {
+        let bus = EventBus::new(16);
+        let web = WebInteractionDelegate::new(bus.clone());
+        let anns = web.for_user(Some("ann"));
+        let request = CheckpointRequest {
+            session_id: "conv-1".into(),
+            turn_id: "turn-1".into(),
+            kind: "step_limit".into(),
+            steps_taken: 15,
+            step_budget: Some(15),
+            step_increment: Some(15),
+            reason: None,
+            detail: None,
+        };
+        tokio::spawn(async move { anns.request_checkpoint(request, Default::default()).await });
+        while web.open_checkpoints().is_empty() {
+            tokio::task::yield_now().await;
+        }
+
+        let ann = said_first(&bus, &web, "ann").await;
+        assert!(ann.starts_with("event: ready"), "{ann}");
+        assert!(ann.contains("event: core-event"), "{ann}");
+        assert!(ann.contains(r#""kind":"request_checkpoint""#), "{ann}");
+        assert!(ann.contains(r#""turnId":"turn-1""#), "{ann}");
+        let bob = said_first(&bus, &web, "bob").await;
+        assert!(bob.starts_with("event: ready"), "{bob}");
+        assert!(!bob.contains("request_checkpoint"), "{bob}");
     }
 
     #[test]

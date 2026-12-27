@@ -18,7 +18,12 @@ import { rpc } from '#lib/ipc/rpc.ts';
 import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
-import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
+import {
+	CheckpointGate,
+	registerCheckpointPlace,
+	registerSessionCheckpointHandler
+} from '#lib/agent/checkpointGate.ts';
+import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -212,15 +217,16 @@ export async function steerNotebookChat(
 ): Promise<boolean> {
 	if (!text.trim()) return false;
 	const s = state(notebookId);
-	if (!s.busy && (await sendNotebookChat(notebookId, text, { spoken }))) return true;
-	// Not sent: another message got in first, or the chat couldn't be read.
-	if (!s.busy) return false;
-	s.spoken = spoken;
 	if (s.checkpoint) {
+		s.spoken = spoken;
 		s.messages = [...s.messages, { role: 'user', content: text }];
 		resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text } });
 		return true;
 	}
+	if (!s.busy && (await sendNotebookChat(notebookId, text, { spoken }))) return true;
+	// Not sent: another message got in first, or the chat couldn't be read.
+	if (!s.busy) return false;
+	s.spoken = spoken;
 	const waiting: NotebookChatMessage = { role: 'user', content: text, waiting: true };
 	s.messages = [...s.messages, spoken ? { ...waiting, spoken } : waiting];
 	if (!(await begun.get(notebookId))) return true;
@@ -353,6 +359,38 @@ function passOnWaiting(s: ChatState, notebookId: string, end: TurnEnd): void {
 	const words = next.map((m) => m.content).join('\n\n');
 	void sendNotebookChat(notebookId, words, { spoken: next.some((m) => m.spoken) });
 }
+
+/** The notebook whose chat `sessionId` is. */
+const notebookOf = (sessionId: string): string | null =>
+	sessionId.startsWith('notebook-') ? sessionId.slice('notebook-'.length) : null;
+
+/**
+ * The step limit of a turn that another page sent, or this one before it was
+ * reloaded, is asked in the notebook's chat. Browsers only, as in Chat
+ * (`liveSync.ts`).
+ */
+registerCheckpointPlace((sessionId) => {
+	const id = notebookOf(sessionId);
+	if (id === null || isTauriRuntime()) return null;
+	return (event, withdrawn) => {
+		state(id);
+		return gateFor(id).prompt(event, withdrawn);
+	};
+});
+
+/** Show the answer of such a turn, once core has saved it. */
+registerCoreEventListener((event) => {
+	if (event.type !== 'turnComplete' || isTauriRuntime()) return;
+	const id = notebookOf(event.session_id);
+	const s = id === null ? undefined : chats[id];
+	if (!s?.loaded || s.busy) return;
+	void answerSaved(event.session_id, event.turn_id)
+		.then(() => dbLoadMessages(event.session_id))
+		.then((saved) => {
+			if (!s.busy) s.messages = visibleMessages(saved);
+		})
+		.catch((e: unknown) => console.warn('notebook chat: not read again:', errMessage(e)));
+});
 
 /** Resolve an active mid-turn checkpoint on a notebook's chat turn. */
 export function resolveNotebookCheckpoint(notebookId: string, decision: CheckpointDecision): void {

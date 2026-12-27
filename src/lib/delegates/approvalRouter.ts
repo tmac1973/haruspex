@@ -307,7 +307,7 @@ export async function routeCoreCheckpoint(
 					stepBudget: typeof payload.stepBudget === 'number' ? payload.stepBudget : stepsTaken,
 					stepIncrement: typeof payload.stepIncrement === 'number' ? payload.stepIncrement : 10
 				};
-	const decision = await promptSessionCheckpoint(sessionId, event, signal);
+	const decision = await promptSessionCheckpoint(sessionId, event, signal, str(payload, 'turnId'));
 	if (decision.action === 'wrap_up') return { action: 'wrap_up' };
 	const pictures = decision.steering?.images ?? [];
 	const said = {

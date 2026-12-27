@@ -285,6 +285,8 @@ pub enum FileConflictDecision {
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointRequest {
     pub session_id: String,
+    /// Says whose turn it is too: a chat's and a Code session's ids look alike.
+    pub turn_id: String,
     /// `"step_limit"` or `"stuck"`.
     pub kind: String,
     pub steps_taken: u32,

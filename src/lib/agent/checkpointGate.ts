@@ -96,15 +96,50 @@ export function registerSessionCheckpointHandler(
 }
 
 /**
+ * Where a tab asks at the checkpoint of a turn that another page runs, or ran
+ * until it was closed; null for a turn that isn't the tab's.
+ */
+export type CheckpointPlace = (
+	sessionId: string,
+	turnId: string
+) => SessionCheckpointHandler | null;
+const checkpointPlaces = new Set<CheckpointPlace>();
+
+export function registerCheckpointPlace(place: CheckpointPlace): void {
+	checkpointPlaces.add(place);
+}
+
+/** Whether the session's turn runs, or is followed, in this page. */
+export function hasSessionCheckpointHandler(sessionId: string): boolean {
+	return sessionCheckpointHandlers.has(sessionId);
+}
+
+/** What asks at the session's checkpoints in this page: its turn here, or else its tab. */
+function handlerFor(sessionId: string, turnId: string): SessionCheckpointHandler | null {
+	const own = sessionCheckpointHandlers.get(sessionId);
+	if (own) return own;
+	for (const place of checkpointPlaces) {
+		const handler = place(sessionId, turnId);
+		if (handler) return handler;
+	}
+	return null;
+}
+
+export function canAskCheckpoint(sessionId: string, turnId: string): boolean {
+	return handlerFor(sessionId, turnId) !== null;
+}
+
+/**
  * Prompt the active session's registered checkpoint handler, or wrap up if
  * none. The prompt comes down when `withdrawn` aborts.
  */
 export async function promptSessionCheckpoint(
 	sessionId: string,
 	event: CheckpointEvent,
-	withdrawn?: AbortSignal
+	withdrawn?: AbortSignal,
+	turnId = ''
 ): Promise<CheckpointDecision> {
-	const handler = sessionCheckpointHandlers.get(sessionId);
+	const handler = handlerFor(sessionId, turnId);
 	if (!handler) return { action: 'wrap_up' };
 	return handler(event, withdrawn);
 }

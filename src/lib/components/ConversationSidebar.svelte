@@ -213,6 +213,7 @@
 		if (run.queuedForStartup) return { kind: 'queued', title: 'Waiting for the model to start' };
 		if (run.waitingForSlot) return { kind: 'queued', title: 'Waiting for another turn to finish' };
 		if (run.generating || run.compacting) return { kind: 'running', title: 'Working' };
+		if (run.checkpoint) return { kind: 'asking', title: 'Waiting for you' };
 		if (conv.unread) return { kind: 'unread', title: 'Finished while you were elsewhere' };
 		return null;
 	}
@@ -542,6 +543,10 @@
 	.mark.queued {
 		border: 1.5px solid var(--warning);
 		box-sizing: border-box;
+	}
+
+	.mark.asking {
+		background: var(--warning);
 	}
 
 	.mark.unread {
