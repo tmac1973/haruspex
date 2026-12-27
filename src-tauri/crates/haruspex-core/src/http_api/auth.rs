@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::net_auth::token_matches;
 
 /// Custom header required on cookie- or trusted-peer-authenticated requests
-/// (except `GET /api/v1/media/*` and `GET /api/v1/events`) to prevent CSRF.
+/// (except `GET` of `/api/v1/media/*`, `/api/v1/events` and `/api/v1/voice`) to
+/// prevent CSRF.
 pub const CSRF_HEADER: &str = "x-haruspex";
 
 const THROTTLE_WINDOW: Duration = Duration::from_secs(60);
@@ -608,8 +609,9 @@ impl AuthConfig {
     }
 
     /// Authenticate with explicit control over whether `X-Haruspex: 1` is required
-    /// on cookie/trusted-peer requests (`false` only for `GET /api/v1/media/*` and
-    /// `GET /api/v1/events`, where browsers cannot attach custom headers).
+    /// on cookie/trusted-peer requests (`false` only for `GET /api/v1/media/*`,
+    /// `GET /api/v1/events` and `GET /api/v1/voice`, where browsers cannot attach
+    /// custom headers).
     pub fn authenticate_request_opts(
         &self,
         headers: &HeaderMap,

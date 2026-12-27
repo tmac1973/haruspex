@@ -71,10 +71,12 @@ preset-only model. One running server spoke two voices in turn, with first sound
    one ends, so it uses no memory otherwise.
 5. One server speaks every caller's voice. Each request names its voice with `voice_url`, which
    takes only web addresses, so `VoiceFiles` serves the voice files in use on 127.0.0.1, at a random
-   port, under a random path and a name that is the file's SHA-256. Pocket TTS keeps what it fetches
-   under its home folder: give it one of ours, `<models>/voice/pocket/home`, made new at each start and
-   deleted when it stops. A fixed place, so what a crash leaves there goes at the next start.
-   `MALLOC_ARENA_MAX=2` (added in phase 14) keeps glibc from holding on to over 1 GB.
+   port, under a random path. Each conversation's voice has a name of its own there. It was the file's
+   SHA-256 until phase 15, but two conversations that began to speak in one voice at once then made
+   the server fetch one file twice, and it answered both with an error. Pocket TTS keeps what it
+   fetches under its home folder: give it one of ours, `<models>/voice/pocket/home`, made new at each
+   start and deleted when it stops. A fixed place, so what a crash leaves there goes at the next
+   start. `MALLOC_ARENA_MAX=2` (added in phase 14) keeps glibc from holding on to over 1 GB.
 6. `stream(text, on)`: `POST /tts` as a form with `text` and `voice_url`; skip the 44-byte WAV
    header; 16-bit to `f32` at 24 kHz. Dropping the request stops the synthesis, which is how `hush`
    cancels it. It makes one sentence at a time, about 20 times faster than it is spoken, so two

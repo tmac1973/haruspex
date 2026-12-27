@@ -6,7 +6,7 @@
 use super::super::echo::{self, Cleaned};
 use super::super::segmenter::FRAME;
 use super::super::speech::SampleSink;
-use super::super::test_room::{self, SECOND};
+use super::super::test_room::{self, loudness, recognise, SECOND};
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1472,41 +1472,6 @@ impl RealRoom {
     fn hear(&mut self, samples: Vec<f32>) {
         self.heard += samples.len();
         self.room.give(Input::Mic(Block { samples, lost: 0 }));
-    }
-}
-
-/// How loud each frame is.
-fn loudness(samples: &[f32]) -> Vec<f32> {
-    let frames = samples.as_chunks::<FRAME>().0.iter();
-    frames.map(|f| power(f).sqrt()).collect()
-}
-
-/// Which of the clips a WAV holds, by the ups and downs of its loudness, and
-/// whether anything is missing from it. Over speech the canceller mutes the
-/// first 60 to 270 ms of a voice, so what is missing there doesn't count.
-fn recognise(wav: &[u8]) -> String {
-    const MUTED: usize = 20;
-    let heard = loudness(&test_room::samples(wav));
-    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
-    let like = |(words, clip, _): (&'static str, &[u8], bool)| {
-        let clip = loudness(&test_room::samples(clip));
-        // The clip's own quiet at its end may be missing.
-        let clip = &clip[..clip.len() - 12];
-        let compare = |part: &[f32]| {
-            let alike = dot(part, clip) / (dot(part, part) * dot(clip, clip)).sqrt();
-            let gain = (dot(part, part) / dot(clip, clip)).sqrt();
-            let said = clip.iter().zip(part).filter(|(c, _)| **c > 0.01);
-            let missing = said.skip(MUTED).filter(|(c, p)| **p < *c * gain / 4.0);
-            (alike, missing.count())
-        };
-        let best = heard.windows(clip.len()).map(compare);
-        let (alike, missing) = best.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
-        (alike, missing, words)
-    };
-    let scores = test_room::CLIPS.map(like);
-    match scores.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap() {
-        (alike, 0, words) if *alike > 0.85 => (*words).into(),
-        _ => format!("unknown: {scores:?}"),
     }
 }
 

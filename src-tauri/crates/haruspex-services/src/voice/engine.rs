@@ -18,7 +18,7 @@ use super::speech::{Made, Speaker, SpeechOutput, Synthesize, Task, SPEECH_RATE};
 use super::turn::{TurnJudge, FINISHED};
 use super::Detector;
 use crate::server_util::BoxFuture;
-use crate::wav::wav_from_pcm16;
+use crate::wav::{pcm16, wav_from_pcm16};
 use log::{info, warn};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -190,6 +190,13 @@ impl RoomAudio {
     /// then, speech counts as audible.
     pub fn speech_stopped(&self, latency_ms: i32) {
         self.send(Input::SpeechStopped { latency_ms });
+    }
+
+    /// Whether the last of the microphone's audio was taken, and so all before
+    /// it is dealt with.
+    #[cfg(test)]
+    pub fn mic_is_taken(&self) -> bool {
+        self.mic.waiting.load(Ordering::Relaxed) == 0
     }
 
     fn send(&self, input: Input) {
@@ -1004,10 +1011,7 @@ impl Utterance {
 
 /// 16 kHz samples as a 16-bit WAV.
 fn wav(samples: &[f32]) -> Vec<u8> {
-    let bytes = samples
-        .iter()
-        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    wav_from_pcm16(&bytes.collect::<Vec<_>>(), RATE)
+    wav_from_pcm16(&pcm16(samples), RATE)
 }
 
 #[cfg(test)]

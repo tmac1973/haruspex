@@ -74,7 +74,9 @@ pub enum SpeechModel {
 }
 
 /// Where a recording comes from: whisper hears this computer's microphone on
-/// voice input's own server, and a browser's on the video tools'.
+/// voice input's own server, and a browser's on the video tools'. A browser's
+/// conversation is heard as `Here`: only that server leaves silence alone, and
+/// the video tools would wait for theirs until the conversation is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mic {
     Here,

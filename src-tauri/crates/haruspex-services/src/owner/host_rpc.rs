@@ -287,6 +287,12 @@ struct VoiceTranscribeUpload {
     language: String,
 }
 
+/// Settings → Audio → Conversation voice.
+#[derive(Deserialize)]
+struct PocketDownload {
+    voice: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LinksCheck {
@@ -521,6 +527,12 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voice_add_upload", HostRpcAccess::Drive),
     // Push-to-talk from a browser: its recording, as text.
     ("voice_transcribe_upload", HostRpcAccess::Drive),
+    // Settings → Audio → Conversation voice, with the caller's own voices.
+    // Kyutai's cloning model is too big for an upload: an administrator puts
+    // it in place (docs/server.md).
+    ("pocket_tts_status", HostRpcAccess::Read),
+    ("pocket_tts_download", HostRpcAccess::Drive),
+    ("pocket_tts_voice_copy", HostRpcAccess::Drive),
     // Notebooks → ⋯ → Check links: through Settings → Network's proxy as
     // stored, never one the browser names.
     ("notebook_links_check", HostRpcAccess::Drive),
@@ -1197,6 +1209,26 @@ async fn call(
             .await;
             let _ = std::fs::remove_file(&path);
             to_json(heard?)
+        }
+        "pocket_tts_status" => {
+            let models_dir = e.models().models_dir();
+            to_json(crate::pocket_tts::status(models_dir, &voices_root()?))
+        }
+        "pocket_tts_download" => {
+            let a: PocketDownload = parse(args)?;
+            e.models().set_proxy(stored_proxy(db)).await;
+            let progress = e.progress();
+            crate::pocket_tts::download(e.models(), &*progress, &voices_root()?, &a.voice)
+                .await
+                .and_then(to_json)
+        }
+        "pocket_tts_voice_copy" => {
+            let a: VoiceId = parse(args)?;
+            e.models().set_proxy(stored_proxy(db)).await;
+            let (progress, sidecars) = (e.progress(), e.media_host().sidecars);
+            crate::pocket_tts::copy_voice(e.models(), &*progress, &sidecars, &voices_root()?, &a.id)
+                .await
+                .map(|()| Value::Null)
         }
         "notebook_links_check" => {
             let a: LinksCheck = parse(args)?;

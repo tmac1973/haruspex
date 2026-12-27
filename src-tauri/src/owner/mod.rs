@@ -9,7 +9,7 @@ pub mod host_rpc;
 pub use haruspex_services::owner::api::*;
 #[cfg(test)]
 pub use haruspex_services::owner::pairing;
-pub use haruspex_services::owner::{clients, identity, media, server, speech, tls, trust};
+pub use haruspex_services::owner::{clients, identity, media, server, speech, tls, trust, voice};
 use media::DataMedia;
 
 use std::collections::HashSet;
@@ -168,6 +168,9 @@ impl OwnerHost for AppOwnerHost {
             host: crate::sidecar_util::sidecar_host(app),
             data_dir: crate::app_paths::data_dir(app).ok(),
         }))
+        .with_voice(Arc::new(voice::EngineVoice::new(Arc::new(
+            host_rpc::AppEnv(app.clone()),
+        ))))
         .with_secure_cookies(true);
         if let Some(spa) = unified_spa(app) {
             state = state.with_spa_assets(spa);

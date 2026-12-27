@@ -154,6 +154,27 @@ Example output:
 
 Read more: remote-control-api-settings, remote-control-api
 
+## Talk with your own page or script
+
+A page on a wall tablet, or a script on a small computer with a microphone, can use Haruspex to hear and to speak. Ask first whether it can, then open the WebSocket `/api/v1/voice`: the microphone's sound goes up, and what was said and the speech come down.
+
+Tab: a script on this or another computer
+Required settings: Settings → Remote control → Add a device… → Token for a script, with Drive; Settings → Audio
+
+Prompt:
+
+> curl --cacert haruspex.pem -H "Authorization: Bearer $TOKEN" https://desktop:8788/api/v1/voice/ready
+
+Example output:
+
+```json
+{ "ready": true, "reason": null }
+```
+
+When it can't, `reason` says why.
+
+Read more: remote-control-api-voice, remote-control-api
+
 ## Add an MCP server from another computer's browser
 
 Open Settings → MCP servers on the Remote control page and add a server from the catalog, pasting its token if setup asks. It installs and runs on the main computer, so its tools are there for every turn.

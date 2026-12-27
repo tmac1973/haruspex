@@ -19,6 +19,12 @@ pub fn wav_header(sample_rate: u32, data_len: u32) -> [u8; 44] {
     h
 }
 
+/// Samples as 16-bit little-endian PCM.
+pub fn pcm16(samples: &[f32]) -> Vec<u8> {
+    let sample = |s: &f32| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes();
+    samples.iter().flat_map(sample).collect()
+}
+
 /// 16-bit mono PCM bytes as a WAV file.
 pub fn wav_from_pcm16(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
     let mut wav = Vec::with_capacity(44 + pcm.len());

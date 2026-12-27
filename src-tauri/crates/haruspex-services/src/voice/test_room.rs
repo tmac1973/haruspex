@@ -2,6 +2,8 @@
 //! microphone.
 
 use super::echo::RATE;
+use super::segmenter::FRAME;
+use super::self_echo::power;
 
 pub const SECOND: usize = RATE as usize;
 
@@ -131,4 +133,39 @@ pub fn samples(wav: &[u8]) -> Vec<f32> {
     let (pairs, _) = wav[44..].as_chunks::<2>();
     let sample = |pair: &[u8; 2]| f32::from(i16::from_le_bytes(*pair)) / 32768.0;
     pairs.iter().map(sample).collect()
+}
+
+/// How loud each frame is.
+pub fn loudness(samples: &[f32]) -> Vec<f32> {
+    let frames = samples.as_chunks::<FRAME>().0.iter();
+    frames.map(|f| power(f).sqrt()).collect()
+}
+
+/// Which of the clips a WAV holds, by the ups and downs of its loudness, and
+/// whether anything is missing from it. Over speech the canceller mutes the
+/// first 60 to 270 ms of a voice, so what is missing there doesn't count.
+pub fn recognise(wav: &[u8]) -> String {
+    const MUTED: usize = 20;
+    let heard = loudness(&samples(wav));
+    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let like = |(words, clip, _): (&'static str, &[u8], bool)| {
+        let clip = loudness(&samples(clip));
+        // The clip's own quiet at its end may be missing.
+        let clip = &clip[..clip.len() - 12];
+        let compare = |part: &[f32]| {
+            let alike = dot(part, clip) / (dot(part, part) * dot(clip, clip)).sqrt();
+            let gain = (dot(part, part) / dot(clip, clip)).sqrt();
+            let said = clip.iter().zip(part).filter(|(c, _)| **c > 0.01);
+            let missing = said.skip(MUTED).filter(|(c, p)| **p < *c * gain / 4.0);
+            (alike, missing.count())
+        };
+        let best = heard.windows(clip.len()).map(compare);
+        let (alike, missing) = best.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
+        (alike, missing, words)
+    };
+    let scores = CLIPS.map(like);
+    match scores.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap() {
+        (alike, 0, words) if *alike > 0.85 => (*words).into(),
+        _ => format!("unknown: {scores:?}"),
+    }
 }

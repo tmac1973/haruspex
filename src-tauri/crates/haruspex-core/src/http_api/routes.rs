@@ -43,9 +43,13 @@ pub struct HttpApiState {
     pub uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
     pub host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>,
     pub speech: Arc<dyn crate::http_api::speech::Speech>,
+    pub voice: Arc<dyn crate::http_api::voice::VoiceHost>,
+    /// Who holds a spoken conversation now.
+    pub(crate) voice_seats: crate::http_api::voice::VoiceSeats,
     pub secure_cookies: bool,
     pub spa: Option<Arc<dyn crate::http_api::static_spa::SpaAssets>>,
-    /// Turns true when the server stops, which ends every event stream.
+    /// Turns true when the server stops, which ends every event stream and
+    /// spoken conversation.
     pub stopping: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
@@ -70,6 +74,8 @@ impl HttpApiState {
             uploads: Arc::new(crate::http_api::upload::NoUploads),
             host_rpc: Arc::new(crate::http_api::host_rpc::NoHostRpc),
             speech: Arc::new(crate::http_api::speech::NoSpeech),
+            voice: Arc::new(crate::http_api::voice::NoVoice),
+            voice_seats: Default::default(),
             secure_cookies: false,
             spa: None,
             stopping: None,
@@ -118,12 +124,18 @@ impl HttpApiState {
         self
     }
 
+    pub fn with_voice(mut self, voice: Arc<dyn crate::http_api::voice::VoiceHost>) -> Self {
+        self.voice = voice;
+        self
+    }
+
     pub fn with_secure_cookies(mut self, secure: bool) -> Self {
         self.secure_cookies = secure;
         self
     }
 
-    /// End every event stream once `stopping` turns true.
+    /// End every event stream and spoken conversation once `stopping` turns
+    /// true.
     pub fn with_stopping(mut self, stopping: tokio::sync::watch::Receiver<bool>) -> Self {
         self.stopping = Some(stopping);
         self
@@ -850,6 +862,8 @@ pub fn build_router(state: HttpApiState) -> Router {
             post(crate::http_api::guest_routes::set_name),
         )
         .route("/api/v1/speak", post(crate::http_api::speech::speak))
+        .route("/api/v1/voice", get(crate::http_api::voice::voice))
+        .route("/api/v1/voice/ready", get(crate::http_api::voice::ready))
         .route("/api/v1/rpc/{cmd}", post(handle_rpc))
         .route("/api/v1/media/{kind}/{id}", get(get_media))
         .route(

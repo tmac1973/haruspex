@@ -4,11 +4,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use haruspex_core::events::CoreEvent;
+use haruspex_core::http_api::voice::{VoiceCaller, VoiceChannels, VoiceFuture, VoiceHost};
 use haruspex_core::http_api::{AuthConfig, HttpApiState};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
+use tokio_tungstenite::tungstenite::{protocol::Role, Message};
+use tokio_tungstenite::WebSocketStream;
 
 use super::api::{
     self, create_client, pair_client, revoke_client, GuestWanted, OwnerApi, OwnerApiConfig,
@@ -38,6 +42,21 @@ impl Dispatch for Window {
     }
 }
 
+/// Says whose conversation it is, then nothing more.
+struct Listens;
+
+impl VoiceHost for Listens {
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
+    fn converse(&self, caller: VoiceCaller, page: VoiceChannels) -> VoiceFuture {
+        Box::pin(async move {
+            page.to_page.tell(&json!({ "user": caller.user_id }));
+            std::future::pending().await
+        })
+    }
+}
+
 struct Host {
     core: Arc<HaruspexCore>,
     auth: AuthConfig,
@@ -59,6 +78,7 @@ impl OwnerHost for Host {
         let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(self.core.clone()));
         HttpApiState::new(self.core.clone(), chat, jobs, self.auth.clone())
             .with_media(media)
+            .with_voice(Arc::new(Listens))
             .with_secure_cookies(true)
     }
     fn dispatch(&self) -> Arc<dyn Dispatch> {
@@ -218,6 +238,27 @@ impl Server {
         r
     }
 
+    /// A conversation, and whose it is.
+    async fn talk(&self, cookie: &str) -> (Talk, Value) {
+        let asks = self.events("/api/v1/voice", cookie);
+        let r = asks
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 101);
+        let socket = r.upgrade().await.unwrap();
+        let mut talk = WebSocketStream::from_raw_socket(socket, Role::Client, None).await;
+        let start = json!({ "type": "start", "takeTurns": false });
+        talk.send(Message::text(start.to_string())).await.unwrap();
+        let told = talk.next().await.unwrap().unwrap().into_text().unwrap();
+        let told: Value = serde_json::from_str(&told).unwrap();
+        (talk, told["user"].clone())
+    }
+
     /// Write `text` in one of `user`'s chats, and in the window.
     fn write(&self, user: Option<&str>, text: &str) {
         self.write_in("c1", user, text);
@@ -236,6 +277,21 @@ impl Server {
                 provisional: false,
             });
     }
+}
+
+type Talk = WebSocketStream<reqwest::Upgraded>;
+
+/// The code that a conversation closes with, or none while it goes on.
+async fn closes(talk: &mut Talk, within: Duration) -> Option<u16> {
+    let read = async {
+        while let Some(Ok(message)) = talk.next().await {
+            if let Message::Close(frame) = message {
+                return frame.map(|f| f.code.into());
+            }
+        }
+        None
+    };
+    tokio::time::timeout(within, read).await.unwrap_or(None)
 }
 
 /// `cookies` after a browser took what `r` sets, or removes.
@@ -390,6 +446,39 @@ async fn turning_remote_control_off_ends_every_stream() {
     for stream in streams {
         assert!(ends(stream).await);
     }
+}
+
+#[tokio::test]
+async fn a_conversation_is_its_users_and_ends_with_their_access() {
+    let s = serve(OwnerAccess::default(), &["ann", "bob"]).await;
+    let ann = s.host.users.by_name("ann").unwrap().id;
+    let bob = s.host.users.by_name("bob").unwrap().id;
+    let (phone, cookies) = s.paired(Some(&ann)).await;
+    let (mut anns, whose) = s.talk(&cookies).await;
+    assert_eq!(whose, ann);
+    let (mut bobs, whose) = s.talk(&s.signed_in("bob").await).await;
+    assert_eq!(whose, bob);
+    let laptop = s.signed_in("ann").await;
+    let (mut other, _) = s.talk(&laptop).await;
+
+    assert_eq!(revoke_client(&s.owner, &phone), Ok(true));
+    let soon = Duration::from_secs(3);
+    assert_eq!(closes(&mut anns, soon).await, Some(4004));
+    let r = s.post("/api/v1/auth/logout", &laptop, json!({})).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(closes(&mut other, soon).await, Some(4004));
+
+    assert_eq!(closes(&mut bobs, Duration::from_millis(200)).await, None);
+    s.owner
+        .wanted_owner
+        .lock_or_recover()
+        .as_mut()
+        .unwrap()
+        .enabled = false;
+    let stops = api::reconcile(&s.owner, &s.host);
+    let (code, stopped) = tokio::join!(closes(&mut bobs, soon), stops);
+    assert_eq!(code, Some(4005));
+    assert!(!stopped.unwrap().running);
 }
 
 #[tokio::test]

@@ -90,6 +90,7 @@ const PAGES = [
 	'remote-control',
 	'remote-control-api',
 	'remote-control-api-settings',
+	'remote-control-api-voice',
 	'server-users',
 	'other-computers',
 	'settings',

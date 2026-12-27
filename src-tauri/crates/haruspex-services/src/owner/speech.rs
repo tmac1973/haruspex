@@ -15,7 +15,7 @@ use haruspex_core::http_api::{Speech, SpeechFuture};
 use crate::sidecar_util::SidecarHost;
 use crate::tts::KokoServer;
 
-const DEFAULT_VOICE: &str = "af_heart";
+pub(super) const DEFAULT_VOICE: &str = "af_heart";
 
 /// koko, with what it needs to start.
 #[derive(Clone)]
