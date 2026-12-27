@@ -19,7 +19,7 @@ The speech model is the one in Settings → Audio → Speech model. The spoken l
 
 ## Sound
 
-- **The microphone** goes up as binary messages: 16 kHz, mono, 16-bit little-endian, 20 ms in each. Keep sending while nobody talks, because it tells the time by this sound.
+- **The microphone** goes up as binary messages: 16 kHz, mono, 16-bit little-endian, 20 ms in each. Keep sending while nobody talks, because it tells the time by this sound. Samples that are all 0 count as a muted microphone.
 - **Speech** comes down as binary messages: the sentence's `id` in 4 bytes (little-endian), then 24 kHz, mono, 16-bit sound.
 
 ## What you send
@@ -41,6 +41,7 @@ Each is a JSON text message with a `type`:
 - `UserSpeaking` (`speaking`), then `Utterance` (`text`, `interrupted`) or `Dismissed`, for a cough or its own voice. After an `interrupted` one, speech stays paused until you send `resume` or `hush`.
 - `Speaking` and `Spoken` (`id`), `SpeechIdle` when nothing is left to say, `Held` and `TakingTurns`.
 - `Notice` (`message`): another voice or speech model took over. `Error` (`message`): something failed, with the `id` of a sentence that couldn't be spoken.
+- `NoSound`: the microphone's samples have all been 0 for four seconds, so it may be muted. It comes once, until there is sound again.
 - `Stopped`: the conversation is over.
 - `alive`, every 20 seconds.
 

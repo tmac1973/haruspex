@@ -86,6 +86,11 @@ pub enum ConversationEvent {
         session: u32,
         message: String,
     },
+    /// The microphone sends no sound at all, so it may be muted. It comes once,
+    /// until sound has come back, and never while the conversation is held.
+    NoSound {
+        session: u32,
+    },
     /// `id` is the sentence that couldn't be spoken, if it was one.
     Error {
         session: u32,

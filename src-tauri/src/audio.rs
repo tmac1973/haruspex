@@ -2,8 +2,10 @@ use crate::sync_util::LockExt;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat as CpalSampleFormat};
 use haruspex_services::voice::resample::resample_linear;
+use haruspex_services::voice::silence::is_silent;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use log::{error, info, warn};
+use serde::Serialize;
 use std::io::Cursor;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -301,6 +303,29 @@ pub(crate) fn open_input_stream(
     Ok((mic.open(on_mono, on_error)?, rate))
 }
 
+/// What push-to-talk recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct Recording {
+    /// 16 kHz mono.
+    pub wav: Vec<u8>,
+    /// The microphone sent no sound at all, so it may be muted.
+    pub silent: bool,
+}
+
+impl Recording {
+    /// Mono samples at `rate`.
+    fn new(samples: &[f32], rate: u32) -> Result<Self, String> {
+        // A shorter one may be over before the device has begun.
+        let half_a_second = (rate / 2) as usize;
+        let resampled = resample_linear(samples, rate, WHISPER_SAMPLE_RATE);
+        Ok(Self {
+            wav: encode_wav(&resampled, WHISPER_SAMPLE_RATE)?,
+            silent: samples.len() >= half_a_second && is_silent(samples),
+        })
+    }
+}
+
 pub struct AudioRecorder {
     is_recording: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<f32>>>,
@@ -355,7 +380,7 @@ impl AudioRecorder {
         Ok(())
     }
 
-    pub fn stop_recording(&self) -> Result<Vec<u8>, String> {
+    pub fn stop_recording(&self) -> Result<Recording, String> {
         if !self.is_recording.load(Ordering::SeqCst) {
             return Err("Not recording".to_string());
         }
@@ -383,8 +408,7 @@ impl AudioRecorder {
             return Err("No audio recorded".to_string());
         }
 
-        let resampled = resample_linear(&samples, native_rate, WHISPER_SAMPLE_RATE);
-        encode_wav(&resampled, WHISPER_SAMPLE_RATE)
+        Recording::new(&samples, native_rate)
     }
 }
 
@@ -428,7 +452,7 @@ pub fn start_recording(
 }
 
 #[tauri::command]
-pub fn stop_recording(state: tauri::State<'_, AudioRecorder>) -> Result<Vec<u8>, String> {
+pub fn stop_recording(state: tauri::State<'_, AudioRecorder>) -> Result<Recording, String> {
     state.stop_recording()
 }
 
@@ -524,6 +548,18 @@ mod tests {
             let _held = lock.try_take(user).unwrap();
             assert_eq!(refused(MicUser::Conversation).as_deref(), Some(message));
         }
+    }
+
+    #[test]
+    fn a_recording_is_silent_only_without_any_sound() {
+        let silent = |samples: &[f32]| Recording::new(samples, 48_000).unwrap().silent;
+        let mut samples = vec![0.0; 96_000];
+        assert!(silent(&samples));
+        // So quiet that nothing of it is left in the WAV.
+        samples[50_000] = 1e-5;
+        assert!(!silent(&samples));
+        // The device had hardly begun.
+        assert!(!silent(&[0.0; 20_000]));
     }
 
     #[test]

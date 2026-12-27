@@ -15,6 +15,7 @@ pub mod pieces;
 pub mod resample;
 pub mod segmenter;
 mod self_echo;
+pub mod silence;
 pub mod sinc;
 pub mod speech;
 pub mod synth;

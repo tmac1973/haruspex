@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({
 		notebook_conversation: (a) => `notebook-${String(a?.notebookId)}`,
 		voice_listen_start: 1,
-		stop_recording: [],
+		stop_recording: () => ({ wav: [], silent: false }),
 		speech_to_text_transcribe: () => ({ text: h.heard, notice: null }),
 		notebook_chat_send: (a) => {
 			h.sent.push(String(a?.content));

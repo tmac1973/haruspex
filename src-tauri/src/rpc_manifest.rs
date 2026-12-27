@@ -1970,7 +1970,7 @@ typed_commands! {
     voice_conversation_resume() -> ();
     voice_conversation_hold(VoiceConversationHoldArgs) -> ();
     start_recording(VoiceDeviceArgs) -> ();
-    stop_recording() -> Vec<u8>;
+    stop_recording() -> crate::audio::Recording;
     speech_to_text_ready(SpeechToTextReadyArgs) -> Option<String>;
     speech_to_text_transcribe(SpeechToTextTranscribeArgs) -> haruspex_services::stt::Heard;
     whisper_video_model_path() -> Option<String>;

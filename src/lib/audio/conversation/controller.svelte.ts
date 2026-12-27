@@ -19,6 +19,7 @@ import {
 	getVoiceCaptureStatus,
 	isPagePlaying,
 	releaseConversation,
+	tellNoSound,
 	tellNotice
 } from '#lib/audio/voiceCapture.svelte.ts';
 import type { ConversationEvent } from '#lib/ipc/gen/ConversationEvent.ts';
@@ -358,6 +359,10 @@ export class Conversation {
 				return;
 			case 'Notice':
 				return tellNotice(event.message);
+			case 'NoSound':
+				// Nobody is to be heard now, so it may well be muted.
+				if (!this.paused) tellNoSound();
+				return;
 			case 'Error':
 				this.lastError = event.message;
 				showToast(event.message, { kind: 'error' });

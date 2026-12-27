@@ -2200,8 +2200,10 @@
       "name": "stop_recording",
       "args": null,
       "channel": null,
-      "ret": "Array<number>",
-      "imports": []
+      "ret": "Recording",
+      "imports": [
+        "Recording"
+      ]
     },
     {
       "name": "speech_to_text_ready",

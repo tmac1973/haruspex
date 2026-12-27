@@ -90,6 +90,18 @@ describe('the microphone', () => {
 		expect(frames().length).toBeGreaterThanOrEqual(24);
 		expect(loudest(frames()[3])).toBe(0);
 	});
+
+	it('never makes a very quiet room silent, as only a muted microphone is', () => {
+		// Too quiet for 16 bits.
+		room = tone(300, 0.5, RATE, 1e-5);
+		runs(0.5);
+		expect(frames().slice(1).map(loudest)).toEqual(Array(23).fill(1));
+		// What the browser's filters leave of a sound that is over.
+		h.said = [];
+		room = tone(300, 1, RATE, 1e-9);
+		runs(0.5);
+		expect(frames().slice(1).map(loudest)).toEqual(Array(24).fill(0));
+	});
 });
 
 describe('the change of rate', () => {
