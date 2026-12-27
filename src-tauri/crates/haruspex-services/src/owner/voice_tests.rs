@@ -111,6 +111,8 @@ struct Page {
     to_mic: SincResampler,
     /// What the user is about to say.
     user: VecDeque<f32>,
+    /// How loud the room is.
+    room: f32,
     /// Samples that the microphone has heard.
     heard: usize,
     noise: Noise,
@@ -156,6 +158,7 @@ impl Page {
             leak: 0.0,
             to_mic: SincResampler::new(SPEECH_RATE, RATE),
             user: VecDeque::new(),
+            room: 0.0005,
             heard: 0,
             noise: Noise(1),
         }
@@ -273,7 +276,7 @@ impl Page {
         self.to_mic.push(&played, &mut heard);
         for sample in &mut heard {
             let user = self.user.pop_front().unwrap_or_default();
-            *sample = *sample * self.leak + user + 0.0005 * self.noise.next();
+            *sample = *sample * self.leak + user + self.room * self.noise.next();
         }
         self.heard += heard.len();
         self.orders
@@ -361,6 +364,20 @@ async fn what_the_user_says_arrives_and_what_haruspex_says_plays() {
     let Page { talk, orders, .. } = page;
     drop(orders);
     assert_eq!(talk.await.unwrap(), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_microphone_of_zeros_is_told_of_and_one_with_a_trace_of_sound_is_not() {
+    let mut page = Page::new(false);
+    page.room = 0.0;
+    page.tells(["started", "nosound"]).await;
+    page.quiet(10_000).await;
+    // What the page sends of a very quiet room: the smallest sample, once in 20 ms.
+    let trace = std::iter::once(1.5 / 32768.0).chain([0.0; 319]);
+    page.user.extend(trace.cycle().take(10 * RATE as usize));
+    page.quiet(10_000).await;
+    assert!(page.told.is_empty(), "{:?}", page.told);
+    page.tells(["nosound"]).await;
 }
 
 #[tokio::test(start_paused = true)]

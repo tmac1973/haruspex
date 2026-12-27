@@ -12,6 +12,7 @@ use crate::sync_util::LockExt;
 use crate::tts::TtsEngine;
 use haruspex_services::voice::resample::StreamResampler;
 use haruspex_services::voice::segmenter::{Segmenter, FRAME};
+use haruspex_services::voice::silence::Silence;
 use haruspex_services::voice::Detector;
 use log::{info, warn};
 use serde::Serialize;
@@ -70,6 +71,11 @@ pub enum ListenEvent {
     Notice {
         session: u32,
         message: String,
+    },
+    /// The microphone sends no sound at all, so it may be muted. It comes once,
+    /// until sound has come back, and never while listening is paused.
+    NoSound {
+        session: u32,
     },
     Stopped {
         session: u32,
@@ -223,6 +229,7 @@ impl Worker {
         let mut resampler = StreamResampler::new(self.native_rate, WHISPER_SAMPLE_RATE);
         let mut detector = Detector::default_boxed();
         let mut segmenter = Segmenter::default();
+        let mut silence = Silence::new(self.native_rate);
         let mut pending: Vec<f32> = Vec::new();
         let mut hold_state = HoldState::new(Instant::now());
         let mut seq: u32 = 0;
@@ -240,6 +247,7 @@ impl Worker {
                 segmenter.reset();
                 detector.reset();
                 pending.clear();
+                silence.start_over();
             }
             if let Some(paused) = step.paused_event {
                 emit(
@@ -261,6 +269,11 @@ impl Worker {
             };
             if step.suppress_audio {
                 continue;
+            }
+            if silence.hears(&chunk) {
+                info!("Constant listening: the microphone sends no sound");
+                let session = self.session;
+                emit(&self.app, ListenEvent::NoSound { session });
             }
 
             resampler.push(&chunk, &mut pending);
@@ -494,6 +507,10 @@ mod tests {
             })
             .unwrap(),
             serde_json::json!({ "type": "Notice", "session": 2, "message": "whisper" })
+        );
+        assert_eq!(
+            serde_json::to_value(ListenEvent::NoSound { session: 2 }).unwrap(),
+            serde_json::json!({ "type": "NoSound", "session": 2 })
         );
     }
 

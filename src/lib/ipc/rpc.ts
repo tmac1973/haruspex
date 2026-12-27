@@ -202,6 +202,7 @@ import type { PtySessionArgs } from '#lib/ipc/gen/PtySessionArgs.ts';
 import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
 import type { RecommendedContextSizeArgs } from '#lib/ipc/gen/RecommendedContextSizeArgs.ts';
+import type { Recording } from '#lib/ipc/gen/Recording.ts';
 import type { References } from '#lib/ipc/gen/References.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
@@ -982,8 +983,8 @@ export const rpc = {
 	start_server(args: StartServerArgs): Promise<void> {
 		return callRpc<void>(IPC.start_server, { ...args });
 	},
-	stop_recording(): Promise<Array<number>> {
-		return callRpc<Array<number>>(IPC.stop_recording);
+	stop_recording(): Promise<Recording> {
+		return callRpc<Recording>(IPC.stop_recording);
 	},
 	stop_server(): Promise<void> {
 		return callRpc<void>(IPC.stop_server);

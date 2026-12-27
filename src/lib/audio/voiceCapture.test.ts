@@ -81,12 +81,13 @@ beforeEach(() => {
 		speech_to_text_ready: null,
 		speech_to_text_transcribe: { text: ' Bonjour. ', notice: null },
 		start_recording: undefined,
-		stop_recording: [1, 2, 3],
+		stop_recording: { wav: [1, 2, 3], silent: false },
 		voice_listen_start: 7,
 		voice_listen_stop: undefined
 	};
 });
 
+const NO_SOUND = 'The microphone sends no sound. Is it muted?';
 const STAND_IN = 'Cohere Nano couldn’t start, so voice input uses Whisper base.en.';
 
 describe('ensureSpeechReady', () => {
@@ -178,6 +179,22 @@ describe('push-to-talk', () => {
 		expect(await stopAndTranscribe()).toBeNull();
 		expect(called('speech_to_text_transcribe')).toHaveLength(1);
 	});
+
+	it('asks whether the microphone is muted when it sent no sound, each time and at once', async () => {
+		h.answers.stop_recording = { wav: [0, 0], silent: true };
+		// The first start may download for minutes: there is nothing to write down.
+		let arrived: (v: null) => void = () => {};
+		h.answers.speech_to_text_ready = () => new Promise<null>((resolve) => (arrived = resolve));
+		for (const toasts of [[NO_SOUND], [NO_SOUND, NO_SOUND]]) {
+			await startVoiceCapture();
+			expect(await stopAndTranscribe()).toBeNull();
+			expect(h.toasts).toEqual(toasts);
+			expect(getVoiceCaptureStatus()).toBe('idle');
+		}
+		expect(called('speech_to_text_transcribe')).toHaveLength(0);
+		arrived(null);
+		await ensureSpeechReady();
+	});
 });
 
 /** A composer: its text, and the sends it took. */
@@ -224,6 +241,17 @@ describe('constant listening', () => {
 		await fire({ type: 'Phrase', seq: 2, text: 'Second idea.' });
 		expect(t.text).toBe('Draft: First idea. Second idea.');
 		expect(getPendingPhrases()).toBe(0);
+	});
+
+	it('says each time that the microphone went silent, and goes on listening', async () => {
+		const t = fakeTarget();
+		await startListening(token, t);
+		await fire({ type: 'NoSound' });
+		await fire({ type: 'Phrase', seq: 1, text: 'It was muted.' });
+		await fire({ type: 'NoSound' });
+		expect(h.toasts).toEqual([NO_SOUND, NO_SOUND]);
+		expect(t.text).toBe('It was muted.');
+		expect(getVoiceCaptureStatus()).toBe('listening');
 	});
 
 	it('delete that takes back exactly the last phrase', async () => {

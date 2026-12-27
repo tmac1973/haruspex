@@ -566,6 +566,20 @@ describe('what the engine tells', () => {
 		expect(conversation.activity).toBe('listening');
 	});
 
+	it('says each time that the microphone went silent, but not while it is paused', async () => {
+		const muted = 'The microphone sends no sound. Is it muted?';
+		io.emit({ type: 'NoSound', session: 1 });
+		io.emit({ type: 'NoSound', session: 1 });
+		expect(toasts()).toEqual([muted, muted]);
+		expect(conversation.activity).toBe('listening');
+		await say('hold on');
+		io.emit({ type: 'NoSound', session: 1 });
+		expect(toasts()).toEqual([muted, muted]);
+		await say("I'm back");
+		io.emit({ type: 'NoSound', session: 1 });
+		expect(toasts()).toEqual([muted, muted, muted]);
+	});
+
 	it('is held apart from what it does', async () => {
 		await say('tell me about whales');
 		io.emit({ type: 'Held', session: 1, held: true });

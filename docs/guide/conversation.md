@@ -64,6 +64,7 @@ To speak in a saved voice (see the `speech` page), it needs a file from Kyutai, 
 
 - **"Your speakers echo, so Haruspex listens after it speaks."** It couldn't keep its own voice out, so for the rest of this conversation you take turns. A click on the microphone button while it speaks silences it. Turning the conversation off and on tries again.
 - **Talking over it doesn't work, or it answers itself:** use a headset, or turn the speakers down. Speak as loudly as you usually do. A word said just after you unmute the microphone or move can be missed, so say it again.
+- **"The microphone sends no sound. Is it muted?"** The microphone or headset is probably muted. The conversation goes on when sound comes back. See the `voice` page.
 - **It answers before you have finished:** keep talking. What you add steers it.
 - **It writes the wrong words:** set Settings → Audio → **Spoken language**, and see the `voice` page.
 

@@ -21,6 +21,8 @@ const MIC_RATE = 16_000;
 const SPEECH_RATE = 24_000;
 /** A message from the microphone holds 20 ms. */
 const FRAME = MIC_RATE / 50;
+/** Below this (-120 dB) there is no sound, as in Rust's `voice/silence.rs`. */
+const NO_SOUND = 1e-6;
 /** Speech that breaks off, or goes on after that, fades for 5 ms, so it doesn't click. */
 const FADE = Math.round(sampleRate / 200);
 /** So much of a sentence has to be here before it sounds: the network has hiccups. */
@@ -101,6 +103,8 @@ class Microphone {
 		this.resampler = new Resampler(sampleRate, MIC_RATE);
 		this.frame = new Int16Array(FRAME);
 		this.filled = 0;
+		/** There is a sound in this frame. */
+		this.sounds = false;
 	}
 
 	/** How much it has heard that hasn't been sent. */
@@ -112,10 +116,15 @@ class Microphone {
 	hears(samples) {
 		for (const sample of this.resampler.push(samples)) {
 			this.frame[this.filled++] = Math.max(-1, Math.min(1, sample)) * 32767;
+			this.sounds ||= Math.abs(sample) >= NO_SOUND;
 			if (this.filled < FRAME) continue;
+			// 16 bits are too few for a very quiet room, and the host takes nothing
+			// but zeros for a muted microphone.
+			if (this.sounds && this.frame.every((s) => s === 0)) this.frame[0] = 1;
 			this.send(this.frame.buffer);
 			this.frame = new Int16Array(FRAME);
 			this.filled = 0;
+			this.sounds = false;
 		}
 	}
 }
