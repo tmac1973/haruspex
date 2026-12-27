@@ -516,6 +516,29 @@ async fn dispatch(
                     .turn_running(&parsed.conversation_id, &parsed.turn_id);
             (StatusCode::OK, Json(json!(running))).into_response()
         }
+        // For a page that comes to a turn that already runs: which ones do,
+        // and what one has done so far. Not a guest's, whose stream is cut
+        // down to what a guest may see.
+        "chat_turns_active" => {
+            if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            let turns = state.chat.turns_active(role.user_id());
+            (StatusCode::OK, Json(json!(turns))).into_response()
+        }
+        "chat_turn_live" => {
+            if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            let parsed: ConvIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            let live = state
+                .chat
+                .turn_live(role.user_id(), &parsed.conversation_id);
+            (StatusCode::OK, Json(json!(live))).into_response()
+        }
         "chat_steer_turn" => {
             let parsed: ChatSteerArgs = match serde_json::from_value(args) {
                 Ok(v) => v,

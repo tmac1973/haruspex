@@ -293,7 +293,7 @@ mactest (ask Tim before replacing an installed Haruspex):
 - Settings → Video editing says **bundled** for all three tools.
 - A Code session's `check_3d` returns pictures.
 - Settings → Remote control: the pairing link opens the web client from
-  another computer, and a reload of `/chat` still shows the app.
+  another computer, and a reload of `/` still shows the app.
 - The hand-test issue's Mac and Windows boxes that the release touches.
 
 After it is published:

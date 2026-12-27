@@ -321,6 +321,57 @@ async fn a_page_that_comes_late_reads_the_running_turn_and_is_told_when_it_is_sa
 }
 
 #[tokio::test]
+async fn a_page_that_comes_late_finds_its_users_running_chats_and_reads_one() {
+    let s = server().await;
+    s.model.tool_first.store(true, Ordering::SeqCst);
+    let chat = json!({ "conversationId": "c1" });
+    let req = json!({ "req": { "conversationId": "c1", "content": "hi" } });
+    let ack = s.ok("ann", "chat_send_turn", req).await;
+
+    // It has called its tool, and waits for the model again.
+    s.model.gate.add_permits(1);
+    s.asked(2).await;
+    let running = s.ok("ann", "chat_turns_active", json!({})).await;
+    assert_eq!(running, json!([ack]));
+    let live = s.ok("ann", "chat_turn_live", chat.clone()).await;
+    assert_eq!(live["turnId"], ack["turnId"]);
+    let kinds: Vec<&str> = live["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["type"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["toolRoundStart", "toolStep", "toolStep", "toolRoundStart"]
+    );
+    assert!(live["seq"].as_u64().unwrap() >= 4);
+
+    // Another user learns neither that it runs nor what it does.
+    let bobs = s.ok("bob", "chat_turns_active", json!({})).await;
+    assert_eq!(bobs, json!([]));
+    let bobs = s.ok("bob", "chat_turn_live", chat.clone()).await;
+    assert_eq!(bobs, Value::Null);
+
+    s.model.gate.add_permits(10);
+    for _ in 0..500 {
+        if s.ok("ann", "chat_turns_active", json!({})).await == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let over = s.ok("ann", "chat_turn_live", chat).await;
+    assert_eq!(over, Value::Null);
+    let turn = ack["turnId"].as_str().unwrap();
+    assert!(s.core.events.tape("c1", turn).is_none(), "it is dropped");
+    // Nobody but core saved it.
+    let saved = s
+        .ok("ann", "db_get_conversation", json!({ "id": "c1" }))
+        .await;
+    assert_eq!(saved["messages"][1]["content"], "the answer", "{saved}");
+}
+
+#[tokio::test]
 async fn a_turn_whose_page_is_gone_is_saved_by_core() {
     let s = server().await;
     s.code.set_test_save_wait(Duration::from_millis(100));

@@ -59,6 +59,7 @@ import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs
 import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
 import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
 import type { ChatTurnAck } from '#lib/ipc/gen/ChatTurnAck.ts';
+import type { ChatTurnLive } from '#lib/ipc/gen/ChatTurnLive.ts';
 import type { ChatTurnRunningArgs } from '#lib/ipc/gen/ChatTurnRunningArgs.ts';
 import type { CheckReport } from '#lib/ipc/gen/CheckReport.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
@@ -409,8 +410,14 @@ export const rpc = {
 	chat_steer_turn(args: ChatSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_steer_turn, { ...args });
 	},
+	chat_turn_live(args: ChatConversationIdArgs): Promise<ChatTurnLive | null> {
+		return callRpc<ChatTurnLive | null>(IPC.chat_turn_live, { ...args });
+	},
 	chat_turn_running(args: ChatTurnRunningArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_turn_running, { ...args });
+	},
+	chat_turns_active(): Promise<Array<ChatTurnAck>> {
+		return callRpc<Array<ChatTurnAck>>(IPC.chat_turns_active);
 	},
 	clear_app_logs(): Promise<void> {
 		return callRpc<void>(IPC.clear_app_logs);

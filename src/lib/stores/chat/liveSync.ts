@@ -4,9 +4,7 @@
  * `CoreEvent`s for conversations running in another window.
  */
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
-import { registerCheckpointPlace } from '#lib/agent/checkpointGate.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { DbConversationSummary } from '#lib/stores/db.ts';
 import {
 	registerCoreEventListener,
@@ -16,7 +14,6 @@ import { getActiveConversationId, setWorkingDirState } from '#lib/stores/session
 import { loadConversationMessages, savedConversationIds } from '#lib/stores/chat/conversations.ts';
 import {
 	getConversations,
-	runFor,
 	runs,
 	setConversations,
 	type Conversation
@@ -155,6 +152,9 @@ function markStale(id: string): void {
 	if (conv) conv.stale = true;
 }
 
+/** Show the running turns that this page doesn't show yet (`followRunningChats`). */
+let followRunning: () => Promise<void> = async () => {};
+
 function handleCoreEvent(event: CoreEvent): void {
 	if (event.type === 'turnComplete') {
 		if (!isChatSessionId(event.session_id)) return;
@@ -167,6 +167,13 @@ function handleCoreEvent(event: CoreEvent): void {
 		if (!runs.get(event.session_id)?.generating) markStale(event.session_id);
 		return;
 	}
+	if (event.type === 'promptRequest' && event.kind === 'request_checkpoint') {
+		// Its turn's step limit is asked where the turn shows, and the page that
+		// sent it may be gone.
+		if (!isChatSessionId(event.session_id) || runs.get(event.session_id)?.generating) return;
+		void followRunning();
+		return;
+	}
 	if (event.type === 'tokenDelta' || event.type === 'toolStep') {
 		if (!isChatSessionId(event.session_id)) return;
 		const known = getConversations().some((c) => c.id === event.session_id);
@@ -174,20 +181,9 @@ function handleCoreEvent(event: CoreEvent): void {
 	}
 }
 
-/**
- * The step limit of a chat's turn that another page sent, or this one before
- * it was reloaded, is asked in the chat. Browsers only: core asks the window
- * at the limit of the window's own turns. A Code session's id is like a
- * chat's, but its turns' (`code-turn-…`) are not.
- */
-registerCheckpointPlace((id, turnId) =>
-	isTauriRuntime() || !turnId.startsWith('turn-') || !isChatSessionId(id)
-		? null
-		: (event, withdrawn) => runFor(id).awaitCheckpoint(event, withdrawn)
-);
-
 /** Subscribe once to `CoreEvent`s so Desktop & Remote chats stay in sync live. */
-export function startChatLiveSync(): void {
+export function startChatLiveSync(follow: () => Promise<void> = async () => {}): void {
+	followRunning = follow;
 	if (started) return;
 	started = true;
 	registerCoreEventListener((event) => handleCoreEvent(event));
@@ -195,5 +191,6 @@ export function startChatLiveSync(): void {
 	registerResyncListener(() => {
 		for (const conv of getConversations()) conv.stale = true;
 		scheduleRefresh(getActiveConversationId() ?? undefined);
+		void followRunning();
 	});
 }

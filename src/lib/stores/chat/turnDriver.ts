@@ -1,6 +1,8 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { CoreTurnStoppedError } from '#lib/stores/chat/coreTurnAwait.ts';
 import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
+import { followCoreChatTurn, takeStoppedElsewhere } from '#lib/stores/chat/followTurn.ts';
 import { hasTurn, leaveStoppedTurn, trackTurn } from '#lib/stores/chat/runningTurns.ts';
 import { startChatLiveSync, syncWorkingDirs } from '#lib/stores/chat/liveSync.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
@@ -11,6 +13,7 @@ import {
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
 import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
+import { askOpenPrompts, coreEventsOpen } from '#lib/stores/coreEventBridge.svelte.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { FAILED_STEP_RESULT, STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
@@ -132,25 +135,64 @@ export async function initChatStore(): Promise<void> {
 		await loadConversationMessages(loaded[0].id);
 	}
 	setChatTaskHandler(onTaskEnded);
-	startChatLiveSync();
+	startChatLiveSync(followRunningChats);
+	void followRunningChats();
 	void initTasks().catch((e: unknown) => console.warn('chat: could not load background tasks:', e));
 }
 
 /** Run one agent turn against the conversation's existing history. */
 function runCurrentTurn(conversation: Conversation): Promise<void> {
-	return trackTurn(conversation.id, runTurn(conversation));
+	const exhaustive = getExhaustiveResearch();
+	return trackTurn(
+		conversation.id,
+		runTurn(conversation, (run, signal, stats) =>
+			executeCoreChatTurn(conversation, run, signal, exhaustive, stats)
+		)
+	);
 }
 
-async function runTurn(conversation: Conversation): Promise<void> {
+/**
+ * Show the turns that already run in the chats of the list, in a browser: a
+ * page that was reloaded comes back to its own, with the question it waits
+ * for, and one opened meanwhile finds another device's. For a turn that shows
+ * here already, ask what this page didn't hear it ask.
+ */
+async function followRunningChats(): Promise<void> {
+	if (isTauriRuntime()) return;
+	try {
+		await coreEventsOpen();
+		for (const { conversationId } of await rpc.chat_turns_active()) {
+			const conversation = getConversations().find((c) => c.id === conversationId);
+			if (!conversation) continue;
+			if (hasTurn(conversationId) || runFor(conversationId).busy) {
+				const live = await rpc.chat_turn_live({ conversationId });
+				askOpenPrompts(live?.events ?? []);
+				continue;
+			}
+			const following = runTurn(conversation, (run, signal) =>
+				followCoreChatTurn(conversation, run, signal)
+			);
+			void trackTurn(conversationId, following).catch((e: unknown) =>
+				console.warn('chat: could not follow a running turn:', errMessage(e))
+			);
+		}
+	} catch (e) {
+		console.warn('chat: could not look for running turns:', errMessage(e));
+	}
+}
+
+async function runTurn(
+	conversation: Conversation,
+	execute: (run: ChatRun, signal: AbortSignal, stats: TurnStats) => Promise<void>
+): Promise<void> {
 	const run = runFor(conversation.id);
 	const signal = resetTurnState(conversation, run);
-	const exhaustive = getExhaustiveResearch();
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
 	let saved: Promise<void> | undefined;
 	let unheard: SteeringMessage[] = [];
 
 	try {
-		await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
+		await execute(run, signal, turnStats);
 	} catch (e) {
 		// Core ends a stopped turn with an error like any other; the signal
 		// says that the user stopped it.
@@ -161,6 +203,8 @@ async function runTurn(conversation: Conversation): Promise<void> {
 					commitPartialOnAbort(conversation, run, turnStats) ??
 					keepUnansweredSteps(conversation, STOPPED_STEP_RESULT);
 			}
+		} else if (e instanceof CoreTurnStoppedError) {
+			saved = takeStoppedElsewhere(conversation);
 		} else {
 			saved = keepUnansweredSteps(conversation, FAILED_STEP_RESULT);
 			handleTurnError(run, e);
@@ -272,11 +316,6 @@ function trySteerRunningChat(
 	{ spoken = false, interrupts = false }: SendOptions
 ): Promise<boolean> | null {
 	const running = id ? runs.get(id) : undefined;
-	if (running?.checkpoint && !running.busy) {
-		// Another page's turn, or this one's from before a reload, waits for this.
-		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
-		return Promise.resolve(true);
-	}
 	if (!running?.busy || !id) return null;
 	running.spoken = spoken;
 	if (running.generating && running.checkpoint) {

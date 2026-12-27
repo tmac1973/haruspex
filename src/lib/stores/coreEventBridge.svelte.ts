@@ -1,4 +1,4 @@
-import { canAskCheckpoint, hasSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
+import { hasSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { subscribeCoreEvents } from '#lib/ipc/events.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
@@ -21,6 +21,21 @@ export type ResyncListener = (lastSeq: number) => void;
 const eventListeners = new Set<CoreEventListener>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const resyncListeners = new Set<ResyncListener>();
+
+/** How long a page waits for the event stream before it goes on without. */
+const STREAM_WAIT_MS = 5_000;
+
+let streamOpen = () => {};
+const opened = new Promise<void>((resolve) => (streamOpen = resolve));
+
+/**
+ * Resolves once core's events reach this page, so that what is read from core
+ * after it has no gap before the first of them. Not later than a few seconds:
+ * a stream that is slow to open is no reason to show nothing.
+ */
+export function coreEventsOpen(): Promise<void> {
+	return Promise.race([opened, new Promise<void>((r) => setTimeout(r, STREAM_WAIT_MS))]);
+}
 
 let stopFn: (() => void) | null = null;
 let started = false;
@@ -77,24 +92,28 @@ const PROMPT_KINDS = [
 
 type PromptRequest = Extract<CoreEvent, { type: 'promptRequest' }>;
 
+/** A Shell turn's thread is only in the page that sent it: after a reload nobody could answer it. */
+const isShellTurn = ({ payload }: PromptRequest): boolean =>
+	((payload as { turnId?: string } | null)?.turnId ?? '').startsWith('shell-turn-');
+
 /**
  * A checkpoint is asked where its turn shows, and every page of the user hears
- * of it. A page with no place for it leaves it: an answer from here would be
- * taken for the user's, while another page asks them. Core tells it again to
- * each page that connects, and a Code session asks it when it is opened.
- *
- * A Shell turn's is still answered (wrap up): its thread is only in the page
- * that sent it, and after a reload nobody could answer it.
+ * of it. A page that neither runs nor follows the turn leaves it: an answer
+ * from here would be taken for the user's, while another page asks them. The
+ * next page to come to the turn asks it from the turn's tape
+ * (`askOpenPrompts`). A Shell turn's is still answered (wrap up).
  */
-function leaveToAnotherPage({ kind, session_id, payload }: PromptRequest): boolean {
-	if (kind !== 'request_checkpoint') return false;
-	const { turnId = '' } = payload as { turnId?: string };
-	return !turnId.startsWith('shell-turn-') && !canAskCheckpoint(session_id, turnId);
-}
+const leaveToAnotherPage = (event: PromptRequest): boolean =>
+	event.kind === 'request_checkpoint' &&
+	!hasSessionCheckpointHandler(event.session_id) &&
+	!isShellTurn(event);
 
-/** The bar of another page's turn closed here without an answer: that turn still waits. */
-const onlyClosedHere = ({ kind, session_id }: PromptRequest, e: unknown): boolean =>
-	kind === 'request_checkpoint' && isAbortError(e) && !hasSessionCheckpointHandler(session_id);
+/**
+ * The checkpoint's bar closed without an answer: the turn was stopped, which
+ * core knows, or this page only followed it and it still waits.
+ */
+const closedUnanswered = (event: PromptRequest, e: unknown): boolean =>
+	event.kind === 'request_checkpoint' && isAbortError(e) && !isShellTurn(event);
 
 async function handleBrowserPrompt(event: PromptRequest): Promise<void> {
 	if (isTauriRuntime() || !PROMPT_KINDS.includes(event.kind) || leaveToAnotherPage(event)) return;
@@ -110,7 +129,7 @@ async function handleBrowserPrompt(event: PromptRequest): Promise<void> {
 		if (asked.signal.aborted) return;
 		await rpc.core_interaction_reply({ requestId: event.prompt_id, ok: true, payload: reply });
 	} catch (e) {
-		if (asked.signal.aborted || onlyClosedHere(event, e)) return;
+		if (asked.signal.aborted || closedUnanswered(event, e)) return;
 		await rpc.core_interaction_reply({
 			requestId: event.prompt_id,
 			ok: false,
@@ -159,7 +178,7 @@ function dispatchResync(seq: number): void {
 export async function startCoreEventBridge(): Promise<void> {
 	if (started) return;
 	started = true;
-	stopFn = await subscribeCoreEvents(dispatchEnvelope, dispatchResync);
+	stopFn = await subscribeCoreEvents(dispatchEnvelope, dispatchResync, streamOpen);
 }
 
 export function stopCoreEventBridge(): void {

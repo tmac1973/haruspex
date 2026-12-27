@@ -12,34 +12,44 @@
  * then. One that no call took is the next message, or goes back to the input
  * box when the turn failed or was stopped. What was said aloud in a conversation
  * is the next message after a failure too.
+ *
+ * In a browser, a chat whose turn runs already (sent before the page was
+ * reloaded, or from another device) shows it from where it is (`followRunning`).
  */
 import { callRpc } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import {
+	CoreTurnLostError,
+	CoreTurnStoppedError,
+	type AwaitCoreTurnOptions
+} from '#lib/stores/chat/coreTurnAwait.ts';
+import { answerSaved, stopperSaved } from '#lib/stores/chat/turnSaved.ts';
+import {
+	askOpenPrompts,
+	coreEventsOpen,
+	registerCoreEventListener,
+	registerResyncListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
+import type { ChatTurnLive } from '#lib/ipc/gen/ChatTurnLive.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
-import {
-	CheckpointGate,
-	registerCheckpointPlace,
-	registerSessionCheckpointHandler
-} from '#lib/agent/checkpointGate.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { chatWorkingDir } from '#lib/notebooks/chatFolder.ts';
+import {
+	isWaiting,
+	visibleMessages,
+	withTaken,
+	type NotebookChatMessage
+} from '#lib/notebooks/chatMessages.ts';
 import { emitNotebookChanged } from '#lib/stores/notebooks.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
-export interface NotebookChatMessage {
-	role: 'user' | 'assistant';
-	content: string;
-	/** Sent into the running turn, which has not taken it yet. */
-	waiting?: boolean;
-	/** Said aloud in a conversation. Known only while it waits. */
-	spoken?: boolean;
-}
+export { visibleMessages, type NotebookChatMessage };
 
 export interface NotebookSendOptions {
 	remote?: boolean;
@@ -118,17 +128,6 @@ function state(notebookId: string): ChatState {
 	return chats[notebookId];
 }
 
-/** The user and assistant turns of a stored conversation, as the panel shows them. */
-export function visibleMessages(messages: ChatMessage[]): NotebookChatMessage[] {
-	const out: NotebookChatMessage[] = [];
-	for (const m of messages) {
-		if ((m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') {
-			if (m.content.trim()) out.push({ role: m.role, content: m.content });
-		}
-	}
-	return out;
-}
-
 export async function loadNotebookChat(notebookId: string): Promise<void> {
 	const s = state(notebookId);
 	if (s.loaded || s.busy) return;
@@ -138,7 +137,10 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 		s.loaded = true;
 	} catch (e) {
 		s.error = errMessage(e);
+		return;
 	}
+	watchRunning();
+	await followRunning(notebookId);
 }
 
 /** Set up the tools this window hosts for a notebook chat turn. */
@@ -164,28 +166,6 @@ async function hostNotebookTurn(
 			codeAutoApprove: false,
 			interactive: true
 		}
-	);
-}
-
-/**
- * Core saves a turn's answer just after it says that the turn has ended. Wait
- * for that, so that a message sent at once is saved after the answer.
- */
-async function answerSaved(conversationId: string, turnId: string): Promise<void> {
-	for (let tries = 0; tries < 40; tries++) {
-		const running = await rpc.chat_turn_running({ conversationId, turnId }).catch(() => false);
-		if (!running) return;
-		await new Promise((r) => setTimeout(r, 25));
-	}
-}
-
-const isWaiting = (m: NotebookChatMessage) => m.waiting === true;
-
-/** The turn took the next `count` waiting messages, oldest first. Core has saved them. */
-function steeringTaken(s: ChatState, count: number): void {
-	const taken = s.messages.filter(isWaiting).slice(0, count);
-	s.messages = s.messages.map((m) =>
-		taken.includes(m) ? { role: m.role, content: m.content } : m
 	);
 }
 
@@ -217,16 +197,15 @@ export async function steerNotebookChat(
 ): Promise<boolean> {
 	if (!text.trim()) return false;
 	const s = state(notebookId);
-	if (s.checkpoint) {
-		s.spoken = spoken;
-		s.messages = [...s.messages, { role: 'user', content: text }];
-		resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text } });
-		return true;
-	}
 	if (!s.busy && (await sendNotebookChat(notebookId, text, { spoken }))) return true;
 	// Not sent: another message got in first, or the chat couldn't be read.
 	if (!s.busy) return false;
 	s.spoken = spoken;
+	if (s.checkpoint) {
+		s.messages = [...s.messages, { role: 'user', content: text }];
+		resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text } });
+		return true;
+	}
 	const waiting: NotebookChatMessage = { role: 'user', content: text, waiting: true };
 	s.messages = [...s.messages, spoken ? { ...waiting, spoken } : waiting];
 	if (!(await begun.get(notebookId))) return true;
@@ -244,6 +223,23 @@ export async function steerNotebookChat(
 	return true;
 }
 
+/** How a turn shows in the panel as it runs. */
+function turnView(s: ChatState, conversationId: string) {
+	return {
+		sessionId: conversationId,
+		cancelTurn: () => rpc.chat_cancel_turn({ conversationId }),
+		onDelta: (full) => {
+			s.streaming = full;
+		},
+		onStep: (label) => {
+			s.step = label;
+		},
+		onSteeringTaken: (count, said) => {
+			s.messages = withTaken(s.messages, count, said);
+		}
+	} satisfies Partial<AwaitCoreTurnOptions>;
+}
+
 /** Run one turn in core: its answer, once core has it. */
 async function runCoreTurn(
 	s: ChatState,
@@ -254,24 +250,105 @@ async function runCoreTurn(
 	const conversationId = `notebook-${send.notebookId}`;
 	let turnId = '';
 	const answer = await awaitCoreTurn({
-		sessionId: conversationId,
+		...turnView(s, conversationId),
 		signal,
 		startTurn: async () => {
 			turnId = (await rpc.notebook_chat_send(send)).turnId;
 			begin(true);
 			return turnId;
-		},
-		cancelTurn: () => rpc.chat_cancel_turn({ conversationId }),
-		onDelta: (full) => {
-			s.streaming = full;
-		},
-		onStep: (label) => {
-			s.step = label;
-		},
-		onSteeringTaken: (count) => steeringTaken(s, count)
+		}
 	});
 	if (s.messages.some(isWaiting)) await answerSaved(conversationId, turnId);
 	return answer.trim() || '(No answer.)';
+}
+
+/** Follow the turn that core runs already. The chat is read again at its end. */
+async function followCoreTurn(
+	s: ChatState,
+	conversationId: string,
+	signal: AbortSignal,
+	begin: (inCore: boolean) => void
+): Promise<null> {
+	let live: ChatTurnLive | null = null;
+	let caughtUp = false;
+	const view = turnView(s, conversationId);
+	/** The thread as saved, and after it what still waits. */
+	const read = async () => {
+		const saved = visibleMessages(await dbLoadMessages(conversationId));
+		s.messages = [...saved, ...s.messages.filter(isWaiting)];
+	};
+	try {
+		await awaitCoreTurn({
+			...view,
+			signal,
+			startTurn: async () => {
+				live = await rpc.chat_turn_live({ conversationId });
+				// It has ended meanwhile.
+				if (!live) throw new CoreTurnLostError();
+				await read();
+				begin(true);
+				return live.turnId;
+			},
+			tape: () => live,
+			isRunning: (turnId) => rpc.chat_turn_running({ conversationId, turnId }),
+			// Those it took before are in the thread as it was read.
+			onSteeringTaken: (count, messages) => {
+				if (caughtUp) view.onSteeringTaken(count, messages);
+			},
+			onCaughtUp: () => {
+				caughtUp = true;
+				askOpenPrompts(live?.events ?? []);
+			}
+		});
+	} catch (e) {
+		if (!(e instanceof CoreTurnLostError)) throw e;
+	}
+	const turnId = (live as ChatTurnLive | null)?.turnId;
+	if (turnId) await answerSaved(conversationId, turnId);
+	await read();
+	return null;
+}
+
+/**
+ * Show the turn that runs in the notebook's chat already, in a browser. For
+ * one that shows here, ask what this page didn't hear it ask.
+ */
+async function followRunning(notebookId: string): Promise<void> {
+	const s = state(notebookId);
+	const { conversationId } = s;
+	if (isTauriRuntime() || !conversationId) return;
+	try {
+		await coreEventsOpen();
+		const live = await rpc.chat_turn_live({ conversationId });
+		if (!live) return;
+		if (s.busy) askOpenPrompts(live.events);
+		else {
+			void runTurn(notebookId, conversationId, { asks: true, followed: true }, (signal, begin) =>
+				followCoreTurn(s, conversationId, signal, begin)
+			);
+		}
+	} catch (e) {
+		console.warn('notebook chat: could not look for a running turn:', errMessage(e));
+	}
+}
+
+let watching = false;
+
+/**
+ * Come to a turn that asks at its step limit, since the page that sent it may
+ * be gone, and to one that started while this page heard nothing.
+ */
+function watchRunning(): void {
+	if (watching || isTauriRuntime()) return;
+	watching = true;
+	registerCoreEventListener((event) => {
+		if (event.type !== 'promptRequest' || event.kind !== 'request_checkpoint') return;
+		const id = event.session_id.replace(/^notebook-/, '');
+		if (id !== event.session_id && chats[id]?.loaded && !chats[id].busy) void followRunning(id);
+	});
+	registerResyncListener(() => {
+		for (const [id, s] of Object.entries(chats)) if (s.loaded) void followRunning(id);
+	});
 }
 
 /** Send a message in a notebook's chat and run the turn. False when it couldn't be sent. */
@@ -285,26 +362,11 @@ export async function sendNotebookChat(
 	const conversationId = s.conversationId;
 	if (s.busy || !text.trim() || !conversationId) return false;
 	s.spoken = s.aloud = opts?.spoken ?? false;
-
-	const abort = new AbortController();
-	s.abort = abort;
-	s.busy = true;
-	s.error = null;
-	s.streaming = '';
-	s.step = null;
 	s.messages = [...s.messages, { role: 'user', content: text }];
-	let begin: (inCore: boolean) => void = () => {};
-	begun.set(notebookId, new Promise((r) => (begin = r)));
 
-	const unregisterCheckpoint = opts?.remote
-		? () => {}
-		: registerSessionCheckpointHandler(conversationId, (event, withdrawn) =>
-				gateFor(notebookId).prompt(event, abort.signal, withdrawn)
-			);
-	let hosted: HostedTurn | null = null;
-	let end: TurnEnd = 'failed';
-	try {
-		hosted = await hostNotebookTurn(conversationId, notebookId, s.messages);
+	const asks = !opts?.remote;
+	await runTurn(notebookId, conversationId, { asks, followed: false }, async (signal, begin) => {
+		const hosted = await hostNotebookTurn(conversationId, notebookId, s.messages);
 		const message = {
 			notebookId,
 			content: text,
@@ -312,20 +374,50 @@ export async function sendNotebookChat(
 			remote: opts?.remote ?? null,
 			...(s.aloud ? { spoken: true } : {})
 		};
-		const answer = await runCoreTurn(s, abort.signal, message, begin);
-		s.messages = [...s.messages, { role: 'assistant', content: answer }];
+		try {
+			return await runCoreTurn(s, signal, message, begin);
+		} finally {
+			hosted.end();
+		}
+	});
+	return true;
+}
+
+/**
+ * Show a turn in the panel until it ends. `execute` runs it, or follows one
+ * that another page sent (`followed`), and resolves to its answer, or null
+ * when the thread has that already.
+ */
+async function runTurn(
+	notebookId: string,
+	conversationId: string,
+	{ asks, followed }: { asks: boolean; followed: boolean },
+	execute: (signal: AbortSignal, begin: (inCore: boolean) => void) => Promise<string | null>
+): Promise<void> {
+	const s = state(notebookId);
+	const abort = new AbortController();
+	s.abort = abort;
+	s.busy = true;
+	s.error = null;
+	s.streaming = '';
+	s.step = null;
+	let begin: (inCore: boolean) => void = () => {};
+	begun.set(notebookId, new Promise((r) => (begin = r)));
+
+	const unregisterCheckpoint = asks
+		? registerSessionCheckpointHandler(conversationId, (event, withdrawn) =>
+				gateFor(notebookId).prompt(event, abort.signal, withdrawn)
+			)
+		: () => {};
+	let end: TurnEnd = 'failed';
+	try {
+		const answer = await execute(abort.signal, begin);
+		if (answer !== null) s.messages = [...s.messages, { role: 'assistant', content: answer }];
 		end = 'answered';
 	} catch (e) {
-		const aborted = abort.signal.aborted;
-		if (!aborted) console.warn('notebook chat turn failed', e);
-		const partial = s.streaming.trim();
-		if (partial) {
-			await dbSaveMessage(conversationId, { role: 'assistant', content: partial });
-			s.messages = [...s.messages, { role: 'assistant', content: partial }];
-		}
-		s.error = aborted ? null : errMessage(e);
+		if (!abort.signal.aborted && e instanceof CoreTurnStoppedError) end = 'stopped';
+		await keepFailedTurn(s, conversationId, e, abort.signal.aborted, followed);
 	} finally {
-		hosted?.end();
 		unregisterCheckpoint();
 		gates.get(notebookId)?.cancel();
 		s.checkpoint = null;
@@ -338,7 +430,36 @@ export async function sendNotebookChat(
 		emitNotebookChanged(notebookId);
 	}
 	passOnWaiting(s, notebookId, abort.signal.aborted ? 'stopped' : end);
-	return true;
+}
+
+/**
+ * Keep the text that a turn had written when it failed, or was stopped. The
+ * page that stopped it does (`aborted`), or for a failure the one that sent
+ * it. After another page's Stop, that is this one only when nobody else has.
+ */
+async function keepFailedTurn(
+	s: ChatState,
+	conversationId: string,
+	error: unknown,
+	aborted: boolean,
+	followed: boolean
+): Promise<void> {
+	const partial = s.streaming.trim();
+	const elsewhere = !aborted && error instanceof CoreTurnStoppedError;
+	let keep = aborted || !followed;
+	if (elsewhere) {
+		await stopperSaved();
+		const saved = visibleMessages(await dbLoadMessages(conversationId));
+		const shown = s.messages.filter((m) => !isWaiting(m)).length;
+		keep &&= saved.length === shown;
+		s.messages = [...saved, ...s.messages.filter(isWaiting)];
+	} else if (!aborted) {
+		console.warn('notebook chat turn failed', error);
+		s.error = errMessage(error);
+	}
+	if (!partial || !keep) return;
+	await dbSaveMessage(conversationId, { role: 'assistant', content: partial });
+	s.messages = [...s.messages, { role: 'assistant', content: partial }];
 }
 
 type TurnEnd = 'answered' | 'failed' | 'stopped';
@@ -359,38 +480,6 @@ function passOnWaiting(s: ChatState, notebookId: string, end: TurnEnd): void {
 	const words = next.map((m) => m.content).join('\n\n');
 	void sendNotebookChat(notebookId, words, { spoken: next.some((m) => m.spoken) });
 }
-
-/** The notebook whose chat `sessionId` is. */
-const notebookOf = (sessionId: string): string | null =>
-	sessionId.startsWith('notebook-') ? sessionId.slice('notebook-'.length) : null;
-
-/**
- * The step limit of a turn that another page sent, or this one before it was
- * reloaded, is asked in the notebook's chat. Browsers only, as in Chat
- * (`liveSync.ts`).
- */
-registerCheckpointPlace((sessionId) => {
-	const id = notebookOf(sessionId);
-	if (id === null || isTauriRuntime()) return null;
-	return (event, withdrawn) => {
-		state(id);
-		return gateFor(id).prompt(event, withdrawn);
-	};
-});
-
-/** Show the answer of such a turn, once core has saved it. */
-registerCoreEventListener((event) => {
-	if (event.type !== 'turnComplete' || isTauriRuntime()) return;
-	const id = notebookOf(event.session_id);
-	const s = id === null ? undefined : chats[id];
-	if (!s?.loaded || s.busy) return;
-	void answerSaved(event.session_id, event.turn_id)
-		.then(() => dbLoadMessages(event.session_id))
-		.then((saved) => {
-			if (!s.busy) s.messages = visibleMessages(saved);
-		})
-		.catch((e: unknown) => console.warn('notebook chat: not read again:', errMessage(e)));
-});
 
 /** Resolve an active mid-turn checkpoint on a notebook's chat turn. */
 export function resolveNotebookCheckpoint(notebookId: string, decision: CheckpointDecision): void {

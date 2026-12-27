@@ -30,6 +30,7 @@ import { seedSavedItems } from '../../e2e/app/storage.mjs';
 import { e2eDataDirs } from '../../e2e/app/wdio.conf.mjs';
 import { createFakeLlm, MODEL_ID } from '../../e2e/fake-llm/server.mjs';
 import { pinnedFetch } from './https.mjs';
+import { promptsOfChat } from './prompts.mjs';
 import { summarize, transcript } from './render.mjs';
 
 export const FIXTURE = join(ROOT, 'e2e', 'fixtures', 'average-bug');
@@ -498,11 +499,7 @@ export class App {
 			});
 			if (!chat.busy && chat.messages.length > before + 1) return result('done');
 			if (!chat.busy && chat.error) return result('failed');
-			// MCP, skill and repo-trust prompts name no chat: while this one is
-			// busy, an unowned prompt is its turn's.
-			const prompts = (await this.engine({ type: 'prompts.list' })).filter(
-				(p) => p.chatId === id || (chat.busy && !p.chatId && !p.sessionId)
-			);
+			const prompts = promptsOfChat(await this.engine({ type: 'prompts.list' }), id, chat.busy);
 			if (prompts.length) return result('prompt', { prompt: prompts[0] });
 			if (Date.now() - started > timeoutMs) return result('timeout');
 			await sleep(500);

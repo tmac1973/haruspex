@@ -6,7 +6,7 @@
 import path from 'node:path';
 import type { Page, WebSocketRoute } from '@playwright/test';
 import type { VoiceOrder } from '../../src/lib/ipc/gen/VoiceOrder';
-import { test, expect, callsOf } from './fixtures';
+import { test, expect, callsOf, offScreen } from './fixtures';
 
 const QUESTION = path.resolve(
 	'src-tauri/crates/haruspex-services/tests/fixtures/voice/finished-question.wav'
@@ -213,5 +213,29 @@ test.describe('on a touch screen', () => {
 		await expect(talk(app)).toContainText('Listening');
 		await mic(app).tap();
 		await expect(talk(app)).toBeHidden();
+	});
+});
+
+test.describe('on a phone', () => {
+	test.use({
+		viewport: { width: 360, height: 616 },
+		session: { role: 'owner', user_id: 'ann-id', shell: 'own' }
+	});
+
+	test('its sign and the rest of the header are on the screen', async ({ app }) => {
+		await mic(app).click({ button: 'right' });
+		await app.getByRole('menuitemcheckbox', { name: 'Conversation' }).click();
+		await expect(talk(app)).toContainText('Listening');
+		await app.getByPlaceholder(/^Type a message/).fill('How do whales sing?');
+		await app.getByRole('button', { name: 'Send', exact: true }).click();
+		await expect.poll(async () => (await callsOf(app, 'chat_send_turn')).length).toBe(1);
+		await turn(app, {
+			type: 'usageUpdate',
+			prompt_tokens: 28_400,
+			completion_tokens: 900,
+			total_tokens: 29_300
+		});
+		await expect(app.locator('header').getByText('28K / 33K')).toBeInViewport({ ratio: 1 });
+		expect(await offScreen(app)).toEqual([]);
 	});
 });

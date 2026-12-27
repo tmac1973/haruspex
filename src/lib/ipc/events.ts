@@ -11,13 +11,17 @@ export type ResyncHandler = (lastSeq: number) => void;
  * - On Desktop (Tauri): listens to `core-event` Tauri events.
  * - In Remote Browser: connects to `EventSource('/api/v1/events')` using the
  *   `HttpOnly` session cookie and triggers `onResync` on missed sequence frames.
+ *
+ * `onOpen` is called once events arrive here: a browser's stream says `ready`,
+ * or `resync`, first.
  */
 export async function subscribeCoreEvents(
 	onEvent: CoreEventHandler,
-	onResync?: ResyncHandler
+	onResync?: ResyncHandler,
+	onOpen?: () => void
 ): Promise<UnlistenFn> {
 	if (isTauriRuntime()) {
-		return listen<SequencedEvent>('core-event', (ev) => {
+		const unlisten = await listen<SequencedEvent>('core-event', (ev) => {
 			const payload = ev.payload;
 			if (isResyncEvent(payload.event)) {
 				onResync?.(payload.seq);
@@ -25,6 +29,8 @@ export async function subscribeCoreEvents(
 			}
 			onEvent(payload);
 		});
+		onOpen?.();
+		return unlisten;
 	}
 
 	const source = new EventSource('/api/v1/events', { withCredentials: true });
@@ -40,7 +46,9 @@ export async function subscribeCoreEvents(
 			// Ignore malformed SSE frames
 		}
 	});
+	source.addEventListener('ready', () => onOpen?.());
 	source.addEventListener('resync', (ev: MessageEvent<string>) => {
+		onOpen?.();
 		try {
 			const parsed = JSON.parse(ev.data) as { lastSeq?: number };
 			onResync?.(typeof parsed.lastSeq === 'number' ? parsed.lastSeq : 0);

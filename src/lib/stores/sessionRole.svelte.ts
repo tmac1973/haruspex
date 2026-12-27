@@ -218,14 +218,12 @@ export async function signInWithPassword(name: string, password: string): Promis
 	}
 }
 
-/** The refusal of a link's code, which nobody typed: a "token" says nothing to them. */
-function linkRefused(): SessionRoleState {
-	const { error } = roleState as { error?: string | null };
-	return signedOut(
-		error === 'Invalid token'
-			? 'This link was already used or has expired. Open a new one.'
-			: (error ?? null)
-	);
+/** Why a link's code was refused. Nobody typed it: a "token" says nothing to them. */
+function linkRefusal(): { error: string | null } {
+	const { error = null } = roleState as { error?: string | null };
+	return error === 'Invalid token'
+		? { error: 'This link was already used or has expired. Open a new one.' }
+		: { error };
 }
 
 export async function resolveSessionRole(): Promise<SessionRoleState> {
@@ -233,8 +231,8 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 		roleState = WINDOW_ROLE;
 		return roleState;
 	}
-	/** The sign-in page for a link that was refused. */
-	let refused: SessionRoleState | null = null;
+	/** What the sign-in page says of a link that was refused. */
+	let refused: { error: string | null } | null = null;
 	if (typeof window !== 'undefined') {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const url = new URL(window.location.href);
@@ -243,7 +241,7 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 			url.searchParams.delete('invite');
 			window.history.replaceState({}, '', url.pathname + url.search + url.hash);
 			if (await authenticateRemoteToken(invite)) return roleState;
-			refused = linkRefused();
+			refused = linkRefusal();
 		}
 		const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -258,7 +256,7 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 				url.pathname + url.search + (nextHash ? `#${nextHash}` : '')
 			);
 			if (await authenticateRemoteToken(pair)) return roleState;
-			refused = linkRefused();
+			refused = linkRefusal();
 		}
 	}
 	try {
@@ -273,16 +271,16 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 				error?: unknown;
 				passwordLogin?: unknown;
 			};
-			const error =
+			const full =
 				res.status === 503 && typeof body.error === 'string' && body.error ? body.error : null;
-			roleState = refused ?? signedOut(error, body.passwordLogin === true);
+			roleState = signedOut(refused ? refused.error : full, body.passwordLogin === true);
 			return roleState;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
 		roleState = parseRolePayload(data);
 		return roleState;
 	} catch {
-		roleState = refused ?? signedOut('Unable to reach Haruspex server.');
+		roleState = signedOut(refused ? refused.error : 'Unable to reach Haruspex server.');
 		return roleState;
 	}
 }

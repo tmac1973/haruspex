@@ -15,7 +15,7 @@ use crate::inference_queue::TicketDto;
 use crate::skills::agents_md::AgentsMdDraft;
 use crate::skills::write::{SkillDraft, SkillWriteRequest};
 use crate::tasks::BackgroundTask;
-use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
+use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck, ChatTurnLive};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnLive, CodeTurnOutcome};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
@@ -1800,6 +1800,8 @@ typed_commands! {
     chat_steer_turn(ChatSteerTurnArgs) -> bool;
     chat_cancel_turn(ChatConversationIdArgs) -> bool;
     chat_turn_running(ChatTurnRunningArgs) -> bool;
+    chat_turns_active() -> Vec<ChatTurnAck>;
+    chat_turn_live(ChatConversationIdArgs) -> Option<ChatTurnLive>;
     chat_compact(ChatConversationIdArgs) -> String;
     core_ephemeral_turn(CoreEphemeralTurnArgs) -> haruspex_core::chat::CoreEphemeralTurnResponse;
     core_ephemeral_cancel(CoreEphemeralCancelArgs) -> bool;

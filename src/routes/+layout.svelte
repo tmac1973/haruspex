@@ -334,6 +334,9 @@
 		location.reload();
 	}
 
+	/** Notices show under the header while a conversation has its sign there. */
+	let headerHeight = $state(0);
+
 	let remoteHydrated = false;
 	$effect(() => {
 		if (isTauriRuntime() || remoteHydrated || sessionRole.status !== 'owner') return;
@@ -1045,7 +1048,7 @@
 	{/if}
 {:else}
 	<div class="app-shell">
-		<header>
+		<header bind:offsetHeight={headerHeight}>
 			<h1>
 				Haruspex{#if version}<span class="version">{version}</span>{/if}
 				{#if version}<AppUpdateBadge currentVersion={version} />{/if}
@@ -1228,7 +1231,7 @@
 <!-- Toast host lives outside the detached-shell branch: each webview
      window has its own store instance, and errors surface in detached
      shell windows too. -->
-<Toasts />
+<Toasts below={getConversation() ? headerHeight : 0} />
 
 <style>
 	/* dvh, not vh: a phone's browser counts the strip behind its address bar
@@ -1286,6 +1289,52 @@
 
 	.header-icon-btn:hover {
 		color: var(--text-primary);
+	}
+
+	/* A phone: Settings and Sign out, at the end, stay on the screen. */
+	@media (max-width: 480px) {
+		header {
+			gap: 8px;
+			padding: 9px 10px;
+		}
+
+		.header-right {
+			gap: 6px;
+		}
+
+		/* The meter's bar goes under its numbers. */
+		.header-right :global(.context-indicator) {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 3px;
+		}
+
+		.header-right :global(.context-bar) {
+			width: auto;
+		}
+
+		/* A conversation's sign gets a line of its own, above the rest. */
+		.header-right:has(:global(.conversation-badge)) {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			row-gap: 3px;
+		}
+
+		.header-right:has(:global(.conversation-badge))::before {
+			content: '';
+			order: -1;
+			flex-basis: 100%;
+		}
+
+		.header-right :global(.conversation-badge) {
+			order: -2;
+		}
+
+		/* Its width is what the others leave, or it would start a third line. */
+		.header-right:has(:global(.conversation-badge)) :global(.status-badge) {
+			flex: 1 1 0;
+			max-width: max-content;
+		}
 	}
 
 	main {

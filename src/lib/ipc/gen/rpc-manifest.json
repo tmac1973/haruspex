@@ -631,6 +631,25 @@
       ]
     },
     {
+      "name": "chat_turns_active",
+      "args": null,
+      "channel": null,
+      "ret": "Array<ChatTurnAck>",
+      "imports": [
+        "ChatTurnAck"
+      ]
+    },
+    {
+      "name": "chat_turn_live",
+      "args": "ChatConversationIdArgs",
+      "channel": null,
+      "ret": "ChatTurnLive | null",
+      "imports": [
+        "ChatConversationIdArgs",
+        "ChatTurnLive"
+      ]
+    },
+    {
       "name": "chat_compact",
       "args": "ChatConversationIdArgs",
       "channel": null,

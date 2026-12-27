@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use haruspex_core::chat::{
-    ChatSendTurnRequest, ChatTurnAck, ChatTurnService, CoreEphemeralTurnRequest,
+    ChatSendTurnRequest, ChatTurnAck, ChatTurnLive, ChatTurnService, CoreEphemeralTurnRequest,
     CoreEphemeralTurnResponse,
 };
 
@@ -60,6 +60,24 @@ pub fn chat_turn_running(
     turn_id: String,
 ) -> Result<bool, String> {
     Ok(service.turn_running(&conversation_id, &turn_id))
+}
+
+/// The turns that run now, in chats and notebooks.
+#[tauri::command]
+pub fn chat_turns_active(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+) -> Result<Vec<ChatTurnAck>, String> {
+    Ok(service.turns_active(None))
+}
+
+/// The turn that runs in the conversation now, with what it has done so far,
+/// for a page that didn't send it; null when none runs.
+#[tauri::command]
+pub fn chat_turn_live(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+    conversation_id: String,
+) -> Result<Option<ChatTurnLive>, String> {
+    Ok(service.turn_live(None, &conversation_id))
 }
 
 #[tauri::command]
