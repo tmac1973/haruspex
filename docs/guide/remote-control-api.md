@@ -15,6 +15,7 @@ Send the token as `Authorization: Bearer <token>`, and trust the certificate: sa
 - `GET /api/v1/events` streams the events named below.
 - `POST /api/v1/upload` with a picture as the body (PNG, JPEG, WebP or GIF, up to 16 MB) answers its `hash`. Needs **Drive**.
 - `POST /api/v1/images` with `{"urls":[…]}` says which of them this computer has cached; `GET /api/v1/image/<hash>` returns one.
+- `/api/v1/voice` is a WebSocket for talking and listening: see the `remote-control-api-voice` page.
 - `GET /api/v1/health` needs no token.
 
 ## Code sessions and chats

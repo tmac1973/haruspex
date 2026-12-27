@@ -7,7 +7,7 @@ use crate::test_util::{temp_dir, TestDir};
 use axum::body::{Body, Bytes};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// How one start of the stand-in goes.
 #[derive(Clone, Copy, PartialEq)]
@@ -94,18 +94,28 @@ async fn serve(start: Start, home: PathBuf, notes: Notes) -> String {
         Start::BreaksAfter(n) => n,
         _ => usize::MAX,
     }));
+    let fetching: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
     let speak = move |form: Bytes| async move {
         let form: HashMap<_, _> = url::form_urlencoded::parse(&form).into_owned().collect();
-        let voice = reqwest::get(&form["voice_url"]).await.unwrap();
+        let address = form["voice_url"].clone();
+        // As the real one keeps it.
+        let kept = home.join(".cache").join("pocket_tts");
+        std::fs::create_dir_all(&kept).unwrap();
+        let kept = kept.join(format!("{}.safetensors", sha256_bytes(address.as_bytes())));
+        if !kept.exists() {
+            // The real one fails too when it is to fetch one file twice at once.
+            if !fetching.lock().unwrap().insert(address.clone()) {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            fetching.lock().unwrap().remove(&address);
+        }
+        let voice = reqwest::get(&address).await.unwrap();
         if !voice.status().is_success() {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         let voice = voice.text().await.unwrap();
-        // As the real one keeps it.
-        let kept = home.join(".cache").join("pocket_tts");
-        std::fs::create_dir_all(&kept).unwrap();
-        let name = sha256_bytes(form["voice_url"].as_bytes());
-        std::fs::write(kept.join(format!("{name}.safetensors")), &voice).unwrap();
+        std::fs::write(&kept, &voice).unwrap();
         let text = form["text"].clone();
         notes.lock().unwrap().asked.push((text.clone(), voice));
         let breaks = {
@@ -301,6 +311,23 @@ async fn it_runs_from_the_first_lease_to_the_last() {
 }
 
 #[tokio::test]
+async fn conversations_in_one_voice_can_begin_to_speak_at_the_same_moment() {
+    let rig = rig(&[]);
+    let first = rig.lease(PresetVoice::Alba).await.unwrap();
+    let second = rig.lease(PresetVoice::Alba).await.unwrap();
+    let (one, two) = tokio::join!(spoken(&first, "One."), spoken(&second, "Two."));
+    assert_eq!(one.unwrap(), samples_of("One."));
+    assert_eq!(two.unwrap(), samples_of("Two."));
+    assert_eq!(rig.notes.lock().unwrap().starts, 1);
+
+    drop(first);
+    eventually(|| rig.fetched() == 1).await;
+    assert!(rig
+        .pocket
+        .speaks_in(&preset_voice_path(&rig.dir, PresetVoice::Alba)));
+}
+
+#[tokio::test]
 async fn a_lease_that_comes_as_the_last_one_goes_keeps_a_server() {
     let rig = rig(&[]);
     for _ in 0..20 {
@@ -339,7 +366,7 @@ async fn voice_files_are_served_only_while_in_use_and_only_under_their_secret_pa
     in_use
         .lock()
         .unwrap()
-        .insert("a.safetensors".into(), vec![path.clone()]);
+        .insert("a.safetensors".into(), path.clone());
     assert_eq!(get(url.clone()).await.as_deref(), Some("mine"));
 
     let (server, secret) = files.url.rsplit_once('/').unwrap();

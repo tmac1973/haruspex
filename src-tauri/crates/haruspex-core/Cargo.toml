@@ -13,7 +13,7 @@ test-util = []
 
 [dependencies]
 async-trait = "0.1.92"
-axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 base64 = "0.23"
 chrono = "0.4.45"
 futures-util = "0.3.32"
@@ -50,3 +50,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1.50.0", features = ["test-util"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

@@ -18,6 +18,7 @@ pub mod speech;
 pub mod sse;
 pub mod static_spa;
 pub mod upload;
+pub mod voice;
 pub mod web_interaction;
 
 pub use audit::{AuditEvent, AuditSink};
@@ -35,4 +36,8 @@ pub use speech::{NoSpeech, Speech, SpeechFuture};
 pub use sse::event_visible_to;
 pub use static_spa::{SpaAssets, SpaDir};
 pub use upload::{NoUploads, UploadResolver, MAX_UPLOAD_BYTES};
+pub use voice::{
+    FromPage, NoVoice, ToPage, VoiceCaller, VoiceChannels, VoiceClose, VoiceFuture, VoiceHost,
+    VoiceOrder,
+};
 pub use web_interaction::WebInteractionDelegate;

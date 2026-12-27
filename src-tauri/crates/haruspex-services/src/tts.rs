@@ -493,12 +493,8 @@ impl WavWriter {
                 self.max_bytes / (1024 * 1024)
             ));
         }
-        let bytes: Vec<u8> = samples
-            .iter()
-            .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
-            .collect();
         self.file
-            .write_all(&bytes)
+            .write_all(&crate::wav::pcm16(samples))
             .map_err(|e| format!("Failed to write audio: {}", e))?;
         self.data_bytes += add;
         Ok(())

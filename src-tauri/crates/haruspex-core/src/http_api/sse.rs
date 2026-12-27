@@ -132,7 +132,7 @@ struct Streaming {
 }
 
 /// Wait until the server stops; for ever when nothing says it does.
-async fn stopped(stopping: &mut Option<watch::Receiver<bool>>) {
+pub(crate) async fn stopped(stopping: &mut Option<watch::Receiver<bool>>) {
     match stopping {
         // An error is the server gone without a word.
         Some(rx) => {

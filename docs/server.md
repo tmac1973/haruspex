@@ -366,6 +366,27 @@ video tools and cameras, on the CPU when there is no GPU. Image generation
 is off until Settings → Image generation picks a backend, and ComfyUI, Lemonade and llama-toolchest are all servers of your
 own too.
 
+## Spoken conversations
+
+A page or a script can hold a spoken conversation over `/api/v1/voice` (see
+the guide's `remote-control-api-voice` page), up to four at a time.
+They are heard by the speech model above and spoken by Kyutai's Pocket TTS
+(port 3002) on the CPU, or by koko. Each user has their own spoken language
+and voice. The first conversation downloads the models it needs.
+
+Copying a saved voice needs a model that Kyutai gives out only to people who
+accept their terms, and it is too big to upload from a browser. Accept them
+at `huggingface.co/kyutai/pocket-tts`, download
+`languages/english/model.safetensors`, and put it in the server's models
+folder under this name:
+
+```
+/var/lib/haruspex-server/models/voice/pocket/cloning.safetensors
+```
+
+The `haruspex` user has to be able to read it. Then every user can have
+their own saved voices copied.
+
 ## Use your own certificate, or a reverse proxy
 
 Out of the box the server makes its own certificate, so each browser warns
@@ -423,8 +444,23 @@ location / {
     # The event streams (replies, the Shell tab's output) stay open.
     proxy_buffering off;
     proxy_read_timeout 1h;
+    # Spoken conversations (/api/v1/voice) are a WebSocket.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
 }
 ```
+
+`$connection_upgrade` comes from this, beside the `server` block:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+```
+
+Caddy and Traefik pass WebSockets on by themselves.
 
 ## Back up and restore
 

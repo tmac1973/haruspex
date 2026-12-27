@@ -20,6 +20,7 @@ use haruspex_services::owner::api::OwnerHost;
 use haruspex_services::owner::host_rpc::{EnvHostRpc, HostRpcEnv};
 use haruspex_services::owner::media::DataMedia;
 use haruspex_services::owner::server::{BoxFuture, Dispatch};
+use haruspex_services::owner::voice::EngineVoice;
 use haruspex_services::pocket_tts::PocketTts;
 use haruspex_services::proxy::WebHandles;
 use haruspex_services::server::{Host, LlamaHost, LlamaServer};
@@ -393,6 +394,7 @@ impl OwnerHost for ServerHost {
             host: s.sidecars(),
             data_dir: Some(s.folders.data.clone()),
         }))
+        .with_voice(Arc::new(EngineVoice::new(Arc::new(self.clone()))))
         .with_secure_cookies(true);
         if let Some(web) = &s.folders.web {
             state = state.with_spa_dir(web.clone());

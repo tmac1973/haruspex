@@ -24,3 +24,4 @@ pub mod tls;
 pub mod tls_listen;
 pub mod trust;
 pub mod users;
+pub mod voice;

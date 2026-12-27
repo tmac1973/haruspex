@@ -27,7 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use crate::hash_util::{hex, random_hex, sha256_bytes, sha256_file};
+use crate::hash_util::{hex, random_hex, sha256_bytes};
 use crate::models::{
     pocket_dir, pocket_model_path, pocket_ready, pocket_tokenizer_path, preset_voice_path,
     ModelManager, PresetVoice, ProgressSink,
@@ -167,7 +167,9 @@ fn config(weights: &Path, tokenizer: &Path) -> String {
 }
 
 /// The voice files that leases speak with, by the name each is served under.
-type InUse = Arc<std::sync::Mutex<HashMap<String, Vec<PathBuf>>>>;
+/// Every lease has a name of its own: Pocket TTS fetches a file when it first
+/// hears of its address, and fails when two sentences have it do that at once.
+type InUse = Arc<std::sync::Mutex<HashMap<String, PathBuf>>>;
 
 /// Serves the voice files in use to Pocket TTS, on this computer only and
 /// under a path that nobody else can know, until it is dropped.
@@ -185,10 +187,7 @@ impl VoiceFiles {
         let port = listener.local_addr().map_err(failed)?.port();
         let secret = random_hex(16)?;
         let give = move |extract::Path(name): extract::Path<String>| {
-            let path = in_use
-                .lock_or_recover()
-                .get(&name)
-                .and_then(|paths| paths.first().cloned());
+            let path = in_use.lock_or_recover().get(&name).cloned();
             async move {
                 let path = path.ok_or(StatusCode::NOT_FOUND)?;
                 tokio::fs::read(path)
@@ -343,6 +342,7 @@ struct Running {
 struct Inner {
     /// Held while it starts or stops, so there is only ever one.
     run: Mutex<Option<Run>>,
+    /// For its runs and the names of voices.
     next_id: AtomicU64,
     closed: AtomicBool,
     in_use: InUse,
@@ -395,16 +395,17 @@ impl PocketTts {
         let tokenizer = pocket_tokenizer_path(models_dir);
         let tokens = tokenizers::Tokenizer::from_file(&tokenizer)
             .map_err(|e| format!("its tokenizer can't be read: {e}"))?;
-        let hash = sha256_file(voice, |_| {})
+        tokio::fs::File::open(voice)
             .await
             .map_err(|e| format!("its voice can't be read: {e}"))?;
-        let name = format!("{hash}.safetensors");
+        let name = format!(
+            "{}.safetensors",
+            self.0.next_id.fetch_add(1, Ordering::SeqCst)
+        );
         self.0
             .in_use
             .lock_or_recover()
-            .entry(name.clone())
-            .or_default()
-            .push(voice.to_path_buf());
+            .insert(name.clone(), voice.to_path_buf());
         let lease = PocketLease {
             pocket: self.clone(),
             setup: Setup {
@@ -425,7 +426,7 @@ impl PocketTts {
     /// Whether anybody speaks in the voice that the file `voice` holds.
     fn speaks_in(&self, voice: &Path) -> bool {
         let in_use = self.0.in_use.lock_or_recover();
-        in_use.values().flatten().any(|path| path == voice)
+        in_use.values().any(|path| path == voice)
     }
 
     /// Delete saved voice `id` with its copy, unless a conversation speaks in
@@ -485,17 +486,14 @@ impl PocketTts {
         Ok(running)
     }
 
-    /// Clear up after the last lease on the voice called `name`.
+    /// Clear up after the lease whose voice was called `name`.
     async fn let_go(&self, name: &str) {
         let mut run = self.0.run.lock().await;
         // Looked at only now, since a new lease may have come.
-        let (nobody, unused) = {
-            let in_use = self.0.in_use.lock_or_recover();
-            (in_use.is_empty(), !in_use.contains_key(name))
-        };
+        let nobody = self.0.in_use.lock_or_recover().is_empty();
         if nobody {
             stop_run(&mut run).await;
-        } else if let Some(r) = run.as_ref().filter(|_| unused) {
+        } else if let Some(r) = run.as_ref() {
             // What the server fetched. It names each file after its address.
             let fetched = sha256_bytes(r.files.url_of(name).as_bytes());
             let kept = r.home.join(".cache").join("pocket_tts");
@@ -656,18 +654,7 @@ impl PocketLease {
 
 impl Drop for PocketLease {
     fn drop(&mut self) {
-        {
-            let mut in_use = self.pocket.0.in_use.lock_or_recover();
-            let left = in_use.get_mut(&self.name).map(|paths| {
-                if let Some(at) = paths.iter().position(|p| *p == self.setup.voice) {
-                    paths.swap_remove(at);
-                }
-                paths.len()
-            });
-            if left == Some(0) {
-                in_use.remove(&self.name);
-            }
-        }
+        self.pocket.0.in_use.lock_or_recover().remove(&self.name);
         let (pocket, name) = (self.pocket.clone(), std::mem::take(&mut self.name));
         self.runtime
             .spawn(async move { pocket.let_go(&name).await });
