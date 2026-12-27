@@ -239,6 +239,7 @@ async fn code_first_request(prepare: impl FnOnce(&InstanceDb, &std::path::Path))
             checkpoint_at: None,
             name_from: None,
             spoken: None,
+            shown: None,
         },
         None,
         None,
@@ -318,6 +319,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
             checkpoint_at: None,
             name_from: None,
             spoken: None,
+            shown: None,
         },
         None,
         None,
@@ -407,6 +409,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 checkpoint_at: None,
                 name_from: None,
                 spoken: None,
+                shown: None,
             },
             None,
             None,
@@ -533,6 +536,7 @@ fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSen
         checkpoint_at: Some(4),
         name_from: None,
         spoken: None,
+        shown: None,
     }
 }
 
@@ -1527,6 +1531,7 @@ async fn name_a_session_with(
             checkpoint_at: None,
             name_from: name_from.map(String::from),
             spoken: None,
+            shown: None,
         },
         None,
         None,

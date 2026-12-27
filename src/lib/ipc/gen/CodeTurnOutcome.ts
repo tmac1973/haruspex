@@ -40,4 +40,8 @@ error?: string | null,
  * Steering sent too late for the model to see it, as stored content, for
  * the session to hand back to the user.
  */
-undeliveredSteering: Array<string>, };
+undeliveredSteering: Array<string>, 
+/**
+ * It was stopped by another turn starting in the session.
+ */
+replaced?: boolean, };

@@ -4,6 +4,7 @@
 //! ([`CodeTurnOutcome`]).
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use crate::agent::{
     AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, TurnTranscript, WireToolCall,
 };
 use crate::chat::ActiveChatTurns;
+use crate::code::live::TurnKeeper;
 use crate::code::subtasks::SubtaskManager;
 use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
@@ -199,6 +201,11 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub spoken: Option<bool>,
+    /// The message as the session's thread shows it, when `content` says
+    /// more (what the session has to tell the model first).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub shown: Option<String>,
     /// The server user the turn is for, set from the caller by the HTTP API
     /// and never read from a request: the turn's events are stamped with it.
     #[serde(skip)]
@@ -244,6 +251,10 @@ pub struct CodeTurnOutcome {
     /// Steering sent too late for the model to see it, as stored content, for
     /// the session to hand back to the user.
     pub undelivered_steering: Vec<String>,
+    /// It was stopped by another turn starting in the session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub replaced: bool,
 }
 
 /// One message the loop appended, as a session's thread stores it.
@@ -258,24 +269,32 @@ pub(crate) fn history_message(message: &ChatMessage) -> TurnHistoryMessage {
 
 /// How a turn ended.
 #[derive(Clone, Default)]
-struct TurnEnd {
+pub(crate) struct TurnEnd {
     stop_reason: Option<String>,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     undelivered_steering: Vec<String>,
 }
 
 /// A session's latest turn, for [`CodeTurnService::turn_outcome`].
 #[derive(Clone)]
-struct TurnRecord {
-    turn_id: String,
+pub(crate) struct TurnRecord {
+    pub(crate) turn_id: String,
     /// The server user whose turn it is.
     user: Option<String>,
+    /// The message it opened with, as stored content, and where that is in
+    /// the session's thread.
+    pub(crate) opening: String,
+    pub(crate) at: Option<i64>,
+    /// No page started it (`code::notice`).
+    pub(crate) notice: bool,
     transcript: TurnTranscript,
     guard: Arc<TurnWriteGuard>,
     /// Set when the turn is over.
-    end: Arc<Mutex<Option<TurnEnd>>>,
+    pub(crate) end: Arc<Mutex<Option<TurnEnd>>>,
     /// Turns true when the turn is over, for [`CodeTurnService::wait_for_turn`].
     done: tokio::sync::watch::Receiver<bool>,
+    /// The turn that stopped this one by starting.
+    replaced: Arc<AtomicBool>,
 }
 
 /// Whether a turn's `error` says it was stopped, rather than that it failed.
@@ -284,7 +303,7 @@ pub(crate) fn was_stopped(error: &str) -> bool {
 }
 
 impl TurnRecord {
-    fn outcome(&self) -> CodeTurnOutcome {
+    pub(crate) fn outcome(&self) -> CodeTurnOutcome {
         let end = self.end.lock_or_recover().clone();
         CodeTurnOutcome {
             turn_id: self.turn_id.clone(),
@@ -300,6 +319,7 @@ impl TurnRecord {
             stop_reason: end.as_ref().and_then(|e| e.stop_reason.clone()),
             error: end.as_ref().and_then(|e| e.error.clone()),
             undelivered_steering: end.map(|e| e.undelivered_steering).unwrap_or_default(),
+            replaced: self.replaced.load(Ordering::Acquire),
         }
     }
 }
@@ -423,18 +443,28 @@ fn checked_out_branch(dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Turns by their session.
+pub(crate) type TurnRecords = Arc<Mutex<std::collections::HashMap<String, TurnRecord>>>;
+
 /// Orchestrates Code tab turns and subtasks backed by [`HaruspexCore`].
 pub struct CodeTurnService {
     core: Arc<HaruspexCore>,
     active: ActiveChatTurns,
     /// Each session's latest turn, kept until its next one starts.
-    turns: Arc<Mutex<std::collections::HashMap<String, TurnRecord>>>,
+    turns: TurnRecords,
+    /// Each session's last turn that another one stopped by starting, for
+    /// the page that sent it to read what it did.
+    replaced: TurnRecords,
     subtasks: SubtaskManager,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
     /// Where notice turns' prompts go (`code::notice_prompts`).
     notice_prompts: crate::code::notice_prompts::NoticePrompts,
     /// Notice turns core saved that no page has read yet (`code::notice`).
     unseen: crate::code::notice::UnseenTurns,
+    /// Background subtasks' notices a page has taken (`code::live`).
+    notices_taken: Mutex<std::collections::HashSet<(String, String)>>,
+    /// How long a page has to save the turn it sent (`code::live`).
+    save_wait: Mutex<std::time::Duration>,
 }
 
 impl CodeTurnService {
@@ -442,11 +472,14 @@ impl CodeTurnService {
         Self {
             core,
             active: ActiveChatTurns::new(),
-            turns: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            turns: Default::default(),
+            replaced: Default::default(),
             subtasks: SubtaskManager::new(),
             test_descriptor_override: Arc::new(Mutex::new(None)),
             notice_prompts: Default::default(),
             unseen: Default::default(),
+            notices_taken: Default::default(),
+            save_wait: Mutex::new(crate::code::live::SAVE_WAIT),
         }
     }
 
@@ -456,6 +489,15 @@ impl CodeTurnService {
 
     pub(crate) fn unseen_turns(&self) -> &crate::code::notice::UnseenTurns {
         &self.unseen
+    }
+
+    pub(crate) fn notices_taken(&self) -> &Mutex<std::collections::HashSet<(String, String)>> {
+        &self.notices_taken
+    }
+
+    /// `session_id`'s latest turn, running or over.
+    pub(crate) fn latest_turn(&self, session_id: &str) -> Option<TurnRecord> {
+        self.turns.lock_or_recover().get(session_id).cloned()
     }
 
     pub(crate) fn core(&self) -> &Arc<HaruspexCore> {
@@ -471,6 +513,10 @@ impl CodeTurnService {
         *self.test_descriptor_override.lock_or_recover() = descriptor;
     }
 
+    pub fn set_test_save_wait(&self, wait: std::time::Duration) {
+        *self.save_wait.lock_or_recover() = wait;
+    }
+
     pub fn subtasks(&self) -> &SubtaskManager {
         &self.subtasks
     }
@@ -478,8 +524,18 @@ impl CodeTurnService {
     /// What `session_id`'s latest turn has left so far. `None` before its
     /// first turn in this run of the app.
     pub fn turn_outcome(&self, session_id: &str) -> Option<CodeTurnOutcome> {
-        let record = self.turns.lock_or_recover().get(session_id).cloned()?;
-        Some(record.outcome())
+        Some(self.latest_turn(session_id)?.outcome())
+    }
+
+    /// What turn `turn_id` of `session_id` has left so far: its latest, or
+    /// the one that turn stopped by starting. None for any other.
+    pub fn outcome_of(&self, session_id: &str, turn_id: &str) -> Option<CodeTurnOutcome> {
+        let of = |turns: &TurnRecords| {
+            let turns = turns.lock_or_recover();
+            let record = turns.get(session_id).filter(|r| r.turn_id == turn_id)?;
+            Some(record.clone())
+        };
+        Some(of(&self.turns).or_else(|| of(&self.replaced))?.outcome())
     }
 
     /// Whether `session_id`'s latest turn, running or over, is `user`'s: what
@@ -656,6 +712,16 @@ impl CodeTurnService {
             .is_some_and(others)
         {
             return Err(crate::chat::steering::NOT_YOURS.to_string());
+        }
+        // Before it is stopped: its page asks why as soon as it is.
+        if let Some(running) = self
+            .latest_turn(&req.session_id)
+            .filter(|r| r.end.lock_or_recover().is_none())
+        {
+            running.replaced.store(true, Ordering::Release);
+            self.replaced
+                .lock_or_recover()
+                .insert(req.session_id.clone(), running);
         }
         let (cancel, steering) =
             self.active
@@ -897,17 +963,24 @@ impl CodeTurnService {
         let (done_tx, done) = tokio::sync::watch::channel(false);
         cfg.transcript = Some(transcript.clone());
         cfg.write_guard = Some(guard.clone());
-        self.turns.lock_or_recover().insert(
-            req.session_id.clone(),
-            TurnRecord {
-                turn_id: turn_id.clone(),
-                user: req.user_id.clone(),
-                transcript,
-                guard: guard.clone(),
-                end: end.clone(),
-                done,
-            },
-        );
+        let record = TurnRecord {
+            turn_id: turn_id.clone(),
+            user: req.user_id.clone(),
+            opening: stored_content(&MessageContent::from_user_input(
+                req.shown.clone().unwrap_or_else(|| req.content.clone()),
+                req.images.as_deref().unwrap_or_default(),
+            )),
+            at: req.checkpoint_at,
+            notice: host.notice,
+            transcript,
+            guard: guard.clone(),
+            end: end.clone(),
+            done,
+            replaced: Default::default(),
+        };
+        self.turns
+            .lock_or_recover()
+            .insert(req.session_id.clone(), record.clone());
 
         let prior: Vec<TurnHistoryMessage> = match req.history {
             Some(h) if !h.is_empty() => h,
@@ -961,6 +1034,16 @@ impl CodeTurnService {
         let active = self.active.clone();
         let sid = req.session_id.clone();
         let tid = turn_id.clone();
+        scope.events.tape_start(&sid, &tid);
+        let keeper = TurnKeeper {
+            scope: scope.clone(),
+            turns: self.turns.clone(),
+            unseen: self.unseen.clone(),
+            session_id: sid.clone(),
+            record,
+            wait: *self.save_wait.lock_or_recover(),
+        };
+        keeper.started();
 
         tokio::spawn(async move {
             // What the turn had added when it ended is in its transcript,
@@ -990,7 +1073,9 @@ impl CodeTurnService {
                 undelivered_steering: steering.drain_all().iter().map(stored_content).collect(),
             });
             active.finish(&sid, &tid);
+            keeper.scope.events.tape_end(&sid, &tid);
             let _ = done_tx.send(true);
+            keeper.settle().await;
         });
 
         Ok(CodeTurnAck {

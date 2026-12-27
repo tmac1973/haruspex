@@ -29,6 +29,7 @@ import { forkPoint, type Prefill } from '#lib/code/fork.ts';
 import { removeWorktree, type WorktreeRemoval } from '#lib/code/git.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { followRunning } from '#lib/stores/code/followTurn.ts';
 import { CodeSession, setOnSessionConstructed } from '#lib/stores/code/state.svelte.ts';
 import {
 	adoptSession,
@@ -88,7 +89,7 @@ export async function openSession(
 	if (claim.handoff?.approved) approveSession(codeApprovalKey(id));
 	const session = adoptSession(new CodeSession(record), { activate: show });
 	if (claim.handoff?.draft) session.prefill = claim.handoff.draft;
-	if (claim.handoff?.watches.length) void session.flushWatchNotifications();
+	void followRunning(session);
 	return session;
 }
 
@@ -143,11 +144,15 @@ export async function closeSession(id: string): Promise<void> {
 	if (getActiveSessionId() === id) {
 		setActiveId((sessions[idx] ?? sessions[idx - 1] ?? null)?.id ?? null);
 	}
-	await session.stopBackgroundSubtasks();
+	// A page that only followed the session's turn leaves its work running.
+	const { followed } = session;
+	if (!followed) await session.stopBackgroundSubtasks();
 	await session.dispose();
-	await rpc.code_bg_stop_owner({ owner: id }).catch((e: unknown) => {
-		logDebug('code', 'stopping background processes failed', { id, error: errMessage(e) });
-	});
+	if (!followed) {
+		await rpc.code_bg_stop_owner({ owner: id }).catch((e: unknown) => {
+			logDebug('code', 'stopping background processes failed', { id, error: errMessage(e) });
+		});
+	}
 	await releaseSession(id).catch((e: unknown) => {
 		logDebug('code', 'releasing the session failed', { id, error: errMessage(e) });
 	});

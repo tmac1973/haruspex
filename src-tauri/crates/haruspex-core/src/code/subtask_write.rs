@@ -289,7 +289,13 @@ async fn apply_changes(
     };
     let applied = target.host.apply(target.folder, &patch, target.wsl).await?;
     if let (Some(guard), Some(before)) = (&target.guard, before) {
-        guard.after_write(&paths, before).await;
+        guard
+            .after_write(
+                crate::agent::iteration::current_tool_call_id(),
+                &paths,
+                before,
+            )
+            .await;
     }
     match applied {
         SubtaskApplied::Conflict { files, message } => Ok(BroughtBack {

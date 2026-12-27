@@ -16,7 +16,7 @@ use crate::skills::agents_md::AgentsMdDraft;
 use crate::skills::write::{SkillDraft, SkillWriteRequest};
 use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
-use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnLive, CodeTurnOutcome};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
     ConversationSummary, ConversationWithMessages, ImageRow, MessageInput,
@@ -1603,6 +1603,24 @@ pub struct ShellSteerTurnArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct CodeTurnOutcomeArgs {
+    pub session_id: String,
+    /// The session's latest turn when it isn't given.
+    #[ts(optional)]
+    pub turn_id: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSubtaskNoticeTakeArgs {
+    pub session_id: String,
+    pub subtask_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct CodeNoticeFollowArgs {
     pub session_id: String,
     pub turn_id: String,
@@ -1805,7 +1823,9 @@ typed_commands! {
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;
-    code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
+    code_turn_outcome(CodeTurnOutcomeArgs) -> Option<CodeTurnOutcome>;
+    code_turn_live(ShellSessionIdArgs) -> Option<CodeTurnLive>;
+    code_subtask_notice_take(CodeSubtaskNoticeTakeArgs) -> bool;
     code_notice_follow(CodeNoticeFollowArgs) -> ();
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
     code_subtasks_live(CodeSubtaskIdsArgs) -> Vec<String>;

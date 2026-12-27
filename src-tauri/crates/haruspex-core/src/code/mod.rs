@@ -4,6 +4,7 @@
 
 pub mod compaction;
 pub mod delegate_3d;
+pub mod live;
 pub mod notice;
 pub mod notice_prompts;
 pub mod session_title;
@@ -12,6 +13,7 @@ pub mod subtasks;
 pub mod turn;
 
 pub use compaction::{build_action_lines, should_compact_code, COMPACT_AT, KEEP_RECENT};
+pub use live::CodeTurnLive;
 pub use notice::{unattended_policy, NoticeEnd};
 pub use subtasks::SubtaskManager;
 pub use turn::{

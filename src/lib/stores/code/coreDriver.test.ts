@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	unregisterCheckpoint: vi.fn(),
 	listener: null as ((event: unknown) => void) | null,
 	subtaskEvent: vi.fn(),
+	askOpenPrompts: vi.fn(),
 	sleep: vi.fn(async () => {}),
 	logDebug: vi.fn(),
 	settings: {
@@ -32,6 +33,7 @@ vi.mock('#lib/agent/checkpointGate.ts', () => ({
 	registerSessionCheckpointHandler: () => mocks.unregisterCheckpoint
 }));
 vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
+	askOpenPrompts: mocks.askOpenPrompts,
 	registerCoreEventListener: (fn: (event: unknown) => void) => {
 		mocks.listener = fn;
 		return () => (mocks.listener = null);
@@ -72,7 +74,9 @@ import {
 	type CoreCodeTurnHooks
 } from '#lib/stores/code/coreDriver.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
+import type { CodeTurnLive } from '#lib/ipc/gen/CodeTurnLive.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
+import { CoreTurnLostError, CoreTurnStoppedError } from '#lib/stores/chat/coreTurnAwait.ts';
 import { invokeCalls, invokeRouter, type InvokeRoute } from '#lib/testing/invoke.ts';
 
 function host(over: Record<string, unknown> = {}): CodeSessionHost {
@@ -133,9 +137,19 @@ function outcome(over: Partial<CodeTurnOutcome> = {}): CodeTurnOutcome {
 	} as CodeTurnOutcome;
 }
 
+/** A turn core runs, as a page that comes to it reads it. */
+function live(over: Partial<CodeTurnLive> = {}): CodeTurnLive {
+	return { turnId: 't1', opening: 'Notice.', at: 1, notice: true, events: [], seq: 0, ...over };
+}
+
 function route(routes: Record<string, InvokeRoute>) {
 	vi.mocked(invoke).mockImplementation(
-		invokeRouter({ code_notice_follow: undefined, code_cancel_turn: true, ...routes })
+		invokeRouter({
+			code_notice_follow: undefined,
+			code_cancel_turn: true,
+			code_turn_live: () => live(),
+			...routes
+		})
 	);
 }
 
@@ -143,6 +157,7 @@ function route(routes: Record<string, InvokeRoute>) {
 function coreRuns(during: (o: AwaitCoreTurnOptions) => Promise<string> | string = () => '') {
 	mocks.awaitCoreTurn.mockImplementation(async (o: AwaitCoreTurnOptions) => {
 		await o.startTurn();
+		o.onCaughtUp?.();
 		return during(o);
 	});
 }
@@ -157,6 +172,7 @@ beforeEach(() => {
 		mocks.hostedEnd,
 		mocks.unregisterCheckpoint,
 		mocks.subtaskEvent,
+		mocks.askOpenPrompts,
 		mocks.logDebug
 	])
 		m.mockReset();
@@ -329,6 +345,118 @@ describe('attachCoreCodeTurn', () => {
 	});
 });
 
+describe('a turn another page sent', () => {
+	const attach = (h: CodeSessionHost, k = hooks(), prepare = vi.fn(async () => {})) =>
+		attachCoreCodeTurn(h, new AbortController().signal, 't1', k, { pushed: false }, prepare);
+
+	it('is made ready before it is shown, and keeps its questions where it was sent', async () => {
+		const running = live({ notice: false, opening: 'fix it' });
+		route({ code_turn_live: running, code_turn_outcome: outcome() });
+		const order: string[] = [];
+		const k = { ...hooks(), onCaughtUp: vi.fn(() => order.push('caught up')) };
+		coreRuns((o) => {
+			expect(o.tape?.()).toEqual(running);
+			return 'Fixed.';
+		});
+		const result = await attach(
+			host(),
+			k,
+			vi.fn(async () => void order.push('ready'))
+		);
+		expect(order).toEqual(['ready', 'caught up']);
+		expect(result.outcome).toBe('complete');
+		expect(calls('code_notice_follow')).toEqual([]);
+		expect(mocks.askOpenPrompts).toHaveBeenCalledWith(running.events);
+	});
+
+	it('is left when it has ended, or another has its place', async () => {
+		for (const running of [null, live({ turnId: 't2' })]) {
+			route({ code_turn_live: running, code_turn_outcome: outcome() });
+			coreRuns();
+			const h = host();
+			const prepare = vi.fn(async () => {});
+			await attach(h, hooks(), prepare);
+			expect(prepare).not.toHaveBeenCalled();
+			expect(h.coreTurn).toBeUndefined();
+		}
+	});
+
+	it('goes on when the page that follows it closes, and stops when asked', async () => {
+		route({ code_turn_outcome: outcome() });
+		const h = host({ followed: true, closed: true });
+		coreRuns(async (o) => {
+			expect(await o.cancelTurn()).toBe(false);
+			h.closed = false;
+			expect(await o.cancelTurn()).toBe(true);
+			return '';
+		});
+		await attach(h);
+		expect(calls('code_cancel_turn')).toHaveLength(1);
+	});
+
+	it('shows its subtasks as the tape has them', async () => {
+		route({ code_turn_outcome: outcome() });
+		mocks.subtaskEvent.mockReturnValue({ searchSteps: [{ id: 'card' }], notice: 'Done.' });
+		coreRuns((o) => {
+			o.onTapedSubtask?.({ type: 'subtaskUpdate' } as never);
+			return '';
+		});
+		const h = host();
+		await attach(h);
+		expect(h.searchSteps).toEqual([{ id: 'card' }]);
+		// Its result went to the page that was there when it ended.
+		expect(h.subtaskNotices).toEqual([]);
+	});
+});
+
+describe('how a turn ended', () => {
+	const ends = async (error: Error, record: CodeTurnOutcome) => {
+		route({ code_turn_outcome: record });
+		coreRuns(() => Promise.reject(error));
+		return attachCoreCodeTurn(host(), new AbortController().signal, 't1', hooks(), {
+			pushed: false
+		});
+	};
+
+	it('says when another page stopped it, or took its place', async () => {
+		const stopped = new CoreTurnStoppedError('Stream cancelled');
+		expect(await ends(stopped, outcome())).toMatchObject({ outcome: 'aborted' });
+		expect((await ends(stopped, outcome())).replaced).toBeUndefined();
+		expect(await ends(stopped, outcome({ replaced: true }))).toMatchObject({
+			outcome: 'aborted',
+			replaced: true
+		});
+	});
+
+	it('comes from core when the page missed it', async () => {
+		const lost = new CoreTurnLostError();
+		expect(await ends(lost, outcome())).toMatchObject({ outcome: 'complete' });
+		expect(await ends(lost, outcome({ error: 'No model.' }))).toMatchObject({
+			outcome: 'error',
+			error: 'No model.'
+		});
+		expect(await ends(lost, outcome({ error: 'Stream cancelled' }))).toMatchObject({
+			outcome: 'aborted'
+		});
+	});
+
+	it('asks core whether it still runs', async () => {
+		const running = vi.fn();
+		coreRuns(async (o) => {
+			running(await o.isRunning?.('t1'));
+			return '';
+		});
+		for (const record of [outcome({ finished: false }), outcome(), null]) {
+			const reads = [record];
+			route({ code_turn_outcome: () => (reads.length ? reads.shift() : outcome()) });
+			await attachCoreCodeTurn(host(), new AbortController().signal, 't1', hooks(), {
+				pushed: false
+			});
+		}
+		expect(running.mock.calls.flat()).toEqual([true, false, false]);
+	});
+});
+
 describe('runLiveCoreCodeTurn', () => {
 	it('sends core the opening message and what the session decides for the turn', async () => {
 		mocks.settings.codeCustomSystemPrompt = '  Be brief.  ';
@@ -366,6 +494,8 @@ describe('runLiveCoreCodeTurn', () => {
 		expect(req.content).toContain('src/a.ts changed');
 		expect(req.content).toContain('fix the bug');
 		expect(req.history).toHaveLength(2);
+		// What the thread shows, for the pages that follow the turn.
+		expect(req.shown).toBe('fix the bug');
 		expect(mocks.hostedEnd).toHaveBeenCalledOnce();
 	});
 
@@ -423,8 +553,8 @@ describe('followSessionSubtasks', () => {
 		const h = host();
 		const stop = followSessionSubtasks(h);
 		mocks.subtaskEvent.mockReturnValue({ notice: 'Subtask done.' });
-		mocks.listener?.({ kind: 'x' });
-		expect(h.subtaskNotices).toEqual(['Subtask done.']);
+		mocks.listener?.({ type: 'subtaskUpdate', subtask: { id: 'sub-1' } });
+		expect(h.subtaskNotices).toEqual([{ id: 'sub-1', text: 'Subtask done.' }]);
 		expect(h.flushWatchNotifications).toHaveBeenCalledOnce();
 		stop();
 		expect(mocks.listener).toBeNull();

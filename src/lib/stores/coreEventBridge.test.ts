@@ -30,6 +30,7 @@ vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
 
 import {
 	__emitCoreEventForTest,
+	askOpenPrompts,
 	registerCoreEventListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
@@ -71,6 +72,28 @@ describe('coreEventBridge browser prompt handlers', () => {
 		});
 		expect(seen).toHaveLength(1);
 		unsub();
+	});
+
+	it('asks what a turn it comes to still waits for, once', async () => {
+		mocks.askUserQuestion.mockReturnValue(new Promise(() => {}));
+		const prompt = (id: string) =>
+			({
+				type: 'promptRequest',
+				session_id: 's1',
+				turn_id: 't1',
+				prompt_id: id,
+				kind: 'ask_user',
+				payload: { question: 'Which?' }
+			}) as never;
+		__emitCoreEventForTest(prompt('shown'));
+		__emitCoreEventForTest({
+			type: 'promptResolved',
+			session_id: 's1',
+			prompt_id: 'answered'
+		} as never);
+		expect(mocks.askUserQuestion).toHaveBeenCalledTimes(1);
+		askOpenPrompts([prompt('shown'), prompt('answered'), prompt('new')]);
+		expect(mocks.askUserQuestion).toHaveBeenCalledTimes(2);
 	});
 
 	it('replies ok:false when ask_user is cancelled/aborted', async () => {

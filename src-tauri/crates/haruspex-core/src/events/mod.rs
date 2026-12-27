@@ -5,12 +5,15 @@
 //! Lagging subscribers receive a synthetic [`CoreEvent::ResyncRequired`]
 //! envelope carrying the bus's latest sequence number.
 
+mod tape;
 pub mod types;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::broadcast;
+
+use crate::sync_util::LockExt;
 
 pub use types::{
     ChecklistEntry, CoreEvent, SequencedEvent, StepTask, SubtaskApplyCard, SubtaskCard,
@@ -38,6 +41,9 @@ struct EventBusInner {
     /// Which run of Haruspex these numbers belong to: they start again at 0
     /// with each.
     run: String,
+    /// Held while an event gets its number and goes out, so a tape and the
+    /// number it ends at always agree.
+    tapes: Mutex<tape::Tapes>,
 }
 
 impl Default for EventBus {
@@ -55,6 +61,7 @@ impl EventBus {
                 tx,
                 seq: AtomicU64::new(0),
                 run: uuid::Uuid::new_v4().simple().to_string(),
+                tapes: Default::default(),
             }),
             user: None,
         }
@@ -76,6 +83,8 @@ impl EventBus {
 
     /// Publish an event, returning its assigned 1-based monotonic sequence number.
     pub fn publish(&self, event: CoreEvent) -> u64 {
+        let mut tapes = self.inner.tapes.lock_or_recover();
+        tapes.record(&event);
         let seq = self.inner.seq.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.inner.tx.send(SequencedEvent {
             seq,
@@ -83,6 +92,24 @@ impl EventBus {
             user_id: self.user.as_deref().map(str::to_string),
         });
         seq
+    }
+
+    /// Keep what turn `turn_id` of `session_id` publishes from now on, until
+    /// [`Self::tape_end`].
+    pub fn tape_start(&self, session_id: &str, turn_id: &str) {
+        let mut tapes = self.inner.tapes.lock_or_recover();
+        tapes.start(session_id, turn_id);
+    }
+
+    pub fn tape_end(&self, session_id: &str, turn_id: &str) {
+        self.inner.tapes.lock_or_recover().end(session_id, turn_id);
+    }
+
+    /// What the running turn has published so far, and the number of the last
+    /// event it covers: the stream's later ones go on from there.
+    pub fn tape(&self, session_id: &str, turn_id: &str) -> Option<(Vec<CoreEvent>, u64)> {
+        let tapes = self.inner.tapes.lock_or_recover();
+        Some((tapes.of(session_id, turn_id)?, self.last_seq()))
     }
 
     /// Latest sequence number published so far (0 if nothing has been published).

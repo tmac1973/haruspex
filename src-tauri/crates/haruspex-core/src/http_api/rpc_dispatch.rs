@@ -283,6 +283,8 @@ fn is_read_only_owner_rpc(cmd: &str) -> bool {
             | "notebook_conversation"
             | "code_session_list"
             | "code_session_load"
+            | "code_turn_live"
+            | "code_turn_outcome"
     )
 }
 

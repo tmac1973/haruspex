@@ -30,6 +30,14 @@ export interface DeliveredSteering {
 	at: number;
 }
 
+/** A finished background subtask's result, for the agent. */
+export interface SubtaskNotice {
+	id: string;
+	text: string;
+	/** This page has it, and no other gives it to the agent. */
+	taken?: boolean;
+}
+
 /** One thing a Code session left running beside its turns. */
 export interface BackgroundWork {
 	sessionId: string;
@@ -121,7 +129,7 @@ export interface CodeSessionHost {
 	messages: ChatMessage[];
 	messageSteps: Record<number, SearchStep[]>;
 	/** Finished background subtasks' results, waiting for a notification turn. */
-	subtaskNotices: string[];
+	subtaskNotices: SubtaskNotice[];
 	messageStats: Record<number, MessageStats>;
 	messageStops: Record<number, AgentStopReason>;
 	messageHistorySent: Record<number, string[]>;
@@ -141,8 +149,12 @@ export interface CodeSessionHost {
 	unheard: SteeringMessage[];
 	/** Core has admitted the session's turn and takes steering into it. */
 	coreTurnLive: boolean;
-	/** A turn core started with no page asking, which this page follows (`noticeTurnWatch.ts`). */
-	externalTurn?: string | null;
+	/** The turn this page last ran or followed. */
+	coreTurn: string | null;
+	/** The turn core says runs in the session, whichever page sent it, until it is saved. */
+	runningTurn: string | null;
+	/** This page follows a turn that another page sent, and saves (`followTurn.ts`). */
+	followed: boolean;
 	/** Steering core holds for its next step: it can no longer be taken back. */
 	steeringSent: SteeringMessage[];
 	steeringDelivered: DeliveredSteering[];
@@ -193,5 +205,7 @@ export interface CodeSessionHost {
 	checkFolder(): Promise<boolean>;
 	flushWatchNotifications(): Promise<void>;
 	sendUnheard(): void;
+	/** Follow the turn another page has started meanwhile. False when there is none. */
+	followNext(): boolean;
 	countCall(usage: Usage, subagent?: boolean, ownModel?: boolean): void;
 }

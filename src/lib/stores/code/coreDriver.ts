@@ -16,10 +16,10 @@ import {
 	type Usage
 } from '#lib/api.ts';
 import { modelThread } from '#lib/code/compaction.ts';
-import { touchesPr } from '#lib/code/pr.svelte.ts';
 import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import type { CodeSendTurnRequest } from '#lib/ipc/gen/CodeSendTurnRequest.ts';
+import type { CodeTurnLive } from '#lib/ipc/gen/CodeTurnLive.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
@@ -27,22 +27,25 @@ import { helperPrompts, sessionHelpers } from '#lib/helpers/registry.ts';
 import {
 	applyCoreToolStep,
 	awaitCoreTurn,
-	CORE_STEP_PROGRESS,
-	type CoreToolStepUpdate,
-	type CoreUsageUpdate
+	CORE_STEP_PROGRESS
 } from '#lib/stores/chat/coreDriver.ts';
 import {
-	callArguments,
-	checkpointMessages,
-	fileDiffOf,
+	CoreTurnLostError,
+	CoreTurnStoppedError,
+	type CoreTurnTape
+} from '#lib/stores/chat/coreTurnAwait.ts';
+import {
+	endingOf,
+	steeringFrom,
 	turnResultFromOutcome,
 	type CoreTurnEnding
 } from '#lib/stores/code/coreOutcome.ts';
+import { stepSync, usageReporter } from '#lib/stores/code/coreTurnSteps.ts';
 import { roundPlacer } from '#lib/stores/code/coreRounds.ts';
 import { addSubtaskCost, applySessionSubtaskEvent } from '#lib/stores/code/coreSubtasks.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import { askOpenPrompts, registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
-import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
+import { imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { finishedOutcome, toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings, turnReasoning } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor, type BackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -72,8 +75,8 @@ export function followSessionSubtasks(host: CodeSessionHost): () => void {
 		}
 		// A saved message changed: keep it, as a turn's end would.
 		if (effect.messageSteps && !host.busy) void host.persist().catch(() => {});
-		if (effect.notice) {
-			host.subtaskNotices.push(effect.notice);
+		if (effect.notice && event.type === 'subtaskUpdate') {
+			host.subtaskNotices.push({ id: event.subtask.id, text: effect.notice });
 			void host.flushWatchNotifications();
 		}
 	});
@@ -169,71 +172,15 @@ export interface CoreCodeTurnHooks extends CompactionHooks {
 	onCheckpoint: (added: ChatMessage[]) => void;
 	onUsage: (usage: Usage, contextSize: number) => void;
 	onCallStats: (stats: { durationMs: number; completionTokens: number }) => void;
+	/** What the turn did before this page came to it is shown (`attachCoreCodeTurn`). */
+	onCaughtUp?: () => void;
 }
 
-function readOutcome(sessionId: string): Promise<CodeTurnOutcome | null> {
-	return rpc.code_turn_outcome({ sessionId }).catch((e: unknown) => {
+function readOutcome(sessionId: string, turnId: string): Promise<CodeTurnOutcome | null> {
+	return rpc.code_turn_outcome({ sessionId, turnId }).catch((e: unknown) => {
 		logDebug('code', 'reading the turn from core failed', { id: sessionId, error: errMessage(e) });
 		return null;
 	});
-}
-
-/**
- * After each step core finishes: save what the turn has done so far, give
- * the step its arguments and its diff card, and note what it touched.
- */
-function stepSync(host: CodeSessionHost, hooks: CoreCodeTurnHooks, tracking: { pushed: boolean }) {
-	let diffsGiven = 0;
-	let chain: Promise<void> = Promise.resolve();
-	const sync = async (step: CoreToolStepUpdate) => {
-		const outcome = await readOutcome(host.id);
-		if (!outcome) return;
-		const args = callArguments(outcome, step.stepId);
-		// Tools that write run one at a time, so the changes that have
-		// appeared since the last step are this step's.
-		const changes = outcome.fileChanges.slice(diffsGiven);
-		diffsGiven = outcome.fileChanges.length;
-		const fileDiff = changes.map((c) => fileDiffOf(c, step.toolName)).find((d) => d !== null);
-		host.searchSteps = host.searchSteps.map((s) =>
-			s.id === step.stepId
-				? { ...s, ...(args ? { args } : {}), ...(fileDiff ? { fileDiff } : {}) }
-				: s
-		);
-		if (BG_TOOLS.has(step.toolName)) void host.refreshBackground();
-		if (args && touchesPr(step.toolName, args)) tracking.pushed = true;
-		hooks.onCheckpoint(checkpointMessages(outcome));
-	};
-	return {
-		/** A step ended. Steps are synced in the order they ended. */
-		stepEnded(step: CoreToolStepUpdate): void {
-			chain = chain.then(() => sync(step));
-		},
-		/** Every sync started so far has finished. */
-		settled: (): Promise<void> => chain
-	};
-}
-
-/**
- * Core's usage reports, given to the session as a turn in this window gives
- * them. Core reports once per model call, so the time since the last report
- * is that call's.
- */
-function usageReporter(hooks: CoreCodeTurnHooks, contextSize: number) {
-	let callStartedAt = Date.now();
-	return (u: CoreUsageUpdate): void => {
-		hooks.onUsage(
-			{
-				prompt_tokens: u.promptTokens,
-				completion_tokens: u.completionTokens,
-				total_tokens: u.totalTokens,
-				...(u.cost !== undefined ? { cost: u.cost } : {})
-			},
-			contextSize
-		);
-		const now = Date.now();
-		hooks.onCallStats({ durationMs: now - callStartedAt, completionTokens: u.completionTokens });
-		callStartedAt = now;
-	};
 }
 
 /**
@@ -316,20 +263,25 @@ export async function runLiveCoreCodeTurn(
 		.filter(Boolean)
 		.join('\n\n');
 	try {
-		return await followCoreTurn(host, signal, hooks, tracking, descriptor.contextSize, async () => {
-			const ack = await rpc.code_send_turn({
-				req: codeTurnRequest(
-					host,
-					descriptor,
-					opening,
-					images,
-					earlier,
-					instructions,
-					stored.length - 1
-				),
-				desktop: hosted.desktop
-			});
-			return ack.turnId;
+		return await followCoreTurn(host, signal, hooks, tracking, descriptor.contextSize, {
+			start: async () => {
+				const ack = await rpc.code_send_turn({
+					req: {
+						...codeTurnRequest(
+							host,
+							descriptor,
+							opening,
+							images,
+							earlier,
+							instructions,
+							stored.length - 1
+						),
+						...(notes ? { shown: messageText(stored.at(-1)!.content) } : {})
+					},
+					desktop: hosted.desktop
+				});
+				return ack.turnId;
+			}
 		});
 	} finally {
 		hosted.end();
@@ -337,74 +289,124 @@ export async function runLiveCoreCodeTurn(
 }
 
 /**
- * Follow a Code turn core started with no page asking (on the server, the
- * one that tells the session a watched background command has ended,
- * `noticeTurnWatch.ts`) as this window follows its own: its text as it
- * streams, its steps, steering and Stop, and its questions and approvals
- * (core asks this page only while it follows, `code::notice_prompts`). Returned as a turn run here is, for
- * the session to commit and save the same way.
+ * Follow turn `turnId`, which this page didn't send: another page did, or
+ * core itself (the one that tells the session a watched background command
+ * has ended, `code::notice`). First what it has done so far (`CodeTurnLive`),
+ * once `prepare` has made the session ready for it, then its events as they
+ * come: its text, its steps, steering and Stop, as for a turn sent here.
  */
 export async function attachCoreCodeTurn(
 	host: CodeSessionHost,
 	signal: AbortSignal,
 	turnId: string,
 	hooks: CoreCodeTurnHooks,
-	tracking: { pushed: boolean }
+	tracking: { pushed: boolean },
+	prepare: (live: CodeTurnLive) => Promise<void> = async () => {}
 ): Promise<CodeTurnResult> {
 	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
 	const { contextSize } = resolveBackendDescriptor(backend ?? undefined);
-	// While this page follows the turn, its questions come here.
+	// While a page follows core's own turn, its questions come to that page
+	// (`code::notice_prompts`).
 	const follow = (following: boolean) =>
 		rpc.code_notice_follow({ sessionId: host.id, turnId, following }).catch((e: unknown) => {
 			logDebug('code', 'following the turn failed', { id: host.id, error: errMessage(e) });
 		});
-	await follow(true);
+	let live: CodeTurnLive | null = null;
 	try {
-		return await followCoreTurn(host, signal, hooks, tracking, contextSize, () =>
-			Promise.resolve(turnId)
-		);
+		return await followCoreTurn(host, signal, hooks, tracking, contextSize, {
+			turnId,
+			start: async () => {
+				const running = await rpc.code_turn_live({ sessionId: host.id });
+				// It has ended, or another has taken its place.
+				if (running?.turnId !== turnId) throw new CoreTurnLostError();
+				await prepare(running);
+				if (running.notice) await follow(true);
+				live = running;
+				return turnId;
+			},
+			tape: () => live
+		});
 	} finally {
-		void follow(false);
+		if ((live as CodeTurnLive | null)?.notice) void follow(false);
 	}
 }
 
-/** Core's turn took the next `count` messages it was sent, after the steps so far. */
-export function steeringTaken(host: CodeSessionHost, count: number): void {
-	const taken = host.steeringSent.slice(0, count);
+/**
+ * Core's turn took the next `count` messages it was sent, after the steps so
+ * far. `stored` is what they say: another page may have sent some of them.
+ */
+export function steeringTaken(host: CodeSessionHost, count: number, stored?: string[]): void {
+	const sent = [...host.steeringSent];
+	const taken = stored
+		? stored.map((content) => {
+				const steer = steeringFrom(content);
+				const mine = sent.findIndex((m) => m.text === steer.text);
+				return mine < 0 ? steer : sent.splice(mine, 1)[0];
+			})
+		: sent.splice(0, count);
 	if (taken.length === 0) return;
-	host.steeringSent = host.steeringSent.slice(taken.length);
+	host.steeringSent = sent;
 	const at = host.searchSteps.length;
 	host.steeringDelivered = [...host.steeringDelivered, ...taken.map((steer) => ({ steer, at }))];
 }
 
-/** Follow the turn `startTurn` starts (or names) until it ends. */
+/** A turn to follow until it ends. */
+interface CoreTurnToFollow {
+	/** Its id, when core has started it already. */
+	turnId?: string;
+	/** Start it, or read how far it is. Resolves to its id. */
+	start: () => Promise<string>;
+	tape?: () => CoreTurnTape | null;
+}
+
+/** How a turn ended that the wait for it says failed with `error`. */
+function endingFrom(
+	error: unknown,
+	outcome: CodeTurnOutcome | null,
+	signal: AbortSignal
+): CoreTurnEnding {
+	if (signal.aborted || error instanceof CoreTurnStoppedError) return { how: 'aborted' };
+	if (error instanceof CoreTurnLostError && outcome?.finished) return endingOf(outcome);
+	return { how: 'error', message: errMessage(error) };
+}
+
 async function followCoreTurn(
 	host: CodeSessionHost,
 	signal: AbortSignal,
 	hooks: CoreCodeTurnHooks,
 	tracking: { pushed: boolean },
 	contextSize: number,
-	startTurn: () => Promise<string>
+	turn: CoreTurnToFollow
 ): Promise<CodeTurnResult> {
 	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event, withdrawn) =>
 		host.checkpointGate.prompt(event, signal, withdrawn)
 	);
-	const steps = stepSync(host, hooks, tracking);
+	let turnId: string | null = turn.turnId ?? null;
+	const read = async () => (turnId ? readOutcome(host.id, turnId) : null);
+	const steps = stepSync(host, hooks, tracking, read);
 	const rounds = roundPlacer(host);
-	let turnId: string | null = null;
 	let streamed = '';
 	const usage = usageReporter(hooks, contextSize);
-	let ending: CoreTurnEnding = { how: 'complete' };
+	let failure: unknown = null;
 	try {
 		streamed = await awaitCoreTurn({
 			sessionId: host.id,
 			signal,
 			startTurn: async () => {
-				turnId = await startTurn();
+				turnId = await turn.start();
+				host.coreTurn = turnId;
 				hooks.onAdmitted();
 				return turnId;
 			},
-			cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
+			// A page that closes leaves a turn another page sent running.
+			cancelTurn: () =>
+				host.closed && host.followed
+					? Promise.resolve(false)
+					: rpc.code_cancel_turn({ sessionId: host.id }),
+			isRunning: async (id) => {
+				const outcome = await rpc.code_turn_outcome({ sessionId: host.id, turnId: id });
+				return outcome !== null && !outcome.finished;
+			},
 			onDelta: (full) => {
 				streamed = full;
 			},
@@ -415,17 +417,26 @@ async function followCoreTurn(
 					steps.stepEnded(step);
 				}
 			},
-			onSteeringTaken: (count) => steeringTaken(host, count),
-			onUsage: usage
+			onSteeringTaken: (count, messages) => steeringTaken(host, count, messages),
+			onUsage: usage,
+			tape: turn.tape,
+			onTapedSubtask: (event) => {
+				const effect = applySessionSubtaskEvent(host, host.id, event);
+				if (effect?.searchSteps) host.searchSteps = effect.searchSteps;
+			},
+			onCaughtUp: () => {
+				hooks.onCaughtUp?.();
+				askOpenPrompts(turn.tape?.()?.events ?? []);
+			}
 		});
 	} catch (e) {
-		ending = signal.aborted ? { how: 'aborted' } : { how: 'error', message: errMessage(e) };
+		failure = e;
 	} finally {
 		unregisterCheckpoint();
 	}
 	await steps.settled();
-	// A turn that never started left nothing in core, and what core holds
-	// for the session is an earlier turn's.
-	const outcome = turnId ? await finishedOutcome(turnId, () => readOutcome(host.id)) : null;
+	// A turn that never started left nothing in core.
+	const outcome = turnId ? await finishedOutcome(turnId, read) : null;
+	const ending = failure ? endingFrom(failure, outcome, signal) : { how: 'complete' as const };
 	return turnResultFromOutcome(outcome, streamed, ending);
 }

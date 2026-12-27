@@ -1,107 +1,99 @@
 /**
- * Follow core's `codeSessionTurn` events: a turn no page started runs in a
- * Code session (on the server, the one that tells it a watched background
- * command has ended, `code::notice`). An open, idle session follows it as
- * its own turn (`attachCoreCodeTurn`): its text streams, its steps show,
- * a message steers it and Stop stops it, and the session saves it as it
- * saves its own. One that missed the start reads its thread again when core
- * has saved the turn into it. Its own module, as `titleWatch.ts` is.
+ * Follow core's `codeSessionTurn` events: a turn runs in a Code session that
+ * is open here. One that another page sent is shown as it runs
+ * (`followTurn.ts`). One that no page sent (the turn that tells the session a
+ * watched background command has ended, `code::notice`) an idle session
+ * follows as its own turn, and saves as it saves its own. A session that
+ * missed the start reads its thread again when the turn is in it. Its own
+ * module, as `titleWatch.ts` is.
  */
 import type { ChatMessage } from '#lib/api.ts';
-import { decodeCodeSession } from '#lib/code/session.ts';
-import { loadCodeSession } from '#lib/code/db.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import type { loadCodeSession } from '#lib/code/db.ts';
+import {
+	registerCoreEventListener,
+	registerResyncListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
+import {
+	followRunning,
+	followTurn,
+	readSaved,
+	type SavedThreadHost
+} from '#lib/stores/code/followTurn.ts';
 import { getOpenSessions } from '#lib/stores/code/registry.svelte.ts';
-import { syncedFrom } from '#lib/stores/code/sync.ts';
+import { catchUp } from '#lib/stores/code/sync.ts';
 import { runSessionTurn } from '#lib/stores/code/turnDriver.ts';
 import type { CodeSessionHost } from '#lib/stores/code/types.ts';
-import { errMessage } from '#lib/utils/error.ts';
 
-/** How a followed turn is run: `runSessionTurn` with `attach`. */
-type Follow = (
+/** How a turn core started is run: `runSessionTurn` with `attach`. */
+type Attach = (
 	host: CodeSessionHost,
 	opening: ChatMessage,
 	opts: { attach: string }
 ) => Promise<boolean>;
 
-/** What of a session a turn core started touches. */
-export type NoticeTurnHost = Pick<
-	CodeSessionHost,
-	| 'id'
-	| 'busy'
-	| 'closed'
-	| 'status'
-	| 'coreTurnLive'
-	| 'externalTurn'
-	| 'messages'
-	| 'messageSteps'
-	| 'messageStats'
-	| 'messageStops'
-	| 'messageHistorySent'
-	| 'compaction'
-	| 'totals'
-	| 'synced'
-	| 'flushWatchNotifications'
->;
+/** What of a session a turn started elsewhere touches. */
+export type NoticeTurnHost = SavedThreadHost &
+	Pick<CodeSessionHost, 'busy' | 'coreTurn' | 'runningTurn' | 'flushWatchNotifications'>;
 
 /**
- * Core started turn `turnId` in `host`, opening with `opening`: follow it,
- * unless the page has a turn of its own.
+ * Turn `turnId` runs in `host`: follow it, unless the page has a turn of its
+ * own. `opening` is the message core opened it with when no page sent it.
  */
 export function noteTurnStarted(
 	host: NoticeTurnHost,
 	turnId: string,
 	opening: string | null | undefined,
-	follow: Follow = runSessionTurn
+	attach: Attach = runSessionTurn,
+	follow: (host: CodeSessionHost, turnId: string) => Promise<void> = followTurn
 ): void {
-	if (host.closed || host.busy || !opening) return;
-	host.externalTurn = turnId;
-	void follow(host as CodeSessionHost, { role: 'user', content: opening }, { attach: turnId });
+	if (host.closed) return;
+	host.runningTurn = turnId;
+	if (host.busy) return;
+	if (!opening) {
+		void follow(host as CodeSessionHost, turnId);
+		return;
+	}
+	host.coreTurn = turnId;
+	void attach(host as CodeSessionHost, { role: 'user', content: opening }, { attach: turnId });
 }
 
 /**
- * Core's turn `turnId` has ended and is in the saved thread. A session that
- * followed it has it already, and saves its own copy, with its steps; one
- * that didn't reads the thread again. A session running a turn of its own
- * keeps it.
+ * Turn `turnId` has ended and is in the saved thread. A session that ran or
+ * followed it has it already; one that didn't reads the thread again. A
+ * session running a turn keeps it.
  */
 export async function noteTurnFinished(
 	host: NoticeTurnHost,
 	turnId: string,
-	load: (id: string) => Promise<{ thread: string | null; updated_at: number }> = loadCodeSession
+	load?: typeof loadCodeSession
 ): Promise<void> {
 	if (host.closed) return;
-	if (host.externalTurn === turnId) {
-		host.externalTurn = null;
-		return;
-	}
-	if (host.busy) return;
-	try {
-		const row = await load(host.id);
-		const thread = decodeCodeSession(row.thread);
-		if (thread && !host.closed) {
-			host.synced = syncedFrom(row.updated_at, thread);
-			host.messages = thread.messages;
-			host.messageSteps = thread.messageSteps;
-			host.messageStats = thread.messageStats;
-			host.messageStops = thread.messageStops;
-			host.messageHistorySent = thread.messageHistorySent;
-			host.compaction = thread.compaction ?? null;
-			host.totals = thread.usage ?? host.totals;
-		}
-	} catch (e) {
-		console.warn('code: could not read the session again:', errMessage(e));
-	}
+	if (host.runningTurn === turnId) host.runningTurn = null;
+	if (host.busy || host.coreTurn === turnId) return;
+	await readSaved(host, load);
 	void host.flushWatchNotifications();
+}
+
+/** Events were dropped: a turn may have started or ended in `host` meanwhile. */
+async function catchUpAfterGap(host: CodeSessionHost): Promise<void> {
+	await followRunning(host);
+	if (!host.busy && !host.closed) await catchUp(host);
 }
 
 /** Start following; returns the function that stops. */
 export function watchCoreNoticeTurns(): () => void {
-	return registerCoreEventListener((event) => {
+	const stopEvents = registerCoreEventListener((event) => {
 		if (event.type !== 'codeSessionTurn') return;
 		const session = getOpenSessions().find((s) => s.id === event.session_id);
 		if (!session) return;
 		if (event.finished) void noteTurnFinished(session, event.turn_id);
 		else noteTurnStarted(session, event.turn_id, event.opening);
 	});
+	const stopResyncs = registerResyncListener(() => {
+		for (const session of getOpenSessions()) void catchUpAfterGap(session);
+	});
+	return () => {
+		stopEvents();
+		stopResyncs();
+	};
 }

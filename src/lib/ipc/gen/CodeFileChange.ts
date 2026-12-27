@@ -15,4 +15,8 @@ before?: string | null,
 /**
  * The text after it. `None`: the file is gone.
  */
-after?: string | null, };
+after?: string | null, 
+/**
+ * The tool call that made it, for its step's card.
+ */
+callId?: string, };

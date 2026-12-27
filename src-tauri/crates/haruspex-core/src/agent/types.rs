@@ -469,6 +469,9 @@ pub struct HostTurnOptions {
     /// The label of the window the turn was started in. What the turn holds
     /// for that window (a folder's lease) is given up if the window closes.
     pub window: Option<String>,
+    /// Core starts the turn itself, with no page asking (`code::notice`): it
+    /// says so and saves the turn on its own.
+    pub notice: bool,
 }
 
 impl HostTurnOptions {

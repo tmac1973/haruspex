@@ -83,6 +83,7 @@ function host(over: Record<string, unknown> = {}): Host {
 		sendUnheard(): void {
 			sendUnheard(h as unknown as CodeSessionHost);
 		},
+		followNext: vi.fn(() => false),
 		steering: [],
 		steeringSent: [],
 		steeringDelivered: [],
@@ -138,6 +139,10 @@ function admit(): void {
 	tracking.admitted = true;
 	admitted();
 }
+
+/** What each turn was opened with. */
+const asked = (h: Host) => h.messages.filter((m) => m.role === 'user').map((m) => m.content);
+const idle = (h: Host) => vi.waitFor(() => expect(h.busy).toBe(false));
 
 beforeEach(() => {
 	vi.mocked(invoke).mockReset();
@@ -245,7 +250,10 @@ describe('sendToSession', () => {
 
 	it('hands back steering core never took', async () => {
 		const h = host();
-		mocks.runLive.mockResolvedValue(answered({ undeliveredSteering: [{ text: 'too late' }] }));
+		mocks.runLive.mockImplementation(async (hh: Host) => {
+			hh.steeringSent = [{ text: 'too late' }];
+			return answered({ undeliveredSteering: [{ text: 'too late' }] });
+		});
 		await sendToSession(h, 'fix it');
 		expect(h.returnedSteering).toEqual(['too late']);
 	});
@@ -322,9 +330,6 @@ describe('steering a running turn', () => {
 
 describe('words said aloud', () => {
 	const say = (h: Host, text: string) => sendToSession(h, text, { spoken: true });
-	/** What the user said and typed, turn by turn. */
-	const asked = (h: Host) => h.messages.filter((m) => m.role === 'user').map((m) => m.content);
-	const idle = (h: Host) => vi.waitFor(() => expect(h.busy).toBe(false));
 	/** Let the first turn run what `meanwhile` does once core has it, and end with `result`. */
 	function firstTurn(meanwhile: (h: Host) => unknown, result: Partial<CodeTurnResult> = {}) {
 		mocks.runLive.mockImplementationOnce(async (h: Host) => {
@@ -335,7 +340,9 @@ describe('words said aloud', () => {
 	}
 
 	beforeEach(() => {
-		vi.mocked(invoke).mockImplementation(invokeRouter({ code_steer_turn: true }));
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ code_steer_turn: true, code_subtask_notice_take: true })
+		);
 	});
 
 	it('open a turn whose reply is written to be heard, until a message is typed', async () => {
@@ -347,10 +354,10 @@ describe('words said aloud', () => {
 		});
 		expect(await say(h, 'run the tests')).toBe(true);
 		// A turn that the session starts itself follows what the user said last.
-		h.subtaskNotices = ['Subtask A done.'];
+		h.subtaskNotices = [{ id: 'a', text: 'Subtask A done.' }];
 		await flushWatchNotificationsOn(h);
 		await sendToSession(h, 'typed');
-		h.subtaskNotices = ['Subtask B done.'];
+		h.subtaskNotices = [{ id: 'b', text: 'Subtask B done.' }];
 		await flushWatchNotificationsOn(h);
 		expect(during).toEqual([
 			[true, true],
@@ -469,6 +476,37 @@ describe('words said aloud', () => {
 		// The user stopped it before it started: nobody has to be told.
 		mocks.runLive.mockResolvedValueOnce(answered({ outcome: 'aborted', added: [] }));
 		expect(await say(host(), 'hi')).toBe(true);
+	});
+});
+
+describe("a turn that another page's took the place of", () => {
+	const note = 'Stopped: another window or browser started a turn in this session.';
+
+	it('says so where it stopped, and the session follows the other', async () => {
+		mocks.runLive.mockImplementation(async () => {
+			admit();
+			return answered({ outcome: 'aborted', replaced: true });
+		});
+		const h = host();
+		await sendToSession(h, 'fix it');
+		await idle(h);
+		expect(h.lastError).toBeNull();
+		expect(h.fileNotes).toEqual([{ text: note, at: 2 }]);
+		// Nobody pressed Stop: the notices go on.
+		expect(h.noticesHeld).toBe(false);
+		expect(h.followNext).toHaveBeenCalled();
+	});
+});
+
+describe('steering that no turn took', () => {
+	it('goes back only to the page that sent it', async () => {
+		mocks.runLive.mockImplementation(async (h: Host) => {
+			h.steeringSent = [{ text: 'mine' }];
+			return answered({ undeliveredSteering: [{ text: 'theirs' }, { text: 'mine' }] });
+		});
+		const h = host();
+		await sendToSession(h, 'fix it');
+		expect(h.returnedSteering).toEqual(['mine']);
 	});
 });
 
@@ -591,7 +629,8 @@ describe('flushPrEventsOn', () => {
 
 describe('flushWatchNotificationsOn', () => {
 	it("opens a turn with finished subtasks' results first", async () => {
-		const h = host({ subtaskNotices: ['Subtask A done.'] });
+		vi.mocked(invoke).mockImplementation(invokeRouter({ code_subtask_notice_take: true }));
+		const h = host({ subtaskNotices: [{ id: 'a', text: 'Subtask A done.' }] });
 		await flushWatchNotificationsOn(h);
 		expect(h.subtaskNotices).toEqual([]);
 		expect(String(h.messages[0].content)).toContain('Subtask A done.');
@@ -620,8 +659,47 @@ describe('flushWatchNotificationsOn', () => {
 	});
 
 	it('waits while notices are held after a stop', async () => {
-		const h = host({ noticesHeld: true, subtaskNotices: ['x'] });
+		const h = host({ noticesHeld: true, subtaskNotices: [{ id: 'x', text: 'x' }] });
 		await flushWatchNotificationsOn(h);
-		expect(h.subtaskNotices).toEqual(['x']);
+		expect(h.subtaskNotices).toHaveLength(1);
+	});
+
+	it("leaves a subtask's result to the page that took it first", async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ code_subtask_notice_take: (a) => a?.subtaskId === 'b' })
+		);
+		const h = host({
+			subtaskNotices: [
+				{ id: 'a', text: 'Subtask A done.' },
+				{ id: 'b', text: 'Subtask B done.' }
+			]
+		});
+		await flushWatchNotificationsOn(h);
+		expect(asked(h)).toHaveLength(1);
+		expect(asked(h)[0]).toContain('Subtask B done.');
+		expect(asked(h)[0]).not.toContain('Subtask A done.');
+
+		const other = host({ subtaskNotices: [{ id: 'a', text: 'Subtask A done.' }] });
+		await flushWatchNotificationsOn(other);
+		expect(asked(other)).toEqual([]);
+		expect(mocks.peekWatches).toHaveBeenCalled();
+	});
+
+	it('keeps a result it has taken for the end of a turn that starts first', async () => {
+		const h = host({ subtaskNotices: [{ id: 'a', text: 'Subtask A done.' }] });
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				code_subtask_notice_take: () => {
+					h.status = 'running';
+					return true;
+				}
+			})
+		);
+		await flushWatchNotificationsOn(h);
+		expect(asked(h)).toEqual([]);
+		h.status = 'idle';
+		vi.mocked(invoke).mockImplementation(invokeRouter({ code_subtask_notice_take: false }));
+		await flushWatchNotificationsOn(h);
+		expect(asked(h)[0]).toContain('Subtask A done.');
 	});
 });

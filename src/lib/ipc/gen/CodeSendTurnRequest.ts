@@ -28,4 +28,9 @@ nameFrom?: string | null,
  * The reply is read aloud: the turn is told to write it to be heard
  * (`prompts::spoken`). Absent: it isn't.
  */
-spoken?: boolean | null, };
+spoken?: boolean | null, 
+/**
+ * The message as the session's thread shows it, when `content` says
+ * more (what the session has to tell the model first).
+ */
+shown?: string | null, };
