@@ -816,6 +816,7 @@ async fn sse_events(
     };
     event_stream(
         state.core.events.clone(),
+        &state.web_interaction,
         role,
         last_id.as_deref(),
         Some(state.core.db.clone()),

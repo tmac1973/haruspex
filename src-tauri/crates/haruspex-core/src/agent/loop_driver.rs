@@ -601,6 +601,7 @@ pub async fn run_agent_loop(
                         .request_checkpoint(
                             CheckpointRequest {
                                 session_id: config.session_id.clone(),
+                                turn_id: config.turn_id.clone(),
                                 kind: "stuck".into(),
                                 steps_taken: iterations,
                                 step_budget: max_iters,
@@ -655,6 +656,7 @@ pub async fn run_agent_loop(
                             .request_checkpoint(
                                 CheckpointRequest {
                                     session_id: config.session_id.clone(),
+                                    turn_id: config.turn_id.clone(),
                                     kind: "step_limit".into(),
                                     steps_taken: iterations,
                                     step_budget: Some(limit),

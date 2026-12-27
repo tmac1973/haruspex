@@ -37,13 +37,13 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes and whether to use a repo's instructions. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: each shows the other's turn as it runs, and can steer or stop it.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). File names in a session are links: click one to read the file (not edit it). Click a picture in a message for full size. A picture, song or clip made in the background shows its card, with Stop; its chat or session hears when it ends.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file. Click a picture for full size. A picture, song or clip made in the background shows its card, with Stop; its chat or session hears when it ends.
 
 On a phone, arrows at the screen's edges open the lists. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
 In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** label; turn it off at this computer.
 
-**Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists** from the page.
+**Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists** from the page. A step limit waits for you, after a reload too.
 
 ## Advanced
 

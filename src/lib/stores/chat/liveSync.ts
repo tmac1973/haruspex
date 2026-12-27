@@ -4,7 +4,9 @@
  * `CoreEvent`s for conversations running in another window.
  */
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
+import { registerCheckpointPlace } from '#lib/agent/checkpointGate.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { DbConversationSummary } from '#lib/stores/db.ts';
 import {
 	registerCoreEventListener,
@@ -14,6 +16,7 @@ import { getActiveConversationId, setWorkingDirState } from '#lib/stores/session
 import { loadConversationMessages, savedConversationIds } from '#lib/stores/chat/conversations.ts';
 import {
 	getConversations,
+	runFor,
 	runs,
 	setConversations,
 	type Conversation
@@ -170,6 +173,18 @@ function handleCoreEvent(event: CoreEvent): void {
 		if (!known) scheduleRefresh();
 	}
 }
+
+/**
+ * The step limit of a chat's turn that another page sent, or this one before
+ * it was reloaded, is asked in the chat. Browsers only: core asks the window
+ * at the limit of the window's own turns. A Code session's id is like a
+ * chat's, but its turns' (`code-turn-…`) are not.
+ */
+registerCheckpointPlace((id, turnId) =>
+	isTauriRuntime() || !turnId.startsWith('turn-') || !isChatSessionId(id)
+		? null
+		: (event, withdrawn) => runFor(id).awaitCheckpoint(event, withdrawn)
+);
 
 /** Subscribe once to `CoreEvent`s so Desktop & Remote chats stay in sync live. */
 export function startChatLiveSync(): void {

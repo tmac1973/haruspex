@@ -29,6 +29,11 @@ vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
 }));
 
 import {
+	registerCheckpointPlace,
+	registerSessionCheckpointHandler
+} from '#lib/agent/checkpointGate.ts';
+import type { CheckpointDecision } from '#lib/agent/turnTypes.ts';
+import {
 	__emitCoreEventForTest,
 	askOpenPrompts,
 	registerCoreEventListener
@@ -179,6 +184,74 @@ describe('coreEventBridge browser prompt handlers', () => {
 			requestId: 'p3',
 			ok: true,
 			payload: { denied: { reason: 'User denied' } }
+		});
+	});
+
+	describe('at the step limit of a turn that this page doesn’t run', () => {
+		const limit = (session_id: string, prompt_id: string, turnId = 'turn-1') =>
+			({
+				type: 'promptRequest',
+				session_id,
+				prompt_id,
+				kind: 'request_checkpoint',
+				payload: { sessionId: session_id, turnId, kind: 'step_limit', stepsTaken: 5 }
+			}) as never;
+		const settled = () => new Promise((r) => setTimeout(r));
+
+		it('leaves the question to the page that has the session, and asks once it comes to it', async () => {
+			__emitCoreEventForTest(limit('code-1', 'left'));
+			await settled();
+			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
+
+			const asked = vi.fn(async () => ({ action: 'continue' }) as const);
+			const leave = registerSessionCheckpointHandler('code-1', asked);
+			askOpenPrompts([limit('code-1', 'left')]);
+			await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+			expect(mocks.core_interaction_reply).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: 'left', ok: true })
+			);
+			expect(asked).toHaveBeenCalledTimes(1);
+			leave();
+		});
+
+		it('asks in the tab that shows the session, once however often core tells it', async () => {
+			let answer: (decision: CheckpointDecision) => void = () => {};
+			const asked = vi.fn(() => new Promise<CheckpointDecision>((r) => (answer = r)));
+			registerCheckpointPlace((id) => (id === 'placed-1' ? asked : null));
+			__emitCoreEventForTest(limit('placed-1', 'placed'));
+			// The stream was cut off and came back.
+			__emitCoreEventForTest(limit('placed-1', 'placed'));
+			await settled();
+			expect(asked).toHaveBeenCalledTimes(1);
+			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
+
+			answer({ action: 'unlimited' });
+			await vi.waitFor(() =>
+				expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+					requestId: 'placed',
+					ok: true,
+					payload: { action: 'unlimited' }
+				})
+			);
+		});
+
+		it('says nothing when its bar closes without an answer', async () => {
+			registerCheckpointPlace((id) =>
+				id === 'closed-1' ? () => Promise.reject(new DOMException('Aborted', 'AbortError')) : null
+			);
+			__emitCoreEventForTest(limit('closed-1', 'closed'));
+			await settled();
+			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
+		});
+
+		/** Its thread is gone with the page that sent it: nobody else could answer. */
+		it('wraps up a Shell turn, as before', async () => {
+			__emitCoreEventForTest(limit('3', 'shell', 'shell-turn-1'));
+			await vi.waitFor(() =>
+				expect(mocks.core_interaction_reply).toHaveBeenCalledWith(
+					expect.objectContaining({ requestId: 'shell', payload: { action: 'wrap_up' } })
+				)
+			);
 		});
 	});
 

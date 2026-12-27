@@ -1,3 +1,4 @@
+import { canAskCheckpoint, hasSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { subscribeCoreEvents } from '#lib/ipc/events.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
@@ -10,7 +11,7 @@ import {
 } from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
-import { errMessage } from '#lib/utils/error.ts';
+import { errMessage, isAbortError } from '#lib/utils/error.ts';
 
 export type CoreEventListener = (event: CoreEvent, seq: number) => void;
 export type ResyncListener = (lastSeq: number) => void;
@@ -74,10 +75,29 @@ const PROMPT_KINDS = [
 	'resolve_file_conflict'
 ];
 
-async function handleBrowserPrompt(
-	event: Extract<CoreEvent, { type: 'promptRequest' }>
-): Promise<void> {
-	if (isTauriRuntime() || !PROMPT_KINDS.includes(event.kind)) return;
+type PromptRequest = Extract<CoreEvent, { type: 'promptRequest' }>;
+
+/**
+ * A checkpoint is asked where its turn shows, and every page of the user hears
+ * of it. A page with no place for it leaves it: an answer from here would be
+ * taken for the user's, while another page asks them. Core tells it again to
+ * each page that connects, and a Code session asks it when it is opened.
+ *
+ * A Shell turn's is still answered (wrap up): its thread is only in the page
+ * that sent it, and after a reload nobody could answer it.
+ */
+function leaveToAnotherPage({ kind, session_id, payload }: PromptRequest): boolean {
+	if (kind !== 'request_checkpoint') return false;
+	const { turnId = '' } = payload as { turnId?: string };
+	return !turnId.startsWith('shell-turn-') && !canAskCheckpoint(session_id, turnId);
+}
+
+/** The bar of another page's turn closed here without an answer: that turn still waits. */
+const onlyClosedHere = ({ kind, session_id }: PromptRequest, e: unknown): boolean =>
+	kind === 'request_checkpoint' && isAbortError(e) && !hasSessionCheckpointHandler(session_id);
+
+async function handleBrowserPrompt(event: PromptRequest): Promise<void> {
+	if (isTauriRuntime() || !PROMPT_KINDS.includes(event.kind) || leaveToAnotherPage(event)) return;
 	const payload =
 		typeof event.payload === 'object' && event.payload !== null
 			? (event.payload as Record<string, unknown>)
@@ -90,7 +110,7 @@ async function handleBrowserPrompt(
 		if (asked.signal.aborted) return;
 		await rpc.core_interaction_reply({ requestId: event.prompt_id, ok: true, payload: reply });
 	} catch (e) {
-		if (asked.signal.aborted) return;
+		if (asked.signal.aborted || onlyClosedHere(event, e)) return;
 		await rpc.core_interaction_reply({
 			requestId: event.prompt_id,
 			ok: false,
@@ -114,7 +134,8 @@ export function askOpenPrompts(events: CoreEvent[]): void {
 function dispatchEnvelope(envelope: SequencedEvent): void {
 	lastSeq = Math.max(lastSeq, Number(envelope.seq));
 	if (envelope.event.type === 'promptRequest') {
-		void handleBrowserPrompt(envelope.event);
+		// One that still waits is sent again when the stream reconnects.
+		if (!asking.has(envelope.event.prompt_id)) void handleBrowserPrompt(envelope.event);
 	} else if (envelope.event.type === 'promptResolved') {
 		answered.add(envelope.event.prompt_id);
 		asking.get(envelope.event.prompt_id)?.abort();

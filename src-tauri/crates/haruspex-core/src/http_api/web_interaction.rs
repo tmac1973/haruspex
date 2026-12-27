@@ -19,12 +19,27 @@ use crate::tools::{
     FileConflictRequest, InteractionDelegate, UserQuestionRequest,
 };
 
-/// A prompt waiting for its answer: the session that asked, the user whose
-/// turn it is, and where the answer goes.
+/// A prompt waiting for its answer: the session that asked, what was asked
+/// (the event), the user whose turn it is, and where the answer goes.
 struct Pending {
     session_id: String,
+    asked: CoreEvent,
     user: Option<Arc<str>>,
     tx: oneshot::Sender<Result<Value, String>>,
+}
+
+/// The kind of a step-limit (or stuck) question.
+const CHECKPOINT: &str = "request_checkpoint";
+
+/// Whether `asked` is the step limit of a turn whose tab can ask it again.
+/// Not a Shell turn's, which a page that doesn't run it would answer
+/// (`leaveToAnotherPage` in `coreEventBridge.svelte.ts`).
+fn is_open_checkpoint(asked: &CoreEvent) -> bool {
+    let CoreEvent::PromptRequest { kind, payload, .. } = asked else {
+        return false;
+    };
+    let turn = payload["turnId"].as_str().unwrap_or_default();
+    kind == CHECKPOINT && !turn.starts_with("shell-turn-")
 }
 
 type PendingPrompts = Arc<Mutex<HashMap<String, Pending>>>;
@@ -92,6 +107,18 @@ impl WebInteractionDelegate {
         Ok(true)
     }
 
+    /// The step-limit questions that still wait, with the user each is for. A
+    /// page asks one only where its turn shows, so the page that was asked may
+    /// have closed without an answer: the event stream asks the next to come.
+    pub fn open_checkpoints(&self) -> Vec<(Option<String>, CoreEvent)> {
+        let pending = self.pending.lock_or_recover();
+        pending
+            .values()
+            .filter(|p| is_open_checkpoint(&p.asked))
+            .map(|p| (p.user.as_deref().map(str::to_string), p.asked.clone()))
+            .collect()
+    }
+
     async fn ask_web(
         &self,
         session_id: &str,
@@ -101,21 +128,23 @@ impl WebInteractionDelegate {
     ) -> Result<Value, String> {
         let prompt_id = format!("web-prompt-{}", uuid::Uuid::new_v4());
         let (tx, rx) = oneshot::channel();
+        let asked = CoreEvent::PromptRequest {
+            session_id: session_id.to_string(),
+            prompt_id: prompt_id.clone(),
+            kind: kind.to_string(),
+            payload,
+        };
         self.pending.lock_or_recover().insert(
             prompt_id.clone(),
             Pending {
                 session_id: session_id.to_string(),
+                asked: asked.clone(),
                 user: self.user.clone(),
                 tx,
             },
         );
 
-        self.bus.publish(CoreEvent::PromptRequest {
-            session_id: session_id.to_string(),
-            prompt_id: prompt_id.clone(),
-            kind: kind.to_string(),
-            payload,
-        });
+        self.bus.publish(asked);
 
         // A person answers it, so it waits as long as they take. Only the
         // turn stopping ends the wait, and then the clients take it down.
@@ -169,7 +198,7 @@ impl InteractionDelegate for WebInteractionDelegate {
         cancel: CancellationToken,
     ) -> Result<CheckpointDecision, String> {
         let val = self
-            .ask_web(&req.session_id, "request_checkpoint", json!(req), cancel)
+            .ask_web(&req.session_id, CHECKPOINT, json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
     }
@@ -240,6 +269,49 @@ mod tests {
             }
             other => panic!("expected the prompt to be withdrawn, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_step_limit_question_is_open_until_it_is_answered() {
+        let shared = WebInteractionDelegate::new(EventBus::new(16));
+        let ask = |turn: &'static str, kind: &'static str| {
+            let asker = shared.for_user(Some("ann"));
+            tokio::spawn(async move {
+                asker
+                    .ask_web(
+                        "s1",
+                        kind,
+                        json!({ "turnId": turn }),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        let limit = ask("turn-1", CHECKPOINT);
+        ask("turn-1", "ask_user");
+        ask("shell-turn-1", CHECKPOINT);
+        while shared.pending.lock_or_recover().len() < 3 {
+            tokio::task::yield_now().await;
+        }
+
+        let open = shared.open_checkpoints();
+        let [(
+            user,
+            CoreEvent::PromptRequest {
+                prompt_id, payload, ..
+            },
+        )] = &open[..]
+        else {
+            panic!("expected the chat's step limit alone, got {open:?}");
+        };
+        assert_eq!(user.as_deref(), Some("ann"));
+        assert_eq!(payload["turnId"], "turn-1");
+
+        shared
+            .resolve_for_role(prompt_id, &owner(Some("ann")), json!("yes"))
+            .unwrap();
+        assert_eq!(limit.await.unwrap(), Ok(json!("yes")));
+        assert!(shared.open_checkpoints().is_empty());
     }
 
     fn owner(user: Option<&str>) -> crate::http_api::auth::Role {
