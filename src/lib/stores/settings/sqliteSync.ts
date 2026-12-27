@@ -9,7 +9,12 @@
 import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { isAdminSession, personalSettingsOnly } from '#lib/stores/sessionRole.svelte.ts';
+import {
+	canChangeSettings,
+	getSessionRole,
+	isAdminSession,
+	personalSettingsOnly
+} from '#lib/stores/sessionRole.svelte.ts';
 import { personalPart } from '#lib/stores/settings/personalKeys.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -191,6 +196,14 @@ function canSyncSqlite(): boolean {
 	return typeof window !== 'undefined' && !('__e2e' in window);
 }
 
+/**
+ * A browser whose every settings change the host refuses: a device paired
+ * without the Settings permission. What it changes stays in this browser.
+ */
+function settingsRefused(): boolean {
+	return !isTauriRuntime() && !canChangeSettings() && !personalSettingsOnly();
+}
+
 /** Partition a flat settings record into per-section payloads. */
 export function partitionSettings(
 	flat: Record<string, unknown>
@@ -266,7 +279,7 @@ export function persistDirtySections(
 	prev: Record<string, unknown> | null,
 	next: Record<string, unknown>
 ): void {
-	if (!canSyncSqlite()) return;
+	if (!canSyncSqlite() || settingsRefused()) return;
 	const remoteBrowser = !isTauriRuntime() && !isAdminSession();
 	const ownOnly = personalSettingsOnly();
 	const nextParts = partitionSettings(next);
@@ -332,11 +345,11 @@ export function hydratedSettings(
  * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
  * startup before any Svelte route loads. Merges SQLite sections on top of any
  * existing `localStorage` object so partial SQLite updates never wipe out
- * keys from sections not yet written to SQLite. No-op outside Tauri or if
- * SQLite has no stored frontend keys yet.
+ * keys from sections not yet written to SQLite. No-op in a browser that isn't
+ * signed in as the owner, or if SQLite has no stored frontend keys yet.
  */
 export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'): Promise<void> {
-	if (!canSyncSqlite()) return;
+	if (!canSyncSqlite() || getSessionRole().status !== 'owner') return;
 	try {
 		const snap = await rpc.settings_load_all();
 		const merged: Record<string, unknown> = {};

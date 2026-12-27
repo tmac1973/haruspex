@@ -201,7 +201,7 @@ export async function readWatchLog(logPath: string, wslDistro?: string): Promise
 /** The last `bytes` of a `code_bg` process's log. Empty on failure. */
 export async function readCodeBgLog(processId: string, bytes = 4096): Promise<string> {
 	try {
-		return await invoke<string>('code_bg_tail', { id: processId, bytes });
+		return await rpc.code_bg_tail({ id: processId, bytes });
 	} catch {
 		return '';
 	}

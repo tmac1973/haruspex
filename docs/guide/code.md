@@ -63,11 +63,11 @@ These apply from the next message.
 
 ## Background processes
 
-Servers, watchers and long builds run in the background. **Running: N** in the header lists them: **Output** shows what each printed, **Stop** ends it. Closing the tab or quitting stops them.
+Servers, watchers and long builds run in the background. **Running: N** in the header lists them, each with **Output** and **Stop**. The agent tells you when one it watches ends. Closing the tab or quitting stops them.
 
 ## Command approval and limits
 
-Safe-looking commands just run. A risky one (`sudo`, `rm -rf`, a pipe to a shell) opens **Run this command?** first; one that touches Haruspex's own data asks every time. Prompts from several sessions queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see the `settings-tools` page.
+Safe-looking commands run. A risky one (`sudo`, `rm -rf`, a pipe to a shell) opens **Run this command?** first; one touching Haruspex's own data asks every time. Prompts from several sessions queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see `settings-tools`.
 
 ## What it doesn't do yet
 

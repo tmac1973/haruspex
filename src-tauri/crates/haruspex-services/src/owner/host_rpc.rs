@@ -36,6 +36,7 @@ use super::staging;
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
+use crate::command_run::background::{BgProcess, CodeBgManager};
 use crate::db::code_sessions::CodeSessionRow;
 use crate::db::{InstanceDb, RestoreMode, UserDb};
 use crate::host_tools::media::MediaHost;
@@ -101,6 +102,8 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     fn pr(&self) -> Option<PrHost> {
         None
     }
+    /// The Code sessions' background commands.
+    fn code_bg(&self) -> &CodeBgManager;
 }
 
 /// [`HostRpc`] over a [`HostRpcEnv`].
@@ -519,6 +522,33 @@ struct PreviewServeArgs {
     path: String,
 }
 
+/// `code_bg_status`: a Code session's background commands, or with no
+/// `owner` those of every session of the caller's.
+#[derive(Deserialize)]
+struct BgOwner {
+    #[serde(default)]
+    owner: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BgTail {
+    id: String,
+    #[serde(default)]
+    bytes: Option<u64>,
+}
+
+/// `code_session_read_file`: a file in a Code session's folder, relative to
+/// it. The folder is the session's own, as for [`PreviewServeArgs`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionFileArgs {
+    session_id: String,
+    path: String,
+}
+
+/// The most of one file a browser is sent: plenty to read, not a memory event.
+const MAX_FILE_CHARS: usize = 1_000_000;
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("image_rehydrate_local", HostRpcAccess::Drive),
@@ -675,6 +705,14 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // Rewind to here: what it would put back, and doing it.
     ("code_checkpoint_plan", HostRpcAccess::Drive),
     ("code_checkpoint_rewind", HostRpcAccess::Drive),
+    // The commands a session runs in the background: its header's list of
+    // them, one's output, and Stop. A turn starts them, never a browser.
+    ("code_bg_status", HostRpcAccess::Read),
+    ("code_bg_tail", HostRpcAccess::Read),
+    ("code_bg_stop", HostRpcAccess::Drive),
+    ("code_bg_stop_owner", HostRpcAccess::Drive),
+    // A file name clicked in a session, for the read-only viewer.
+    ("code_session_read_file", HostRpcAccess::Read),
 ];
 
 impl HostRpc for EnvHostRpc {
@@ -725,6 +763,31 @@ fn checkpoint_rewind(user: &UserDb, a: &CheckpointRewindArgs) -> Result<Value, S
         a.restore,
         &a.overwrite,
     )?)
+}
+
+/// `procs` without those of sessions that aren't the caller's.
+fn own_processes(user: &UserDb, mut procs: Vec<BgProcess>) -> Vec<BgProcess> {
+    procs.retain(|p| user.load_code_session(&p.owner).is_ok());
+    procs
+}
+
+/// The background command `id`, when a session of the caller's started it.
+fn own_process(bg: &CodeBgManager, user: &UserDb, id: &str) -> Result<BgProcess, String> {
+    own_processes(user, bg.status(None))
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "That background command isn't here.".to_string())
+}
+
+/// The text of `a.path` in the caller's session `a.session_id`.
+async fn session_file(user: UserDb, a: SessionFileArgs) -> Result<Value, String> {
+    let (_, folder) = session_folder(&user, &a.session_id)?;
+    let mut content = crate::fs_tools::text::fs_read_text_full(folder, a.path.clone()).await?;
+    let cut = content.char_indices().nth(MAX_FILE_CHARS).map(|(at, _)| at);
+    if let Some(at) = cut {
+        content.truncate(at);
+    }
+    Ok(json!({ "path": a.path, "content": content, "truncated": cut.is_some() }))
 }
 
 /// `f` on the caller's tables, off the async threads.
@@ -994,6 +1057,32 @@ async fn call(
             let a: CheckpointRewindArgs = parse(args)?;
             blocking(user()?, move |db| checkpoint_rewind(db, &a)).await
         }
+        "code_bg_status" => {
+            let a: BgOwner = parse(args)?;
+            to_json(own_processes(
+                &user()?,
+                e.code_bg().status(a.owner.as_deref()),
+            ))
+        }
+        "code_bg_tail" => {
+            let a: BgTail = parse(args)?;
+            let proc = own_process(e.code_bg(), &user()?, &a.id)?;
+            to_json(e.code_bg().tail(&proc.id, a.bytes)?)
+        }
+        "code_bg_stop" => {
+            let a: CallId = parse(args)?;
+            let proc = own_process(e.code_bg(), &user()?, &a.id)?;
+            to_json(e.code_bg().stop(&proc.id).await?)
+        }
+        "code_bg_stop_owner" => {
+            let a: BgOwner = parse(args)?;
+            let procs = own_processes(&user()?, e.code_bg().status(a.owner.as_deref()));
+            match a.owner.filter(|_| !procs.is_empty()) {
+                Some(owner) => to_json(e.code_bg().stop_owner(&owner).await),
+                None => to_json(0),
+            }
+        }
+        "code_session_read_file" => session_file(user()?, parse(args)?).await,
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
             let Some(preview) = e.preview() else {
@@ -1697,6 +1786,64 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
         assert_eq!(rewind(&user).unwrap()["restored"], json!(["a.txt"]));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+    }
+
+    #[tokio::test]
+    async fn a_background_command_is_of_the_callers_own_session() {
+        let site = tempfile::tempdir().unwrap();
+        let folder = site.path().to_string_lossy().into_owned();
+        let user = UserDb::open_in_memory();
+        let id = user.create_code_session(&folder, None, None).unwrap().id;
+        let logs = tempfile::tempdir().unwrap();
+        let bg = CodeBgManager::new(logs.path().into(), None);
+        let started = bg
+            .start(id.clone(), folder, None, "echo hello".into(), None)
+            .await
+            .unwrap();
+
+        let mine = own_processes(&user, bg.status(Some(&id)));
+        assert_eq!(mine.len(), 1);
+        assert_eq!(own_process(&bg, &user, &started.id).unwrap().owner, id);
+        let other = UserDb::open_in_memory();
+        assert!(own_processes(&other, bg.status(Some(&id))).is_empty());
+        assert!(own_process(&bg, &other, &started.id).is_err());
+        bg.stop_owner(&id).await;
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_from_the_callers_own_session_folder() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(folder.join("long.txt"), "é".repeat(MAX_FILE_CHARS + 1)).unwrap();
+        std::fs::write(parent.path().join("secret.txt"), "no").unwrap();
+        let user = UserDb::open_in_memory();
+        let id = user
+            .create_code_session(&folder.to_string_lossy(), None, None)
+            .unwrap()
+            .id;
+        let read = |db: &UserDb, path: &str| {
+            session_file(
+                db.clone(),
+                SessionFileArgs {
+                    session_id: id.clone(),
+                    path: path.into(),
+                },
+            )
+        };
+        assert_eq!(
+            read(&user, "a.txt").await.unwrap(),
+            json!({ "path": "a.txt", "content": "one\ntwo\n", "truncated": false })
+        );
+        let long = read(&user, "long.txt").await.unwrap();
+        assert_eq!(long["truncated"], true);
+        assert_eq!(
+            long["content"].as_str().unwrap().chars().count(),
+            MAX_FILE_CHARS
+        );
+        assert!(read(&user, "../secret.txt").await.is_err());
+        assert!(read(&UserDb::open_in_memory(), "a.txt").await.is_err());
     }
 
     #[test]

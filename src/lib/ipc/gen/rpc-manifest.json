@@ -463,6 +463,15 @@
       ]
     },
     {
+      "name": "code_bg_tail",
+      "args": "CodeBgTailArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "CodeBgTailArgs"
+      ]
+    },
+    {
       "name": "code_bg_stop",
       "args": "CodeBgStopArgs",
       "channel": null,

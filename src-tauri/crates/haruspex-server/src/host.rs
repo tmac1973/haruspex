@@ -264,6 +264,9 @@ impl HostRpcEnv for ServerHost {
     fn pr(&self) -> Option<haruspex_services::code::github_pr::watch::PrHost> {
         Some(crate::tools::pr_host(self.s()))
     }
+    fn code_bg(&self) -> &haruspex_services::command_run::background::CodeBgManager {
+        &self.s().code_bg
+    }
 }
 
 impl LlamaHost for ServerHost {

@@ -136,7 +136,7 @@ registerTool({
 				typeof args.bytes === 'number' && args.bytes > 0
 					? Math.min(Math.floor(args.bytes), OUTPUT_MAX_BYTES)
 					: OUTPUT_DEFAULT_BYTES;
-			const tail = await invoke<string>('code_bg_tail', { id: proc.id, bytes });
+			const tail = await rpc.code_bg_tail({ id: proc.id, bytes });
 			const status = describeBgProcess(proc);
 			return toolResult(
 				tail.trim()

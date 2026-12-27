@@ -1,4 +1,5 @@
 import { rpc } from '#lib/ipc/rpc.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { followSessionSubtasks } from '#lib/stores/code/coreDriver.ts';
 import {
 	activeBackgroundSubtasks,
@@ -45,7 +46,11 @@ import { setShellWaitListener, type ShellWait } from '#lib/code/shellBridge.ts';
 import { isUnsetTitle } from '#lib/code/sessionList.ts';
 import type { Prefill } from '#lib/code/fork.ts';
 import type { RewindFile, RewindReport } from '#lib/code/checkpoints.ts';
-import { ALL_CAPABILITIES, type CodeSessionView } from '#lib/code/sessionView.ts';
+import {
+	ALL_CAPABILITIES,
+	BROWSER_CAPABILITIES,
+	type CodeSessionView
+} from '#lib/code/sessionView.ts';
 import type { GitStatus } from '#lib/code/git.ts';
 import { releaseFolder, type TurnWriteGuard } from '#lib/code/folders.ts';
 import { SessionPr } from '#lib/code/pr.svelte.ts';
@@ -104,7 +109,15 @@ async function saveMeta<K extends MetaField>(
 
 export class CodeSession implements CodeSessionView, CodeSessionHost {
 	readonly id: string;
-	readonly capabilities = ALL_CAPABILITIES;
+	readonly capabilities = isTauriRuntime() ? ALL_CAPABILITIES : BROWSER_CAPABILITIES;
+	/** A browser reads its files through the computer it runs on. */
+	readonly readFile = isTauriRuntime()
+		? undefined
+		: (path: string) =>
+				callRpc<{ content: string; truncated: boolean }>('code_session_read_file', {
+					sessionId: this.id,
+					path
+				});
 	root = $state('');
 	wslDistro = $state<string | null>(null);
 	readonly readOnly: boolean;

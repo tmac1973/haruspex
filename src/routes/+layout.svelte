@@ -224,6 +224,12 @@
 	 * migrations, the local server) runs in the desktop window only.
 	 */
 	const desktop = isTauriRuntime();
+	/**
+	 * Whether this page may ask its host for anything: the window always, a
+	 * browser once it is signed in. Before that every call is a 401, and the
+	 * event stream a refused one never opens again.
+	 */
+	const signedIn = $derived(desktop || getSessionRole().status === 'owner');
 
 	// Delegated handler for the copy/paste/run buttons inside rendered
 	// markdown (sanitization strips inline onclick). Installed in every
@@ -250,15 +256,17 @@
 
 	// Whether ffmpeg and melt are here decides whether the video tools are
 	// offered; the registry asks synchronously, so look once now.
-	onMount(() => {
-		if (pageOnly) return;
-		void refreshVideoBinaries().catch((e: unknown) =>
-			console.warn('Could not probe video binaries:', errMessage(e))
-		);
+	$effect(() => {
+		if (pageOnly || !signedIn) return;
+		untrack(() => {
+			void refreshVideoBinaries().catch((e: unknown) =>
+				console.warn('Could not probe video binaries:', errMessage(e))
+			);
+		});
 	});
 	// The saved voices, so the prompt can name them.
-	onMount(() => {
-		if (!pageOnly) void refreshSavedVoices();
+	$effect(() => {
+		if (!pageOnly && signedIn) untrack(() => void refreshSavedVoices());
 	});
 	// The bundled ffmpeg, ffprobe and melt are on the model's PATH while the
 	// video tools are on, however the switch was changed (Settings, the
@@ -272,8 +280,8 @@
 		}
 	});
 	// Memory does nothing until it knows the embedding model is on disk.
-	onMount(() => {
-		if (!pageOnly) void initMemory();
+	$effect(() => {
+		if (!pageOnly && signedIn) untrack(() => void initMemory());
 	});
 	// A count shown anywhere follows the memories core saves on its own.
 	onMount(() => (pageOnly ? undefined : watchCoreMemoryChanges()));
@@ -339,7 +347,6 @@
 			void initChatStore();
 			void loadJobs();
 			void loadHomeCards();
-			void startCoreEventBridge();
 			// The window's own questions for this page's turns ("File already exists"…).
 			startWindowPrompts();
 		})();
@@ -358,11 +365,13 @@
 		if (desktop && !pageOnly) return followSettingsChangedElsewhere(!detached);
 	});
 	onMount(() => {
-		if (!isTauriRuntime()) {
-			void resolveSessionRole();
-		}
+		// `hooks.client.ts` has asked, before the first route.
+		if (getSessionRole().status === 'loading') void resolveSessionRole();
+	});
+	$effect(() => {
 		// The Playwright mock build has no core to listen to, but as a browser.
-		if (!pageOnly && !('__e2e' in window && isTauriRuntime())) {
+		if (pageOnly || !signedIn || ('__e2e' in window && isTauriRuntime())) return;
+		return untrack(() => {
 			void startCoreEventBridge();
 			// The job runs haruspex-core owns.
 			const driver = new CoreJobRunsDriver({
@@ -377,7 +386,7 @@
 			});
 			driver.start();
 			return () => driver.stop();
-		}
+		});
 	});
 
 	// Bring up the user's MCP servers in the background. Their tools only exist

@@ -127,4 +127,9 @@ impl HostRpcEnv for AppEnv {
             .try_state::<crate::code_tools::github_pr::PrApiFactory>()
             .map(|_| crate::code_tools::github_pr::watch::pr_host(&self.0))
     }
+    fn code_bg(&self) -> &crate::code_tools::background::CodeBgManager {
+        self.0
+            .state::<crate::code_tools::background::CodeBgManager>()
+            .inner()
+    }
 }

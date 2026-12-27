@@ -41,6 +41,10 @@ export async function init(): Promise<void> {
 	// Settings shared by every build, into localStorage before any route (and
 	// the stores it imports) loads. See persist.ts.
 	await loadSavedItems({ markLoaded: false });
+	// A browser asks its host for nothing before it knows who it is there:
+	// a pairing link's code buys the cookie every other call needs.
+	const { resolveSessionRole } = await import('#lib/stores/sessionRole.svelte.ts');
+	await resolveSessionRole();
 	const { hydrateSettingsFromSqlite } = await import('#lib/stores/settings/sqliteSync.ts');
 	await hydrateSettingsFromSqlite();
 	markSavedItemsLoaded();
