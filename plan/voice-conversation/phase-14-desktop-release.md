@@ -116,6 +116,10 @@ Found and fixed here:
 - **Memory.** In the first hour's run, `haruspex-pocket-tts` grew from 556 MB to 1,220 MB in 34 minutes. It isn't a
   leak: glibc keeps a pool of memory for each of its 20 threads. With `MALLOC_ARENA_MAX=2` it stays at about 540 MB over
   240 sentences and speaks as fast.
+- **Reading on after "stop"** (from the hand checks). "Stop" threw the rest of the answer away, so "start reading again"
+  went to the model, which reached for the tool that makes audio files. Now the rest is kept until the next reply, and
+  "read the rest", "keep reading" and "start reading again" go on with the sentence that was cut off. The hint for spoken
+  replies says that the reply is read aloud already, for requests such as "read that again".
 - **Several sounds of agreement in a row** ("Mm-hmm, hmm") were sent as a message.
 
 What stays: when the words before the pause are a whole sentence ("Can you make the title? … A bit larger, please."), the

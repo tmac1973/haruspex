@@ -23,6 +23,10 @@ describe('readPhrase', () => {
 		['Pause', 'pause'],
 		['Read the rest.', 'readOn'],
 		['Read it all.', 'readOn'],
+		['Keep reading.', 'readOn'],
+		['Start reading again.', 'readOn'],
+		['Can you start reading again, please?', 'readOn'],
+		['Continue reading.', 'readOn'],
 		['Read the whole thing, read the whole thing.', 'readOn']
 	])('takes “%s” for a command, idle or not', (text, meaning) => {
 		expect(readPhrase(text, idle)).toBe(meaning);
@@ -35,6 +39,8 @@ describe('readPhrase', () => {
 		'Cancel that order.',
 		"Don't stop.",
 		'Read the rest of the file.',
+		'Start reading the log.',
+		'Read that again.',
 		'Okay, do it.',
 		'Uh, what time is it?',
 		'Uh-uh.',

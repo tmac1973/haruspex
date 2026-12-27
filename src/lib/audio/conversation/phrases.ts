@@ -19,9 +19,11 @@ export interface PhraseContext {
 
 const COMMANDS: [Meaning, string[]][] = [
 	['stop', ['stop', 'stop it', 'please stop', 'cancel', 'cancel that']],
-	['pause', ['hold on', 'hold on a second', 'pause']],
-	['readOn', ['read the rest', 'read it all', 'read the whole thing']]
+	['pause', ['hold on', 'hold on a second', 'pause']]
 ];
+/** "Read the rest", "keep reading", "can you start reading again". */
+const READ_ON =
+	/^(?:(?:can|could|would) you )?(?:please )?(?:read (?:on|the rest|it all|the whole thing)|(?:keep|continue|resume|start|go on|carry on) (?:reading|talking|speaking)(?: again)?)(?: please)?$/;
 /** What a phrase says while a prompt waits for an answer. */
 export type PromptPhrase =
 	'yes' | 'always' | 'no' | 'repeat' | 'overwrite' | 'keepBoth' | 'cancel' | 'keepGoing' | 'wrapUp';
@@ -90,5 +92,6 @@ export function readPhrase(text: string, { paused, busy, asked }: PhraseContext)
 	if (isFiller(text)) return 'ignore';
 	if (isAgreement(text)) return busy && !asked ? 'ignore' : null;
 	if (phrase === UNSURE) return asked ? null : 'ignore';
+	if (READ_ON.test(phrase)) return 'readOn';
 	return COMMANDS.find(([, phrases]) => phrases.includes(phrase))?.[0] ?? null;
 }

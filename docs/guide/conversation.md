@@ -23,7 +23,7 @@ These work when they are all you say:
 
 - **"Stop"** or **"cancel that"**: it stops talking and ends the work.
 - **"Hold on"**: it stops listening to you, for when you talk to somebody else. **"I'm back"** brings it back, and it says what you missed.
-- **"Read the rest"**: it reads what it left on screen.
+- **"Read the rest"** or **"keep reading"**: it reads what it left on screen. After "stop", it goes on with the sentence that you cut off.
 
 ## What you hear while it works
 

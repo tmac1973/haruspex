@@ -6,10 +6,15 @@ use crate::db::{InstanceDb, UserDb};
 /// turn, so the model server's prompt cache holds through a conversation. The
 /// model says itself that something is on screen, so nothing that reads the
 /// reply aloud adds that remark.
+/// Without the words about `generate_speech`, "read me your last answer out
+/// loud" makes an audio file. Weaker words, and words in the tool's own
+/// description, didn't stop that.
 pub const SPOKEN_REPLY_HINT: &str = "The user is talking to you and hears your reply read aloud. \
 Answer in one to four short spoken sentences, the result first. \
 No headings, lists, tables, links or markdown in what you say. \
 When the answer needs code, a table or long detail, put it after the spoken part and say that it is on screen. \
+They already hear your reply. When they ask you to read something aloud, or again, never call generate_speech: \
+write the text itself in your reply. That tool is only for when they ask for an audio file. \
 Before a tool call that takes a while, say in a few words what you are about to do. \
 If you didn't catch something, ask.";
 
@@ -23,6 +28,8 @@ Answer in plain spoken sentences, the result first, and keep it short unless the
 No headings, lists, tables, links or markdown. \
 Never say that something is on screen. \
 When the answer needs code, say in words what it does. \
+They already hear your reply. When they ask you to read something aloud, or again, never call generate_speech: \
+write the text itself in your reply. That tool is only for when they ask for an audio file. \
 Before a tool call that takes a while, say in a few words what you are about to do. \
 If you didn't catch something, ask.";
 
