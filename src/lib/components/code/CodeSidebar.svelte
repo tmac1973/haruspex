@@ -11,6 +11,7 @@
 	 */
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
+	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { listCodeSessions, updateCodeSessionMeta } from '#lib/code/db.ts';
 	import type { CodeSessionSummary } from '#lib/code/db.ts';
@@ -99,7 +100,9 @@
 	);
 	let collapsedRoots = $state<Record<string, boolean>>({});
 
-	let open = $state(getSettings().codeSidebarOpen);
+	// A phone has no room for it beside a session: it starts closed there, opens
+	// over the session, and what is kept is the wide window's choice.
+	let open = $state(getSettings().codeSidebarOpen && !isNarrowScreen());
 	const MIN_WIDTH = 180;
 	const MAX_WIDTH = 640;
 	let width = $state(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, getSettings().codeSidebarWidth)));
@@ -127,7 +130,7 @@
 
 	function toggleOpen() {
 		open = !open;
-		updateSettings({ codeSidebarOpen: open });
+		if (!isNarrowScreen()) updateSettings({ codeSidebarOpen: open });
 	}
 
 	function startResize(event: MouseEvent) {
@@ -282,9 +285,15 @@
 		}
 	}
 
+	/** A session is being opened: on a phone the list would cover it. */
+	function picked() {
+		if (isNarrowScreen()) open = false;
+	}
+
 	function openRow(s: CodeSessionSummary, event: MouseEvent) {
-		if (selecting) selection.toggle(rowKey('local', s.id), event.shiftKey);
-		else void openOne(s.id);
+		if (selecting) return selection.toggle(rowKey('local', s.id), event.shiftKey);
+		void openOne(s.id);
+		picked();
 	}
 
 	// "5m ago" goes stale while the list sits open; tick it each minute.
@@ -367,7 +376,16 @@
 {#if open}
 	<aside class="sidebar" style="width: {width}px" aria-label="Code sessions">
 		<header>
-			<button class="new" onclick={onNew} title="Start a session in a folder">New session</button>
+			<button
+				class="new"
+				onclick={() => {
+					onNew();
+					picked();
+				}}
+				title="Start a session in a folder"
+			>
+				New session
+			</button>
 			{#if isTauriRuntime()}
 				<button
 					class="collapse"
@@ -453,6 +471,7 @@
 					{selecting}
 					isSelected={(id) => selection.has(rowKey(peer.id, id))}
 					ontoggle={(id, range) => selection.toggle(rowKey(peer.id, id), range)}
+					onopen={picked}
 				/>
 			{/each}
 		</div>
@@ -552,6 +571,15 @@
 		min-height: 0;
 		border-right: 1px solid var(--border);
 		background: var(--bg-secondary);
+	}
+	@media (max-width: 720px) {
+		.sidebar {
+			position: absolute;
+			inset: 0 auto 0 0;
+			z-index: 6;
+			max-width: 85%;
+			box-shadow: 4px 0 16px rgba(0, 0, 0, 0.2);
+		}
 	}
 
 	header {

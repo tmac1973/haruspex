@@ -26,7 +26,8 @@
 		chats,
 		selecting = false,
 		isSelected = () => false,
-		ontoggle = () => {}
+		ontoggle = () => {},
+		onopen = () => {}
 	}: {
 		peer: PeerView;
 		/** Its chats the list shows: all, or those the filter keeps. */
@@ -35,6 +36,8 @@
 		selecting?: boolean;
 		isSelected?: (id: string) => boolean;
 		ontoggle?: (id: string, range: boolean) => void;
+		/** A chat here is being opened. */
+		onopen?: () => void;
 	} = $props();
 
 	const offline = $derived(!peer.online);
@@ -73,6 +76,7 @@
 			return;
 		}
 		act('open that chat', () => openRemoteChat(peer, c.id));
+		onopen();
 	}
 
 	function startRename(c: ListedChat): void {

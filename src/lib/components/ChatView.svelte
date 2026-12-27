@@ -1039,6 +1039,7 @@
 	}
 
 	.chat-layout {
+		position: relative;
 		display: flex;
 		flex: 1;
 		min-height: 0;
@@ -1486,6 +1487,26 @@
 	.tool-grid :global(.mic-btn) {
 		width: 28px;
 		height: 28px;
+	}
+
+	/* A phone: the text gets a row of its own, above the buttons. */
+	@media (max-width: 720px) {
+		.input-row {
+			flex-wrap: wrap;
+		}
+
+		.input-row textarea {
+			box-sizing: border-box;
+			flex: 1 0 100%;
+		}
+
+		.input-row textarea::placeholder {
+			white-space: nowrap;
+		}
+
+		.send-btn {
+			margin-left: auto;
+		}
 	}
 
 	/* The arrow beside the mic on a touch screen. */

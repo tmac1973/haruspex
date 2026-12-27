@@ -52,7 +52,8 @@
 		now,
 		selecting = false,
 		isSelected = () => false,
-		ontoggle = () => {}
+		ontoggle = () => {},
+		onopen = () => {}
 	}: {
 		peer: PeerView;
 		/** Its sessions the list shows: all, or those the search keeps (`peerSessionsShown`). */
@@ -64,6 +65,8 @@
 		selecting?: boolean;
 		isSelected?: (id: string) => boolean;
 		ontoggle?: (id: string, range: boolean) => void;
+		/** A session here is being opened. */
+		onopen?: () => void;
 	} = $props();
 
 	const offline = $derived(!peer.online);
@@ -118,6 +121,7 @@
 			showToast(`${peer.config.name} is offline.`);
 			return;
 		}
+		onopen();
 		try {
 			await openRemoteSession(peer, s.id);
 		} catch (e) {

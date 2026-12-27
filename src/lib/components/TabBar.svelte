@@ -144,4 +144,19 @@
 		line-height: 1;
 		vertical-align: middle;
 	}
+
+	/* A phone on Remote control: every tab fits, or the bar scrolls sideways. */
+	@media (max-width: 720px) {
+		.tab-bar {
+			overflow-x: auto;
+			overflow-y: hidden;
+			scrollbar-width: none;
+		}
+
+		.tab {
+			flex: none;
+			padding: 9px 11px;
+			margin-bottom: 0;
+		}
+	}
 </style>
