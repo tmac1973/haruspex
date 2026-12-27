@@ -9,6 +9,7 @@
 	import { formatDuration, formatShortWhen } from '#lib/utils/format.ts';
 	import { activatable } from '#lib/actions/activatable.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import PhoneRail from '#lib/components/PhoneRail.svelte';
 	import {
 		getActiveRunForJob,
 		isRunRunning,
@@ -25,6 +26,9 @@
 	}
 
 	const { jobId, selectedRunId, onselect, onrundeleted, onallrunsdeleted }: Props = $props();
+
+	/** Open over the job, on a phone; a wide window always shows it. */
+	let open = $state(false);
 
 	const runs = $derived(getRunsForJob(jobId));
 	// The run in progress can't be deleted from under the runner — it is
@@ -99,7 +103,8 @@
 	}
 </script>
 
-<div class="history">
+<PhoneRail name="History" label="Show history" side="right" onopen={() => (open = true)} />
+<div class="history" class:open>
 	<div class="header">
 		<span class="title">History</span>
 		{#if runs.length > 0}
@@ -115,6 +120,15 @@
 				Clear all
 			</button>
 		{/if}
+		<button
+			type="button"
+			class="hide-btn"
+			title="Hide history"
+			aria-label="Hide history"
+			onclick={() => (open = false)}
+		>
+			›
+		</button>
 	</div>
 	<div class="rows thin-scroll">
 		{#if runs.length === 0}
@@ -124,7 +138,10 @@
 				<div
 					class="row"
 					class:selected={selectedRunId === run.id}
-					use:activatable={() => onselect(run.id)}
+					use:activatable={() => {
+						onselect(run.id);
+						open = false;
+					}}
 				>
 					<div class="row-content">
 						<div class="row-top">
@@ -331,5 +348,34 @@
 	.delete-btn:focus-visible {
 		color: var(--error-text);
 		background: var(--error-bg);
+	}
+
+	.hide-btn {
+		display: none;
+		padding: 4px 10px;
+		font-size: 0.78rem;
+		border: 1px solid var(--border);
+		background: none;
+		color: var(--text-secondary);
+		border-radius: 4px;
+		cursor: pointer;
+	}
+
+	@media (max-width: 720px) {
+		.history {
+			position: absolute;
+			inset: 0 0 0 auto;
+			/* Above the job, below Settings. */
+			z-index: 15;
+			box-shadow: -4px 0 16px rgba(0, 0, 0, 0.2);
+		}
+
+		.history:not(.open) {
+			display: none;
+		}
+
+		.hide-btn {
+			display: block;
+		}
 	}
 </style>

@@ -41,6 +41,8 @@
 	let runViewOpen = $state(getCurrentRun() !== null);
 	const showRunView = $derived(runViewOpen && currentRun !== null);
 	const runLive = $derived(currentRun?.status === 'running');
+	/** The job list, on a phone. */
+	let listOpen = $state(false);
 	const numericSelectedId = $derived(typeof selectedId === 'number' ? selectedId : null);
 
 	/** What the editor exposes to this tab. See JobEditor's exported functions. */
@@ -219,6 +221,7 @@
 
 <div class="jobs-tab">
 	<JobList
+		bind:open={listOpen}
 		{selectedId}
 		onselect={selectJob}
 		onrun={requestRun}
@@ -256,6 +259,9 @@
 					Pick a job on the left to edit or view its history — or click <strong>+ New</strong> to create
 					one.
 				</p>
+				<button type="button" class="show-list" onclick={() => (listOpen = true)}>
+					Show the list
+				</button>
 			</div>
 		{:else}
 			{#key `${selectedId}:${draftSeq}`}
@@ -338,7 +344,32 @@
 		line-height: 1.5;
 	}
 
-	.empty-state p:last-child {
+	.empty-state p:last-of-type {
 		margin-bottom: 0;
+	}
+
+	.show-list {
+		display: none;
+	}
+
+	@media (max-width: 720px) {
+		.jobs-tab {
+			position: relative;
+		}
+
+		.empty-state {
+			padding: 16px;
+		}
+
+		.show-list {
+			display: block;
+			margin-top: 16px;
+			padding: 8px 14px;
+			border: 1px solid var(--border);
+			border-radius: 6px;
+			background: var(--bg-secondary);
+			color: var(--text-primary);
+			cursor: pointer;
+		}
 	}
 </style>

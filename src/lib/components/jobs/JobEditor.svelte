@@ -966,4 +966,38 @@
 		display: flex;
 		gap: 8px;
 	}
+
+	@media (max-width: 720px) {
+		.editor-scroll {
+			padding: 12px 10px 8px;
+		}
+
+		.collapse-body {
+			padding: 12px;
+		}
+
+		.type-select {
+			min-width: 0;
+			max-width: 100%;
+		}
+
+		.editor-error {
+			margin: 0 10px 4px;
+		}
+
+		.running-note {
+			padding: 0 10px;
+		}
+
+		/* Delete, Duplicate, Cancel and Save, beside the history's strip. */
+		.actions {
+			flex-wrap: wrap;
+			gap: 8px;
+			padding: 10px;
+		}
+
+		.actions-right {
+			margin-left: auto;
+		}
+	}
 </style>

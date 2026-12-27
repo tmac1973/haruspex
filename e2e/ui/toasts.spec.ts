@@ -18,11 +18,14 @@ const tab = (app: Page, name: string) => app.getByRole('tab', { name, exact: tru
 const COMPOSERS: Record<string, (app: Page) => Promise<void>> = {
 	Chat: (app) => tab(app, 'Chat'),
 	Notebooks: async (app) => {
+		const phone = app.viewportSize()!.width <= 720;
 		await tab(app, 'Notebooks');
+		if (phone) await app.getByRole('button', { name: 'Show notebooks' }).click();
 		await app.getByRole('button', { name: '+ New' }).click();
 		const name = app.getByLabel('New notebook title');
 		await name.fill('Groceries');
 		await name.press('Enter');
+		if (phone) await app.getByTitle('Ask about this notebook').click();
 	},
 	Shell: async (app) => {
 		await tab(app, 'Shell');

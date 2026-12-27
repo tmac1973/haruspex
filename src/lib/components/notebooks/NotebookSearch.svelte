@@ -13,9 +13,11 @@
 	interface Props {
 		/** Whether results are showing (the list hides meanwhile). */
 		active?: boolean;
+		/** A result is being opened. */
+		onopen?: () => void;
 	}
 
-	let { active = $bindable(false) }: Props = $props();
+	let { active = $bindable(false), onopen = () => {} }: Props = $props();
 
 	let query = $state('');
 	/** A hit, and the paired computer it's on (none: this one). */
@@ -70,6 +72,7 @@
 	}
 
 	function openHit(h: Hit) {
+		onopen();
 		const card = h.card_id ?? undefined;
 		const row = h.row_id ?? undefined;
 		if (h.peer) {
@@ -98,12 +101,14 @@
 		oninput={onInput}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') clear();
-			if (e.key === 'Enter' && hits[0])
+			if (e.key === 'Enter' && hits[0]) {
+				onopen();
 				void openNotebook(
 					hits[0].notebook_id,
 					hits[0].card_id ?? undefined,
 					hits[0].row_id ?? undefined
 				);
+			}
 		}}
 		placeholder="Search notebooks"
 		aria-label="Search notebooks"

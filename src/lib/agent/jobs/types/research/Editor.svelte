@@ -265,4 +265,19 @@
 	.add-step {
 		align-self: flex-start;
 	}
+
+	@media (max-width: 720px) {
+		.step-head {
+			flex-wrap: wrap;
+		}
+
+		.step-num,
+		.research-toggle {
+			white-space: nowrap;
+		}
+
+		.step-actions {
+			margin-left: auto;
+		}
+	}
 </style>

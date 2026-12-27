@@ -271,6 +271,13 @@
 		padding: 16px 24px 48px;
 	}
 
+	@media (max-width: 720px) {
+		.view {
+			/* Room below for the button that opens the chat. */
+			padding: 12px 10px 64px;
+		}
+	}
+
 	header {
 		margin: 0 0 12px;
 	}

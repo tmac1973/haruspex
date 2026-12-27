@@ -248,4 +248,24 @@
 		opacity: 0.5;
 		cursor: default;
 	}
+
+	/* A phone: the versions above the one picked. */
+	@media (max-width: 720px) {
+		.dialog {
+			top: 8dvh;
+			max-height: 84dvh;
+		}
+
+		.body {
+			flex-direction: column;
+		}
+
+		.list {
+			box-sizing: border-box;
+			width: auto;
+			max-height: 40%;
+			border-right: none;
+			border-bottom: 1px solid var(--border);
+		}
+	}
 </style>

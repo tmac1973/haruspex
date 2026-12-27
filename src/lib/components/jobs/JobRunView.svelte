@@ -477,4 +477,15 @@
 	button.danger:hover {
 		background: var(--error-bg);
 	}
+
+	@media (max-width: 720px) {
+		.run-view {
+			padding: 12px 10px;
+		}
+
+		/* A wide table scrolls sideways, inside its step. */
+		.run-view :global(.markdown) {
+			overflow-x: auto;
+		}
+	}
 </style>

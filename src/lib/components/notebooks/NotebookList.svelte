@@ -3,9 +3,11 @@
 	 * The notebook list: pinned first, then by last edit, with tag chips to
 	 * filter, a New button, and Trash at the bottom. Right-click a notebook
 	 * (or double-click it) to rename it; the menu also pins it or moves it to
-	 * Trash.
+	 * Trash. On a phone it is closed behind a strip, opens over the notebook,
+	 * and closes once one is picked.
 	 */
 	import type { Snippet } from 'svelte';
+	import PhoneRail from '#lib/components/PhoneRail.svelte';
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
 	import { formatShortWhen } from '#lib/utils/format.ts';
 	import NotebookSearch from '#lib/components/notebooks/NotebookSearch.svelte';
@@ -34,9 +36,16 @@
 		more?: Snippet;
 		/** "Import…": Markdown, CSV or spreadsheet files as new notebooks. */
 		onimport?: () => void;
+		/** Open over the notebook, on a phone; a wide window always shows it. */
+		open?: boolean;
 	}
 
-	let { top, more, onimport }: Props = $props();
+	let { top, more, onimport, open = $bindable(false) }: Props = $props();
+
+	/** The page shows what was picked: on a phone the list would cover it. */
+	function picked(): void {
+		open = false;
+	}
 
 	let searching = $state(false);
 	let creating = $state(false);
@@ -88,14 +97,24 @@
 		}
 		creating = false;
 		newTitle = '';
+		picked();
 		await newNotebook(t, filter ? [filter] : []);
 	}
 </script>
 
-<aside class="list">
+<PhoneRail name="Notebooks" label="Show notebooks" onopen={() => (open = true)} />
+<aside class="list" class:open>
 	<div class="head">
 		<h2>Notebooks</h2>
 		<button class="new" onclick={() => (creating = true)} title="New notebook">+ New</button>
+		<button
+			class="hide"
+			onclick={() => (open = false)}
+			title="Hide notebooks"
+			aria-label="Hide notebooks"
+		>
+			‹
+		</button>
 	</div>
 	{#if creating}
 		<input
@@ -115,7 +134,7 @@
 		/>
 	{/if}
 	{#if top}{@render top()}{/if}
-	<NotebookSearch bind:active={searching} />
+	<NotebookSearch bind:active={searching} onopen={picked} />
 	{#if !searching && tags.length > 0}
 		<NotebookTags {tags} active={filter} onpick={setTagFilter} />
 	{/if}
@@ -140,7 +159,10 @@
 						class="item"
 						class:active={getOpenNotebookId() === nb.id}
 						title="{nb.title} — right-click to rename, pin or delete"
-						onclick={() => void openNotebook(nb.id)}
+						onclick={() => {
+							void openNotebook(nb.id);
+							picked();
+						}}
 						ondblclick={() => startRename(nb)}
 						use:rowMenu={() => menuItems(nb)}
 					>
@@ -164,13 +186,23 @@
 	{#if onimport}
 		<button
 			class="trash"
-			onclick={onimport}
+			onclick={() => {
+				onimport();
+				picked();
+			}}
 			title="Make notebooks from Markdown, CSV or spreadsheet files"
 		>
 			⤓ Import…
 		</button>
 	{/if}
-	<button class="trash" class:active={isTrashShown()} onclick={() => void openTrash()}>
+	<button
+		class="trash"
+		class:active={isTrashShown()}
+		onclick={() => {
+			void openTrash();
+			picked();
+		}}
+	>
 		🗑 Trash
 	</button>
 </aside>
@@ -184,6 +216,40 @@
 		border-right: 1px solid var(--border);
 		background: var(--bg-secondary);
 		overflow-y: auto;
+	}
+
+	.hide {
+		display: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: none;
+		color: var(--text-secondary);
+		cursor: pointer;
+		padding: 4px 10px;
+	}
+
+	@media (max-width: 720px) {
+		.list {
+			position: absolute;
+			inset: 0 auto 0 0;
+			/* Above the cards and their menus, below Settings. */
+			z-index: 15;
+			max-width: 85%;
+			box-shadow: 4px 0 16px rgba(0, 0, 0, 0.2);
+		}
+
+		.list:not(.open) {
+			display: none;
+		}
+
+		.new {
+			margin-left: auto;
+		}
+
+		.hide {
+			display: block;
+			margin-left: 6px;
+		}
 	}
 
 	.head {

@@ -96,4 +96,18 @@
 		color: var(--text-secondary);
 		font-variant-numeric: tabular-nums;
 	}
+
+	@media (max-width: 720px) {
+		.step {
+			padding: 10px;
+		}
+
+		.step-head {
+			flex-wrap: wrap;
+		}
+
+		.step :global(:is(.message, .message-footer)) {
+			padding-inline: 0;
+		}
+	}
 </style>
