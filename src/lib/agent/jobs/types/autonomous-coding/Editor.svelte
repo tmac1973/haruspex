@@ -266,4 +266,22 @@
 		font-size: 0.82rem;
 		color: var(--text-secondary);
 	}
+
+	@media (max-width: 720px) {
+		.signing select {
+			min-width: 0;
+			max-width: 100%;
+		}
+
+		.dir-row {
+			display: flex;
+			gap: 6px;
+			padding: 6px;
+		}
+
+		.dir-row input {
+			flex: 1;
+			min-width: 0;
+		}
+	}
 </style>

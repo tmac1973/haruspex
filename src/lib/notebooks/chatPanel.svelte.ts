@@ -7,6 +7,7 @@ import { getNotebookChat, loadNotebookChat } from '#lib/notebooks/notebookChat.s
 import type { PeerNotebookChat } from '#lib/notebooks/backend.svelte.ts';
 import { persistItem } from '#lib/persist.ts';
 import { getOpenNotebook, isTrashShown } from '#lib/stores/notebooks.svelte.ts';
+import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 
 const OPEN_KEY = 'haruspex.notebookChatOpen';
 
@@ -18,7 +19,9 @@ function openAtStart(): boolean {
 	}
 }
 
-let panelOpen = $state(openAtStart());
+// On a phone the panel covers the notebook: it starts closed there, and what
+// is kept is the wide window's choice.
+let panelOpen = $state(openAtStart() && !isNarrowScreen());
 let peerChat = $state.raw<PeerNotebookChat | null>(null);
 
 export function isNotebookChatOpen(): boolean {
@@ -28,6 +31,7 @@ export function isNotebookChatOpen(): boolean {
 export function setNotebookChatOpen(open: boolean): void {
 	if (open === panelOpen) return;
 	panelOpen = open;
+	if (isNarrowScreen()) return;
 	try {
 		persistItem(OPEN_KEY, String(open));
 	} catch {

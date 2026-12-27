@@ -3,6 +3,7 @@
 	 * A notebook's own agent chat, beside the notebook. Kept with the
 	 * notebook; the agent sees the notebook's cards every turn. Documents
 	 * dropped here are read into the message and kept for the agent to attach.
+	 * On a phone it takes the whole tab.
 	 */
 	import { untrack } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
@@ -345,6 +346,22 @@
 		border-left: 1px solid var(--border);
 		background: var(--bg-secondary);
 		min-height: 0;
+	}
+
+	@media (max-width: 720px) {
+		.panel {
+			position: absolute;
+			inset: 0;
+			/* Above the cards and their menus, below Settings. */
+			z-index: 15;
+			box-sizing: border-box;
+			/* Over the width it has beside a notebook. */
+			min-width: 100%;
+		}
+
+		.resize-handle {
+			display: none;
+		}
 	}
 
 	.panel.file-over {

@@ -375,4 +375,15 @@
 		display: flex;
 		gap: 8px;
 	}
+
+	@media (max-width: 720px) {
+		.run-detail {
+			padding: 12px 10px;
+		}
+
+		/* A wide table scrolls sideways, inside its step. */
+		.run-detail :global(.markdown) {
+			overflow-x: auto;
+		}
+	}
 </style>

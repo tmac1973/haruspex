@@ -67,7 +67,7 @@ With a paired computer on (see `other-computers`), its notebooks are listed unde
 
 ## Use them from your phone
 
-Settings → Remote control's page has a **Notebooks** tab: search and read every notebook, edit text, tables and checklists, and use a notebook's chat (**Ask**). Python, files and pictures are shown there but changed only here.
+Settings → Remote control's page has a **Notebooks** tab: search, read, and edit text, tables and checklists. On a phone, the arrow at the left opens the list, and **Ask** the chat. Python, files and pictures change only here.
 
 ## What notebooks don't do
 

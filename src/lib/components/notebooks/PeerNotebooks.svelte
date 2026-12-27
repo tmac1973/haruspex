@@ -21,6 +21,8 @@
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
+	let { onopen = () => {} }: { /** One here is being opened. */ onopen?: () => void } = $props();
+
 	const peers = $derived(peerViews().filter((p) => !p.client.notebooksOff || !p.online));
 
 	let lists = $state<Record<string, NotebookSummary[] | null>>({});
@@ -50,6 +52,7 @@
 	const backendOf = (peer: PeerView) => peerBackend(peer.id, peer.config.name, peer.client);
 
 	function open(peer: PeerView, id: string) {
+		onopen();
 		void openNotebookOn(backendOf(peer), id, undefined, undefined, peer.client);
 	}
 

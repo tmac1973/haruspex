@@ -2,6 +2,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { logDebug } from '#lib/debugLog.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 	import { callRpc } from '#lib/ipc/transport.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import Terminal, { type TerminalHandle } from '#lib/components/shell/Terminal.svelte';
@@ -240,6 +241,12 @@
 		}
 	}
 
+	/** The command is in the terminal now, and on a phone the assistant covers it. */
+	function showTerminal() {
+		if (isNarrowScreen()) session.setSidebarOpen(false);
+		handle?.focus();
+	}
+
 	// No trailing Enter — the paste doesn't auto-execute; the user presses
 	// Enter themselves (the security model).
 	async function executePaste(cleaned: string) {
@@ -251,7 +258,7 @@
 				sessionId,
 				data: toPtyPaste(cleaned, { bracketed })
 			});
-			handle?.focus();
+			showTerminal();
 		} catch (e) {
 			logDebug('shell', 'shell_write (paste) failed', { error: errMessage(e) });
 		}
@@ -308,7 +315,7 @@
 				sessionId,
 				data: toPtyPaste(cleaned, { execute: true, bracketed })
 			});
-			handle.focus();
+			showTerminal();
 		} catch (e) {
 			logDebug('shell', 'shell_write (run) failed', { error: errMessage(e) });
 		}

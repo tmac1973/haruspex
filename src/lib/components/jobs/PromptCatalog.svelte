@@ -328,4 +328,13 @@
 		border-radius: 5px;
 		box-sizing: border-box;
 	}
+
+	/* A phone: at the bottom of the screen, whatever the button is beside. */
+	@media (max-width: 720px) {
+		.catalog-panel {
+			position: fixed;
+			inset: auto 12px 12px;
+			width: auto;
+		}
+	}
 </style>

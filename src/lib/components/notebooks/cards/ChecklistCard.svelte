@@ -6,6 +6,7 @@
 	 */
 	import { tick } from 'svelte';
 	import { autosizeTextarea } from '#lib/utils/autosize.ts';
+	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 	import { applyRows } from '#lib/stores/notebooks.svelte.ts';
 	import type { CardViewProps } from '#lib/notebooks/cardKinds.ts';
 	import {
@@ -34,6 +35,8 @@
 	/** Items whose note box is open though the note is still empty. */
 	let noteOpen = $state<Record<string, boolean>>({});
 	let dragId: string | null = null;
+	/** On a phone an item's text wraps, since one line of it holds few words. */
+	let narrow = $state(isNarrowScreen());
 
 	const cellsOf = (i: Item, patch: Partial<ChecklistItem> = {}) =>
 		checklistCells({ text: i.text, done: i.done, note: i.note, ...patch }, i.cells);
@@ -110,7 +113,7 @@
 	}
 
 	async function onKey(e: KeyboardEvent, i: Item) {
-		const input = e.currentTarget as HTMLInputElement;
+		const input = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
 		if (e.key === 'Enter') {
 			e.preventDefault();
 			if (await saveText(i)) await addAfter(i.id);
@@ -127,6 +130,8 @@
 		await applyRows(card, [{ op: 'move', row_id: id, after: targetId }]);
 	}
 </script>
+
+<svelte:window onresize={() => (narrow = isNarrowScreen())} />
 
 <ul class="checklist">
 	{#each shown as item (item.id)}
@@ -162,17 +167,34 @@
 			/>
 			<div class="body">
 				<div class="line">
-					<input
-						class="text"
-						id="nb-check-{item.id}"
-						value={drafts[item.id] ?? item.text}
-						{readonly}
-						placeholder="Item"
-						aria-label="Item"
-						oninput={(e) => (drafts[item.id] = e.currentTarget.value)}
-						onblur={() => void saveText(item)}
-						onkeydown={(e) => void onKey(e, item)}
-					/>
+					{#if narrow}
+						{@const text = drafts[item.id] ?? item.text}
+						<div class="grow" data-text={text}>
+							<textarea
+								class="text"
+								id="nb-check-{item.id}"
+								value={text}
+								rows="1"
+								{readonly}
+								placeholder="Item"
+								aria-label="Item"
+								oninput={(e) => (drafts[item.id] = e.currentTarget.value.replace(/[\r\n]+/g, ' '))}
+								onblur={() => void saveText(item)}
+								onkeydown={(e) => void onKey(e, item)}></textarea>
+						</div>
+					{:else}
+						<input
+							class="text"
+							id="nb-check-{item.id}"
+							value={drafts[item.id] ?? item.text}
+							{readonly}
+							placeholder="Item"
+							aria-label="Item"
+							oninput={(e) => (drafts[item.id] = e.currentTarget.value)}
+							onblur={() => void saveText(item)}
+							onkeydown={(e) => void onKey(e, item)}
+						/>
+					{/if}
 					{#if !readonly && !item.note && !noteOpen[item.id]}
 						<button
 							class="mini add-note"
@@ -303,6 +325,36 @@
 		font-size: 0.92rem;
 		padding: 3px 4px;
 		border-radius: 4px;
+	}
+
+	/* As tall as its text: the copy behind the box wraps as the box does. */
+	.grow {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+	}
+
+	.grow > .text,
+	.grow::after {
+		grid-area: 1 / 1;
+		box-sizing: border-box;
+		width: 100%;
+		padding: 3px 4px;
+		font: inherit;
+		font-size: 0.92rem;
+		line-height: 1.4;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.grow > .text {
+		resize: none;
+		overflow: hidden;
+	}
+
+	.grow::after {
+		content: attr(data-text) ' ';
+		visibility: hidden;
 	}
 
 	.text:focus {

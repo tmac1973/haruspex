@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * The Notebooks tab: the notebook list on the left, the open notebook (or
-	 * Trash) in the middle, and the notebook's agent chat on the right.
+	 * Trash) in the middle, and the notebook's agent chat on the right. On a
+	 * phone the notebook has the screen, and the other two open over it.
 	 */
 	import { onMount } from 'svelte';
 	import NotebookList from '#lib/components/notebooks/NotebookList.svelte';
@@ -47,6 +48,8 @@
 	});
 
 	const open = $derived(getOpenNotebook());
+	/** The list, on a phone. */
+	let listOpen = $state(false);
 
 	const EXPORTS: [NotebookFormat, string][] = [
 		['pdf', 'PDF'],
@@ -207,9 +210,9 @@
 </script>
 
 <div class="notebooks">
-	<NotebookList onimport={() => void importNew()}>
+	<NotebookList bind:open={listOpen} onimport={() => void importNew()}>
 		{#snippet more()}
-			<PeerNotebooks />
+			<PeerNotebooks onopen={() => (listOpen = false)} />
 		{/snippet}
 	</NotebookList>
 	{#if isTrashShown()}
@@ -247,6 +250,7 @@
 	{:else}
 		<div class="none">
 			<p>Pick a notebook, or make one with + New.</p>
+			<button class="show-list" onclick={() => (listOpen = true)}>Show the list</button>
 		</div>
 	{/if}
 </div>
@@ -285,6 +289,46 @@
 		align-items: center;
 		justify-content: center;
 		color: var(--text-secondary);
+	}
+
+	.show-list {
+		display: none;
+	}
+
+	@media (max-width: 720px) {
+		.notebooks {
+			position: relative;
+		}
+
+		/* The list and the chat (15) open over a menu left open. */
+		.notebooks :global(.view .menu) {
+			z-index: 10;
+		}
+
+		.chat-tab {
+			position: absolute;
+			right: 12px;
+			bottom: 12px;
+			margin: 0;
+			padding: 8px 14px;
+			box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+		}
+
+		.none {
+			flex-direction: column;
+			padding: 0 16px;
+			text-align: center;
+		}
+
+		.show-list {
+			display: block;
+			border: 1px solid var(--border);
+			border-radius: 6px;
+			background: var(--bg-secondary);
+			color: var(--text-primary);
+			cursor: pointer;
+			padding: 8px 14px;
+		}
 	}
 
 	.broken-banner {

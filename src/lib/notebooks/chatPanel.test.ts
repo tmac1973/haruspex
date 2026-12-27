@@ -41,6 +41,23 @@ describe('the open notebook’s chat panel', () => {
 		expect(localStorage.getItem('haruspex.notebookChatOpen')).toBe('true');
 	});
 
+	it('is closed at first on a phone, and what is chosen there is not kept', async () => {
+		localStorage.removeItem('haruspex.notebookChatOpen');
+		vi.stubGlobal('matchMedia', () => ({ matches: true }));
+		vi.resetModules();
+		try {
+			const phone = await import('./chatPanel.svelte.ts');
+			expect(phone.isNotebookChatOpen()).toBe(false);
+			phone.setNotebookChatOpen(true);
+			expect(phone.isNotebookChatOpen()).toBe(true);
+			phone.setNotebookChatOpen(false);
+			expect(localStorage.getItem('haruspex.notebookChatOpen')).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+			vi.resetModules();
+		}
+	});
+
 	it('has no notebook in Trash, or with none open', () => {
 		expect(shownNotebookId()).toBe('n1');
 		h.trash = true;

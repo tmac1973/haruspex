@@ -28,6 +28,7 @@
 		type JobSummary
 	} from '#lib/stores/jobs.svelte.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import PhoneRail from '#lib/components/PhoneRail.svelte';
 	import { rowMenu } from '#lib/actions/rowMenu.ts';
 	import type { RowMenuItem } from '#lib/stores/rowMenu.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -72,15 +73,31 @@
 		ondeleted?: (jobId: number) => void;
 		/** A job renamed from its row menu, so an open editor can take the name. */
 		onrenamed?: (jobId: number, name: string) => void;
+		/**
+		 * Open over the job, on a phone: there it is closed behind a strip, and
+		 * closes once a job is picked or run. A wide window always shows it.
+		 */
+		open?: boolean;
 	}
 
-	const {
+	let {
 		selectedId,
 		onselect,
 		onrun,
 		ondeleted = () => {},
-		onrenamed = () => {}
+		onrenamed = () => {},
+		open: listOpen = $bindable(false)
 	}: Props = $props();
+
+	function select(id: number | 'new'): void {
+		onselect(id);
+		listOpen = false;
+	}
+
+	function run(id: number): void {
+		onrun(id);
+		listOpen = false;
+	}
 
 	const runningRuns = $derived(getActiveRuns().filter((r) => r.status === 'running'));
 	const running = $derived(runningRuns.length > 0);
@@ -100,7 +117,7 @@
 		// Enqueueing is the tab's job: it holds the editor's unsaved-changes
 		// state, and running the stored job while newer values sit unsaved in
 		// the form is the bug this indirection exists to prevent.
-		onrun(jobId);
+		run(jobId);
 	}
 
 	const jobs = $derived(getJobs());
@@ -131,7 +148,7 @@
 					(pausedByLean(job.job_type)
 						? 'Turn off lean mode in Settings → General to run this'
 						: undefined),
-				run: () => onrun(job.id)
+				run: () => run(job.id)
 			},
 			{
 				label: 'Duplicate',
@@ -181,7 +198,7 @@
 	async function duplicate(id: number): Promise<void> {
 		const copy = await duplicateJob(id);
 		if (copy === null) showToast("Couldn't duplicate the job.", { kind: 'error' });
-		else onselect(copy);
+		else select(copy);
 	}
 
 	async function archive(job: JobSummary, archived: boolean): Promise<void> {
@@ -270,7 +287,8 @@
 	}
 </script>
 
-<div class="job-list" style="width: {width}px">
+<PhoneRail name="Jobs" label="Show jobs" onopen={() => (listOpen = true)} />
+<div class="job-list" class:open={listOpen} style="width: {width}px">
 	<div class="header">
 		<div class="header-left">
 			<span class="title">Jobs</span>
@@ -299,9 +317,18 @@
 			class="new-btn"
 			class:active={selectedId === 'new'}
 			title="Create a new job"
-			onclick={() => onselect('new')}
+			onclick={() => select('new')}
 		>
 			+ New
+		</button>
+		<button
+			type="button"
+			class="hide-btn"
+			title="Hide jobs"
+			aria-label="Hide jobs"
+			onclick={() => (listOpen = false)}
+		>
+			‹
 		</button>
 	</div>
 	{#if jobs.length > 0}
@@ -354,7 +381,7 @@
 					title={job.parent_run_id !== null
 						? `Started by run ${job.parent_run_id}. Right-click to rename, run, duplicate, archive or delete.`
 						: 'Right-click to rename, run, duplicate, archive or delete'}
-					use:activatable={() => onselect(job.id)}
+					use:activatable={() => select(job.id)}
 					use:rowMenu={() => menuItems(job)}
 				>
 					{#if hasChildren}
@@ -805,5 +832,36 @@
 	.job-run-btn:disabled {
 		opacity: 0.4;
 		cursor: not-allowed;
+	}
+
+	.hide-btn {
+		display: none;
+		padding: 4px 10px;
+		font-size: 0.78rem;
+		border: 1px solid var(--border);
+		background: none;
+		color: var(--text-secondary);
+		border-radius: 4px;
+		cursor: pointer;
+	}
+
+	@media (max-width: 720px) {
+		.job-list {
+			position: absolute;
+			inset: 0 auto 0 0;
+			/* Above the job, below Settings. */
+			z-index: 15;
+			max-width: 85%;
+			box-shadow: 4px 0 16px rgba(0, 0, 0, 0.2);
+		}
+
+		.job-list:not(.open),
+		.resize-handle {
+			display: none;
+		}
+
+		.hide-btn {
+			display: block;
+		}
 	}
 </style>

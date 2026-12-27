@@ -1093,4 +1093,40 @@
 		letter-spacing: 0.05em;
 		text-transform: uppercase;
 	}
+
+	/* A phone: over the terminal, not beside it, and the text gets a row of its
+	   own above the buttons. */
+	@media (max-width: 720px) {
+		.sidebar {
+			position: absolute;
+			inset: 0;
+			/* Above the terminal, below Settings. */
+			z-index: 15;
+			box-sizing: border-box;
+			min-width: 100%;
+			border-left: none;
+		}
+
+		.resize-handle {
+			display: none;
+		}
+
+		.composer textarea {
+			box-sizing: border-box;
+			flex: 1 0 100%;
+		}
+
+		.composer textarea::placeholder {
+			white-space: nowrap;
+		}
+
+		.composer .send,
+		.composer .cancel {
+			margin-left: auto;
+		}
+
+		.composer .send + .cancel {
+			margin-left: 0;
+		}
+	}
 </style>
