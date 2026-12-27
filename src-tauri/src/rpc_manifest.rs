@@ -413,6 +413,17 @@ pub struct CodeBgStopArgs {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
+pub struct CodeBgTailArgs {
+    pub id: String,
+    /// The most to read, from the end; 8 KB when it isn't given.
+    #[ts(optional = nullable, type = "number")]
+    pub bytes: Option<u64>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
 pub struct CodeBgStopOwnerArgs {
     pub owner: String,
 }
@@ -1753,6 +1764,7 @@ typed_commands! {
     code_checkpoint_plan(CodeCheckpointPlanArgs) -> Vec<RewindFile>;
     code_checkpoint_rewind(CodeCheckpointRewindArgs) -> RewindReport;
     code_bg_status(CodeBgStatusArgs) -> Vec<BgProcess>;
+    code_bg_tail(CodeBgTailArgs) -> String;
     code_bg_stop(CodeBgStopArgs) -> ();
     code_bg_stop_owner(CodeBgStopOwnerArgs) -> u32;
     inference_complete(InferenceCompleteArgs) -> InferenceCompleteResponse;

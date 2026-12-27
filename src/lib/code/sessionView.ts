@@ -6,7 +6,7 @@
  *
  * `capabilities` says which controls apply. A component hides a control
  * whose capability is off rather than disabling it; a local session has
- * them all.
+ * them all in the window, and nearly all in a browser.
  */
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
@@ -42,6 +42,17 @@ export const ALL_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze
 	previewWindow: true,
 	localFiles: true,
 	prs: true
+});
+
+/**
+ * A browser's own session: it runs on the computer that serves the page, so
+ * its files open in the read-only viewer (`readFile`), and a browser has no
+ * windows to move it to.
+ */
+export const BROWSER_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze({
+	...ALL_CAPABILITIES,
+	detachWindow: false,
+	openInEditor: false
 });
 
 export interface CodeSessionView {

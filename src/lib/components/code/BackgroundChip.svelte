@@ -3,7 +3,6 @@
 	 * "Running: N" for a session's background processes, opening a list of
 	 * them with their output and a Stop button each.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { stripAnsi } from '#lib/code/commandResult.ts';
@@ -42,7 +41,7 @@
 
 	async function showOutput(p: BgProcess) {
 		try {
-			const text = await invoke<string>('code_bg_tail', { id: p.id, bytes: TAIL_BYTES });
+			const text = await rpc.code_bg_tail({ id: p.id, bytes: TAIL_BYTES });
 			output = { proc: p, text: stripAnsi(text) };
 		} catch (e) {
 			showToast(`Couldn't read the output: ${errMessage(e)}`, { kind: 'error' });

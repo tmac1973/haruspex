@@ -505,7 +505,27 @@ pub fn run() {
                     .join("code-bg");
                 let registry = orphans::registry_path(app.handle(), background::ORPHAN_KIND).ok();
                 background::sweep_orphans(&log_dir, registry.as_deref());
-                app.manage(CodeBgManager::new(log_dir, registry));
+                let code_bg = CodeBgManager::new(log_dir, registry);
+                app.manage(code_bg.clone());
+                // A watched command's session gets a turn when it ends. The
+                // window with the session open gives it; core gives it to a
+                // session open only in a browser, or nowhere.
+                use haruspex_services::host_tools::command_watch::{BgWatcher, CoreNoticeTurns};
+                use std::sync::Arc;
+                let watcher = BgWatcher::new(
+                    Arc::new(code_bg),
+                    Arc::new(CoreNoticeTurns {
+                        code: app
+                            .state::<Arc<haruspex_core::code::CodeTurnService>>()
+                            .inner()
+                            .clone(),
+                        core: app.state::<Arc<haruspex_core::HaruspexCore>>().inner().clone(),
+                        gate_shell: true,
+                    }),
+                );
+                let start = watcher.clone();
+                tauri::async_runtime::spawn(async move { start.start() });
+                app.manage(watcher);
             }
             // The supervisor holds the orphan-registry path rather than an
             // AppHandle, which is what lets it be driven in tests; resolving it
@@ -891,6 +911,9 @@ pub(crate) async fn stop_app_work(app: &tauri::AppHandle) {
         .end_all();
     // What ends from here on is told at the next launch.
     app.state::<haruspex_services::host_tools::task_notices::TaskNoticer>()
+        .stop();
+    // Before the commands themselves are stopped: their end is no news.
+    app.state::<haruspex_services::host_tools::command_watch::BgWatcher>()
         .stop();
     // A render's melt is kill_on_drop, but managed state need not
     // drop at exit.

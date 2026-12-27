@@ -64,6 +64,7 @@ import type { CheckReport } from '#lib/ipc/gen/CheckReport.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
 import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
 import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
+import type { CodeBgTailArgs } from '#lib/ipc/gen/CodeBgTailArgs.ts';
 import type { CodeCheckpointPathsArgs } from '#lib/ipc/gen/CodeCheckpointPathsArgs.ts';
 import type { CodeCheckpointPlanArgs } from '#lib/ipc/gen/CodeCheckpointPlanArgs.ts';
 import type { CodeCheckpointRewindArgs } from '#lib/ipc/gen/CodeCheckpointRewindArgs.ts';
@@ -427,6 +428,9 @@ export const rpc = {
 	},
 	code_bg_stop_owner(args: CodeBgStopOwnerArgs): Promise<number> {
 		return callRpc<number>(IPC.code_bg_stop_owner, { ...args });
+	},
+	code_bg_tail(args: CodeBgTailArgs): Promise<string> {
+		return callRpc<string>(IPC.code_bg_tail, { ...args });
 	},
 	code_cancel_subtask(args: CodeSubtaskIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_cancel_subtask, { ...args });

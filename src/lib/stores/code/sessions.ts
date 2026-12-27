@@ -1,4 +1,5 @@
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { listen } from '@tauri-apps/api/event';
 import type { BackendOverride } from '#lib/api.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
@@ -219,8 +220,12 @@ registerCodeOpener(async (root, wslDistro) => {
 let prPendingListening = false;
 let prPendingOpensClosed = false;
 
-/** Subscribe to Auto-fix's `code-pr-pending` events. */
+/**
+ * Subscribe to Auto-fix's `code-pr-pending` events. A window's work: a
+ * browser follows the turns its host runs (`noticeTurnWatch.ts`).
+ */
 export function listenForPrPending(opts: { opensClosed: boolean }): void {
+	if (!isTauriRuntime()) return;
 	if (opts.opensClosed) prPendingOpensClosed = true;
 	if (prPendingListening) return;
 	prPendingListening = true;
@@ -247,8 +252,11 @@ interface BgWatchEvent {
  * Follow the watched background commands core turns start, in the window
  * that holds their session, as for one this window's own loop started: the
  * session gets a turn when the command ends (`flushWatchNotificationsOn`).
+ * Core gives the turn itself to a session no window has open, so a browser
+ * has nothing to listen for.
  */
 export function listenForBgWatches(): void {
+	if (!isTauriRuntime()) return;
 	if (bgWatchListening) return;
 	bgWatchListening = true;
 	void listen<BgWatchEvent>('code://bg-watch', (e) => {
