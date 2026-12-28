@@ -121,21 +121,214 @@ header .section-tabs a.on {
 	}
 }
 .version-note {
-	margin: 0.75rem 0 0;
+	margin: 0.75rem 0 1.5rem;
 	padding: 0.5rem 0.75rem;
 	border-left: 3px solid var(--accent);
 	font-size: 0.9rem;
 	color: var(--muted);
 }
-.guide-nav {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.25rem 0.9rem;
-	padding: 0.75rem 0;
-	margin-bottom: 1.5rem;
-	border-top: 1px solid var(--rule);
-	border-bottom: 1px solid var(--rule);
+/* The contents page: a card for each group. */
+main.guide-contents {
+	max-width: 62rem;
+}
+.guide-filter input {
+	width: 100%;
+	padding: 0.45rem 0.7rem;
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+	font-size: 0.95rem;
+}
+.guide-filter p {
+	margin: 0.4rem 0 0;
 	font-size: 0.9rem;
+}
+.guide-filter p:empty {
+	display: none;
+}
+.guide-groups ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.guide-groups summary {
+	cursor: pointer;
+}
+.guide-contents .guide-filter {
+	max-width: 24rem;
+}
+.guide-contents .guide-groups {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+	gap: 1rem;
+	align-items: start;
+	margin-top: 1.25rem;
+}
+.guide-contents .guide-group {
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	padding: 0.8rem 1rem 0.9rem;
+	scroll-margin-top: 1rem;
+}
+.guide-contents .guide-group:target {
+	border-color: var(--accent);
+}
+.guide-contents h2 {
+	margin: 0 0 0.35rem;
+	font-size: 1.05rem;
+}
+.guide-contents .guide-groups li {
+	padding: 0.15rem 0;
+}
+.guide-contents .guide-groups a {
+	text-decoration: none;
+}
+.guide-contents .guide-groups a:hover {
+	text-decoration: underline;
+}
+.guide-contents .guide-groups summary {
+	padding: 0.15rem 0;
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+.guide-contents .filtering summary {
+	display: none;
+}
+
+/* A guide page: the groups in a sidebar, or in one menu on narrow screens. */
+main.guide-page {
+	max-width: 62rem;
+}
+.guide-columns {
+	margin-top: 1.5rem;
+}
+.guide-text {
+	min-width: 0;
+	overflow-wrap: break-word;
+}
+.guide-menu {
+	margin-bottom: 1.5rem;
+	padding: 0 0.9rem;
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	font-size: 0.93rem;
+}
+.guide-menu > summary {
+	padding: 0.6rem 0;
+	cursor: pointer;
+	font-weight: 600;
+}
+.guide-menu .guide-filter {
+	margin-bottom: 0.5rem;
+}
+.guide-menu .guide-groups {
+	padding-bottom: 0.6rem;
+}
+.guide-menu .guide-group summary {
+	/* A title on two lines lines up after its arrow. */
+	padding: 0.3rem 0 0.3rem 1rem;
+	text-indent: -1rem;
+}
+.guide-menu .guide-group ul {
+	margin: 0 0 0.4rem 0.25rem;
+	border-left: 1px solid var(--rule);
+}
+.guide-menu .guide-group li a {
+	display: block;
+	margin-left: -1px;
+	padding: 0.2rem 0 0.2rem 0.9rem;
+	border-left: 2px solid transparent;
+	line-height: 1.4;
+	color: var(--muted);
+	text-decoration: none;
+}
+.guide-menu .guide-group li a:hover {
+	color: var(--text);
+}
+.guide-menu .guide-group li a[aria-current] {
+	border-left-color: var(--accent);
+	color: var(--text);
+	font-weight: 600;
+}
+@media (min-width: 50rem) {
+	.guide-columns {
+		display: grid;
+		grid-template-columns: 14rem minmax(0, 44rem);
+		gap: 2.5rem;
+		align-items: start;
+	}
+	.guide-menu {
+		position: sticky;
+		top: 0;
+		max-height: 100vh;
+		overflow-y: auto;
+		margin: 0;
+		padding: 0.25rem 0.25rem 1rem;
+		border: 0;
+	}
+	.guide-menu > summary {
+		display: none;
+	}
+}
+.guide-crumb {
+	margin: 0 0 0.25rem;
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+.guide-crumb a {
+	color: inherit;
+}
+.on-this-page {
+	margin: 1.25rem 0;
+	padding: 0.6rem 0.9rem;
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	font-size: 0.9rem;
+}
+.on-this-page p {
+	margin: 0 0 0.25rem;
+	font-weight: 600;
+}
+.on-this-page ul {
+	columns: 2;
+	column-gap: 1.5rem;
+	margin: 0;
+	padding-left: 1.1rem;
+}
+.on-this-page li {
+	break-inside: avoid;
+}
+.guide-text h2,
+.guide-text h3 {
+	scroll-margin-top: 1rem;
+}
+.guide-neighbours {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-top: 2.5rem;
+}
+.guide-neighbours a {
+	text-decoration: none;
+}
+.guide-neighbours a:hover {
+	text-decoration: underline;
+}
+.guide-neighbours span {
+	display: block;
+	font-size: 0.85rem;
+	color: var(--muted);
+}
+.guide-neighbours .next {
+	margin-left: auto;
+	text-align: right;
+}
+@media (max-width: 34rem) {
+	.on-this-page ul {
+		columns: 1;
+	}
 }
 .guide h3 {
 	font-size: 1.05rem;

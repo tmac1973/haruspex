@@ -31,7 +31,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Marked } from 'marked';
-import { readPages, versionParts } from './build-guide.mjs';
+import { anchor, readPages, versionParts } from './build-guide.mjs';
 
 /** The subjects, in the order the site lists them. The first is /showcase/. */
 export const ORDER = [
@@ -59,13 +59,6 @@ export const ORDER = [
 /** @param {string} s */
 const escape = (s) =>
 	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** @param {string} title */
-export const anchor = (title) =>
-	title
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-|-$/g, '');
 
 /**
  * A subject page's examples. Throws, naming the page and example, when one
@@ -131,7 +124,7 @@ function linksFrom(atRoot, depth, first) {
 		subject: (name) =>
 			name === first ? (atRoot ? './' : '../') : atRoot ? `${name}/` : `../${name}/`,
 		/** @param {string} name */
-		guide: (name) => (name === 'getting-started' ? `${top}guide/` : `${top}guide/${name}/`)
+		guide: (name) => `${top}guide/${name}/`
 	};
 }
 
