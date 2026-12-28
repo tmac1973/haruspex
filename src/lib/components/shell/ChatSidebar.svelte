@@ -7,6 +7,7 @@
 	import AgentsMdBadge from '#lib/components/shell/AgentsMdBadge.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
+	import { BottomFollower } from '#lib/utils/followBottom.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
@@ -240,7 +241,8 @@
 		pendingImages.clear();
 		await session.submitChatMessage(text, images, slash.skill);
 	}
-	let threadEl = $state<HTMLDivElement | null>(null);
+	const follow = new BottomFollower();
+	follow.resumeOnSend(() => messages);
 	const MIN_WIDTH = 320;
 	function maxWidth(): number {
 		// Leave at least 320 px for the terminal so the user can still
@@ -330,23 +332,6 @@
 		}
 	}
 
-	$effect(() => {
-		// Track every change that grows the thread (new message, new step OR a THROTTLED
-		// streaming flush — not raw deltas: reading scrollHeight forces a
-		// synchronous layout of the whole thread, so doing it per token made
-		// long sessions progressively slower) and pin the scroll position at
-		// the bottom. Reading the deps inside the effect tells Svelte's runes
-		// to re-fire.
-		void messages.length;
-		void searchSteps.length;
-		void session.waiting.length;
-		void throttledStreamingContent;
-		if (!threadEl) return;
-		queueMicrotask(() => {
-			if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
-		});
-	});
-
 	onMount(() => {
 		session.bindComposer(() => composerEl?.focus());
 		return () => session.unbindComposer();
@@ -427,7 +412,7 @@
 				<button onclick={session.toggleSidebar} title="Collapse">›</button>
 			</div>
 		</header>
-		<div class="thread" bind:this={threadEl}>
+		<div class="thread" {@attach follow.attach}>
 			{#if messages.length === 0 && !streamingMessage}
 				<div class="placeholder">
 					Type a question or hold <kbd>F2</kbd> to speak. Your last few shell commands and their output

@@ -39,6 +39,10 @@
 
 <style>
 	.checkpoint-bar {
+		/* The turn waits for this answer, so it shows wherever the reader has scrolled to. */
+		position: sticky;
+		bottom: 8px;
+		z-index: 5;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -49,6 +53,7 @@
 		border-left: 3px solid var(--accent);
 		border-radius: 6px;
 		background: var(--bg-secondary);
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 		font-size: 0.84rem;
 		color: var(--text-secondary);
 	}

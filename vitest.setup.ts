@@ -66,6 +66,14 @@ function installStorage(name: 'localStorage' | 'sessionStorage'): void {
 installStorage('localStorage');
 installStorage('sessionStorage');
 
+// jsdom lays nothing out and has no ResizeObserver, which the transcripts make
+// one of as they mount. A test about sizes puts its own in place.
+globalThis.ResizeObserver ??= class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+
 /**
  * Every test file gets a stand-in for `@tauri-apps/api/core`: `invoke` is a
  * `vi.fn` that resolves to null for any command, and `isTauri` says yes. A
