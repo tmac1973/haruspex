@@ -1,6 +1,6 @@
 [package]
 name = "haruspex-services"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"

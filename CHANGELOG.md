@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.3.5](https://github.com/tmac1973/haruspex/compare/v0.3.4...v0.3.5) (2026-12-27)
+
+
+### Features
+
+* **core:** let a turn ask for a reply written to be read aloud ([#2140](https://github.com/tmac1973/haruspex/issues/2140)) ([99adc59](https://github.com/tmac1973/haruspex/commit/99adc59a8684fa27adb7172468fc2176eb762fdb))
+* **mcp:** answer an MCP server's questions in the shape it asks for ([#2161](https://github.com/tmac1973/haruspex/issues/2161)) ([b1ac971](https://github.com/tmac1973/haruspex/commit/b1ac971af07d38d19751b60b70dbb5986fe9d7fb)), refs [#2158](https://github.com/tmac1973/haruspex/issues/2158)
+* **notebooks:** add the mic button to the notebook chat ([#2146](https://github.com/tmac1973/haruspex/issues/2146)) ([6f618c9](https://github.com/tmac1973/haruspex/commit/6f618c901e0752af3589c5c0cb61241ce92cfbb9)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **server:** carry spoken conversations over the web API ([#2168](https://github.com/tmac1973/haruspex/issues/2168)) ([ab3cd77](https://github.com/tmac1973/haruspex/commit/ab3cd773b18db6d47b4bca21f070e9d4123fda46)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** add a detector for the end of a spoken turn ([#2132](https://github.com/tmac1973/haruspex/issues/2132)) ([6a49d1a](https://github.com/tmac1973/haruspex/commit/6a49d1aed9f5cb3fb80cf0d16d0d82269fd6153b)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** add an echo canceller and a room check for it ([#2130](https://github.com/tmac1973/haruspex/issues/2130)) ([095ebdf](https://github.com/tmac1973/haruspex/commit/095ebdf7e72db6b1761416ec7df1e3d9dd2b9472)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** add spoken conversation to chat, behind a preview setting ([#2145](https://github.com/tmac1973/haruspex/issues/2145)) ([6a2b127](https://github.com/tmac1973/haruspex/commit/6a2b1275d424b9a1221b8321f241f8f4f2eeeb11)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** add spoken conversation to shell, code and notebooks ([#2151](https://github.com/tmac1973/haruspex/issues/2151)) ([b85cac6](https://github.com/tmac1973/haruspex/commit/b85cac6ec07211b09884252bbb51efd5627a9880))
+* **voice:** add the conversation engine ([#2134](https://github.com/tmac1973/haruspex/issues/2134)) ([c6c5bfd](https://github.com/tmac1973/haruspex/commit/c6c5bfd4f73125e5d8867e9862d710674e6392c7)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** answer questions and approvals by voice ([#2157](https://github.com/tmac1973/haruspex/issues/2157)) ([e113116](https://github.com/tmac1973/haruspex/commit/e113116dba7383c8e58d9d71c278e739e19edab6)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** hear with Cohere's Nano, and keep whisper for video and other languages ([#2135](https://github.com/tmac1973/haruspex/issues/2135)) ([df6322a](https://github.com/tmac1973/haruspex/commit/df6322a6002127fc251c515d53582da4145ee114)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** run conversations on the desktop's microphone and speakers ([#2137](https://github.com/tmac1973/haruspex/issues/2137)) ([0ca987d](https://github.com/tmac1973/haruspex/commit/0ca987d2a8d3896a2a3637a667db7bf3f41cb1e1)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** say when the microphone sends no sound ([#2171](https://github.com/tmac1973/haruspex/issues/2171)) ([224ad67](https://github.com/tmac1973/haruspex/commit/224ad67f4cb9551ea178f2383c57152d0fa3afe2)), refs [#2141](https://github.com/tmac1973/haruspex/issues/2141)
+* **voice:** speak conversations with Pocket TTS, in your own voice if you like ([#2162](https://github.com/tmac1973/haruspex/issues/2162)) ([5e233cc](https://github.com/tmac1973/haruspex/commit/5e233cc2e8df2417232d81c8e7bc82fc022fe022))
+* **voice:** spoken conversation in every composer ([#2167](https://github.com/tmac1973/haruspex/issues/2167)) ([7b353ad](https://github.com/tmac1973/haruspex/commit/7b353ad870a68b408a0a0358337c70ce435a128b))
+* **voice:** spoken stop, hold on and progress updates ([#2156](https://github.com/tmac1973/haruspex/issues/2156)) ([1547ee1](https://github.com/tmac1973/haruspex/commit/1547ee1f9a532b914ad6b402e2c355c7c1496a01)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** turn a streaming answer into sentences to speak ([#2143](https://github.com/tmac1973/haruspex/issues/2143)) ([9d328cd](https://github.com/tmac1973/haruspex/commit/9d328cda4238eccc3233e78d2b00aeba37d7b654)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **web:** show a running code turn live on both sides ([#2174](https://github.com/tmac1973/haruspex/issues/2174)) ([58cf047](https://github.com/tmac1973/haruspex/commit/58cf047fd58be8609bca6c390fd87d04ce3ee857)), refs [#2121](https://github.com/tmac1973/haruspex/issues/2121)
+* **web:** spoken conversation in the browser ([#2170](https://github.com/tmac1973/haruspex/issues/2170)) ([c6146ea](https://github.com/tmac1973/haruspex/commit/c6146ea17e0ca6b050dc83eac31a3968bb39fbc9)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+
+
+### Bug Fixes
+
+* **backup:** unlock the data folder when its lock is dropped ([#2133](https://github.com/tmac1973/haruspex/issues/2133)) ([eea9d97](https://github.com/tmac1973/haruspex/commit/eea9d971b31ec4568e88841f1543671561b2574e))
+* **chat:** keep what you said while a turn ran ([#2148](https://github.com/tmac1973/haruspex/issues/2148)) ([f08ef55](https://github.com/tmac1973/haruspex/commit/f08ef55428c22053cf93124035bf06c0b03338a1)), refs [#2147](https://github.com/tmac1973/haruspex/issues/2147)
+* **code:** name a session when the model thinks first ([#2153](https://github.com/tmac1973/haruspex/issues/2153)) ([95e8fb8](https://github.com/tmac1973/haruspex/commit/95e8fb8dbb94a6d70b168bba5fdad44c879ee465))
+* **dev:** fetch every missing sidecar in make dev and make app ([#2169](https://github.com/tmac1973/haruspex/issues/2169)) ([fab6b63](https://github.com/tmac1973/haruspex/commit/fab6b63cd3ed86e5839049f9167fed1326bb93a2))
+* **inference:** make "thinking off" reach every model that can obey it ([#2155](https://github.com/tmac1973/haruspex/issues/2155)) ([2832b48](https://github.com/tmac1973/haruspex/commit/2832b48899a01c3ed77be299cf93bde0f68978a8)), refs [#2152](https://github.com/tmac1973/haruspex/issues/2152)
+* keep Settings usable when one section breaks ([#2144](https://github.com/tmac1973/haruspex/issues/2144)) ([c4235a7](https://github.com/tmac1973/haruspex/commit/c4235a781db48dc1c03997252d8f66abaa198183))
+* **mcp:** show an MCP server's question to the user ([#2159](https://github.com/tmac1973/haruspex/issues/2159)) ([c7f723c](https://github.com/tmac1973/haruspex/commit/c7f723ca5146adc251ba704cbc7984a589d35d2d))
+* **notebooks:** refuse a paired computer's message when the agent is busy ([#2150](https://github.com/tmac1973/haruspex/issues/2150)) ([9e83bbe](https://github.com/tmac1973/haruspex/commit/9e83bbec5754d5a294d05d7a9455c3889901c739)), refs [#2149](https://github.com/tmac1973/haruspex/issues/2149)
+* open Settings in lean mode with two MCP servers of the same name ([#2126](https://github.com/tmac1973/haruspex/issues/2126)) ([f759450](https://github.com/tmac1973/haruspex/commit/f7594504dc1f86deaf320de460c2ad3afb8df8e7))
+* **shell:** show the assistant's log in order, and keep tool results between turns ([#2128](https://github.com/tmac1973/haruspex/issues/2128)) ([8e7eb61](https://github.com/tmac1973/haruspex/commit/8e7eb61d3c659091792452a6375ad35e04b34c3f))
+* **ui:** keep messages off the composer's buttons ([#2172](https://github.com/tmac1973/haruspex/issues/2172)) ([19c6621](https://github.com/tmac1973/haruspex/commit/19c6621659c32818f385017c8ad2aa415e407f16))
+* **voice:** end constant listening when the microphone is lost ([#2139](https://github.com/tmac1973/haruspex/issues/2139)) ([b814d51](https://github.com/tmac1973/haruspex/commit/b814d51933ddc518ef2c5e1300fd2b98882014d5)), refs [#2138](https://github.com/tmac1973/haruspex/issues/2138)
+* **voice:** ignore coughs, skip titles and sources, and hear faster on a busy computer ([#2163](https://github.com/tmac1973/haruspex/issues/2163)) ([fc49e83](https://github.com/tmac1973/haruspex/commit/fc49e83c5b6c738a175361056b0d70d97cfa4d86))
+* **voice:** keep Haruspex's own voice out and the first word in ([#2164](https://github.com/tmac1973/haruspex/issues/2164)) ([49c12e1](https://github.com/tmac1973/haruspex/commit/49c12e1fd540549437ca4ffe13826e2b68fc63b7))
+* **voice:** let a quick "no" stop an approval, and say where an email goes ([#2160](https://github.com/tmac1973/haruspex/issues/2160)) ([ae714f3](https://github.com/tmac1973/haruspex/commit/ae714f39d9557b353f4e63f77caa8da14c8d8cf4)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** notice an echo that starts during a reply ([#2165](https://github.com/tmac1973/haruspex/issues/2165)) ([0153aef](https://github.com/tmac1973/haruspex/commit/0153aef13302ae5ddc35787e80b4276c1da403b4))
+* **voice:** show a conversation only on its own chat's mic ([#2154](https://github.com/tmac1973/haruspex/issues/2154)) ([c97405a](https://github.com/tmac1973/haruspex/commit/c97405a6ca7038161c8a9943a4489d741e85d01a)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **voice:** spin the mic button's ring while a phrase is transcribed ([#2142](https://github.com/tmac1973/haruspex/issues/2142)) ([8f86401](https://github.com/tmac1973/haruspex/commit/8f86401b774b67f63cc201f077a3af0588cc9cfa))
+* **voice:** stop sending words nobody said ([#2166](https://github.com/tmac1973/haruspex/issues/2166)) ([d4e7a85](https://github.com/tmac1973/haruspex/commit/d4e7a859d8636aa2f0717ed7904672543810cbca))
+* **web:** keep the message box on the screen on a phone ([#2177](https://github.com/tmac1973/haruspex/issues/2177)) ([af8088d](https://github.com/tmac1973/haruspex/commit/af8088df1525d08a81909d7be5909383db0a63ac)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **web:** leave the step limit to the page that shows the turn ([#2182](https://github.com/tmac1973/haruspex/issues/2182)) ([ddb8f6f](https://github.com/tmac1973/haruspex/commit/ddb8f6fa9d9f6b9ece77f96d2b808cd28e810ae7)), refs [#2175](https://github.com/tmac1973/haruspex/issues/2175)
+* **web:** make notebooks, jobs and the shell's assistant fit a phone ([#2178](https://github.com/tmac1973/haruspex/issues/2178)) ([0ae89e5](https://github.com/tmac1973/haruspex/commit/0ae89e5d23a59dbde425def32063691f7214ae6b))
+* **web:** report watched commands, open files and stop refused calls in the browser ([#2173](https://github.com/tmac1973/haruspex/issues/2173)) ([4c6dd97](https://github.com/tmac1973/haruspex/commit/4c6dd976f9a09eb47dd746ee46ec53854cdfd6b2))
+* **web:** show running chats after a reload, and small web client faults ([#2183](https://github.com/tmac1973/haruspex/issues/2183)) ([80c2e6c](https://github.com/tmac1973/haruspex/commit/80c2e6cddcd5e63a438c5a5251249a700611e5aa)), refs [#2181](https://github.com/tmac1973/haruspex/issues/2181)
+* **web:** sign-in, voice volume, pictures and button size on a phone ([#2179](https://github.com/tmac1973/haruspex/issues/2179)) ([7c17377](https://github.com/tmac1973/haruspex/commit/7c1737704dd617d85ad115ed6bbe06084b9cc106))
+
+
+### Documentation
+
+* **plan:** plan hands-free voice conversation ([#2129](https://github.com/tmac1973/haruspex/issues/2129)) ([ea8898d](https://github.com/tmac1973/haruspex/commit/ea8898dbdcf069d3f8ae4149f75199010541136c)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+* **plan:** tell Haruspex's own voice by sound, not by words ([#2131](https://github.com/tmac1973/haruspex/issues/2131)) ([53db70c](https://github.com/tmac1973/haruspex/commit/53db70c7d7121d2829bef6b3795c5d77b23b9370)), refs [#1119](https://github.com/tmac1973/haruspex/issues/1119)
+
 ## [0.3.4](https://github.com/tmac1973/haruspex/compare/v0.3.3...v0.3.4) (2026-12-23)
 
 
