@@ -18,6 +18,7 @@
 	import { startDragResize } from '#lib/utils/dragResize.ts';
 	import { persistItem } from '#lib/persist.ts';
 	import { fileDropTarget } from '#lib/utils/fileDrop.ts';
+	import { BottomFollower } from '#lib/utils/followBottom.svelte.ts';
 	import {
 		attachDocument,
 		readerFor,
@@ -59,7 +60,8 @@
 	let docs = $state<MessageDocument[]>([]);
 	let reading = $state(0);
 	let fileOver = $state(false);
-	let log = $state<HTMLDivElement | null>(null);
+	const follow = new BottomFollower();
+	follow.resumeOnSend(() => chat.messages);
 
 	// The panel's width: dragged at its left edge, kept for next time.
 	const WIDTH_KEY = 'haruspex.notebookChatWidth';
@@ -113,11 +115,10 @@
 		untrack(() => putBack(takeReturnedNotebookChat(notebookId)));
 	});
 
-	// Keep the newest message in view.
+	// Another notebook's chat opens at its newest message.
 	$effect(() => {
-		void chat.messages.length;
-		void chat.streaming;
-		if (log) log.scrollTop = log.scrollHeight;
+		void notebookId;
+		untrack(() => follow.resume());
 	});
 
 	async function onFiles(paths: string[]) {
@@ -227,7 +228,7 @@
 			</button>
 		</div>
 	</header>
-	<div class="log" bind:this={log}>
+	<div class="log" {@attach follow.attach}>
 		{#if chat.messages.length === 0 && !chat.busy}
 			<p class="hint">
 				Ask the agent to organize, research or add to this notebook. Drop a PDF, Word or spreadsheet

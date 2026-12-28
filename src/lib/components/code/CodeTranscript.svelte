@@ -42,7 +42,7 @@
 	import { errMessage } from '#lib/utils/error.ts';
 	import { sessionHelpers } from '#lib/helpers/registry.ts';
 	import { openPreview } from '#lib/preview/open.ts';
-	import { trackFollow } from '#lib/utils/followBottom.ts';
+	import { BottomFollower } from '#lib/utils/followBottom.svelte.ts';
 
 	let { session, notes = [] }: { session: CodeSessionView; notes?: TranscriptNote[] } = $props();
 	/** Shell links: not for a server's non-admin, who has no Shell tab. */
@@ -122,39 +122,8 @@
 	// Keep the newest output in view, but only while the reader is at the
 	// bottom: scrolling up to read stops the follow, and sending a message (or
 	// scrolling back down) resumes it.
-	let threadEl = $state<HTMLDivElement | null>(null);
-	let tracker: ReturnType<typeof trackFollow> | null = null;
-	let seenLength = 0;
-	$effect(() => {
-		if (!threadEl) return;
-		const t = trackFollow(threadEl);
-		tracker = t;
-		return () => {
-			t.destroy();
-			if (tracker === t) tracker = null;
-		};
-	});
-	$effect(() => {
-		if (messages.length > seenLength && messages[messages.length - 1]?.role === 'user') {
-			tracker?.resume();
-		}
-		seenLength = messages.length;
-	});
-	$effect(() => {
-		void messages.length;
-		void streamText;
-		void roundText;
-		void pending.length;
-		void session.searchSteps.length;
-		void session.steering.length;
-		void session.steeringSent.length;
-		void session.steeringDelivered.length;
-		void allNotes.length;
-		if (!threadEl || tracker?.following === false) return;
-		queueMicrotask(() => {
-			if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
-		});
-	});
+	const follow = new BottomFollower();
+	follow.resumeOnSend(() => messages);
 
 	/** `path:line` in answers links to the editor, for files in the folder. */
 	/** Another computer's files open read-only, through it. */
@@ -239,7 +208,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="thread" bind:this={threadEl} onclick={onThreadClick} data-testid="code-transcript">
+<div class="thread" {@attach follow.attach} onclick={onThreadClick} data-testid="code-transcript">
 	{#if messages.length === 0 && !session.busy}
 		<div class="placeholder">
 			Ask for a change in <code>{session.root}</code>. Hold <kbd>F2</kbd> to speak.

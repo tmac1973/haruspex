@@ -30,6 +30,7 @@
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { openLogViewer } from '#lib/stores/logViewer.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+	import { BottomFollower } from '#lib/utils/followBottom.svelte.ts';
 	import {
 		getActiveLocalModelFilename,
 		getLiveSettings,
@@ -71,9 +72,7 @@
 		index: number;
 		before: { text: string; images: string[]; audio: AttachedAudio[] };
 	} | null>(null);
-	let messagesContainer: HTMLDivElement | undefined = $state();
-	let autoScroll = $state(true);
-	let showScrollButton = $state(false);
+	const follow = new BottomFollower();
 	// Images the user has attached (drag-drop / paste) for the next message.
 	const pendingImages = createPendingImages();
 	// Audio for the next message, already in the audio cache. A message names it
@@ -144,7 +143,7 @@
 		inputText = '';
 		pendingImages.clear();
 		audioList.clear();
-		autoScroll = true;
+		follow.resume();
 		const accepted = await source.sendMessage(withAttachedAudio(text, audio), images, slash.skill);
 		if (!accepted) {
 			inputText = text;
@@ -238,41 +237,6 @@
 		exhaustiveResearch && getSettings().searchProvider === 'auto' && !hasBraveApiKey()
 	);
 
-	$effect(() => {
-		// Auto-scroll when streaming content changes
-		if (streamingContent && autoScroll) {
-			scrollToBottom();
-		}
-	});
-
-	$effect(() => {
-		// Auto-scroll when new messages appear
-		if (activeConversation?.messages.length) {
-			if (autoScroll) {
-				void tick().then(scrollToBottom);
-			}
-		}
-	});
-
-	function scrollToBottom() {
-		if (messagesContainer) {
-			messagesContainer.scrollTop = messagesContainer.scrollHeight;
-		}
-	}
-
-	function handleScroll() {
-		if (!messagesContainer) return;
-		const { scrollTop, scrollHeight, clientHeight } = messagesContainer;
-		const atBottom = scrollHeight - scrollTop - clientHeight < 50;
-		autoScroll = atBottom;
-		showScrollButton = !atBottom && isGenerating;
-	}
-
-	function handleScrollToBottom() {
-		autoScroll = true;
-		scrollToBottom();
-	}
-
 	async function handleSend() {
 		await doSend(inputText);
 	}
@@ -307,7 +271,10 @@
 	const activeId = $derived(activeConversation?.id);
 	$effect(() => {
 		void activeId;
-		untrack(() => (editing = null));
+		untrack(() => {
+			editing = null;
+			follow.resume();
+		});
 	});
 
 	function imagesOf(msg: Message): string[] {
@@ -559,7 +526,7 @@
 				</div>
 			</div>
 		{/if}
-		<div class="messages" bind:this={messagesContainer} onscroll={handleScroll}>
+		<div class="messages" {@attach follow.attach}>
 			{#if activeConversation && activeConversation.messages.length > 0}
 				{#each activeConversation.messages as msg, i (i)}
 					{#if isSummaryMessage(msg)}
@@ -727,8 +694,8 @@
 				</div>
 			{/if}
 
-			{#if showScrollButton}
-				<button class="scroll-btn" onclick={handleScrollToBottom}> &darr; New messages </button>
+			{#if isGenerating && !follow.following && !source.activeRun?.checkpoint}
+				<button class="scroll-btn" onclick={() => follow.resume()}> &darr; New messages </button>
 			{/if}
 		</div>
 
