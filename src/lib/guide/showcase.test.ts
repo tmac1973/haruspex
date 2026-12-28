@@ -43,7 +43,9 @@ describe('the showcase on the website', () => {
 		expect(page).toContain('<dd>Settings → Image generation</dd>');
 		expect(page).toContain('<div class="example-prompt"><p>Draw a cat.</p>');
 		expect(page).toContain('<a href="../../guide/images/"><code>images</code></a>');
-		expect(page).toContain('<a href="../../guide/"><code>getting-started</code></a>');
+		expect(page).toContain(
+			'<a href="../../guide/getting-started/"><code>getting-started</code></a>'
+		);
 		expect(page).toContain(
 			`<a class="on" aria-current="page" href="../${ORDER[1]}/">S1 &amp; co</a>`
 		);

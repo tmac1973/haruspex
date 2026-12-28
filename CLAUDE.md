@@ -229,6 +229,8 @@ release moves `/guide/` to it.
   new subject added to `ORDER` in `scripts/build-showcase.mjs`. A changed
   setting or flow updates the cards that name it. The card format is at the
   top of that script; `node scripts/build-showcase.mjs` checks it.
+- A new page goes in one of the `GROUPS` in `scripts/build-guide.mjs`, which
+  sort the pages on the website; a test fails until it does.
 - Writing: headings say what the user wants to do; Settings paths in full
   ("Settings → Shell → Memory limit"); plain words, no marketing; say what it
   doesn't do as well. Each page stands alone, since the model reads one at a
