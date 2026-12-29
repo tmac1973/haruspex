@@ -19,6 +19,7 @@ import type { CodeSessionSaved } from '#lib/ipc/gen/CodeSessionSaved.ts';
 import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { CodeLocation } from '#lib/ipc/gen/CodeLocation.ts';
+import type { CodeProjectMade } from '#lib/ipc/gen/CodeProjectMade.ts';
 
 export type { CodeSessionSummary, CodeLocation };
 
@@ -139,6 +140,14 @@ export async function createCodeSession(
 		worktree: opts.worktree ?? false
 	});
 	return toRecord(row);
+}
+
+/**
+ * A new project: a folder called `name` in `parent`, with an empty git
+ * repository. Throws when the name is taken or can't be a folder's.
+ */
+export function createCodeProject(parent: CodeLocation, name: string): Promise<CodeProjectMade> {
+	return rpc.code_project_create({ parent: parent.root, wslDistro: parent.wslDistro, name });
 }
 
 export async function loadCodeSession(id: string): Promise<CodeSessionRecord> {

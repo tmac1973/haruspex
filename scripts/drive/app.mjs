@@ -607,7 +607,10 @@ export class App {
 		if (!existsSync(folder)) throw new Error(`no folder ${folder}`);
 		const before = new Set((await this.sessions()).map((s) => s.id));
 		// The dialog offers the last folder used.
-		await this.call('updateSettings', { codeLastRoot: folder });
+		await this.call('updateSettings', {
+			codeLastRoot: folder,
+			codeNewSessionMode: 'existing'
+		});
 		await this.exclusive(async (browser) => {
 			// Settings is an overlay over the main view: back out of it first.
 			const back = await browser.$('.settings-overlay .back-btn');

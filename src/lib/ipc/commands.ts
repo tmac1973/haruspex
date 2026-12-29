@@ -147,6 +147,7 @@ export const IPC = {
 	code_pr_set_auto_merge: 'code_pr_set_auto_merge',
 	code_pr_take_fix: 'code_pr_take_fix',
 	code_pr_unlink: 'code_pr_unlink',
+	code_project_create: 'code_project_create',
 	code_resolve_folder: 'code_resolve_folder',
 	code_search_candidates: 'code_search_candidates',
 	code_send_turn: 'code_send_turn',

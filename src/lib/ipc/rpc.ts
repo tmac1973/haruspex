@@ -75,6 +75,8 @@ import type { CodePrLinkArgs } from '#lib/ipc/gen/CodePrLinkArgs.ts';
 import type { CodePrSessionArgs } from '#lib/ipc/gen/CodePrSessionArgs.ts';
 import type { CodePrSwitchArgs } from '#lib/ipc/gen/CodePrSwitchArgs.ts';
 import type { CodePrTakeFixArgs } from '#lib/ipc/gen/CodePrTakeFixArgs.ts';
+import type { CodeProjectCreateArgs } from '#lib/ipc/gen/CodeProjectCreateArgs.ts';
+import type { CodeProjectMade } from '#lib/ipc/gen/CodeProjectMade.ts';
 import type { CodeSendTurnArgs } from '#lib/ipc/gen/CodeSendTurnArgs.ts';
 import type { CodeSessionCreateArgs } from '#lib/ipc/gen/CodeSessionCreateArgs.ts';
 import type { CodeSessionForkArgs } from '#lib/ipc/gen/CodeSessionForkArgs.ts';
@@ -490,6 +492,9 @@ export const rpc = {
 	},
 	code_pr_unlink(args: CodePrSessionArgs): Promise<void> {
 		return callRpc<void>(IPC.code_pr_unlink, { ...args });
+	},
+	code_project_create(args: CodeProjectCreateArgs): Promise<CodeProjectMade> {
+		return callRpc<CodeProjectMade>(IPC.code_project_create, { ...args });
 	},
 	code_send_turn(args: CodeSendTurnArgs): Promise<CodeTurnAck> {
 		return callRpc<CodeTurnAck>(IPC.code_send_turn, { ...args });

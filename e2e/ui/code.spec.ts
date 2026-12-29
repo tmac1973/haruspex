@@ -34,6 +34,32 @@ test('the branch control switches branch, and waits while there are changes', as
 	await expect(menu.getByRole('menuitem', { name: 'main' })).toBeDisabled();
 });
 
+test('a new project is made by name in the projects folder, and a session opens in it', async ({
+	app
+}) => {
+	await app.getByRole('tab', { name: 'Code' }).click();
+	await app.getByRole('button', { name: 'New session' }).first().click();
+	await app.getByText('New project', { exact: true }).click();
+	const start = app.getByRole('button', { name: 'Start session' });
+	await expect(start).toBeDisabled();
+	await app.evaluate(() => window.__e2e!.mock('plugin:dialog|open', '/e2e/projects'));
+	await app.evaluate(() =>
+		window.__e2e!.mock('code_resolve_folder', { root: '/e2e/projects', wslDistro: null })
+	);
+	await app.getByRole('button', { name: 'Choose projects folder…' }).click();
+	const name = app.getByRole('textbox', { name: 'Project name' });
+	await expect(name).toBeFocused();
+	await name.fill('game');
+	await expect(app.getByText('/e2e/projects/game')).toBeVisible();
+	await name.press('Enter');
+	await expect(app.getByRole('tab', { name: /^game/ })).toBeVisible();
+
+	// The next one starts from the same side and folder.
+	await app.getByRole('button', { name: 'New session' }).first().click();
+	await expect(name).toBeFocused();
+	await expect(app.getByText('/e2e/projects/', { exact: true })).toBeVisible();
+});
+
 test('a session whose folder is gone says so, and can be pointed at another', async ({ app }) => {
 	await app.getByRole('tab', { name: 'Code' }).click();
 	await app.getByRole('button', { name: 'New session' }).first().click();

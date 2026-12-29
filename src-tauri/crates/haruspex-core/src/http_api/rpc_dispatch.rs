@@ -1247,9 +1247,20 @@ async fn dispatch(
                         log::info!("[api] device {device}: {cmd}");
                     }
                 }
+                let folder = match state.host_rpc.folder_arg(cmd.as_str()) {
+                    None => None,
+                    Some(field) => {
+                        let named = args.get(field).and_then(Value::as_str).unwrap_or("");
+                        match state.core.folder_for(role.user_id(), named) {
+                            Ok(folder) => Some(folder),
+                            Err(e) => return forbidden_msg(state.core.redactor.redact(&e)),
+                        }
+                    }
+                };
                 let caller = crate::http_api::HostRpcCaller {
                     user_id: role.user_id().map(str::to_string),
                     admin: role.is_admin(),
+                    folder,
                 };
                 return match state.host_rpc.call(cmd.as_str(), args, caller).await {
                     Ok(value) => (StatusCode::OK, Json(value)).into_response(),
@@ -1323,6 +1334,10 @@ mod tests {
                 "test_host_admin" => Some(HostRpcAccess::Admin),
                 _ => None,
             }
+        }
+
+        fn folder_arg(&self, _: &str) -> Option<&'static str> {
+            None
         }
 
         fn call(&self, _: &str, _: Value, _: HostRpcCaller) -> HostRpcFuture {

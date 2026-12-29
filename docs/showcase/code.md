@@ -3,6 +3,23 @@ title: Code & terminal
 description: Build and fix code in a project folder, find your way round a repo, get help in the terminal, and and make 3D models.
 ---
 
+## Start a new project by typing its name
+
+Name the project and start. Haruspex makes the folder and an empty git repository, and the session opens in it.
+
+Tab: Code
+Required settings: Settings → Code → Projects folder
+
+Prompt:
+
+> Set up a small Python command-line tool here that renames photos by the date they were taken. Add a README and commit it.
+
+Example output:
+
+In **New session**, **New project** with the name `photo-renamer` makes `~/projects/photo-renamer`. The agent writes `photo_renamer.py` and `README.md`, runs the tool on a sample folder, and makes the first commit on `main`.
+
+Read more: code, settings-tools
+
 ## Build a small web page and watch it live
 
 Ask for a page in your project folder. The agent writes it and opens it in a preview window that reloads whenever its files change.

@@ -71,6 +71,9 @@ pub const PERSONAL_KEYS: &[&str] = &[
     "codeLastRoot",
     "codeLastWslDistro",
     "codeNewWorktree",
+    "codeProjectsFolder",
+    "codeProjectsWslDistro",
+    "codeNewSessionMode",
     "codeSidebarWidth",
     "codeSidebarOpen",
 ];

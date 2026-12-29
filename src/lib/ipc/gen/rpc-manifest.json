@@ -347,6 +347,16 @@
       ]
     },
     {
+      "name": "code_project_create",
+      "args": "CodeProjectCreateArgs",
+      "channel": null,
+      "ret": "CodeProjectMade",
+      "imports": [
+        "CodeProjectCreateArgs",
+        "CodeProjectMade"
+      ]
+    },
+    {
       "name": "code_session_create",
       "args": "CodeSessionCreateArgs",
       "channel": null,

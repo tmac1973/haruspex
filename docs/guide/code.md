@@ -9,7 +9,10 @@ The Code tab is a coding agent that works in one project folder: it reads and ed
 
 ## Start a session
 
-Click **New session** (or **+** by the tabs) and pick the project folder; **Work in a new worktree** gives it its own branch (see the `code-sessions` page). **Open in Code** in a Shell tab's assistant starts one in its folder.
+Click **New session** (or **+**):
+
+- **New project**: type a name; it's made, with git, in Settings → Code → Projects folder.
+- **Existing folder**: pick it. **Work in a new worktree** gives it its own branch (see `code-sessions`).
 
 After the first reply the model names the session unless you did. Sessions save as they go.
 
@@ -32,7 +35,7 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 
 Commands that need a password (`sudo`) or a terminal go to you: a Shell tab opens at the folder with the command typed in. Check it, press `Enter`.
 
-The conversation shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks.
+The chat shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks.
 
 ## Edit files
 

@@ -1109,6 +1109,12 @@ export interface AppSettings {
 	codeLastWslDistro: string;
 	/** Code tab: whether the last new session asked for its own worktree. */
 	codeNewWorktree: boolean;
+	/** The folder New project makes its folders in; '' until one is chosen. */
+	codeProjectsFolder: string;
+	/** Windows: the WSL distro `codeProjectsFolder` is in; '' for this PC. */
+	codeProjectsWslDistro: string;
+	/** Code tab: which side of the New session dialog the last start used. */
+	codeNewSessionMode: 'new' | 'existing';
 	/** Code tab: the session sidebar's width in px. */
 	codeSidebarWidth: number;
 	/** The Chat tab's conversation list, in px; dragged at its right edge. */

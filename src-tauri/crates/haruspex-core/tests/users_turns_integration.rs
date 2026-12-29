@@ -11,7 +11,10 @@ use haruspex_core::chat::ChatTurnService;
 use haruspex_core::code::CodeTurnService;
 use haruspex_core::db::InstanceDb;
 use haruspex_core::events::{CoreEvent, EventReceiver};
-use haruspex_core::http_api::{build_router, AuthConfig, HttpApiState, Role, TokenValidator};
+use haruspex_core::http_api::{
+    build_router, AuthConfig, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture, HttpApiState,
+    Role, TokenValidator,
+};
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
@@ -65,6 +68,24 @@ async fn answer(
         [("content-type", "text/event-stream")],
         format!("data: {chunk}\n\ndata: {last}\n\ndata: [DONE]\n\n"),
     )
+}
+
+/// A host with one command that names a folder, which answers with the
+/// one it was given.
+struct FolderHost;
+
+impl HostRpc for FolderHost {
+    fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
+        (cmd == "test_make_in").then_some(HostRpcAccess::Drive)
+    }
+
+    fn folder_arg(&self, _cmd: &str) -> Option<&'static str> {
+        Some("parent")
+    }
+
+    fn call(&self, _cmd: &str, _args: Value, caller: HostRpcCaller) -> HostRpcFuture {
+        Box::pin(async move { Ok(json!(caller.folder)) })
+    }
 }
 
 struct Server {
@@ -140,7 +161,9 @@ async fn server() -> Server {
     let auth = AuthConfig::new();
     auth.set_token_validator(Some(Arc::new(Users(users))));
     let jobs = Arc::new(JobRunner::new(core.clone()));
-    let state = HttpApiState::new(core.clone(), chat, jobs, auth).with_code(code.clone());
+    let state = HttpApiState::new(core.clone(), chat, jobs, auth)
+        .with_code(code.clone())
+        .with_host_rpc(Arc::new(FolderHost));
     let url = serve(build_router(state)).await;
     Server {
         dir,
@@ -527,6 +550,28 @@ async fn a_code_save_says_when_the_session_was_saved_elsewhere() {
         .ok("ann", "code_session_load", json!({ "id": row["id"] }))
         .await;
     assert!(kept["thread"].as_str().unwrap().contains("one"));
+}
+
+/// A host command that names a folder runs only in one the caller may use.
+#[tokio::test]
+async fn a_host_commands_folder_is_one_of_the_callers() {
+    let s = server().await;
+    let own = std::fs::canonicalize(s.folder("ann")).unwrap();
+    let dotted = json!({ "parent": format!("{}/../ann", s.folder("ann")), "name": "x" });
+    let given = s.ok("ann", "test_make_in", dotted).await;
+    assert_eq!(given, json!(own));
+
+    let theirs = json!({ "parent": s.folder("bob"), "name": "x" });
+    let refused = s.rpc("ann", "test_make_in", theirs).await.unwrap_err();
+    assert!(refused.contains("outside your folders"), "{refused}");
+    for bad in [
+        json!({ "name": "x" }),
+        json!({ "parent": 1 }),
+        json!([]),
+        Value::Null,
+    ] {
+        assert!(s.rpc("ann", "test_make_in", bad).await.is_err());
+    }
 }
 
 /// Core can't make a worktree, and a session or a fork in the folder itself

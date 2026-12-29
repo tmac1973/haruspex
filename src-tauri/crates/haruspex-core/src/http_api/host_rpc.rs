@@ -5,6 +5,7 @@
 //! role before it passes the call on.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 
 use serde_json::Value;
@@ -32,6 +33,10 @@ pub struct HostRpcCaller {
     /// every user but changes something of the instance's for an admin, such
     /// as `secret_set` with a key that isn't a user's own.
     pub admin: bool,
+    /// The folder the call names ([`HostRpc::folder_arg`]), canonical and one
+    /// the caller may work in. A command that needs one uses this and never
+    /// the argument, so an unchecked folder is refused.
+    pub folder: Option<PathBuf>,
 }
 
 pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
@@ -40,6 +45,12 @@ pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Se
 pub trait HostRpc: Send + Sync {
     /// `None` when the host has no command `cmd`.
     fn access(&self, cmd: &str) -> Option<HostRpcAccess>;
+
+    /// The argument of `cmd` that names a folder on this computer, when it
+    /// has one. Core lets through only a folder the caller may work in
+    /// (`HaruspexCore::folder_for`), as [`HostRpcCaller::folder`]. Without a
+    /// default, so a host that wraps another can't forget to pass it on.
+    fn folder_arg(&self, cmd: &str) -> Option<&'static str>;
 
     /// Run `cmd`, which [`HostRpc::access`] named, with its JSON arguments,
     /// for `caller`.
@@ -51,6 +62,10 @@ pub struct NoHostRpc;
 
 impl HostRpc for NoHostRpc {
     fn access(&self, _: &str) -> Option<HostRpcAccess> {
+        None
+    }
+
+    fn folder_arg(&self, _: &str) -> Option<&'static str> {
         None
     }
 

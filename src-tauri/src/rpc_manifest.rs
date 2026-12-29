@@ -54,6 +54,7 @@ use haruspex_services::code::github_pr::fix::FixTake;
 use haruspex_services::code::github_pr::ops::{
     CodePrFindArgs, CodePrLinkArgs, CodePrSessionArgs, CodePrSwitchArgs, CodePrTakeFixArgs,
 };
+use haruspex_services::code::project::{CodeProjectCreateArgs, CodeProjectMade};
 use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_services::db::CameraEvent;
 use haruspex_services::image_engine::ImageEngineStatus;
@@ -1770,6 +1771,7 @@ typed_commands! {
     db_replace_messages(DbReplaceMessagesArgs) -> ();
     db_truncate_messages(DbTruncateMessagesArgs) -> ();
     code_session_list() -> Vec<CodeSessionSummary>;
+    code_project_create(CodeProjectCreateArgs) -> CodeProjectMade;
     code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;
     code_session_load(CodeSessionIdArgs) -> CodeSessionRow;
     code_session_save(CodeSessionSaveArgs) -> CodeSessionSaved;
