@@ -188,6 +188,11 @@ describe('SessionDeploy', () => {
 		await d.cancelPublish();
 		expect(rpc.deploy_publish_cancel).toHaveBeenCalledWith({ id: d.publishing!.id });
 		expect(d.publishing?.state).toBe('stopping');
+		// Rust had not heard of it yet: asked again once it tells a step.
+		for (const l of bridge.listeners) {
+			l({ type: 'deployPublishing', id: d.publishing!.id, app: 'game', step: 'build' });
+		}
+		expect(rpc.deploy_publish_cancel).toHaveBeenCalledTimes(2);
 		d.clearPublish();
 		expect(d.publishing).not.toBeNull();
 		await end('cancelled');

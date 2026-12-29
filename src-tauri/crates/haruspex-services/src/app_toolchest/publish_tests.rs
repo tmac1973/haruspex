@@ -196,7 +196,8 @@ async fn cancelling_stops_the_job() {
     let (d, args) = (s.b.d.clone(), s.args(&commit));
     let id = args.id.clone();
     let running = tokio::spawn(async move { publish::publish(&d, args).await });
-    while s.b.apps.called("job_status") == 0 {
+    // Not `job_status`: making the app called that too.
+    while s.b.apps.called("app_promote") == 0 {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let twice = publish::publish(&s.b.d, s.args(&commit)).await;
@@ -208,6 +209,22 @@ async fn cancelling_stops_the_job() {
     assert_eq!(ended.outcome, DeployOutcome::Cancelled);
     assert_eq!(s.b.apps.called("job_cancel"), 1);
     assert_eq!(s.state().await.live, None);
+}
+
+#[tokio::test]
+async fn a_cancel_before_there_is_a_job_starts_none() {
+    let s = Site::new("notes").await;
+    let commit = s.b.apps.head("notes").unwrap();
+    let args = s.args(&commit);
+    let id = args.id.clone();
+    // In this order: the cancel comes while the app is still looked up.
+    let (ended, ()) = tokio::join!(
+        biased;
+        publish::publish(&s.b.d, args),
+        async { publish::cancel(&s.b.d, &id) },
+    );
+    assert_eq!(ended.unwrap().outcome, DeployOutcome::Cancelled);
+    assert_eq!(s.b.apps.called("app_promote"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -231,11 +231,6 @@ pub async fn publish(d: &Deploy, args: DeployPublishArgs) -> Result<DeployPublis
     if !is_commit(&args.commit) {
         return Err("Publishing needs a full commit id.".into());
     }
-    let target = d.required(&args.session_id).await?;
-    let server = d.server()?;
-    if server != target.server_id {
-        return Err("App Toolchest was connected again. Reconnect this project first.".into());
-    }
     let key = (d.user.clone(), args.id.clone());
     let cancel = CancellationToken::new();
     {
@@ -247,18 +242,20 @@ pub async fn publish(d: &Deploy, args: DeployPublishArgs) -> Result<DeployPublis
     }
     let d = d.clone();
     // In a task of its own: a browser that closes doesn't stop following it.
+    // The server is asked only now, so that no cancel comes too early.
     let ended = tokio::spawn(async move {
-        let ended = follow(&d, &server, &target, &args, &cancel).await;
+        let ended = begin(&d, &args, &cancel).await;
         RUNNING.lock_or_recover().remove(&key);
         ended
     });
     let ended = ended
         .await
-        .map_err(|e| format!("Publishing stopped: {e}"))?;
+        .map_err(|e| format!("Publishing stopped: {e}"))??;
     let (outcome, error, log_tail) = match ended {
-        Ok(job) if job.succeeded() => (DeployOutcome::Done, None, None),
-        Ok(job) if job.status == "cancelled" => (DeployOutcome::Cancelled, None, None),
-        Ok(job) => {
+        Ok(None) => (DeployOutcome::Cancelled, None, None),
+        Ok(Some(job)) if job.succeeded() => (DeployOutcome::Done, None, None),
+        Ok(Some(job)) if job.status == "cancelled" => (DeployOutcome::Cancelled, None, None),
+        Ok(Some(job)) => {
             let error = job.error.unwrap_or_else(|| "The build failed.".to_string());
             (DeployOutcome::Failed, Some(error), job.log_tail)
         }
@@ -269,6 +266,24 @@ pub async fn publish(d: &Deploy, args: DeployPublishArgs) -> Result<DeployPublis
         error: error.as_deref().map(scrub),
         log_tail: log_tail.as_deref().map(scrub).filter(|l| !l.is_empty()),
     })
+}
+
+/// Find the app and publish to it, or say why that can't begin. No job when
+/// it was cancelled before there was one.
+async fn begin(
+    d: &Deploy,
+    args: &DeployPublishArgs,
+    cancel: &CancellationToken,
+) -> Result<Result<Option<Job>, ClientError>, String> {
+    let target = d.required(&args.session_id).await?;
+    let server = d.server()?;
+    if server != target.server_id {
+        return Err("App Toolchest was connected again. Reconnect this project first.".into());
+    }
+    if cancel.is_cancelled() {
+        return Ok(Ok(None));
+    }
+    Ok(follow(d, &server, &target, args, cancel).await.map(Some))
 }
 
 async fn follow(

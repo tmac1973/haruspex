@@ -170,6 +170,10 @@ export class SessionDeploy {
 		const unlisten = registerCoreEventListener((event) => {
 			if (event.type !== 'deployPublishing' || event.id !== mine.id) return;
 			mine.step = event.step ?? null;
+			// Asked to stop before Rust had it.
+			if (mine.state === 'stopping') {
+				void rpc.deploy_publish_cancel({ id: mine.id }).catch(() => {});
+			}
 		});
 		try {
 			const ended = await rpc.deploy_publish({
