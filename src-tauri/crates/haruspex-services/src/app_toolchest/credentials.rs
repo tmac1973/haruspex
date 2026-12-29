@@ -17,12 +17,10 @@ use base64::Engine;
 
 use super::types::AppConnection;
 use crate::code::git::{self, Place, GIT_TIMEOUT};
+pub use crate::command_run::APP_TOOLCHEST_WSL_DIR as WSL_DIR;
 
 /// The remote a project pushes to its app through.
 pub const REMOTE: &str = "toolchest";
-
-/// The folder of credentials in a WSL distro, under the user's home.
-pub const WSL_DIR: &str = ".config/haruspex/app-toolchest";
 
 /// Writes stdin to `~/$1/$2` for the user alone and prints that path.
 pub(super) const WSL_SAVE: &str = r#"umask 077
