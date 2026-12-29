@@ -740,7 +740,7 @@ pub async fn list_tools(
     };
     let tools = supervisor.list_tools(id).await?;
     bridge.set_server_tools(id, label.as_deref(), &tools);
-    Ok(tools)
+    Ok(bridge.without_hidden(id, tools))
 }
 
 #[cfg(test)]

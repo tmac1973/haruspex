@@ -16,6 +16,7 @@ use crate::secrets::SecretRedactor;
 use crate::tools::delegates::{
     ExternalToolDelegate, InteractionDelegate, ScreenCaptureService, ToolOutput,
 };
+use crate::tools::deploy::DeployHost;
 
 /// OpenAI-compatible tool schema sent in `chat/completions` requests.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +51,7 @@ impl ToolDefinition {
 }
 
 /// Execution context passed to every [`NativeTool::execute`] invocation.
+#[derive(Clone)]
 pub struct ToolExecContext {
     pub session_id: String,
     pub turn_id: String,
@@ -358,6 +360,8 @@ pub struct ToolRegistry {
     mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
     shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
     command_host: std::sync::RwLock<Option<Arc<dyn CommandHost>>>,
+    /// The app a project deploys to, and what to ask before changing it.
+    deploy: std::sync::RwLock<Option<Arc<dyn DeployHost>>>,
     host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
     /// The host's text embedder, shared with `remember_this`.
     memory_embedder: crate::memory_embedder::MemoryEmbedderSlot,
@@ -424,6 +428,23 @@ impl ToolRegistry {
         if let Ok(mut guard) = self.command_host.write() {
             *guard = Some(host);
         }
+    }
+
+    pub fn set_deploy_host(&self, host: Arc<dyn DeployHost>) {
+        if let Ok(mut guard) = self.deploy.write() {
+            *guard = Some(host);
+        }
+    }
+
+    pub fn deploy_host(&self) -> Option<Arc<dyn DeployHost>> {
+        self.deploy.read().ok().and_then(|g| g.clone())
+    }
+
+    /// Whether `name` runs here even when the turn's window hosts it: an MCP
+    /// tool of a server with rules of its own ([`McpToolBridge::runs_in_core`]).
+    pub fn runs_in_core(&self, name: &str) -> bool {
+        name.starts_with(MCP_TOOL_PREFIX)
+            && self.mcp_bridge().is_some_and(|mcp| mcp.runs_in_core(name))
     }
 
     pub fn command_host(&self) -> Option<Arc<dyn CommandHost>> {
@@ -663,7 +684,10 @@ impl ToolRegistry {
         // Rust has one of the same name: on Desktop the WebView's is the one
         // the user's settings, approvals and windows belong to, and Rust's is
         // what a turn with no WebView falls back to.
-        let hosted = ctx.external.as_ref().filter(|ext| ext.hosts(name));
+        let hosted = ctx
+            .external
+            .as_ref()
+            .filter(|ext| ext.hosts(name) && !self.runs_in_core(name));
         let mut output = if let Some(ext) = hosted {
             forward_to_external(ext.as_ref(), name, args, ctx).await
         } else if name == "run_command" {
@@ -672,13 +696,17 @@ impl ToolRegistry {
                 ctx,
                 self.shell_pty_executor(),
                 self.command_host(),
+                self.deploy_host(),
             )
             .await
         } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
         } else if name.starts_with(MCP_TOOL_PREFIX) {
             match self.mcp_bridge() {
-                Some(mcp) => super::mcp::execute(mcp.as_ref(), name, args, ctx).await,
+                Some(mcp) => {
+                    let deploy = self.deploy_host();
+                    super::mcp::execute(mcp.as_ref(), deploy.as_deref(), name, args, ctx).await
+                }
                 None => ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'")),
             }
         } else if let Some(host_out) = match self.host_bridge() {

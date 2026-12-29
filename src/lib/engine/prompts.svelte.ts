@@ -132,7 +132,9 @@ export function currentPrompts(label: string): Prompt[] {
 				tool: mcp.toolName,
 				description: mcp.description,
 				annotations: mcp.annotations,
-				args: mcp.args
+				args: mcp.args,
+				alwaysAsk: mcp.alwaysAsk === true,
+				why: mcp.why ?? null
 			}
 		});
 	}

@@ -205,6 +205,13 @@ pub struct Apps {
     /// Whether the next `job_status` gets no answer from App Toolchest.
     pub drop_poll: AtomicBool,
     job: Mutex<Value>,
+    /// What `app_status` says of the data, and of the live commit.
+    pub split: Mutex<Option<bool>>,
+    pub backend: Mutex<Option<&'static str>>,
+    pub live: Mutex<Option<String>>,
+    pub promotions: Mutex<Value>,
+    /// The arguments of the last call of each tool.
+    args: Mutex<HashMap<String, Value>>,
     pub calls: Mutex<Vec<String>>,
 }
 
@@ -220,6 +227,11 @@ impl Apps {
             fail_job: AtomicBool::new(false),
             drop_poll: AtomicBool::new(false),
             job: Mutex::default(),
+            split: Mutex::default(),
+            backend: Mutex::default(),
+            live: Mutex::default(),
+            promotions: Mutex::default(),
+            args: Mutex::default(),
             calls: Mutex::default(),
         })
     }
@@ -256,6 +268,11 @@ impl Apps {
         self.tokens.lock().unwrap().remove(app);
     }
 
+    /// What `tool` was last called with.
+    pub fn last_args(&self, tool: &str) -> Value {
+        self.args.lock().unwrap()[tool].clone()
+    }
+
     /// How often `tool` was called.
     pub fn called(&self, tool: &str) -> usize {
         self.calls
@@ -268,6 +285,17 @@ impl Apps {
 
     pub fn repo(&self, app: &str) -> std::path::PathBuf {
         self.dir.path().join(format!("{app}.git"))
+    }
+
+    /// The commit at the head of the app's main.
+    pub fn head(&self, app: &str) -> Option<String> {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--verify", "-q", "main"])
+            .current_dir(self.repo(app))
+            .output()
+            .unwrap();
+        let ok = out.status.success();
+        ok.then(|| String::from_utf8(out.stdout).unwrap().trim().to_string())
     }
 
     fn make(&self, app: &str, empty: bool) {
@@ -296,6 +324,7 @@ impl Apps {
 
     fn tool(&self, name: &str, args: &Value) -> Result<Value, String> {
         self.calls.lock().unwrap().push(name.to_string());
+        self.args.lock().unwrap().insert(name.into(), args.clone());
         {
             let mut fail = self.fail.lock().unwrap();
             if let Some(at) = fail.iter().position(|t| *t == name) {
@@ -345,7 +374,16 @@ impl Apps {
                 json!({"app": app, "git_url": self.git_url(&app), "username": "toolchest",
                     "token": token})
             }
+            "app_sync_status" => {
+                json!({"app": app, "state": "synced", "mainHead": self.head(&app)})
+            }
+            "app_promotions" => json!({"app": app, "promotions": *self.promotions.lock().unwrap()}),
+            "app_promote" | "app_restart" => json!({"job_id": format!("job-{name}")}),
+            "app_exec" | "app_backup" | "app_rollback" => json!({"ok": true}),
             "app_status" => json!({"app": app, "status": "running",
+                "backend": *self.backend.lock().unwrap(),
+                "split_data": *self.split.lock().unwrap(),
+                "liveCommit": *self.live.lock().unwrap(),
                 "previewUrl": format!("http://{app}-preview.localhost"),
                 "liveUrl": format!("http://{app}.localhost")}),
             other => return Err(format!("no tool {other}")),

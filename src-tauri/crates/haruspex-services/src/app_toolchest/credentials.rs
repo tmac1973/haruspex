@@ -249,7 +249,7 @@ pub async fn unconfigure(place: &Place, dir: &str, git_url: &str) -> Result<(), 
 }
 
 /// `url` without a user or token in it.
-fn without_user(url: &str) -> String {
+pub(super) fn without_user(url: &str) -> String {
     let Ok(mut parsed) = url::Url::parse(url) else {
         return url.to_string();
     };

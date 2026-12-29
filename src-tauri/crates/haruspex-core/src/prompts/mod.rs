@@ -7,7 +7,7 @@ pub mod shell;
 pub mod spoken;
 
 pub use chat::{build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext};
-pub use code::{build_code_system_prompt, step_limit_line, CodePromptContext};
+pub use code::{build_code_system_prompt, step_limit_line, CodePromptContext, DeployNote};
 pub use shell::{build_shell_system_prompt, ShellPromptContext};
 pub use spoken::{push_spoken_hint, spoken_hint, SPOKEN_REPLY_HINT, WHOLE_REPLY_HINT};
 

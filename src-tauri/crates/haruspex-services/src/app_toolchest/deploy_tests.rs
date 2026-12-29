@@ -16,16 +16,16 @@ use super::provision::{self, DeployOutcome, DeployProvisionArgs, DeployProvision
 use super::targets::{self, Deploy};
 use super::{credentials, ENTRY_ID};
 
-struct Bench {
-    dir: tempfile::TempDir,
-    d: Deploy,
-    apps: Arc<Apps>,
+pub(super) struct Bench {
+    pub dir: tempfile::TempDir,
+    pub d: Deploy,
+    pub apps: Arc<Apps>,
     bus: EventBus,
     _server: Running,
 }
 
 impl Bench {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         // Spaces, as in "Application Support", and a quote.
         let dir = tempfile::Builder::new()
             .prefix("it's a t")
@@ -82,7 +82,7 @@ impl Bench {
         }
     }
 
-    async fn make(&self, app: &str, name: &str) -> DeployProvisioned {
+    pub async fn make(&self, app: &str, name: &str) -> DeployProvisioned {
         provision::start(&self.d, self.args(app, name))
             .await
             .unwrap()
@@ -131,7 +131,7 @@ impl Bench {
 }
 
 /// The user's own git, with a helper of their own that knows nothing here.
-fn git(dir: &str, args: &[&str]) -> (bool, String) {
+pub(super) fn git(dir: &str, args: &[&str]) -> (bool, String) {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(args)

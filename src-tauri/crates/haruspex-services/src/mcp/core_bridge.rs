@@ -9,12 +9,12 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use async_trait::async_trait;
 use haruspex_core::tools::mcp::{
-    offered_description, McpInputRequest, McpRound, McpToolBridge, McpToolInfo,
+    offered_description, McpInputRequest, McpRound, McpToolBridge, McpToolInfo, McpToolPolicy,
 };
 use haruspex_core::tools::ToolDefinition;
 use serde_json::{Map, Value};
 
-use super::catalog::{self, Catalog};
+use super::catalog::{self, Catalog, CatalogEntry};
 use super::manifest::InstallManifest;
 use super::server_config::{McpServerConfig, McpServerSource};
 use super::types::{McpCallOutcome, McpToolDescriptor};
@@ -25,6 +25,15 @@ use crate::db::InstanceDb;
 struct ServerTools {
     offered: Vec<ToolDefinition>,
     by_name: HashMap<String, McpToolInfo>,
+    /// Its catalog entry, once its settings said which.
+    entry: OnceLock<Option<CatalogEntry>>,
+}
+
+impl ServerTools {
+    fn read_only(&self) -> impl Iterator<Item = &str> {
+        let tools = self.by_name.values().filter(|t| t.read_only);
+        tools.map(|t| t.tool_name.as_str())
+    }
 }
 
 /// Caches discovered MCP tools per server and routes `mcp__<server>__<tool>`
@@ -93,11 +102,20 @@ impl SupervisorMcpBridge {
                         .and_then(|a| a.read_only_hint)
                         .unwrap_or(false),
                     input_schema: d.input_schema.clone(),
+                    policy: McpToolPolicy::Usual,
                 },
             );
         }
         if let Ok(mut guard) = self.servers.write() {
-            guard.insert(server_id.to_string(), ServerTools { offered, by_name });
+            let entry = OnceLock::new();
+            guard.insert(
+                server_id.to_string(),
+                ServerTools {
+                    offered,
+                    by_name,
+                    entry,
+                },
+            );
         }
     }
 
@@ -105,6 +123,45 @@ impl SupervisorMcpBridge {
         if let Ok(mut guard) = self.servers.write() {
             guard.remove(server_id);
         }
+    }
+
+    /// Where `server_id` came from, and the folder its install is in.
+    fn source(&self, server_id: &str) -> Option<(McpServerSource, PathBuf)> {
+        let (db, root) = self.defaults_from.read().ok().and_then(|g| g.clone())?;
+        let noted = || self.own_sources.read().ok()?.get(server_id).cloned();
+        let config = server_config(&db, server_id).map(|c| c.source);
+        Some((config.or_else(noted)?, root.join(server_id)))
+    }
+
+    /// Read `tools`' catalog entry. Kept once the server's source is known:
+    /// a turn asks for every tool it is offered.
+    fn with_entry<T>(
+        &self,
+        server_id: &str,
+        tools: &ServerTools,
+        read: impl FnOnce(&CatalogEntry) -> T,
+    ) -> Option<T> {
+        if tools.entry.get().is_none() {
+            let (source, dir) = self.source(server_id)?;
+            let _ = tools.entry.set(entry_for(&source, &dir, bundled_catalog()));
+        }
+        tools.entry.get()?.as_ref().map(read)
+    }
+
+    /// `tools` of `server_id` without the ones its catalog entry hides: what
+    /// Settings lists.
+    pub fn without_hidden(
+        &self,
+        server_id: &str,
+        mut tools: Vec<McpToolDescriptor>,
+    ) -> Vec<McpToolDescriptor> {
+        let entry = self
+            .source(server_id)
+            .and_then(|(source, dir)| entry_for(&source, &dir, bundled_catalog()));
+        if let Some(entry) = entry {
+            tools.retain(|t| !entry.hidden_tools.contains(&t.name));
+        }
+        tools
     }
 
     /// Remember where `server_id` came from, for its catalog's default
@@ -143,77 +200,117 @@ fn server_config(db: &InstanceDb, server_id: &str) -> Option<McpServerConfig> {
         .find_map(|s| serde_json::from_value(s.clone()).ok())
 }
 
+/// The server of `mcp__<server>__<tool>`.
+fn server_of(prefixed_name: &str) -> Option<&str> {
+    Some(prefixed_name.strip_prefix("mcp__")?.split_once("__")?.0)
+}
+
 /// The bundled catalog, parsed once.
 fn bundled_catalog() -> Option<&'static Catalog> {
     static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
     CATALOG.get_or_init(|| catalog::load().ok()).as_ref()
 }
 
-/// The tested `defaultTools` of a server from `source`, installed in `dir`:
-/// its install's own copy of the catalog entry, else the catalog's entry, as
-/// the window resolves them (`installedDefaultTools`). None for a server
-/// added by hand.
-fn default_tools_for(
+/// The catalog entry of a server from `source`, installed in `dir`: its
+/// install's own copy, else the catalog's, as the window resolves them
+/// (`installedDefaultTools`). None for a server added by hand.
+fn entry_for(
     source: &McpServerSource,
     dir: &Path,
     catalog: Option<&Catalog>,
-) -> Vec<String> {
-    let from_catalog = |entry_id: &str| {
-        catalog
-            .and_then(|c| c.entry(entry_id))
-            .map(|e| e.default_tools.clone())
-            .unwrap_or_default()
-    };
+) -> Option<CatalogEntry> {
+    let from_catalog = |entry_id: &str| catalog.and_then(|c| c.entry(entry_id)).cloned();
     match source {
         McpServerSource::Catalog { entry_id } => match InstallManifest::read(dir) {
-            Ok(Some(manifest)) => manifest.entry.default_tools,
+            Ok(Some(manifest)) => Some(manifest.entry),
             _ => from_catalog(entry_id),
         },
         McpServerSource::Remote {
             entry_id: Some(entry_id),
             ..
         } => from_catalog(entry_id),
-        _ => Vec::new(),
+        _ => None,
     }
 }
 
 #[async_trait]
 impl McpToolBridge for SupervisorMcpBridge {
     fn default_tools(&self, server_id: &str) -> Vec<String> {
-        let Some((db, root)) = self.defaults_from.read().ok().and_then(|g| g.clone()) else {
+        let entry = self
+            .source(server_id)
+            .and_then(|(source, dir)| entry_for(&source, &dir, bundled_catalog()));
+        let Some(entry) = entry else {
             return Vec::new();
         };
-        let noted = || {
-            self.own_sources
+        let mut on = entry.default_tools;
+        if entry.read_only_tools_on {
+            if let Some(server) = self
+                .servers
                 .read()
                 .ok()
-                .and_then(|g| g.get(server_id).cloned())
+                .as_ref()
+                .and_then(|g| g.get(server_id))
+            {
+                on.extend(server.read_only().map(str::to_string));
+            }
+        }
+        on
+    }
+
+    fn runs_in_core(&self, prefixed_name: &str) -> bool {
+        let Some(server_id) = server_of(prefixed_name) else {
+            return false;
         };
-        let Some(source) = server_config(&db, server_id)
-            .map(|c| c.source)
-            .or_else(noted)
-        else {
-            return Vec::new();
-        };
-        default_tools_for(&source, &root.join(server_id), bundled_catalog())
+        self.servers.read().is_ok_and(|servers| {
+            servers.get(server_id).is_some_and(|s| {
+                self.with_entry(server_id, s, CatalogEntry::has_tool_rules) == Some(true)
+            })
+        })
     }
 
     fn list_tools_sync(&self) -> Vec<ToolDefinition> {
-        self.servers
-            .read()
-            .map(|g| g.values().flat_map(|s| s.offered.iter().cloned()).collect())
-            .unwrap_or_default()
+        let Ok(servers) = self.servers.read() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (id, server) in servers.iter() {
+            let hidden = self
+                .with_entry(id, server, |e| e.hidden_tools.clone())
+                .unwrap_or_default();
+            out.extend(
+                server
+                    .offered
+                    .iter()
+                    .filter(|d| {
+                        let tool = server.by_name.get(&d.function.name);
+                        !tool.is_some_and(|t| hidden.contains(&t.tool_name))
+                    })
+                    .cloned(),
+            );
+        }
+        out
     }
 
     fn tool_info(&self, prefixed_name: &str) -> Option<McpToolInfo> {
-        let server_id = prefixed_name.strip_prefix("mcp__")?.split_once("__")?.0;
-        self.servers
-            .read()
-            .ok()?
-            .get(server_id)?
-            .by_name
-            .get(prefixed_name)
-            .cloned()
+        let server_id = server_of(prefixed_name)?;
+        let servers = self.servers.read().ok()?;
+        let server = servers.get(server_id)?;
+        let mut info = server.by_name.get(prefixed_name)?.clone();
+        let has = |list: &[String]| list.contains(&info.tool_name);
+        let rule = self.with_entry(server_id, server, |e| {
+            if has(&e.hidden_tools) {
+                None
+            } else if has(&e.always_ask_tools) {
+                Some(McpToolPolicy::AlwaysAsk)
+            } else if has(&e.project_tools) {
+                Some(McpToolPolicy::Project)
+            } else {
+                Some(McpToolPolicy::Usual)
+            }
+        });
+        // A hidden tool isn't there, whoever names it.
+        info.policy = rule.unwrap_or(Some(McpToolPolicy::Usual))?;
+        Some(info)
     }
 
     async fn call_round(
@@ -264,6 +361,16 @@ impl McpToolBridge for SupervisorMcpBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn default_tools_for(
+        source: &McpServerSource,
+        dir: &Path,
+        catalog: Option<&Catalog>,
+    ) -> Vec<String> {
+        entry_for(source, dir, catalog)
+            .map(|e| e.default_tools)
+            .unwrap_or_default()
+    }
 
     fn catalog_source(entry_id: &str) -> McpServerSource {
         McpServerSource::Catalog {

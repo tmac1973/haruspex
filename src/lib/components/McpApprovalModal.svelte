@@ -47,22 +47,27 @@
 			The assistant wants to run <strong>{pending.toolName}</strong> on
 			<strong>{pending.serverLabel}</strong>.
 		</p>
+		{#if pending.why}
+			<p>{pending.why}</p>
+		{/if}
 		{#if pending.description}
 			<p class="description">{pending.description}</p>
 		{/if}
 		{#if hints.length}
 			<p class="hints">This tool {hints.join('; ')}.</p>
-		{:else if unannotated}
+		{:else if unannotated && !pending.alwaysAsk}
 			<p class="hints">{MCP_TOOL_UNKNOWN}</p>
 		{/if}
 		{#if argsPreview}
 			<pre class="code-preview"><code>{argsPreview}</code></pre>
 		{/if}
 		<div class="button-row">
-			<ModalButton onclick={() => resolveMcpApproval('allow_always')}>
-				{#snippet title()}Always allow{/snippet}
-				{#snippet subtitle()}For {pending.toolName} on {pending.serverLabel}{/snippet}
-			</ModalButton>
+			{#if !pending.alwaysAsk}
+				<ModalButton onclick={() => resolveMcpApproval('allow_always')}>
+					{#snippet title()}Always allow{/snippet}
+					{#snippet subtitle()}For {pending.toolName} on {pending.serverLabel}{/snippet}
+				</ModalButton>
+			{/if}
 			<ModalButton onclick={() => resolveMcpApproval('allow_once')}>
 				{#snippet title()}Allow once{/snippet}
 				{#snippet subtitle()}Ask again next time{/snippet}

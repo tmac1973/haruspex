@@ -9,7 +9,12 @@ import {
 } from '#lib/delegates/approvalRouter.ts';
 import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
-import { getPendingMcpApproval, resolveMcpApproval } from '#lib/stores/mcpApproval.svelte.ts';
+import {
+	forgetAllApprovals,
+	getPendingMcpApproval,
+	isAlwaysAllowed,
+	resolveMcpApproval
+} from '#lib/stores/mcpApproval.svelte.ts';
 import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
@@ -195,6 +200,37 @@ describe('routeCoreApproval, for a command', () => {
 		// "For the session" did not stick for it.
 		expect(await answer(intoTheApp('s1'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
 	});
+});
+
+it('asks about a tool with a rule every time, and never remembers it', async () => {
+	const ask = async (alwaysAsk: boolean) => {
+		const reply = routeCoreApproval({
+			session_id: 'c1',
+			kind: 'mcp',
+			payload: {
+				serverId: 'at',
+				serverLabel: 'App Toolchest',
+				toolName: 'app_promote',
+				args: { ref: 'abc' },
+				alwaysAsk,
+				why: 'This publishes commit abc.'
+			}
+		});
+		await vi.waitFor(() => expect(getPendingMcpApproval()).not.toBeNull());
+		const shown = getPendingMcpApproval();
+		resolveMcpApproval('allow_always');
+		expect(await reply).toBe('approved');
+		return shown;
+	};
+	try {
+		expect(await ask(true)).toMatchObject({ alwaysAsk: true, why: 'This publishes commit abc.' });
+		// The answer was not kept, so the plain one still asks; its answer is.
+		await ask(false);
+		expect(isAlwaysAllowed('at', 'app_promote')).toBe(true);
+		expect(await ask(true)).toMatchObject({ alwaysAsk: true });
+	} finally {
+		forgetAllApprovals();
+	}
 });
 
 it('names the session that asks for a tool or a skill', async () => {

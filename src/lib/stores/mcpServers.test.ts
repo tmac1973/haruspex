@@ -397,6 +397,29 @@ describe('what was installed', () => {
 		expect(installedDefaultTools(INSTALLED_ID, entry())).toEqual([]);
 	});
 
+	it('turns on every tool marked read-only when the entry says so, a later one too', async () => {
+		const marked = (name: string, readOnlyHint: boolean): McpToolDescriptor => ({
+			...TOOLS[0],
+			name,
+			annotations: { title: null, readOnlyHint } as McpToolDescriptor['annotations']
+		});
+		const listing = (tools: McpToolDescriptor[]) =>
+			vi
+				.mocked(invoke)
+				.mockImplementation(
+					invokeRouter({ mcp_connection_info: CONNECTION, mcp_list_tools: tools })
+				);
+		listing([marked('status', true), marked('exec', false)]);
+		const readOnly = entry({ defaultTools: ['promote'], readOnlyToolsOn: true });
+		await startMcpServer(config(), readOnly);
+		expect(mcpDefaultTools(ID)).toEqual(['promote', 'status']);
+
+		listing([marked('status', true), marked('exec', false), marked('new_one', true)]);
+		await refreshMcpTools(ID);
+		expect(mcpDefaultTools(ID)).toContain('new_one');
+		expect(mcpDefaultTools(ID)).not.toContain('exec');
+	});
+
 	it('falls back to the catalog when nothing is known about the install', async () => {
 		mockHappyStart();
 		await startMcpServer(installed, entry({ defaultTools: ['search'] }));

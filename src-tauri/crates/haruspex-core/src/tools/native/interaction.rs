@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput, UserQuestionRequest};
+use crate::tools::deploy::{DeployCaller, DeployHost};
 use crate::tools::registry::{
     BackgroundStarted, CommandHost, CommandOutcome, NativeTool, ShellPtyExecutor, ToolDefinition,
     ToolExecContext, ToolMeta, ToolModeProfile,
@@ -196,6 +197,8 @@ pub fn is_risky_shell_command(cmd: &str) -> bool {
             // macOS diskutil erase / launchctl remove
             r"(?i)(^|[\s|&;`(])diskutil\s+(erase(disk|volume)|apfs\s+(delete|erase)\w*)",
             r"(^|[\s|&;`(])launchctl\s+(remove|unload|bootout)\b",
+            // git push that overwrites what is there
+            r#"(^|[\s|&;`(])git(\.exe)?\s+(-\S+\s+("[^"]*"\s+|'[^']*'\s+|[^-\s]\S*\s+)?)*push\s+([^|&;\n]*\s)?(--force(-with-lease)?\b|-[a-zA-Z]*f[a-zA-Z]*(\s|$)|['"]?\+\S)"#,
             // Windows Format-Volume / Clear-Disk / diskpart / Set-ExecutionPolicy / reg delete / Stop-Computer
             r"(?i)(^|[\s|&;`(])(format-volume|clear-disk|diskpart)\b",
             r"(?i)(^|[\s|&;`(])set-executionpolicy\b",
@@ -250,6 +253,7 @@ async fn approve_command(
     ctx: &ToolExecContext,
     in_terminal: bool,
     host: Option<&dyn CommandHost>,
+    deploy: Option<&dyn DeployHost>,
 ) -> Result<(), ToolOutput> {
     let in_project = ctx.profile == ToolModeProfile::Code;
     // A WSL session's command runs in its distro: its folder is the Linux
@@ -273,6 +277,9 @@ async fn approve_command(
         };
         crate::tools::native::boundary::check_boundary(command, &targets, root.as_deref())
     });
+    if let Some(deploy) = deploy {
+        reasons.extend(deploy.push_question(command, &DeployCaller::of(ctx)).await);
+    }
     // Asked about every time: no setting and no "for this session" skips it.
     let always_ask = !reasons.is_empty() || ctx.read_only;
     let risky = is_risky_shell_command(command);
@@ -542,6 +549,7 @@ pub async fn execute_shell_command(
     ctx: &ToolExecContext,
     pty_executor: Option<Arc<dyn ShellPtyExecutor>>,
     host: Option<Arc<dyn CommandHost>>,
+    deploy: Option<Arc<dyn DeployHost>>,
 ) -> ToolOutput {
     let cmd = match args.get("command").and_then(|v| v.as_str()) {
         Some(c) if !c.trim().is_empty() => c.trim().to_string(),
@@ -574,7 +582,15 @@ pub async fn execute_shell_command(
         }
     };
 
-    if let Err(refusal) = approve_command(&cmd, ctx, live_pty.is_some(), host.as_deref()).await {
+    if let Err(refusal) = approve_command(
+        &cmd,
+        ctx,
+        live_pty.is_some(),
+        host.as_deref(),
+        deploy.as_deref(),
+    )
+    .await
+    {
         return refusal;
     }
 
@@ -697,7 +713,7 @@ impl NativeTool for ShellRunCommandTool {
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
         // `ToolRegistry::execute` runs `run_command` itself, with the host's
         // terminal and command runner. This is the same tool with neither.
-        execute_shell_command(args, ctx, None, None).await
+        execute_shell_command(args, ctx, None, None, None).await
     }
 }
 
@@ -722,6 +738,35 @@ mod tests {
         assert!(is_risky_shell_command("rm -rf ./dist"));
         assert!(is_risky_shell_command("dd if=/dev/zero of=/dev/sda"));
         assert!(is_risky_shell_command("kill -9 1234"));
+    }
+
+    /// The same lines as in `riskyCommands.test.ts`.
+    #[test]
+    fn forced_pushes_are_risky() {
+        for command in [
+            "git push --force",
+            "git push -f origin main",
+            "git push -uf origin main",
+            "git push origin main --force-with-lease",
+            "git push --force-with-lease=main:abc origin",
+            "git push origin +main",
+            "git push origin '+HEAD:main'",
+            "git -C \"my app\" push --force",
+            "cd app && git push toolchest +main:main",
+        ] {
+            assert!(is_risky_shell_command(command), "{command}");
+            let why = crate::tools::native::job_scope::risk_descriptions(command);
+            assert_eq!(why.len(), 1, "{command}");
+        }
+        for command in [
+            "git push",
+            "git push toolchest main",
+            "git push --follow-tags origin main",
+            "git push -u origin fix-force",
+            "git commit -m 'push --force is off'",
+        ] {
+            assert!(!is_risky_shell_command(command), "{command}");
+        }
     }
 
     #[tokio::test]
@@ -921,7 +966,7 @@ mod tests {
         }
 
         async fn run(f: &Fixture, args: Value) -> ToolOutput {
-            execute_shell_command(args, &f.ctx, None, Some(f.host.clone())).await
+            execute_shell_command(args, &f.ctx, None, Some(f.host.clone()), None).await
         }
 
         fn save(f: &Fixture, key: &str, value: Value) {

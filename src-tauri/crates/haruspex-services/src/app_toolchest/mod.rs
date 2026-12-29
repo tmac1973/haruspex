@@ -9,7 +9,8 @@
 //!
 //! A project deploys to one of its apps: [`provision`] makes the app and gives
 //! the project git access to it ([`credentials`]), and [`targets`] remembers
-//! which it is.
+//! which it is. [`rules`] says what an agent may do to that app without a
+//! question.
 //!
 //! On a server with users, only an admin connects it, and it is never shared:
 //! its sign-in can create and publish apps.
@@ -22,6 +23,10 @@ pub mod detect;
 #[cfg(test)]
 mod mock;
 pub mod provision;
+mod push;
+pub mod rules;
+#[cfg(test)]
+mod rules_tests;
 pub mod targets;
 pub mod types;
 

@@ -12,6 +12,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
+use crate::tools::deploy::{DeployCaller, DeployHost};
 use crate::tools::native::boundary::check_boundary;
 use crate::tools::native::interaction::{
     format_outcome, run_without_host, setting, DEFAULT_COMMAND_TIMEOUT_SECS,
@@ -135,6 +136,10 @@ pub fn risk_descriptions(command: &str) -> Vec<&'static str> {
                 "Executes a remote script — trust the source",
             ),
             any(&[r">>?\s*/etc/"], "Writes a file under /etc"),
+            any(
+                &[r#"(^|[\s|&;`(])git(\.exe)?\s+(-\S+\s+("[^"]*"\s+|'[^']*'\s+|[^-\s]\S*\s+)?)*push\s+([^|&;\n]*\s)?(--force(-with-lease)?\b|-[a-zA-Z]*f[a-zA-Z]*(\s|$)|['"]?\+\S)"#],
+                "Force-pushes over what the remote has",
+            ),
             any(
                 &[r"\b--no-preserve-root\b"],
                 "--no-preserve-root removes the safety net protecting /",
@@ -288,11 +293,23 @@ impl JobTurnScope {
         command: &str,
         ctx: &ToolExecContext,
         host: Option<&dyn CommandHost>,
+        deploy: Option<&dyn DeployHost>,
     ) -> Result<(), ToolOutput> {
         let root = ctx.workdir.as_ref().map(|p| p.to_string_lossy());
-        let boundary = host.map_or_else(Vec::new, |host| {
+        let mut boundary = host.map_or_else(Vec::new, |host| {
             check_boundary(command, &host.protected_targets(), root.as_deref())
         });
+        let push = match deploy {
+            Some(deploy) => deploy.push_question(command, &DeployCaller::of(ctx)).await,
+            None => None,
+        };
+        if let (Some(why), true, false) = (&push, boundary.is_empty(), self.attended) {
+            return Err(ToolOutput::err(format!(
+                "Error: Command blocked: {why}. Nobody is here to approve that. Leave the push to \
+                 the user and say so in your report."
+            )));
+        }
+        boundary.extend(push);
         let risk = risk_descriptions(command);
         if !boundary.is_empty() {
             if !self.attended {
@@ -326,6 +343,7 @@ impl JobTurnScope {
         args: &Value,
         ctx: &ToolExecContext,
         host: Option<Arc<dyn CommandHost>>,
+        deploy: Option<Arc<dyn DeployHost>>,
     ) -> ToolOutput {
         let command = match args.get("command").and_then(Value::as_str) {
             Some(c) if !c.trim().is_empty() => c.trim().to_string(),
@@ -340,7 +358,10 @@ impl JobTurnScope {
                 "Error: A command of this run cannot be started in the background: it runs in a sandbox.",
             );
         }
-        if let Err(refusal) = self.approve(&command, ctx, host.as_deref()).await {
+        if let Err(refusal) = self
+            .approve(&command, ctx, host.as_deref(), deploy.as_deref())
+            .await
+        {
             return refusal;
         }
         let outcome = match &host {
@@ -383,6 +404,7 @@ impl JobTurnScope {
         args: &Value,
         ctx: &ToolExecContext,
         host: Option<Arc<dyn CommandHost>>,
+        deploy: Option<Arc<dyn DeployHost>>,
     ) -> Option<ToolOutput> {
         match name {
             "fs_write_text" | "fs_edit_text" => {
@@ -393,7 +415,7 @@ impl JobTurnScope {
                 self.write_refusal(path, scratch.as_deref())
                     .map(ToolOutput::err)
             }
-            "run_command" => Some(self.run_command(args, ctx, host).await),
+            "run_command" => Some(self.run_command(args, ctx, host, deploy).await),
             _ => None,
         }
     }

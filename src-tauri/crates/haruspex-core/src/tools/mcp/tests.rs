@@ -23,6 +23,7 @@ fn info(tool: &str, schema: Value, read_only: bool) -> McpToolInfo {
         description: Some("Does a thing".into()),
         read_only,
         input_schema: schema,
+        policy: McpToolPolicy::Usual,
     }
 }
 
@@ -195,6 +196,7 @@ async fn a_read_only_tool_runs_without_asking() {
     let user = Arc::new(User::default());
     let out = execute(
         &server,
+        None,
         "mcp__srv1__list",
         json!({}),
         &ctx(user.clone(), None, None),
@@ -210,6 +212,7 @@ async fn any_other_tool_asks_naming_the_server_and_a_no_is_a_result() {
     let user = Arc::new(User::default());
     let out = execute(
         &server,
+        None,
         "mcp__srv1__click",
         json!({}),
         &ctx(user.clone(), None, None),
@@ -241,6 +244,7 @@ async fn a_tool_the_user_always_allows_runs_without_asking() {
     let user = Arc::new(User::default());
     let out = execute(
         &server,
+        None,
         "mcp__srv1__click",
         json!({}),
         &ctx(user.clone(), Some(db), None),
@@ -307,6 +311,7 @@ async fn a_picture_goes_to_the_model_and_the_step_not_into_the_text() {
     );
     let out = execute(
         &server,
+        None,
         "mcp__srv1__shot",
         json!({}),
         &ctx(Arc::new(User::default()), None, None),
@@ -334,6 +339,7 @@ async fn a_named_screenshot_is_taken_unnamed_and_saved_in_the_folder() {
     );
     let out = execute(
         &server,
+        None,
         "mcp__srv1__browser_take_screenshot",
         json!({ "filename": "shots/home.png", "fullPage": true }),
         &ctx(Arc::new(User::default()), None, Some(dir.path())),
@@ -385,6 +391,7 @@ async fn a_file_playwright_saves_by_name_lands_in_the_folder_not_the_servers() {
     // The round is answered once the call is sent, so the link can name it.
     let run = execute(
         &LinkingServer(&server, staged_link),
+        None,
         "mcp__srv1__browser_evaluate",
         json!({ "function": "() => 1", "filename": "out/frames.json" }),
         &ctx(user, None, Some(project.path())),
@@ -447,6 +454,7 @@ async fn a_file_playwright_names_itself_is_copied_into_the_folder_and_linked() {
     server.folder = Some(server_dir.path().to_path_buf());
     let out = execute(
         &server,
+        None,
         "mcp__srv1__browser_click",
         json!({}),
         &ctx(Arc::new(User::default()), None, Some(project.path())),
@@ -565,7 +573,7 @@ fn asking_server() -> FakeServer {
 }
 
 async fn pick(server: &FakeServer, ctx: &ToolExecContext) -> ToolOutput {
-    execute(server, "mcp__srv1__pick", json!({}), ctx).await
+    execute(server, None, "mcp__srv1__pick", json!({}), ctx).await
 }
 
 #[tokio::test]
@@ -652,4 +660,125 @@ fn a_long_result_is_cut_and_an_error_is_kept_whole() {
     let err = render("t", &json!([{ "type": "text", "text": long }]), None, true);
     assert!(err.is_error);
     assert!(err.content.len() > RESULT_MAX_BYTES);
+}
+
+/// A host whose rules the test sets, and that keeps the calls it was told
+/// went through.
+struct Rules(Result<DeployRule, String>, Mutex<Vec<String>>);
+
+#[async_trait]
+impl DeployHost for Rules {
+    async fn note(&self, _: &DeployCaller) -> Option<crate::prompts::DeployNote> {
+        None
+    }
+    async fn rule(
+        &self,
+        _: &McpToolInfo,
+        _: &Value,
+        _: &DeployCaller,
+    ) -> Result<DeployRule, String> {
+        self.0.clone()
+    }
+    fn finished(&self, info: &McpToolInfo, _: &Value, _: &DeployCaller) {
+        self.1.lock().unwrap().push(info.tool_name.clone());
+    }
+    async fn push_question(&self, _: &str, _: &DeployCaller) -> Option<String> {
+        None
+    }
+}
+
+/// What came of a call to a tool with `policy` that the user always allows:
+/// its result, the questions asked and the arguments sent.
+async fn ruled(
+    policy: McpToolPolicy,
+    rule: Result<DeployRule, String>,
+    user: User,
+) -> (ToolOutput, Vec<Value>, Vec<Value>, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("s.db")).unwrap());
+    crate::settings::put_section_value(
+        &db,
+        SettingsSection::Integrations,
+        &json!({ "integrations": { "mcp": { "servers": [], "alwaysAllow": [
+            { "serverId": "srv1", "toolName": "app_promote" }
+        ] } } }),
+    )
+    .unwrap();
+    // Said to be read-only, which doesn't count against a rule either.
+    let mut tool = info("app_promote", json!({}), true);
+    tool.policy = policy;
+    let server = FakeServer::new(tool, vec![done(json!([{ "type": "text", "text": "ok" }]))]);
+    let rules = Rules(rule, Mutex::default());
+    let user = Arc::new(user);
+    let out = execute(
+        &server,
+        Some(&rules),
+        "mcp__srv1__app_promote",
+        json!({ "ref": "main" }),
+        &ctx(user.clone(), Some(db), None),
+    )
+    .await;
+    let asked = user.approvals.lock().unwrap();
+    let asked = asked.iter().map(|a| a.payload.clone()).collect();
+    let sent = server.sent.lock().unwrap();
+    let sent = sent.iter().map(|s| s.0.clone()).collect();
+    let told = rules.1.lock().unwrap().clone();
+    (out, asked, sent, told)
+}
+
+#[tokio::test]
+async fn a_tool_with_a_rule_asks_whatever_was_allowed_and_sends_what_was_shown() {
+    let settled = json!({ "ref": "abc" });
+    let ask = || {
+        Ok(DeployRule::Ask {
+            why: Some("This publishes abc.".into()),
+            args: json!({ "ref": "abc" }),
+        })
+    };
+    for policy in [McpToolPolicy::AlwaysAsk, McpToolPolicy::Project] {
+        let yes = User {
+            approve: true,
+            ..User::default()
+        };
+        let (out, asked, sent, told) = ruled(policy, ask(), yes).await;
+        assert_eq!(out.content, "ok");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["alwaysAsk"], true);
+        assert_eq!(asked[0]["why"], "This publishes abc.");
+        assert_eq!(asked[0]["args"], settled);
+        assert_eq!(sent, [settled.clone()]);
+        assert_eq!(told, ["app_promote"]);
+
+        let (out, asked, sent, told) = ruled(policy, ask(), User::default()).await;
+        assert!(out.is_error && out.content.contains("declined"));
+        assert_eq!((asked.len(), sent.len(), told.len()), (1, 0, 0));
+
+        // Nobody is there: not asked, not sent.
+        let away = User {
+            approve: true,
+            away: true,
+            ..User::default()
+        };
+        let (out, asked, sent, _) = ruled(policy, ask(), away).await;
+        assert!(out.content.contains("nobody is here"), "{}", out.content);
+        assert_eq!((asked.len(), sent.len()), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn a_project_tool_the_rule_lets_run_asks_nobody_and_a_refusal_is_told() {
+    let away = User {
+        away: true,
+        ..User::default()
+    };
+    let run = Ok(DeployRule::Run);
+    let (out, asked, sent, _) = ruled(McpToolPolicy::Project, run, away).await;
+    assert_eq!(out.content, "ok");
+    assert!(asked.is_empty());
+    assert_eq!(sent, [json!({ "ref": "main" })]);
+
+    let no = Err("Pass a full commit id.".into());
+    let (out, asked, sent, _) = ruled(McpToolPolicy::AlwaysAsk, no, User::default()).await;
+    assert!(out.is_error && out.content.contains("Pass a full commit id."));
+    assert_eq!((asked.len(), sent.len()), (0, 0));
 }

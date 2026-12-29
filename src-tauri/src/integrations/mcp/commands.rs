@@ -6,7 +6,7 @@
 //! only place the two worlds meet.
 
 use haruspex_core::tools::mcp::elicit::{self, McpQuestionStep};
-use haruspex_core::tools::mcp::saved;
+use haruspex_core::tools::mcp::{saved, McpToolBridge};
 use haruspex_services::app_toolchest::{detect::AppToolchestProbe, AppToolchestStatus};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -124,7 +124,7 @@ pub async fn mcp_list_tools(
     // The server's name, for a core turn's approval prompt and its tools'
     // descriptions.
     bridge.set_server_tools(&id, label.as_deref(), &tools);
-    Ok(tools)
+    Ok(bridge.without_hidden(&id, tools))
 }
 
 /// One `tools/call` round trip.
@@ -136,8 +136,10 @@ pub async fn mcp_list_tools(
 /// `can_ask` says somebody is there to answer; without it a server isn't told
 /// it may ask.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mcp_call_tool(
     supervisor: State<'_, McpSupervisor>,
+    bridge: State<'_, std::sync::Arc<super::core_bridge::SupervisorMcpBridge>>,
     id: String,
     name: String,
     arguments: Option<serde_json::Map<String, Value>>,
@@ -145,6 +147,10 @@ pub async fn mcp_call_tool(
     request_state: Option<String>,
     can_ask: Option<bool>,
 ) -> Result<McpCallOutcome, String> {
+    // Its catalog entry has rules for its tools, which core keeps.
+    if bridge.runs_in_core(&format!("mcp__{id}__{name}")) {
+        return Err("This server's tools run in a turn only.".into());
+    }
     let can_ask = can_ask.unwrap_or(false);
     supervisor
         .call_tool(

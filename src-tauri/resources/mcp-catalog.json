@@ -746,23 +746,26 @@
         "defaultUrl": "http://localhost:8080"
       },
       "defaultTools": [
-        "apps_list",
-        "app_status",
-        "app_sync_status",
-        "app_logs",
-        "app_backups",
-        "app_promotions",
-        "job_status",
-        "templates_list",
-        "template_guide",
-        "preview_url",
-        "preview_console",
-        "preview_screenshot",
-        "pb_collections",
-        "pb_records",
-        "pb_migrations",
-        "pb_migration_example",
-        "db_query"
+        "app_promote",
+        "app_rollback",
+        "app_restart",
+        "app_backup",
+        "job_cancel"
+      ],
+      "readOnlyToolsOn": true,
+      "hiddenTools": [
+        "apps_create",
+        "app_connect"
+      ],
+      "alwaysAskTools": [
+        "app_promote",
+        "app_rollback",
+        "app_exec"
+      ],
+      "projectTools": [
+        "app_restart",
+        "app_backup",
+        "job_cancel"
       ],
       "provenance": {
         "maintainer": "App Toolchest",

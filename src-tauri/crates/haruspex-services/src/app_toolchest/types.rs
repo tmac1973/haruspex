@@ -109,6 +109,15 @@ pub struct AppStatus {
     pub live_commit: Option<String>,
 }
 
+impl AppStatus {
+    /// Whether a change to the preview's data may reach a live site.
+    pub fn shares_live_data(&self) -> bool {
+        self.backend.as_deref() != Some("none")
+            && self.split_data != Some(true)
+            && self.live_commit.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSyncStatus {
@@ -122,6 +131,21 @@ pub struct AppSyncStatus {
     pub preview_commit: Option<String>,
     #[serde(default)]
     pub hint: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppPromotions {
+    pub promotions: Vec<Promotion>,
+}
+
+/// A version that was published, or failed to be.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Promotion {
+    pub id: i64,
+    pub commit: String,
+    /// `live`, `superseded` (it can be put back), `failed`, or another.
+    #[serde(default)]
+    pub status: Word,
 }
 
 /// A background job as `job_status` reports it.

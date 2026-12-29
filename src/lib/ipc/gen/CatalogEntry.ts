@@ -21,7 +21,25 @@ icon?: string, acquisition: Acquisition, command: CommandSpec,
  * wrecks tool selection on the 9B tier, and this is the tested answer to
  * "which of these actually earn their schema".
  */
-defaultTools: Array<string>, setup: Array<SetupStep>, 
+defaultTools: Array<string>, 
+/**
+ * Every tool the server marks read-only starts on too, so that one a
+ * newer server adds works without a new catalog.
+ */
+readOnlyToolsOn?: boolean, 
+/**
+ * Tools no model is offered, or may call by name.
+ */
+hiddenTools?: Array<string>, 
+/**
+ * Tools asked about every time, whatever the user allowed before.
+ */
+alwaysAskTools?: Array<string>, 
+/**
+ * Tools that run without a question on the app the project deploys to,
+ * and are asked about every time elsewhere.
+ */
+projectTools?: Array<string>, setup: Array<SetupStep>, 
 /**
  * Present only for companion-app entries: a third-party application this
  * server bridges to, which the user installs and runs themselves.

@@ -20,10 +20,13 @@ use crate::code::subtasks::SubtaskManager;
 use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::prompts::{build_code_system_prompt, push_spoken_hint, spoken_hint, CodePromptContext};
+use crate::prompts::{
+    build_code_system_prompt, push_spoken_hint, spoken_hint, CodePromptContext, DeployNote,
+};
 use crate::settings::get_section_value;
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
 use crate::sync_util::LockExt;
+use crate::tools::deploy::DeployCaller;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL};
 use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
@@ -1045,7 +1048,15 @@ impl CodeTurnService {
         };
         keeper.started();
 
+        let caller = DeployCaller::new(&sid, req.user_id.as_deref(), Some(&repo_path));
+        let deploy = core.tools.deploy_host();
+        let user_db = scope.db.clone();
         tokio::spawn(async move {
+            if let Some(deploy) = deploy {
+                if let Some(note) = deploy.note(&caller).await {
+                    tell_deploy(&core, &user_db, &note, &caller, &mut cfg, &mut messages);
+                }
+            }
             // What the turn had added when it ended is in its transcript,
             // however it ended.
             let result = core
@@ -1082,6 +1093,48 @@ impl CodeTurnService {
             session_id: req.session_id,
             turn_id,
         })
+    }
+}
+
+/// Tell a turn of the app its project deploys to, and give it that server's
+/// tools, also when the session has a server list of its own without it.
+fn tell_deploy(
+    core: &HaruspexCore,
+    user_db: &crate::db::UserDb,
+    note: &DeployNote,
+    caller: &DeployCaller,
+    cfg: &mut AgentTurnConfig,
+    messages: &mut [ChatMessage],
+) {
+    let mut say = crate::prompts::code::deploy_note(note);
+    let mine = McpTurnScope::Code {
+        servers: Some(vec![note.server_id.clone()]),
+        read_only: cfg.read_only,
+    };
+    let bridge = core.tools.mcp_bridge();
+    let tools = turn_mcp_tools(
+        &core.db,
+        bridge.as_deref(),
+        &mine,
+        caller.user_id.as_deref(),
+        user_db,
+    );
+    let on = cfg.mcp_allowlist.get_or_insert_with(Default::default);
+    let known = tools.iter().any(|t| on.contains(t));
+    if !known && cfg.defer_tools == Some(true) {
+        let families = crate::agent::deferred::held_back_mcp_families(&core.tools, &tools);
+        if let Some(line) = crate::prompts::deferred_families_line(&families) {
+            say.push_str("\n\n");
+            say.push_str(&line);
+        }
+    }
+    on.extend(tools);
+    if let Some(system) = messages.first_mut() {
+        // After the opening: what a spoken reply is told stays at the end.
+        let text = system.text().to_string();
+        let (opening, rest) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let whole = [opening, &say, rest].join("\n\n");
+        *system = ChatMessage::system(whole.trim_end().to_string());
     }
 }
 

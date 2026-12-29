@@ -53,7 +53,8 @@ async function routeMcpApproval(
 	const serverId = str(inner, 'serverId', 'mcp');
 	const serverLabel = str(inner, 'serverLabel', serverId);
 	const toolName = str(inner, 'toolName', str(payload, 'title', 'tool'));
-	if (isAlwaysAllowed(serverId, toolName)) return 'approved';
+	const alwaysAsk = inner.alwaysAsk === true;
+	if (!alwaysAsk && isAlwaysAllowed(serverId, toolName)) return 'approved';
 	const choice = await askMcpApproval(
 		{
 			serverId,
@@ -62,12 +63,15 @@ async function routeMcpApproval(
 			description: str(payload, 'detail') || null,
 			annotations: null,
 			args: record(inner.args),
+			alwaysAsk,
+			why: str(inner, 'why') || null,
 			sessionId
 		},
 		signal
 	);
 	if (choice === 'allow_always') {
-		rememberAlwaysAllow(serverId, toolName);
+		// Another window's older dialog may still offer it: this once, then.
+		if (!alwaysAsk) rememberAlwaysAllow(serverId, toolName);
 		return 'approved';
 	}
 	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied MCP tool' } };
