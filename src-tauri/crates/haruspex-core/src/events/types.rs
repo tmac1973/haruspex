@@ -180,6 +180,18 @@ pub enum CoreEvent {
         event: crate::db::types::PrEvent,
         row: crate::db::CodeSessionPr,
     },
+    /// An App Toolchest app is being made for a project (`deploy_provision_start`):
+    /// the operation moved to `step`, or its job moved on. How it ended is
+    /// the call's own answer.
+    DeployProgress {
+        /// The operation's id, the caller's.
+        id: String,
+        app: String,
+        step: DeployStep,
+        /// What the server's job is doing, in its own word.
+        #[ts(optional = nullable)]
+        detail: Option<String>,
+    },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.
     MemoryChanged {},
@@ -219,6 +231,23 @@ pub enum CoreEvent {
         #[ts(type = "number")]
         last_seq: u64,
     },
+}
+
+/// The steps of making an app for a project, in order.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DeployStep {
+    /// Asking App Toolchest for the app.
+    Create,
+    /// Its job setting the app up.
+    Wait,
+    /// Getting git access.
+    Connect,
+    /// Cloning the app, or adding it to the project's repository as a remote.
+    Repository,
+    /// Remembering which app the project deploys to.
+    Save,
 }
 
 /// What a Code subtask's card shows that its own events don't.

@@ -35,6 +35,10 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnOutcome};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::app_toolchest::provision::{
+    DeployOperationArgs, DeployProvisionArgs, DeployProvisioned,
+};
+use haruspex_services::app_toolchest::targets::{DeployChanged, DeploySessionArgs};
 use haruspex_services::backup::drive::{DriveAccount, Probe as DriveProbe};
 use haruspex_services::backup::s3::Probe as S3Probe;
 use haruspex_services::backup::sftp::Probe as SftpProbe;
@@ -1791,6 +1795,12 @@ typed_commands! {
     db_truncate_messages(DbTruncateMessagesArgs) -> ();
     code_session_list() -> Vec<CodeSessionSummary>;
     code_project_create(CodeProjectCreateArgs) -> CodeProjectMade;
+    deploy_target_get(DeploySessionArgs) -> Option<haruspex_core::db::DeployTarget>;
+    deploy_provision_start(DeployProvisionArgs) -> DeployProvisioned;
+    deploy_provision_retry(DeployOperationArgs) -> DeployProvisioned;
+    deploy_provision_cancel(DeployOperationArgs) -> ();
+    deploy_reconnect(DeploySessionArgs) -> DeployChanged;
+    deploy_target_forget(DeploySessionArgs) -> DeployChanged;
     code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;
     code_session_load(CodeSessionIdArgs) -> CodeSessionRow;
     code_session_save(CodeSessionSaveArgs) -> CodeSessionSaved;

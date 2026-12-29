@@ -37,6 +37,7 @@ pub const USER_TABLES: &[&str] = &[
     "conversation_audio",
     "conversation_images",
     "conversations",
+    "deploy_targets",
     "email_requests",
     "github_request_cursors",
     "github_requests",

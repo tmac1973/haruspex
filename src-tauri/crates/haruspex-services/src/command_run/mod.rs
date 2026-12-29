@@ -21,6 +21,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 
+/// Where a project in a WSL distro keeps its App Toolchest credential, under
+/// the user's home. Here and not in `app_toolchest`, which uses this module.
+pub const APP_TOOLCHEST_WSL_DIR: &str = ".config/haruspex/app-toolchest";
+
 /// Default per-command wall-clock timeout when the caller passes none.
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 /// Hard upper bound on a single command's timeout.
@@ -792,6 +796,14 @@ pub fn protected_targets(
         "source tree",
         false,
     );
+
+    // Where a project in a WSL distro keeps its App Toolchest credential
+    // (`app_toolchest::credentials`). Without the home folder in front, it
+    // matches however a command spells that: in full, `~` or `$HOME`.
+    paths.push(ProtectedPath {
+        path: format!("{}/", APP_TOOLCHEST_WSL_DIR),
+        label: "App Toolchest credentials".into(),
+    });
 
     let mut ports = vec![
         ProtectedPort {

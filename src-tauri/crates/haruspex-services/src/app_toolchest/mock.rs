@@ -1,7 +1,8 @@
 //! An App Toolchest for the tests: its MCP endpoint, with canned answers.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -18,6 +19,8 @@ pub struct Mock {
     pub jobs: bool,
     /// Whether calls are let through; connecting always is.
     pub signed_in: bool,
+    /// Makes apps and serves their git repositories, for the deploy tests.
+    pub apps: Option<Arc<Apps>>,
 }
 
 impl Default for Mock {
@@ -26,6 +29,7 @@ impl Default for Mock {
             can_create: true,
             jobs: true,
             signed_in: true,
+            apps: None,
         }
     }
 }
@@ -45,6 +49,10 @@ pub async fn connected(mock: Mock) -> (McpSupervisor, Running) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     let polls = Arc::new(AtomicUsize::new(0));
+    let apps = mock.apps.clone();
+    if let Some(apps) = &apps {
+        *apps.base.lock().unwrap() = format!("http://{}", listener.local_addr().unwrap());
+    }
     let app = axum::Router::new().route(
         "/mcp",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
@@ -52,6 +60,15 @@ pub async fn connected(mock: Mock) -> (McpSupervisor, Running) {
             async move { answer(&mock, &polls, &body) }
         }),
     );
+    let app = app.fallback(move |req: axum::extract::Request| {
+        let apps = apps.clone();
+        async move {
+            match apps {
+                Some(apps) => apps.git(req).await,
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
@@ -102,6 +119,12 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
             .into_response(),
         Some("tools/call") => {
             let args = &body["params"]["arguments"];
+            if let Some(apps) = &mock.apps {
+                if apps.drop_poll.load(Ordering::SeqCst) && body["params"]["name"] == "job_status" {
+                    apps.drop_poll.store(false, Ordering::SeqCst);
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+            }
             match tool(mock, polls, body["params"]["name"].as_str().unwrap(), args) {
                 Ok(v) => ok(json!({"content": [{"type": "text", "text": v.to_string()}]})),
                 Err(e) => ok(json!({
@@ -119,6 +142,9 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
 }
 
 fn tool(mock: &Mock, polls: &AtomicUsize, name: &str, args: &Value) -> Result<Value, String> {
+    if let Some(apps) = &mock.apps {
+        return apps.tool(name, args);
+    }
     Ok(match name {
         "apps_list" => json!({
             "canCreateApps": mock.can_create,
@@ -161,4 +187,233 @@ fn tool(mock: &Mock, polls: &AtomicUsize, name: &str, args: &Value) -> Result<Va
         "app_promote" => return Err("Nothing to promote.".into()),
         other => return Err(format!("no tool {other}")),
     })
+}
+
+/// The apps of a mock that makes them: each a bare repository, reached over
+/// HTTP with the tokens `app_connect` gave out.
+pub struct Apps {
+    dir: tempfile::TempDir,
+    base: Mutex<String>,
+    tokens: Mutex<HashMap<String, Vec<String>>>,
+    /// Tools that fail the next time they are called.
+    fail: Mutex<Vec<&'static str>>,
+    /// The app whose job is still going, until it is cancelled.
+    held: Mutex<Option<String>>,
+    hold: AtomicBool,
+    /// Whether the next creation's job ends in an error.
+    fail_job: AtomicBool,
+    /// Whether the next `job_status` gets no answer from App Toolchest.
+    pub drop_poll: AtomicBool,
+    job: Mutex<Value>,
+    pub calls: Mutex<Vec<String>>,
+}
+
+impl Apps {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            dir: tempfile::tempdir().unwrap(),
+            base: Mutex::default(),
+            tokens: Mutex::default(),
+            fail: Mutex::default(),
+            held: Mutex::default(),
+            hold: AtomicBool::new(false),
+            fail_job: AtomicBool::new(false),
+            drop_poll: AtomicBool::new(false),
+            job: Mutex::default(),
+            calls: Mutex::default(),
+        })
+    }
+
+    pub fn fail_next(&self, tool: &'static str) {
+        self.fail.lock().unwrap().push(tool);
+    }
+
+    /// The next creation's job ends in an error.
+    pub fn fail_next_job(&self) {
+        self.fail_job.store(true, Ordering::SeqCst);
+    }
+
+    /// The next creation's job goes on until it is cancelled.
+    pub fn hold_next_job(&self) {
+        self.hold.store(true, Ordering::SeqCst);
+    }
+
+    pub fn git_url(&self, app: &str) -> String {
+        format!("{}/git/{app}.git", self.base.lock().unwrap())
+    }
+
+    pub fn tokens(&self, app: &str) -> Vec<String> {
+        self.tokens
+            .lock()
+            .unwrap()
+            .get(app)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Revoke every token of `app`, as App Toolchest's Connections page does.
+    pub fn revoke_all(&self, app: &str) {
+        self.tokens.lock().unwrap().remove(app);
+    }
+
+    /// How often `tool` was called.
+    pub fn called(&self, tool: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == tool)
+            .count()
+    }
+
+    pub fn repo(&self, app: &str) -> std::path::PathBuf {
+        self.dir.path().join(format!("{app}.git"))
+    }
+
+    fn make(&self, app: &str, empty: bool) {
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(ok.status.success(), "{ok:?}");
+        };
+        let bare = self.repo(app);
+        std::fs::create_dir(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        git(&bare, &["config", "http.receivepack", "true"]);
+        if !empty {
+            let work = tempfile::tempdir().unwrap();
+            git(work.path(), &["init", "-q", "-b", "main"]);
+            std::fs::write(work.path().join("AGENTS.md"), "rules\n").unwrap();
+            git(work.path(), &["add", "."]);
+            git(work.path(), &["commit", "-q", "-m", "starter"]);
+            git(work.path(), &["push", "-q", bare.to_str().unwrap(), "main"]);
+        }
+    }
+
+    fn tool(&self, name: &str, args: &Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(name.to_string());
+        {
+            let mut fail = self.fail.lock().unwrap();
+            if let Some(at) = fail.iter().position(|t| *t == name) {
+                fail.remove(at);
+                return Err(format!("{name} went wrong"));
+            }
+        }
+        let app = args["app"].as_str().unwrap_or_default().to_string();
+        let ended = |status: &str, error: Value| {
+            json!({"job_id": "j", "type": "create", "status": status, "step": "build",
+                "result": null, "error": error})
+        };
+        Ok(match name {
+            "apps_create" => {
+                let app = args["name"].as_str().unwrap().to_string();
+                if self.repo(&app).exists() {
+                    return Err(format!("The name {app} is taken."));
+                }
+                *self.job.lock().unwrap() = if self.fail_job.swap(false, Ordering::SeqCst) {
+                    ended("failed", json!("The build failed."))
+                } else if self.hold.swap(false, Ordering::SeqCst) {
+                    *self.held.lock().unwrap() = Some(app);
+                    ended("running", Value::Null)
+                } else {
+                    self.make(&app, args["empty"] == true);
+                    ended("succeeded", Value::Null)
+                };
+                json!({"job_id": "j", "status": "queued"})
+            }
+            "job_status" => self.job.lock().unwrap().clone(),
+            "job_cancel" => {
+                self.held.lock().unwrap().take().ok_or("It ended.")?;
+                *self.job.lock().unwrap() = ended("cancelled", Value::Null);
+                ended("running", Value::Null)
+            }
+            "app_connect" => {
+                if !self.repo(&app).exists() {
+                    return Err(format!("No app {app}."));
+                }
+                let token = format!("tok-{app}-{}", uuid::Uuid::new_v4());
+                let mut all = self.tokens.lock().unwrap();
+                let tokens = all.entry(app.clone()).or_default();
+                if args["replace"] == true {
+                    tokens.clear();
+                }
+                tokens.push(token.clone());
+                json!({"app": app, "git_url": self.git_url(&app), "username": "toolchest",
+                    "token": token})
+            }
+            "app_status" => json!({"app": app, "status": "running",
+                "previewUrl": format!("http://{app}-preview.localhost"),
+                "liveUrl": format!("http://{app}.localhost")}),
+            other => return Err(format!("no tool {other}")),
+        })
+    }
+
+    /// `git http-backend`, let in with one of the app's tokens.
+    async fn git(&self, req: axum::extract::Request) -> Response {
+        use base64::Engine;
+        use tokio::io::AsyncWriteExt;
+        let (parts, body) = req.into_parts();
+        let path = parts.uri.path().to_string();
+        let app = path
+            .strip_prefix("/git/")
+            .and_then(|p| p.split_once(".git/"))
+            .map(|(app, _)| app.to_string())
+            .unwrap_or_default();
+        let header = |name: &str| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let let_in = self.tokens(&app).iter().any(|t| {
+            let basic = base64::engine::general_purpose::STANDARD.encode(format!("toolchest:{t}"));
+            header("authorization") == format!("Basic {basic}")
+        });
+        if !let_in {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, r#"Basic realm="toolchest""#)],
+            )
+                .into_response();
+        }
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let mut child = tokio::process::Command::new("git")
+            .arg("http-backend")
+            .env("GIT_PROJECT_ROOT", self.dir.path())
+            .env("GIT_HTTP_EXPORT_ALL", "1")
+            .env("REMOTE_USER", "toolchest")
+            .env("REQUEST_METHOD", parts.method.as_str())
+            .env("PATH_INFO", path.trim_start_matches("/git"))
+            .env("QUERY_STRING", parts.uri.query().unwrap_or_default())
+            .env("CONTENT_TYPE", header("content-type"))
+            .env("CONTENT_LENGTH", body.len().to_string())
+            .env("HTTP_CONTENT_ENCODING", header("content-encoding"))
+            .env("GIT_PROTOCOL", header("git-protocol"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(&body).await;
+        drop(stdin);
+        let out = child.wait_with_output().await.unwrap().stdout;
+        let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let mut response = Response::builder();
+        for line in String::from_utf8_lossy(&out[..split]).lines() {
+            let (name, value) = line.split_once(": ").unwrap();
+            response = match name {
+                "Status" => response.status(value[..3].parse::<u16>().unwrap()),
+                _ => response.header(name, value),
+            };
+        }
+        response
+            .body(axum::body::Body::from(out[split + 4..].to_vec()))
+            .unwrap()
+    }
 }

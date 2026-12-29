@@ -33,6 +33,8 @@ use haruspex_core::models::DownloadProgress;
 use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
+use crate::app_toolchest::provision;
+use crate::app_toolchest::targets::{self, Deploy};
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
@@ -721,11 +723,23 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // New project in the New session dialog. Core has checked its folder
     // (`folder_arg`).
     ("code_project_create", HostRpcAccess::Drive),
+    // The App Toolchest app a project deploys to: making one, new git access
+    // to it, and forgetting it.
+    ("deploy_target_get", HostRpcAccess::Read),
+    ("deploy_provision_start", HostRpcAccess::Drive),
+    ("deploy_provision_retry", HostRpcAccess::Drive),
+    ("deploy_provision_cancel", HostRpcAccess::Drive),
+    ("deploy_reconnect", HostRpcAccess::Drive),
+    ("deploy_target_forget", HostRpcAccess::Drive),
 ];
 
 /// The argument of `cmd` that names a folder ([`HostRpc::folder_arg`]).
 fn folder_arg(cmd: &str) -> Option<&'static str> {
-    (cmd == "code_project_create").then_some("parent")
+    match cmd {
+        "code_project_create" => Some("parent"),
+        "deploy_provision_start" => Some("folder"),
+        _ => None,
+    }
 }
 
 impl HostRpc for EnvHostRpc {
@@ -751,6 +765,16 @@ fn checked_folder(caller: &HostRpcCaller) -> Result<String, String> {
         .as_ref()
         .map(|f| f.to_string_lossy().into_owned())
         .ok_or_else(|| "That folder wasn't checked.".to_string())
+}
+
+/// What the deploy commands run over, for `caller`.
+fn deploy(env: &dyn HostRpcEnv, caller: &HostRpcCaller) -> Result<Deploy, String> {
+    Ok(Deploy {
+        scopes: env.scopes().clone(),
+        mcp: env.mcp().clone(),
+        data_dir: env.data_dir()?,
+        user: caller.user_id.clone(),
+    })
 }
 
 /// What the PR commands run over, where PRs are watched.
@@ -927,6 +951,13 @@ const INSTANCE_CHANGES: &[&str] = &[
     // connection it is about is the admins'.
     "app_toolchest_probe",
     "app_toolchest_status",
+    // Its apps are made, and their git access given, with that connection.
+    "deploy_target_get",
+    "deploy_provision_start",
+    "deploy_provision_retry",
+    "deploy_provision_cancel",
+    "deploy_reconnect",
+    "deploy_target_forget",
 ];
 
 /// Of [`INSTANCE_CHANGES`], the ones someone who isn't an admin runs on the
@@ -1120,6 +1151,34 @@ async fn call(
                 return Err("A project in WSL can't be made from a browser yet.".into());
             }
             to_json(project::create(&a).await?)
+        }
+        "deploy_target_get" => {
+            let a: targets::DeploySessionArgs = parse(args)?;
+            to_json(targets::get(&deploy(e, &caller)?, &a.session_id).await?)
+        }
+        "deploy_provision_start" => {
+            let mut a: provision::DeployProvisionArgs = parse(args)?;
+            a.folder = checked_folder(&caller)?;
+            if a.wsl_distro.is_some() {
+                return Err("A project in WSL can't be deployed from a browser yet.".into());
+            }
+            to_json(provision::start(&deploy(e, &caller)?, a).await?)
+        }
+        "deploy_provision_retry" => {
+            let a: provision::DeployOperationArgs = parse(args)?;
+            to_json(provision::retry(&deploy(e, &caller)?, &a.id).await?)
+        }
+        "deploy_provision_cancel" => {
+            let a: provision::DeployOperationArgs = parse(args)?;
+            to_json(provision::cancel(&deploy(e, &caller)?, &a.id).await?)
+        }
+        "deploy_reconnect" => {
+            let a: targets::DeploySessionArgs = parse(args)?;
+            to_json(targets::reconnect(&deploy(e, &caller)?, &a.session_id).await?)
+        }
+        "deploy_target_forget" => {
+            let a: targets::DeploySessionArgs = parse(args)?;
+            to_json(targets::forget(&deploy(e, &caller)?, &a.session_id).await?)
         }
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
@@ -1813,6 +1872,7 @@ mod tests {
     fn a_new_projects_folder_is_checked_by_core() {
         assert!(COMMANDS.contains(&("code_project_create", HostRpcAccess::Drive)));
         assert_eq!(folder_arg("code_project_create"), Some("parent"));
+        assert_eq!(folder_arg("deploy_provision_start"), Some("folder"));
         assert_eq!(folder_arg("preview_serve"), None);
         let mut caller = HostRpcCaller::default();
         assert!(checked_folder(&caller).is_err());

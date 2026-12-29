@@ -61,8 +61,9 @@ pub const LOCK_FILE: &str = "server.lock";
 /// What a backup leaves out: what can be fetched or rebuilt (models, MCP
 /// installs, speech voices, the engines, logs and caches), the database's
 /// live files (the copy goes in instead), the secrets file and its key
-/// (secrets go in encrypted, or not at all), earlier backups, a staged
-/// restore ([`staged`]), and the desktop webview's own storage, which it holds
+/// (secrets go in encrypted, or not at all), the projects' git tokens for
+/// App Toolchest (`app_toolchest::credentials`; a restored project connects
+/// again), earlier backups, a staged restore ([`staged`]), and the desktop webview's own storage, which it holds
 /// open while the app runs.
 const LEFT_OUT: &[&str] = &[
     "haruspex.db",
@@ -86,6 +87,7 @@ const LEFT_OUT: &[&str] = &[
     "secrets.bin",
     "secrets.key",
     "secret-keys.json",
+    "app-toolchest",
     "backups",
     "storage",
     "CacheStorage",

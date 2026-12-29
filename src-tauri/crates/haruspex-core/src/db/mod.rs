@@ -1031,6 +1031,24 @@ impl InstanceDb {
                 bound_at TEXT NOT NULL
             );
 
+            -- Which App Toolchest app a repository deploys to
+            -- (deploy_targets::). repo_dir is its shared .git folder, so its
+            -- worktrees have one between them; wsl_distro is '' outside WSL.
+            CREATE TABLE IF NOT EXISTS deploy_targets (
+                id TEXT NOT NULL UNIQUE,
+                repo_dir TEXT NOT NULL,
+                wsl_distro TEXT NOT NULL DEFAULT '',
+                server_id TEXT NOT NULL,
+                app TEXT NOT NULL,
+                template TEXT NOT NULL,
+                git_url TEXT NOT NULL,
+                preview_url TEXT,
+                live_url TEXT,
+                branch TEXT NOT NULL DEFAULT 'main',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (repo_dir, wsl_distro)
+            );
+
             -- Background work a chat or Code session started (tasks::). No
             -- foreign key: an owner is a conversation or a Code session, and
             -- deleting one removes its tasks through the registry.
@@ -1796,6 +1814,7 @@ mod code_notices;
 mod code_session_prs;
 pub mod code_sessions;
 mod conversations;
+mod deploy_targets;
 mod email_requests;
 mod github_requests;
 mod home_cards;
@@ -1832,6 +1851,7 @@ pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
 pub use code_sessions::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
 };
+pub use deploy_targets::DeployTarget;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
 pub use github_requests::{
     GitHubRequestPatch, GitHubRequestPruned, GitHubRequestRow, NewGitHubRequest,
