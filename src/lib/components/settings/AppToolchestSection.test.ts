@@ -1,0 +1,162 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+
+const store = vi.hoisted(() => ({
+	allowed: true,
+	state: 'not_configured',
+	detail: null as string | null,
+	address: null as string | null,
+	byHand: null as { label: string } | null,
+	checkAppToolchest: vi.fn(async () => {}),
+	connectAppToolchest: vi.fn(async () => {}),
+	adoptAppToolchest: vi.fn(async () => {}),
+	disconnectAppToolchest: vi.fn(async () => {}),
+	signInAppToolchest: vi.fn(async () => {}),
+	findAppToolchest: vi.fn()
+}));
+vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
+	...store,
+	mayConnectAppToolchest: () => store.allowed,
+	appToolchest: () => ({
+		state: store.state,
+		detail: store.detail,
+		address: store.address,
+		checking: false
+	}),
+	appToolchestServer: () => (store.address ? { id: 'mcp-1' } : null),
+	defaultAppToolchestUrl: async () => 'http://localhost:8080',
+	handAddedFor: () => store.byHand,
+	isLoopback: (a: string) => a.includes('localhost'),
+	isUnencrypted: (a: string) => a.includes('hub.lan')
+}));
+const openInBrowser = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser }));
+
+import AppToolchestSection from './AppToolchestSection.svelte';
+
+const found = { version: '0.1.0', mcpUrl: 'http://localhost:8080/mcp', otherAddress: null };
+const button = (name: string) => screen.findByRole('button', { name });
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	Object.assign(store, {
+		allowed: true,
+		state: 'not_configured',
+		detail: null,
+		address: null,
+		byHand: null
+	});
+	store.findAppToolchest.mockResolvedValue(found);
+});
+
+function showConnected(
+	state: string,
+	address = 'http://localhost:8080',
+	detail: string | null = null
+) {
+	Object.assign(store, { state, address, detail });
+	render(AppToolchestSection);
+}
+
+describe('AppToolchestSection', () => {
+	it('finds one on this computer when nothing is configured, and connects it', async () => {
+		render(AppToolchestSection);
+		await screen.findByText('App Toolchest 0.1.0 is running here.');
+		expect(store.findAppToolchest).toHaveBeenCalledWith('http://localhost:8080');
+		await fireEvent.click(await button('Connect'));
+		expect(store.connectAppToolchest).toHaveBeenCalledWith(found);
+	});
+
+	it('looks again when opened, for one removed in MCP servers', async () => {
+		render(AppToolchestSection);
+		await screen.findByText('App Toolchest 0.1.0 is running here.');
+		expect(store.checkAppToolchest).toHaveBeenCalled();
+	});
+
+	it('does not call an empty default address an error, but a typed one', async () => {
+		store.findAppToolchest.mockRejectedValue(new Error('Nothing answers at http://hub.lan.'));
+		render(AppToolchestSection);
+		await screen.findByText('Nothing answers there yet.');
+		expect(screen.queryByRole('alert')).toBeNull();
+		await fireEvent.input(screen.getByLabelText('App Toolchest address'), {
+			target: { value: 'hub.lan' }
+		});
+		await fireEvent.click(await button('Find'));
+		expect((await screen.findByRole('alert')).textContent).toContain('Nothing answers at');
+		expect(store.findAppToolchest).toHaveBeenLastCalledWith('hub.lan');
+	});
+
+	it('stops at a server set up for another address', async () => {
+		store.findAppToolchest.mockResolvedValue({ ...found, otherAddress: 'http://hub.lan:8080' });
+		render(AppToolchestSection);
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('set up for http://hub.lan:8080');
+		expect(alert.querySelector('a')?.href).toContain('/lan-access');
+		expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+	});
+
+	it('says that a localhost server takes no sign-in from another computer', async () => {
+		store.findAppToolchest.mockResolvedValue({ ...found, otherAddress: 'http://localhost:8080' });
+		render(AppToolchestSection);
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('only on its own computer');
+		expect(alert.textContent).not.toContain('Enter that');
+	});
+
+	it('offers a server added by hand as it is', async () => {
+		store.byHand = { label: 'my hub' };
+		render(AppToolchestSection);
+		await screen.findByText(/Already in Settings → MCP servers as “my hub”/);
+		await fireEvent.click(await button('Use it'));
+		expect(store.adoptAppToolchest).toHaveBeenCalledWith(store.byHand);
+		expect(store.connectAppToolchest).not.toHaveBeenCalled();
+	});
+
+	it('asks for the sign-in and says what to allow', async () => {
+		showConnected('sign_in');
+		expect(screen.getByRole('status').textContent).toContain('Sign in needed');
+		expect(screen.getByText('Create new apps')).toBeTruthy();
+		await fireEvent.click(await button('Sign in'));
+		expect(store.signInAppToolchest).toHaveBeenCalled();
+	});
+
+	it.each([
+		['offline', 'Offline', 'connection refused'],
+		['too_old', 'Too old', 'Update App Toolchest'],
+		['cannot_create', "Can't create apps", 'Connections page']
+	])('%s says so and can be checked again', async (state, label, text) => {
+		showConnected(state, undefined, state === 'offline' ? 'connection refused' : null);
+		expect(screen.getByRole('status').textContent).toContain(label);
+		expect(screen.getByText(new RegExp(text))).toBeTruthy();
+		store.checkAppToolchest.mockClear();
+		const again = await button('Check again');
+		await waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+		await fireEvent.click(again);
+		expect(store.checkAppToolchest).toHaveBeenCalled();
+	});
+
+	it('a connected one opens and disconnects', async () => {
+		showConnected('ready', 'http://hub.lan:8080');
+		expect(screen.getByRole('status').textContent).toContain('Connected');
+		expect(screen.getByText('Traffic to this server is not encrypted.')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+		await fireEvent.click(await button('Open App Toolchest'));
+		expect(openInBrowser).toHaveBeenCalledWith('http://hub.lan:8080');
+		await fireEvent.click(await button('Disconnect'));
+		expect(store.disconnectAppToolchest).toHaveBeenCalled();
+	});
+
+	it('shows why something failed', async () => {
+		store.connectAppToolchest.mockRejectedValueOnce(new Error('Only an admin can change this'));
+		render(AppToolchestSection);
+		await fireEvent.click(await button('Connect'));
+		expect((await screen.findByRole('alert')).textContent).toContain('Only an admin');
+	});
+
+	it('looks for nothing in a session that may not connect one', () => {
+		store.allowed = false;
+		render(AppToolchestSection);
+		expect(store.findAppToolchest).not.toHaveBeenCalled();
+		expect(screen.queryByRole('textbox')).toBeNull();
+	});
+});

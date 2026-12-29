@@ -19,6 +19,8 @@ export const IPC = {
 	agents_md_save: 'agents_md_save',
 	api_key_references: 'api_key_references',
 	app_protected_targets: 'app_protected_targets',
+	app_toolchest_probe: 'app_toolchest_probe',
+	app_toolchest_status: 'app_toolchest_status',
 	app_update_check: 'app_update_check',
 	app_update_install: 'app_update_install',
 	app_update_package_manager: 'app_update_package_manager',

@@ -7,7 +7,8 @@
  * server ships as a hosted endpoint, a Docker image, or a native Go binary —
  * never as an npm package. Docker is not bundled and is not a supported kind,
  * so without `binary` the flagship catalog entry could not exist. The fourth,
- * `remote`, installs nothing: the service hosts the server.
+ * `remote`, installs nothing: the service hosts the server. `selfHosted`
+ * installs nothing either: the user runs the server.
  */
 export type Acquisition = { "kind": "npm", package: string, 
 /**
@@ -74,4 +75,8 @@ members: Array<string>,
  * for: Gmail, which reads all your mail, and which Settings →
  * Integrations → Email may already cover.
  */
-unticked?: Array<string>, };
+unticked?: Array<string>, } | { "kind": "selfHosted", 
+/**
+ * Where a server set up with its defaults, on this computer, is.
+ */
+defaultUrl: string, };

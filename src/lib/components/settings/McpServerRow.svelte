@@ -12,8 +12,10 @@
 	import { pasteMcpSignIn } from '#lib/stores/mcpBrowserSignIn.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
+	import { APP_TOOLCHEST_ENTRY } from '#lib/stores/appToolchest.svelte.ts';
 	import {
 		cancelMcpSignIn,
+		catalogEntryId,
 		companionWarning,
 		installedDefaultTools,
 		isSignedIn,
@@ -74,7 +76,12 @@
 	let showLogs = $state(false);
 
 	/** An admin of a server with users, who decides who else may use it. */
-	const sharing = $derived(isAdminSession() && sessionUserId() !== null);
+	const sharing = $derived(
+		isAdminSession() &&
+			sessionUserId() !== null &&
+			// Its sign-in can create and publish apps, so it stays the admins'.
+			catalogEntryId(config) !== APP_TOOLCHEST_ENTRY
+	);
 	const runtime = $derived(mcpState(config.id));
 	const running = $derived(runtime.status.type === 'Ready');
 	const failed = $derived(runtime.status.type === 'Error');

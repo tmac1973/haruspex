@@ -1100,11 +1100,16 @@ async fn revoke(
 }
 
 /// The `revocation_endpoint` from authorization-server metadata, when it is
-/// an https URL. A plain-http one would send tokens in the clear.
+/// an https URL, or on this computer, as App Toolchest's is. Any other
+/// plain-http one would send tokens in the clear.
 fn revocation_endpoint(fields: &HashMap<String, serde_json::Value>) -> Option<String> {
     let endpoint = fields.get("revocation_endpoint")?.as_str()?;
     let parsed = url::Url::parse(endpoint).ok()?;
-    (parsed.scheme() == "https").then(|| endpoint.to_string())
+    let on_this_computer = parsed.scheme() == "http"
+        && parsed
+            .host_str()
+            .is_some_and(crate::net_util::is_loopback_host);
+    (parsed.scheme() == "https" || on_this_computer).then(|| endpoint.to_string())
 }
 
 /// Whether a refused connection would work after a sign-in.
@@ -1368,6 +1373,10 @@ mod tests {
             Some("https://mcp.notion.com/token")
         );
         assert_eq!(revocation_endpoint(&fields("http://x.test/revoke")), None);
+        assert_eq!(
+            revocation_endpoint(&fields("http://localhost:8080/revoke")).as_deref(),
+            Some("http://localhost:8080/revoke")
+        );
         assert_eq!(revocation_endpoint(&fields("not a url")), None);
         assert_eq!(revocation_endpoint(&HashMap::new()), None);
     }
@@ -1520,8 +1529,7 @@ mod tests {
 
     /// A loopback authorization server for `still_refreshes`: it publishes
     /// metadata and answers a refresh with new tokens or `invalid_grant`.
-    /// Returns the MCP URL. (Revoking the fresh tokens isn't covered: it
-    /// goes only to an https endpoint, which a loopback test can't serve.)
+    /// Returns the MCP URL. It publishes no revocation endpoint.
     async fn fake_auth_server(refreshes: bool) -> String {
         use axum::routing::{get, post};
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

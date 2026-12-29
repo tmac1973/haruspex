@@ -68,6 +68,7 @@ export const GROUPS = [
 			'code-subtasks',
 			'code-prs',
 			'code-windows',
+			'app-toolchest',
 			'helpers',
 			'web-preview',
 			'shell'

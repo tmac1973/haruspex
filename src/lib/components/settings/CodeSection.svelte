@@ -17,6 +17,7 @@
 	import type { AgentPowershell } from '#lib/ipc/gen/AgentPowershell.ts';
 	import { onMount } from 'svelte';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import AppToolchestSection from '#lib/components/settings/AppToolchestSection.svelte';
 	import ProjectsFolderSetting from '#lib/components/settings/ProjectsFolderSetting.svelte';
 	import HelpersSection from '#lib/components/settings/HelpersSection.svelte';
 
@@ -82,6 +83,10 @@
 </script>
 
 <ProjectsFolderSetting />
+
+<InstanceOnly>
+	<AppToolchestSection />
+</InstanceOnly>
 
 <InstanceOnly>
 	<section class="settings-section">

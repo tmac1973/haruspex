@@ -38,7 +38,8 @@ pub struct Catalog {
 /// server ships as a hosted endpoint, a Docker image, or a native Go binary —
 /// never as an npm package. Docker is not bundled and is not a supported kind,
 /// so without `binary` the flagship catalog entry could not exist. The fourth,
-/// `remote`, installs nothing: the service hosts the server.
+/// `remote`, installs nothing: the service hosts the server. `selfHosted`
+/// installs nothing either: the user runs the server.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -120,6 +121,15 @@ pub enum Acquisition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         unticked: Option<Vec<String>>,
+    },
+    /// A server the user runs themselves, so it has no fixed address, and on
+    /// their own network it may be plain http. Its card opens the settings
+    /// that find and connect it (`app_toolchest`), which add a remote server
+    /// that keeps this entry's id.
+    #[serde(rename_all = "camelCase")]
+    SelfHosted {
+        /// Where a server set up with its defaults, on this computer, is.
+        default_url: String,
     },
 }
 
@@ -333,7 +343,9 @@ impl Acquisition {
             | Acquisition::Pypi { version, .. }
             | Acquisition::Binary { version, .. } => version,
             // The service runs whatever version it runs.
-            Acquisition::Remote { .. } | Acquisition::Suite { .. } => "",
+            Acquisition::Remote { .. }
+            | Acquisition::Suite { .. }
+            | Acquisition::SelfHosted { .. } => "",
         }
     }
 }
@@ -531,6 +543,11 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
             Acquisition::Suite { members, unticked } => {
                 validate_suite(catalog, entry, members, unticked.as_deref().unwrap_or(&[]))?
             }
+            Acquisition::SelfHosted { default_url } => {
+                super::http::validate_url(default_url)
+                    .map_err(|e| format!("entry {}: {e}", entry.id))?;
+                validate_nothing_installed(entry)?;
+            }
             _ => {}
         }
         if let Some(next) = &entry.replaced_by {
@@ -647,6 +664,11 @@ fn validate_remote(
             entry.id
         ));
     }
+    validate_nothing_installed(entry)
+}
+
+/// Refuse what only means something for an installed server.
+fn validate_nothing_installed(entry: &CatalogEntry) -> Result<(), String> {
     let installed_only = [
         (!entry.command.args.is_empty(), "command args"),
         (!entry.command.env.is_empty(), "command env"),
@@ -875,6 +897,28 @@ mod tests {
                 entry.id
             );
         }
+    }
+
+    #[test]
+    fn a_self_hosted_entry_may_be_plain_http_and_installs_nothing() {
+        let catalog = load().unwrap();
+        let entry = catalog.entry(crate::app_toolchest::ENTRY_ID).unwrap();
+        assert_eq!(
+            entry.acquisition,
+            Acquisition::SelfHosted {
+                default_url: "http://localhost:8080".into()
+            }
+        );
+        let with = |url: &str, more: &str| {
+            parse(&format!(
+                r#"{{"entries":[{{"id":"x","name":"X","description":"d","homepage":"h",
+                "acquisition":{{"kind":"selfHosted","defaultUrl":"{url}"}}{more}}}]}}"#
+            ))
+        };
+        assert!(with("http://localhost:1", "").is_ok());
+        assert!(with("file:///etc/passwd", "").is_err());
+        let err = with("http://localhost:1", r#","command":{"args":["x"]}"#).unwrap_err();
+        assert!(err.contains("command args"), "{err}");
     }
 
     #[test]

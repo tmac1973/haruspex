@@ -66,6 +66,30 @@ function show(oninstall = vi.fn(), installedEntryIds: string[] = []) {
 const names = () => screen.queryAllByText(/^(GitHub|Notion|Blender)$/).map((el) => el.textContent);
 
 describe('the catalog browser', () => {
+	it('opens the settings of a server the user runs, rather than adding it', async () => {
+		const toolchest = entry({
+			id: 'app-toolchest',
+			name: 'App Toolchest',
+			acquisition: { kind: 'selfHosted', defaultUrl: 'http://localhost:8080' }
+		});
+		const oninstall = vi.fn();
+		render(McpCatalogBrowser, {
+			props: {
+				entries: [toolchest],
+				installedEntryIds: [],
+				runtimes: null,
+				progress: null,
+				installingId: null,
+				oninstall,
+				onaddsuite: () => {},
+				oncancel: () => {}
+			}
+		});
+		expect(screen.getByText('Your own server')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+		expect(oninstall).toHaveBeenCalledWith(toolchest);
+	});
+
 	it("shows a service's terms with a link to them", () => {
 		render(McpCatalogBrowser, {
 			props: {

@@ -42,6 +42,7 @@
 	import { addToSuite, groupPeers, shareSignIn, type SuiteAccess } from '#lib/stores/mcpSuites.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { refreshUpdateStatuses } from '#lib/stores/mcpUpdate.svelte.ts';
+	import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
 	import { newId } from '#lib/utils/id.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -105,6 +106,12 @@
 		const id = newId('mcp');
 		if (entry.acquisition.kind === 'remote') {
 			addHosted(entry, entry.acquisition.url, id);
+			return;
+		}
+		// It has no fixed address: its own settings find and connect it.
+		if (entry.acquisition.kind === 'selfHosted') {
+			showCatalog = false;
+			openSettings('code', entry.id);
 			return;
 		}
 		installingId = entry.id;

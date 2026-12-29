@@ -986,6 +986,25 @@ pub struct McpConfigProxyArgs {
     pub proxy: Option<ProxyConfig>,
 }
 
+/// Arguments for `app_toolchest_probe`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct AppToolchestProbeArgs {
+    pub url: String,
+}
+
+/// Arguments for `app_toolchest_status`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct AppToolchestStatusArgs {
+    /// The connection's MCP server.
+    pub id: String,
+}
+
 /// Arguments for `mcp_probe_companion`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1925,6 +1944,8 @@ typed_commands! {
     get_active_model_path(ActiveModelPathArgs) -> Option<String>;
     cancel_download() -> ();
     import_model(ImportModelArgs) -> haruspex_core::models::ModelInfo;
+    app_toolchest_probe(AppToolchestProbeArgs) -> haruspex_services::app_toolchest::detect::AppToolchestProbe;
+    app_toolchest_status(AppToolchestStatusArgs) -> haruspex_services::app_toolchest::AppToolchestStatus;
     mcp_remote_sign_in(McpConfigProxyArgs) -> ();
     mcp_remote_sign_out(McpConfigProxyArgs) -> bool;
     mcp_connect_remote_server(McpConfigProxyArgs) -> ();

@@ -1,0 +1,331 @@
+<script lang="ts">
+	/**
+	 * Settings → Code → App Toolchest: find the user's App Toolchest, sign in to
+	 * it, and see how the connection stands.
+	 */
+	import { onMount } from 'svelte';
+	import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
+	import {
+		adoptAppToolchest,
+		appToolchest,
+		appToolchestServer,
+		checkAppToolchest,
+		connectAppToolchest,
+		defaultAppToolchestUrl,
+		disconnectAppToolchest,
+		findAppToolchest,
+		handAddedFor,
+		isLoopback,
+		isUnencrypted,
+		mayConnectAppToolchest,
+		signInAppToolchest,
+		type AppToolchestView
+	} from '#lib/stores/appToolchest.svelte.ts';
+	import { pasteMcpSignIn } from '#lib/stores/mcpBrowserSignIn.ts';
+	import { cancelMcpSignIn } from '#lib/stores/mcpServers.svelte.ts';
+	import { errMessage } from '#lib/utils/error.ts';
+	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+
+	const DOCS = 'https://tmac1973.github.io/app-toolchest';
+
+	const LABELS: Record<AppToolchestView, string> = {
+		not_configured: 'Not connected',
+		offline: 'Offline',
+		sign_in: 'Sign in needed',
+		too_old: 'Too old',
+		cannot_create: "Can't create apps",
+		ready: 'Connected'
+	};
+
+	const allowed = mayConnectAppToolchest();
+	const connection = $derived(appToolchest());
+	const address = $derived(connection.address);
+
+	let typed = $state('');
+	let found = $state<AppToolchestProbe | null>(null);
+	/** Nothing at the default address isn't an error: most people have no App Toolchest. */
+	let nothingYet = $state(false);
+	let error = $state<string | null>(null);
+	let busy = $state<'finding' | 'connecting' | 'signing_in' | 'disconnecting' | null>(null);
+	let askPaste = $state(false);
+	let pasted = $state('');
+	let finding = 0;
+
+	const byHand = $derived(found ? handAddedFor(found.mcpUrl) : null);
+
+	onMount(async () => {
+		if (!allowed) return;
+		// Also when there is none: it may have been removed in MCP servers.
+		await checkAppToolchest();
+		if (!appToolchestServer()) await findDefault();
+	});
+
+	async function findDefault(): Promise<void> {
+		typed = await defaultAppToolchestUrl().catch(() => 'http://localhost:8080');
+		await find(true);
+	}
+
+	async function find(quiet = false): Promise<void> {
+		const mine = ++finding;
+		found = null;
+		error = null;
+		nothingYet = false;
+		busy = 'finding';
+		try {
+			const answer = await findAppToolchest(typed);
+			if (mine === finding) found = answer;
+		} catch (e) {
+			if (mine !== finding) return;
+			if (quiet) nothingYet = true;
+			else error = errMessage(e);
+		} finally {
+			if (mine === finding) busy = null;
+		}
+	}
+
+	async function run(what: typeof busy, work: () => Promise<void>): Promise<void> {
+		error = null;
+		busy = what;
+		try {
+			await work();
+		} catch (e) {
+			error = errMessage(e);
+		} finally {
+			busy = null;
+			askPaste = false;
+			pasted = '';
+		}
+	}
+
+	function connect(): Promise<void> {
+		const answer = found;
+		if (!answer) return Promise.resolve();
+		const existing = byHand;
+		return run('connecting', () =>
+			existing ? adoptAppToolchest(existing) : connectAppToolchest(answer)
+		);
+	}
+
+	const signIn = () => run('signing_in', () => signInAppToolchest(() => (askPaste = true)));
+
+	async function finishPaste(): Promise<void> {
+		error = null;
+		try {
+			await pasteMcpSignIn(pasted.trim());
+		} catch (e) {
+			error = errMessage(e);
+		}
+	}
+
+	function cancelSignIn(): void {
+		const server = appToolchestServer();
+		if (server) cancelMcpSignIn(server);
+	}
+
+	async function disconnect(): Promise<void> {
+		await run('disconnecting', disconnectAppToolchest);
+		if (!appToolchestServer()) await findDefault();
+	}
+</script>
+
+<section class="settings-section" id="app-toolchest">
+	<h2>App Toolchest</h2>
+	{#if !allowed}
+		<p class="help">Set this up in Haruspex on the computer it runs on, or ask an admin.</p>
+	{:else if address}
+		<div class="row">
+			<code title={address}>{address}</code>
+			<span class="state {connection.state}" role="status">
+				{connection.checking ? 'Checking…' : LABELS[connection.state]}
+			</span>
+		</div>
+		{#if !connection.checking}
+			{#if connection.state === 'offline'}
+				<p class="help">{connection.detail ?? "It doesn't answer."}</p>
+			{:else if connection.state === 'sign_in'}
+				<p class="help">Allow <strong>Create new apps</strong> on the page that opens.</p>
+			{:else if connection.state === 'too_old'}
+				<p class="help">
+					<a href="{DOCS}/upgrading" target="_blank" rel="noreferrer">Update App Toolchest</a>, then
+					check again.
+				</p>
+			{:else if connection.state === 'cannot_create'}
+				<p class="help">
+					Allow <strong>Create new apps</strong> for Haruspex on its
+					<a href="{address}/connections" target="_blank" rel="noreferrer">Connections page</a>,
+					then check again.
+				</p>
+			{/if}
+		{/if}
+		{#if isUnencrypted(address)}
+			<p class="help">Traffic to this server is not encrypted.</p>
+		{/if}
+		<div class="actions">
+			{#if busy === 'signing_in'}
+				<span class="none">Waiting for your browser…</span>
+				<button class="btn btn-small" onclick={cancelSignIn}>Cancel</button>
+			{:else}
+				{#if connection.state === 'sign_in'}
+					<button
+						class="btn btn-small btn-primary"
+						disabled={busy !== null || connection.checking}
+						onclick={() => void signIn()}
+					>
+						Sign in
+					</button>
+				{:else if connection.state !== 'ready'}
+					<button
+						class="btn btn-small"
+						disabled={busy !== null || connection.checking}
+						onclick={() => void checkAppToolchest()}
+					>
+						Check again
+					</button>
+				{/if}
+				<button class="btn btn-small" onclick={() => void openInBrowser(address)}>
+					Open App Toolchest
+				</button>
+				<button
+					class="btn btn-small"
+					title="Ends the sign-in here. Your apps stay on the server."
+					disabled={busy !== null}
+					onclick={() => void disconnect()}
+				>
+					{busy === 'disconnecting' ? 'Disconnecting…' : 'Disconnect'}
+				</button>
+			{/if}
+		</div>
+		{#if askPaste}
+			<p class="help">If the page that opens doesn't load, paste its address here.</p>
+			<div class="row">
+				<input
+					type="text"
+					aria-label="Address of the page"
+					spellcheck="false"
+					bind:value={pasted}
+				/>
+				<button class="btn btn-small" disabled={!pasted.trim()} onclick={() => void finishPaste()}>
+					Finish
+				</button>
+			</div>
+		{/if}
+	{:else}
+		<form
+			class="row"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void find();
+			}}
+		>
+			<input
+				type="text"
+				aria-label="App Toolchest address"
+				placeholder="http://localhost:8080"
+				spellcheck="false"
+				disabled={busy === 'connecting'}
+				bind:value={typed}
+				oninput={() => (found = null)}
+			/>
+			<button class="btn btn-small" type="submit" disabled={busy !== null || !typed.trim()}>
+				{busy === 'finding' ? 'Looking…' : 'Find'}
+			</button>
+		</form>
+		{#if found?.otherAddress}
+			<p class="error" role="alert">
+				{#if isLoopback(found.otherAddress)}
+					This server accepts sign-ins only on its own computer, at {found.otherAddress}. From here
+					it needs an https address; see
+				{:else}
+					This server is set up for {found.otherAddress}, so signing in works only there. Enter that
+					address, or see
+				{/if}
+				<a href="{DOCS}/lan-access" target="_blank" rel="noreferrer">its LAN access guide</a>.
+			</p>
+		{:else if found}
+			<div class="actions">
+				<span class="none" role="status">
+					{byHand
+						? `Already in Settings → MCP servers as “${byHand.label}”.`
+						: `App Toolchest ${found.version} is running here.`}
+				</span>
+				<button
+					class="btn btn-small btn-primary"
+					title={byHand ? 'Keeps its sign-in and the apps it may use.' : undefined}
+					disabled={busy !== null}
+					onclick={() => void connect()}
+				>
+					{busy === 'connecting' ? 'Connecting…' : byHand ? 'Use it' : 'Connect'}
+				</button>
+			</div>
+		{:else if nothingYet}
+			<p class="help">Nothing answers there yet.</p>
+		{/if}
+		<p class="help">
+			Your own server for the web apps you build.
+			<a href="{DOCS}/" target="_blank" rel="noreferrer">About App Toolchest</a>
+		</p>
+	{/if}
+	{#if error}
+		<p class="error" role="alert">{error}</p>
+	{/if}
+</section>
+
+<style>
+	.row,
+	.actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px;
+		min-width: 0;
+		font-size: 0.9rem;
+	}
+
+	.actions {
+		margin-top: 8px;
+	}
+
+	code {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		padding: 6px 8px;
+		border: 1px solid var(--border-strong);
+		border-radius: 7px;
+		background: var(--bg-input);
+		color: var(--text-primary);
+		font-family: var(--font-mono, monospace);
+		font-size: 0.85rem;
+	}
+
+	.state,
+	.none,
+	.help {
+		color: var(--text-secondary);
+	}
+
+	.state {
+		font-size: 0.85rem;
+	}
+
+	.state.ready {
+		color: var(--success);
+	}
+
+	.help {
+		margin: 8px 0 0;
+		font-size: 0.85rem;
+	}
+
+	.error {
+		margin: 8px 0 0;
+		font-size: 0.85rem;
+		color: var(--error-text);
+	}
+</style>

@@ -734,6 +734,41 @@
         "text": "Songs from the free plan are for non-commercial use only.",
         "url": "https://suno.com/terms"
       }
+    },
+    {
+      "id": "app-toolchest",
+      "name": "App Toolchest",
+      "description": "Run the web apps you build on your own server: a preview for every push, and a live version when you publish.",
+      "homepage": "https://tmac1973.github.io/app-toolchest/",
+      "icon": "server",
+      "acquisition": {
+        "kind": "selfHosted",
+        "defaultUrl": "http://localhost:8080"
+      },
+      "defaultTools": [
+        "apps_list",
+        "app_status",
+        "app_sync_status",
+        "app_logs",
+        "app_backups",
+        "app_promotions",
+        "job_status",
+        "templates_list",
+        "template_guide",
+        "preview_url",
+        "preview_console",
+        "preview_screenshot",
+        "pb_collections",
+        "pb_records",
+        "pb_migrations",
+        "pb_migration_example",
+        "db_query"
+      ],
+      "provenance": {
+        "maintainer": "App Toolchest",
+        "license": "AGPL-3.0",
+        "firstParty": true
+      }
     }
   ]
 }
