@@ -53,6 +53,24 @@ vi.mock('#lib/peers/remoteCodeSession.svelte.ts', () => ({
 	startRemoteSession: peers.startRemoteSession
 }));
 
+const at = vi.hoisted(() => ({ allowed: true, server: null as { id: string } | null }));
+vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
+	mayConnectAppToolchest: () => at.allowed,
+	appToolchestServer: () => at.server,
+	appToolchest: () => ({ state: at.server ? 'ready' : 'not_configured', checking: false }),
+	checkAppToolchest: vi.fn(async () => {})
+}));
+const rpc = vi.hoisted(() => ({
+	deploy_templates: vi.fn(async () => [{ id: 'static', title: 'Static', description: '' }]),
+	deploy_provision_start: vi.fn(),
+	deploy_provision_retry: vi.fn(),
+	deploy_provision_cancel: vi.fn(async () => {})
+}));
+vi.mock('#lib/ipc/rpc.ts', () => ({ rpc }));
+vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
+	registerCoreEventListener: () => () => {}
+}));
+
 import NewSessionDialog from './NewSessionDialog.svelte';
 
 function desk() {
@@ -75,6 +93,7 @@ function desk() {
 beforeEach(() => {
 	vi.clearAllMocks();
 	peers.list = [];
+	Object.assign(at, { allowed: true, server: null });
 	// clearAllMocks keeps the repository a worktree test set up.
 	git.gitStatus.mockResolvedValue(null);
 	settings.updateSettings.mockReset();
@@ -280,6 +299,174 @@ describe('NewSessionDialog', () => {
 			await screen.findByLabelText('Folder on desk-pc');
 			expect(screen.queryByLabelText('New project')).toBeNull();
 			expect(screen.queryByLabelText('Project name')).toBeNull();
+		});
+
+		describe('Deploy to', () => {
+			const done = {
+				outcome: 'done',
+				step: null,
+				error: null,
+				appMade: true,
+				root: '/projects/game',
+				wslDistro: null,
+				target: null
+			};
+			const failed = { ...done, outcome: 'failed', step: 'create', appMade: false, root: null };
+			const pickApp = () => fireEvent.click(screen.getByLabelText('App Toolchest'));
+			const startable = () => waitFor(() => expect(start().disabled).toBe(false));
+
+			beforeEach(() => {
+				at.server = { id: 'mcp-1' };
+			});
+
+			it('makes the app and starts in its project, and remembers the choice', async () => {
+				rpc.deploy_provision_start.mockResolvedValueOnce(done);
+				const onclose = vi.fn();
+				render(NewSessionDialog, { open: true, onclose });
+				await pickApp();
+				await named('game');
+				await startable();
+				await fireEvent.click(start());
+				await waitFor(() => expect(onclose).toHaveBeenCalled());
+				expect(rpc.deploy_provision_start).toHaveBeenCalledWith(
+					expect.objectContaining({
+						app: 'game',
+						template: 'static',
+						folder: '/projects',
+						wslDistro: null,
+						name: 'game'
+					})
+				);
+				expect(db.createCodeProject).not.toHaveBeenCalled();
+				expect(store.newSession).toHaveBeenCalledWith('/projects/game', {
+					wslDistro: null,
+					worktree: false
+				});
+				expect(settings.updateSettings).toHaveBeenCalledWith({
+					codeLastRoot: '/projects/game',
+					codeLastWslDistro: '',
+					codeLastDeploy: 'app_toolchest',
+					codeLastTemplate: 'static'
+				});
+			});
+
+			it('starts from the last choice only while there is one to deploy to', async () => {
+				settings.values = { ...settings.values, codeLastDeploy: 'app_toolchest' };
+				const { unmount } = render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await screen.findByLabelText('App name');
+				unmount();
+				at.server = null;
+				render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await named('game');
+				expect(screen.getByLabelText<HTMLInputElement>('Nowhere').checked).toBe(true);
+				expect(start().disabled).toBe(false);
+			});
+
+			it('does not start while App Toolchest is not ready', async () => {
+				at.server = null;
+				render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await named('game');
+				await pickApp();
+				await screen.findByText(/isn't connected/);
+				expect(start().disabled).toBe(true);
+				await fireEvent.click(screen.getByLabelText('Nowhere'));
+				expect(start().disabled).toBe(false);
+			});
+
+			it('is not offered to someone who may not connect one', async () => {
+				at.allowed = false;
+				render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await named('game');
+				expect(screen.queryByText('Deploy to')).toBeNull();
+			});
+
+			it('says that a name is taken, keeps what was typed, and takes another', async () => {
+				rpc.deploy_provision_start.mockResolvedValueOnce({ ...failed, error: 'game is taken.' });
+				render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await pickApp();
+				await named('My Project');
+				const app = await screen.findByLabelText<HTMLInputElement>('App name');
+				await fireEvent.input(app, { target: { value: 'game' } });
+				await startable();
+				await fireEvent.click(start());
+				expect((await screen.findByRole('alert')).textContent).toContain('game is taken.');
+				expect(screen.queryByText(/was created in App Toolchest/)).toBeNull();
+				expect(app.value).toBe('game');
+				expect(app.disabled).toBe(false);
+				await fireEvent.input(app, { target: { value: 'game-2' } });
+				rpc.deploy_provision_start.mockResolvedValueOnce(done);
+				await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+				await waitFor(() => expect(store.newSession).toHaveBeenCalled());
+				expect(rpc.deploy_provision_start).toHaveBeenLastCalledWith(
+					expect.objectContaining({ app: 'game-2', name: 'My Project' })
+				);
+			});
+
+			it('says that the app stays, goes on with it, and cleans up when closed', async () => {
+				const half = { ...failed, step: 'connect', error: 'No answer.', appMade: true };
+				rpc.deploy_provision_start.mockResolvedValueOnce(half);
+				rpc.deploy_provision_retry.mockResolvedValueOnce(half);
+				const onclose = vi.fn();
+				render(NewSessionDialog, { open: true, onclose });
+				await pickApp();
+				const project = await named('game');
+				await startable();
+				await fireEvent.click(start());
+				await screen.findByText(/The app game was created in App Toolchest\./);
+				expect(project.disabled).toBe(true);
+				await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+				await waitFor(() => expect(rpc.deploy_provision_retry).toHaveBeenCalled());
+				await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+				expect(onclose).toHaveBeenCalled();
+				expect(rpc.deploy_provision_cancel).toHaveBeenCalled();
+			});
+
+			it('asks before closing stops it, and Cancel goes back to the form', async () => {
+				let answer!: (v: unknown) => void;
+				const later = () => new Promise((r) => (answer = r));
+				rpc.deploy_provision_start.mockImplementationOnce(later);
+				const onclose = vi.fn();
+				render(NewSessionDialog, { open: true, onclose });
+				await pickApp();
+				await named('game');
+				await startable();
+				await fireEvent.click(start());
+				await screen.findByTestId('deploy-step-create');
+				await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+				answer({ ...failed, outcome: 'cancelled' });
+				await startable();
+				expect(onclose).not.toHaveBeenCalled();
+				expect(screen.queryByRole('alert')).toBeNull();
+
+				rpc.deploy_provision_start.mockImplementationOnce(later);
+				await fireEvent.click(start());
+				await screen.findByTestId('deploy-step-create');
+				await fireEvent.keyDown(window, { key: 'Escape' });
+				await screen.findByText('Stop creating game?');
+				await fireEvent.keyDown(window, { key: 'Escape' });
+				await waitFor(() => expect(screen.queryByText('Stop creating game?')).toBeNull());
+				expect(onclose).not.toHaveBeenCalled();
+				await fireEvent.keyDown(window, { key: 'Escape' });
+				await fireEvent.click(await screen.findByRole('button', { name: /^Stop/ }));
+				expect(onclose).toHaveBeenCalled();
+				answer({ ...failed, outcome: 'cancelled' });
+				await waitFor(() => expect(store.newSession).not.toHaveBeenCalled());
+			});
+
+			it('uses the project it made when the session failed to start', async () => {
+				rpc.deploy_provision_start.mockResolvedValueOnce(done);
+				store.newSession.mockRejectedValueOnce(new Error('no database'));
+				const onclose = vi.fn();
+				render(NewSessionDialog, { open: true, onclose });
+				await pickApp();
+				await named('game');
+				await startable();
+				await fireEvent.click(start());
+				await screen.findByText('no database');
+				await fireEvent.click(start());
+				await waitFor(() => expect(onclose).toHaveBeenCalled());
+				expect(rpc.deploy_provision_start).toHaveBeenCalledTimes(1);
+			});
 		});
 	});
 });

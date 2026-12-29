@@ -11,10 +11,10 @@ The Code tab is a coding agent that works in one project folder: it reads and ed
 
 Click **New session** (or **+**):
 
-- **New project**: type a name; it's made, with git, in Settings → Code → Projects folder.
+- **New project**: made by name, with git, in Settings → Code → Projects folder. **Deploy to**: see `app-toolchest`.
 - **Existing folder**: pick it. **Work in a new worktree** gives it its own branch (see `code-sessions`).
 
-After the first reply the model names the session unless you did. Sessions save as they go.
+The first reply names the session. Sessions save as they go.
 
 The camera button attaches the screen, a window or a region to your next message.
 

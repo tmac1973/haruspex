@@ -142,8 +142,9 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
 }
 
 fn tool(mock: &Mock, polls: &AtomicUsize, name: &str, args: &Value) -> Result<Value, String> {
-    if let Some(apps) = &mock.apps {
-        return apps.tool(name, args);
+    match &mock.apps {
+        Some(apps) if name != "templates_list" => return apps.tool(name, args),
+        _ => {}
     }
     Ok(match name {
         "apps_list" => json!({
@@ -156,7 +157,7 @@ fn tool(mock: &Mock, polls: &AtomicUsize, name: &str, args: &Value) -> Result<Va
         "templates_list" => json!({"templates": [{
             "id": "static", "title": "Static", "description": "d", "stack": "s",
             "backend": null, "version": "1.0.0", "supports_empty": true
-        }]}),
+        }, {"id": "next", "from": "a later server"}]}),
         "apps_create" => json!({"job_id": "j1", "status": "queued", "app": args["name"]}),
         "job_status" if args["job_id"] == "odd" => json!({
             "job_id": "odd", "type": "teleport", "app": "notes", "status": "folding",

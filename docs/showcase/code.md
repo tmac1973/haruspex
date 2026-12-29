@@ -39,6 +39,23 @@ The agent writes `site/index.html` and `site/style.css`, then a preview window o
 
 Read more: web-preview, code, helpers
 
+## Start a web app that is online from the first push
+
+Pick App Toolchest when you name a new project. Haruspex creates the app on your server and opens a session in its starter code, and each push updates a preview you can open on your phone.
+
+Tab: Code
+Required settings: Settings → Code → App Toolchest, connected; Settings → Code → Projects folder
+
+Prompt:
+
+> Make a tip calculator with big buttons, push it, and check the preview for errors.
+
+Example output:
+
+In **New session**, **New project** with the name `Tip Calculator` and **Deploy to** set to **App Toolchest** creates the app `tip-calculator` from the static template. The agent edits the starter page, runs `git push toolchest main`, and takes a screenshot of the preview. "It's on the preview, with no console errors. Say the word and I'll publish it."
+
+Read more: app-toolchest, code
+
 ## Ask how the apps on your own server are doing
 
 Connect App Toolchest, your own server for web apps, and the agent can read an app's status and logs and look at its preview.

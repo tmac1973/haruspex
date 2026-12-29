@@ -367,6 +367,15 @@
       ]
     },
     {
+      "name": "deploy_templates",
+      "args": null,
+      "channel": null,
+      "ret": "Array<DeployTemplate>",
+      "imports": [
+        "DeployTemplate"
+      ]
+    },
+    {
       "name": "deploy_provision_start",
       "args": "DeployProvisionArgs",
       "channel": null,

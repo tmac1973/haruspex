@@ -22,7 +22,7 @@ use ts_rs::TS;
 use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
 use super::targets::{of_folder, repo_dir, Deploy};
-use super::types::{AppConnection, Job};
+use super::types::{AppConnection, Job, Template};
 use crate::code::git::{self, Place};
 use crate::code::project::host_folder;
 use crate::command_run::wsl::resolve_location;
@@ -60,6 +60,15 @@ pub struct DeployProvisionArgs {
 #[serde(rename_all = "camelCase")]
 pub struct DeployOperationArgs {
     pub id: String,
+}
+
+/// A kind of app the server can make.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct DeployTemplate {
+    pub id: String,
+    pub title: String,
+    pub description: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -136,8 +145,18 @@ impl From<String> for Stop {
 
 impl From<ClientError> for Stop {
     fn from(e: ClientError) -> Self {
-        Self::Failed(e.to_string())
+        Self::Failed(plainly(e))
     }
+}
+
+/// What to tell the user. Why nothing answered is the transport's own words,
+/// which go to the log.
+fn plainly(e: ClientError) -> String {
+    let ClientError::Offline(why) = e else {
+        return e.to_string();
+    };
+    log::warn!("[app-toolchest] no answer: {}", scrub(&why));
+    "App Toolchest doesn't answer. Check that it is running.".to_string()
 }
 
 /// The operations under way or waiting for a retry, by user and id.
@@ -150,6 +169,23 @@ fn operation(d: &Deploy, id: &str) -> Result<Arc<Operation>, String> {
         .get(&(d.user.clone(), id.to_string()))
         .cloned()
         .ok_or_else(|| "There is nothing to continue. Start again.".to_string())
+}
+
+/// The kinds of app the connected server offers, in its order.
+pub async fn templates(d: &Deploy) -> Result<Vec<DeployTemplate>, String> {
+    let server = d.server()?;
+    let list = AppToolchest::new(&d.mcp, &server).templates_list().await;
+    let list = list.map_err(|e| scrub(&plainly(e)))?;
+    let named = |t: Template| DeployTemplate {
+        title: if t.title.is_empty() {
+            t.id.clone()
+        } else {
+            t.title
+        },
+        id: t.id,
+        description: t.description,
+    };
+    Ok(list.templates.into_iter().map(named).collect())
 }
 
 /// Make the app `args` asks for, until it is done, fails or is stopped.
@@ -184,6 +220,7 @@ pub async fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
     OPERATIONS
         .lock_or_recover()
         .remove(&(d.user.clone(), id.to_string()));
+    op.undo(&progress).await;
     if let Some(c) = &progress.connection {
         // Nobody has the token any more.
         if let Err(e) = d.revoke_unused(&c.app, &c.git_url).await {
@@ -464,6 +501,33 @@ impl Operation {
                 }
                 Err(Stop::Failed(e))
             }
+        }
+    }
+
+    /// Take back what a given-up operation did to the project: it got as far
+    /// as the repository, and was never remembered.
+    async fn undo(&self, p: &Progress) {
+        let (Some(root), Some(c)) = (&p.root, &p.connection) else {
+            return;
+        };
+        let (place, url) = (&self.place, &c.git_url);
+        let undone = match &self.project {
+            // A clone nobody has worked in: all of it is on the server.
+            Project::New { .. } => match git::status_in(place, root).await {
+                Ok(Some(s)) if s.changed == 0 && s.untracked == 0 => {
+                    std::fs::remove_dir_all(place.host_path(root))
+                        .map_err(|e| format!("Couldn't delete {root}: {e}"))
+                }
+                _ => Err(format!("{root} was left as it is")),
+            },
+            Project::Existing { .. } => match credentials::remove_remote(place, root, url).await {
+                Ok(()) => credentials::unconfigure(place, root, url).await,
+                Err(e) => Err(e),
+            },
+        };
+        let forgotten = credentials::remove(place, &self.d.data_dir, &self.target_id).await;
+        for e in [undone.err(), forgotten.err()].into_iter().flatten() {
+            log::warn!("[app-toolchest] {}", scrub(&e));
         }
     }
 

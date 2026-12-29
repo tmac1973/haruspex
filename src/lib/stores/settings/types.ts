@@ -1115,6 +1115,10 @@ export interface AppSettings {
 	codeProjectsWslDistro: string;
 	/** Code tab: which side of the New session dialog the last start used. */
 	codeNewSessionMode: 'new' | 'existing';
+	/** Code tab: where the last new project deploys. */
+	codeLastDeploy: 'nowhere' | 'app_toolchest';
+	/** Code tab: the App Toolchest template the last new app used; '' for none. */
+	codeLastTemplate: string;
 	/** Code tab: the session sidebar's width in px. */
 	codeSidebarWidth: number;
 	/** The Chat tab's conversation list, in px; dragged at its right edge. */

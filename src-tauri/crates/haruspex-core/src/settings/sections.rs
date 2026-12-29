@@ -268,6 +268,8 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "codeProjectsFolder"
         | "codeProjectsWslDistro"
         | "codeNewSessionMode"
+        | "codeLastDeploy"
+        | "codeLastTemplate"
         | "codeSidebarWidth"
         | "codeSidebarOpen" => SettingsSection::Code,
 

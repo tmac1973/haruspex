@@ -5,7 +5,7 @@ description: Connect Haruspex to App Toolchest, your own server for the web apps
 
 # App Toolchest
 
-[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every `git push` updates, and a live version, which changes when you publish. Connected to it, the agent in the Code tab can see your apps, their logs and what their previews look like.
+[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every `git push` updates, and a live version, which changes when you publish. Connected to it, the agent in the Code tab can see your apps, their logs and what their previews look like, and a new project can start as an app.
 
 You install App Toolchest yourself, on this computer or another one. Haruspex connects to one at a time.
 
@@ -18,6 +18,14 @@ You install App Toolchest yourself, on this computer or another one. Haruspex co
 If you already added the server in Settings → MCP servers, the button is **Use it** instead. It keeps that server's sign-in and the apps it may use.
 
 **App Toolchest** in the MCP catalog opens the same setting. Once connected, it's listed in Settings → MCP servers like any other, with a switch for each tool. It's offered in Code, and in neither Chat nor Shell until you turn those on; see the `mcp-servers` page.
+
+## Start a project on it
+
+In Code, click **New session** → **New project** and set **Deploy to** to **App Toolchest**. Pick a template and an app name, which becomes part of the app's address. **Start session** creates the app, clones its starter code into your projects folder and opens a session there. The first `git push toolchest main` already updates the preview.
+
+**Cancel** while it works removes the app again, unless App Toolchest had already finished it. If a step fails, **Retry** goes on from there. An app that was already created stays on the server, and the dialog says so. Delete it on App Toolchest's own pages if you don't want it.
+
+On a server with users, only an admin sees **Deploy to**.
 
 ## What the agent does on its own, and what it asks
 

@@ -315,6 +315,18 @@ const TABLE: Record<string, Handler> = {
 	app_toolchest_probe: () => {
 		throw new Error('Nothing answers at http://localhost:8080.');
 	},
+	// The connection a test puts in the settings: up at once.
+	mcp_update_recover: empty,
+	mcp_server_status: () => ({ type: 'Ready' }),
+	mcp_connection_info: none,
+	mcp_probe_companion: none,
+	mcp_list_tools: empty,
+	app_toolchest_status: () => ({ state: 'ready', detail: null }),
+	deploy_templates: () => [
+		{ id: 'web-pocketbase', title: 'Web + PocketBase', description: 'With accounts and data.' },
+		{ id: 'static', title: 'Static', description: 'A frontend with no backend.' }
+	],
+	deploy_provision_cancel: none,
 	mcp_runtimes_available: () => ({ node: true, npm: true, uv: true }),
 	// No ffmpeg or melt in the e2e world: the video tools stay off.
 	video_binaries_status: () => ({ ffmpeg: null, ffprobe: null, melt: null, hints: [] }),

@@ -1,0 +1,245 @@
+<script lang="ts">
+	/**
+	 * New session → New project → Deploy to: nowhere, or a new app on the
+	 * user's App Toolchest, with its template and name. `order` is what to
+	 * make, once all of it is known and valid.
+	 *
+	 * App Toolchest is asked for nothing until it is picked, so a project that
+	 * deploys nowhere never waits for it.
+	 */
+	import { untrack } from 'svelte';
+	import ModeSelector from '#lib/components/ModeSelector.svelte';
+	import { appNameFor, appNameProblem } from '#lib/code/appName.ts';
+	import type { DeployTemplate } from '#lib/ipc/gen/DeployTemplate.ts';
+	import { rpc } from '#lib/ipc/rpc.ts';
+	import {
+		appToolchest,
+		checkAppToolchest,
+		type AppToolchestView
+	} from '#lib/stores/appToolchest.svelte.ts';
+	import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
+	import { errMessage } from '#lib/utils/error.ts';
+
+	export type DeployChoice = 'nowhere' | 'app_toolchest';
+	export interface AppOrder {
+		app: string;
+		template: string;
+	}
+
+	interface Props {
+		/** The project's name, which the app's comes from until it is edited. */
+		project: string;
+		choice: DeployChoice;
+		/** The template used last, offered first. */
+		lastTemplate: string;
+		order: AppOrder | null;
+		/** The app is made already: only the same order can go on. */
+		fixed: boolean;
+		/** Settings opened over the dialog. */
+		onleave: () => void;
+		/** Enter in the name. */
+		onenter: () => void;
+	}
+
+	let {
+		project,
+		choice = $bindable(),
+		lastTemplate,
+		order = $bindable(),
+		fixed,
+		onleave,
+		onenter
+	}: Props = $props();
+
+	const CHOICES: { value: DeployChoice; title: string; description: string }[] = [
+		{ value: 'nowhere', title: 'Nowhere', description: 'The project stays in its folder.' },
+		{
+			value: 'app_toolchest',
+			title: 'App Toolchest',
+			description: 'Starts from a template, with a preview and a live address on your server.'
+		}
+	];
+	const REASONS: Record<Exclude<AppToolchestView, 'ready'>, string> = {
+		not_configured: "App Toolchest isn't connected.",
+		offline: "App Toolchest doesn't answer.",
+		sign_in: 'App Toolchest needs you to sign in.',
+		too_old: 'This App Toolchest is too old.',
+		cannot_create: 'Haruspex may not create apps on this App Toolchest.'
+	};
+
+	const connection = $derived(appToolchest());
+	const ready = $derived(connection.state === 'ready');
+	const picked = $derived(choice === 'app_toolchest');
+
+	let templates = $state<DeployTemplate[] | null>(null);
+	let template = $state('');
+	let error = $state<string | null>(null);
+	/** The name as typed; null follows the project's. */
+	let typed = $state<string | null>(null);
+
+	const app = $derived(typed ?? appNameFor(project));
+	const problem = $derived(appNameProblem(app));
+	const chosen = $derived(templates?.find((t) => t.id === template));
+	// Nothing is wrong yet with a name nobody has begun.
+	const said = $derived(app || typed !== null || project.trim() ? problem : null);
+
+	$effect(() => {
+		order = picked && ready && chosen && !problem ? { app, template } : null;
+	});
+
+	$effect(() => {
+		if (picked) void untrack(() => checkAppToolchest());
+	});
+
+	$effect(() => {
+		if (!picked || !ready) return;
+		let current = true;
+		error = null;
+		rpc.deploy_templates().then(
+			(list) => {
+				if (!current) return;
+				templates = list;
+				const wanted = untrack(() => template) || lastTemplate;
+				template = (list.find((t) => t.id === wanted) ?? list[0])?.id ?? '';
+			},
+			(e: unknown) => {
+				if (current) error = errMessage(e);
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+
+	function toSettings(): void {
+		onleave();
+		openSettings('code', 'app-toolchest');
+	}
+</script>
+
+<div class="deploy">
+	<span class="label" id="deploy-to">Deploy to</span>
+	<fieldset aria-labelledby="deploy-to" disabled={fixed}>
+		<ModeSelector
+			name="new-session-deploy"
+			value={choice}
+			options={CHOICES}
+			onchange={(c) => (choice = c)}
+		/>
+	</fieldset>
+	{#if picked && !ready}
+		{#if connection.checking}
+			<div class="reason" role="status">Looking for App Toolchest…</div>
+		{:else if connection.state !== 'ready'}
+			<div class="reason" role="status" title={connection.detail ?? undefined}>
+				{REASONS[connection.state]}
+				<button type="button" class="link" onclick={toSettings}>
+					Settings → Code → App Toolchest
+				</button>
+			</div>
+		{/if}
+	{:else if picked && error}
+		<div class="reason" role="alert">{error}</div>
+	{:else if picked && !templates}
+		<div class="reason" role="status">Loading the templates…</div>
+	{:else if picked && templates}
+		<div class="app-row">
+			{#if templates.length > 1}
+				<label for="deploy-template">Template</label>
+				<select id="deploy-template" bind:value={template} disabled={fixed}>
+					{#each templates as t (t.id)}
+						<option value={t.id}>{t.title}</option>
+					{/each}
+				</select>
+			{:else}
+				<span class="name">Template</span>
+				<span>{chosen?.title ?? 'This server has none.'}</span>
+			{/if}
+		</div>
+		{#if chosen?.description}
+			<div class="reason">{chosen.description}</div>
+		{/if}
+		<div class="app-row">
+			<label for="deploy-app">App name</label>
+			<input
+				id="deploy-app"
+				placeholder="my-app"
+				spellcheck="false"
+				autocomplete="off"
+				title="Part of the app's address."
+				disabled={fixed}
+				aria-invalid={!!said}
+				aria-describedby={said ? 'deploy-app-problem' : undefined}
+				value={app}
+				oninput={(e) => (typed = e.currentTarget.value || null)}
+				onkeydown={(e) => {
+					if (e.key !== 'Enter') return;
+					e.preventDefault();
+					onenter();
+				}}
+			/>
+		</div>
+		{#if said}
+			<div class="reason problem" id="deploy-app-problem">{said}</div>
+		{/if}
+	{/if}
+</div>
+
+<style>
+	.deploy {
+		margin-top: 14px;
+		font-size: 0.85rem;
+	}
+
+	fieldset {
+		margin: 6px 0 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+	}
+
+	.app-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 10px;
+	}
+
+	.app-row label,
+	.app-row .name {
+		flex: 0 0 5.5em;
+	}
+
+	.app-row select,
+	.app-row input {
+		flex: 1;
+		min-width: 0;
+		box-sizing: border-box;
+		padding: 6px 10px;
+		border: 1px solid var(--border-strong);
+		border-radius: 7px;
+		background: var(--bg-input);
+		color: var(--text-primary);
+		font-size: 0.85rem;
+	}
+
+	.reason {
+		margin-top: 8px;
+		font-size: 0.78rem;
+		color: var(--text-secondary);
+	}
+
+	.problem {
+		color: var(--error-text);
+	}
+
+	.link {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		cursor: pointer;
+		text-decoration: underline;
+	}
+</style>

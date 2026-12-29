@@ -1796,6 +1796,7 @@ typed_commands! {
     code_session_list() -> Vec<CodeSessionSummary>;
     code_project_create(CodeProjectCreateArgs) -> CodeProjectMade;
     deploy_target_get(DeploySessionArgs) -> Option<haruspex_core::db::DeployTarget>;
+    deploy_templates() -> Vec<haruspex_services::app_toolchest::provision::DeployTemplate>;
     deploy_provision_start(DeployProvisionArgs) -> DeployProvisioned;
     deploy_provision_retry(DeployOperationArgs) -> DeployProvisioned;
     deploy_provision_cancel(DeployOperationArgs) -> ();
