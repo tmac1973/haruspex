@@ -691,7 +691,7 @@
 			server={config}
 			tools={runtime.tools}
 			toolEnabled={config.toolEnabled as Record<string, boolean>}
-			defaultTools={installedDefaultTools(config.id, entry)}
+			defaultTools={installedDefaultTools(config.id, entry, runtime.tools)}
 			onchange={(toolEnabled) => onchange({ ...config, toolEnabled })}
 		/>
 	{/if}

@@ -17,7 +17,19 @@ You install App Toolchest yourself, on this computer or another one. Haruspex co
 
 If you already added the server in Settings → MCP servers, the button is **Use it** instead. It keeps that server's sign-in and the apps it may use.
 
-**App Toolchest** in the MCP catalog opens the same setting. Once connected, it's listed in Settings → MCP servers like any other, with a switch for each tool. The tools that only read start on. It's offered in Code, and in neither Chat nor Shell until you turn those on; see the `mcp-servers` page.
+**App Toolchest** in the MCP catalog opens the same setting. Once connected, it's listed in Settings → MCP servers like any other, with a switch for each tool. It's offered in Code, and in neither Chat nor Shell until you turn those on; see the `mcp-servers` page.
+
+## What the agent does on its own, and what it asks
+
+Looking is free: app status, logs, screenshots and everything else that only reads runs without a prompt.
+
+Anything that touches a live site asks every time. That covers publishing (`app_promote`), going back to an earlier version (`app_rollback`) and running a command in an app's container (`app_exec`, off until you switch it on). There's no **Always allow** on those prompts, and Settings → Code → **Auto-approve commands** doesn't skip them. The prompt names the exact commit, and that commit is what goes live even if something newer is pushed while you decide. When nobody is there to answer, as in a background job, the call is refused.
+
+Restarting an app, backing it up and cancelling a job ask too, unless the app is the one the session's project deploys to or the session started the job.
+
+Some older apps keep one database for both the preview and the live site. Once such an app is published, a push that changes `pb_migrations/` or `pb_hooks/` reaches your live data, so Haruspex asks before it, and before a restart. It also asks when it can't tell what a push contains.
+
+The agent can't create apps or fetch git tokens through these tools.
 
 ## If the address is refused
 

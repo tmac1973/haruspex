@@ -105,7 +105,9 @@ pub fn mcp_family_definitions(
         .map(|ext| ext.hosted_definitions())
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| d.function.name.starts_with(MCP_TOOL_PREFIX))
+        .filter(|d| {
+            d.function.name.starts_with(MCP_TOOL_PREFIX) && !registry.runs_in_core(&d.function.name)
+        })
         .map(|d| (d.function.name.clone(), d))
         .collect();
     for def in bridge.list_tools_sync() {

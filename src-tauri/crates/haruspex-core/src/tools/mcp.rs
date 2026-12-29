@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::settings::{get_section_value, SettingsSection};
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ModelImage, ToolOutput};
+use crate::tools::deploy::{DeployCaller, DeployHost, DeployRule};
 use crate::tools::native::interaction::closed_by_user;
 use crate::tools::registry::{ToolDefinition, ToolExecContext};
 
@@ -35,6 +36,19 @@ const MAX_IMAGES: usize = 6;
 const NAVIGATE_TOOL: &str = "browser_navigate";
 const SCREENSHOT_TOOL: &str = "browser_take_screenshot";
 
+/// What the server's catalog entry says of a tool, over what the user allowed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum McpToolPolicy {
+    /// Nothing: it asks as any tool does.
+    #[default]
+    Usual,
+    /// Asked about every time (`alwaysAskTools`).
+    AlwaysAsk,
+    /// Runs without a question on the app the project deploys to, and is
+    /// asked about every time elsewhere (`projectTools`).
+    Project,
+}
+
 /// One tool of a connected server, as core needs it to run the tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct McpToolInfo {
@@ -49,6 +63,7 @@ pub struct McpToolInfo {
     /// server that says nothing about a tool has not said it is safe.
     pub read_only: bool,
     pub input_schema: Value,
+    pub policy: McpToolPolicy,
 }
 
 /// A question a server asks partway through a call.
@@ -91,6 +106,12 @@ pub trait McpToolBridge: Send + Sync {
     /// added by hand.
     fn default_tools(&self, _server_id: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// Whether core runs `prefixed_name` itself, also in a turn whose window
+    /// hosts its MCP tools: its server has rules ([`McpToolPolicy`]), which
+    /// are kept here only.
+    fn runs_in_core(&self, _prefixed_name: &str) -> bool {
+        false
     }
     /// Whether `server_id` is connected: its tools are known only while it is.
     fn server_connected(&self, server_id: &str) -> bool {
@@ -439,10 +460,45 @@ async fn answer_requests(
 
 /// Whether the user lets this call run: without asking when the window
 /// wouldn't ask either.
-async fn approved(info: &McpToolInfo, args: &Value, ctx: &ToolExecContext) -> Result<(), String> {
-    if info.read_only || always_allowed(ctx, info) || is_local_navigation(info, args) {
-        return Ok(());
-    }
+///
+/// The arguments to send: a rule may settle what exactly is approved.
+async fn approved(
+    info: &McpToolInfo,
+    args: Value,
+    ctx: &ToolExecContext,
+    deploy: Option<&dyn DeployHost>,
+) -> Result<Value, String> {
+    let (args, why, always_ask) = if info.policy == McpToolPolicy::Usual {
+        if info.read_only || always_allowed(ctx, info) || is_local_navigation(info, &args) {
+            return Ok(args);
+        }
+        (args, None, false)
+    } else {
+        // Before the server is asked anything for a question nobody hears.
+        let nobody = !ctx.interaction.can_answer(&ctx.session_id);
+        let refusal = || {
+            Err(format!(
+                "{} needs the user's yes each time, and nobody is here to give it. Say in your \
+                 answer what is left for them to do.",
+                info.tool_name
+            ))
+        };
+        if nobody && info.policy == McpToolPolicy::AlwaysAsk {
+            return refusal();
+        }
+        let rule = match deploy {
+            Some(deploy) => deploy.rule(info, &args, &DeployCaller::of(ctx)).await?,
+            None => DeployRule::Ask {
+                why: None,
+                args: args.clone(),
+            },
+        };
+        match rule {
+            DeployRule::Run => return Ok(args),
+            DeployRule::Ask { .. } if nobody => return refusal(),
+            DeployRule::Ask { why, args } => (args, why, true),
+        }
+    };
     let decision =
         ctx.interaction
             .request_approval(
@@ -458,6 +514,8 @@ async fn approved(info: &McpToolInfo, args: &Value, ctx: &ToolExecContext) -> Re
                         "serverLabel": info.server_label,
                         "toolName": info.tool_name,
                         "args": args,
+                        "alwaysAsk": always_ask,
+                        "why": why,
                     }),
                 },
                 ctx.cancel.clone(),
@@ -471,7 +529,7 @@ async fn approved(info: &McpToolInfo, args: &Value, ctx: &ToolExecContext) -> Re
         )
     };
     match decision {
-        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(()),
+        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(args),
         Ok(ApprovalDecision::Denied { .. }) => Err(declined()),
         Ok(ApprovalDecision::TimedOut) => Err(format!(
             "Nobody answered whether {} may run. Continue without it.",
@@ -486,6 +544,7 @@ async fn approved(info: &McpToolInfo, args: &Value, ctx: &ToolExecContext) -> Re
 /// can read and act on, never an error that ends the turn.
 pub async fn execute(
     bridge: &dyn McpToolBridge,
+    deploy: Option<&dyn DeployHost>,
     prefixed_name: &str,
     args: Value,
     ctx: &ToolExecContext,
@@ -498,9 +557,10 @@ pub async fn execute(
     if let Some(refusal) = file_navigation_refusal(&info, &args) {
         return ToolOutput::err(format!("Error: {refusal}"));
     }
-    if let Err(why) = approved(&info, &args, ctx).await {
-        return ToolOutput::err(format!("Error: {why}"));
-    }
+    let args = match approved(&info, args, ctx, deploy).await {
+        Ok(args) => args,
+        Err(why) => return ToolOutput::err(format!("Error: {why}")),
+    };
     let shot = screenshot_name(&info, &args);
     let save = stage_save(bridge, &info, &args).await;
     let sent = match (&shot, &save) {
@@ -527,6 +587,9 @@ pub async fn execute(
                 structured,
                 is_error,
             }) => {
+                if let (Some(deploy), false) = (deploy, is_error) {
+                    deploy.finished(&info, &content, &DeployCaller::of(ctx));
+                }
                 let mut out = render(&info.tool_name, &content, structured.as_ref(), is_error);
                 if let (Some((_, filename)), false) = (&shot, is_error) {
                     out.content

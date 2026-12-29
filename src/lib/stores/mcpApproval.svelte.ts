@@ -42,6 +42,10 @@ export interface McpApprovalRequest {
 	annotations: McpToolAnnotations | null;
 	/** The arguments the model actually passed, shown verbatim. */
 	args: Record<string, unknown>;
+	/** Asked about every time: nothing allowed before covers it, and no answer does later. */
+	alwaysAsk?: boolean;
+	/** What this call will do, when core has worked it out. */
+	why?: string | null;
 	/** The session whose turn asks, by core's id. */
 	sessionId?: string | null;
 	/** Another computer's tool, asked about here; its grant is kept there. */

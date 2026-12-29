@@ -166,6 +166,8 @@ const HANDLERS: Partial<Record<Prompt['kind'], (a: Ask) => Promise<void>>> = {
 			description: (d.description as string | null) ?? null,
 			annotations: (d.annotations as McpToolAnnotations | null) ?? null,
 			args: (d.args as Record<string, unknown>) ?? {},
+			alwaysAsk: d.alwaysAsk === true,
+			why: (d.why as string | null) ?? null,
 			origin
 		};
 		await reply({ kind: 'mcp', choice: await askMcpApproval(request, signal) });

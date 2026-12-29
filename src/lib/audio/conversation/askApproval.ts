@@ -99,14 +99,17 @@ function ofTool(detail: {
 	description: string | null;
 	annotations: McpToolAnnotations | null;
 	args: Record<string, unknown>;
+	alwaysAsk?: boolean;
+	why?: string | null;
 }) {
-	const what = `It wants to use ${spoken(detail.tool)} from ${proseAloud(detail.server)}.`;
+	const why = detail.why ? ` ${proseAloud(detail.why)}` : '';
+	const what = `It wants to use ${spoken(detail.tool)} from ${proseAloud(detail.server)}.${why}`;
 	return {
 		short: (amount: ReadAmount) => [what, ...onScreen('The details are on screen.', amount)],
 		all: () => [
 			what,
 			...proseLines(detail.description ?? ''),
-			...(detail.annotations ? [] : [MCP_TOOL_UNKNOWN]),
+			...(detail.annotations || detail.alwaysAsk ? [] : [MCP_TOOL_UNKNOWN]),
 			...mcpToolHints(detail.annotations).map((hint) => `This tool ${hint}.`),
 			...Object.entries(detail.args).flatMap(([name, value]) => argument(name, value))
 		]

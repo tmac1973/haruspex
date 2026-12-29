@@ -275,7 +275,17 @@ async fn run_tool(
         return ToolOutput::err(why);
     }
     // A job turn's own rules come first, whoever would run the tool.
+    let nobody;
+    let mut exec_ctx = exec_ctx;
     if let Some(scope) = config.job_scope.as_ref() {
+        // A window may be open, and its user still isn't at this run.
+        if !scope.attended && registry.runs_in_core(name) {
+            nobody = ToolExecContext {
+                interaction: std::sync::Arc::new(crate::tools::HeadlessInteractionDelegate),
+                ..exec_ctx.clone()
+            };
+            exec_ctx = &nobody;
+        }
         if let Some(out) = scope
             .intercept(
                 name,
@@ -283,6 +293,7 @@ async fn run_tool(
                 exec_ctx,
                 // Held to the turn's reach: a job's commands are its owner's.
                 crate::tools::reach::host_for(&config.command_reach, registry.command_host()),
+                registry.deploy_host(),
             )
             .await
         {

@@ -941,6 +941,7 @@ impl haruspex_core::tools::McpToolBridge for TwoServers {
             description: None,
             read_only: tool != "create",
             input_schema: json!({ "type": "object" }),
+            policy: Default::default(),
         })
     }
     fn default_tools(&self, server_id: &str) -> Vec<String> {

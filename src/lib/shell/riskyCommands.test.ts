@@ -44,6 +44,32 @@ describe('classifyShellRisk', () => {
 		expect(classifyShellRisk('cat /etc/resolv.conf').matched).toBe(false);
 	});
 
+	// The same lines as `forced_pushes_are_risky` in haruspex-core.
+	it.each([
+		'git push --force',
+		'git push -f origin main',
+		'git push -uf origin main',
+		'git push origin main --force-with-lease',
+		'git push --force-with-lease=main:abc origin',
+		'git push origin +main',
+		"git push origin '+HEAD:main'",
+		'git -C "my app" push --force',
+		'cd app && git push toolchest +main:main'
+	])('flags the forced push %s', (command) => {
+		expect(classifyShellRisk(command).reasons.map((r) => r.label)).toContain('force push');
+	});
+
+	it.each([
+		'git push',
+		'git push toolchest main',
+		'git push --follow-tags origin main',
+		'git push -u origin fix-force',
+		"git commit -m 'push --force is off'",
+		'git push origin main && rm -f notes.txt'
+	])('leaves %s alone', (command) => {
+		expect(classifyShellRisk(command).reasons.map((r) => r.label)).not.toContain('force push');
+	});
+
 	it('flags --no-preserve-root', () => {
 		expect(classifyShellRisk('rm -rf --no-preserve-root /').matched).toBe(true);
 	});

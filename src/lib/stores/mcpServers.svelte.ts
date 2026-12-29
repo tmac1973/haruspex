@@ -180,10 +180,19 @@ export async function loadInstalledManifests(servers: McpServerConfig[]): Promis
 /** The tools a server starts with on: the installed entry's, else the catalog's. */
 export function installedDefaultTools(
 	serverId: string,
-	catalogEntry: CatalogEntry | null
+	catalogEntry: CatalogEntry | null,
+	tools: McpToolDescriptor[] = []
 ): string[] {
-	return manifests[serverId]?.entry.defaultTools ?? catalogEntry?.defaultTools ?? [];
+	const entry = manifests[serverId]?.entry ?? catalogEntry;
+	const on = entry?.defaultTools ?? [];
+	return entry?.readOnlyToolsOn ? [...on, ...readOnlyNames(tools)] : on;
 }
+
+const readOnlyNames = (tools: McpToolDescriptor[]): string[] =>
+	tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name);
+
+/** The servers whose entry turns every read-only tool on, for a later refresh. */
+const readOnlyOn: Record<string, boolean> = {};
 
 /**
  * The catalog entry a server came from: an installed one, or a hosted one
@@ -222,6 +231,7 @@ export async function startMcpServer(
 	catalogEntry: CatalogEntry | null
 ): Promise<void> {
 	configs[config.id] = config;
+	readOnlyOn[config.id] = catalogEntry?.readOnlyToolsOn === true;
 	patch(config.id, {
 		busy: true,
 		error: null,
@@ -279,7 +289,7 @@ export async function startMcpServer(
 			config.id,
 			config.label,
 			tools,
-			installedDefaultTools(config.id, catalogEntry)
+			installedDefaultTools(config.id, catalogEntry, tools)
 		);
 		patch(config.id, {
 			status: { type: 'Ready' },
@@ -380,7 +390,12 @@ async function adopt(config: McpServerConfig, catalogEntry: CatalogEntry | null)
 	if (config.source.kind === 'catalog' && !manifests[config.id]) {
 		await loadInstalledManifests([config]);
 	}
-	registerMcpTools(config.id, config.label, tools, installedDefaultTools(config.id, catalogEntry));
+	registerMcpTools(
+		config.id,
+		config.label,
+		tools,
+		installedDefaultTools(config.id, catalogEntry, tools)
+	);
 	patch(config.id, {
 		status: { type: 'Ready' },
 		connection,
@@ -600,7 +615,9 @@ export async function refreshMcpTools(serverId: string): Promise<void> {
 			id: serverId,
 			label: config.label
 		});
-		registerMcpTools(serverId, config.label, tools, mcpDefaultTools(serverId));
+		const defaults = mcpDefaultTools(serverId);
+		const on = readOnlyOn[serverId] ? [...defaults, ...readOnlyNames(tools)] : defaults;
+		registerMcpTools(serverId, config.label, tools, on);
 		patch(serverId, { tools });
 	} catch (e) {
 		// A call the server refused until the user signs in, which Rust

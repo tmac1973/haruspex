@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 
 use super::types::{
-    AppConnection, AppStatus, AppSyncStatus, AppsList, Job, JobStarted, TemplatesList,
+    AppConnection, AppPromotions, AppStatus, AppSyncStatus, AppsList, Job, JobStarted,
+    TemplatesList,
 };
 use crate::mcp::types::McpCallOutcome;
 use crate::mcp::{oauth, process, McpSupervisor};
@@ -114,6 +115,12 @@ impl<'a> AppToolchest<'a> {
         self.call("app_sync_status", json!({"app": app})).await
     }
 
+    /// The app's newest promotions, the newest first.
+    pub async fn app_promotions(&self, app: &str) -> Result<AppPromotions, ClientError> {
+        self.call("app_promotions", json!({"app": app, "limit": 100}))
+            .await
+    }
+
     /// Start publishing `commit` of `app` to its live address.
     pub async fn app_promote(&self, app: &str, commit: &str) -> Result<JobStarted, ClientError> {
         self.call("app_promote", json!({"app": app, "ref": commit}))
@@ -194,7 +201,7 @@ impl<'a> AppToolchest<'a> {
 }
 
 /// The text parts of a tool's `content`.
-fn text_of(content: &Value) -> String {
+pub(super) fn text_of(content: &Value) -> String {
     content
         .as_array()
         .into_iter()

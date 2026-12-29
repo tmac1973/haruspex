@@ -46,6 +46,14 @@ const PATTERNS: RiskPattern[] = [
 		test: (cmd) => />>?\s*\/etc\//.test(cmd)
 	},
 	{
+		label: 'force push',
+		description: 'git push --force replaces what the remote has',
+		test: (cmd) =>
+			/(^|[\s|&;`(])git(\.exe)?\s+(-\S+\s+("[^"]*"\s+|'[^']*'\s+|[^-\s]\S*\s+)?)*push\s+([^|&;\n]*\s)?(--force(-with-lease)?\b|-[a-zA-Z]*f[a-zA-Z]*(\s|$)|['"]?\+\S)/.test(
+				cmd
+			)
+	},
+	{
 		label: 'unsafe root override',
 		description: '--no-preserve-root removes the safety net protecting /',
 		test: (cmd) => /\b--no-preserve-root\b/.test(cmd)

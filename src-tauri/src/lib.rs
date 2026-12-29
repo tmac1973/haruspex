@@ -566,6 +566,15 @@ pub fn run() {
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_mcp_bridge(mcp_bridge.clone());
+            {
+                let core = app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>();
+                core.tools.set_deploy_host(std::sync::Arc::new(
+                    haruspex_services::app_toolchest::rules::DeployRules::new(
+                        core.scopes.clone(),
+                        mcp_supervisor.clone(),
+                    ),
+                ));
+            }
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_shell_pty_executor(std::sync::Arc::new(

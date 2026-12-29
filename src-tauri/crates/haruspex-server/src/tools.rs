@@ -114,6 +114,12 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     let mcp = s.mcp_bridge.clone();
     mcp.set_defaults_source(s.db.clone(), servers_root.clone());
     s.core.tools.set_mcp_bridge(mcp.clone());
+    s.core.tools.set_deploy_host(Arc::new(
+        haruspex_services::app_toolchest::rules::DeployRules::new(
+            s.core.scopes.clone(),
+            s.mcp.clone(),
+        ),
+    ));
     s.core.tools.set_shell_pty_executor(Arc::new(s.shell_pty()));
 
     // The servers the user turned on start now, as the desktop app starts

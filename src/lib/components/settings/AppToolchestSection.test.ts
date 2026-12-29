@@ -86,6 +86,24 @@ describe('AppToolchestSection', () => {
 		expect(store.findAppToolchest).toHaveBeenLastCalledWith('hub.lan');
 	});
 
+	it('never offers to connect the address before the one typed', async () => {
+		let answer: (probe: typeof found) => void = () => {};
+		store.findAppToolchest.mockReturnValueOnce(new Promise((r) => (answer = r)));
+		render(AppToolchestSection);
+		await waitFor(() => expect(store.findAppToolchest).toHaveBeenCalled());
+		const field = screen.getByLabelText('App Toolchest address');
+		await fireEvent.input(field, { target: { value: 'hub.lan' } });
+		// The first search answers only now, for the default address.
+		answer(found);
+		await waitFor(() =>
+			expect((screen.getByRole('button', { name: 'Find' }) as HTMLButtonElement).disabled).toBe(
+				false
+			)
+		);
+		expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+		expect((field as HTMLInputElement).value).toBe('hub.lan');
+	});
+
 	it('stops at a server set up for another address', async () => {
 		store.findAppToolchest.mockResolvedValue({ ...found, otherAddress: 'http://hub.lan:8080' });
 		render(AppToolchestSection);

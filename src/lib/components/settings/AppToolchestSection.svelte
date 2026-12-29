@@ -61,8 +61,18 @@
 	});
 
 	async function findDefault(): Promise<void> {
-		typed = await defaultAppToolchestUrl().catch(() => 'http://localhost:8080');
+		const mine = ++finding;
+		const url = await defaultAppToolchestUrl().catch(() => 'http://localhost:8080');
+		if (mine !== finding) return;
+		typed = url;
 		await find(true);
+	}
+
+	/** Another address: what a search for the one before finds is no answer to it. */
+	function retyped(): void {
+		finding++;
+		found = null;
+		if (busy === 'finding') busy = null;
 	}
 
 	async function find(quiet = false): Promise<void> {
@@ -224,7 +234,7 @@
 				spellcheck="false"
 				disabled={busy === 'connecting'}
 				bind:value={typed}
-				oninput={() => (found = null)}
+				oninput={retyped}
 			/>
 			<button class="btn btn-small" type="submit" disabled={busy !== null || !typed.trim()}>
 				{busy === 'finding' ? 'Looking…' : 'Find'}

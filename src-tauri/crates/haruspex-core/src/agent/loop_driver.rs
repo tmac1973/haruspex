@@ -99,13 +99,16 @@ pub struct AgentRuntime<'a> {
 /// may not use.
 fn hosted_tools(
     config: &AgentTurnConfig,
+    registry: &ToolRegistry,
     external: Option<&Arc<dyn ExternalToolDelegate>>,
 ) -> Vec<ToolDefinition> {
     external
         .map(|ext| ext.hosted_definitions())
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| config.is_tool_permitted(&d.function.name))
+        .filter(|d| {
+            config.is_tool_permitted(&d.function.name) && !registry.runs_in_core(&d.function.name)
+        })
         .collect()
 }
 
@@ -201,7 +204,7 @@ fn build_offered_tools(
     external: Option<&Arc<dyn ExternalToolDelegate>>,
     lean: bool,
 ) -> Vec<ToolDefinition> {
-    let hosted = hosted_tools(config, external);
+    let hosted = hosted_tools(config, registry, external);
     if let Some(explicit) = &config.override_tools {
         let explicit = explicit
             .iter()
@@ -951,8 +954,12 @@ mod tests {
     use crate::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
     use serde_json::{json, Map, Value};
 
-    /// One connected server, "Notion" (id `n`), with two tools.
-    struct Notion;
+    /// One connected server, "Notion" (id `n`), with two tools. With rules
+    /// for them, core runs them all.
+    #[derive(Default)]
+    struct Notion {
+        rules: bool,
+    }
 
     #[async_trait::async_trait]
     impl McpToolBridge for Notion {
@@ -970,7 +977,11 @@ mod tests {
                 description: None,
                 read_only: true,
                 input_schema: json!({}),
+                policy: Default::default(),
             })
+        }
+        fn runs_in_core(&self, _: &str) -> bool {
+            self.rules
         }
         async fn call_round(
             &self,
@@ -981,7 +992,7 @@ mod tests {
             _: Option<String>,
             _: bool,
         ) -> Result<McpRound, String> {
-            Err("not called".into())
+            Err("called here".into())
         }
     }
 
@@ -1043,7 +1054,7 @@ mod tests {
 
     fn mcp_offered(cfg: &AgentTurnConfig, loaded: &[&str]) -> Vec<(String, String)> {
         let registry = ToolRegistry::new();
-        registry.set_mcp_bridge(Arc::new(Notion));
+        registry.set_mcp_bridge(Arc::new(Notion::default()));
         let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
         let loaded = loaded.iter().map(|f| f.to_string()).collect();
         let mut out: Vec<(String, String)> =
@@ -1082,7 +1093,7 @@ mod tests {
     #[test]
     fn loading_an_mcp_family_gives_the_turns_tools_with_the_windows_schema() {
         let registry = ToolRegistry::new();
-        registry.set_mcp_bridge(Arc::new(Notion));
+        registry.set_mcp_bridge(Arc::new(Notion::default()));
         let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
         let mut cfg = config(true);
         cfg.mcp_allowlist = Some(["mcp__n__search".to_string()].into());
@@ -1093,6 +1104,31 @@ mod tests {
             .collect();
         assert_eq!(notion, [("mcp__n__search", "the window's")]);
         assert_eq!(fams.len(), 1);
+    }
+
+    #[test]
+    fn a_server_with_rules_is_never_the_windows_to_run() {
+        let registry = ToolRegistry::new();
+        registry.set_mcp_bridge(Arc::new(Notion { rules: true }));
+        let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
+        let offered = build_offered_tools(
+            &config(false),
+            &registry,
+            &HashSet::new(),
+            Some(&window),
+            false,
+        );
+        let mine: Vec<&str> = offered
+            .iter()
+            .filter(|d| d.function.name.starts_with("mcp__"))
+            .map(|d| d.function.description.as_str())
+            .collect();
+        assert_eq!(mine, ["the bridge's", "the bridge's"]);
+        let fams =
+            crate::agent::deferred::mcp_family_definitions(&config(true), &registry, Some(&window));
+        assert!(fams["mcp-notion"]
+            .iter()
+            .all(|d| d.function.description == "the bridge's"));
     }
 
     #[test]

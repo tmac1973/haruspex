@@ -372,6 +372,24 @@ pub struct CatalogEntry {
     /// "which of these actually earn their schema".
     #[serde(default)]
     pub default_tools: Vec<String>,
+    /// Every tool the server marks read-only starts on too, so that one a
+    /// newer server adds works without a new catalog.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub read_only_tools_on: bool,
+    /// Tools no model is offered, or may call by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub hidden_tools: Vec<String>,
+    /// Tools asked about every time, whatever the user allowed before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub always_ask_tools: Vec<String>,
+    /// Tools that run without a question on the app the project deploys to,
+    /// and are asked about every time elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub project_tools: Vec<String>,
     #[serde(default)]
     pub setup: Vec<SetupStep>,
     /// Present only for companion-app entries: a third-party application this
@@ -411,6 +429,13 @@ pub struct Terms {
 }
 
 impl CatalogEntry {
+    /// Whether some of its tools have rules: core runs all of them then.
+    pub fn has_tool_rules(&self) -> bool {
+        !(self.hidden_tools.is_empty()
+            && self.always_ask_tools.is_empty()
+            && self.project_tools.is_empty())
+    }
+
     /// Why `version` must not start, when it must not.
     pub fn blocked_reason(&self, version: &str) -> Option<&str> {
         self.blocked_versions
@@ -747,6 +772,10 @@ fn validate_suite(
     }
     let not_for_a_suite = [
         (!entry.default_tools.is_empty(), "default tools"),
+        (
+            entry.read_only_tools_on || entry.has_tool_rules(),
+            "tool rules",
+        ),
         (!entry.command.args.is_empty(), "command args"),
         (!entry.command.env.is_empty(), "command env"),
         (!entry.command.files.is_empty(), "command files"),
@@ -1414,6 +1443,10 @@ mod tests {
                 edit_scopes: None,
             },
             default_tools: vec!["search".into()],
+            read_only_tools_on: false,
+            hidden_tools: Vec::new(),
+            always_ask_tools: Vec::new(),
+            project_tools: Vec::new(),
             ..entry_with(BTreeMap::new(), Vec::new())
         }
     }
@@ -1788,6 +1821,10 @@ mod tests {
                 pass_display: false,
             },
             default_tools: Vec::new(),
+            read_only_tools_on: false,
+            hidden_tools: Vec::new(),
+            always_ask_tools: Vec::new(),
+            project_tools: Vec::new(),
             setup,
             companion: None,
             provenance: None,

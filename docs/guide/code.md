@@ -70,7 +70,7 @@ Servers, watchers and long builds run in the background. **Running: N** in the h
 
 ## Command approval and limits
 
-Safe-looking commands run. A risky one (`sudo`, `rm -rf`, a pipe to a shell) opens **Run this command?** first; one touching Haruspex's own data or git's saved passwords always asks. Prompts queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see `settings-tools`.
+Safe-looking commands run. A risky one (`sudo`, `rm -rf`, a forced push) opens **Run this command?** first; one touching Haruspex's own data or git's saved passwords always asks. Prompts queue. **Allow for this session** lasts until its tab closes. Settings → Code holds the time, step and log limits and **Auto-approve commands**; see `settings-tools`.
 
 ## What it doesn't do yet
 

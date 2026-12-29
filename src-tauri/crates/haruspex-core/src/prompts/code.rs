@@ -24,6 +24,59 @@ pub struct WorktreeNote {
     pub source: Option<String>,
 }
 
+/// The App Toolchest app the project deploys to, as its turns are told.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeployNote {
+    /// The MCP server whose tools go with it; not said.
+    pub server_id: String,
+    pub app: String,
+    pub template: String,
+    pub preview_url: Option<String>,
+    pub live_url: Option<String>,
+    /// The project's branch that deploys.
+    pub branch: String,
+    /// A change to the preview's data may reach a live site: it is published,
+    /// and doesn't say that each has data of its own (`split_data`).
+    pub shares_live_data: bool,
+    /// The session's folder is a linked git worktree.
+    pub linked_worktree: bool,
+}
+
+/// What a session is told of the app its project deploys to.
+pub fn deploy_note(n: &DeployNote) -> String {
+    let (app, branch) = (&n.app, &n.branch);
+    let at = |url: &Option<String>| {
+        url.as_deref()
+            .map(|u| format!(" ({u})"))
+            .unwrap_or_default()
+    };
+    let push = match branch.as_str() {
+        "main" => "git push toolchest main".to_string(),
+        other => format!("git push toolchest {other}:main"),
+    };
+    let mut out = format!(
+        "DEPLOYMENT:\nThis project deploys to the App Toolchest app `{app}` (template {}). It has a preview{} and a live site{}.\n\
+         - Read the project's AGENTS.md first: it has the rules of the app's stack.\n\
+         - To update the preview, commit and run `{push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.\n\
+         - Pushing never publishes. `app_promote` publishes a commit to the live site and `app_rollback` puts an earlier one back. The user is asked each time, so call them only when the user wants that.\n\
+         - Never force-push.",
+        n.template,
+        at(&n.preview_url),
+        at(&n.live_url),
+    );
+    if n.linked_worktree {
+        out.push_str(&format!(
+            "\n- This folder is a linked git worktree, and only branch `{branch}` deploys. Merge your work into `{branch}`, in the checkout that has it, before you push."
+        ));
+    }
+    if n.shares_live_data {
+        out.push_str(
+            "\n- The preview and the live site may share one database. A push that changes `pb_migrations/` or `pb_hooks/` then reaches the live data, so the user is asked first; so is `app_restart`. Commit in one command and push in another, so that it's clear what a push contains.",
+        );
+    }
+    out
+}
+
 pub fn build_code_system_prompt(ctx: &CodePromptContext) -> String {
     let mut parts = vec![format!(
         "You are Haruspex Code Assistant working in repository `{}`.",
@@ -198,5 +251,37 @@ mod tests {
             ..ctx
         });
         assert!(!host.contains("WSL"));
+    }
+
+    #[test]
+    fn a_deploy_note_says_how_to_push_and_when_the_user_is_asked() {
+        let note = DeployNote {
+            server_id: "at".into(),
+            app: "notes".into(),
+            template: "web-pocketbase".into(),
+            preview_url: Some("http://notes-preview.localhost".into()),
+            live_url: Some("http://notes.localhost".into()),
+            branch: "main".into(),
+            shares_live_data: false,
+            linked_worktree: false,
+        };
+        assert_eq!(
+            deploy_note(&note),
+            "DEPLOYMENT:\n\
+             This project deploys to the App Toolchest app `notes` (template web-pocketbase). It has a preview (http://notes-preview.localhost) and a live site (http://notes.localhost).\n\
+             - Read the project's AGENTS.md first: it has the rules of the app's stack.\n\
+             - To update the preview, commit and run `git push toolchest main`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.\n\
+             - Pushing never publishes. `app_promote` publishes a commit to the live site and `app_rollback` puts an earlier one back. The user is asked each time, so call them only when the user wants that.\n\
+             - Never force-push."
+        );
+        let odd = deploy_note(&DeployNote {
+            branch: "trunk".into(),
+            linked_worktree: true,
+            shares_live_data: true,
+            ..note
+        });
+        assert!(odd.contains("`git push toolchest trunk:main`"));
+        assert!(odd.contains("Merge your work into `trunk`"));
+        assert!(odd.contains("may share one database"));
     }
 }
