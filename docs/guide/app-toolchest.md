@@ -27,11 +27,19 @@ In Code, click **New session** → **New project** and set **Deploy to** to **Ap
 
 On a server with users, only an admin sees **Deploy to**.
 
+## Publish it
+
+The session's header shows the app, with a dot that turns green once the preview is live. Its menu opens both sites and the app's page.
+
+**Publish** names the commit that goes live, the one it replaces and any work left out. That exact commit is built, even if you push again meanwhile, and closing the dialog doesn't stop it. If the build fails, the live site stays as it was, and **Ask the agent to fix it** puts the error in the message box for you to send.
+
+**Reconnect** in the menu gets the project a new git token. **Disconnect project** leaves the app on the server.
+
 ## What the agent does on its own, and what it asks
 
 Looking is free: app status, logs, screenshots and everything else that only reads runs without a prompt.
 
-Anything that touches a live site asks every time. That covers publishing (`app_promote`), going back to an earlier version (`app_rollback`) and running a command in an app's container (`app_exec`, off until you switch it on). There's no **Always allow** on those prompts, and Settings → Code → **Auto-approve commands** doesn't skip them. The prompt names the exact commit, and that commit is what goes live even if something newer is pushed while you decide. When nobody is there to answer, as in a background job, the call is refused.
+Anything that touches a live site asks every time. That covers the agent publishing (`app_promote`), going back to an earlier version (`app_rollback`) and running a command in an app's container (`app_exec`, off until you switch it on). There's no **Always allow** on those prompts, and Settings → Code → **Auto-approve commands** doesn't skip them. The prompt names the exact commit and the live address. When nobody is there to answer, as in a background job, the call is refused.
 
 Restarting an app, backing it up and cancelling a job ask too, unless the app is the one the session's project deploys to or the session started the job.
 

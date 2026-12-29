@@ -30,6 +30,8 @@ export interface CodeSessionCapabilities {
 	localFiles: boolean;
 	/** The pull request badge: watched by the computer it runs on. */
 	prs: boolean;
+	/** Where its project deploys, and publishing it: from the computer it runs on. */
+	deploy: boolean;
 }
 
 /** A local session's: everything. */
@@ -41,7 +43,8 @@ export const ALL_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze
 	openInEditor: true,
 	previewWindow: true,
 	localFiles: true,
-	prs: true
+	prs: true,
+	deploy: true
 });
 
 /**
@@ -119,6 +122,9 @@ export interface CodeSessionView {
 	// Only some capabilities need these.
 	readonly git?: S['git'];
 	readonly pr?: S['pr'];
+	readonly deploy?: S['deploy'];
+	/** Put text in the message box, after what is there. Nothing is sent. */
+	addToDraft?: S['addToDraft'];
 	refreshGit?: S['refreshGit'];
 	readonly helpers?: S['helpers'];
 	setSessionHelpers?: S['setSessionHelpers'];

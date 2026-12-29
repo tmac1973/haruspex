@@ -405,6 +405,35 @@
       ]
     },
     {
+      "name": "deploy_state",
+      "args": "DeploySessionArgs",
+      "channel": null,
+      "ret": "DeployState | null",
+      "imports": [
+        "DeploySessionArgs",
+        "DeployState"
+      ]
+    },
+    {
+      "name": "deploy_publish",
+      "args": "DeployPublishArgs",
+      "channel": null,
+      "ret": "DeployPublished",
+      "imports": [
+        "DeployPublishArgs",
+        "DeployPublished"
+      ]
+    },
+    {
+      "name": "deploy_publish_cancel",
+      "args": "DeployOperationArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DeployOperationArgs"
+      ]
+    },
+    {
       "name": "deploy_reconnect",
       "args": "DeploySessionArgs",
       "channel": null,

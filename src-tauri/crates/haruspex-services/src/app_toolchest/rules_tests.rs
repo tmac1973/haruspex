@@ -349,7 +349,9 @@ async fn publishing_asks_for_one_exact_commit() {
         let (_, asked) = promote(args, false).await;
         assert_eq!(asked[0]["args"], json!({"app": "notes", "ref": head}));
         assert_eq!(asked[0]["alwaysAsk"], true);
-        assert!(asked[0]["why"].as_str().unwrap().contains(&head[..10]));
+        let why = asked[0]["why"].as_str().unwrap();
+        assert!(why.contains(&head[..10]), "{why}");
+        assert!(why.contains("to http://notes.localhost."), "{why}");
     }
     assert_eq!(d.b.apps.called("app_promote"), 0);
     let other = "b".repeat(40);

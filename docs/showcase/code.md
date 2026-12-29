@@ -56,6 +56,23 @@ In **New session**, **New project** with the name `Tip Calculator` and **Deploy 
 
 Read more: app-toolchest, code
 
+## Publish from the session's header
+
+The header of a session shows its App Toolchest app and whether the preview is ahead of the live site. **Publish** puts one exact commit live, and a failed build leaves the live site alone.
+
+Tab: Code
+Required settings: Settings → Code → App Toolchest, connected
+
+Prompt:
+
+> Round the total up to the next dollar and push it to the preview.
+
+Example output:
+
+After the turn, the dot beside `tip-calculator` turns yellow. **Publish** shows `a41c09e7d2 Round the total up` replacing `5be2f03c1a First version`. The build fails on a type error, so **Ask the agent to fix it** puts the log in the message box. The agent corrects the line and pushes, and the second publish goes live.
+
+Read more: app-toolchest, code
+
 ## Ask how the apps on your own server are doing
 
 Connect App Toolchest, your own server for web apps, and the agent can read an app's status and logs and look at its preview.

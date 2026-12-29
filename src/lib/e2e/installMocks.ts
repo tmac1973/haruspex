@@ -327,6 +327,9 @@ const TABLE: Record<string, Handler> = {
 		{ id: 'static', title: 'Static', description: 'A frontend with no backend.' }
 	],
 	deploy_provision_cancel: none,
+	// Projects deploy nowhere until a test says so.
+	deploy_state: none,
+	deploy_publish_cancel: none,
 	mcp_runtimes_available: () => ({ node: true, npm: true, uv: true }),
 	// No ffmpeg or melt in the e2e world: the video tools stay off.
 	video_binaries_status: () => ({ ffmpeg: null, ffprobe: null, melt: null, hints: [] }),

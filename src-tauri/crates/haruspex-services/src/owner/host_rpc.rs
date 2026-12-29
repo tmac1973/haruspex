@@ -34,6 +34,7 @@ use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
 use crate::app_toolchest::provision;
+use crate::app_toolchest::publish;
 use crate::app_toolchest::targets::{self, Deploy};
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
@@ -730,6 +731,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("deploy_provision_start", HostRpcAccess::Drive),
     ("deploy_provision_retry", HostRpcAccess::Drive),
     ("deploy_provision_cancel", HostRpcAccess::Drive),
+    ("deploy_state", HostRpcAccess::Read),
+    ("deploy_publish", HostRpcAccess::Drive),
+    ("deploy_publish_cancel", HostRpcAccess::Drive),
     ("deploy_reconnect", HostRpcAccess::Drive),
     ("deploy_target_forget", HostRpcAccess::Drive),
 ];
@@ -958,6 +962,9 @@ const INSTANCE_CHANGES: &[&str] = &[
     "deploy_provision_start",
     "deploy_provision_retry",
     "deploy_provision_cancel",
+    "deploy_state",
+    "deploy_publish",
+    "deploy_publish_cancel",
     "deploy_reconnect",
     "deploy_target_forget",
 ];
@@ -1174,6 +1181,19 @@ async fn call(
         "deploy_provision_cancel" => {
             let a: provision::DeployOperationArgs = parse(args)?;
             to_json(provision::cancel(&deploy(e, &caller)?, &a.id).await?)
+        }
+        "deploy_state" => {
+            let a: targets::DeploySessionArgs = parse(args)?;
+            to_json(publish::state(&deploy(e, &caller)?, &a.session_id).await?)
+        }
+        "deploy_publish" => {
+            let a: publish::DeployPublishArgs = parse(args)?;
+            to_json(publish::publish(&deploy(e, &caller)?, a).await?)
+        }
+        "deploy_publish_cancel" => {
+            let a: provision::DeployOperationArgs = parse(args)?;
+            publish::cancel(&deploy(e, &caller)?, &a.id);
+            Ok(Value::Null)
         }
         "deploy_reconnect" => {
             let a: targets::DeploySessionArgs = parse(args)?;

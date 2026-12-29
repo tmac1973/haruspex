@@ -18,7 +18,8 @@ const NONE: CodeSessionCapabilities = {
 	openInEditor: false,
 	previewWindow: false,
 	localFiles: false,
-	prs: false
+	prs: false,
+	deploy: false
 };
 
 /**

@@ -151,7 +151,7 @@ impl From<ClientError> for Stop {
 
 /// What to tell the user. Why nothing answered is the transport's own words,
 /// which go to the log.
-fn plainly(e: ClientError) -> String {
+pub(super) fn plainly(e: ClientError) -> String {
     let ClientError::Offline(why) = e else {
         return e.to_string();
     };
