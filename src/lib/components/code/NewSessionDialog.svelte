@@ -355,191 +355,196 @@
 	dismissable
 	onclose={close}
 >
-	{#if underWay && run}
-		<DeployProgress {run} />
-	{/if}
-	<!-- Hidden, not gone, while an app is made: a retry needs what it holds. -->
-	<div hidden={underWay}>
-		{#if peers.length > 0}
-			<label
-				class="where"
-				title="Another computer runs the session in its own folders, with its own models."
-			>
-				<span>Where</span>
-				<select bind:value={where} aria-label="Where">
-					<option value="">This computer</option>
-					{#each peers as p (p.id)}
-						<option value={p.id}>{p.config.name}</option>
-					{/each}
-				</select>
-			</label>
+	<!-- One size whatever is picked, so that the dialog doesn't jump. -->
+	<div class="content" class:with-deploy={mayDeploy} class:with-where={peers.length > 0}>
+		{#if underWay && run}
+			<DeployProgress {run} />
 		{/if}
-		{#if peer}
-			<div class="folder-row">
-				{#if peerDistros.length > 0}
-					<select
-						aria-label="Location"
-						title="Where the folder is on {peer.config.name}"
-						bind:value={peerDistro}
-					>
-						<option value="">Its own folders</option>
-						{#each peerDistros as d (d)}
-							<option value={d}>{d}</option>
+		<!-- Hidden, not gone, while an app is made: a retry needs what it holds. -->
+		<div hidden={underWay}>
+			{#if peers.length > 0}
+				<label
+					class="where"
+					title="Another computer runs the session in its own folders, with its own models."
+				>
+					<span>Where</span>
+					<select bind:value={where} aria-label="Where">
+						<option value="">This computer</option>
+						{#each peers as p (p.id)}
+							<option value={p.id}>{p.config.name}</option>
 						{/each}
 					</select>
-				{/if}
-				<input
-					class="path-input"
-					aria-label="Folder on {peer.config.name}"
-					placeholder="A folder on {peer.config.name}"
-					spellcheck="false"
-					list="peer-recent-roots"
-					bind:value={peerRoot}
-					onkeydown={(e) => {
-						if (e.key === 'Enter') void start();
-					}}
-				/>
-				<datalist id="peer-recent-roots">
-					{#each recentRoots(peer) as r (r)}
-						<option value={r}></option>
-					{/each}
-				</datalist>
-			</div>
-			<label
-				class="worktree"
-				title="In a git repository there: a new folder beside the project on a new branch from the last commit."
-			>
-				<input type="checkbox" bind:checked={peerWorktree} />
-				<span>Work in a new worktree</span>
-			</label>
-		{:else}
-			<div class="mode">
-				<ModeSelector
-					name="new-session-mode"
-					value={mode}
-					options={MODES}
-					onchange={(m) => {
-						mode = m;
-						error = null;
-					}}
-				/>
-			</div>
-			{#if mode === 'new'}
-				{#if parent}
-					<input
-						class="name-input"
-						aria-label="Project name"
-						placeholder="my-project"
-						spellcheck="false"
-						autocomplete="off"
-						disabled={fixed}
-						bind:this={nameInput}
-						bind:value={name}
-						onkeydown={(e) => {
-							if (e.key !== 'Enter') return;
-							// Focus goes back to New session as the dialog closes, and the
-							// rest of this key press would open it again.
-							e.preventDefault();
-							void start();
-						}}
-					/>
-					<div class="folder-row parent">
-						<code class="path" title={projectPath(parent, name)}>{projectPath(parent, name)}</code>
-						{#if parent.wslDistro}
-							<span class="distro">{parent.wslDistro}</span>
-						{/if}
-						<button
-							class="btn btn-small"
-							disabled={fixed}
-							title="Change the projects folder (Settings → Code → Projects folder)"
-							onclick={() => void chooseParent()}
-						>
-							Change…
-						</button>
-					</div>
-				{:else}
-					<button
-						class="btn"
-						title="New projects go in it. Change it later in Settings → Code → Projects folder."
-						onclick={() => void chooseParent()}
-					>
-						Choose projects folder…
-					</button>
-				{/if}
-			{:else if onWindows}
+				</label>
+			{/if}
+			{#if peer}
 				<div class="folder-row">
-					<select aria-label="Location" title="Where the folder is" bind:value={distro}>
-						<option value="">This PC (Windows)</option>
-						{#each distros as d (d)}
-							<option value={d}>{d}</option>
-						{/each}
-					</select>
+					{#if peerDistros.length > 0}
+						<select
+							aria-label="Location"
+							title="Where the folder is on {peer.config.name}"
+							bind:value={peerDistro}
+						>
+							<option value="">Its own folders</option>
+							{#each peerDistros as d (d)}
+								<option value={d}>{d}</option>
+							{/each}
+						</select>
+					{/if}
 					<input
 						class="path-input"
-						aria-label="Folder"
-						placeholder={distro ? '~/project' : 'C:\\Users\\you\\project'}
+						aria-label="Folder on {peer.config.name}"
+						placeholder="A folder on {peer.config.name}"
 						spellcheck="false"
-						bind:value={root}
+						list="peer-recent-roots"
+						bind:value={peerRoot}
 						onkeydown={(e) => {
 							if (e.key === 'Enter') void start();
 						}}
 					/>
-					<button class="btn" onclick={() => void browse()}>Browse…</button>
+					<datalist id="peer-recent-roots">
+						{#each recentRoots(peer) as r (r)}
+							<option value={r}></option>
+						{/each}
+					</datalist>
 				</div>
-				{#if distro && root.startsWith('/mnt/')}
-					<p
-						class="note"
-						title="Files under /mnt are on Windows; WSL reaches them over a slow bridge."
-					>
-						Slow: these files are on Windows. Pick This PC instead.
-					</p>
-				{/if}
+				<label
+					class="worktree"
+					title="In a git repository there: a new folder beside the project on a new branch from the last commit."
+				>
+					<input type="checkbox" bind:checked={peerWorktree} />
+					<span>Work in a new worktree</span>
+				</label>
 			{:else}
-				<div class="folder-row">
-					<WorkingDirButton
-						workingDir={root || null}
-						onPick={(dir) => (root = dir)}
-						onClear={() => (root = '')}
+				<div class="mode">
+					<ModeSelector
+						name="new-session-mode"
+						value={mode}
+						options={MODES}
+						onchange={(m) => {
+							mode = m;
+							error = null;
+						}}
 					/>
-					{#if root}
-						<code class="path" title={root}>{root}</code>
+				</div>
+				{#if mode === 'new'}
+					{#if parent}
+						<input
+							class="name-input"
+							aria-label="Project name"
+							placeholder="my-project"
+							spellcheck="false"
+							autocomplete="off"
+							disabled={fixed}
+							bind:this={nameInput}
+							bind:value={name}
+							onkeydown={(e) => {
+								if (e.key !== 'Enter') return;
+								// Focus goes back to New session as the dialog closes, and the
+								// rest of this key press would open it again.
+								e.preventDefault();
+								void start();
+							}}
+						/>
+						<div class="folder-row parent">
+							<code class="path" title={projectPath(parent, name)}>
+								{projectPath(parent, name)}
+							</code>
+							{#if parent.wslDistro}
+								<span class="distro">{parent.wslDistro}</span>
+							{/if}
+							<button
+								class="btn btn-small"
+								disabled={fixed}
+								title="Change the projects folder (Settings → Code → Projects folder)"
+								onclick={() => void chooseParent()}
+							>
+								Change…
+							</button>
+						</div>
+					{:else}
+						<button
+							class="btn"
+							title="New projects go in it. Change it later in Settings → Code → Projects folder."
+							onclick={() => void chooseParent()}
+						>
+							Choose projects folder…
+						</button>
+					{/if}
+				{:else if onWindows}
+					<div class="folder-row">
+						<select aria-label="Location" title="Where the folder is" bind:value={distro}>
+							<option value="">This PC (Windows)</option>
+							{#each distros as d (d)}
+								<option value={d}>{d}</option>
+							{/each}
+						</select>
+						<input
+							class="path-input"
+							aria-label="Folder"
+							placeholder={distro ? '~/project' : 'C:\\Users\\you\\project'}
+							spellcheck="false"
+							bind:value={root}
+							onkeydown={(e) => {
+								if (e.key === 'Enter') void start();
+							}}
+						/>
+						<button class="btn" onclick={() => void browse()}>Browse…</button>
+					</div>
+					{#if distro && root.startsWith('/mnt/')}
+						<p
+							class="note"
+							title="Files under /mnt are on Windows; WSL reaches them over a slow bridge."
+						>
+							Slow: these files are on Windows. Pick This PC instead.
+						</p>
+					{/if}
+				{:else}
+					<div class="folder-row">
+						<WorkingDirButton
+							workingDir={root || null}
+							onPick={(dir) => (root = dir)}
+							onClear={() => (root = '')}
+						/>
+						{#if root}
+							<code class="path" title={root}>{root}</code>
+						{/if}
+					</div>
+				{/if}
+			{/if}
+			{#if inRepo && !peer && mode === 'existing'}
+				<label
+					class="worktree"
+					title="A new folder beside the project, <project>-worktrees/<branch>, on a new branch from the last commit. Uncommitted changes and ignored files are not in it."
+				>
+					<input type="checkbox" bind:checked={worktree} />
+					<span>Work in a new worktree</span>
+				</label>
+			{/if}
+			{#if mode === 'new' && !peer && mayDeploy && parent}
+				<DeployFields
+					project={name}
+					bind:choice={deployTo}
+					bind:order={appOrder}
+					lastTemplate={getSettings().codeLastTemplate ?? ''}
+					{fixed}
+					onleave={close}
+					onenter={() => void start()}
+				/>
+			{/if}
+			{#if run && deploying}
+				<div class="error" role="alert">
+					{run.error ?? 'Stopped.'}
+					{#if run.appMade}
+						{appStays(run.order.app)}
 					{/if}
 				</div>
 			{/if}
-		{/if}
-		{#if inRepo && !peer && mode === 'existing'}
-			<label
-				class="worktree"
-				title="A new folder beside the project, <project>-worktrees/<branch>, on a new branch from the last commit. Uncommitted changes and ignored files are not in it."
-			>
-				<input type="checkbox" bind:checked={worktree} />
-				<span>Work in a new worktree</span>
-			</label>
-		{/if}
-		{#if mode === 'new' && !peer && mayDeploy && parent}
-			<DeployFields
-				project={name}
-				bind:choice={deployTo}
-				bind:order={appOrder}
-				lastTemplate={getSettings().codeLastTemplate ?? ''}
-				{fixed}
-				onleave={close}
-				onenter={() => void start()}
-			/>
-		{/if}
-		{#if run && deploying}
-			<div class="error" role="alert">
-				{run.error ?? 'Stopped.'}
-				{#if run.appMade}
-					{appStays(run.order.app)}
-				{/if}
-			</div>
+		</div>
+		{#if error}
+			<!-- Not a <p>: Modal colours those itself. -->
+			<div class="error" role="alert">{error}</div>
 		{/if}
 	</div>
-	{#if error}
-		<!-- Not a <p>: Modal colours those itself. -->
-		<div class="error" role="alert">{error}</div>
-	{/if}
 	<div class="actions">
 		{#if underWay}
 			<button class="btn" disabled={run?.state === 'stopping'} onclick={() => void stopDeploy()}>
@@ -567,6 +572,25 @@
 />
 
 <style>
+	.content {
+		/* Fits New project with an error line; with-deploy, also App Toolchest's
+		   fields, a two-line description and a two-line error. */
+		--fits: 12.5rem;
+		height: var(--fits);
+		/* Room for focus rings, which scrolling would cut. */
+		margin: 0 -4px;
+		padding: 0 4px;
+		overflow-y: auto;
+	}
+
+	.content.with-deploy {
+		--fits: 23.25rem;
+	}
+
+	.content.with-where {
+		height: calc(var(--fits) + 2.75rem);
+	}
+
 	.where {
 		display: flex;
 		align-items: center;
