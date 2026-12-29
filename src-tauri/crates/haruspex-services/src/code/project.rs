@@ -62,7 +62,7 @@ pub async fn create(args: &CodeProjectCreateArgs) -> Result<CodeProjectMade, Str
 }
 
 /// `path` canonical, when it is a folder on this computer.
-fn host_folder(path: &str) -> Result<String, String> {
+pub(crate) fn host_folder(path: &str) -> Result<String, String> {
     let canon = std::fs::canonicalize(path)
         .map_err(|e| format!("Can't open the projects folder '{path}': {e}"))?;
     if !canon.is_dir() {
@@ -85,9 +85,7 @@ async fn create_in(
     let root = place.join(parent, name);
     let on_host = place.host_path(&root);
     std::fs::create_dir(&on_host).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => {
-            format!("'{name}' is already in your projects folder. Pick another name.")
-        }
+        std::io::ErrorKind::AlreadyExists => git::already_there(name),
         _ => format!("Can't make '{name}' in '{parent}': {e}"),
     })?;
     let Some(init) = init else {

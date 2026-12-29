@@ -72,6 +72,20 @@ function expandHome(command: string, home: string): string {
 		.replace(/%LOCALAPPDATA%|\$\{?env:LOCALAPPDATA\b\}?/gi, `${h}\\AppData\\Local`);
 }
 
+/**
+ * `git credential` or a `git-credential-*` helper: they print a password
+ * without naming the file it is in. Git's own options may come between the
+ * two words; a setting such as `credential.helper` and a commit message are
+ * something else. The same pattern is in core's `boundary.rs`.
+ */
+const GIT_CREDENTIAL = new RegExp(
+	/(?:^|[\s|&;`(/\\'"])git(?:\.exe)?['"]?/.source +
+		/(?:(?:\s+(?:-c|--git-dir|--work-tree|--namespace|--config-env)\s+(?:"[^"]*"|'[^']*'|\S)+)|(?:\s+--?[a-z](?:"[^"]*"|'[^']*'|[^\s'"])*))*/
+			.source +
+		/(?:\s+|-)["']?credential(?:-[\w-]+)?(?:\.exe)?(?:[\s|&;`)<>'"]|$)/.source,
+	'i'
+);
+
 const LOOPBACK_PORT =
 	/(?:\blocalhost|\b127\.0\.0\.1|\b0\.0\.0\.0|\[::1\])(?::(\d{2,5})|\s+(\d{2,5})\b)/gi;
 
@@ -108,6 +122,8 @@ export function checkBoundary(
 			reasons.push(`touches Haruspex's ${label}`);
 		}
 	}
+
+	if (GIT_CREDENTIAL.test(command)) reasons.push("reads git's saved passwords");
 
 	const protectedPorts = new Map(targets.ports.map((p) => [p.port, p.label]));
 	for (const m of command.matchAll(LOOPBACK_PORT)) {

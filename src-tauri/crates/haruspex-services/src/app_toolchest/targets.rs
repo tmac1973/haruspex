@@ -1,0 +1,238 @@
+//! Which App Toolchest app a project deploys to: finding it for a session,
+//! giving it new git access, and forgetting it. Making one is
+//! [`super::provision`]'s.
+
+use std::path::PathBuf;
+
+use haruspex_core::db::types::CodeLocation;
+use haruspex_core::db::{DeployTarget, UserDb};
+use haruspex_core::scope::{UserScope, UserScopes};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::client::AppToolchest;
+use super::credentials::{self, scrub};
+use super::types::AppConnection;
+use crate::code::git::{self, Place};
+use crate::mcp::McpSupervisor;
+
+/// Said when a token couldn't be revoked: the project no longer has it.
+const STILL_VALID: &str = "Its git token stays valid until you revoke it in App Toolchest.";
+
+/// One change to targets at a time: a new token goes to every project of an
+/// app, and whether a project is an app's last is read before it is forgotten.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What the deploy commands run over.
+#[derive(Clone)]
+pub struct Deploy {
+    pub scopes: UserScopes,
+    pub mcp: McpSupervisor,
+    /// The instance's data folder.
+    pub data_dir: PathBuf,
+    /// The server user whose projects these are; none on the desktop.
+    pub user: Option<String>,
+}
+
+/// A session of the caller's.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploySessionArgs {
+    pub session_id: String,
+}
+
+/// What a change to a project's target did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DeployChanged {
+    /// The target now; none once forgotten.
+    pub target: Option<DeployTarget>,
+    /// What the user should know, when it didn't all go through.
+    pub notice: Option<String>,
+}
+
+impl Deploy {
+    pub(super) fn scope(&self) -> Result<UserScope, String> {
+        self.scopes.get(self.user.as_deref())
+    }
+
+    /// The App Toolchest connection's MCP server.
+    pub(super) fn server(&self) -> Result<String, String> {
+        super::saved_connection(self.scopes.instance())
+            .map(|c| c.id)
+            .ok_or_else(|| "Connect App Toolchest in Settings → Code first.".to_string())
+    }
+
+    fn session(&self, id: &str) -> Result<CodeLocation, String> {
+        let row = self
+            .scope()?
+            .db
+            .load_code_session(id)
+            .map_err(|_| "That Code session isn't here.".to_string())?;
+        Ok(CodeLocation {
+            wsl_distro: row.wsl_distro,
+            root: row.root,
+        })
+    }
+
+    /// The session's target, or why it has none.
+    async fn required(&self, session_id: &str) -> Result<DeployTarget, String> {
+        let at = self.session(session_id)?;
+        of_folder(&self.scope()?.db, &at)
+            .await?
+            .ok_or_else(|| "This project doesn't deploy to App Toolchest.".to_string())
+    }
+
+    /// Every user's targets for the app at `git_url`. They share the
+    /// connection, so a token replaced for one is replaced for all.
+    fn sharing(&self, git_url: &str) -> Result<Vec<(UserDb, DeployTarget)>, String> {
+        let mut found = Vec::new();
+        for scope in self.scopes.all() {
+            for target in scope.db.deploy_targets()? {
+                if target.git_url == git_url {
+                    found.push((scope.db.clone(), target));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Revoke the app's tokens when no project uses them. A new one is made
+    /// in passing and thrown away: the server has no call that only revokes.
+    pub(super) async fn revoke_unused(&self, app: &str, git_url: &str) -> Result<(), String> {
+        if !self.sharing(git_url)?.is_empty() {
+            return Ok(());
+        }
+        let server = self.server()?;
+        let connection = AppToolchest::new(&self.mcp, &server)
+            .app_connect(app, true)
+            .await?;
+        credentials::hide_connection(&connection);
+        Ok(())
+    }
+}
+
+/// The key of the repository `at` is in; none outside one.
+pub(super) async fn repo_dir(place: &Place, folder: &str) -> Result<Option<String>, String> {
+    Ok(git::locate(place, folder)
+        .await?
+        .map(|(_, common, _)| place.canonical(&common)))
+}
+
+/// The target of the repository `at` is in.
+pub async fn of_folder(db: &UserDb, at: &CodeLocation) -> Result<Option<DeployTarget>, String> {
+    let place = Place::new(at.wsl_distro.clone());
+    if !place.available().await {
+        return Ok(None);
+    }
+    match repo_dir(&place, &at.root).await? {
+        Some(dir) => db.deploy_target(&dir, at.wsl_distro.as_deref()),
+        None => Ok(None),
+    }
+}
+
+/// The app the session's project deploys to.
+pub async fn get(d: &Deploy, session_id: &str) -> Result<Option<DeployTarget>, String> {
+    let at = d.session(session_id)?;
+    of_folder(&d.scope()?.db, &at).await
+}
+
+/// Put `connection` in place for `target`: its credential, its repository's
+/// settings and remote, and its row.
+async fn give(
+    d: &Deploy,
+    db: &UserDb,
+    target: &DeployTarget,
+    server: &str,
+    connection: &AppConnection,
+) -> Result<DeployTarget, String> {
+    let place = Place::new(target.wsl_distro.clone());
+    let path = credentials::save(&place, &d.data_dir, &target.id, connection).await?;
+    let (dir, now) = (&target.repo_dir, &connection.git_url);
+    credentials::set_remote(&place, dir, now, Some(&target.git_url)).await?;
+    if *now != target.git_url {
+        credentials::unconfigure(&place, dir, &target.git_url).await?;
+    }
+    credentials::configure(&place, dir, now, &path).await?;
+    let mut target = target.clone();
+    target.server_id = server.to_string();
+    target.git_url.clone_from(now);
+    db.put_deploy_target(&target)?;
+    Ok(target)
+}
+
+/// Get the session's project a new git token. The old one is revoked, so
+/// every other project of the app gets the new one too.
+pub async fn reconnect(d: &Deploy, session_id: &str) -> Result<DeployChanged, String> {
+    let _one = CHANGING.lock().await;
+    let own = d.required(session_id).await?;
+    let server = d.server()?;
+    let connection = AppToolchest::new(&d.mcp, &server)
+        .app_connect(&own.app, true)
+        .await?;
+    credentials::hide_connection(&connection);
+
+    let mut mine = Err("This project's app isn't saved any more.".to_string());
+    let mut missed = Vec::new();
+    for (db, target) in d.sharing(&own.git_url)? {
+        let given = give(d, &db, &target, &server, &connection).await;
+        if target.id == own.id {
+            mine = given;
+        } else if let Err(e) = given {
+            log::warn!(
+                "[app-toolchest] a project missed its new token: {}",
+                scrub(&e)
+            );
+            missed.push(target.repo_dir);
+        }
+    }
+    Ok(DeployChanged {
+        target: Some(mine.map_err(|e| scrub(&e))?),
+        notice: (!missed.is_empty()).then(|| {
+            format!(
+                "These projects still have the old token and need to be connected again: {}",
+                missed.join(", ")
+            )
+        }),
+    })
+}
+
+/// Forget which app the session's project deploys to. The app stays, and so
+/// does the project's code.
+pub async fn forget(d: &Deploy, session_id: &str) -> Result<DeployChanged, String> {
+    let _one = CHANGING.lock().await;
+    let target = d.required(session_id).await?;
+    let place = Place::new(target.wsl_distro.clone());
+    let (dir, url) = (&target.repo_dir, &target.git_url);
+    credentials::remove_remote(&place, dir, url).await?;
+    credentials::unconfigure(&place, dir, url).await?;
+    credentials::remove(&place, &d.data_dir, &target.id).await?;
+    d.scope()?.db.delete_deploy_target(&target.id)?;
+    // Last, so that a server which is away doesn't keep the project tied.
+    let notice = d.revoke_unused(&target.app, url).await.err().map(|e| {
+        log::warn!(
+            "[app-toolchest] {}'s token wasn't revoked: {}",
+            target.app,
+            scrub(&e)
+        );
+        STILL_VALID.to_string()
+    });
+    Ok(DeployChanged {
+        target: None,
+        notice,
+    })
+}
+
+/// At launch: keep every project's token out of logs and command output.
+pub async fn hide_saved_tokens(scopes: &UserScopes, data_dir: &std::path::Path) {
+    let wsl: Vec<String> = scopes
+        .all()
+        .iter()
+        .flat_map(|s| s.db.deploy_targets().unwrap_or_default())
+        .filter(|t| t.wsl_distro.is_some())
+        .map(|t| t.id)
+        .collect();
+    credentials::hide_saved(data_dir, &wsl).await;
+}

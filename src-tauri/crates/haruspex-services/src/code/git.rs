@@ -393,6 +393,69 @@ pub async fn run_ok(
     }
 }
 
+/// Clone `url` into the folder `name` in `parent`, which must not exist yet,
+/// with the remote called `remote`. `config` holds for the clone itself and
+/// is kept in the new repository. Its folder is taken away again when the
+/// clone fails or `cancel` stops it. The new folder, in `place`'s spelling.
+pub async fn clone_with_config(
+    place: &Place,
+    url: &str,
+    (parent, name): (&str, &str),
+    remote: &str,
+    config: &[(String, String)],
+    cancel: &haruspex_core::inference::CancellationToken,
+) -> Result<String, String> {
+    let root = place.join(parent, name);
+    let on_host = place.host_path(&root);
+    // Made here, so that nothing of the user's is ever cloned into or removed.
+    std::fs::create_dir(&on_host).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => already_there(name),
+        _ => format!("Can't make '{name}' in '{parent}': {e}"),
+    })?;
+    let settings: Vec<String> = config.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut args = vec!["clone", "-q", "-o", remote];
+    for setting in &settings {
+        args.extend(["-c", setting]);
+    }
+    args.extend(["--", url, &root]);
+    // Dropped with its git at the end of the block, before the folder goes.
+    let done = {
+        let clone = run_ok(place, parent, &args, WORKTREE_TIMEOUT, true);
+        tokio::pin!(clone);
+        tokio::select! {
+            done = &mut clone => done,
+            () = cancel.cancelled() => {
+                // A `wsl.exe` is never killed (`command_run::wsl`).
+                if matches!(place, Place::Wsl(_)) {
+                    let _ = clone.await;
+                }
+                Err("The clone was stopped.".to_string())
+            }
+        }
+    };
+    if let Err(e) = done {
+        // Git's own children may still be closing files in it.
+        for _ in 0..10 {
+            match std::fs::remove_dir_all(&on_host) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                _ => break,
+            }
+        }
+        if on_host.exists() {
+            log::warn!("[code] {root} was left after git clone failed");
+        }
+        return Err(e);
+    }
+    Ok(root)
+}
+
+/// Why a new project can't take `name`.
+pub(crate) fn already_there(name: &str) -> String {
+    format!("'{name}' is already in your projects folder. Pick another name.")
+}
+
 /// The worktree top and the shared `.git` folder for `dir`, or `None` when
 /// `dir` is not in a git repository.
 pub async fn locate(place: &Place, dir: &str) -> Result<Option<(String, String, String)>, String> {

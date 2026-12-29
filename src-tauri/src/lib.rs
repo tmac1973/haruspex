@@ -386,6 +386,13 @@ pub fn run() {
             // their chats (#1782).
             app.manage(core_facade.scopes.local().db);
             app.manage(core_facade.scopes.clone());
+            {
+                let (scopes, data) = (core_facade.scopes.clone(), data_dir.clone());
+                tauri::async_runtime::spawn(async move {
+                    haruspex_services::app_toolchest::targets::hide_saved_tokens(&scopes, &data)
+                        .await;
+                });
+            }
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);
@@ -1353,6 +1360,12 @@ command_groups! {
         db_commands::db_clear_all_conversations,
         db_commands::code_session_list,
         db_commands::code_project_create,
+        code_tools::deploy::deploy_target_get,
+        code_tools::deploy::deploy_provision_start,
+        code_tools::deploy::deploy_provision_retry,
+        code_tools::deploy::deploy_provision_cancel,
+        code_tools::deploy::deploy_reconnect,
+        code_tools::deploy::deploy_target_forget,
         db_commands::code_session_create,
         db_commands::code_session_load,
         db_commands::code_session_save,

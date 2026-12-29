@@ -4823,6 +4823,48 @@ fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
     assert!(db.user().github_requests_list(job, 10).unwrap().is_empty());
 }
 
+// ── deploy_targets ──────────────────────────────────────────────────────
+
+#[test]
+fn a_repository_has_one_deploy_target_in_each_place() {
+    let db = UserDb::open_in_memory();
+    let target = |id: &str, distro: Option<&str>, app: &str| crate::db::DeployTarget {
+        id: id.into(),
+        repo_dir: "/home/tim/game/.git".into(),
+        wsl_distro: distro.map(str::to_string),
+        server_id: "mcp-1".into(),
+        app: app.into(),
+        template: "static".into(),
+        git_url: format!("http://localhost:8080/git/{app}.git"),
+        preview_url: Some("http://p".into()),
+        live_url: None,
+        branch: "main".into(),
+        created_at: "2026-12-29T00:00:00Z".into(),
+    };
+    let (host, wsl) = (
+        target("a", None, "game"),
+        target("b", Some("Ubuntu"), "game"),
+    );
+    db.put_deploy_target(&host).unwrap();
+    db.put_deploy_target(&wsl).unwrap();
+    let get = |distro| db.deploy_target("/home/tim/game/.git", distro).unwrap();
+    assert_eq!((get(None), get(Some("Ubuntu"))), (Some(host), Some(wsl)));
+    assert_eq!(get(Some("Debian")), None);
+
+    // Another app for the same repository replaces the first.
+    let other = target("c", None, "other");
+    db.put_deploy_target(&other).unwrap();
+    assert_eq!(get(None), Some(other));
+    db.delete_deploy_target("b").unwrap();
+    let left: Vec<String> = db
+        .deploy_targets()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(left, ["c"]);
+}
+
 // ── code_session_prs ────────────────────────────────────────────────────
 
 fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {

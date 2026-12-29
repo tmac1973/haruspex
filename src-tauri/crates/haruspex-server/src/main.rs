@@ -566,6 +566,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             log::warn!("startup housekeeping failed: {e}");
         }
     }
+    haruspex_services::app_toolchest::targets::hide_saved_tokens(&core.scopes, &data).await;
     haruspex_core::jobs::recover_orphan_runs(&core.scopes);
     let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
     let scheduler = Arc::new(haruspex_core::jobs::JobScheduler::new(

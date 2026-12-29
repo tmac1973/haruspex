@@ -1058,6 +1058,13 @@ mod tests {
                 asked[0]["reasons"],
                 json!(["touches Haruspex's data directory"])
             );
+            drop(asked);
+
+            // Nor does it cover the passwords git has saved.
+            run(&f, json!({ "command": "echo url=x | git credential fill" })).await;
+            let asked = f.approver.asked.lock().unwrap();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(asked[1]["alwaysAsk"], true);
         }
 
         #[tokio::test]

@@ -183,6 +183,24 @@ pub fn wsl_targets(targets: &ProtectedTargets) -> ProtectedTargets {
     }
 }
 
+/// Whether `command` runs `git credential` or a `git-credential-*` helper:
+/// they print a password without naming the file it is in. Git's own options
+/// may come between the two words; a setting such as `credential.helper` and
+/// a commit message are something else.
+fn reads_git_credentials(command: &str) -> bool {
+    static CREDENTIAL: OnceLock<Regex> = OnceLock::new();
+    CREDENTIAL
+        .get_or_init(|| {
+            Regex::new(concat!(
+                r#"(?i)(?:^|[\s|&;`(/\\'"])git(?:\.exe)?['"]?"#,
+                r#"(?:(?:\s+(?:-c|--git-dir|--work-tree|--namespace|--config-env)\s+(?:"[^"]*"|'[^']*'|\S)+)|(?:\s+--?[a-z](?:"[^"]*"|'[^']*'|[^\s'"])*))*"#,
+                r#"(?:\s+|-)["']?credential(?:-[\w-]+)?(?:\.exe)?(?:[\s|&;`)<>'"]|$)"#,
+            ))
+            .expect("valid pattern")
+        })
+        .is_match(command)
+}
+
 /// Why `command`, run in the project at `root`, reaches into Haruspex: one
 /// line per folder or service it names ("touches Haruspex's data directory",
 /// "calls Haruspex's image engine (port 8767)"). Empty when it stays out.
@@ -251,6 +269,10 @@ pub fn check_boundary(
         }
     }
 
+    if reads_git_credentials(command) {
+        add("reads git's saved passwords".to_string());
+    }
+
     let loopback_port = LOOPBACK_PORT.get_or_init(|| {
         Regex::new(
             r"(?i)(?:\blocalhost|\b127\.0\.0\.1|\b0\.0\.0\.0|\[::1\])(?::(\d{2,5})|\s+(\d{2,5})\b)",
@@ -301,6 +323,67 @@ mod tests {
         assert!(check_boundary("ls ~/AppData/Roaming/com.haruspex.app", &wsl, root).is_empty());
         assert!(check_boundary("cargo test", &wsl, root).is_empty());
         assert_eq!(wsl_mount_path("/home/tim"), None);
+    }
+
+    #[test]
+    fn reading_gits_saved_passwords_is_asked_about() {
+        for command in [
+            "git credential fill",
+            "printf 'host=x\\n\\n' | git credential fill",
+            "git -C /home/tim/game credential fill < q",
+            "git -c credential.helper='store --file=/x y' credential fill",
+            "cd x && git --no-pager credential-store --file /x get",
+            "(git credential)",
+            "git-credential-store get",
+            "/usr/lib/git-core/git-credential-cache get",
+            "git.exe credential fill",
+        ] {
+            assert!(
+                !check_boundary(command, &linux(), None).is_empty(),
+                "{command}"
+            );
+        }
+        for command in [
+            "git config credential.helper",
+            "git commit -m 'store the credential better'",
+            "git log --grep credential",
+            "git push toolchest HEAD:main",
+            "cat docs/credential.md",
+            "git add credential.rs",
+        ] {
+            assert_eq!(
+                check_boundary(command, &linux(), None),
+                Vec::<String>::new(),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_distros_app_toolchest_credentials_are_guarded_however_the_home_is_spelled() {
+        let targets = wsl_targets(&ProtectedTargets {
+            home: r"C:\Users\tim".into(),
+            paths: vec![path(
+                ".config/haruspex/app-toolchest/",
+                "App Toolchest credentials",
+            )],
+            ..Default::default()
+        });
+        for command in [
+            "cat /home/tim/.config/haruspex/app-toolchest/abc",
+            "cat ~/.config/haruspex/app-toolchest/abc",
+            "cat \"$HOME/.config/haruspex/app-toolchest/abc\"",
+            "cat ${HOME}/.config/haruspex/app-toolchest/*",
+            "cd ~ && cat .config/haruspex/app-toolchest/abc",
+            "ls ~/.config/haruspex/app-toolchest",
+        ] {
+            assert_eq!(
+                check_boundary(command, &targets, Some("/home/tim/game")),
+                ["touches Haruspex's App Toolchest credentials"],
+                "{command}"
+            );
+        }
+        assert!(check_boundary("ls ~/.config", &targets, Some("/home/tim/game")).is_empty());
     }
 
     fn path(path: &str, label: &str) -> ProtectedPath {

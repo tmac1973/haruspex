@@ -357,6 +357,65 @@
       ]
     },
     {
+      "name": "deploy_target_get",
+      "args": "DeploySessionArgs",
+      "channel": null,
+      "ret": "DeployTarget | null",
+      "imports": [
+        "DeploySessionArgs",
+        "DeployTarget"
+      ]
+    },
+    {
+      "name": "deploy_provision_start",
+      "args": "DeployProvisionArgs",
+      "channel": null,
+      "ret": "DeployProvisioned",
+      "imports": [
+        "DeployProvisionArgs",
+        "DeployProvisioned"
+      ]
+    },
+    {
+      "name": "deploy_provision_retry",
+      "args": "DeployOperationArgs",
+      "channel": null,
+      "ret": "DeployProvisioned",
+      "imports": [
+        "DeployOperationArgs",
+        "DeployProvisioned"
+      ]
+    },
+    {
+      "name": "deploy_provision_cancel",
+      "args": "DeployOperationArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DeployOperationArgs"
+      ]
+    },
+    {
+      "name": "deploy_reconnect",
+      "args": "DeploySessionArgs",
+      "channel": null,
+      "ret": "DeployChanged",
+      "imports": [
+        "DeployChanged",
+        "DeploySessionArgs"
+      ]
+    },
+    {
+      "name": "deploy_target_forget",
+      "args": "DeploySessionArgs",
+      "channel": null,
+      "ret": "DeployChanged",
+      "imports": [
+        "DeployChanged",
+        "DeploySessionArgs"
+      ]
+    },
+    {
       "name": "code_session_create",
       "args": "CodeSessionCreateArgs",
       "channel": null,

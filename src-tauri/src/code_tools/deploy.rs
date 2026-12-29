@@ -1,0 +1,80 @@
+//! The App Toolchest app a project deploys to, for the window
+//! (`haruspex_services::app_toolchest`).
+
+use haruspex_core::db::DeployTarget;
+use haruspex_core::scope::UserScopes;
+use haruspex_services::app_toolchest::provision::{self, DeployProvisionArgs, DeployProvisioned};
+use haruspex_services::app_toolchest::targets::{self, Deploy, DeployChanged};
+use haruspex_services::mcp::McpSupervisor;
+use tauri::{AppHandle, Manager};
+
+fn deploy(app: &AppHandle) -> Result<Deploy, String> {
+    Ok(Deploy {
+        scopes: app.state::<UserScopes>().inner().clone(),
+        mcp: app.state::<McpSupervisor>().inner().clone(),
+        data_dir: crate::app_paths::data_dir(app)?,
+        user: None,
+    })
+}
+
+/// The app the session's project deploys to.
+#[tauri::command]
+pub async fn deploy_target_get(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Option<DeployTarget>, String> {
+    targets::get(&deploy(&app)?, &session_id).await
+}
+
+/// Make an app for a project. Answers once it is done, failed or stopped;
+/// `deployProgress` events say how far it is.
+#[tauri::command]
+pub async fn deploy_provision_start(
+    host: AppHandle,
+    id: String,
+    app: String,
+    template: String,
+    folder: String,
+    wsl_distro: Option<String>,
+    name: Option<String>,
+) -> Result<DeployProvisioned, String> {
+    let args = DeployProvisionArgs {
+        id,
+        app,
+        template,
+        folder,
+        wsl_distro,
+        name,
+    };
+    provision::start(&deploy(&host)?, args).await
+}
+
+/// Go on after the last finished step.
+#[tauri::command]
+pub async fn deploy_provision_retry(
+    app: AppHandle,
+    id: String,
+) -> Result<DeployProvisioned, String> {
+    provision::retry(&deploy(&app)?, &id).await
+}
+
+/// Stop a running one, or give up one that failed.
+#[tauri::command]
+pub async fn deploy_provision_cancel(app: AppHandle, id: String) -> Result<(), String> {
+    provision::cancel(&deploy(&app)?, &id).await
+}
+
+/// New git access for the session's project; the old token is revoked.
+#[tauri::command]
+pub async fn deploy_reconnect(app: AppHandle, session_id: String) -> Result<DeployChanged, String> {
+    targets::reconnect(&deploy(&app)?, &session_id).await
+}
+
+/// Forget the session's app. The app and the code stay.
+#[tauri::command]
+pub async fn deploy_target_forget(
+    app: AppHandle,
+    session_id: String,
+) -> Result<DeployChanged, String> {
+    targets::forget(&deploy(&app)?, &session_id).await
+}

@@ -122,6 +122,12 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { DeployChanged } from '#lib/ipc/gen/DeployChanged.ts';
+import type { DeployOperationArgs } from '#lib/ipc/gen/DeployOperationArgs.ts';
+import type { DeployProvisionArgs } from '#lib/ipc/gen/DeployProvisionArgs.ts';
+import type { DeployProvisioned } from '#lib/ipc/gen/DeployProvisioned.ts';
+import type { DeploySessionArgs } from '#lib/ipc/gen/DeploySessionArgs.ts';
+import type { DeployTarget } from '#lib/ipc/gen/DeployTarget.ts';
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { DriveAccount } from '#lib/ipc/gen/DriveAccount.ts';
 import type { DriveProbe } from '#lib/ipc/gen/DriveProbe.ts';
@@ -616,6 +622,24 @@ export const rpc = {
 	},
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
+	},
+	deploy_provision_cancel(args: DeployOperationArgs): Promise<void> {
+		return callRpc<void>(IPC.deploy_provision_cancel, { ...args });
+	},
+	deploy_provision_retry(args: DeployOperationArgs): Promise<DeployProvisioned> {
+		return callRpc<DeployProvisioned>(IPC.deploy_provision_retry, { ...args });
+	},
+	deploy_provision_start(args: DeployProvisionArgs): Promise<DeployProvisioned> {
+		return callRpc<DeployProvisioned>(IPC.deploy_provision_start, { ...args });
+	},
+	deploy_reconnect(args: DeploySessionArgs): Promise<DeployChanged> {
+		return callRpc<DeployChanged>(IPC.deploy_reconnect, { ...args });
+	},
+	deploy_target_forget(args: DeploySessionArgs): Promise<DeployChanged> {
+		return callRpc<DeployChanged>(IPC.deploy_target_forget, { ...args });
+	},
+	deploy_target_get(args: DeploySessionArgs): Promise<DeployTarget | null> {
+		return callRpc<DeployTarget | null>(IPC.deploy_target_get, { ...args });
 	},
 	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
 		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });

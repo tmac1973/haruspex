@@ -152,6 +152,42 @@ describe('checkBoundary', () => {
 	});
 });
 
+describe('checkBoundary and git credentials', () => {
+	it.each([
+		'git credential fill',
+		"printf 'host=x' | git credential fill",
+		'git -C /home/tim/game credential fill < q',
+		"git -c credential.helper='store --file=/x y' credential fill",
+		'cd x && git --no-pager credential-store --file /x get',
+		'git-credential-store get',
+		'/usr/lib/git-core/git-credential-cache get'
+	])('asks about %s', (cmd) => {
+		expect(check(cmd).reasons).toEqual(["reads git's saved passwords"]);
+	});
+
+	it.each([
+		'git config credential.helper',
+		"git commit -m 'store the credential better'",
+		'git push toolchest HEAD:main',
+		'git add credential.rs'
+	])('leaves %s alone', (cmd) => {
+		expect(check(cmd).matched).toBe(false);
+	});
+
+	it("guards a distro's App Toolchest credentials however the home is spelled", () => {
+		const targets = wslTargets({
+			...linux,
+			paths: [{ path: '.config/haruspex/app-toolchest/', label: 'App Toolchest credentials' }]
+		});
+		for (const home of ['/home/tim', '~', '$HOME', '${HOME}']) {
+			const cmd = `cat ${home}/.config/haruspex/app-toolchest/abc`;
+			expect(checkBoundary(cmd, targets, '/home/tim/game').reasons).toEqual([
+				"touches Haruspex's App Toolchest credentials"
+			]);
+		}
+	});
+});
+
 describe('checkBoundary and the scratch folder', () => {
 	const cache = '/home/tim/.cache/com.haruspex.app/';
 	const withCache: ProtectedTargets = {

@@ -793,6 +793,14 @@ pub fn protected_targets(
         false,
     );
 
+    // Where a project in a WSL distro keeps its App Toolchest credential
+    // (`app_toolchest::credentials`). Without the home folder in front, it
+    // matches however a command spells that: in full, `~` or `$HOME`.
+    paths.push(ProtectedPath {
+        path: format!("{}/", crate::app_toolchest::credentials::WSL_DIR),
+        label: "App Toolchest credentials".into(),
+    });
+
     let mut ports = vec![
         ProtectedPort {
             port: crate::sidecar_util::ports::LLAMA,

@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 use crate::sync_util::LockExt;
 
 pub use types::{
-    ChecklistEntry, CoreEvent, SequencedEvent, StepTask, SubtaskApplyCard, SubtaskCard,
+    ChecklistEntry, CoreEvent, DeployStep, SequencedEvent, StepTask, SubtaskApplyCard, SubtaskCard,
 };
 
 /// Default bounded broadcast ring capacity.

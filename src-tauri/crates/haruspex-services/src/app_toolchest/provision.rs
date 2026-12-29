@@ -1,0 +1,509 @@
+//! Making an App Toolchest app for a project, as one operation: create the
+//! app, wait for the server to set it up, get git access, clone it (or add
+//! it to a repository that is there), and remember it.
+//!
+//! An operation that failed or was stopped is kept, and a retry goes on after
+//! the last step that was done. The server removes an app whose creation
+//! failed or was stopped, so that starts over; once the app is there it
+//! stays, since a client can't delete one, and the answer says so.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use haruspex_core::db::types::CodeLocation;
+use haruspex_core::db::DeployTarget;
+use haruspex_core::events::{CoreEvent, DeployStep};
+use haruspex_core::inference::CancellationToken;
+use haruspex_core::services::host_folders::check_folder_name;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::client::{AppToolchest, ClientError};
+use super::credentials::{self, scrub};
+use super::targets::{of_folder, repo_dir, Deploy};
+use super::types::{AppConnection, Job};
+use crate::code::git::{self, Place};
+use crate::code::project::host_folder;
+use crate::command_run::wsl::resolve_location;
+use crate::sync_util::LockExt;
+
+/// The branch a new app's code is on, and which App Toolchest previews.
+const MAIN: &str = "main";
+
+/// How long a stopped creation may take to wind down on the server.
+const CANCEL_WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DeployProvisionArgs {
+    /// The caller's name for the operation: its events carry it, and a retry
+    /// or a cancel gives it.
+    pub id: String,
+    /// The app's name.
+    pub app: String,
+    pub template: String,
+    /// With `name`, the folder the new project goes in; without, a folder of
+    /// the repository that gets the app.
+    pub folder: String,
+    /// Windows: the WSL distro `folder` is in; none for This PC.
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+    /// The new project's name.
+    #[ts(optional = nullable)]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DeployOperationArgs {
+    pub id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployOutcome {
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// How an operation ended, or stands until it is retried.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DeployProvisioned {
+    pub outcome: DeployOutcome,
+    /// The step that failed or was stopped, where a retry goes on.
+    pub step: Option<DeployStep>,
+    pub error: Option<String>,
+    /// The app is on the server, and stays there.
+    pub app_made: bool,
+    /// The project's folder, once done.
+    pub root: Option<String>,
+    pub wsl_distro: Option<String>,
+    pub target: Option<DeployTarget>,
+}
+
+/// Where the app's code goes.
+enum Project {
+    /// Into the new folder `name` in `parent`.
+    New { parent: String, name: String },
+    /// Into the repository at `root`, which has code of its own.
+    Existing { root: String },
+}
+
+/// What an operation has done so far.
+struct Progress {
+    next: DeployStep,
+    job_id: Option<String>,
+    app_made: bool,
+    connection: Option<AppConnection>,
+    /// The project's folder, once it has the app.
+    root: Option<String>,
+}
+
+struct Operation {
+    d: Deploy,
+    id: String,
+    app: String,
+    template: String,
+    place: Place,
+    wsl_distro: Option<String>,
+    project: Project,
+    /// The target's id, which names its credential.
+    target_id: String,
+    /// Held while the operation runs.
+    progress: tokio::sync::Mutex<Progress>,
+    /// Stops the current run.
+    cancel: Mutex<CancellationToken>,
+}
+
+/// Why a step didn't go through.
+enum Stop {
+    Failed(String),
+    Cancelled,
+}
+
+impl From<String> for Stop {
+    fn from(e: String) -> Self {
+        Self::Failed(e)
+    }
+}
+
+impl From<ClientError> for Stop {
+    fn from(e: ClientError) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
+/// The operations under way or waiting for a retry, by user and id.
+type Operations = HashMap<(Option<String>, String), Arc<Operation>>;
+static OPERATIONS: LazyLock<Mutex<Operations>> = LazyLock::new(Default::default);
+
+fn operation(d: &Deploy, id: &str) -> Result<Arc<Operation>, String> {
+    OPERATIONS
+        .lock_or_recover()
+        .get(&(d.user.clone(), id.to_string()))
+        .cloned()
+        .ok_or_else(|| "There is nothing to continue. Start again.".to_string())
+}
+
+/// Make the app `args` asks for, until it is done, fails or is stopped.
+pub async fn start(d: &Deploy, args: DeployProvisionArgs) -> Result<DeployProvisioned, String> {
+    let op = Arc::new(prepare(d, args).await?);
+    {
+        let mut all = OPERATIONS.lock_or_recover();
+        let key = (d.user.clone(), op.id.clone());
+        if all.contains_key(&key) {
+            return Err("That is already under way.".into());
+        }
+        all.insert(key, op.clone());
+    }
+    run(op).await
+}
+
+/// Go on with a failed or stopped operation, after its last finished step.
+pub async fn retry(d: &Deploy, id: &str) -> Result<DeployProvisioned, String> {
+    run(operation(d, id)?).await
+}
+
+/// Stop an operation, whose own call then answers. One that isn't running is
+/// given up: there is no retry after this.
+pub async fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
+    let Ok(op) = operation(d, id) else {
+        return Ok(());
+    };
+    let Ok(progress) = op.progress.try_lock() else {
+        op.cancel.lock_or_recover().cancel();
+        return Ok(());
+    };
+    OPERATIONS
+        .lock_or_recover()
+        .remove(&(d.user.clone(), id.to_string()));
+    if let Some(c) = &progress.connection {
+        // Nobody has the token any more.
+        if let Err(e) = d.revoke_unused(&c.app, &c.git_url).await {
+            log::warn!(
+                "[app-toolchest] an unused token wasn't revoked: {}",
+                scrub(&e)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Check what can be checked before anything is made on the server.
+async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, String> {
+    if args.id.is_empty() || args.app.trim().is_empty() || args.template.is_empty() {
+        return Err("Name the app and its template.".into());
+    }
+    d.server()?;
+    let at = resolve_location(args.wsl_distro.as_deref(), &args.folder).await?;
+    let place = Place::new(at.wsl_distro.clone());
+    if !place.available().await {
+        return Err("Git isn't installed, and deploying to App Toolchest needs it.".into());
+    }
+    let folder = match &place {
+        Place::Host => host_folder(&at.root)?,
+        Place::Wsl(_) => at.root,
+    };
+    let project = match &args.name {
+        Some(name) => {
+            let name = check_folder_name(name)?.to_string();
+            if place.exists(&place.join(&folder, &name)) {
+                return Err(git::already_there(&name));
+            }
+            Project::New {
+                parent: folder,
+                name,
+            }
+        }
+        None => {
+            let here = CodeLocation {
+                wsl_distro: at.wsl_distro.clone(),
+                root: folder.clone(),
+            };
+            if repo_dir(&place, &folder).await?.is_none() {
+                return Err("This project has no git repository.".into());
+            }
+            if let Some(t) = of_folder(&d.scope()?.db, &here).await? {
+                return Err(format!("This project already deploys to {}.", t.app));
+            }
+            Project::Existing { root: folder }
+        }
+    };
+    Ok(Operation {
+        d: d.clone(),
+        id: args.id,
+        app: args.app.trim().to_string(),
+        template: args.template,
+        place,
+        wsl_distro: at.wsl_distro,
+        project,
+        target_id: uuid::Uuid::new_v4().to_string(),
+        progress: tokio::sync::Mutex::new(Progress {
+            next: DeployStep::Create,
+            job_id: None,
+            app_made: false,
+            connection: None,
+            root: None,
+        }),
+        cancel: Mutex::default(),
+    })
+}
+
+/// Run `op` in a task of its own: a browser that closes doesn't stop it.
+async fn run(op: Arc<Operation>) -> Result<DeployProvisioned, String> {
+    tokio::spawn(async move {
+        let Ok(mut progress) = op.progress.try_lock() else {
+            return Err("That is already under way.".to_string());
+        };
+        let cancel = CancellationToken::new();
+        *op.cancel.lock_or_recover() = cancel.clone();
+        Ok(op.go_on(&mut progress, &cancel).await)
+    })
+    .await
+    .map_err(|e| format!("Making the app stopped: {e}"))?
+}
+
+impl Operation {
+    async fn go_on(&self, p: &mut Progress, cancel: &CancellationToken) -> DeployProvisioned {
+        let (outcome, error, target) = match self.steps(p, cancel).await {
+            Ok(target) => (DeployOutcome::Done, None, Some(target)),
+            Err(Stop::Failed(e)) => {
+                let e = scrub(&e);
+                log::warn!(
+                    "[app-toolchest] making {} failed at {:?}: {e}",
+                    self.app,
+                    p.next
+                );
+                (DeployOutcome::Failed, Some(e), None)
+            }
+            Err(Stop::Cancelled) => (DeployOutcome::Cancelled, None, None),
+        };
+        if target.is_some() {
+            OPERATIONS
+                .lock_or_recover()
+                .remove(&(self.d.user.clone(), self.id.clone()));
+        }
+        DeployProvisioned {
+            outcome,
+            step: target.is_none().then_some(p.next),
+            error,
+            app_made: p.app_made,
+            root: target.is_some().then(|| p.root.clone()).flatten(),
+            wsl_distro: self.wsl_distro.clone(),
+            target,
+        }
+    }
+
+    fn report(&self, step: DeployStep, detail: Option<String>) {
+        if let Ok(scope) = self.d.scope() {
+            scope.events.publish(CoreEvent::DeployProgress {
+                id: self.id.clone(),
+                app: self.app.clone(),
+                step,
+                detail,
+            });
+        }
+    }
+
+    async fn steps(
+        &self,
+        p: &mut Progress,
+        cancel: &CancellationToken,
+    ) -> Result<DeployTarget, Stop> {
+        // Asked for on each run: it may have been connected again meanwhile.
+        let server = self.d.server()?;
+        let at = AppToolchest::new(&self.d.mcp, &server);
+        loop {
+            // A stop just after the server was asked for the app must still
+            // reach its job, which only waiting does.
+            if cancel.is_cancelled() && p.next != DeployStep::Wait {
+                return Err(Stop::Cancelled);
+            }
+            self.report(p.next, None);
+            p.next = match p.next {
+                DeployStep::Create => {
+                    let empty = matches!(self.project, Project::Existing { .. });
+                    let started = at.apps_create(&self.app, &self.template, empty).await?;
+                    p.job_id = Some(started.job_id);
+                    DeployStep::Wait
+                }
+                DeployStep::Wait => {
+                    self.wait(&at, p, cancel).await?;
+                    DeployStep::Connect
+                }
+                DeployStep::Connect => {
+                    let connection = at.app_connect(&self.app, false).await?;
+                    credentials::hide_connection(&connection);
+                    p.connection = Some(connection);
+                    DeployStep::Repository
+                }
+                DeployStep::Repository => {
+                    let connection = p.connection.as_ref().ok_or_else(no_connection)?;
+                    p.root = Some(self.repository(connection, cancel).await?);
+                    DeployStep::Save
+                }
+                DeployStep::Save => return self.save(&at, &server, p).await,
+            };
+        }
+    }
+
+    /// Wait for the app to be set up. One that wasn't is gone from the
+    /// server, so the next run asks for it again.
+    async fn wait(
+        &self,
+        at: &AppToolchest<'_>,
+        p: &mut Progress,
+        cancel: &CancellationToken,
+    ) -> Result<(), Stop> {
+        let job_id = p.job_id.clone().unwrap_or_default();
+        let mut said = None;
+        let progress = |job: &Job| {
+            if job.step != said {
+                said.clone_from(&job.step);
+                self.report(DeployStep::Wait, job.step.clone());
+            }
+        };
+        let ended = tokio::select! {
+            ended = at.wait_for_job(&job_id, progress) => Some(ended),
+            () = cancel.cancelled() => None,
+        };
+        let stopped = ended.is_none();
+        let ended = match ended {
+            Some(ended) => ended,
+            None => {
+                match at.job_cancel(&job_id).await {
+                    // It ended just before: waiting for it says how.
+                    Ok(_) | Err(ClientError::Refused(_)) => {}
+                    Err(e) => return Err(e.into()),
+                }
+                tokio::time::timeout(CANCEL_WAIT, at.wait_for_job(&job_id, |_| {}))
+                    .await
+                    .map_err(|_| {
+                        "App Toolchest is still stopping. Try again in a moment.".to_string()
+                    })?
+            }
+        };
+        let job = match ended {
+            Ok(job) => job,
+            // The server doesn't know the job: there is nothing to go on with.
+            Err(ClientError::Refused(why)) => {
+                self.start_over(p);
+                return Err(Stop::Failed(why));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if job.succeeded() {
+            p.app_made = true;
+            p.job_id = None;
+            if stopped {
+                // Finished before the stop reached it.
+                p.next = DeployStep::Connect;
+                return Err(Stop::Cancelled);
+            }
+            return Ok(());
+        }
+        self.start_over(p);
+        if stopped || job.status == "cancelled" {
+            return Err(Stop::Cancelled);
+        }
+        Err(Stop::Failed(job.error.unwrap_or_else(|| {
+            "App Toolchest couldn't set the app up.".to_string()
+        })))
+    }
+
+    fn start_over(&self, p: &mut Progress) {
+        p.job_id = None;
+        p.next = DeployStep::Create;
+    }
+
+    /// Give the project the app's repository; the project's folder.
+    async fn repository(
+        &self,
+        c: &AppConnection,
+        cancel: &CancellationToken,
+    ) -> Result<String, Stop> {
+        let (place, data) = (&self.place, &self.d.data_dir);
+        let path = credentials::save(place, data, &self.target_id, c).await?;
+        let done = match &self.project {
+            Project::New { parent, name } => {
+                git::clone_with_config(
+                    place,
+                    &c.git_url,
+                    (parent, name),
+                    credentials::REMOTE,
+                    &credentials::settings(&c.git_url, &path),
+                    cancel,
+                )
+                .await
+            }
+            Project::Existing { root } => {
+                match credentials::set_remote(place, root, &c.git_url, None).await {
+                    Ok(()) => credentials::configure(place, root, &c.git_url, &path)
+                        .await
+                        .map(|()| root.clone()),
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        match done {
+            Ok(root) => Ok(root),
+            Err(e) => {
+                // The next run writes it again.
+                if let Err(e) = credentials::remove(place, data, &self.target_id).await {
+                    log::warn!("[app-toolchest] {e}");
+                }
+                if cancel.is_cancelled() {
+                    return Err(Stop::Cancelled);
+                }
+                Err(Stop::Failed(e))
+            }
+        }
+    }
+
+    async fn save(
+        &self,
+        at: &AppToolchest<'_>,
+        server: &str,
+        p: &Progress,
+    ) -> Result<DeployTarget, Stop> {
+        let connection = p.connection.as_ref().ok_or_else(no_connection)?;
+        let root = p.root.as_deref().unwrap_or_default();
+        let dir = repo_dir(&self.place, root)
+            .await?
+            .ok_or_else(|| "The project's git repository is gone.".to_string())?;
+        let branch = match &self.project {
+            Project::New { .. } => None,
+            Project::Existing { .. } => git::status_in(&self.place, root)
+                .await?
+                .and_then(|s| s.branch),
+        };
+        // Only for show, and asked for again later.
+        let status = at.app_status(&self.app).await.ok();
+        let target = DeployTarget {
+            id: self.target_id.clone(),
+            repo_dir: dir,
+            wsl_distro: self.wsl_distro.clone(),
+            server_id: server.to_string(),
+            app: self.app.clone(),
+            template: self.template.clone(),
+            git_url: connection.git_url.clone(),
+            preview_url: status.as_ref().and_then(|s| s.preview_url.clone()),
+            live_url: status.and_then(|s| s.live_url),
+            branch: branch.unwrap_or_else(|| MAIN.to_string()),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        self.d.scope()?.db.put_deploy_target(&target)?;
+        Ok(target)
+    }
+}
+
+fn no_connection() -> String {
+    "App Toolchest gave no git access.".to_string()
+}
