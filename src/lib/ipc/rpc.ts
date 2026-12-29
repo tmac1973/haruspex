@@ -10,6 +10,10 @@ import type { ActiveModelPathArgs } from '#lib/ipc/gen/ActiveModelPathArgs.ts';
 import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
 import type { AgentsMdDraftArgs } from '#lib/ipc/gen/AgentsMdDraftArgs.ts';
 import type { AgentsMdSaveArgs } from '#lib/ipc/gen/AgentsMdSaveArgs.ts';
+import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
+import type { AppToolchestProbeArgs } from '#lib/ipc/gen/AppToolchestProbeArgs.ts';
+import type { AppToolchestStatus } from '#lib/ipc/gen/AppToolchestStatus.ts';
+import type { AppToolchestStatusArgs } from '#lib/ipc/gen/AppToolchestStatusArgs.ts';
 import type { AppUpdateOffer } from '#lib/ipc/gen/AppUpdateOffer.ts';
 import type { AppUpdateProgress } from '#lib/ipc/gen/AppUpdateProgress.ts';
 import type { AudioCredit } from '#lib/ipc/gen/AudioCredit.ts';
@@ -265,6 +269,12 @@ export const rpc = {
 	},
 	agents_md_save(args: AgentsMdSaveArgs): Promise<string> {
 		return callRpc<string>(IPC.agents_md_save, { ...args });
+	},
+	app_toolchest_probe(args: AppToolchestProbeArgs): Promise<AppToolchestProbe> {
+		return callRpc<AppToolchestProbe>(IPC.app_toolchest_probe, { ...args });
+	},
+	app_toolchest_status(args: AppToolchestStatusArgs): Promise<AppToolchestStatus> {
+		return callRpc<AppToolchestStatus>(IPC.app_toolchest_status, { ...args });
 	},
 	app_update_check(): Promise<AppUpdateOffer | null> {
 		return callRpc<AppUpdateOffer | null>(IPC.app_update_check);

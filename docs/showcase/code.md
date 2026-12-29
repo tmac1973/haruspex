@@ -39,6 +39,23 @@ The agent writes `site/index.html` and `site/style.css`, then a preview window o
 
 Read more: web-preview, code, helpers
 
+## Ask how the apps on your own server are doing
+
+Connect App Toolchest, your own server for web apps, and the agent can read an app's status and logs and look at its preview.
+
+Tab: Code
+Required settings: Settings → Code → App Toolchest, connected
+
+Prompt:
+
+> Which of my App Toolchest apps have changes on preview that aren't live yet? Check the logs of any that look unhealthy.
+
+Example output:
+
+The agent calls `apps_list` and finds that `notes` serves commit `4f1c2ab` on preview and `91d07e3` on live, while `recipes` is up to date. `app_logs` for `notes` shows a clean start, and `preview_screenshot` shows the new tag filter working. "Only `notes` has something to publish: the tag filter."
+
+Read more: app-toolchest, mcp-servers
+
 ## Let the agent check its page in the preview window
 
 The agent looks at the page it built, as you see it, and reads the page's console for errors, then fixes what's wrong. Nothing to install.

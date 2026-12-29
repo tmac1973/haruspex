@@ -929,7 +929,7 @@ async fn log_tail(log: &LogBuffer, secrets: &[String]) -> String {
 
 /// Whether a failed connection was the server asking for a sign-in: rmcp's
 /// `StreamableHttpError::AuthRequired`, which it words "Auth required".
-fn is_auth_required(error: &str) -> bool {
+pub(crate) fn is_auth_required(error: &str) -> bool {
     error.contains("Auth required")
 }
 

@@ -11,6 +11,7 @@ pub use haruspex_core::{
 pub mod ace;
 pub mod agent_feedback;
 pub mod app_log;
+pub mod app_toolchest;
 pub mod audio_cache;
 pub mod backup;
 pub mod blob_cache;

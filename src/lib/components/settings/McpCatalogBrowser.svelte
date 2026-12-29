@@ -75,12 +75,14 @@
 
 	function kindOf(entry: CatalogEntry): Kind {
 		if (entry.acquisition.kind === 'remote' || entry.acquisition.kind === 'suite') return 'hosted';
+		if (entry.acquisition.kind === 'selfHosted') return 'app';
 		return entry.companion ? 'app' : 'local';
 	}
 
 	function tagFor(entry: CatalogEntry): string {
 		const kind = kindOf(entry);
 		if (kind === 'hosted') return 'Sign in';
+		if (entry.acquisition.kind === 'selfHosted') return 'Your own server';
 		if (kind === 'app') return `Needs ${entry.companion?.app ?? 'an app'}`;
 		return 'Runs here';
 	}
@@ -302,7 +304,11 @@
 						disabled={blocked !== null || installingId !== null}
 						onclick={() => (members.length > 0 ? openPicker(entry) : oninstall(entry))}
 					>
-						{installed ? 'Add another' : 'Add'}
+						{#if entry.acquisition.kind === 'selfHosted'}
+							{installed ? 'Settings' : 'Set up'}
+						{:else}
+							{installed ? 'Add another' : 'Add'}
+						{/if}
 					</button>
 				{/if}
 			</div>

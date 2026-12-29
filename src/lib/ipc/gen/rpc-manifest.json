@@ -1790,6 +1790,26 @@
       ]
     },
     {
+      "name": "app_toolchest_probe",
+      "args": "AppToolchestProbeArgs",
+      "channel": null,
+      "ret": "AppToolchestProbe",
+      "imports": [
+        "AppToolchestProbe",
+        "AppToolchestProbeArgs"
+      ]
+    },
+    {
+      "name": "app_toolchest_status",
+      "args": "AppToolchestStatusArgs",
+      "channel": null,
+      "ret": "AppToolchestStatus",
+      "imports": [
+        "AppToolchestStatus",
+        "AppToolchestStatusArgs"
+      ]
+    },
+    {
       "name": "mcp_remote_sign_in",
       "args": "McpConfigProxyArgs",
       "channel": null,

@@ -595,6 +595,10 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("mcp_stop_server", HostRpcAccess::Drive),
     ("mcp_servers_save", HostRpcAccess::Drive),
     ("mcp_run_setup_command", HostRpcAccess::Drive),
+    // Settings → Code → App Toolchest: finding one at an address, and how
+    // the connection to it stands.
+    ("app_toolchest_probe", HostRpcAccess::Drive),
+    ("app_toolchest_status", HostRpcAccess::Read),
     // The secret store, write-only: a browser saves or deletes a secret (a
     // token it was given) and never reads one back. Keys stay in the
     // namespaces the window may write, and on a server with users a user's
@@ -919,6 +923,10 @@ const INSTANCE_CHANGES: &[&str] = &[
     "mcp_remote_sign_in_wait",
     "mcp_remote_sign_in_cancel",
     "mcp_remote_sign_out",
+    // The probe reaches addresses on the server's own network, and the
+    // connection it is about is the admins'.
+    "app_toolchest_probe",
+    "app_toolchest_status",
 ];
 
 /// Of [`INSTANCE_CHANGES`], the ones someone who isn't an admin runs on the
@@ -1538,6 +1546,18 @@ async fn call(
         "mcp_run_setup_command" => {
             let a: McpSetupStep = parse(args)?;
             to_json(mcp_rpc::run_setup_step(db, &mcp_root(e)?, &a.server_id, a.step).await?)
+        }
+        "app_toolchest_probe" => {
+            #[derive(Deserialize)]
+            struct At {
+                url: String,
+            }
+            let a: At = parse(args)?;
+            to_json(crate::app_toolchest::detect::probe(&a.url, stored_proxy(db).as_ref()).await?)
+        }
+        "app_toolchest_status" => {
+            let a: McpLogs = parse(args)?;
+            to_json(crate::app_toolchest::status_of_saved(db, e.mcp(), &a.id).await?)
         }
         "mcp_servers_save" => {
             let a: McpServers = parse(args)?;

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::models::DownloadProgress;
 
+use crate::app_toolchest;
 use crate::db::{InstanceDb, UserDb};
 use crate::mcp::autostart::{saved, SavedServers};
 use crate::mcp::core_bridge::SupervisorMcpBridge;
@@ -118,12 +119,31 @@ fn label_of(server: &serde_json::Value) -> &str {
         .unwrap_or("a server")
 }
 
+/// Whether `incoming` names the stored `before`, a remote server added by
+/// hand, as the App Toolchest connection, at the same address.
+fn adopts_app_toolchest(before: &serde_json::Value, incoming: &serde_json::Value) -> bool {
+    let field = |server: &serde_json::Value, name: &str| {
+        server
+            .pointer(&format!("/source/{name}"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    source_kind(before) == "remote"
+        && field(before, "entryId").is_none()
+        && field(incoming, "entryId").as_deref() == Some(app_toolchest::ENTRY_ID)
+        && field(before, "url") == field(incoming, "url")
+}
+
 /// Save Settings → MCP servers from a browser.
 ///
 /// A custom server is kept exactly as stored, whatever the browser sends for
 /// it: a browser can't add, change or remove one. A catalog or remote server keeps its stored source and
 /// addon projects; a new one must name a catalog entry or be remote, with no
 /// addon projects. A `[REDACTED]` placeholder keeps the stored value.
+///
+/// The one change to a source it may make is naming a remote server added by
+/// hand as the App Toolchest connection, at the address it already has. There
+/// is at most one of those, and it is never shared (`app_toolchest`).
 pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result<(), String> {
     use haruspex_core::settings::{
         get_section_value, preserve_redacted_values, put_section_value, SettingsSection,
@@ -158,6 +178,7 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
                         label_of(before)
                     ));
                 }
+                let adopted = adopts_app_toolchest(before, &server);
                 let obj = server
                     .as_object_mut()
                     .ok_or("an MCP server is not an object")?;
@@ -166,6 +187,9 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
                         Some(v) => obj.insert(kept.to_string(), v.clone()),
                         None => obj.remove(kept),
                     };
+                }
+                if adopted {
+                    obj["source"]["entryId"] = json!(app_toolchest::ENTRY_ID);
                 }
                 out.push(server);
             }
@@ -211,9 +235,21 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
         ));
     }
     // Each server must still read as one.
+    let mut connected = 0;
     for server in &out {
-        serde_json::from_value::<McpServerConfig>(server.clone())
+        let config = serde_json::from_value::<McpServerConfig>(server.clone())
             .map_err(|e| format!("'{}' is not a valid MCP server: {e}", label_of(server)))?;
+        if app_toolchest::is_connection(&config) {
+            connected += 1;
+            if config.shared {
+                return Err(
+                    "App Toolchest can't be shared: its sign-in can create and publish apps".into(),
+                );
+            }
+        }
+    }
+    if connected > 1 {
+        return Err("Haruspex connects to one App Toolchest: disconnect the other first".into());
     }
 
     let root = section
@@ -582,6 +618,9 @@ pub fn save_own_servers(
         obj.insert("addonProjects".into(), json!([]));
         let config: McpServerConfig = serde_json::from_value(server.clone())
             .map_err(|e| format!("'{label}' is not a valid MCP server: {e}"))?;
+        if app_toolchest::is_connection(&config) {
+            return Err(format!("'{label}': only an admin connects App Toolchest"));
+        }
         // Its token and sign-in live in the secret store, under their prefix.
         if config.secrets.values().any(|v| !v.is_empty()) {
             return Err(format!("'{label}': keep its token in the secret store"));
@@ -735,6 +774,65 @@ mod tests {
         for bad in ["", "..", "../x", "a/b", "a\\b", "a b", "/etc"] {
             assert!(check_id(bad).is_err(), "{bad}");
         }
+    }
+
+    fn app_toolchest_at(id: &str) -> serde_json::Value {
+        server(
+            id,
+            json!({ "kind": "remote", "url": "http://hub.lan:8080/mcp", "entryId": "app-toolchest" }),
+        )
+    }
+
+    #[test]
+    fn a_hand_added_server_becomes_the_app_toolchest_connection_and_keeps_its_sign_in() {
+        let mut by_hand = server(
+            "mcp-hand",
+            json!({ "kind": "remote", "url": "http://hub.lan:8080/mcp" }),
+        );
+        by_hand["storedSecrets"] = json!(["oauth"]);
+        let db = with_servers(json!([by_hand.clone()]));
+
+        // Another address is not the same server: its source stays.
+        let mut moved = app_toolchest_at("mcp-hand");
+        moved["source"]["url"] = json!("http://elsewhere:8080/mcp");
+        save_servers(&db, vec![moved]).unwrap();
+        assert!(app_toolchest::saved_connection(&db).is_none());
+
+        let mut adopted = by_hand;
+        adopted["source"]["entryId"] = json!("app-toolchest");
+        save_servers(&db, vec![adopted]).unwrap();
+        let now = app_toolchest::saved_connection(&db).unwrap();
+        assert_eq!(now.id, "mcp-hand");
+        assert_eq!(now.remote_url(), Some("http://hub.lan:8080/mcp"));
+        assert!(now.signed_in());
+    }
+
+    #[test]
+    fn there_is_one_app_toolchest_and_it_is_not_shared() {
+        let db = with_servers(json!([app_toolchest_at("mcp-a")]));
+        let err = save_servers(
+            &db,
+            vec![app_toolchest_at("mcp-a"), app_toolchest_at("mcp-b")],
+        )
+        .unwrap_err();
+        assert!(err.contains("one App Toolchest"), "{err}");
+
+        let mut shared = app_toolchest_at("mcp-a");
+        shared["shared"] = json!(true);
+        let err = save_servers(&db, vec![shared]).unwrap_err();
+        assert!(err.contains("can't be shared"), "{err}");
+        assert_eq!(saved(&db).servers.len(), 1);
+    }
+
+    #[test]
+    fn someone_who_is_not_an_admin_cannot_connect_an_app_toolchest() {
+        let db = with_servers(json!([]));
+        let mut own = app_toolchest_at("mcp-own");
+        own["source"]["url"] = json!("https://hub.example.com/mcp");
+        let err = save_own_servers(&db, &UserDb::open_in_memory(), "bob", &[], vec![own])
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("only an admin"), "{err}");
     }
 
     #[tokio::test]

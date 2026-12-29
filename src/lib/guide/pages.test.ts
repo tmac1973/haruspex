@@ -37,6 +37,7 @@ const PAGES = [
 	'code-prs',
 	'code-subtasks',
 	'code-windows',
+	'app-toolchest',
 	'helpers',
 	'3d-helper',
 	'3d-delegate',

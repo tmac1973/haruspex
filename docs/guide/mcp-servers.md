@@ -5,11 +5,11 @@ description: Give the assistant tools from other software with MCP servers, from
 
 # MCP servers
 
-MCP servers give the assistant tools from other software: GitHub, Notion, Blender, a browser and more. Haruspex runs local ones with its own Node and Python. All are in Settings → MCP servers; none run until you add one.
+MCP servers give the assistant tools from other software: GitHub, Notion, Blender and more. Haruspex runs local ones with its own Node and Python. All are in Settings → MCP servers; none run until you add one.
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno, GitHub (sign in) and Google Workspace, hosted, nothing installed; see the `google-workspace` page) or **Needs an app** (Blender, Godot). Each shows its setup first.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno, GitHub (sign in) and Google Workspace, hosted, nothing installed; see the `google-workspace` page) or **Needs an app** (Blender, Godot, App Toolchest: see the `app-toolchest` page).
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a URL on your network or the internet, with its token if it has one.
 
@@ -58,7 +58,7 @@ When a release has a newer catalog server, its card shows **Update**. The old ve
 
 **Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and requests. It reaches `localhost`, so Code can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own go to `.haruspex/playwright/`. It closes after 5 idle minutes. Setup downloads its own Chromium (400 MB); it never uses your browser or logins.
 
-Its tools are on by default. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, until you choose **Always allow**.
+Its tools start on. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, until you choose **Always allow**.
 
 ## What it doesn't do
 

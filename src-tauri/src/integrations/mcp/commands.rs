@@ -7,6 +7,7 @@
 
 use haruspex_core::tools::mcp::elicit::{self, McpQuestionStep};
 use haruspex_core::tools::mcp::saved;
+use haruspex_services::app_toolchest::{detect::AppToolchestProbe, AppToolchestStatus};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tauri::State;
@@ -662,6 +663,25 @@ pub async fn mcp_connect_remote_server(
     proxy: Option<ProxyConfig>,
 ) -> Result<(), String> {
     haruspex_services::mcp::remote::connect(&supervisor, config, proxy.as_ref()).await
+}
+
+/// Whether an App Toolchest answers at `url`, before any sign-in.
+#[tauri::command]
+pub async fn app_toolchest_probe(
+    db: State<'_, crate::db::InstanceDb>,
+    url: String,
+) -> Result<AppToolchestProbe, String> {
+    let proxy = haruspex_services::mcp::autostart::saved(&db).proxy;
+    haruspex_services::app_toolchest::detect::probe(&url, proxy.as_ref()).await
+}
+
+/// How the connection to App Toolchest, the MCP server `id`, stands.
+#[tauri::command]
+pub async fn app_toolchest_status(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+) -> Result<AppToolchestStatus, String> {
+    Ok(haruspex_services::app_toolchest::status(&supervisor, &id).await)
 }
 
 /// Sign in to a remote server in the browser and keep its tokens.

@@ -1677,6 +1677,8 @@ command_groups! {
         integrations::mcp::commands::mcp_uninstall_server,
         integrations::mcp::commands::mcp_server_dir,
         integrations::mcp::commands::mcp_connect_remote_server,
+        integrations::mcp::commands::app_toolchest_probe,
+        integrations::mcp::commands::app_toolchest_status,
         integrations::mcp::commands::mcp_remote_sign_in,
         integrations::mcp::commands::mcp_remote_sign_in_cancel,
         integrations::mcp::commands::mcp_remote_sign_out,
