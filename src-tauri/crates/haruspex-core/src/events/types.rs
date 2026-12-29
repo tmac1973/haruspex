@@ -192,6 +192,16 @@ pub enum CoreEvent {
         #[ts(optional = nullable)]
         detail: Option<String>,
     },
+    /// The user is publishing a project's app (`deploy_publish`), and the
+    /// server's job moved on. How it ended is the call's own answer.
+    DeployPublishing {
+        /// The caller's id for it.
+        id: String,
+        app: String,
+        /// What the job is doing, in the server's word.
+        #[ts(optional = nullable)]
+        step: Option<String>,
+    },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.
     MemoryChanged {},

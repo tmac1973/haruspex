@@ -37,7 +37,8 @@ const REMOTE: Readonly<CodeSessionCapabilities> = Object.freeze({
 	openInEditor: false,
 	previewWindow: false,
 	localFiles: false,
-	prs: false
+	prs: false,
+	deploy: false
 });
 
 /** The most pictures one message carries there, as the web page sends them. */

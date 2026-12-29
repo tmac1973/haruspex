@@ -38,6 +38,7 @@ use haruspex_core::tools::native::python::PythonExecutionResult;
 use haruspex_services::app_toolchest::provision::{
     DeployOperationArgs, DeployProvisionArgs, DeployProvisioned,
 };
+use haruspex_services::app_toolchest::publish::DeployPublishArgs;
 use haruspex_services::app_toolchest::targets::{DeployChanged, DeploySessionArgs};
 use haruspex_services::backup::drive::{DriveAccount, Probe as DriveProbe};
 use haruspex_services::backup::s3::Probe as S3Probe;
@@ -1800,6 +1801,9 @@ typed_commands! {
     deploy_provision_start(DeployProvisionArgs) -> DeployProvisioned;
     deploy_provision_retry(DeployOperationArgs) -> DeployProvisioned;
     deploy_provision_cancel(DeployOperationArgs) -> ();
+    deploy_state(DeploySessionArgs) -> Option<haruspex_services::app_toolchest::publish::DeployState>;
+    deploy_publish(DeployPublishArgs) -> haruspex_services::app_toolchest::publish::DeployPublished;
+    deploy_publish_cancel(DeployOperationArgs) -> ();
     deploy_reconnect(DeploySessionArgs) -> DeployChanged;
     deploy_target_forget(DeploySessionArgs) -> DeployChanged;
     code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;

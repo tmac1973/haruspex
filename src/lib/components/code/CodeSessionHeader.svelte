@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { ioRoot } from '#lib/code/paths.ts';
 	/**
-	 * One session's header: its folder, git branch and pull request, whether it is
+	 * One session's header: its folder, git branch and pull request, where it
+	 * deploys, whether it is
 	 * read-only, its model (see CodeModelPicker), reasoning effort, whether its
 	 * file tools reach outside its folder, helpers and
 	 * MCP servers (ExtrasMenu), the repo's AGENTS.md, how full the context is, the
@@ -16,6 +17,8 @@
 	import { RemoteCodeSession } from '#lib/peers/remoteCodeSession.svelte.ts';
 	import { peerColor } from '#lib/peers/color.ts';
 	import CodeBranchControl from '#lib/components/code/CodeBranchControl.svelte';
+	import DeployChip from '#lib/components/code/DeployChip.svelte';
+	import { mayConnectAppToolchest } from '#lib/stores/appToolchest.svelte.ts';
 	import PrBadge from '#lib/components/code/PrBadge.svelte';
 	import ExtrasMenu from '#lib/components/code/ExtrasMenu.svelte';
 	import SessionUsageChip from '#lib/components/code/SessionUsageChip.svelte';
@@ -110,6 +113,9 @@
 		{#if session.capabilities.prs && session.pr && session.git}
 			<PrBadge pr={session.pr} />
 		{/if}
+	{/if}
+	{#if session.capabilities.deploy && session.deploy && mayConnectAppToolchest()}
+		<DeployChip {session} deploy={session.deploy} />
 	{/if}
 
 	{#if session.peer}

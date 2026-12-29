@@ -51,7 +51,15 @@ id: string, app: string, step: DeployStep,
 /**
  * What the server's job is doing, in its own word.
  */
-detail?: string | null, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, 
+detail?: string | null, } | { "type": "deployPublishing", 
+/**
+ * The caller's id for it.
+ */
+id: string, app: string, 
+/**
+ * What the job is doing, in the server's word.
+ */
+step?: string | null, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, 
 /**
  * Bytes a second, for the progress bar's speed.
  */

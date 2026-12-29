@@ -20,8 +20,8 @@ pub(super) struct Bench {
     pub dir: tempfile::TempDir,
     pub d: Deploy,
     pub apps: Arc<Apps>,
-    bus: EventBus,
-    _server: Running,
+    pub(super) bus: EventBus,
+    pub(super) server: Running,
 }
 
 impl Bench {
@@ -63,11 +63,11 @@ impl Bench {
             d,
             apps,
             bus,
-            _server: server,
+            server,
         }
     }
 
-    fn projects(&self) -> PathBuf {
+    pub(super) fn projects(&self) -> PathBuf {
         self.dir.path().join("projects").canonicalize().unwrap()
     }
 

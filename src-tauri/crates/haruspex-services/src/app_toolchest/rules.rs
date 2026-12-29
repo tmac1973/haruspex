@@ -102,11 +102,17 @@ impl DeployRules {
                 ))
             }
         };
+        let server = AppToolchest::new(&self.mcp, &info.server_id);
+        let status = within(server.app_status(app)).await.ok();
+        let to = match status.and_then(|s| s.live_url) {
+            Some(url) => format!(" to {url}"),
+            None => String::new(),
+        };
         let mut args = args.clone();
         args["ref"] = json!(commit);
         Ok(DeployRule::Ask {
             why: Some(format!(
-                "This publishes commit {} of {app}.",
+                "This publishes commit {} of {app}{to}.",
                 short(&commit)
             )),
             args,
@@ -336,7 +342,7 @@ fn app_of(args: &Value) -> Result<&str, String> {
     app.ok_or_else(|| "The argument app is missing.".to_string())
 }
 
-fn is_commit(id: &str) -> bool {
+pub(super) fn is_commit(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.chars().all(|c| c.is_ascii_hexdigit())
 }
 

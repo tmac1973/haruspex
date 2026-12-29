@@ -164,7 +164,7 @@ fn tool(mock: &Mock, polls: &AtomicUsize, name: &str, args: &Value) -> Result<Va
             "step": "unfold", "result": {"any": ["thing"]}, "error": null
         }),
         "job_status" => {
-            assert_eq!(args["wait_sec"], 20);
+            assert_eq!(args["wait_sec"], 2);
             let status = match polls.fetch_add(1, Ordering::SeqCst) {
                 0 => "running",
                 _ => "succeeded",
@@ -376,10 +376,28 @@ impl Apps {
                     "token": token})
             }
             "app_sync_status" => {
-                json!({"app": app, "state": "synced", "mainHead": self.head(&app)})
+                let head = self.head(&app);
+                json!({"app": app, "state": "synced", "mainHead": head, "previewCommit": head})
             }
             "app_promotions" => json!({"app": app, "promotions": *self.promotions.lock().unwrap()}),
-            "app_promote" | "app_restart" => json!({"job_id": format!("job-{name}")}),
+            // Whatever was made, the connection may use only this one.
+            "apps_list" => json!({"canCreateApps": true, "apps": [{"name": "notes"}]}),
+            "app_promote" => {
+                let commit = args["ref"].clone();
+                *self.job.lock().unwrap() = if self.fail_job.swap(false, Ordering::SeqCst) {
+                    let mut job = ended("failed", json!("The build failed."));
+                    job["log_tail"] = json!("src/main.ts: oops\n");
+                    job
+                } else if self.hold.swap(false, Ordering::SeqCst) {
+                    *self.held.lock().unwrap() = Some(app);
+                    ended("running", Value::Null)
+                } else {
+                    *self.live.lock().unwrap() = commit.as_str().map(String::from);
+                    ended("succeeded", Value::Null)
+                };
+                json!({"job_id": format!("job-{name}")})
+            }
+            "app_restart" => json!({"job_id": format!("job-{name}")}),
             "app_exec" | "app_backup" | "app_rollback" => json!({"ok": true}),
             "app_status" => json!({"app": app, "status": "running",
                 "backend": *self.backend.lock().unwrap(),

@@ -17,7 +17,8 @@ use crate::mcp::{oauth, process, McpSupervisor};
 use crate::sidecar_util::SidecarStatus;
 
 /// How long one `job_status` call lets the server wait for the job to end.
-const JOB_WAIT_SECS: u32 = 20;
+/// Short: it answers at the end only, and its step is shown meanwhile.
+const JOB_WAIT_SECS: u32 = 2;
 
 /// Between two `job_status` calls, for a server that answers at once.
 const JOB_PAUSE: Duration = Duration::from_secs(1);

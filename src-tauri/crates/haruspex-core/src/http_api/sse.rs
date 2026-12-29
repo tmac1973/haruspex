@@ -51,6 +51,7 @@ pub fn event_visible_to(event: &CoreEvent, user: Option<&str>, role: &Role) -> b
             | CoreEvent::NotebookChanged { .. }
             | CoreEvent::MemoryChanged {}
             | CoreEvent::DeployProgress { .. }
+            | CoreEvent::DeployPublishing { .. }
             | CoreEvent::CodeSessionRenamed { .. }
             | CoreEvent::CodeSessionTurn { .. }
             | CoreEvent::CodePrChanged { .. }

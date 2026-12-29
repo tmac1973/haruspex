@@ -6,6 +6,9 @@ use haruspex_core::scope::UserScopes;
 use haruspex_services::app_toolchest::provision::{
     self, DeployProvisionArgs, DeployProvisioned, DeployTemplate,
 };
+use haruspex_services::app_toolchest::publish::{
+    self, DeployPublishArgs, DeployPublished, DeployState,
+};
 use haruspex_services::app_toolchest::targets::{self, Deploy, DeployChanged};
 use haruspex_services::mcp::McpSupervisor;
 use tauri::{AppHandle, Manager};
@@ -70,6 +73,39 @@ pub async fn deploy_provision_retry(
 #[tauri::command]
 pub async fn deploy_provision_cancel(app: AppHandle, id: String) -> Result<(), String> {
     provision::cancel(&deploy(&app)?, &id).await
+}
+
+/// The session's app and how it stands: its commits, and work not in them.
+#[tauri::command]
+pub async fn deploy_state(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Option<DeployState>, String> {
+    publish::state(&deploy(&app)?, &session_id).await
+}
+
+/// Put exactly `commit` live. Answers once that is done, failed or stopped;
+/// `deployPublishing` events say how far it is.
+#[tauri::command]
+pub async fn deploy_publish(
+    app: AppHandle,
+    id: String,
+    session_id: String,
+    commit: String,
+) -> Result<DeployPublished, String> {
+    let args = DeployPublishArgs {
+        id,
+        session_id,
+        commit,
+    };
+    publish::publish(&deploy(&app)?, args).await
+}
+
+/// Stop publishing. The live site stays as it is.
+#[tauri::command]
+pub async fn deploy_publish_cancel(app: AppHandle, id: String) -> Result<(), String> {
+    publish::cancel(&deploy(&app)?, &id);
+    Ok(())
 }
 
 /// New git access for the session's project; the old token is revoked.

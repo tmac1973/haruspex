@@ -44,7 +44,6 @@ import { LiveTurn } from '#lib/code/liveTurn.svelte.ts';
 import { emptyUsage, type SessionUsage } from '#lib/code/usageTotals.ts';
 import { setShellWaitListener, type ShellWait } from '#lib/code/shellBridge.ts';
 import { isUnsetTitle } from '#lib/code/sessionList.ts';
-import type { Prefill } from '#lib/code/fork.ts';
 import type { RewindFile, RewindReport } from '#lib/code/checkpoints.ts';
 import {
 	ALL_CAPABILITIES,
@@ -54,6 +53,8 @@ import {
 import type { GitStatus } from '#lib/code/git.ts';
 import { releaseFolder, type TurnWriteGuard } from '#lib/code/folders.ts';
 import { SessionPr } from '#lib/code/pr.svelte.ts';
+import { addToDraftOf, type Prefill } from '#lib/code/draft.ts';
+import { SessionDeploy } from '#lib/code/sessionDeploy.svelte.ts';
 import type {
 	CodeSessionHost,
 	CodeSessionStatus,
@@ -178,6 +179,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	projectRoot = $state<string | null>(null);
 	git = $state.raw<GitStatus | null>(null);
 	readonly pr: SessionPr;
+	readonly deploy = new SessionDeploy(this);
 	fileNotes = $state<{ text: string; at: number }[]>([]);
 	noticesSince: number;
 	branchSeenByAgent: string | null | undefined = undefined;
@@ -377,6 +379,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.prefill = null;
 		return p;
 	};
+
+	addToDraft = (text: string): void => addToDraftOf(this, text);
 
 	setBackend = (backend: BackendOverride | null) => saveMeta(this, 'backend', backend);
 	setEffort = (effort: string | null) => saveMeta(this, 'effort', effort);

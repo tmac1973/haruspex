@@ -12,12 +12,22 @@ use ts_rs::TS;
 
 use super::client::AppToolchest;
 use super::credentials::{self, scrub};
+use super::provision::plainly;
+use super::publish::{self, DeployProblem};
 use super::types::AppConnection;
 use crate::code::git::{self, Place};
 use crate::mcp::McpSupervisor;
 
 /// Said when a token couldn't be revoked: the project no longer has it.
 const STILL_VALID: &str = "Its git token stays valid until you revoke it in App Toolchest.";
+
+/// Why the server knows nothing of `app` for this connection.
+fn no_grant(app: &str) -> String {
+    format!(
+        "Haruspex may not use {app}. In App Toolchest, open Connections and allow it for \
+         Haruspex, then reconnect. If {app} isn't listed there, it was deleted."
+    )
+}
 
 /// One change to targets at a time: a new token goes to every project of an
 /// app, and whether a project is an app's last is read before it is forgotten.
@@ -65,7 +75,7 @@ impl Deploy {
             .ok_or_else(|| "Connect App Toolchest in Settings → Code first.".to_string())
     }
 
-    fn session(&self, id: &str) -> Result<CodeLocation, String> {
+    pub(super) fn session(&self, id: &str) -> Result<CodeLocation, String> {
         let row = self
             .scope()?
             .db
@@ -78,7 +88,7 @@ impl Deploy {
     }
 
     /// The session's target, or why it has none.
-    async fn required(&self, session_id: &str) -> Result<DeployTarget, String> {
+    pub(super) async fn required(&self, session_id: &str) -> Result<DeployTarget, String> {
         let at = self.session(session_id)?;
         of_folder(&self.scope()?.db, &at)
             .await?
@@ -169,9 +179,18 @@ pub async fn reconnect(d: &Deploy, session_id: &str) -> Result<DeployChanged, St
     let _one = CHANGING.lock().await;
     let own = d.required(session_id).await?;
     let server = d.server()?;
-    let connection = AppToolchest::new(&d.mcp, &server)
-        .app_connect(&own.app, true)
-        .await?;
+    let at = AppToolchest::new(&d.mcp, &server);
+    let connection = match at.app_connect(&own.app, true).await {
+        Ok(connection) => connection,
+        Err(e) => {
+            let said = plainly(e.clone());
+            let (problem, _) = publish::why(&at, &own.app, e).await;
+            return Err(match problem {
+                DeployProblem::NoGrant => no_grant(&own.app),
+                _ => said,
+            });
+        }
+    };
     credentials::hide_connection(&connection);
 
     let mut mine = Err("This project's app isn't saved any more.".to_string());

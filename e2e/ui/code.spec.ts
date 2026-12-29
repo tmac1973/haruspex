@@ -149,6 +149,63 @@ test.describe('with App Toolchest connected', () => {
 		await same('existing folder');
 	});
 
+	test('the header shows the app and publishes its preview', async ({ app }) => {
+		await app.getByRole('tab', { name: 'Code' }).click();
+		const commit = (c: string, subject: string) => ({ id: c.repeat(40), subject });
+		const state = {
+			target: {
+				id: 't1',
+				repoDir: '/e2e/project/.git',
+				wslDistro: null,
+				serverId: 'mcp-at',
+				app: 'tip-calculator',
+				gitUrl: 'http://localhost:8080/git/tip-calculator.git',
+				template: 'static',
+				branch: 'main',
+				previewUrl: 'http://tip-calculator-preview.localhost:8000',
+				liveUrl: 'http://tip-calculator.localhost:8000'
+			},
+			appPage: 'http://localhost:8080/apps/tip-calculator',
+			problem: null,
+			detail: null,
+			sync: 'synced',
+			preview: commit('a', 'Round the total up'),
+			live: commit('b', 'First version'),
+			unpushed: 1,
+			uncommitted: 2
+		};
+		await app.evaluate((s) => window.__e2e!.mock('deploy_state', s), state);
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		const start = app.getByRole('dialog');
+		await start.getByText('Existing folder', { exact: true }).click();
+		await start.getByRole('button', { name: 'Start session' }).click();
+
+		const chip = app.getByTestId('deploy-chip');
+		await expect(chip).toHaveAttribute('data-state', 'ahead');
+		await chip.click();
+		await expect(app.getByTestId('deploy-menu')).toBeInViewport({ ratio: 1 });
+		await app.keyboard.press('Escape');
+
+		await app.evaluate(() =>
+			window.__e2e!.mock('deploy_publish', {
+				outcome: 'failed',
+				error: 'The build failed.',
+				logTail: 'src/main.ts(3,1): error TS2304'
+			})
+		);
+		await app.getByTestId('deploy-publish').click();
+		const dialog = app.getByRole('dialog', { name: 'Publish tip-calculator' });
+		await expect(dialog).toContainText('Round the total up');
+		await expect(dialog.getByTestId('publish-left-out')).toContainText('1 commit on main');
+		const size = await dialog.boundingBox();
+		await dialog.getByRole('button', { name: 'Publish', exact: true }).click();
+		await expect(dialog.getByRole('alert')).toContainText('The build failed.');
+		expect(await dialog.boundingBox()).toEqual(size);
+		await dialog.getByRole('button', { name: 'Ask the agent to fix it' }).click();
+		await expect(dialog).toBeHidden();
+		await expect(app.getByRole('textbox').last()).toHaveValue(/TS2304/);
+	});
+
 	test('a new project becomes an app, and a session opens in it', async ({ app }) => {
 		await app.getByRole('tab', { name: 'Code' }).click();
 		await app.getByRole('button', { name: 'New session' }).first().click();
