@@ -60,6 +60,144 @@ test('a new project is made by name in the projects folder, and a session opens 
 	await expect(app.getByText('/e2e/projects/', { exact: true })).toBeVisible();
 });
 
+test.describe('with App Toolchest connected', () => {
+	test.use({
+		settings: {
+			codeLastRoot: '/e2e/project',
+			codeProjectsFolder: '/e2e/projects',
+			codeNewSessionMode: 'new',
+			integrations: {
+				mcp: {
+					servers: [
+						{
+							id: 'mcp-at',
+							label: 'App Toolchest',
+							enabled: true,
+							addonProjects: [],
+							source: {
+								kind: 'remote',
+								url: 'http://localhost:8080/mcp',
+								entryId: 'app-toolchest'
+							},
+							secrets: {},
+							toolEnabled: {},
+							proxyUse: 'auto',
+							setupComplete: true,
+							access: { chat: false, code: true, shell: false }
+						}
+					]
+				}
+			}
+		}
+	});
+
+	test('the dialog keeps one size whatever is picked', async ({ app }) => {
+		await app.getByRole('tab', { name: 'Code' }).click();
+		await app.evaluate(() =>
+			window.__e2e!.mock('deploy_templates', [
+				{
+					id: 'static',
+					title: 'Static',
+					description:
+						'Vite + TypeScript frontend with no backend, served by Caddy. For games, tools and pages that store nothing on the server.'
+				}
+			])
+		);
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		const dialog = app.getByRole('dialog');
+		const content = dialog.locator('.content');
+		const first = await dialog.boundingBox();
+		const same = async (what: string) => {
+			expect(await dialog.boundingBox(), what).toEqual(first);
+			const hidden = await content.evaluate((e) => e.scrollHeight - e.clientHeight);
+			expect(hidden, `${what}: nothing to scroll`).toBe(0);
+		};
+		await same('new project');
+		await dialog.getByRole('textbox', { name: 'Project name' }).fill('game');
+		await dialog.getByText('App Toolchest', { exact: true }).click();
+		const name = dialog.getByRole('textbox', { name: 'App name' });
+		await expect(name).toBeVisible();
+		await same('App Toolchest');
+		await name.fill('My_Game');
+		await expect(dialog.getByText(/Use lowercase letters/)).toBeVisible();
+		await same('a name that will not do');
+		await name.fill('game');
+		await app.evaluate(() =>
+			window.__e2e!.mock('deploy_provision_start', {
+				outcome: 'failed',
+				step: 'connect',
+				error: "App Toolchest doesn't answer. Check that it is running.",
+				appMade: true,
+				root: null,
+				wslDistro: null,
+				target: null
+			})
+		);
+		await dialog.getByRole('button', { name: 'Start session' }).click();
+		await expect(dialog.getByRole('alert')).toContainText('was created');
+		await same('a failure');
+		await app.evaluate(() => window.__e2e!.mock('deploy_provision_retry', new Promise(() => {})));
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(dialog.getByTestId('deploy-step-connect')).toBeVisible();
+		await same('under way');
+		await dialog.getByRole('button', { name: 'Close' }).click();
+		await app.getByRole('button', { name: /^Stop/ }).last().click();
+
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		await dialog.getByText('Existing folder', { exact: true }).click();
+		await expect(dialog.getByText('Work in a new worktree')).toBeVisible();
+		await same('existing folder');
+	});
+
+	test('a new project becomes an app, and a session opens in it', async ({ app }) => {
+		await app.getByRole('tab', { name: 'Code' }).click();
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		const dialog = app.getByRole('dialog');
+		await dialog.getByRole('textbox', { name: 'Project name' }).fill('My Game');
+		await dialog.getByText('App Toolchest', { exact: true }).click();
+		await expect(dialog.getByRole('textbox', { name: 'App name' })).toHaveValue('my-game');
+		await dialog.getByRole('combobox', { name: 'Template' }).selectOption('Static');
+
+		// The name is taken, which the server says.
+		const failed = {
+			outcome: 'failed',
+			step: 'create',
+			error: 'The name my-game is taken.',
+			appMade: false,
+			root: null,
+			wslDistro: null,
+			target: null
+		};
+		await app.evaluate((a) => window.__e2e!.mock('deploy_provision_start', a), failed);
+		await dialog.getByRole('button', { name: 'Start session' }).click();
+		await expect(dialog.getByRole('alert')).toContainText('is taken');
+		await dialog.getByRole('textbox', { name: 'App name' }).fill('my-game-2');
+
+		// While it is made, closing asks first.
+		await app.evaluate(() => {
+			window.__e2e!.mock(
+				'deploy_provision_start',
+				new Promise((r) => Object.assign(window, { finish: r }))
+			);
+		});
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(dialog.getByTestId('deploy-step-create')).toBeVisible();
+		await expect(dialog.getByRole('textbox', { name: 'App name' })).toBeHidden();
+		await app.keyboard.press('Escape');
+		await app.getByRole('button', { name: /^Keep going/ }).click();
+		await app.evaluate((a) => (window as unknown as { finish: (v: unknown) => void }).finish(a), {
+			...failed,
+			outcome: 'done',
+			step: null,
+			error: null,
+			appMade: true,
+			root: '/e2e/projects/My Game'
+		});
+		await expect(app.getByRole('tab', { name: /^My Game/ })).toBeVisible();
+		await expect(dialog).toBeHidden();
+	});
+});
+
 test('a session whose folder is gone says so, and can be pointed at another', async ({ app }) => {
 	await app.getByRole('tab', { name: 'Code' }).click();
 	await app.getByRole('button', { name: 'New session' }).first().click();

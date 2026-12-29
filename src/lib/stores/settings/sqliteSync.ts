@@ -175,6 +175,8 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	codeProjectsFolder: 'code',
 	codeProjectsWslDistro: 'code',
 	codeNewSessionMode: 'code',
+	codeLastDeploy: 'code',
+	codeLastTemplate: 'code',
 	codeSidebarWidth: 'code',
 	codeSidebarOpen: 'code',
 	// shell

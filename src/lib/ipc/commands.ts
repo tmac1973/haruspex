@@ -281,6 +281,7 @@ export const IPC = {
 	deploy_reconnect: 'deploy_reconnect',
 	deploy_target_forget: 'deploy_target_forget',
 	deploy_target_get: 'deploy_target_get',
+	deploy_templates: 'deploy_templates',
 	detect_browser: 'detect_browser',
 	download_model: 'download_model',
 	download_status: 'download_status',

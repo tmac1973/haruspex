@@ -256,6 +256,8 @@ export const defaults: AppSettings = {
 	codeProjectsFolder: '',
 	codeProjectsWslDistro: '',
 	codeNewSessionMode: 'existing',
+	codeLastDeploy: 'nowhere',
+	codeLastTemplate: '',
 	codeSidebarWidth: 240,
 	chatSidebarWidth: 260,
 	codeSidebarOpen: true,

@@ -37,7 +37,7 @@ impl Bench {
             ..Mock::default()
         };
         let (mcp, server) = connected(mock).await;
-        let db = InstanceDb::open_in_memory();
+        let db = InstanceDb::open(&dir.path().join("test.db")).unwrap();
         let saved = json!({ "integrations": { "mcp": { "servers": [{
             "id": "at", "label": "App Toolchest", "enabled": true, "addonProjects": [],
             "source": { "kind": "remote", "url": "http://x/mcp", "entryId": ENTRY_ID },
@@ -300,6 +300,10 @@ async fn a_connection_lost_while_waiting_goes_on_with_the_same_job() {
     let failed = b.make("game", "game").await;
     assert_eq!(failed.outcome, DeployOutcome::Failed);
     assert_eq!(failed.step, Some(DeployStep::Wait), "{failed:?}");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("App Toolchest doesn't answer. Check that it is running.")
+    );
     let done = provision::retry(&b.d, &b.args("game", "game").id)
         .await
         .unwrap();
@@ -350,6 +354,65 @@ async fn a_failed_clone_leaves_no_folder_and_no_credential() {
     provision::cancel(&b.d, &id).await.unwrap();
     assert_ne!(b.apps.tokens("game"), before);
     assert!(provision::retry(&b.d, &id).await.is_err());
+}
+
+/// Make saving the project's app fail.
+fn fail_saving(b: &Bench) {
+    rusqlite::Connection::open(b.dir.path().join("test.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no BEFORE INSERT ON deploy_targets
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn giving_up_after_the_clone_leaves_no_folder_and_no_credential() {
+    let b = Bench::new().await;
+    fail_saving(&b);
+    for (name, worked_in) in [("game", false), ("tool", true)] {
+        let failed = b.make(name, name).await;
+        assert_eq!(failed.step, Some(DeployStep::Save), "{failed:?}");
+        let root = b.projects().join(name);
+        assert!(root.join(".git").exists());
+        if worked_in {
+            std::fs::write(root.join("mine.txt"), "x").unwrap();
+        }
+        let id = b.args(name, name).id;
+        provision::cancel(&b.d, &id).await.unwrap();
+        // Only what nobody has worked in goes.
+        assert_eq!(root.exists(), worked_in);
+        assert_eq!(b.credentials(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn giving_up_on_a_project_that_is_there_only_takes_the_remote_away() {
+    let b = Bench::new().await;
+    fail_saving(&b);
+    let root = b.projects().join("mine");
+    std::fs::create_dir(&root).unwrap();
+    let dir = root.to_str().unwrap();
+    assert!(git(dir, &["init", "-q", "-b", "main"]).0);
+    std::fs::write(root.join("mine.txt"), "x").unwrap();
+    let before = config(dir);
+    let mut args = b.args("game", "x");
+    (args.folder, args.name) = (dir.into(), None);
+    let id = args.id.clone();
+    let failed = provision::start(&b.d, args).await.unwrap();
+    assert_eq!(failed.step, Some(DeployStep::Save), "{failed:?}");
+    provision::cancel(&b.d, &id).await.unwrap();
+    assert!(root.join("mine.txt").is_file());
+    assert_eq!((config(dir), b.credentials()), (before, 0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_servers_templates_are_listed_and_one_with_no_title_has_its_id() {
+    let b = Bench::new().await;
+    let list = provision::templates(&b.d).await.unwrap();
+    let list: Vec<_> = list.iter().map(|t| (&*t.id, &*t.title)).collect();
+    assert_eq!(list, [("static", "Static"), ("next", "next")]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

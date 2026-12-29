@@ -128,6 +128,7 @@ import type { DeployProvisionArgs } from '#lib/ipc/gen/DeployProvisionArgs.ts';
 import type { DeployProvisioned } from '#lib/ipc/gen/DeployProvisioned.ts';
 import type { DeploySessionArgs } from '#lib/ipc/gen/DeploySessionArgs.ts';
 import type { DeployTarget } from '#lib/ipc/gen/DeployTarget.ts';
+import type { DeployTemplate } from '#lib/ipc/gen/DeployTemplate.ts';
 import type { DiscoveredCamera } from '#lib/ipc/gen/DiscoveredCamera.ts';
 import type { DriveAccount } from '#lib/ipc/gen/DriveAccount.ts';
 import type { DriveProbe } from '#lib/ipc/gen/DriveProbe.ts';
@@ -640,6 +641,9 @@ export const rpc = {
 	},
 	deploy_target_get(args: DeploySessionArgs): Promise<DeployTarget | null> {
 		return callRpc<DeployTarget | null>(IPC.deploy_target_get, { ...args });
+	},
+	deploy_templates(): Promise<Array<DeployTemplate>> {
+		return callRpc<Array<DeployTemplate>>(IPC.deploy_templates);
 	},
 	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
 		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });

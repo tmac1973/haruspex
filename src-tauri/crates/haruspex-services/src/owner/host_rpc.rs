@@ -726,6 +726,7 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // The App Toolchest app a project deploys to: making one, new git access
     // to it, and forgetting it.
     ("deploy_target_get", HostRpcAccess::Read),
+    ("deploy_templates", HostRpcAccess::Read),
     ("deploy_provision_start", HostRpcAccess::Drive),
     ("deploy_provision_retry", HostRpcAccess::Drive),
     ("deploy_provision_cancel", HostRpcAccess::Drive),
@@ -953,6 +954,7 @@ const INSTANCE_CHANGES: &[&str] = &[
     "app_toolchest_status",
     // Its apps are made, and their git access given, with that connection.
     "deploy_target_get",
+    "deploy_templates",
     "deploy_provision_start",
     "deploy_provision_retry",
     "deploy_provision_cancel",
@@ -1156,6 +1158,7 @@ async fn call(
             let a: targets::DeploySessionArgs = parse(args)?;
             to_json(targets::get(&deploy(e, &caller)?, &a.session_id).await?)
         }
+        "deploy_templates" => to_json(provision::templates(&deploy(e, &caller)?).await?),
         "deploy_provision_start" => {
             let mut a: provision::DeployProvisionArgs = parse(args)?;
             a.folder = checked_folder(&caller)?;

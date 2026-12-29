@@ -1370,6 +1370,7 @@ command_groups! {
         db_commands::code_session_list,
         db_commands::code_project_create,
         code_tools::deploy::deploy_target_get,
+        code_tools::deploy::deploy_templates,
         code_tools::deploy::deploy_provision_start,
         code_tools::deploy::deploy_provision_retry,
         code_tools::deploy::deploy_provision_cancel,

@@ -3,7 +3,9 @@
 
 use haruspex_core::db::DeployTarget;
 use haruspex_core::scope::UserScopes;
-use haruspex_services::app_toolchest::provision::{self, DeployProvisionArgs, DeployProvisioned};
+use haruspex_services::app_toolchest::provision::{
+    self, DeployProvisionArgs, DeployProvisioned, DeployTemplate,
+};
 use haruspex_services::app_toolchest::targets::{self, Deploy, DeployChanged};
 use haruspex_services::mcp::McpSupervisor;
 use tauri::{AppHandle, Manager};
@@ -24,6 +26,12 @@ pub async fn deploy_target_get(
     session_id: String,
 ) -> Result<Option<DeployTarget>, String> {
     targets::get(&deploy(&app)?, &session_id).await
+}
+
+/// The kinds of app the connected App Toolchest can make.
+#[tauri::command]
+pub async fn deploy_templates(app: AppHandle) -> Result<Vec<DeployTemplate>, String> {
+    provision::templates(&deploy(&app)?).await
 }
 
 /// Make an app for a project. Answers once it is done, failed or stopped;
