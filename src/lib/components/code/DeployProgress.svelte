@@ -5,13 +5,16 @@
 
 	let { run }: { run: Readonly<DeployRun> } = $props();
 
-	const STEPS: { step: DeployStep; label: string }[] = [
+	const STEPS: { step: DeployStep; label: string }[] = $derived([
 		{ step: 'create', label: 'Ask App Toolchest for the app' },
 		{ step: 'wait', label: 'Set the app up' },
 		{ step: 'connect', label: 'Get git access' },
-		{ step: 'repository', label: 'Clone the starter project' },
+		{
+			step: 'repository',
+			label: run.order.name ? 'Clone the starter project' : 'Add the app to the project'
+		},
 		{ step: 'save', label: 'Connect the project to the app' }
-	];
+	]);
 	const at = $derived(STEPS.findIndex((s) => s.step === run.step));
 </script>
 

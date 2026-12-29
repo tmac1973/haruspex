@@ -61,7 +61,17 @@ vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
 	checkAppToolchest: vi.fn(async () => {})
 }));
 const rpc = vi.hoisted(() => ({
-	deploy_templates: vi.fn(async () => [{ id: 'static', title: 'Static', description: '' }]),
+	deploy_templates: vi.fn(async () => [
+		{ id: 'static', title: 'Static', description: '', supports_empty: true }
+	]),
+	deploy_folder: vi.fn(async (): Promise<unknown> => ({
+		repository: true,
+		target: null,
+		remote: null,
+		branch: 'trunk',
+		defaultBranch: null,
+		branches: ['trunk']
+	})),
 	deploy_provision_start: vi.fn(),
 	deploy_provision_retry: vi.fn(),
 	deploy_provision_cancel: vi.fn(async () => {})
@@ -130,6 +140,43 @@ describe('NewSessionDialog', () => {
 			codeLastRoot: '/work',
 			codeLastWslDistro: '',
 			codeNewWorktree: true
+		});
+	});
+
+	it('gives an existing folder its app before the session, once', async () => {
+		at.server = { id: 'mcp-1' };
+		const onclose = vi.fn();
+		const addToDraft = vi.fn();
+		render(NewSessionDialog, { open: true, onclose });
+		const start = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
+		expect(start().disabled).toBe(false);
+		await fireEvent.click(screen.getByLabelText('App Toolchest'));
+		await waitFor(() => expect(start().disabled).toBe(true));
+		await waitFor(() => expect(start().disabled).toBe(false));
+		rpc.deploy_provision_start.mockResolvedValueOnce({
+			outcome: 'done',
+			step: null,
+			error: null,
+			appMade: true,
+			root: '/work',
+			wslDistro: null,
+			target: null
+		});
+		store.newSession.mockRejectedValueOnce(new Error('Too many sessions.'));
+		await fireEvent.click(start());
+		expect((await screen.findByRole('alert')).textContent).toContain('Too many sessions.');
+		expect(rpc.deploy_provision_start).toHaveBeenCalledWith(
+			expect.objectContaining({ app: 'work', folder: '/work', branch: 'trunk' })
+		);
+		store.newSession.mockResolvedValueOnce({ root: '/work', wslDistro: null, addToDraft } as never);
+		await fireEvent.click(start());
+		await waitFor(() => expect(onclose).toHaveBeenCalled());
+		expect(rpc.deploy_provision_start).toHaveBeenCalledTimes(1);
+		expect(addToDraft).toHaveBeenCalledWith(expect.stringContaining('push it to the preview'));
+		// Where new projects go is not changed by it.
+		expect(settings.updateSettings).toHaveBeenCalledWith({
+			codeLastRoot: '/work',
+			codeLastWslDistro: ''
 		});
 	});
 

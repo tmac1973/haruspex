@@ -32,7 +32,7 @@ const STANDING_WORDS: Record<Exclude<DeployStanding, 'unreachable'>, string> = {
 	current: 'The preview is live',
 	ahead: "The preview isn't live yet",
 	unpublished: 'Never published',
-	empty: 'Nothing is on the preview yet',
+	empty: 'Waiting for first push',
 	syncing: 'The preview is updating',
 	failed: "The last push didn't reach the preview",
 	stopped: "The app isn't running"

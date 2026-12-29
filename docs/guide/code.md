@@ -55,7 +55,7 @@ The header above the conversation holds:
 
 - the **folder** — click to open it in a file manager;
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
-- the app it deploys to; see `app-toolchest`;
+- its app, or **Deploy…**; see `app-toolchest`;
 - the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. Picking a model never starts it;
 - **Effort** — how hard the model thinks;
 - **Files** — **folder only** or **anywhere** (default: Settings → Code);

@@ -80,6 +80,13 @@ impl DeployRules {
             .ok()
     }
 
+    /// Whether nothing was ever pushed to `app`.
+    async fn waits_for_first_push(&self, server: &str, app: &str) -> bool {
+        let server = AppToolchest::new(&self.mcp, server);
+        let sync = tokio::time::timeout(NOTE_WAIT, server.app_sync_status(app)).await;
+        matches!(sync, Ok(Ok(sync)) if sync.state == "waiting_for_first_push")
+    }
+
     /// Whether a change to the preview's data may reach a live site.
     async fn shares_live_data(&self, target: &DeployTarget) -> bool {
         let status = self.status(target, FACTS_WAIT).await;
@@ -254,6 +261,12 @@ impl DeployHost for DeployRules {
         let linked_worktree = linked
             .is_some_and(|(_, common, own)| place.canonical(&common) != place.canonical(&own));
         let status = self.status(&target, NOTE_WAIT).await;
+        let waiting = match &status {
+            Some(s) if s.preview_commit.is_none() => {
+                self.waits_for_first_push(&connected, &target.app).await
+            }
+            _ => false,
+        };
         let said = |read: fn(&AppStatus) -> Option<String>| status.as_ref().and_then(read);
         Some(DeployNote {
             server_id: connected,
@@ -265,6 +278,7 @@ impl DeployHost for DeployRules {
             app: target.app,
             branch: target.branch,
             linked_worktree,
+            waiting,
         })
     }
 

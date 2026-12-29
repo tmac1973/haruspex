@@ -35,6 +35,7 @@ use haruspex_core::services::{HostFolderCreateArgs, HostFolderListArgs, HostFold
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnOutcome};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::app_toolchest::existing::{DeployAdoptArgs, DeployFolderArgs};
 use haruspex_services::app_toolchest::provision::{
     DeployOperationArgs, DeployProvisionArgs, DeployProvisioned,
 };
@@ -1798,6 +1799,9 @@ typed_commands! {
     code_project_create(CodeProjectCreateArgs) -> CodeProjectMade;
     deploy_target_get(DeploySessionArgs) -> Option<haruspex_core::db::DeployTarget>;
     deploy_templates() -> Vec<haruspex_services::app_toolchest::provision::DeployTemplate>;
+    deploy_folder(DeployFolderArgs) -> haruspex_services::app_toolchest::existing::DeployFolder;
+    deploy_repository_create(DeployFolderArgs) -> ();
+    deploy_adopt(DeployAdoptArgs) -> DeployChanged;
     deploy_provision_start(DeployProvisionArgs) -> DeployProvisioned;
     deploy_provision_retry(DeployOperationArgs) -> DeployProvisioned;
     deploy_provision_cancel(DeployOperationArgs) -> ();

@@ -376,6 +376,35 @@
       ]
     },
     {
+      "name": "deploy_folder",
+      "args": "DeployFolderArgs",
+      "channel": null,
+      "ret": "DeployFolder",
+      "imports": [
+        "DeployFolder",
+        "DeployFolderArgs"
+      ]
+    },
+    {
+      "name": "deploy_repository_create",
+      "args": "DeployFolderArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DeployFolderArgs"
+      ]
+    },
+    {
+      "name": "deploy_adopt",
+      "args": "DeployAdoptArgs",
+      "channel": null,
+      "ret": "DeployChanged",
+      "imports": [
+        "DeployAdoptArgs",
+        "DeployChanged"
+      ]
+    },
+    {
       "name": "deploy_provision_start",
       "args": "DeployProvisionArgs",
       "channel": null,

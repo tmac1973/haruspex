@@ -40,6 +40,9 @@ pub struct DeployNote {
     pub shares_live_data: bool,
     /// The session's folder is a linked git worktree.
     pub linked_worktree: bool,
+    /// The app was made empty for a project with code of its own, and nothing
+    /// was pushed to it yet.
+    pub waiting: bool,
 }
 
 /// What a session is told of the app its project deploys to.
@@ -54,9 +57,17 @@ pub fn deploy_note(n: &DeployNote) -> String {
         "main" => "git push toolchest main".to_string(),
         other => format!("git push toolchest {other}:main"),
     };
+    let first = if n.waiting {
+        format!(
+            "- The app is empty and waits for its first push. When the user wants this project on it, call `template_guide` with template `{}` and compare the project with it. Tell the user which changes it needs, make them, commit, and push.",
+            n.template
+        )
+    } else {
+        "- Read the project's AGENTS.md first: it has the rules of the app's stack.".to_string()
+    };
     let mut out = format!(
         "DEPLOYMENT:\nThis project deploys to the App Toolchest app `{app}` (template {}). It has a preview{} and a live site{}.\n\
-         - Read the project's AGENTS.md first: it has the rules of the app's stack.\n\
+         {first}\n\
          - To update the preview, commit and run `{push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.\n\
          - Pushing never publishes. `app_promote` publishes a commit to the live site and `app_rollback` puts an earlier one back. The user is asked each time, so call them only when the user wants that.\n\
          - Never force-push.",
@@ -264,6 +275,7 @@ mod tests {
             branch: "main".into(),
             shares_live_data: false,
             linked_worktree: false,
+            waiting: false,
         };
         assert_eq!(
             deploy_note(&note),
@@ -274,6 +286,14 @@ mod tests {
              - Pushing never publishes. `app_promote` publishes a commit to the live site and `app_rollback` puts an earlier one back. The user is asked each time, so call them only when the user wants that.\n\
              - Never force-push."
         );
+        let new = deploy_note(&DeployNote {
+            waiting: true,
+            branch: "trunk".into(),
+            ..note.clone()
+        });
+        assert!(new.contains("`template_guide` with template `web-pocketbase`"));
+        assert!(new.contains("`git push toolchest trunk:main`"));
+        assert!(!new.contains("AGENTS.md"));
         let odd = deploy_note(&DeployNote {
             branch: "trunk".into(),
             linked_worktree: true,

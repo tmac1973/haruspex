@@ -122,7 +122,10 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { DeployAdoptArgs } from '#lib/ipc/gen/DeployAdoptArgs.ts';
 import type { DeployChanged } from '#lib/ipc/gen/DeployChanged.ts';
+import type { DeployFolder } from '#lib/ipc/gen/DeployFolder.ts';
+import type { DeployFolderArgs } from '#lib/ipc/gen/DeployFolderArgs.ts';
 import type { DeployOperationArgs } from '#lib/ipc/gen/DeployOperationArgs.ts';
 import type { DeployProvisionArgs } from '#lib/ipc/gen/DeployProvisionArgs.ts';
 import type { DeployProvisioned } from '#lib/ipc/gen/DeployProvisioned.ts';
@@ -627,6 +630,12 @@ export const rpc = {
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
 	},
+	deploy_adopt(args: DeployAdoptArgs): Promise<DeployChanged> {
+		return callRpc<DeployChanged>(IPC.deploy_adopt, { ...args });
+	},
+	deploy_folder(args: DeployFolderArgs): Promise<DeployFolder> {
+		return callRpc<DeployFolder>(IPC.deploy_folder, { ...args });
+	},
 	deploy_provision_cancel(args: DeployOperationArgs): Promise<void> {
 		return callRpc<void>(IPC.deploy_provision_cancel, { ...args });
 	},
@@ -644,6 +653,9 @@ export const rpc = {
 	},
 	deploy_reconnect(args: DeploySessionArgs): Promise<DeployChanged> {
 		return callRpc<DeployChanged>(IPC.deploy_reconnect, { ...args });
+	},
+	deploy_repository_create(args: DeployFolderArgs): Promise<void> {
+		return callRpc<void>(IPC.deploy_repository_create, { ...args });
 	},
 	deploy_state(args: DeploySessionArgs): Promise<DeployState | null> {
 		return callRpc<DeployState | null>(IPC.deploy_state, { ...args });

@@ -58,6 +58,13 @@ pub fn hide_connection(c: &AppConnection) {
     hide(&c.username, &c.token);
 }
 
+/// Take the token in an address an older set-up left out of what is said.
+pub(super) fn hide_url(url: &str) {
+    if let Some((username, token)) = user_and_token(url) {
+        hide(&username, &token);
+    }
+}
+
 /// The credential as `git credential-store` keeps one: the server's address
 /// with the user and token in it.
 fn line(c: &AppConnection) -> Result<String, String> {
@@ -261,12 +268,15 @@ pub(super) fn without_user(url: &str) -> String {
     parsed.to_string()
 }
 
-async fn remote_url(place: &Place, dir: &str) -> Result<Option<String>, String> {
+pub(super) async fn remote_url(place: &Place, dir: &str) -> Result<Option<String>, String> {
     let key = format!("remote.{REMOTE}.url");
     let args = ["config", "--local", "--get", &key];
     let out = git::run(place, dir, &args, GIT_TIMEOUT, false).await?;
     Ok(out.ok.then(|| out.stdout.trim().to_string()))
 }
+
+/// Said when the name is taken: a remote is never replaced silently.
+pub(super) const REMOTE_TAKEN: &str = "This project already has a remote called 'toolchest' that goes somewhere else. Rename or remove it first.";
 
 /// Whether the repository at `dir` can have the remote for `git_url`: it has
 /// none of that name, or one that already goes there (or to `before`, where
@@ -283,9 +293,7 @@ pub async fn check_remote(
         bare == git_url || Some(bare.as_str()) == before
     };
     match now {
-        Some(url) if !ours(&url) => Err(format!(
-            "This project already has a remote called '{REMOTE}' that goes somewhere else. Rename or remove it first."
-        )),
+        Some(url) if !ours(&url) => Err(REMOTE_TAKEN.into()),
         now => Ok(now),
     }
 }

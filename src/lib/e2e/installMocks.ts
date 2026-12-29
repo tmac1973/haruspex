@@ -323,10 +323,28 @@ const TABLE: Record<string, Handler> = {
 	mcp_list_tools: empty,
 	app_toolchest_status: () => ({ state: 'ready', detail: null }),
 	deploy_templates: () => [
-		{ id: 'web-pocketbase', title: 'Web + PocketBase', description: 'With accounts and data.' },
-		{ id: 'static', title: 'Static', description: 'A frontend with no backend.' }
+		{
+			id: 'web-pocketbase',
+			title: 'Web + PocketBase',
+			description: 'With accounts and data.',
+			supports_empty: true
+		},
+		{
+			id: 'static',
+			title: 'Static',
+			description: 'A frontend with no backend.',
+			supports_empty: true
+		}
 	],
 	deploy_provision_cancel: none,
+	deploy_folder: () => ({
+		repository: true,
+		target: null,
+		remote: null,
+		branch: 'main',
+		defaultBranch: 'main',
+		branches: ['main']
+	}),
 	// Projects deploy nowhere until a test says so.
 	deploy_state: none,
 	deploy_publish_cancel: none,

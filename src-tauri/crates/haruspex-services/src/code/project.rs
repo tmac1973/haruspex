@@ -12,7 +12,7 @@ use super::git::{self, Place, GIT_TIMEOUT};
 use crate::command_run::wsl::resolve_location;
 
 /// The branch a new project starts on.
-const INIT: &[&str] = &["init", "-q", "-b", "main"];
+pub(crate) const INIT: &[&str] = &["init", "-q", "-b", "main"];
 
 const NO_GIT: &str = "Git isn't installed, so the new project has no repository.";
 

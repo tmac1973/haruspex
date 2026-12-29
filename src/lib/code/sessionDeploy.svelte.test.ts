@@ -67,6 +67,11 @@ describe('how it stands', () => {
 		expect(publishBlocked(s, true)).toContain('read-only');
 	});
 
+	it('waits for the first push of an empty app', () => {
+		const s = state({ preview: null, live: null, sync: 'waiting_for_first_push' });
+		expect(standingWords(s)).toBe('Waiting for first push');
+	});
+
 	it("says the server's own reason when it has one", () => {
 		expect(standingWords(state({ problem: 'refused', detail: 'No.' }))).toBe('No.');
 		expect(standingWords(state({ sync: null, detail: 'It sleeps.' }))).toBe('It sleeps.');

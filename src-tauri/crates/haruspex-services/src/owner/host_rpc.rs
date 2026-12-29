@@ -33,6 +33,7 @@ use haruspex_core::models::DownloadProgress;
 use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
+use crate::app_toolchest::existing;
 use crate::app_toolchest::provision;
 use crate::app_toolchest::publish;
 use crate::app_toolchest::targets::{self, Deploy};
@@ -728,6 +729,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // to it, and forgetting it.
     ("deploy_target_get", HostRpcAccess::Read),
     ("deploy_templates", HostRpcAccess::Read),
+    ("deploy_folder", HostRpcAccess::Read),
+    ("deploy_repository_create", HostRpcAccess::Drive),
+    ("deploy_adopt", HostRpcAccess::Drive),
     ("deploy_provision_start", HostRpcAccess::Drive),
     ("deploy_provision_retry", HostRpcAccess::Drive),
     ("deploy_provision_cancel", HostRpcAccess::Drive),
@@ -742,7 +746,10 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
 fn folder_arg(cmd: &str) -> Option<&'static str> {
     match cmd {
         "code_project_create" => Some("parent"),
-        "deploy_provision_start" => Some("folder"),
+        "deploy_folder"
+        | "deploy_repository_create"
+        | "deploy_adopt"
+        | "deploy_provision_start" => Some("folder"),
         _ => None,
     }
 }
@@ -770,6 +777,14 @@ fn checked_folder(caller: &HostRpcCaller) -> Result<String, String> {
         .as_ref()
         .map(|f| f.to_string_lossy().into_owned())
         .ok_or_else(|| "That folder wasn't checked.".to_string())
+}
+
+/// Only folders of this computer's own are checked for a browser.
+fn not_wsl(distro: Option<&str>) -> Result<(), String> {
+    match distro {
+        Some(_) => Err("A project in WSL can't be deployed from a browser yet.".into()),
+        None => Ok(()),
+    }
 }
 
 /// What the deploy commands run over, for `caller`.
@@ -959,6 +974,9 @@ const INSTANCE_CHANGES: &[&str] = &[
     // Its apps are made, and their git access given, with that connection.
     "deploy_target_get",
     "deploy_templates",
+    "deploy_folder",
+    "deploy_repository_create",
+    "deploy_adopt",
     "deploy_provision_start",
     "deploy_provision_retry",
     "deploy_provision_cancel",
@@ -1166,12 +1184,28 @@ async fn call(
             to_json(targets::get(&deploy(e, &caller)?, &a.session_id).await?)
         }
         "deploy_templates" => to_json(provision::templates(&deploy(e, &caller)?).await?),
+        "deploy_folder" => {
+            let mut a: existing::DeployFolderArgs = parse(args)?;
+            a.folder = checked_folder(&caller)?;
+            not_wsl(a.wsl_distro.as_deref())?;
+            to_json(existing::look(&deploy(e, &caller)?, &a).await?)
+        }
+        "deploy_repository_create" => {
+            let mut a: existing::DeployFolderArgs = parse(args)?;
+            a.folder = checked_folder(&caller)?;
+            not_wsl(a.wsl_distro.as_deref())?;
+            to_json(existing::create_repository(&a).await?)
+        }
+        "deploy_adopt" => {
+            let mut a: existing::DeployAdoptArgs = parse(args)?;
+            a.folder = checked_folder(&caller)?;
+            not_wsl(a.wsl_distro.as_deref())?;
+            to_json(existing::adopt(&deploy(e, &caller)?, &a).await?)
+        }
         "deploy_provision_start" => {
             let mut a: provision::DeployProvisionArgs = parse(args)?;
             a.folder = checked_folder(&caller)?;
-            if a.wsl_distro.is_some() {
-                return Err("A project in WSL can't be deployed from a browser yet.".into());
-            }
+            not_wsl(a.wsl_distro.as_deref())?;
             to_json(provision::start(&deploy(e, &caller)?, a).await?)
         }
         "deploy_provision_retry" => {

@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use haruspex_core::db::types::CodeLocation;
 use haruspex_core::db::DeployTarget;
 use haruspex_core::events::{CoreEvent, DeployStep};
 use haruspex_core::inference::CancellationToken;
@@ -21,11 +20,10 @@ use ts_rs::TS;
 
 use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
+use super::existing;
 use super::targets::{of_folder, repo_dir, Deploy};
 use super::types::{AppConnection, Job, Template};
 use crate::code::git::{self, Place};
-use crate::code::project::host_folder;
-use crate::command_run::wsl::resolve_location;
 use crate::sync_util::LockExt;
 
 /// The branch a new app's code is on, and which App Toolchest previews.
@@ -53,6 +51,10 @@ pub struct DeployProvisionArgs {
     /// The new project's name.
     #[ts(optional = nullable)]
     pub name: Option<String>,
+    /// Without `name`: the project's branch that deploys; none for the one
+    /// checked out.
+    #[ts(optional = nullable)]
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
@@ -69,6 +71,8 @@ pub struct DeployTemplate {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// It can take a project that has code of its own.
+    pub supports_empty: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -102,7 +106,10 @@ enum Project {
     /// Into the new folder `name` in `parent`.
     New { parent: String, name: String },
     /// Into the repository at `root`, which has code of its own.
-    Existing { root: String },
+    Existing {
+        root: String,
+        branch: Option<String>,
+    },
 }
 
 /// What an operation has done so far.
@@ -184,6 +191,7 @@ pub async fn templates(d: &Deploy) -> Result<Vec<DeployTemplate>, String> {
         },
         id: t.id,
         description: t.description,
+        supports_empty: t.supports_empty,
     };
     Ok(list.templates.into_iter().map(named).collect())
 }
@@ -239,15 +247,8 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
         return Err("Name the app and its template.".into());
     }
     d.server()?;
-    let at = resolve_location(args.wsl_distro.as_deref(), &args.folder).await?;
-    let place = Place::new(at.wsl_distro.clone());
-    if !place.available().await {
-        return Err("Git isn't installed, and deploying to App Toolchest needs it.".into());
-    }
-    let folder = match &place {
-        Place::Host => host_folder(&at.root)?,
-        Place::Wsl(_) => at.root,
-    };
+    let (place, at) = existing::locate(&args.folder, args.wsl_distro.as_deref()).await?;
+    let folder = at.root.clone();
     let project = match &args.name {
         Some(name) => {
             let name = check_folder_name(name)?.to_string();
@@ -260,17 +261,18 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
             }
         }
         None => {
-            let here = CodeLocation {
-                wsl_distro: at.wsl_distro.clone(),
-                root: folder.clone(),
-            };
             if repo_dir(&place, &folder).await?.is_none() {
                 return Err("This project has no git repository.".into());
             }
-            if let Some(t) = of_folder(&d.scope()?.db, &here).await? {
+            if let Some(t) = of_folder(&d.scope()?.db, &at).await? {
                 return Err(format!("This project already deploys to {}.", t.app));
             }
-            Project::Existing { root: folder }
+            existing::no_remote(&place, &folder).await?;
+            let branch = existing::branch(&place, &folder, args.branch.as_deref()).await?;
+            Project::Existing {
+                root: folder,
+                branch,
+            }
         }
     };
     Ok(Operation {
@@ -480,7 +482,7 @@ impl Operation {
                 )
                 .await
             }
-            Project::Existing { root } => {
+            Project::Existing { root, .. } => {
                 match credentials::set_remote(place, root, &c.git_url, None).await {
                     Ok(()) => credentials::configure(place, root, &c.git_url, &path)
                         .await
@@ -544,9 +546,7 @@ impl Operation {
             .ok_or_else(|| "The project's git repository is gone.".to_string())?;
         let branch = match &self.project {
             Project::New { .. } => None,
-            Project::Existing { .. } => git::status_in(&self.place, root)
-                .await?
-                .and_then(|s| s.branch),
+            Project::Existing { branch, .. } => branch.clone(),
         };
         // Only for show, and asked for again later.
         let status = at.app_status(&self.app).await.ok();

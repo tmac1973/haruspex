@@ -17,6 +17,15 @@ import { newId } from '#lib/utils/id.ts';
 /** What to make: an app, and the project its starter code goes in. */
 export type DeployOrder = Omit<DeployProvisionArgs, 'id'>;
 
+/** How a project that is there gets its app: a new one, or the one its remote has. */
+export type ExistingPlan =
+	| { kind: 'make'; app: string; template: string; branch: string }
+	| { kind: 'adopt'; app: string; branch: string };
+
+/** Put in the message box once a project has an app that waits for its code. */
+export const FIRST_PUSH_MESSAGE =
+	'Prepare this project for App Toolchest and push it to the preview.';
+
 export interface DeployRun {
 	id: string;
 	order: DeployOrder;
@@ -94,6 +103,23 @@ export async function deployProject(order: DeployOrder): Promise<CodeLocation | 
 	}
 }
 
+/**
+ * Deploy the project at `at` as `plan` says. False when making the app failed
+ * or was stopped, which {@link deployRun} tells; a remote that can't be taken
+ * over throws why.
+ */
+export async function connectProject(plan: ExistingPlan, at: CodeLocation): Promise<boolean> {
+	const { branch } = plan;
+	const folder = { folder: at.root, wslDistro: at.wslDistro };
+	if (plan.kind === 'make') {
+		const { app, template } = plan;
+		return !!(await deployProject({ app, template, branch, ...folder }));
+	}
+	const { notice } = await rpc.deploy_adopt({ ...folder, branch });
+	if (notice) showToast(notice);
+	return true;
+}
+
 async function settle(mine: DeployRun, ended: DeployProvisioned): Promise<CodeLocation | null> {
 	const left = run?.id !== mine.id;
 	if (ended.outcome === 'done') {
@@ -145,6 +171,18 @@ export async function leaveDeploy(): Promise<void> {
 	await askToStop(mine);
 }
 
+/** What stopping the operation under way leaves, for the question before it. */
+export function stopLeaves(r: Readonly<DeployRun> | null): string {
+	if (!r?.order.name) {
+		return r?.appMade
+			? 'The project stays as it was. The app stays in App Toolchest.'
+			: 'The project stays as it was, and there is no app.';
+	}
+	return r.appMade
+		? 'No project folder is left behind. The app stays in App Toolchest.'
+		: 'Neither the app nor a project folder is left behind.';
+}
+
 /** That the app is there though its project isn't. */
 export function appStays(app: string): string {
 	return `The app ${app} was created in App Toolchest.`;
@@ -171,6 +209,7 @@ function sameOrder(a: DeployOrder, b: DeployOrder): boolean {
 		a.template === b.template &&
 		a.folder === b.folder &&
 		(a.name ?? null) === (b.name ?? null) &&
+		(a.branch ?? null) === (b.branch ?? null) &&
 		(a.wslDistro ?? null) === (b.wslDistro ?? null)
 	);
 }
