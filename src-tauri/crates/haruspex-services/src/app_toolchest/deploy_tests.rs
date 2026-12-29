@@ -292,6 +292,22 @@ async fn a_creation_the_server_gave_up_starts_over() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_lost_while_waiting_goes_on_with_the_same_job() {
+    let b = Bench::new().await;
+    b.apps
+        .drop_poll
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = b.make("game", "game").await;
+    assert_eq!(failed.outcome, DeployOutcome::Failed);
+    assert_eq!(failed.step, Some(DeployStep::Wait), "{failed:?}");
+    let done = provision::retry(&b.d, &b.args("game", "game").id)
+        .await
+        .unwrap();
+    assert_eq!(done.outcome, DeployOutcome::Done, "{done:?}");
+    assert_eq!(b.apps.called("apps_create"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_clone_leaves_no_folder_and_no_credential() {
     let b = Bench::new().await;
     // Taken between the check and the clone: by an app of the user's, say.

@@ -119,6 +119,12 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
             .into_response(),
         Some("tools/call") => {
             let args = &body["params"]["arguments"];
+            if let Some(apps) = &mock.apps {
+                if apps.drop_poll.load(Ordering::SeqCst) && body["params"]["name"] == "job_status" {
+                    apps.drop_poll.store(false, Ordering::SeqCst);
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+            }
             match tool(mock, polls, body["params"]["name"].as_str().unwrap(), args) {
                 Ok(v) => ok(json!({"content": [{"type": "text", "text": v.to_string()}]})),
                 Err(e) => ok(json!({
@@ -196,6 +202,8 @@ pub struct Apps {
     hold: AtomicBool,
     /// Whether the next creation's job ends in an error.
     fail_job: AtomicBool,
+    /// Whether the next `job_status` gets no answer from App Toolchest.
+    pub drop_poll: AtomicBool,
     job: Mutex<Value>,
     pub calls: Mutex<Vec<String>>,
 }
@@ -210,6 +218,7 @@ impl Apps {
             held: Mutex::default(),
             hold: AtomicBool::new(false),
             fail_job: AtomicBool::new(false),
+            drop_poll: AtomicBool::new(false),
             job: Mutex::default(),
             calls: Mutex::default(),
         })
