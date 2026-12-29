@@ -34,6 +34,7 @@ See the `shell` page.
 
 The coding agent in the Code tab and the Shell's Full access.
 
+- **Projects folder**: none. Where **New project** in the New session dialog makes its folders.
 - **run_command timeout**: 30 seconds.
 - **Max steps per task**: off by default (runs until finished, pausing only if stuck); when on, pauses at the limit (5–500, default 40) to continue or wrap up. Turned on once by first-run setup for models up to 12B.
 - **Auto-fix tries**: 3 Auto-fix turns per problem on a session's PR. See the `code-prs` page.

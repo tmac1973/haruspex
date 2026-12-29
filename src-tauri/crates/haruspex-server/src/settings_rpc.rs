@@ -362,6 +362,7 @@ mod tests {
         HostRpcCaller {
             user_id: None,
             admin: true,
+            ..Default::default()
         }
     }
 

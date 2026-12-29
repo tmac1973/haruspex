@@ -142,6 +142,10 @@ impl HostRpc for ServerHostRpc {
         self.services.access(cmd)
     }
 
+    fn folder_arg(&self, cmd: &str) -> Option<&'static str> {
+        self.services.folder_arg(cmd)
+    }
+
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
         if crate::settings_rpc::COMMANDS.contains(&cmd) {
             let settings = self.settings.clone();

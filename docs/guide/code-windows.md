@@ -12,10 +12,12 @@ On Windows a Code session works in one of two places, picked per session:
 
 ## Start a session
 
-Click **New session** and pick the **Location**: **This PC (Windows)** or a distro.
+Click **New session**, then **Existing folder**, and pick the **Location**: **This PC (Windows)** or a distro.
 
 - For This PC, type the folder (`C:\Users\you\myproject`) or use **Browse…**. Only folders on a local drive work, not network shares.
 - For a distro, type the Linux path (`~/myproject`). **Browse…** opens Explorer on the distro; picking a folder there (`\\wsl.localhost\Ubuntu\home\…`) fills in both.
+
+**New project** makes a folder in your projects folder, which can be on This PC or in a distro: set it in Settings → Code → Projects folder.
 
 A folder under `/mnt/c/…` is your Windows drive seen from Linux. It works, but every file access crosses to Windows and is slow; pick This PC for a Windows folder.
 

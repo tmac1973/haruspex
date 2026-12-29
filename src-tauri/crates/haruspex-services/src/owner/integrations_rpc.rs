@@ -111,6 +111,7 @@ mod tests {
         HostRpcCaller {
             user_id: user.map(str::to_string),
             admin: false,
+            ..Default::default()
         }
     }
 

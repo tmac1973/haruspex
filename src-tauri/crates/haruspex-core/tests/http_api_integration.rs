@@ -116,6 +116,10 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
         }
     }
 
+    fn folder_arg(&self, _: &str) -> Option<&'static str> {
+        None
+    }
+
     fn call(
         &self,
         cmd: &str,

@@ -113,6 +113,11 @@ export const CODE_DB: Record<string, Handler> = {
 				read_only,
 				worktree
 			})),
+	code_project_create: (a) => ({
+		root: `${String(a?.parent)}/${String(a?.name).trim()}`,
+		wslDistro: (a?.wslDistro as string | null) ?? null,
+		notice: null
+	}),
 	code_session_create: (a) => {
 		const t = now();
 		const r: Row = {

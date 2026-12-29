@@ -43,6 +43,9 @@ export const PERSONAL_KEYS: ReadonlySet<string> = new Set<string>([
 	'codeLastRoot',
 	'codeLastWslDistro',
 	'codeNewWorktree',
+	'codeProjectsFolder',
+	'codeProjectsWslDistro',
+	'codeNewSessionMode',
 	'codeSidebarWidth',
 	'codeSidebarOpen'
 ]);

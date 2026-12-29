@@ -36,6 +36,7 @@ use super::staging;
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
+use crate::code::project;
 use crate::command_run::background::{BgProcess, CodeBgManager};
 use crate::db::code_sessions::CodeSessionRow;
 use crate::db::{InstanceDb, RestoreMode, UserDb};
@@ -713,11 +714,23 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("code_bg_stop_owner", HostRpcAccess::Drive),
     // A file name clicked in a session, for the read-only viewer.
     ("code_session_read_file", HostRpcAccess::Read),
+    // New project in the New session dialog. Core has checked its folder
+    // (`folder_arg`).
+    ("code_project_create", HostRpcAccess::Drive),
 ];
+
+/// The argument of `cmd` that names a folder ([`HostRpc::folder_arg`]).
+fn folder_arg(cmd: &str) -> Option<&'static str> {
+    (cmd == "code_project_create").then_some("parent")
+}
 
 impl HostRpc for EnvHostRpc {
     fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
         COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a)
+    }
+
+    fn folder_arg(&self, cmd: &str) -> Option<&'static str> {
+        folder_arg(cmd)
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
@@ -725,6 +738,15 @@ impl HostRpc for EnvHostRpc {
         let cmd = cmd.to_string();
         Box::pin(async move { call(env, &cmd, args, caller).await })
     }
+}
+
+/// The folder core checked for this call, never one from its arguments.
+fn checked_folder(caller: &HostRpcCaller) -> Result<String, String> {
+    caller
+        .folder
+        .as_ref()
+        .map(|f| f.to_string_lossy().into_owned())
+        .ok_or_else(|| "That folder wasn't checked.".to_string())
 }
 
 /// What the PR commands run over, where PRs are watched.
@@ -1083,6 +1105,14 @@ async fn call(
             }
         }
         "code_session_read_file" => session_file(user()?, parse(args)?).await,
+        "code_project_create" => {
+            let mut a: project::CodeProjectCreateArgs = parse(args)?;
+            a.parent = checked_folder(&caller)?;
+            if a.wsl_distro.is_some() {
+                return Err("A project in WSL can't be made from a browser yet.".into());
+            }
+            to_json(project::create(&a).await?)
+        }
         "preview_serve" => {
             let a: PreviewServeArgs = parse(args)?;
             let Some(preview) = e.preview() else {
@@ -1760,6 +1790,17 @@ mod tests {
     }
 
     #[test]
+    fn a_new_projects_folder_is_checked_by_core() {
+        assert!(COMMANDS.contains(&("code_project_create", HostRpcAccess::Drive)));
+        assert_eq!(folder_arg("code_project_create"), Some("parent"));
+        assert_eq!(folder_arg("preview_serve"), None);
+        let mut caller = HostRpcCaller::default();
+        assert!(checked_folder(&caller).is_err());
+        caller.folder = Some("/srv/haruspex/ann".into());
+        assert_eq!(checked_folder(&caller).unwrap(), "/srv/haruspex/ann");
+    }
+
+    #[test]
     fn a_rewind_is_of_the_callers_own_session() {
         let site = tempfile::tempdir().unwrap();
         let folder = site.path().to_string_lossy().into_owned();
@@ -1851,6 +1892,7 @@ mod tests {
         let user = |admin| HostRpcCaller {
             user_id: Some("0b9e1c1e-3a52-4f43-9d4c-6a1f2c5d7e80".into()),
             admin,
+            ..Default::default()
         };
         for cmd in INSTANCE_CHANGES {
             assert!(COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
@@ -1891,6 +1933,7 @@ mod tests {
         let bob = HostRpcCaller {
             user_id: Some(bob),
             admin: false,
+            ..Default::default()
         };
         let args = |id: &str| serde_json::json!({ "id": id });
         for cmd in SERVER_READS {
@@ -1928,6 +1971,7 @@ mod tests {
         let bob = HostRpcCaller {
             user_id: Some(bob),
             admin: false,
+            ..Default::default()
         };
         assert!(not_their_sign_in(&bob, &db, file, "bobs").is_ok());
         assert!(not_their_sign_in(&bob, &db, file, "ours").is_err());

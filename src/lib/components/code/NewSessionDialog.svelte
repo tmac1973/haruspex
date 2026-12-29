@@ -1,7 +1,9 @@
 <script lang="ts">
 	/**
-	 * Pick the folder a new Code session works in. It is fixed for the
-	 * session's life. Defaults to the last folder used (`codeLastRoot`).
+	 * The folder a new Code session works in, fixed for the session's life:
+	 * a new project, made by name in the projects folder (`codeProjectsFolder`),
+	 * or an existing folder, by default the last one used (`codeLastRoot`). The
+	 * side used last is remembered (`codeNewSessionMode`).
 	 *
 	 * On Windows the folder is on This PC (`C:\…`, distro `''`) or inside a
 	 * WSL2 distro: a distro and a Linux path, typed or browsed (Explorer's
@@ -10,15 +12,21 @@
 	 * In a git repository the session can work in a new worktree instead, as
 	 * a worktree fork does; the choice is remembered (`codeNewWorktree`).
 	 */
-	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
-	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { tick } from 'svelte';
 	import Modal from '#lib/components/Modal.svelte';
+	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
-	import { resolveCodeFolder, wslDistros } from '#lib/code/db.ts';
+	import { createCodeProject, wslDistros, type CodeLocation } from '#lib/code/db.ts';
+	import {
+		browseCodeFolder,
+		chooseProjectsFolder,
+		projectPath,
+		projectsFolder
+	} from '#lib/code/projects.ts';
 	import { newSession } from '#lib/stores/code.svelte.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { errMessage } from '#lib/utils/error.ts';
-	import { wslShare } from '#lib/code/paths.ts';
+	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { gitStatus } from '#lib/code/git.ts';
 	import { startRemoteSession } from '#lib/peers/remoteCodeSession.svelte.ts';
 	import { peerViews, recentRoots } from '#lib/peers/store.svelte.ts';
@@ -34,6 +42,30 @@
 	let starting = $state(false);
 	let error = $state<string | null>(null);
 	let worktree = $state(false);
+	type Mode = 'new' | 'existing';
+	let mode = $state<Mode>('existing');
+	/** New project: its name, and the projects folder it goes in. */
+	let name = $state('');
+	let parent = $state<CodeLocation | null>(null);
+	let nameInput = $state<HTMLInputElement | undefined>();
+	/** A project whose session then failed to start: used again, not made twice. */
+	let made: { path: string; at: CodeLocation } | null = null;
+
+	const MODES: { value: Mode; title: string; description: string }[] = [
+		{
+			value: 'new',
+			title: 'New project',
+			description: 'Makes a folder with a git repository in your projects folder.'
+		},
+		{
+			value: 'existing',
+			title: 'Existing folder',
+			description: onWindows
+				? 'Pick a project folder on this PC or in WSL. The session works in it.'
+				: 'Pick the project folder. The session works in it.'
+		}
+	];
+
 	/** `root` is in a git repository, so it can have a worktree. */
 	let inRepo = $state(false);
 
@@ -92,7 +124,12 @@
 			root = s.codeLastRoot;
 			distro = s.codeLastWslDistro;
 			worktree = s.codeNewWorktree;
+			mode = savedMode();
+			name = '';
+			parent = projectsFolder();
+			made = null;
 			error = null;
+			void tick().then(() => nameInput?.focus());
 			if (onWindows) void loadDistros();
 		}
 	});
@@ -117,6 +154,14 @@
 		};
 	});
 
+	const ready = $derived(
+		peer ? !!peerRoot.trim() : mode === 'new' ? !!parent && !!name.trim() : !!root
+	);
+	const startingLabel = $derived.by(() => {
+		if (!peer && mode === 'new') return 'Creating the project…';
+		return (peer ? peerWorktree : inRepo && worktree) ? 'Creating the worktree…' : 'Starting…';
+	});
+
 	async function loadDistros(): Promise<void> {
 		const list = await wslDistros();
 		distros = list;
@@ -127,19 +172,13 @@
 		}
 	}
 
-	/** Explorer, on the distro's share for one; a share pick is split into distro and path. */
 	async function browse(): Promise<void> {
 		error = null;
 		try {
-			const dir = await pickFolder({
-				title: distro ? 'Choose a folder in WSL' : 'Choose a folder',
-				defaultPath: distro ? wslShare(distro, '/home') : undefined
+			const loc = await browseCodeFolder(distro ? 'Choose a folder in WSL' : 'Choose a folder', {
+				distro
 			});
-			if (typeof dir !== 'string') return;
-			// The browser's picker gives a canonical host path; core checks it again.
-			const loc = isTauriRuntime()
-				? await resolveCodeFolder(dir, null)
-				: { root: dir, wslDistro: null };
+			if (!loc) return;
 			distro = loc.wslDistro ?? '';
 			root = loc.root;
 		} catch (e) {
@@ -147,8 +186,55 @@
 		}
 	}
 
+	function savedMode(): Mode {
+		return getSettings().codeNewSessionMode === 'new' ? 'new' : 'existing';
+	}
+
+	/** The mode to save after a start, when it isn't the saved one. */
+	function modeChange(): { codeNewSessionMode?: Mode } {
+		return mode === savedMode() ? {} : { codeNewSessionMode: mode };
+	}
+
+	async function chooseParent(): Promise<void> {
+		error = null;
+		try {
+			parent = (await chooseProjectsFolder()) ?? parent;
+			await tick();
+			nameInput?.focus();
+		} catch (e) {
+			error = errMessage(e);
+		}
+	}
+
+	async function startNew(): Promise<void> {
+		if (!parent || !name.trim() || starting) return;
+		starting = true;
+		error = null;
+		try {
+			const path = projectPath(parent, name);
+			if (made?.path !== path) {
+				const project = await createCodeProject(parent, name);
+				made = { path, at: project };
+				if (project.notice) showToast(project.notice);
+			}
+			const { root: at, wslDistro } = made.at;
+			const session = await newSession(at, { wslDistro, worktree: false });
+			updateSettings({
+				codeLastRoot: session.root,
+				codeLastWslDistro: session.wslDistro ?? '',
+				...modeChange()
+			});
+			onclose();
+		} catch (e) {
+			error = errMessage(e);
+		} finally {
+			starting = false;
+		}
+	}
+
 	async function start() {
 		if (peer) return startThere(peer);
+		if (mode === 'new') return startNew();
 		if (!root || starting) return;
 		starting = true;
 		error = null;
@@ -162,7 +248,8 @@
 			updateSettings({
 				codeLastRoot: inWorktree ? root : session.root,
 				codeLastWslDistro: session.wslDistro ?? '',
-				...(inRepo ? { codeNewWorktree: worktree } : {})
+				...(inRepo ? { codeNewWorktree: worktree } : {}),
+				...modeChange()
 			});
 			onclose();
 		} catch (e) {
@@ -226,46 +313,100 @@
 			<input type="checkbox" bind:checked={peerWorktree} />
 			<span>Work in a new worktree</span>
 		</label>
-	{:else if onWindows}
-		<p class="help">Pick a project folder on this PC or in WSL. The session works in it.</p>
-		<div class="folder-row">
-			<select aria-label="Location" title="Where the folder is" bind:value={distro}>
-				<option value="">This PC (Windows)</option>
-				{#each distros as d (d)}
-					<option value={d}>{d}</option>
-				{/each}
-			</select>
-			<input
-				class="path-input"
-				aria-label="Folder"
-				placeholder={distro ? '~/project' : 'C:\\Users\\you\\project'}
-				spellcheck="false"
-				bind:value={root}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') void start();
+	{:else}
+		<div class="mode">
+			<ModeSelector
+				name="new-session-mode"
+				value={mode}
+				options={MODES}
+				onchange={(m) => {
+					mode = m;
+					error = null;
 				}}
 			/>
-			<button class="btn" onclick={() => void browse()}>Browse…</button>
 		</div>
-		{#if distro && root.startsWith('/mnt/')}
-			<p class="note" title="Files under /mnt are on Windows; WSL reaches them over a slow bridge.">
-				Slow: these files are on Windows. Pick This PC instead.
-			</p>
-		{/if}
-	{:else}
-		<p class="help">Pick the project folder. The session works in it.</p>
-		<div class="folder-row">
-			<WorkingDirButton
-				workingDir={root || null}
-				onPick={(dir) => (root = dir)}
-				onClear={() => (root = '')}
-			/>
-			{#if root}
-				<code class="path" title={root}>{root}</code>
+		{#if mode === 'new'}
+			{#if parent}
+				<input
+					class="name-input"
+					aria-label="Project name"
+					placeholder="my-project"
+					spellcheck="false"
+					autocomplete="off"
+					bind:this={nameInput}
+					bind:value={name}
+					onkeydown={(e) => {
+						if (e.key !== 'Enter') return;
+						// Focus goes back to New session as the dialog closes, and the
+						// rest of this key press would open it again.
+						e.preventDefault();
+						void start();
+					}}
+				/>
+				<div class="folder-row parent">
+					<code class="path" title={projectPath(parent, name)}>{projectPath(parent, name)}</code>
+					{#if parent.wslDistro}
+						<span class="distro">{parent.wslDistro}</span>
+					{/if}
+					<button
+						class="btn btn-small"
+						title="Change the projects folder (Settings → Code → Projects folder)"
+						onclick={() => void chooseParent()}
+					>
+						Change…
+					</button>
+				</div>
+			{:else}
+				<button
+					class="btn"
+					title="New projects go in it. Change it later in Settings → Code → Projects folder."
+					onclick={() => void chooseParent()}
+				>
+					Choose projects folder…
+				</button>
 			{/if}
-		</div>
+		{:else if onWindows}
+			<div class="folder-row">
+				<select aria-label="Location" title="Where the folder is" bind:value={distro}>
+					<option value="">This PC (Windows)</option>
+					{#each distros as d (d)}
+						<option value={d}>{d}</option>
+					{/each}
+				</select>
+				<input
+					class="path-input"
+					aria-label="Folder"
+					placeholder={distro ? '~/project' : 'C:\\Users\\you\\project'}
+					spellcheck="false"
+					bind:value={root}
+					onkeydown={(e) => {
+						if (e.key === 'Enter') void start();
+					}}
+				/>
+				<button class="btn" onclick={() => void browse()}>Browse…</button>
+			</div>
+			{#if distro && root.startsWith('/mnt/')}
+				<p
+					class="note"
+					title="Files under /mnt are on Windows; WSL reaches them over a slow bridge."
+				>
+					Slow: these files are on Windows. Pick This PC instead.
+				</p>
+			{/if}
+		{:else}
+			<div class="folder-row">
+				<WorkingDirButton
+					workingDir={root || null}
+					onPick={(dir) => (root = dir)}
+					onClear={() => (root = '')}
+				/>
+				{#if root}
+					<code class="path" title={root}>{root}</code>
+				{/if}
+			</div>
+		{/if}
 	{/if}
-	{#if inRepo && !peer}
+	{#if inRepo && !peer && mode === 'existing'}
 		<label
 			class="worktree"
 			title="A new folder beside the project, <project>-worktrees/<branch>, on a new branch from the last commit. Uncommitted changes and ignored files are not in it."
@@ -275,20 +416,13 @@
 		</label>
 	{/if}
 	{#if error}
-		<p class="error">{error}</p>
+		<!-- Not a <p>: Modal colours those itself. -->
+		<div class="error" role="alert">{error}</div>
 	{/if}
 	<div class="actions">
 		<button class="btn" onclick={onclose}>Cancel</button>
-		<button
-			class="btn btn-primary"
-			disabled={(peer ? !peerRoot.trim() : !root) || starting}
-			onclick={start}
-		>
-			{starting
-				? (peer ? peerWorktree : inRepo && worktree)
-					? 'Creating the worktree…'
-					: 'Starting…'
-				: 'Start session'}
+		<button class="btn btn-primary" disabled={!ready || starting} onclick={start}>
+			{starting ? startingLabel : 'Start session'}
 		</button>
 	</div>
 </Modal>
@@ -302,9 +436,32 @@
 		font-size: 0.85rem;
 	}
 
-	.help {
+	.mode {
 		margin: 0 0 12px;
-		font-size: 0.85rem;
+	}
+
+	.name-input {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 7px 10px;
+		border: 1px solid var(--border-strong);
+		border-radius: 7px;
+		background: var(--bg-input);
+		color: var(--text-primary);
+		font-size: 0.9rem;
+		outline: none;
+	}
+
+	.name-input:focus {
+		border-color: var(--accent);
+	}
+
+	.parent {
+		margin-top: 8px;
+	}
+
+	.distro {
+		font-size: 0.78rem;
 		color: var(--text-secondary);
 	}
 

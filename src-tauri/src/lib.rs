@@ -1352,6 +1352,7 @@ command_groups! {
         db_commands::db_delete_conversation,
         db_commands::db_clear_all_conversations,
         db_commands::code_session_list,
+        db_commands::code_project_create,
         db_commands::code_session_create,
         db_commands::code_session_load,
         db_commands::code_session_save,

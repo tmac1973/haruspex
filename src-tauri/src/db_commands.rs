@@ -1,5 +1,6 @@
 use crate::code_tools::git::{self, CodeForkMode};
 use crate::db::*;
+use haruspex_services::code::project::{self, CodeProjectCreateArgs, CodeProjectMade};
 
 /// Run a database operation on the blocking thread pool.
 ///
@@ -532,6 +533,22 @@ pub async fn code_session_create(
         git::discard_worktree(&wt).await;
     }
     made
+}
+
+/// A new project folder with an empty git repository, for a new session
+/// (`haruspex_services::code::project`).
+#[tauri::command]
+pub async fn code_project_create(
+    parent: String,
+    wsl_distro: Option<String>,
+    name: String,
+) -> Result<CodeProjectMade, String> {
+    project::create(&CodeProjectCreateArgs {
+        parent,
+        wsl_distro,
+        name,
+    })
+    .await
 }
 
 /// The branch a new session's worktree starts as, numbered when taken. A

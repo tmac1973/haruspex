@@ -17,6 +17,7 @@
 	import type { AgentPowershell } from '#lib/ipc/gen/AgentPowershell.ts';
 	import { onMount } from 'svelte';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import ProjectsFolderSetting from '#lib/components/settings/ProjectsFolderSetting.svelte';
 	import HelpersSection from '#lib/components/settings/HelpersSection.svelte';
 
 	let codeRunCommandTimeoutSecs = $state(getSettings().codeRunCommandTimeoutSecs);
@@ -79,6 +80,8 @@
 		updateSettings({ codeBgLogCapMb });
 	}
 </script>
+
+<ProjectsFolderSetting />
 
 <InstanceOnly>
 	<section class="settings-section">

@@ -145,7 +145,7 @@ pub fn list_host_folders_within(
 
 /// Check a new folder's name: one plain name, nothing a path or the
 /// operating system would read differently.
-fn check_folder_name(name: &str) -> Result<&str, String> {
+pub fn check_folder_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give the folder a name.".to_string());
