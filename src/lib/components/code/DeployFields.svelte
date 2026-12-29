@@ -1,13 +1,15 @@
 <script lang="ts">
 	/**
-	 * New session → New project → Deploy to: nowhere, or a new app on the
-	 * user's App Toolchest, with its template and name. `order` is what to
+	 * Deploy to: nowhere, or a new app on the user's App Toolchest, with its
+	 * template and name. For a new project in the New session dialog, and
+	 * within `DeployExisting` for one that is there.
+	 * `order` is what to
 	 * make, once all of it is known and valid.
 	 *
 	 * App Toolchest is asked for nothing until it is picked, so a project that
 	 * deploys nowhere never waits for it.
 	 */
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import { appNameFor, appNameProblem } from '#lib/code/appName.ts';
 	import type { DeployTemplate } from '#lib/ipc/gen/DeployTemplate.ts';
@@ -39,6 +41,14 @@
 		onleave: () => void;
 		/** Enter in the name. */
 		onenter: () => void;
+		/** The project has code: only templates that can take it. */
+		existing?: boolean;
+		/** No choice to show: it is App Toolchest. */
+		only?: boolean;
+		/** Shown in place of the app's fields. */
+		instead?: Snippet;
+		/** Shown below the app's fields. */
+		more?: Snippet;
 	}
 
 	let {
@@ -48,17 +58,23 @@
 		order = $bindable(),
 		fixed,
 		onleave,
-		onenter
+		onenter,
+		existing = false,
+		only = false,
+		instead,
+		more
 	}: Props = $props();
 
-	const CHOICES: { value: DeployChoice; title: string; description: string }[] = [
+	const CHOICES: { value: DeployChoice; title: string; description: string }[] = $derived([
 		{ value: 'nowhere', title: 'Nowhere', description: 'The project stays in its folder.' },
 		{
 			value: 'app_toolchest',
 			title: 'App Toolchest',
-			description: 'Starts from a template, with a preview and a live address on your server.'
+			description: existing
+				? 'Gives the project a preview and a live address on your server.'
+				: 'Starts from a template, with a preview and a live address on your server.'
 		}
-	];
+	]);
 	const REASONS: Record<Exclude<AppToolchestView, 'ready'>, string> = {
 		not_configured: "App Toolchest isn't connected.",
 		offline: "App Toolchest doesn't answer.",
@@ -98,9 +114,9 @@
 		rpc.deploy_templates().then(
 			(list) => {
 				if (!current) return;
-				templates = list;
+				templates = existing ? list.filter((t) => t.supports_empty) : list;
 				const wanted = untrack(() => template) || lastTemplate;
-				template = (list.find((t) => t.id === wanted) ?? list[0])?.id ?? '';
+				template = (templates.find((t) => t.id === wanted) ?? templates[0])?.id ?? '';
 			},
 			(e: unknown) => {
 				if (current) error = errMessage(e);
@@ -118,8 +134,10 @@
 </script>
 
 <div class="deploy">
-	<span class="label" id="deploy-to">Deploy to</span>
-	<fieldset aria-labelledby="deploy-to" disabled={fixed}>
+	{#if !only}
+		<span class="label" id="deploy-to">Deploy to</span>
+	{/if}
+	<fieldset hidden={only} aria-labelledby="deploy-to" disabled={fixed}>
 		<ModeSelector
 			name="new-session-deploy"
 			value={choice}
@@ -138,10 +156,16 @@
 				</button>
 			</div>
 		{/if}
+	{:else if picked && instead}
+		{@render instead()}
 	{:else if picked && error}
 		<div class="reason" role="alert">{error}</div>
 	{:else if picked && !templates}
 		<div class="reason" role="status">Loading the templates…</div>
+	{:else if picked && existing && templates?.length === 0}
+		<div class="reason" role="alert">
+			This App Toolchest can't take existing projects. Update it first.
+		</div>
 	{:else if picked && templates}
 		<div class="app-row">
 			{#if templates.length > 1}
@@ -182,6 +206,7 @@
 		{#if said}
 			<div class="reason problem" id="deploy-app-problem">{said}</div>
 		{/if}
+		{@render more?.()}
 	{/if}
 </div>
 

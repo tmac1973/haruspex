@@ -20,6 +20,9 @@ pub mod credentials;
 #[cfg(test)]
 mod deploy_tests;
 pub mod detect;
+pub mod existing;
+#[cfg(test)]
+mod existing_tests;
 #[cfg(test)]
 mod mock;
 pub mod provision;

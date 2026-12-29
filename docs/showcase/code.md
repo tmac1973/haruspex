@@ -56,6 +56,23 @@ In **New session**, **New project** with the name `Tip Calculator` and **Deploy 
 
 Read more: app-toolchest, code
 
+## Put a project you already have online
+
+Click **Deploy…** in a session's header to give an existing project an app on your App Toolchest. Its files and history stay as they are until you send the request that's waiting in the message box, and then the agent works out what has to change.
+
+Tab: Code
+Required settings: Settings → Code → App Toolchest, connected
+
+Prompt:
+
+> Prepare this project for App Toolchest and push it to the preview.
+
+Example output:
+
+The agent reads the guide for the static template and compares it with the project, a Vite site on the branch `master`. "Two things are missing: the dev server has to listen on port 5173 for other hosts, and `base` must be `/`." It changes `vite.config.ts`, commits, runs `git push toolchest master:main` and checks the preview for errors.
+
+Read more: app-toolchest, code
+
 ## Publish from the session's header
 
 The header of a session shows its App Toolchest app and whether the preview is ahead of the live site. **Publish** puts one exact commit live, and a failed build leaves the live site alone.

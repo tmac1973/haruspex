@@ -20,6 +20,12 @@ vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
 vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser: mocks.openInBrowser }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: mocks.showToast }));
 
+const server = vi.hoisted(() => ({ on: false }));
+vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
+	appToolchestServer: () => (server.on ? { id: 'at' } : null)
+}));
+vi.mock('./AddDeployDialog.svelte', () => ({ default: () => {} }));
+
 import DeployChip from './DeployChip.svelte';
 import { SessionDeploy } from '#lib/code/sessionDeploy.svelte.ts';
 import type { CodeSessionView } from '#lib/code/sessionView.ts';
@@ -74,6 +80,17 @@ describe('DeployChip', () => {
 	it('shows nothing for a project that deploys nowhere', async () => {
 		await show(null);
 		expect(screen.queryByTestId('deploy-chip')).toBeNull();
+		expect(screen.queryByTestId('deploy-add')).toBeNull();
+	});
+
+	it('offers to deploy one once App Toolchest is connected, but not from a read-only session', async () => {
+		server.on = true;
+		const { view } = await show(null);
+		expect(screen.getByTestId('deploy-add').textContent).toContain('Deploy…');
+		view.unmount();
+		await show(null, { readOnly: true });
+		expect(screen.queryByTestId('deploy-add')).toBeNull();
+		server.on = false;
 	});
 
 	it.each([

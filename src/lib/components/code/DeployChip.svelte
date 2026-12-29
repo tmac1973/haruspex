@@ -2,13 +2,15 @@
 	/**
 	 * Where the session's project deploys, in its header: the App Toolchest app
 	 * with a dot for how its preview and live site stand, a menu, and
-	 * **Publish**. Nothing shows for a project that deploys nowhere.
+	 * **Publish**. A project that deploys nowhere has **Deploy…** instead, once
+	 * App Toolchest is connected.
 	 *
 	 * It looks when the session opens, after each turn, when the window gets
 	 * focus or the menu opens, and every few seconds only while a push is
 	 * reaching the preview.
 	 */
 	import { onMount, untrack } from 'svelte';
+	import AddDeployDialog from '#lib/components/code/AddDeployDialog.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import PublishDialog from '#lib/components/code/PublishDialog.svelte';
 	import {
@@ -20,6 +22,7 @@
 	} from '#lib/code/sessionDeploy.svelte.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import type { DeployState } from '#lib/ipc/gen/DeployState.ts';
+	import { appToolchestServer } from '#lib/stores/appToolchest.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
@@ -40,6 +43,8 @@
 	let working = $state(false);
 	let checking = $state(false);
 	let leaving = $state(false);
+	let adding = $state(false);
+	const mayAdd = $derived(!app && deploy.reads > 0 && !session.readOnly && !!appToolchestServer());
 	/** What the dialog shows, as it stood when it opened: that is what goes live. */
 	let offered = $state.raw<DeployState | null>(null);
 
@@ -214,6 +219,25 @@
 		}}
 		oncancel={() => (leaving = false)}
 	/>
+{:else if mayAdd}
+	<button
+		class="chip add"
+		data-testid="deploy-add"
+		title="Give this project a preview and a live address on App Toolchest."
+		onclick={() => (adding = true)}
+	>
+		Deploy…
+	</button>
+{/if}
+
+{#if adding}
+	<AddDeployDialog
+		{session}
+		onclose={(done) => {
+			adding = false;
+			if (done) void deploy.refresh();
+		}}
+	/>
 {/if}
 
 {#if offered}
@@ -250,6 +274,11 @@
 	.chip:disabled {
 		cursor: default;
 		opacity: 0.55;
+	}
+
+	.chip.add {
+		border-style: dashed;
+		font-weight: 500;
 	}
 
 	.name {

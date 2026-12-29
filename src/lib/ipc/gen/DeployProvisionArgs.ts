@@ -22,4 +22,9 @@ wslDistro?: string | null,
 /**
  * The new project's name.
  */
-name?: string | null, };
+name?: string | null, 
+/**
+ * Without `name`: the project's branch that deploys; none for the one
+ * checked out.
+ */
+branch?: string | null, };

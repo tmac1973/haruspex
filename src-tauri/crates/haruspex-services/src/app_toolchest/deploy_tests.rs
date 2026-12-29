@@ -40,7 +40,7 @@ impl Bench {
         let db = InstanceDb::open(&dir.path().join("test.db")).unwrap();
         let saved = json!({ "integrations": { "mcp": { "servers": [{
             "id": "at", "label": "App Toolchest", "enabled": true, "addonProjects": [],
-            "source": { "kind": "remote", "url": "http://x/mcp", "entryId": ENTRY_ID },
+            "source": { "kind": "remote", "url": apps.git_url("x").replace("/git/x.git", "/mcp"), "entryId": ENTRY_ID },
             "secrets": {}, "toolEnabled": {}, "proxyUse": "auto", "setupComplete": true
         }] } } });
         haruspex_core::settings::put_section_value(
@@ -71,7 +71,7 @@ impl Bench {
         self.dir.path().join("projects").canonicalize().unwrap()
     }
 
-    fn args(&self, app: &str, name: &str) -> DeployProvisionArgs {
+    pub(super) fn args(&self, app: &str, name: &str) -> DeployProvisionArgs {
         DeployProvisionArgs {
             id: format!("{}-{name}", self.dir.path().display()),
             app: app.into(),
@@ -79,6 +79,7 @@ impl Bench {
             folder: self.projects().to_string_lossy().into_owned(),
             wsl_distro: None,
             name: Some(name.into()),
+            branch: None,
         }
     }
 
@@ -116,7 +117,7 @@ impl Bench {
         root
     }
 
-    fn session(&self, root: &str) -> String {
+    pub(super) fn session(&self, root: &str) -> String {
         let at = CodeLocation {
             wsl_distro: None,
             root: root.into(),

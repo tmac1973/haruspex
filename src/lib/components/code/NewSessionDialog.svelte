@@ -10,7 +10,8 @@
 	 * `\\wsl.localhost\<distro>\…` is split into the two by Rust).
 	 *
 	 * A new project can be an app on the user's App Toolchest (`DeployFields`):
-	 * the app is made first, and its starter code is the project.
+	 * the app is made first, and its starter code is the project. An existing
+	 * folder can get an app too (`DeployExisting`), before its session starts.
 	 *
 	 * In a git repository the session can work in a new worktree instead, as
 	 * a worktree fork does; the choice is remembered (`codeNewWorktree`).
@@ -23,6 +24,7 @@
 		type AppOrder,
 		type DeployChoice
 	} from '#lib/components/code/DeployFields.svelte';
+	import DeployExisting from '#lib/components/code/DeployExisting.svelte';
 	import DeployProgress from '#lib/components/code/DeployProgress.svelte';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import { createCodeProject, wslDistros, type CodeLocation } from '#lib/code/db.ts';
@@ -35,12 +37,16 @@
 	import { appToolchestServer, mayConnectAppToolchest } from '#lib/stores/appToolchest.svelte.ts';
 	import {
 		appStays,
+		connectProject,
 		deployIsFixed,
 		deployProject,
 		deployRun,
 		deployUnderWay,
+		FIRST_PUSH_MESSAGE,
 		leaveDeploy,
-		stopDeploy
+		stopDeploy,
+		stopLeaves,
+		type ExistingPlan
 	} from '#lib/stores/deploy.svelte.ts';
 	import { newSession } from '#lib/stores/code.svelte.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -75,6 +81,18 @@
 	let appOrder = $state<AppOrder | null>(null);
 	const mayDeploy = mayConnectAppToolchest();
 	const deploying = $derived(mayDeploy && mode === 'new' && deployTo === 'app_toolchest');
+	/** Existing folder: the same, asked anew each time. */
+	let joinTo = $state<DeployChoice>('nowhere');
+	let joinPlan = $state<ExistingPlan | null>(null);
+	/** The app the folder has already. */
+	let joined = $state<string | null>(null);
+	/** Connected, though its session then failed to start: not done twice. */
+	let connected = $state<{ at: string; plan: ExistingPlan } | null>(null);
+	const folder = $derived<CodeLocation>({ root, wslDistro: onWindows ? distro || null : null });
+	const isConnected = $derived(connected?.at === folderKey(folder));
+	const joining = $derived(
+		mayDeploy && mode === 'existing' && joinTo === 'app_toolchest' && !joined && !isConnected
+	);
 	const run = $derived(deployRun());
 	const underWay = $derived(deployUnderWay());
 	/** The app is made and its project isn't: only the same can go on. */
@@ -162,6 +180,8 @@
 			error = null;
 			asking = false;
 			// Remembered only while there is one to deploy to.
+			joinTo = 'nowhere';
+			connected = null;
 			deployTo = appToolchestServer() ? s.codeLastDeploy : 'nowhere';
 			void tick().then(() => nameInput?.focus());
 			if (onWindows) void loadDistros();
@@ -195,7 +215,7 @@
 			? !!peerRoot.trim()
 			: mode === 'new'
 				? !!parent && !!name.trim() && (!deploying || !!appOrder || isMade)
-				: !!root
+				: !!root && (!joining || !!joinPlan)
 	);
 	const startingLabel = $derived.by(() => {
 		if (!peer && mode === 'new') return isMade ? 'Starting…' : 'Creating the project…';
@@ -319,18 +339,32 @@
 		onclose();
 	}
 
+	function folderKey(at: CodeLocation): string {
+		return `${at.wslDistro ?? ''}:${at.root}`;
+	}
+
+	/** Give the folder's project its app; false when that failed, as `run` says. */
+	async function connectFolder(): Promise<boolean> {
+		const plan = joinPlan;
+		if (!plan || !(await connectProject(plan, folder))) return false;
+		connected = { at: folderKey(folder), plan };
+		return true;
+	}
+
 	async function start() {
 		if (peer) return startThere(peer);
 		if (mode === 'new') return startNew();
-		if (!root || starting) return;
+		if (!root || starting || underWay) return;
 		starting = true;
 		error = null;
 		try {
+			if (joining && !(await connectFolder())) return;
 			const inWorktree = inRepo && worktree;
 			const session = await newSession(root, {
 				wslDistro: onWindows ? distro || null : null,
 				worktree: inWorktree
 			});
+			if (isConnected && connected?.plan.kind === 'make') session.addToDraft(FIRST_PUSH_MESSAGE);
 			// The repository's folder, not the new worktree, is offered next time.
 			updateSettings({
 				codeLastRoot: inWorktree ? root : session.root,
@@ -531,7 +565,19 @@
 					onenter={() => void start()}
 				/>
 			{/if}
-			{#if run && deploying}
+			{#if mode === 'existing' && !peer && mayDeploy && root}
+				<DeployExisting
+					at={folder}
+					bind:choice={joinTo}
+					bind:plan={joinPlan}
+					bind:target={joined}
+					lastTemplate={getSettings().codeLastTemplate ?? ''}
+					{fixed}
+					onleave={close}
+					onenter={() => void start()}
+				/>
+			{/if}
+			{#if run && (deploying || joining)}
 				<div class="error" role="alert">
 					{run.error ?? 'Stopped.'}
 					{#if run.appMade}
@@ -553,7 +599,7 @@
 		{:else}
 			<button class="btn" onclick={close}>Cancel</button>
 			<button class="btn btn-primary" disabled={!ready || starting} onclick={start}>
-				{starting ? startingLabel : run && deploying ? 'Retry' : 'Start session'}
+				{starting ? startingLabel : run && (deploying || joining) ? 'Retry' : 'Start session'}
 			</button>
 		{/if}
 	</div>
@@ -562,9 +608,7 @@
 <ConfirmDialog
 	open={open && asking && underWay}
 	title="Stop creating {run?.order.app}?"
-	message={run?.appMade
-		? 'No project folder is left behind. The app stays in App Toolchest.'
-		: 'Neither the app nor a project folder is left behind.'}
+	message={stopLeaves(run)}
 	confirmLabel="Stop"
 	cancelLabel="Keep going"
 	onconfirm={stopAndClose}
@@ -584,7 +628,7 @@
 	}
 
 	.content.with-deploy {
-		--fits: 23.25rem;
+		--fits: 25.75rem;
 	}
 
 	.content.with-where {

@@ -3,4 +3,8 @@
 /**
  * A kind of app the server can make.
  */
-export type DeployTemplate = { id: string, title: string, description: string, };
+export type DeployTemplate = { id: string, title: string, description: string, 
+/**
+ * It can take a project that has code of its own.
+ */
+supports_empty: boolean, };

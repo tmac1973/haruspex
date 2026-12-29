@@ -85,7 +85,11 @@ async fn it_shows_the_commits_and_the_work_not_in_them() {
     );
     assert_eq!(state.live, None);
     assert_eq!((state.unpushed, state.uncommitted), (Some(0), 0));
-    assert_eq!(state.app_page.as_deref(), Some("http://x/apps/notes"));
+    let page =
+        s.b.apps
+            .git_url("notes")
+            .replace("/git/notes.git", "/apps/notes");
+    assert_eq!(state.app_page, Some(page));
     let live = state.target.live_url.as_deref();
     assert_eq!(live, Some("http://notes.localhost"));
 

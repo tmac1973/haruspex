@@ -22,7 +22,7 @@ use crate::mcp::McpSupervisor;
 const STILL_VALID: &str = "Its git token stays valid until you revoke it in App Toolchest.";
 
 /// Why the server knows nothing of `app` for this connection.
-fn no_grant(app: &str) -> String {
+pub(super) fn no_grant(app: &str) -> String {
     format!(
         "Haruspex may not use {app}. In App Toolchest, open Connections and allow it for \
          Haruspex, then reconnect. If {app} isn't listed there, it was deleted."
@@ -31,7 +31,7 @@ fn no_grant(app: &str) -> String {
 
 /// One change to targets at a time: a new token goes to every project of an
 /// app, and whether a project is an app's last is read before it is forgotten.
-static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What the deploy commands run over.
 #[derive(Clone)]
@@ -178,6 +178,12 @@ async fn give(
 pub async fn reconnect(d: &Deploy, session_id: &str) -> Result<DeployChanged, String> {
     let _one = CHANGING.lock().await;
     let own = d.required(session_id).await?;
+    renew(d, &own).await
+}
+
+/// A new token for `own`, which needn't be saved yet, and for every other
+/// project of its app. Called with [`CHANGING`] held.
+pub(super) async fn renew(d: &Deploy, own: &DeployTarget) -> Result<DeployChanged, String> {
     let server = d.server()?;
     let at = AppToolchest::new(&d.mcp, &server);
     let connection = match at.app_connect(&own.app, true).await {
@@ -193,13 +199,14 @@ pub async fn reconnect(d: &Deploy, session_id: &str) -> Result<DeployChanged, St
     };
     credentials::hide_connection(&connection);
 
-    let mut mine = Err("This project's app isn't saved any more.".to_string());
+    let mine = give(d, &d.scope()?.db, own, &server, &connection).await;
     let mut missed = Vec::new();
     for (db, target) in d.sharing(&own.git_url)? {
-        let given = give(d, &db, &target, &server, &connection).await;
         if target.id == own.id {
-            mine = given;
-        } else if let Err(e) = given {
+            continue;
+        }
+        let given = give(d, &db, &target, &server, &connection).await;
+        if let Err(e) = given {
             log::warn!(
                 "[app-toolchest] a project missed its new token: {}",
                 scrub(&e)

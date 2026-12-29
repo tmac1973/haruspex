@@ -3,6 +3,9 @@
 
 use haruspex_core::db::DeployTarget;
 use haruspex_core::scope::UserScopes;
+use haruspex_services::app_toolchest::existing::{
+    self, DeployAdoptArgs, DeployFolder, DeployFolderArgs,
+};
 use haruspex_services::app_toolchest::provision::{
     self, DeployProvisionArgs, DeployProvisioned, DeployTemplate,
 };
@@ -37,9 +40,45 @@ pub async fn deploy_templates(app: AppHandle) -> Result<Vec<DeployTemplate>, Str
     provision::templates(&deploy(&app)?).await
 }
 
+/// What deploying the project in `folder` starts from.
+#[tauri::command]
+pub async fn deploy_folder(
+    app: AppHandle,
+    folder: String,
+    wsl_distro: Option<String>,
+) -> Result<DeployFolder, String> {
+    existing::look(&deploy(&app)?, &DeployFolderArgs { folder, wsl_distro }).await
+}
+
+/// Make `folder` a git repository. Nothing is committed.
+#[tauri::command]
+pub async fn deploy_repository_create(
+    folder: String,
+    wsl_distro: Option<String>,
+) -> Result<(), String> {
+    existing::create_repository(&DeployFolderArgs { folder, wsl_distro }).await
+}
+
+/// Deploy to the app the project's own `toolchest` remote goes to.
+#[tauri::command]
+pub async fn deploy_adopt(
+    app: AppHandle,
+    folder: String,
+    wsl_distro: Option<String>,
+    branch: String,
+) -> Result<DeployChanged, String> {
+    let args = DeployAdoptArgs {
+        folder,
+        wsl_distro,
+        branch,
+    };
+    existing::adopt(&deploy(&app)?, &args).await
+}
+
 /// Make an app for a project. Answers once it is done, failed or stopped;
 /// `deployProgress` events say how far it is.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn deploy_provision_start(
     host: AppHandle,
     id: String,
@@ -48,6 +87,7 @@ pub async fn deploy_provision_start(
     folder: String,
     wsl_distro: Option<String>,
     name: Option<String>,
+    branch: Option<String>,
 ) -> Result<DeployProvisioned, String> {
     let args = DeployProvisionArgs {
         id,
@@ -56,6 +96,7 @@ pub async fn deploy_provision_start(
         folder,
         wsl_distro,
         name,
+        branch,
     };
     provision::start(&deploy(&host)?, args).await
 }

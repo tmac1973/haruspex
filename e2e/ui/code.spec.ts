@@ -99,7 +99,8 @@ test.describe('with App Toolchest connected', () => {
 					id: 'static',
 					title: 'Static',
 					description:
-						'Vite + TypeScript frontend with no backend, served by Caddy. For games, tools and pages that store nothing on the server.'
+						'Vite + TypeScript frontend with no backend, served by Caddy. For games, tools and pages that store nothing on the server.',
+					supports_empty: true
 				}
 			])
 		);
@@ -147,6 +148,61 @@ test.describe('with App Toolchest connected', () => {
 		await dialog.getByText('Existing folder', { exact: true }).click();
 		await expect(dialog.getByText('Work in a new worktree')).toBeVisible();
 		await same('existing folder');
+		const look = (over: object) =>
+			app.evaluate(
+				(o) =>
+					window.__e2e!.mock('deploy_folder', {
+						repository: true,
+						target: null,
+						remote: null,
+						branch: 'trunk',
+						defaultBranch: null,
+						branches: ['next', 'trunk'],
+						...o
+					}),
+				over
+			);
+		await look({});
+		await dialog.getByText('New project', { exact: true }).click();
+		await dialog.getByText('Existing folder', { exact: true }).click();
+		await dialog.getByText('App Toolchest', { exact: true }).click();
+		await expect(dialog.getByRole('combobox', { name: 'Branch' })).toHaveValue('trunk');
+		await same('existing folder on App Toolchest');
+		await name.fill('My_Site');
+		await same('existing folder with a name that will not do');
+		await look({ repository: false, branches: [] });
+		await dialog.getByText('New project', { exact: true }).click();
+		await dialog.getByText('Existing folder', { exact: true }).click();
+		await expect(dialog.getByRole('button', { name: /Create a git repository/ })).toBeVisible();
+		await same('a folder without git');
+	});
+
+	test('an open session gets an app from its header', async ({ app }) => {
+		await app.getByRole('tab', { name: 'Code' }).click();
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		const start = app.getByRole('dialog');
+		await start.getByText('Existing folder', { exact: true }).click();
+		await start.getByRole('button', { name: 'Start session' }).click();
+		await app.getByTestId('deploy-add').click();
+		const dialog = app.getByRole('dialog', { name: /^Deploy / });
+		await expect(dialog.getByRole('textbox', { name: 'App name' })).toHaveValue('project');
+		await expect(dialog.getByText('Nowhere', { exact: true })).toBeHidden();
+		const size = await dialog.boundingBox();
+		await app.evaluate(() =>
+			window.__e2e!.mock('deploy_provision_start', {
+				outcome: 'done',
+				step: null,
+				error: null,
+				appMade: true,
+				root: '/e2e/project',
+				wslDistro: null,
+				target: null
+			})
+		);
+		expect(await dialog.boundingBox()).toEqual(size);
+		await dialog.getByRole('button', { name: 'Connect' }).click();
+		await expect(dialog).toBeHidden();
+		await expect(app.getByRole('textbox').last()).toHaveValue(/^Prepare this project/);
 	});
 
 	test('the header shows the app and publishes its preview', async ({ app }) => {

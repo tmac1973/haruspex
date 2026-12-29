@@ -377,7 +377,12 @@ impl Apps {
             }
             "app_sync_status" => {
                 let head = self.head(&app);
-                json!({"app": app, "state": "synced", "mainHead": head, "previewCommit": head})
+                let state = if head.is_some() {
+                    "synced"
+                } else {
+                    "waiting_for_first_push"
+                };
+                json!({"app": app, "state": state, "mainHead": head, "previewCommit": head})
             }
             "app_promotions" => json!({"app": app, "promotions": *self.promotions.lock().unwrap()}),
             // Whatever was made, the connection may use only this one.
