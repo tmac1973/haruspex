@@ -23,6 +23,9 @@ New-Item -ItemType Directory -Force -Path $cache | Out-Null
 # Outside the source tree, which is replaced on every run: keeps incremental
 # builds across runs.
 $env:CARGO_TARGET_DIR = Join-Path $cache 'target'
+# One job per core ran out of memory (16 cores, 16 GB) linking the workspace's
+# test programs: "The paging file is too small for this operation to complete".
+$env:CARGO_BUILD_JOBS = '6'
 
 function Run($label, [scriptblock]$cmd) {
     Write-Output "== $label"

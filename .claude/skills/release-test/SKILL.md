@@ -27,7 +27,8 @@ what is loaded). The test machines are `haruspex-win` and `haruspex-mac`
 - In the worktree: `npm ci`; sidecars from the main checkout with
   `cp -asf <main checkout>/src-tauri/binaries/. src-tauri/binaries/`. The
   `-f` matters: without it the placeholders `ci-placeholder-sidecars.sh` left
-  (10-byte files) stay, and look like broken sidecars later.
+  (10-byte files) stay, and look like broken sidecars later. It also turns the
+  tracked `.gitkeep` there into a link: `git checkout -- src-tauri/binaries`.
   `npx playwright install chromium chromium-headless-shell` if a run says the
   browser is missing. If port 1430 is taken (another worktree's preview),
   change `APP_PORT` in `playwright.config.ts` for the run and put it back.
@@ -93,6 +94,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 ```
+
+`shell_code_integration` fails while an empty `/tmp/.git` exists (Codex makes
+one). Give the tests a `/tmp` of their own:
+`bwrap --dev-bind / / --tmpfs /tmp --die-with-parent cargo test …`.
 
 The small checks run from the repo root:
 
@@ -277,6 +282,12 @@ The server's tarball and image, from the same sidecars (`docs/server.md`):
 npm run build && scripts/package-server.sh --version <version> --out $SCRATCH/dist
 scripts/server-image.sh $SCRATCH/dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz --tag hx-release-test
 ```
+
+Sidecars built on a newer distro need a newer glibc than the image has, and
+`server-image.sh` refuses them. Take the release's sidecars then: copy
+`/opt/haruspex-server` out of the last published image (`podman create`, then
+`podman cp`), put its `haruspex-*` tools and `binaries/` in the tarball in
+place of this computer's, keep the new `haruspex-server`, and build again.
 
 Start both and open the page. `install.sh` changes the system, so it needs a
 VM or Tim.
