@@ -489,6 +489,19 @@ if [ -n "$toolchest_host" ]; then
             "(\"App Toolchest on the same computer\")."
     fi
 fi
+# Docker restarts containers after a reboot by itself. Podman has a unit for it.
+if [ "$engine" = podman ] && command -v systemctl >/dev/null; then
+    if [ "$rootless" = 1 ]; then
+        systemctl --user is-enabled --quiet podman-restart.service 2>/dev/null &&
+            [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] ||
+            warn "the server won't start again after a reboot until you run:" \
+                "systemctl --user enable podman-restart.service && sudo loginctl enable-linger $(id -un)"
+    else
+        systemctl is-enabled --quiet podman-restart.service 2>/dev/null ||
+            warn "the server won't start again after a reboot until you run:" \
+                "sudo systemctl enable podman-restart.service"
+    fi
+fi
 say "Haruspex is at https://$hostname_:$port"
 if [ -z "$pair$add_user" ] && [ "$upgrade" = 0 ]; then
     echo "Nothing is paired yet. Run this again with --pair NAME or --add-user NAME."

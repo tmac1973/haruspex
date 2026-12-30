@@ -45,6 +45,11 @@ Create the admin account right away. Until you do, anyone on the network can.
 haruspex-server has to find App Toolchest by the same name your browsers use.
 What that takes depends on where the two run.
 
+Your browsers have to reach haruspex-server too. If its machine has a firewall,
+open port 8788 there, as [Run the container
+image](./server.md#run-the-container-image) shows. App Toolchest's own ports are
+part of step 1.
+
 ### On two machines
 
 Nothing special, as long as the server's machine uses your network's DNS and

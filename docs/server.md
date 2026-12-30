@@ -194,6 +194,27 @@ docker run -d --name haruspex --restart unless-stopped \
 docker logs -f haruspex
 ```
 
+Other devices reach it only if the computer's firewall lets port 8788
+through. With firewalld (Fedora):
+
+```bash
+sudo firewall-cmd --permanent --add-port=8788/tcp && sudo firewall-cmd --reload
+```
+
+or with ufw (Ubuntu), `sudo ufw allow 8788/tcp`.
+
+Docker starts the container again after a reboot. Podman leaves that to a
+systemd unit, which is off at first. For rootless Podman, turn it on as the
+user who runs the container, and let that user's services run without a login:
+
+```bash
+systemctl --user enable podman-restart.service
+sudo loginctl enable-linger "$USER"
+```
+
+With rootful Podman it is `sudo systemctl enable podman-restart.service`.
+`install-container.sh` tells you when this is missing.
+
 `--hostname` gives the container this computer's name. The server's
 certificate covers its name, so without it each new container (each
 upgrade) makes a new certificate, and every browser warns again.
