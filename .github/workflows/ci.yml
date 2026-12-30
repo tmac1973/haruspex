@@ -279,13 +279,14 @@ jobs:
       # Ubuntu's AppArmor refuses the user namespaces the command sandbox is
       # made of, and its tests would skip. As the server's own profile does
       # (docs/server.md), allow them to the test binaries and nothing else.
+      # Cargo 1.101 builds those under build/, older ones under deps/.
       - name: Let the test binaries make user namespaces
         run: |
           sudo tee /etc/apparmor.d/haruspex-tests <<EOF
           abi <abi/4.0>,
           include <tunables/global>
 
-          profile haruspex-tests "$PWD/src-tauri/target/debug/deps/{app_lib,haruspex_services}-*" flags=(unconfined) {
+          profile haruspex-tests "$PWD/src-tauri/target/debug/**/{app_lib,haruspex_services}-*" flags=(unconfined) {
             userns,
           }
           EOF
