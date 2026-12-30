@@ -12,6 +12,8 @@ const store = vi.hoisted(() => ({
 	adoptAppToolchest: vi.fn(async () => {}),
 	disconnectAppToolchest: vi.fn(async () => {}),
 	signInAppToolchest: vi.fn(async () => {}),
+	trustNewCertificate: vi.fn(async () => {}),
+	offered: null as unknown,
 	findAppToolchest: vi.fn()
 }));
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
@@ -21,6 +23,7 @@ vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
 		state: store.state,
 		detail: store.detail,
 		address: store.address,
+		offered: store.offered,
 		checking: false
 	}),
 	appToolchestServer: () => (store.address ? { id: 'mcp-1' } : null),
@@ -34,7 +37,18 @@ vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser }));
 
 import AppToolchestSection from './AppToolchestSection.svelte';
 
-const found = { version: '0.1.0', mcpUrl: 'http://localhost:8080/mcp', otherAddress: null };
+const found = {
+	version: '0.1.0',
+	mcpUrl: 'http://localhost:8080/mcp',
+	otherAddress: null,
+	toolchestId: 'srv-1',
+	certificate: null
+};
+const own = {
+	...found,
+	mcpUrl: 'https://hub.lan:8443/mcp',
+	certificate: { caPem: 'PEM', fingerprint: 'AB:CD', replaces: null as string | null }
+};
 const button = (name: string) => screen.findByRole('button', { name });
 
 beforeEach(() => {
@@ -44,7 +58,8 @@ beforeEach(() => {
 		state: 'not_configured',
 		detail: null,
 		address: null,
-		byHand: null
+		byHand: null,
+		offered: null
 	});
 	store.findAppToolchest.mockResolvedValue(found);
 });
@@ -109,8 +124,40 @@ describe('AppToolchestSection', () => {
 		render(AppToolchestSection);
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain('set up for http://hub.lan:8080');
-		expect(alert.querySelector('a')?.href).toContain('/lan-access');
 		expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+		store.findAppToolchest.mockResolvedValue({ ...found, mcpUrl: 'http://hub.lan:8080/mcp' });
+		await fireEvent.click(await button('Use this address'));
+		expect(store.findAppToolchest).toHaveBeenLastCalledWith('http://hub.lan:8080');
+		await button('Connect');
+	});
+
+	it('asks before it trusts a certificate, and Cancel saves nothing', async () => {
+		store.findAppToolchest.mockResolvedValue(own);
+		render(AppToolchestSection);
+		await screen.findByText('AB:CD');
+		expect(screen.getByRole('link', { name: 'certificate page' }).getAttribute('href')).toBe(
+			'https://hub.lan:8443/certificate'
+		);
+		expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+		await fireEvent.click(await button('Cancel'));
+		expect(screen.queryByText('AB:CD')).toBeNull();
+		expect(store.connectAppToolchest).not.toHaveBeenCalled();
+		await fireEvent.click(await button('Find'));
+		await fireEvent.click(await button('Trust and connect'));
+		expect(store.connectAppToolchest).toHaveBeenCalledWith(own);
+	});
+
+	it('shows both fingerprints when the certificate changed', async () => {
+		store.offered = { ...own, certificate: { ...own.certificate, replaces: '01:23' } };
+		showConnected('certificate_changed', 'https://hub.lan:8443');
+		expect(screen.getByRole('status').textContent).toContain('Certificate changed');
+		expect(screen.getByText('01:23')).toBeTruthy();
+		expect(screen.getByText('AB:CD')).toBeTruthy();
+		expect(store.trustNewCertificate).not.toHaveBeenCalled();
+		const trust = await button('Trust and connect');
+		await waitFor(() => expect((trust as HTMLButtonElement).disabled).toBe(false));
+		await fireEvent.click(trust);
+		expect(store.trustNewCertificate).toHaveBeenCalled();
 	});
 
 	it('says that a localhost server takes no sign-in from another computer', async () => {
@@ -118,7 +165,8 @@ describe('AppToolchestSection', () => {
 		render(AppToolchestSection);
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain('only on its own computer');
-		expect(alert.textContent).not.toContain('Enter that');
+		expect(alert.querySelector('a')?.href).toContain('/network');
+		expect(screen.queryByRole('button', { name: 'Use this address' })).toBeNull();
 	});
 
 	it('offers a server added by hand as it is', async () => {
@@ -126,7 +174,7 @@ describe('AppToolchestSection', () => {
 		render(AppToolchestSection);
 		await screen.findByText(/Already in Settings → MCP servers as “my hub”/);
 		await fireEvent.click(await button('Use it'));
-		expect(store.adoptAppToolchest).toHaveBeenCalledWith(store.byHand);
+		expect(store.adoptAppToolchest).toHaveBeenCalledWith(store.byHand, found);
 		expect(store.connectAppToolchest).not.toHaveBeenCalled();
 	});
 

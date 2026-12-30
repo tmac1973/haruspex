@@ -9,4 +9,15 @@ export type McpServerSource = { "kind": "catalog", entryId: string, } | { "kind"
  * tested `defaultTools` come from there. Absent for one the user
  * added by URL.
  */
-entryId?: string, };
+entryId?: string, 
+/**
+ * App Toolchest only: the certificate of the authority its own is
+ * signed by, which a person accepted ([`McpServerConfig::own_ca`]).
+ * None when its certificate is one everybody trusts.
+ */
+caPem?: string, 
+/**
+ * App Toolchest only: the id the server gives itself, which it
+ * keeps when its address changes. None from an older one.
+ */
+toolchestId?: string, };

@@ -26,6 +26,7 @@ work=""
 port=""
 tag=""
 gpu=""
+app_toolchest=""
 pair=""
 add_user=""
 assume_yes=0
@@ -45,6 +46,9 @@ usage: bash install-container.sh [options]
   --tag TAG          the image tag: latest, a version, or a minor such as 0.3
   --gpu KIND         dri (AMD, Intel), nvidia or none. Use none when the model
                      runs on an inference server of your own (default: asks)
+  --app-toolchest A  the address of an App Toolchest on this same computer, such
+                     as https://myserver.lan:8443, or none (default: asks when
+                     it finds one here)
   --pair NAME        pair a browser as the administrator before starting
   --add-user NAME    add a user who signs in with a password instead
   --yes              ask nothing; take the options and the defaults
@@ -64,6 +68,7 @@ while [ $# -gt 0 ]; do
     --port) port="${2:?--port needs a number}"; shift 2 ;;
     --tag) tag="${2:?--tag needs a tag}"; shift 2 ;;
     --gpu) gpu="${2:?--gpu needs dri, nvidia or none}"; shift 2 ;;
+    --app-toolchest) app_toolchest="${2:?--app-toolchest needs an address, or none}"; shift 2 ;;
     --pair) pair="${2:?--pair needs a name}"; shift 2 ;;
     --add-user) add_user="${2:?--add-user needs a name}"; shift 2 ;;
     --yes) assume_yes=1; shift ;;
@@ -197,6 +202,45 @@ if [ -z "$gpu" ]; then
     fi
 fi
 
+# An App Toolchest on this computer is known by this computer's name, which
+# means the container itself inside it: compose.yaml points it at the host.
+toolchest_here() {
+    # Where it is by its own account. Its certificate is looked at later, by a
+    # person, in Haruspex; this only suggests an answer.
+    command -v curl >/dev/null || return 0
+    curl -ksL --max-time 3 http://localhost:8080/api/info 2>/dev/null |
+        grep '"name" *: *"app-toolchest"' |
+        sed -n 's|.*"mcp_url" *: *"\([^"]*\)/mcp".*|\1|p' || true
+}
+[ -n "$app_toolchest" ] || app_toolchest="$(env_get HARUSPEX_APP_TOOLCHEST)"
+if [ -z "$app_toolchest" ] && [ "$files_only" = 0 ]; then
+    found="$(toolchest_here)"
+    case "$found" in
+    "") ;;
+    *://localhost* | *://127.*)
+        warn "App Toolchest runs on this computer for itself only. To deploy to it from the" \
+            "container, set up its network mode first, then run this again:" \
+            "https://tmac1973.github.io/app-toolchest/network"
+        ;;
+    *) ask app_toolchest "App Toolchest on this computer (its address, or none)" "$found" ;;
+    esac
+fi
+[ -n "$app_toolchest" ] || app_toolchest=none
+toolchest_host=""
+if [ "$app_toolchest" != none ]; then
+    case "$app_toolchest" in *://*) ;; *) app_toolchest="https://$app_toolchest" ;; esac
+    toolchest_host="${app_toolchest#*://}"
+    toolchest_host="${toolchest_host%%/*}"
+    app_toolchest="${app_toolchest%%://*}://$toolchest_host"
+    toolchest_host="${toolchest_host%%:*}"
+    case "$toolchest_host" in
+    "" | *[!A-Za-z0-9.-]*) die "--app-toolchest needs an address such as https://myserver.lan:8443" ;;
+    localhost | 127.*) die "localhost is the container itself in there; give App Toolchest's own name" ;;
+    esac
+fi
+# Where the container finds the host: rewritten below when it doesn't.
+gateway=host-gateway
+
 # The groups that own the GPU's device files, as this computer numbers them.
 render_gid="" video_gid=""
 if [ "$gpu" = dri ]; then
@@ -234,6 +278,15 @@ services:
     restart: unless-stopped
     # The certificate covers this name.
     hostname: \${HARUSPEX_HOSTNAME:?set HARUSPEX_HOSTNAME in .env to this computer's name}
+EOF
+    if [ -n "$toolchest_host" ]; then
+        cat <<EOF
+    # App Toolchest, which runs on the host.
+    extra_hosts:
+      - '$toolchest_host:$gateway'
+EOF
+    fi
+    cat <<EOF
     ports:
       - '\${HARUSPEX_PORT:-8788}:8788'
     volumes:
@@ -308,6 +361,7 @@ HARUSPEX_TAG=$tag
 HARUSPEX_DATA=$data
 HARUSPEX_WORK=$work
 HARUSPEX_GPU=$gpu
+HARUSPEX_APP_TOOLCHEST=$app_toolchest
 EOF
     if [ "$gpu" = dri ]; then
         echo "RENDER_GID=$render_gid"
@@ -401,6 +455,40 @@ fi
 
 say "Starting the server"
 "${compose[@]}" up -d
+
+# Whether something answers at App Toolchest's address from inside the
+# container, which has no curl. Who it is gets looked at in Settings.
+reaches_toolchest() {
+    local i port="${app_toolchest##*:}"
+    case "$port" in
+    //*) case "$app_toolchest" in https:*) port=443 ;; *) port=80 ;; esac ;;
+    esac
+    for i in 1 2 3 4 5; do
+        "$engine" exec haruspex timeout 3 bash -c ': <>"/dev/tcp/$1/$2"' _ "$toolchest_host" "$port" 2>/dev/null && return 0
+        [ "$i" = 5 ] || sleep 1
+    done
+    return 1
+}
+if [ -n "$toolchest_host" ]; then
+    if ! reaches_toolchest && [ "$engine" = podman ]; then
+        # Podman's own name for the host has the address that works there.
+        address="$(podman exec haruspex getent ahostsv4 host.containers.internal 2>/dev/null |
+            awk 'NR == 1 { print $1 }' || true)"
+        if [ -n "$address" ]; then
+            gateway="$address"
+            write_compose >"$dir/compose.yaml"
+            "${compose[@]}" down >/dev/null 2>&1 || true
+            "${compose[@]}" up -d
+        fi
+    fi
+    if reaches_toolchest; then
+        say "The container reaches App Toolchest. Connect it in Settings → Code → App Toolchest: $app_toolchest"
+    else
+        warn "the container can't reach App Toolchest at $app_toolchest. Check that it runs and that" \
+            "this computer's firewall lets containers in; see docs/server.md" \
+            "(\"App Toolchest on the same computer\")."
+    fi
+fi
 say "Haruspex is at https://$hostname_:$port"
 if [ -z "$pair$add_user" ] && [ "$upgrade" = 0 ]; then
     echo "Nothing is paired yet. Run this again with --pair NAME or --add-user NAME."

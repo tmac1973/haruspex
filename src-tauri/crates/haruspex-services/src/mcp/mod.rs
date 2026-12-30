@@ -13,6 +13,7 @@ pub mod http;
 pub mod install;
 pub mod manifest;
 pub mod oauth;
+pub mod own_ca;
 pub mod process;
 pub mod remote;
 pub mod server_config;

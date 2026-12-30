@@ -34,15 +34,18 @@ pub mod rules;
 #[cfg(test)]
 mod rules_tests;
 pub mod targets;
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod tls_tests;
 pub mod types;
 
 use crate::db::InstanceDb;
-use crate::mcp::server_config::{McpServerConfig, McpServerSource};
+use crate::mcp::server_config::McpServerConfig;
 use crate::mcp::McpSupervisor;
 use client::{AppToolchest, ClientError};
 
-/// The catalog entry a connected App Toolchest keeps.
-pub const ENTRY_ID: &str = "app-toolchest";
+pub use crate::mcp::server_config::APP_TOOLCHEST_ENTRY as ENTRY_ID;
 
 /// How a connection stands. Not connected at all is the caller's to know: it
 /// is the absence of a server to ask about.
@@ -72,7 +75,7 @@ pub struct AppToolchestStatus {
 
 /// Whether `config` is the App Toolchest connection.
 pub fn is_connection(config: &McpServerConfig) -> bool {
-    matches!(&config.source, McpServerSource::Remote { entry_id: Some(id), .. } if id == ENTRY_ID)
+    config.is_app_toolchest()
 }
 
 /// The connected App Toolchest in Settings, if there is one.

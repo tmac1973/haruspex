@@ -1549,6 +1549,9 @@ impl InstanceDb {
             // The login a user's `host_account` terminal signs in to over
             // ssh (db/users.rs); NULL when they have none.
             "ALTER TABLE users ADD COLUMN host_login TEXT",
+            // The id the App Toolchest an app is on gives itself; NULL for
+            // one made before it was kept.
+            "ALTER TABLE deploy_targets ADD COLUMN toolchest_id TEXT",
         ] {
             if let Err(e) = conn.execute(stmt, []) {
                 let msg = e.to_string();

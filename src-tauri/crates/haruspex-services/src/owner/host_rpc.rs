@@ -1669,7 +1669,7 @@ async fn call(
                 url: String,
             }
             let a: At = parse(args)?;
-            to_json(crate::app_toolchest::detect::probe(&a.url, stored_proxy(db).as_ref()).await?)
+            to_json(crate::app_toolchest::detect::probe_for(db, &a.url).await?)
         }
         "app_toolchest_status" => {
             let a: McpLogs = parse(args)?;

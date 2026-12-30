@@ -78,6 +78,7 @@
 	const REASONS: Record<Exclude<AppToolchestView, 'ready'>, string> = {
 		not_configured: "App Toolchest isn't connected.",
 		offline: "App Toolchest doesn't answer.",
+		certificate_changed: "App Toolchest's certificate changed.",
 		sign_in: 'App Toolchest needs you to sign in.',
 		too_old: 'This App Toolchest is too old.',
 		cannot_create: 'Haruspex may not create apps on this App Toolchest.'

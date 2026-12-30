@@ -4840,6 +4840,7 @@ fn a_repository_has_one_deploy_target_in_each_place() {
         live_url: None,
         branch: "main".into(),
         created_at: "2026-12-29T00:00:00Z".into(),
+        toolchest_id: distro.map(|_| "srv-1".to_string()),
     };
     let (host, wsl) = (
         target("a", None, "game"),

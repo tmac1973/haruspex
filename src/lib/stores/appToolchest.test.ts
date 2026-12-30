@@ -56,10 +56,23 @@ import {
 	disconnectAppToolchest,
 	handAddedFor,
 	isUnencrypted,
-	signInAppToolchest
+	signInAppToolchest,
+	trustNewCertificate
 } from './appToolchest.svelte.ts';
 
-const found = { version: '0.1.0', mcpUrl: MCP_URL, otherAddress: null };
+const found = {
+	version: '0.1.0',
+	mcpUrl: MCP_URL,
+	otherAddress: null,
+	toolchestId: 'srv-1',
+	certificate: null
+};
+const HTTPS_URL = 'https://hub.lan:8443/mcp';
+const offering = (caPem: string, replaces: string | null = null) => ({
+	...found,
+	mcpUrl: HTTPS_URL,
+	certificate: { caPem, fingerprint: `sha of ${caPem}`, replaces }
+});
 
 function remote(over: Partial<McpServerConfig> = {}): McpServerConfig {
 	return {
@@ -91,6 +104,7 @@ beforeEach(async () => {
 		mcp.runtime = { status: { type: 'Stopped' }, signInNeeded: null, error: null };
 	});
 	rpc.app_toolchest_status.mockResolvedValue({ state: 'ready', detail: null });
+	rpc.app_toolchest_probe.mockResolvedValue(found);
 	await checkAppToolchest();
 });
 
@@ -104,7 +118,7 @@ describe('the App Toolchest connection', () => {
 		await connectAppToolchest(found);
 		expect(appToolchestServer()).toMatchObject({
 			label: 'App Toolchest',
-			source: { kind: 'remote', url: MCP_URL, entryId: 'app-toolchest' },
+			source: { kind: 'remote', url: MCP_URL, entryId: 'app-toolchest', toolchestId: 'srv-1' },
 			access: { chat: false, code: true, shell: false }
 		});
 		expect(appToolchest().state).toBe('ready');
@@ -123,6 +137,7 @@ describe('the App Toolchest connection', () => {
 			state,
 			detail,
 			address: 'http://hub.lan:8080',
+			offered: null,
 			checking: false
 		});
 		expect(rpc.app_toolchest_status).not.toHaveBeenCalled();
@@ -158,6 +173,45 @@ describe('the App Toolchest connection', () => {
 		});
 	});
 
+	it('keeps the certificate that was accepted with the connection', async () => {
+		await connectAppToolchest(offering('A'));
+		expect(appToolchestServer()?.source).toMatchObject({ url: HTTPS_URL, caPem: 'A' });
+	});
+
+	it('stops at another certificate until it is accepted', async () => {
+		await connectAppToolchest(offering('A'));
+		mcp.runtime = { status: { type: 'Stopped' }, signInNeeded: null, error: null };
+		mcp.outcome = { error: 'connect error', status: { type: 'Error' } };
+		// The one that was accepted: something else is wrong.
+		rpc.app_toolchest_probe.mockResolvedValue(offering('A'));
+		await checkAppToolchest();
+		expect(appToolchest()).toMatchObject({ state: 'offline', offered: null });
+
+		rpc.app_toolchest_probe.mockResolvedValue(offering('B', 'sha of A'));
+		await checkAppToolchest();
+		expect(appToolchest()).toMatchObject({
+			state: 'certificate_changed',
+			offered: { certificate: { fingerprint: 'sha of B', replaces: 'sha of A' } }
+		});
+		expect(appToolchestServer()?.source).toMatchObject({ caPem: 'A' });
+
+		mcp.outcome = {};
+		await trustNewCertificate();
+		expect(appToolchestServer()?.source).toMatchObject({ url: HTTPS_URL, caPem: 'B' });
+		expect(appToolchest()).toMatchObject({ state: 'ready', offered: null });
+	});
+
+	it('says where a server that moved is now', async () => {
+		settings.servers = [connected()];
+		mcp.outcome = { error: 'refused', status: { type: 'Error' } };
+		rpc.app_toolchest_probe.mockResolvedValue(offering('A'));
+		await checkAppToolchest();
+		expect(appToolchest()).toMatchObject({
+			state: 'offline',
+			detail: expect.stringContaining('https://hub.lan:8443 now')
+		});
+	});
+
 	it('does not start one that is turned off', async () => {
 		settings.servers = [connected({ enabled: false })];
 		await checkAppToolchest();
@@ -173,12 +227,12 @@ describe('the App Toolchest connection', () => {
 		settings.servers = [mine];
 		expect(handAddedFor('http://hub.lan:8080/mcp/')?.id).toBe('mcp-1');
 		expect(handAddedFor('http://other:8080/mcp')).toBeNull();
-		await adoptAppToolchest(mine);
+		await adoptAppToolchest(mine, found);
 		expect(settings.servers).toEqual([
 			{
 				...mine,
 				shared: false,
-				source: { kind: 'remote', url: MCP_URL, entryId: 'app-toolchest' }
+				source: { kind: 'remote', url: MCP_URL, entryId: 'app-toolchest', toolchestId: 'srv-1' }
 			}
 		]);
 	});

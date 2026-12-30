@@ -11,9 +11,10 @@ use haruspex_core::events::{CoreEvent, DeployStep, EventBus};
 use haruspex_core::scope::UserScopes;
 use serde_json::json;
 
-use super::mock::{connected, Apps, Mock, Running};
+use super::mock::{connect, serve, Apps, Mock, Running};
 use super::provision::{self, DeployOutcome, DeployProvisionArgs, DeployProvisioned};
 use super::targets::{self, Deploy};
+use super::test_support::Authority;
 use super::{credentials, ENTRY_ID};
 
 pub(super) struct Bench {
@@ -26,6 +27,11 @@ pub(super) struct Bench {
 
 impl Bench {
     pub async fn new() -> Self {
+        Self::with(None).await
+    }
+
+    /// One whose server has a certificate `authority` signed.
+    pub async fn with(authority: Option<&Authority>) -> Self {
         // Spaces, as in "Application Support", and a quote.
         let dir = tempfile::Builder::new()
             .prefix("it's a t")
@@ -36,19 +42,10 @@ impl Bench {
             apps: Some(apps.clone()),
             ..Mock::default()
         };
-        let (mcp, server) = connected(mock).await;
+        let (base, server) = serve(mock, authority).await;
+        let ca = authority.map(Authority::pem);
+        let mcp = connect(&base, ca.as_deref()).await.unwrap();
         let db = InstanceDb::open(&dir.path().join("test.db")).unwrap();
-        let saved = json!({ "integrations": { "mcp": { "servers": [{
-            "id": "at", "label": "App Toolchest", "enabled": true, "addonProjects": [],
-            "source": { "kind": "remote", "url": apps.git_url("x").replace("/git/x.git", "/mcp"), "entryId": ENTRY_ID },
-            "secrets": {}, "toolEnabled": {}, "proxyUse": "auto", "setupComplete": true
-        }] } } });
-        haruspex_core::settings::put_section_value(
-            &db,
-            haruspex_core::settings::SettingsSection::Integrations,
-            &saved,
-        )
-        .unwrap();
         let bus = EventBus::default();
         let data_dir = dir.path().join("data dir");
         std::fs::create_dir_all(dir.path().join("projects")).unwrap();
@@ -58,13 +55,69 @@ impl Bench {
             data_dir,
             user: None,
         };
-        Self {
+        let bench = Self {
             dir,
             d,
             apps,
             bus,
             server,
+        };
+        bench.save_connection(&bench.apps, authority, Some("srv-1"));
+        bench
+    }
+
+    /// Have Settings hold the server of `apps` as the connection.
+    pub(super) fn save_connection(
+        &self,
+        apps: &Apps,
+        authority: Option<&Authority>,
+        id: Option<&str>,
+    ) {
+        let url = apps.git_url("x").replace("/git/x.git", "/mcp");
+        let mut source = json!({ "kind": "remote", "url": url, "entryId": ENTRY_ID });
+        if let Some(authority) = authority {
+            source["caPem"] = json!(authority.pem());
         }
+        if let Some(id) = id {
+            source["toolchestId"] = json!(id);
+        }
+        let saved = json!({ "integrations": { "mcp": { "servers": [{
+            "id": "at", "label": "App Toolchest", "enabled": true, "addonProjects": [],
+            "source": source,
+            "secrets": {}, "toolEnabled": {}, "proxyUse": "auto", "setupComplete": true
+        }] } } });
+        haruspex_core::settings::put_section_value(
+            self.d.scopes.instance(),
+            haruspex_core::settings::SettingsSection::Integrations,
+            &saved,
+        )
+        .unwrap();
+    }
+
+    /// Change only the id the connection has for the server.
+    pub(super) fn set_toolchest_id(&self, id: Option<&str>) {
+        let mut server = json!(self.d.connection().unwrap());
+        server["source"]["toolchestId"] = json!(id);
+        let all = json!({ "integrations": { "mcp": { "servers": [server] } } });
+        haruspex_core::settings::put_section_value(
+            self.d.scopes.instance(),
+            haruspex_core::settings::SettingsSection::Integrations,
+            &all,
+        )
+        .unwrap();
+    }
+
+    /// The same server and apps, at another address.
+    pub(super) async fn move_server(&mut self, authority: Option<&Authority>) {
+        let mock = Mock {
+            apps: Some(self.apps.clone()),
+            ..Mock::default()
+        };
+        let (base, server) = serve(mock, authority).await;
+        let ca = authority.map(Authority::pem);
+        self.d.mcp = connect(&base, ca.as_deref()).await.unwrap();
+        std::mem::replace(&mut self.server, server).stop().await;
+        self.save_connection(&self.apps, authority, Some("srv-1"));
     }
 
     pub(super) fn projects(&self) -> PathBuf {
@@ -99,7 +152,7 @@ impl Bench {
             .unwrap();
         target.id = format!("second-{name}");
         let place = crate::code::git::Place::Host;
-        let path = credentials::save(&place, &self.d.data_dir, &target.id, &connection)
+        let access = credentials::save(&place, &self.d.data_dir, &target.id, &connection, None)
             .await
             .unwrap();
         let root = crate::code::git::clone_with_config(
@@ -107,7 +160,7 @@ impl Bench {
             &connection.git_url,
             (&self.projects().to_string_lossy(), name),
             credentials::REMOTE,
-            &credentials::settings(&connection.git_url, &path),
+            &credentials::settings(&connection.git_url, &access),
             &Default::default(),
         )
         .await
@@ -146,7 +199,7 @@ pub(super) fn git(dir: &str, args: &[&str]) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&text).into())
 }
 
-fn commit_and_push(root: &str, file: &str) -> (bool, String) {
+pub(super) fn commit_and_push(root: &str, file: &str) -> (bool, String) {
     std::fs::write(Path::new(root).join(file), "x").unwrap();
     assert!(git(root, &["add", "."]).0);
     assert!(git(root, &["commit", "-q", "-m", file]).0);
@@ -559,9 +612,9 @@ fn the_wsl_scripts_write_a_private_file_under_the_home_and_delete_it() {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::Builder::new().prefix("a home").tempdir().unwrap();
-    let run = |script: &str| {
+    let run = |script: &str, name: &str| {
         let mut child = Command::new("sh")
-            .args(["-c", script, "sh", credentials::WSL_DIR, "id-1"])
+            .args(["-c", script, "sh", credentials::WSL_DIR, name])
             .env("HOME", home.path())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -572,11 +625,12 @@ fn the_wsl_scripts_write_a_private_file_under_the_home_and_delete_it() {
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap()
     };
-    let path = run(credentials::WSL_SAVE);
+    let path = run(credentials::WSL_SAVE, "id-1");
+    let certificate = run(credentials::WSL_SAVE, "id-1.pem");
     let file = home.path().join(credentials::WSL_DIR).join("id-1");
     assert_eq!(Path::new(&path), file);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "http://u:t@h\n");
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    run(credentials::WSL_REMOVE);
-    assert!(!file.exists());
+    run(credentials::WSL_REMOVE, "id-1");
+    assert!(!file.exists() && !Path::new(&certificate).exists());
 }

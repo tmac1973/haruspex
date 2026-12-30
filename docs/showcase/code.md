@@ -92,7 +92,7 @@ Read more: app-toolchest, code
 
 ## Ask how the apps on your own server are doing
 
-Connect App Toolchest, your own server for web apps, and the agent can read an app's status and logs and look at its preview.
+Connect App Toolchest, your own server for web apps on this computer or another one on your network, and the agent can read an app's status and logs and look at its preview.
 
 Tab: Code
 Required settings: Settings → Code → App Toolchest, connected

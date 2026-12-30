@@ -33,7 +33,11 @@ export const APP_TOOLCHEST_ENTRY = 'app-toolchest';
 /** Where one set up with its defaults is, until the catalog has said. */
 const DEFAULT_URL = 'http://localhost:8080';
 
-export type AppToolchestView = 'not_configured' | AppToolchestState;
+/**
+ * `certificate_changed`: the server's certificate is signed by an authority
+ * nobody accepted. Nothing is sent to it until somebody does.
+ */
+export type AppToolchestView = 'not_configured' | 'certificate_changed' | AppToolchestState;
 
 interface Connection {
 	state: AppToolchestView;
@@ -44,11 +48,24 @@ interface Connection {
 	 * since the settings it comes from aren't reactive.
 	 */
 	address: string | null;
+	/** What the server offers when its certificate changed. */
+	offered: AppToolchestProbe | null;
 	/** A check is running; `state` is the last one's. */
 	checking: boolean;
 }
 
-const NONE: Connection = { state: 'not_configured', detail: null, address: null, checking: false };
+const NONE: Connection = {
+	state: 'not_configured',
+	detail: null,
+	address: null,
+	offered: null,
+	checking: false
+};
+
+type RemoteSource = Extract<McpServerConfig['source'], { kind: 'remote' }>;
+
+/** What one look at the connection says. */
+type Seen = Pick<Connection, 'state' | 'detail'> & Partial<Pick<Connection, 'offered'>>;
 
 let connection = $state<Connection>(NONE);
 let entry: CatalogEntry | null = null;
@@ -102,7 +119,24 @@ export function handAddedFor(mcpUrl: string): McpServerConfig | null {
 	);
 }
 
-/** Connect the server that answered. It asks for a sign-in next. */
+/**
+ * The source of the connection to the server that answered. One with an
+ * authority of its own was accepted by whoever calls this.
+ */
+function sourceOf(found: AppToolchestProbe): RemoteSource {
+	return {
+		kind: 'remote',
+		url: found.mcpUrl,
+		entryId: APP_TOOLCHEST_ENTRY,
+		...(found.certificate ? { caPem: found.certificate.caPem } : {}),
+		...(found.toolchestId ? { toolchestId: found.toolchestId } : {})
+	};
+}
+
+/**
+ * Connect the server that answered, trusting the certificate it offered. It
+ * asks for a sign-in next.
+ */
 export async function connectAppToolchest(found: AppToolchestProbe): Promise<void> {
 	if (appToolchestServer()) throw new Error('Haruspex connects to one App Toolchest.');
 	const label = (await catalogEntry())?.name ?? 'App Toolchest';
@@ -111,7 +145,7 @@ export async function connectAppToolchest(found: AppToolchestProbe): Promise<voi
 		label,
 		enabled: true,
 		addonProjects: [],
-		source: { kind: 'remote', url: found.mcpUrl, entryId: APP_TOOLCHEST_ENTRY },
+		source: sourceOf(found),
 		secrets: {},
 		toolEnabled: {},
 		proxyUse: 'auto',
@@ -123,17 +157,31 @@ export async function connectAppToolchest(found: AppToolchestProbe): Promise<voi
 }
 
 /** Use a server added by hand: it keeps its id, sign-in and app grants. */
-export async function adoptAppToolchest(server: McpServerConfig): Promise<void> {
+export async function adoptAppToolchest(
+	server: McpServerConfig,
+	found: AppToolchestProbe
+): Promise<void> {
 	if (server.source.kind !== 'remote') return;
 	const next: McpServerConfig = {
 		...server,
 		enabled: true,
 		shared: false,
-		source: { ...server.source, entryId: APP_TOOLCHEST_ENTRY }
+		source: { ...sourceOf(found), url: server.source.url }
 	};
 	await save(servers().map((s) => (s.id === next.id ? next : s)));
 	// Listed again under the entry, for the tools it starts with on.
 	await startMcpServer(next, await catalogEntry());
+	await checkAppToolchest();
+}
+
+/** Trust the certificate the connected server offers now, and connect again. */
+export async function trustNewCertificate(): Promise<void> {
+	const server = appToolchestServer();
+	const { offered } = connection;
+	if (!server || server.source.kind !== 'remote' || !offered) return;
+	const source = { ...server.source, ...sourceOf(offered), url: server.source.url };
+	await save(servers().map((s) => (s.id === server.id ? { ...s, source } : s)));
+	await stopMcpServer(server.id);
 	await checkAppToolchest();
 }
 
@@ -166,16 +214,16 @@ export async function checkAppToolchest(): Promise<void> {
 		return;
 	}
 	connection = { ...connection, address: originOf(server), checking: true };
-	let next: Pick<Connection, 'state' | 'detail'>;
+	let next: Seen;
 	try {
 		next = await look(server);
 	} catch (e) {
 		next = { state: 'offline', detail: errMessage(e) };
 	}
-	if (mine === latest) connection = { ...connection, ...next, checking: false };
+	if (mine === latest) connection = { ...connection, offered: null, ...next, checking: false };
 }
 
-async function look(server: McpServerConfig): Promise<Pick<Connection, 'state' | 'detail'>> {
+async function look(server: McpServerConfig): Promise<Seen> {
 	if (!server.enabled) {
 		return { state: 'offline', detail: "It's turned off in Settings → MCP servers." };
 	}
@@ -188,7 +236,7 @@ async function look(server: McpServerConfig): Promise<Pick<Connection, 'state' |
 	return plainly(server, await startAndAsk(server));
 }
 
-async function startAndAsk(server: McpServerConfig): Promise<Pick<Connection, 'state' | 'detail'>> {
+async function startAndAsk(server: McpServerConfig): Promise<Seen> {
 	if (mcpState(server.id).status.type !== 'Ready') {
 		await startMcpServer(server, await catalogEntry());
 		const { signInNeeded, error } = mcpState(server.id);
@@ -199,17 +247,25 @@ async function startAndAsk(server: McpServerConfig): Promise<Pick<Connection, 's
 }
 
 /**
- * Say why it is offline in plain words when nothing answers at all: what a
- * failed start reports then is about OAuth metadata.
+ * Say why it is offline in plain words when nothing answers at all, when its
+ * certificate changed or when it moved: what a failed start reports then is
+ * about OAuth metadata.
  */
-async function plainly(
-	server: McpServerConfig,
-	seen: Pick<Connection, 'state' | 'detail'>
-): Promise<Pick<Connection, 'state' | 'detail'>> {
+async function plainly(server: McpServerConfig, seen: Seen): Promise<Seen> {
 	const address = originOf(server);
-	if (seen.state !== 'offline' || !address) return seen;
+	if (seen.state !== 'offline' || !address || server.source.kind !== 'remote') return seen;
 	try {
-		await findAppToolchest(address);
+		const found = await findAppToolchest(address);
+		if (!sameUrl(found.mcpUrl, server.source.url)) {
+			const now = parsed(found.mcpUrl)?.origin;
+			return {
+				state: 'offline',
+				detail: `It's at ${now} now. Disconnect, then connect to that address.`
+			};
+		}
+		if (found.certificate && found.certificate.caPem !== server.source.caPem) {
+			return { state: 'certificate_changed', detail: null, offered: found };
+		}
 		return seen;
 	} catch (e) {
 		return { state: 'offline', detail: errMessage(e) };

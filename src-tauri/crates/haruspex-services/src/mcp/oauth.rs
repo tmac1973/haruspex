@@ -190,12 +190,19 @@ impl std::fmt::Debug for ClientIdentity {
 pub struct Whose<'a> {
     pub id: &'a str,
     pub owner: Option<&'a str>,
+    /// The server's own authority (`own_ca`). Its sign-in is then at the
+    /// server's own address, and nowhere else.
+    pub ca: Option<&'a str>,
 }
 
 impl<'a> Whose<'a> {
     /// The instance's server `id`: the desktop's, and an admin's.
     pub fn instance(id: &'a str) -> Self {
-        Self { id, owner: None }
+        Self {
+            id,
+            owner: None,
+            ca: None,
+        }
     }
 
     /// `config`'s, by its owner: its sign-in group's when it shares one, so
@@ -204,6 +211,7 @@ impl<'a> Whose<'a> {
         Self {
             id: config.sign_in_group.as_deref().unwrap_or(&config.id),
             owner: config.owner.as_deref(),
+            ca: config.own_ca(),
         }
     }
 
@@ -215,6 +223,11 @@ impl<'a> Whose<'a> {
     /// Whether its requests reach only public addresses.
     fn public_only(self) -> bool {
         self.owner.is_some()
+    }
+
+    /// Whether the endpoints its server names are checked before use.
+    fn confined(self) -> bool {
+        self.public_only() || self.ca.is_some()
     }
 }
 
@@ -333,12 +346,13 @@ impl CredentialStore for SecretCredentialStore {
 fn oauth_http(
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
-    public_only: bool,
+    server: Whose<'_>,
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(OAUTH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
-    if public_only {
+    builder = super::own_ca::trust(builder, server.ca)?;
+    if server.public_only() {
         // A server user's own server names its authorization server, which
         // may be anywhere: only public addresses when a name is looked up
         // (a literal address is checked by `public_url`).
@@ -362,7 +376,7 @@ fn public_url(server: Whose<'_>, url: &str) -> Result<(), String> {
 
 /// An rmcp manager for `url` that keeps `server_id`'s tokens in the secret
 /// store.
-async fn manager(
+pub(crate) async fn manager(
     url: &str,
     server: Whose<'_>,
     proxy: Option<&ProxyConfig>,
@@ -373,13 +387,13 @@ async fn manager(
         .await
         .map_err(|e| describe(&e))?;
     manager
-        .with_client(oauth_http(proxy, proxy_use, server.public_only())?)
+        .with_client(oauth_http(proxy, proxy_use, server)?)
         .map_err(|e| describe(&e))?;
     manager.set_credential_store(SecretCredentialStore::new(server)?);
-    if server.public_only() {
+    if server.confined() {
         // Checked now, so a sign-in restored from the store refreshes only
         // at the endpoints checked here (rmcp keeps metadata already set).
-        let resolution = resolve_metadata(&manager, server).await?;
+        let resolution = resolve_metadata(&manager, server, url).await?;
         manager.set_metadata(resolution.metadata);
     }
     Ok(manager)
@@ -387,13 +401,16 @@ async fn manager(
 
 /// `manager`'s authorization-server metadata. For a server user's own server,
 /// every endpoint in it must be a public address: rmcp checks the issuer's
-/// host, but not the endpoints the issuer then names.
+/// host, but not the endpoints the issuer then names. For one with its own
+/// authority, every endpoint must be at the address `url` is at: the client
+/// that asks them trusts that authority.
 async fn resolve_metadata(
     manager: &AuthorizationManager,
     server: Whose<'_>,
+    url: &str,
 ) -> Result<AuthorizationMetadataResolution, String> {
     let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
-    if server.public_only() {
+    if server.confined() {
         let m = &resolution.metadata;
         let endpoints = [Some(&m.authorization_endpoint), Some(&m.token_endpoint)]
             .into_iter()
@@ -403,6 +420,9 @@ async fn resolve_metadata(
             .chain(revocation_endpoint(&m.additional_fields));
         for endpoint in endpoints {
             public_url(server, &endpoint)?;
+            if server.ca.is_some() && !super::own_ca::same_origin(&endpoint, url) {
+                return Err("The server's sign-in is at another address.".into());
+            }
         }
     }
     Ok(resolution)
@@ -547,7 +567,7 @@ pub async fn sign_in(
 ) -> Result<(), String> {
     let server_id = server.id;
     let manager = manager(url, server, proxy, proxy_use).await?;
-    let begun = begin(manager, server, label, scopes, Back::Loopback).await?;
+    let begun = begin(manager, server, url, label, scopes, Back::Loopback).await?;
     let (session, authorization_url) = (begun.session, begun.authorization_url);
     let listener = begun.listener.ok_or("No port to listen on.")?;
 
@@ -602,6 +622,7 @@ pub async fn sign_in(
 async fn begin(
     mut manager: AuthorizationManager,
     server: Whose<'_>,
+    url: &str,
     label: &str,
     scopes: &[String],
     back: Back,
@@ -626,7 +647,7 @@ async fn begin(
         Back::Loopback => None,
     };
 
-    let resolution = resolve_metadata(&manager, server).await?;
+    let resolution = resolve_metadata(&manager, server, url).await?;
     // rmcp falls back to guessing endpoints from the URL. A server that
     // publishes no metadata is not one to send a user's browser to.
     if !resolution.source.is_discovered() {
@@ -813,7 +834,7 @@ pub async fn start_from_browser(
         authorization_url,
         paste,
         ..
-    } = begin(manager, server, label, scopes, Back::Origin(redirect)).await?;
+    } = begin(manager, server, url, label, scopes, Back::Origin(redirect)).await?;
     let answer =
         crate::oauth_redirect::expect(&crate::oauth_redirect::state_of(&authorization_url)?);
 
@@ -1044,7 +1065,7 @@ async fn revoke(
     let Ok(manager) = manager(url, server, proxy, proxy_use).await else {
         return false;
     };
-    let Ok(resolution) = resolve_metadata(&manager, server).await else {
+    let Ok(resolution) = resolve_metadata(&manager, server, url).await else {
         return false;
     };
     if !resolution.source.is_discovered() {
@@ -1053,7 +1074,7 @@ async fn revoke(
     let Some(endpoint) = revocation_endpoint(&resolution.metadata.additional_fields) else {
         return false;
     };
-    let Ok(client) = oauth_http(proxy, proxy_use, server.public_only()) else {
+    let Ok(client) = oauth_http(proxy, proxy_use, server) else {
         return false;
     };
     let tokens = serde_json::to_value(&stored.token_response).unwrap_or_default();
@@ -1157,7 +1178,7 @@ pub async fn needs_sign_in(
         }
         false => None,
     };
-    let Ok(client) = oauth_http(proxy, proxy_use, server.public_only()) else {
+    let Ok(client) = oauth_http(proxy, proxy_use, server) else {
         return false;
     };
     let mut request = client
@@ -1664,6 +1685,7 @@ mod tests {
         let own = Whose {
             id: "bobs",
             owner: Some(bob),
+            ca: None,
         };
         assert_eq!(
             SecretCredentialStore::new(own).unwrap().key,
@@ -1675,7 +1697,8 @@ mod tests {
         );
         assert!(client_key(Whose {
             id: "bobs",
-            owner: Some("not a user")
+            owner: Some("not a user"),
+            ca: None,
         })
         .is_err());
 
@@ -1730,7 +1753,15 @@ mod tests {
             .await
             .unwrap();
         let id = format!("live-linear-{}", uuid::Uuid::new_v4());
-        let begun = begin(manager, Whose::instance(&id), "Linear", &[], Back::Loopback).await;
+        let begun = begin(
+            manager,
+            Whose::instance(&id),
+            URL,
+            "Linear",
+            &[],
+            Back::Loopback,
+        )
+        .await;
         let kept = load_client(Whose::instance(&id)).await;
         delete_client(Whose::instance(&id)).await.unwrap();
         let Begun {
@@ -1775,6 +1806,7 @@ mod tests {
         let begun = begin(
             manager,
             Whose::instance(&id),
+            URL,
             "Linear",
             &[],
             Back::Origin(redirect.clone()),
@@ -1807,7 +1839,15 @@ mod tests {
         let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
             .await
             .unwrap();
-        let begun = begin(manager, Whose::instance(&id), "Stripe", &[], Back::Loopback).await;
+        let begun = begin(
+            manager,
+            Whose::instance(&id),
+            URL,
+            "Stripe",
+            &[],
+            Back::Loopback,
+        )
+        .await;
         let kept = load_client(Whose::instance(&id)).await;
         delete_client(Whose::instance(&id)).await.unwrap();
         let Begun { session, .. } = begun.unwrap();
@@ -1830,10 +1870,17 @@ mod tests {
         let manager = manager(URL, Whose::instance(&id), None, ProxyUse::Auto)
             .await
             .unwrap();
-        let err = begin(manager, Whose::instance(&id), "Asana", &[], Back::Loopback)
-            .await
-            .err()
-            .unwrap();
+        let err = begin(
+            manager,
+            Whose::instance(&id),
+            URL,
+            "Asana",
+            &[],
+            Back::Loopback,
+        )
+        .await
+        .err()
+        .unwrap();
         assert_eq!(err, needs_own_app("Asana"));
         assert!(load_client(Whose::instance(&id)).await.unwrap().is_none());
     }
@@ -1857,6 +1904,7 @@ mod tests {
         let begun = begin(
             manager,
             Whose::instance(&id),
+            URL,
             "Google Drive",
             std::slice::from_ref(&readonly),
             Back::Loopback,

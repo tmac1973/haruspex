@@ -29,10 +29,13 @@ pub struct DeployTarget {
     pub branch: String,
     /// RFC 3339.
     pub created_at: String,
+    /// The id App Toolchest gives itself, which stays when its address
+    /// changes. None for one made before Haruspex kept it.
+    pub toolchest_id: Option<String>,
 }
 
 const COLUMNS: &str = "id, repo_dir, wsl_distro, server_id, app, template, git_url, preview_url, \
-     live_url, branch, created_at";
+     live_url, branch, created_at, toolchest_id";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeployTarget> {
     let distro: String = row.get(2)?;
@@ -48,6 +51,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeployTarget> {
         live_url: row.get(8)?,
         branch: row.get(9)?,
         created_at: row.get(10)?,
+        toolchest_id: row.get(11)?,
     })
 }
 
@@ -87,7 +91,7 @@ impl UserDb {
             .execute(
                 &format!(
                     "INSERT OR REPLACE INTO deploy_targets ({COLUMNS})
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
                 ),
                 params![
                     t.id,
@@ -101,6 +105,7 @@ impl UserDb {
                     t.live_url,
                     t.branch,
                     t.created_at,
+                    t.toolchest_id,
                 ],
             )
             .map(|_| ())

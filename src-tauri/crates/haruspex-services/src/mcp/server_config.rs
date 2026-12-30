@@ -55,6 +55,17 @@ pub enum McpServerSource {
         #[serde(default)]
         #[ts(optional)]
         entry_id: Option<String>,
+        /// App Toolchest only: the certificate of the authority its own is
+        /// signed by, which a person accepted ([`McpServerConfig::own_ca`]).
+        /// None when its certificate is one everybody trusts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        ca_pem: Option<String>,
+        /// App Toolchest only: the id the server gives itself, which it
+        /// keeps when its address changes. None from an older one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        toolchest_id: Option<String>,
     },
 }
 
@@ -73,14 +84,24 @@ impl std::fmt::Debug for McpServerSource {
                 .field("program", program)
                 .field("args", &format_args!("<{} args>", args.len()))
                 .finish(),
-            Self::Remote { url, entry_id } => f
+            Self::Remote {
+                url,
+                entry_id,
+                ca_pem,
+                toolchest_id,
+            } => f
                 .debug_struct("Remote")
                 .field("url", &crate::text_util::url_for_log(url))
                 .field("entry_id", entry_id)
+                .field("own_ca", &ca_pem.is_some())
+                .field("toolchest_id", toolchest_id)
                 .finish(),
         }
     }
 }
+
+/// The catalog entry a connected App Toolchest keeps.
+pub const APP_TOOLCHEST_ENTRY: &str = "app-toolchest";
 
 /// Where a remote server's bearer token lives in `secrets`.
 ///
@@ -339,6 +360,55 @@ impl McpServerConfig {
         }
     }
 
+    /// Whether this is the App Toolchest connection (`app_toolchest`).
+    pub fn is_app_toolchest(&self) -> bool {
+        matches!(&self.source, McpServerSource::Remote { entry_id: Some(id), .. }
+            if id == APP_TOOLCHEST_ENTRY)
+    }
+
+    /// The authority accepted for this server, trusted for it alone. Only the
+    /// App Toolchest connection has one: on any other server it is ignored
+    /// here, and refused when saved ([`Self::check_own_ca`]).
+    pub fn own_ca(&self) -> Option<&str> {
+        match &self.source {
+            McpServerSource::Remote { ca_pem, .. } if self.is_app_toolchest() => ca_pem.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The id the connected App Toolchest gave itself.
+    pub fn toolchest_id(&self) -> Option<&str> {
+        match &self.source {
+            McpServerSource::Remote { toolchest_id, .. } => toolchest_id.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this may be saved as far as its own authority goes.
+    pub fn check_own_ca(&self) -> Result<(), String> {
+        let McpServerSource::Remote {
+            url,
+            ca_pem: Some(pem),
+            ..
+        } = &self.source
+        else {
+            return Ok(());
+        };
+        if !self.is_app_toolchest() {
+            return Err(format!(
+                "'{}': only App Toolchest can have a certificate of its own",
+                self.label
+            ));
+        }
+        if !url.trim().starts_with("https://") {
+            return Err(format!(
+                "'{}': a certificate needs an https address",
+                self.label
+            ));
+        }
+        super::own_ca::OwnCa::parse(pem).map(|_| ())
+    }
+
     /// A custom server's secret environment variables: every `secrets` entry
     /// keyed [`CUSTOM_ENV_PREFIX`]`NAME`, as `(NAME, value)`. Empty values are
     /// skipped, so call it on a [`Self::resolved`] config. A name that is not
@@ -389,6 +459,8 @@ mod tests {
         let remote = McpServerSource::Remote {
             url: "https://mcp.example.com/v1?token=sk-SECRET".into(),
             entry_id: None,
+            ca_pem: None,
+            toolchest_id: None,
         };
         let shown = format!("{custom:?} {remote:?}");
         assert!(!shown.contains("sk-SECRET"), "{shown}");
@@ -446,6 +518,8 @@ mod tests {
             source: McpServerSource::Remote {
                 url: "https://mcp.example.test/mcp".into(),
                 entry_id: None,
+                ca_pem: None,
+                toolchest_id: None,
             },
             secrets: BTreeMap::from([(REMOTE_TOKEN_KEY.to_string(), String::new())]),
             stored_secrets: Some(vec![REMOTE_TOKEN_KEY.into()]),
@@ -541,6 +615,8 @@ mod tests {
             source: McpServerSource::Remote {
                 url: "https://mcp.example.test/mcp".into(),
                 entry_id: None,
+                ca_pem: None,
+                toolchest_id: None,
             },
             secrets: BTreeMap::from([(REMOTE_TOKEN_KEY.to_string(), "abc".to_string())]),
             ..catalog_server()
@@ -577,12 +653,16 @@ mod tests {
             source,
             McpServerSource::Remote {
                 url: "https://mcp.example.test/mcp".into(),
-                entry_id: None
+                entry_id: None,
+                ca_pem: None,
+                toolchest_id: None,
             }
         );
         let from_catalog = McpServerSource::Remote {
             url: "https://mcp.notion.com/mcp".into(),
             entry_id: Some("notion".into()),
+            ca_pem: None,
+            toolchest_id: None,
         };
         let json = serde_json::to_value(&from_catalog).unwrap();
         assert_eq!(json["entryId"], "notion");

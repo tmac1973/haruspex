@@ -207,6 +207,7 @@ pub async fn adopt(d: &Deploy, args: &DeployAdoptArgs) -> Result<DeployChanged, 
         live_url: status.live_url,
         branch: branch.unwrap_or(args.branch.clone()),
         created_at: chrono::Utc::now().to_rfc3339(),
+        toolchest_id: d.connection()?.toolchest_id().map(str::to_string),
         app,
     };
     let done = renew(d, &target).await;

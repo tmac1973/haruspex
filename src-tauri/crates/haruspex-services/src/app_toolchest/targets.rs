@@ -10,12 +10,15 @@ use haruspex_core::scope::{UserScope, UserScopes};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::client::AppToolchest;
+use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
 use super::provision::plainly;
 use super::publish::{self, DeployProblem};
+use super::rules::is_commit;
 use super::types::AppConnection;
-use crate::code::git::{self, Place};
+use crate::code::git::{self, Place, GIT_TIMEOUT};
+use crate::mcp::own_ca::same_origin;
+use crate::mcp::server_config::McpServerConfig;
 use crate::mcp::McpSupervisor;
 
 /// Said when a token couldn't be revoked: the project no longer has it.
@@ -68,11 +71,15 @@ impl Deploy {
         self.scopes.get(self.user.as_deref())
     }
 
+    /// The App Toolchest connection.
+    pub(super) fn connection(&self) -> Result<McpServerConfig, String> {
+        super::saved_connection(self.scopes.instance())
+            .ok_or_else(|| "Connect App Toolchest in Settings → Code first.".to_string())
+    }
+
     /// The App Toolchest connection's MCP server.
     pub(super) fn server(&self) -> Result<String, String> {
-        super::saved_connection(self.scopes.instance())
-            .map(|c| c.id)
-            .ok_or_else(|| "Connect App Toolchest in Settings → Code first.".to_string())
+        Ok(self.connection()?.id)
     }
 
     pub(super) fn session(&self, id: &str) -> Result<CodeLocation, String> {
@@ -155,19 +162,23 @@ async fn give(
     d: &Deploy,
     db: &UserDb,
     target: &DeployTarget,
-    server: &str,
+    server: &McpServerConfig,
     connection: &AppConnection,
 ) -> Result<DeployTarget, String> {
     let place = Place::new(target.wsl_distro.clone());
-    let path = credentials::save(&place, &d.data_dir, &target.id, connection).await?;
+    let (data, ca) = (&d.data_dir, server.own_ca());
+    let access = credentials::save(&place, data, &target.id, connection, ca).await?;
     let (dir, now) = (&target.repo_dir, &connection.git_url);
     credentials::set_remote(&place, dir, now, Some(&target.git_url)).await?;
     if *now != target.git_url {
         credentials::unconfigure(&place, dir, &target.git_url).await?;
     }
-    credentials::configure(&place, dir, now, &path).await?;
+    credentials::configure(&place, dir, now, &access).await?;
     let mut target = target.clone();
-    target.server_id = server.to_string();
+    target.server_id.clone_from(&server.id);
+    if let Some(id) = server.toolchest_id() {
+        target.toolchest_id = Some(id.to_string());
+    }
     target.git_url.clone_from(now);
     db.put_deploy_target(&target)?;
     Ok(target)
@@ -181,21 +192,75 @@ pub async fn reconnect(d: &Deploy, session_id: &str) -> Result<DeployChanged, St
     renew(d, &own).await
 }
 
+/// What to say when a call about `app` failed.
+async fn refusal(at: &AppToolchest<'_>, app: &str, e: ClientError) -> String {
+    let said = plainly(e.clone());
+    match publish::why(at, app, e).await.0 {
+        DeployProblem::NoGrant => no_grant(app),
+        _ => said,
+    }
+}
+
+/// That the connected server's app is the one `own` deploys to, when the
+/// server may be another: it has another address, or another id. Without an
+/// id on both sides, the project must have one of the app's commits.
+async fn check_same_app(
+    at: &AppToolchest<'_>,
+    server: &McpServerConfig,
+    own: &DeployTarget,
+) -> Result<(), String> {
+    let app = &own.app;
+    match (own.toolchest_id.as_deref(), server.toolchest_id()) {
+        (Some(before), Some(now)) if before == now => return Ok(()),
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "Haruspex is connected to another App Toolchest than the one {app} is on. \
+                 Connect to that one, or forget the app here and set it up again."
+            ))
+        }
+        _ if same_origin(&own.git_url, server.remote_url().unwrap_or_default()) => return Ok(()),
+        _ => {}
+    }
+    let sync = match at.app_sync_status(app).await {
+        Ok(sync) => sync,
+        Err(e) => return Err(refusal(at, app, e).await),
+    };
+    let mut commits: Vec<String> = [sync.main_head, sync.preview_commit]
+        .into_iter()
+        .flatten()
+        .collect();
+    // The project may be behind the app; what was live once is older.
+    if let Ok(past) = at.app_promotions(app).await {
+        commits.extend(past.promotions.into_iter().map(|p| p.commit));
+    }
+    let place = Place::new(own.wsl_distro.clone());
+    for commit in commits.iter().filter(|c| is_commit(c)) {
+        let object = format!("{commit}^{{commit}}");
+        let args = ["cat-file", "-e", &object];
+        if git::run(&place, &own.repo_dir, &args, GIT_TIMEOUT, false)
+            .await?
+            .ok
+        {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "App Toolchest has a new address, and this project has none of the commits of its \
+         {app}. It may be another app, so nothing was changed."
+    ))
+}
+
 /// A new token for `own`, which needn't be saved yet, and for every other
 /// project of its app. Called with [`CHANGING`] held.
 pub(super) async fn renew(d: &Deploy, own: &DeployTarget) -> Result<DeployChanged, String> {
-    let server = d.server()?;
-    let at = AppToolchest::new(&d.mcp, &server);
+    let server = d.connection()?;
+    let at = AppToolchest::new(&d.mcp, &server.id);
+    // Before the token is replaced: on another server, the app of that name
+    // is somebody else's.
+    check_same_app(&at, &server, own).await?;
     let connection = match at.app_connect(&own.app, true).await {
         Ok(connection) => connection,
-        Err(e) => {
-            let said = plainly(e.clone());
-            let (problem, _) = publish::why(&at, &own.app, e).await;
-            return Err(match problem {
-                DeployProblem::NoGrant => no_grant(&own.app),
-                _ => said,
-            });
-        }
+        Err(e) => return Err(refusal(&at, &own.app, e).await),
     };
     credentials::hide_connection(&connection);
 
