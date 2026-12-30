@@ -32,4 +32,9 @@ branch: string,
 /**
  * RFC 3339.
  */
-createdAt: string, };
+createdAt: string, 
+/**
+ * The id App Toolchest gives itself, which stays when its address
+ * changes. None for one made before Haruspex kept it.
+ */
+toolchestId: string | null, };

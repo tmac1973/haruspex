@@ -409,6 +409,8 @@ mod tests {
         let notion = McpServerSource::Remote {
             url: "https://example.invalid/mcp".into(),
             entry_id: Some("notion".into()),
+            ca_pem: None,
+            toolchest_id: None,
         };
         assert_eq!(
             default_tools_for(&notion, dir.path(), Some(&catalog)),
@@ -417,6 +419,8 @@ mod tests {
         let by_url = McpServerSource::Remote {
             url: "https://example.invalid/mcp".into(),
             entry_id: None,
+            ca_pem: None,
+            toolchest_id: None,
         };
         assert!(default_tools_for(&by_url, dir.path(), Some(&catalog)).is_empty());
         let custom = McpServerSource::Custom {

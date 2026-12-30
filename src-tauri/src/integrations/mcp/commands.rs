@@ -677,8 +677,7 @@ pub async fn app_toolchest_probe(
     db: State<'_, crate::db::InstanceDb>,
     url: String,
 ) -> Result<AppToolchestProbe, String> {
-    let proxy = haruspex_services::mcp::autostart::saved(&db).proxy;
-    haruspex_services::app_toolchest::detect::probe(&url, proxy.as_ref()).await
+    haruspex_services::app_toolchest::detect::probe_for(&db, &url).await
 }
 
 /// How the connection to App Toolchest, the MCP server `id`, stands.

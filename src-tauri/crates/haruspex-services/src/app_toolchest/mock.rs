@@ -8,6 +8,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
+use super::test_support::{Authority, Serving};
 use crate::mcp::http::HttpConfig;
 use crate::mcp::McpSupervisor;
 use crate::proxy::ProxyUse;
@@ -34,25 +35,49 @@ impl Default for Mock {
     }
 }
 
-pub struct Running(tokio::task::JoinHandle<()>);
+pub enum Running {
+    Plain(tokio::task::JoinHandle<()>),
+    Tls(Serving),
+}
 
 impl Running {
     /// Take the server down, its open connections included.
     pub async fn stop(self) {
-        self.0.abort();
-        let _ = self.0.await;
+        match self {
+            Self::Plain(task) => {
+                task.abort();
+                let _ = task.await;
+            }
+            Self::Tls(serving) => {
+                let _ = serving.shutdown.send(true);
+                let _ = serving.task.await;
+            }
+        }
     }
 }
 
 /// A supervisor connected to `mock` as the server `at`.
 pub async fn connected(mock: Mock) -> (McpSupervisor, Running) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (base, running) = serve(mock, None).await;
+    (connect(&base, None).await.unwrap(), running)
+}
+
+/// A supervisor connected to the mock at `base` as the server `at`, which
+/// trusts `ca` for it.
+pub async fn connect(base: &str, ca: Option<&str>) -> Result<McpSupervisor, String> {
+    let sup = McpSupervisor::new(None);
+    let config = HttpConfig::bearer(&format!("{base}/mcp"), None).own_ca(ca);
+    sup.connect_remote("at", &config, None, None, ProxyUse::Never)
+        .await?;
+    Ok(sup)
+}
+
+/// `mock` at an address of its own: over HTTPS with a certificate `authority`
+/// signed, when there is one.
+pub async fn serve(mock: Mock, authority: Option<&Authority>) -> (String, Running) {
     let polls = Arc::new(AtomicUsize::new(0));
     let apps = mock.apps.clone();
-    if let Some(apps) = &apps {
-        *apps.base.lock().unwrap() = format!("http://{}", listener.local_addr().unwrap());
-    }
+    let named = mock.apps.clone();
     let app = axum::Router::new().route(
         "/mcp",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
@@ -69,20 +94,25 @@ pub async fn connected(mock: Mock) -> (McpSupervisor, Running) {
             }
         }
     });
-    let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    let sup = McpSupervisor::new(None);
-    sup.connect_remote(
-        "at",
-        &HttpConfig::bearer(&url, None),
-        None,
-        None,
-        ProxyUse::Never,
-    )
-    .await
-    .unwrap();
-    (sup, Running(task))
+    let (base, running) = match authority {
+        Some(authority) => {
+            let serving = authority.serve(app).await;
+            let base = format!("https://127.0.0.1:{}", serving.port);
+            (base, Running::Tls(serving))
+        }
+        None => {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            (base, Running::Plain(task))
+        }
+    };
+    if let Some(apps) = named {
+        apps.move_to(&base);
+    }
+    (base, running)
 }
 
 fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
@@ -249,6 +279,11 @@ impl Apps {
     /// The next creation's job goes on until it is cancelled.
     pub fn hold_next_job(&self) {
         self.hold.store(true, Ordering::SeqCst);
+    }
+
+    /// Have its repositories at `base` from now on.
+    pub fn move_to(&self, base: &str) {
+        *self.base.lock().unwrap() = base.to_string();
     }
 
     pub fn git_url(&self, app: &str) -> String {

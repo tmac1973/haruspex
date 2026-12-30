@@ -25,6 +25,12 @@ services:
     # The certificate covers this name. Keep it the same, or each new
     # container makes a new certificate and browsers warn again.
     hostname: ${HARUSPEX_HOSTNAME:?set HARUSPEX_HOSTNAME in .env to this computer's name}
+    # App Toolchest on this same computer: the container has to find its name
+    # on the host. Take the comment signs away and put its own name here.
+    # Under rootless Podman, see docs/server.md ("App Toolchest on the same
+    # computer").
+    # extra_hosts:
+    #   - 'myserver.lan:host-gateway'
     ports:
       - '${HARUSPEX_PORT:-8788}:8788'
     volumes:

@@ -19,7 +19,6 @@ use rcgen::{
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 
 /// How long a certificate lasts: under the 398 days browsers accept from a
@@ -184,14 +183,7 @@ pub fn generate(names: &[String], ips: &[IpAddr], now: OffsetDateTime) -> Result
     })
 }
 
-/// `AB:CD:…`, upper case, as Chrome and Firefox show a certificate's SHA-256.
-pub fn fingerprint(der: &[u8]) -> String {
-    Sha256::digest(der)
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
-}
+pub use crate::hash_util::fingerprint;
 
 /// A certificate and key someone else issued (`haruspex-server --cert`,
 /// `--key`): the certificate file holds the server's certificate first and

@@ -134,6 +134,18 @@ fn adopts_app_toolchest(before: &serde_json::Value, incoming: &serde_json::Value
         && field(before, "url") == field(incoming, "url")
 }
 
+/// What an admin's browser may change of the App Toolchest connection's
+/// source, at the address it already has: the authority they accepted for it,
+/// and the id the server gave itself.
+fn accepted_certificate(before: &serde_json::Value, incoming: &serde_json::Value) -> bool {
+    let entry = |s: &serde_json::Value| s.pointer("/source/entryId").cloned();
+    let url = |s: &serde_json::Value| s.pointer("/source/url").cloned();
+    source_kind(before) == "remote"
+        && entry(before) == Some(app_toolchest::ENTRY_ID.into())
+        && entry(incoming) == entry(before)
+        && url(incoming) == url(before)
+}
+
 /// Save Settings → MCP servers from a browser.
 ///
 /// A custom server is kept exactly as stored, whatever the browser sends for
@@ -141,9 +153,10 @@ fn adopts_app_toolchest(before: &serde_json::Value, incoming: &serde_json::Value
 /// addon projects; a new one must name a catalog entry or be remote, with no
 /// addon projects. A `[REDACTED]` placeholder keeps the stored value.
 ///
-/// The one change to a source it may make is naming a remote server added by
-/// hand as the App Toolchest connection, at the address it already has. There
-/// is at most one of those, and it is never shared (`app_toolchest`).
+/// The changes to a source it may make are naming a remote server added by
+/// hand as the App Toolchest connection, at the address it already has, and
+/// accepting that connection's certificate. There is at most one of those,
+/// and it is never shared (`app_toolchest`).
 pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result<(), String> {
     use haruspex_core::settings::{
         get_section_value, preserve_redacted_values, put_section_value, SettingsSection,
@@ -179,6 +192,9 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
                     ));
                 }
                 let adopted = adopts_app_toolchest(before, &server);
+                let certificate = (adopted || accepted_certificate(before, &server)).then(|| {
+                    ["caPem", "toolchestId"].map(|k| (k, server["source"].get(k).cloned()))
+                });
                 let obj = server
                     .as_object_mut()
                     .ok_or("an MCP server is not an object")?;
@@ -190,6 +206,15 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
                 }
                 if adopted {
                     obj["source"]["entryId"] = json!(app_toolchest::ENTRY_ID);
+                }
+                let source = obj.get_mut("source").and_then(Value::as_object_mut);
+                if let (Some(source), Some(fields)) = (source, certificate) {
+                    // One it doesn't send stays as stored.
+                    for (key, value) in fields {
+                        if let Some(value) = value.filter(Value::is_string) {
+                            source.insert(key.into(), value);
+                        }
+                    }
                 }
                 out.push(server);
             }
@@ -239,6 +264,7 @@ pub fn save_servers(db: &InstanceDb, incoming: Vec<serde_json::Value>) -> Result
     for server in &out {
         let config = serde_json::from_value::<McpServerConfig>(server.clone())
             .map_err(|e| format!("'{}' is not a valid MCP server: {e}", label_of(server)))?;
+        config.check_own_ca()?;
         if app_toolchest::is_connection(&config) {
             connected += 1;
             if config.shared {
@@ -621,6 +647,7 @@ pub fn save_own_servers(
         if app_toolchest::is_connection(&config) {
             return Err(format!("'{label}': only an admin connects App Toolchest"));
         }
+        config.check_own_ca()?;
         // Its token and sign-in live in the secret store, under their prefix.
         if config.secrets.values().any(|v| !v.is_empty()) {
             return Err(format!("'{label}': keep its token in the secret store"));
@@ -822,6 +849,49 @@ mod tests {
         let err = save_servers(&db, vec![shared]).unwrap_err();
         assert!(err.contains("can't be shared"), "{err}");
         assert_eq!(saved(&db).servers.len(), 1);
+    }
+
+    #[test]
+    fn only_the_app_toolchest_connection_may_have_a_certificate() {
+        let pem = app_toolchest::test_support::Authority::new().pem();
+        let url = "https://hub.lan:8443/mcp";
+        let with = |id: &str, source: serde_json::Value| {
+            let mut server = server(id, source);
+            server["source"]["caPem"] = json!(pem);
+            server
+        };
+        let other = json!({ "kind": "remote", "url": url });
+        let ours = json!({ "kind": "remote", "url": url, "entryId": "app-toolchest" });
+
+        let db = with_servers(json!([]));
+        let err = save_servers(&db, vec![with("mcp-x", other.clone())]).unwrap_err();
+        assert!(err.contains("only App Toolchest"), "{err}");
+        let own = vec![with("mcp-x", other.clone())];
+        let err = save_own_servers(&db, &UserDb::open_in_memory(), "bob", &[], own)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("only App Toolchest"), "{err}");
+        // One in a settings file edited by hand is trusted for nothing.
+        let db = with_servers(json!([with("mcp-x", other)]));
+        assert_eq!(saved(&db).servers[0].own_ca(), None);
+
+        // Accepted later for the connection, at the address it has.
+        let db = with_servers(json!([server("mcp-a", ours.clone())]));
+        let mut moved = with("mcp-a", ours.clone());
+        moved["source"]["url"] = json!("https://elsewhere/mcp");
+        save_servers(&db, vec![moved]).unwrap();
+        let now = || app_toolchest::saved_connection(&db).unwrap();
+        assert_eq!((now().own_ca(), now().remote_url()), (None, Some(url)));
+        let mut accepted = with("mcp-a", ours.clone());
+        accepted["source"]["toolchestId"] = json!("srv-1");
+        save_servers(&db, vec![accepted]).unwrap();
+        assert_eq!(now().own_ca(), Some(pem.as_str()));
+        assert_eq!(now().toolchest_id(), Some("srv-1"));
+
+        let mut bad = with("mcp-a", ours);
+        bad["source"]["caPem"] = json!("nonsense");
+        assert!(save_servers(&db, vec![bad]).is_err());
+        assert_eq!(now().own_ca(), Some(pem.as_str()));
     }
 
     #[test]

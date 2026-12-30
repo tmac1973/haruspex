@@ -56,6 +56,9 @@ pub struct HttpConfig {
     /// server user's own server, whose URL they typed on a machine that may
     /// see a network they can't.
     pub public_only: bool,
+    /// The server's own authority, trusted for this address alone
+    /// (`own_ca`).
+    pub own_ca: Option<String>,
 }
 
 /// By hand, so a `{:?}` in a log or an error never prints the credential.
@@ -65,6 +68,7 @@ impl std::fmt::Debug for HttpConfig {
             url,
             auth_header,
             public_only,
+            own_ca,
         } = self;
         f.debug_struct("HttpConfig")
             .field("url", url)
@@ -73,6 +77,7 @@ impl std::fmt::Debug for HttpConfig {
                 &auth_header.as_deref().map(crate::text_util::redacted),
             )
             .field("public_only", public_only)
+            .field("own_ca", &own_ca.is_some())
             .finish()
     }
 }
@@ -96,6 +101,7 @@ impl HttpConfig {
             url: url.into(),
             auth_header,
             public_only: false,
+            own_ca: None,
         }
     }
 
@@ -103,6 +109,14 @@ impl HttpConfig {
     pub fn public_only(self, public_only: bool) -> Self {
         Self {
             public_only,
+            ..self
+        }
+    }
+
+    /// This, for a server whose certificate `pem` signed ([`HttpConfig::own_ca`]).
+    pub fn own_ca(self, pem: Option<&str>) -> Self {
+        Self {
+            own_ca: pem.map(str::to_string),
             ..self
         }
     }
@@ -181,6 +195,10 @@ fn http_client(
         builder = builder
             .dns_resolver(crate::proxy::public_only_resolver(proxy))
             .redirect(crate::proxy::validating_redirect_policy());
+    }
+    if config.own_ca.is_some() {
+        builder = super::own_ca::trust(builder, config.own_ca.as_deref())?
+            .redirect(super::own_ca::stay_at(&config.url));
     }
     apply_proxy_with(builder, proxy, proxy_use)?
         .build()

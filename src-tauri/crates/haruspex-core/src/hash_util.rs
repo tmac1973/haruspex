@@ -30,6 +30,15 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// `AB:CD:…`, upper case, as Chrome and Firefox show a certificate's SHA-256.
+pub fn fingerprint(der: &[u8]) -> String {
+    Sha256::digest(der)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 /// Lower-case hex, two digits a byte. sha2 0.11's digest output no longer
 /// implements `LowerHex`, so `{:x}` on it doesn't compile.
 pub fn hex(bytes: &[u8]) -> String {

@@ -28,8 +28,9 @@ pub async fn connect(
     } else {
         None
     };
-    let http =
-        http::HttpConfig::bearer(url, config.remote_token()).public_only(config.owner.is_some());
+    let http = http::HttpConfig::bearer(url, config.remote_token())
+        .public_only(config.owner.is_some())
+        .own_ca(config.own_ca());
     // A server whose catalog entry asks for the sign-in first would connect
     // and list its tools without one, then refuse every call.
     if !signed_in && http.auth_header.is_none() && oauth::sign_in_first(&config) {

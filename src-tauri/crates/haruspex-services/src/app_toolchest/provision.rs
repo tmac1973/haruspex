@@ -469,7 +469,14 @@ impl Operation {
         cancel: &CancellationToken,
     ) -> Result<String, Stop> {
         let (place, data) = (&self.place, &self.d.data_dir);
-        let path = credentials::save(place, data, &self.target_id, c).await?;
+        let access = credentials::save(
+            place,
+            data,
+            &self.target_id,
+            c,
+            self.d.connection()?.own_ca(),
+        )
+        .await?;
         let done = match &self.project {
             Project::New { parent, name } => {
                 git::clone_with_config(
@@ -477,14 +484,14 @@ impl Operation {
                     &c.git_url,
                     (parent, name),
                     credentials::REMOTE,
-                    &credentials::settings(&c.git_url, &path),
+                    &credentials::settings(&c.git_url, &access),
                     cancel,
                 )
                 .await
             }
             Project::Existing { root, .. } => {
                 match credentials::set_remote(place, root, &c.git_url, None).await {
-                    Ok(()) => credentials::configure(place, root, &c.git_url, &path)
+                    Ok(()) => credentials::configure(place, root, &c.git_url, &access)
                         .await
                         .map(|()| root.clone()),
                     Err(e) => Err(e),
@@ -562,6 +569,7 @@ impl Operation {
             live_url: status.and_then(|s| s.live_url),
             branch: branch.unwrap_or_else(|| MAIN.to_string()),
             created_at: chrono::Utc::now().to_rfc3339(),
+            toolchest_id: self.d.connection()?.toolchest_id().map(str::to_string),
         };
         self.d.scope()?.db.put_deploy_target(&target)?;
         Ok(target)

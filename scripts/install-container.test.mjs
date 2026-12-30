@@ -42,6 +42,7 @@ test("Docker with an AMD or Intel GPU writes the repository's compose.yaml", () 
 		.replace(/^\s+- apparmor=haruspex-container\n/m, '')
 		.replaceAll(':/var/lib/haruspex-server:z', ':/var/lib/haruspex-server')
 		.replaceAll(':/srv/haruspex:z', ':/srv/haruspex');
+	assert.doesNotMatch(compose, /extra_hosts/);
 	assert.equal(body(trimmed), body(readFileSync(join(packaging, 'compose.yaml'), 'utf8')));
 });
 
@@ -50,6 +51,17 @@ test('Podman swaps the sandbox options, and no GPU drops the devices', () => {
 	assert.match(compose, /- unmask=ALL/);
 	assert.doesNotMatch(compose, /seccomp=unconfined|devices:|group_add:/);
 	assert.doesNotMatch(env, /RENDER_GID/);
+});
+
+test('App Toolchest on this computer is found on the host under its own name', () => {
+	const { compose, env } = written(
+		...['--engine', 'podman', '--gpu', 'none'],
+		...['--app-toolchest', 'https://box.lan:8443/apps']
+	);
+	assert.match(compose, /extra_hosts:\n\s+- 'box\.lan:host-gateway'\n\s+ports:/);
+	assert.match(env, /^HARUSPEX_APP_TOOLCHEST=https:\/\/box\.lan:8443$/m);
+	for (const bad of ['http://localhost:8080', "https://a'b"])
+		assert.throws(() => written('--app-toolchest', bad));
 });
 
 test('its AppArmor profile is the repository one', () => {

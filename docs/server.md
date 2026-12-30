@@ -161,6 +161,10 @@ To upgrade, run it again with `--dir` and the same folder. It reads its
 answers back from `.env`, pulls the new image and restarts the container.
 The data and workspaces folders aren't touched.
 
+If App Toolchest runs on the same computer, the script asks for its address
+and checks afterwards that the container reaches it (see "App Toolchest on
+the same computer").
+
 The rest of this section is the same setup done by hand.
 
 It keeps everything in two folders. Mount both, or the next container
@@ -244,6 +248,51 @@ None of this needs `--privileged` or any capability. Without it the server
 still runs, but `run_python` and `run_command` refuse to run, and say
 which of these options to add. Chat, jobs, documents and the other tools
 work as before.
+
+### App Toolchest on the same computer
+
+Inside the container, `localhost` is the container, and this computer's own
+name is too, since `--hostname` gives it that name. So an App Toolchest
+running beside Haruspex on one computer needs two things.
+
+First, App Toolchest has to be in network mode, which gives it an address
+other than `localhost`. Its
+[network guide](https://tmac1973.github.io/app-toolchest/network) shows how.
+
+Second, the container has to look for that address on the host. Give it App
+Toolchest's host name, without the scheme or the port:
+
+```bash
+docker run … --add-host myserver.lan:host-gateway …
+```
+
+or, in `compose.yaml`:
+
+```yaml
+extra_hosts:
+  - 'myserver.lan:host-gateway'
+```
+
+Then check that something answers:
+
+```bash
+docker exec haruspex bash -c ': <>/dev/tcp/myserver.lan/8443' && echo reached
+```
+
+Under some versions of rootless Podman `host-gateway` is an address the
+container can't use. Podman's own name for the host works there. Print its
+address and put it in place of `host-gateway`:
+
+```bash
+podman exec haruspex getent ahostsv4 host.containers.internal
+```
+
+`install-container.sh` does all of this for you, including the fallback. If
+nothing gets through, look at the computer's firewall, which may keep
+containers away from App Toolchest's port.
+
+An App Toolchest on another computer needs none of this, as long as the
+container can look up its name.
 
 ### Pair the first browser, or add users
 

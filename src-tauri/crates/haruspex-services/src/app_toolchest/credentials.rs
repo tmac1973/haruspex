@@ -7,6 +7,9 @@
 //! (`tools::native::boundary`); a project in a WSL distro keeps it inside the
 //! distro, where that git can read it ([`WSL_DIR`], guarded the same way).
 //!
+//! A server whose certificate is signed by an authority of its own has that
+//! one beside the credential, and git is told to trust it for the app.
+//!
 //! The settings are for the app's own address alone, so the repository's
 //! other remotes keep the user's helpers, on the same host too.
 
@@ -27,7 +30,21 @@ pub(super) const WSL_SAVE: &str = r#"umask 077
 d=$HOME/$1
 mkdir -p -- "$d" && cat > "$d/$2.new" && mv -f -- "$d/$2.new" "$d/$2" && printf '%s' "$d/$2""#;
 
-pub(super) const WSL_REMOVE: &str = r#"rm -f -- "$HOME/$1/$2""#;
+pub(super) const WSL_REMOVE: &str = r#"rm -f -- "$HOME/$1/$2" "$HOME/$1/$2.pem""#;
+
+/// What git needs to reach an app: files, as git in the project's place
+/// spells them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    pub credential: String,
+    /// The server's own authority, when it has one.
+    pub certificate: Option<String>,
+}
+
+/// The file of target `id`'s certificate, beside its credential.
+fn certificate_of(id: &str) -> String {
+    format!("{id}.pem")
+}
 
 fn dir_in(data_dir: &Path) -> PathBuf {
     data_dir.join("app-toolchest").join("git")
@@ -83,7 +100,9 @@ fn line(c: &AppConnection) -> Result<String, String> {
 
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let new = path.with_extension("new");
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
     // Made anew, so its mode is the one asked for here.
     let _ = std::fs::remove_file(&new);
     let mut options = std::fs::OpenOptions::new();
@@ -97,22 +116,46 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&new, path)
 }
 
-/// Save the credential of target `id`; the file's path as git in `place`
-/// spells it.
+/// Save the credential of target `id`, and the certificate `ca` of a server
+/// with an authority of its own.
 pub async fn save(
     place: &Place,
     data_dir: &Path,
     id: &str,
     c: &AppConnection,
-) -> Result<String, String> {
+    ca: Option<&str>,
+) -> Result<Access, String> {
     hide_connection(c);
     let line = line(c)?;
+    let credential = write(place, data_dir, id, line).await?;
+    if matches!(place, Place::Wsl(_)) {
+        if let Err(e) = crate::secrets::set(&secret_key(id), &c.token).await {
+            log::warn!("[app-toolchest] a WSL project's token isn't kept for hiding: {e}");
+        }
+    }
+    let certificate = match ca {
+        Some(pem) => Some(write(place, data_dir, &certificate_of(id), pem.to_string()).await?),
+        None => {
+            // An earlier one isn't left to be trusted.
+            remove_files(place, data_dir, &certificate_of(id)).await?;
+            None
+        }
+    };
+    Ok(Access {
+        credential,
+        certificate,
+    })
+}
+
+/// Write `text` to the file `name` where `place` keeps these; its path as
+/// git there spells it.
+async fn write(place: &Place, data_dir: &Path, name: &str, text: String) -> Result<String, String> {
     match place {
         Place::Host => {
             let dir = dir_in(data_dir);
-            let path = dir.join(id);
+            let path = dir.join(name);
             std::fs::create_dir_all(&dir)
-                .and_then(|()| write_private(&path, &line))
+                .and_then(|()| write_private(&path, &text))
                 .map_err(|e| format!("Couldn't save the project's git access: {e}"))?;
             let path = path
                 .to_str()
@@ -127,13 +170,9 @@ pub async fn save(
         Place::Wsl(distro) => {
             let cmd = crate::command_run::wsl::wsl_exec(
                 distro,
-                &["sh", "-c", WSL_SAVE, "sh", WSL_DIR, id],
+                &["sh", "-c", WSL_SAVE, "sh", WSL_DIR, name],
             );
-            let path = feed(cmd, line).await?;
-            if let Err(e) = crate::secrets::set(&secret_key(id), &c.token).await {
-                log::warn!("[app-toolchest] a WSL project's token isn't kept for hiding: {e}");
-            }
-            Ok(path)
+            feed(cmd, text).await
         }
     }
 }
@@ -165,22 +204,36 @@ async fn feed(mut cmd: tokio::process::Command, text: String) -> Result<String, 
     Ok(path)
 }
 
-/// Delete the credential of target `id`. One that is gone is no error.
+/// Delete the credential of target `id`, and its certificate. One that is
+/// gone is no error.
 pub async fn remove(place: &Place, data_dir: &Path, id: &str) -> Result<(), String> {
+    let done = remove_files(place, data_dir, id).await;
+    if matches!(place, Place::Wsl(_)) {
+        let _ = crate::secrets::delete(&secret_key(id)).await;
+    }
+    done
+}
+
+/// Delete the file `id` and the certificate beside it, where there are any.
+async fn remove_files(place: &Place, data_dir: &Path, id: &str) -> Result<(), String> {
     match place {
-        Place::Host => match std::fs::remove_file(dir_in(data_dir).join(id)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(format!("Couldn't delete the project's git access: {e}"))
+        Place::Host => {
+            for name in [id.to_string(), certificate_of(id)] {
+                match std::fs::remove_file(dir_in(data_dir).join(name)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(format!("Couldn't delete the project's git access: {e}"));
+                    }
+                    _ => {}
+                }
             }
-            _ => Ok(()),
-        },
+            Ok(())
+        }
         Place::Wsl(distro) => {
             let args = ["sh", "-c", WSL_REMOVE, "sh", WSL_DIR, id];
             let done = crate::command_run::wsl::wsl_exec(distro, &args)
                 .status()
                 .await
                 .is_ok_and(|s| s.success());
-            let _ = crate::secrets::delete(&secret_key(id)).await;
             done.then_some(())
                 .ok_or_else(|| "Couldn't delete the project's git access in WSL.".to_string())
         }
@@ -228,16 +281,37 @@ fn helper(path: &str) -> String {
 
 /// The settings a repository needs for `git_url`, in order: the first clears
 /// the helpers the user has for every address.
-pub fn settings(git_url: &str, path: &str) -> [(String, String); 2] {
+pub fn settings(git_url: &str, access: &Access) -> Vec<(String, String)> {
     let key = helper_key(git_url);
-    [(key.clone(), String::new()), (key, helper(path))]
+    let mut all = vec![
+        (key.clone(), String::new()),
+        (key, helper(&access.credential)),
+    ];
+    if let Some(path) = &access.certificate {
+        let mut set = |name: &str, value: &str| {
+            all.push((format!("http.{git_url}.{name}"), value.to_string()));
+        };
+        set("sslCAInfo", path);
+        if cfg!(windows) {
+            // Windows' own TLS reads that file only when told to, and wants a
+            // revocation list, which such an authority has none of.
+            set("schannelUseSSLCAInfo", "true");
+            set("schannelCheckRevoke", "false");
+        }
+    }
+    all
 }
 
 /// Put [`settings`] in the repository at `dir`, replacing what an earlier
 /// one left.
-pub async fn configure(place: &Place, dir: &str, git_url: &str, path: &str) -> Result<(), String> {
+pub async fn configure(
+    place: &Place,
+    dir: &str,
+    git_url: &str,
+    access: &Access,
+) -> Result<(), String> {
     unconfigure(place, dir, git_url).await?;
-    for (key, value) in settings(git_url, path) {
+    for (key, value) in settings(git_url, access) {
         let args = ["config", "--local", "--add", &key, &value];
         git::run_ok(place, dir, &args, GIT_TIMEOUT, true).await?;
     }
@@ -246,13 +320,15 @@ pub async fn configure(place: &Place, dir: &str, git_url: &str, path: &str) -> R
 
 /// Take the settings for `git_url` out of the repository at `dir`.
 pub async fn unconfigure(place: &Place, dir: &str, git_url: &str) -> Result<(), String> {
-    let section = format!("credential.{git_url}");
-    let args = ["config", "--local", "--remove-section", &section];
-    let out = git::run(place, dir, &args, GIT_TIMEOUT, true).await?;
-    if out.ok || out.stderr.contains("no such section") {
-        return Ok(());
+    for section in ["credential", "http"] {
+        let section = format!("{section}.{git_url}");
+        let args = ["config", "--local", "--remove-section", &section];
+        let out = git::run(place, dir, &args, GIT_TIMEOUT, true).await?;
+        if !out.ok && !out.stderr.contains("no such section") {
+            return Err(out.stderr);
+        }
     }
-    Err(out.stderr)
+    Ok(())
 }
 
 /// `url` without a user or token in it.

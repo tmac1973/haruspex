@@ -4,6 +4,7 @@
 	 * it, and see how the connection stands.
 	 */
 	import { onMount } from 'svelte';
+	import AppToolchestCertificate from '#lib/components/settings/AppToolchestCertificate.svelte';
 	import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
 	import {
 		adoptAppToolchest,
@@ -19,6 +20,7 @@
 		isUnencrypted,
 		mayConnectAppToolchest,
 		signInAppToolchest,
+		trustNewCertificate,
 		type AppToolchestView
 	} from '#lib/stores/appToolchest.svelte.ts';
 	import { pasteMcpSignIn } from '#lib/stores/mcpBrowserSignIn.ts';
@@ -31,6 +33,7 @@
 	const LABELS: Record<AppToolchestView, string> = {
 		not_configured: 'Not connected',
 		offline: 'Offline',
+		certificate_changed: 'Certificate changed',
 		sign_in: 'Sign in needed',
 		too_old: 'Too old',
 		cannot_create: "Can't create apps",
@@ -52,6 +55,7 @@
 	let finding = 0;
 
 	const byHand = $derived(found ? handAddedFor(found.mcpUrl) : null);
+	const verb = $derived(found?.certificate ? 'Trust and connect' : byHand ? 'Use it' : 'Connect');
 
 	onMount(async () => {
 		if (!allowed) return;
@@ -93,6 +97,12 @@
 		}
 	}
 
+	/** Look at the address the server says it is set up for. */
+	function useOther(other: string): Promise<void> {
+		typed = other;
+		return find();
+	}
+
 	async function run(what: typeof busy, work: () => Promise<void>): Promise<void> {
 		error = null;
 		busy = what;
@@ -112,7 +122,7 @@
 		if (!answer) return Promise.resolve();
 		const existing = byHand;
 		return run('connecting', () =>
-			existing ? adoptAppToolchest(existing) : connectAppToolchest(answer)
+			existing ? adoptAppToolchest(existing, answer) : connectAppToolchest(answer)
 		);
 	}
 
@@ -152,6 +162,8 @@
 		{#if !connection.checking}
 			{#if connection.state === 'offline'}
 				<p class="help">{connection.detail ?? "It doesn't answer."}</p>
+			{:else if connection.state === 'certificate_changed' && connection.offered?.certificate}
+				<AppToolchestCertificate certificate={connection.offered.certificate} {address} />
 			{:else if connection.state === 'sign_in'}
 				<p class="help">Allow <strong>Create new apps</strong> on the page that opens.</p>
 			{:else if connection.state === 'too_old'}
@@ -182,6 +194,15 @@
 						onclick={() => void signIn()}
 					>
 						Sign in
+					</button>
+				{:else if connection.state === 'certificate_changed'}
+					<button
+						class="btn btn-small btn-primary"
+						title="Then reconnect each project that deploys to it."
+						disabled={busy !== null || connection.checking}
+						onclick={() => void run('connecting', trustNewCertificate)}
+					>
+						{busy === 'connecting' ? 'Connecting…' : 'Trust and connect'}
 					</button>
 				{:else if connection.state !== 'ready'}
 					<button
@@ -244,14 +265,31 @@
 			<p class="error" role="alert">
 				{#if isLoopback(found.otherAddress)}
 					This server accepts sign-ins only on its own computer, at {found.otherAddress}. From here
-					it needs an https address; see
+					it needs network access; see
+					<a href="{DOCS}/network" target="_blank" rel="noreferrer">its network guide</a>.
 				{:else}
-					This server is set up for {found.otherAddress}, so signing in works only there. Enter that
-					address, or see
+					This server is set up for {found.otherAddress}, so signing in works only there.
 				{/if}
-				<a href="{DOCS}/lan-access" target="_blank" rel="noreferrer">its LAN access guide</a>.
 			</p>
+			{#if !isLoopback(found.otherAddress)}
+				{@const other = found.otherAddress}
+				<div class="actions">
+					<button
+						class="btn btn-small"
+						disabled={busy !== null}
+						onclick={() => void useOther(other)}
+					>
+						Use this address
+					</button>
+				</div>
+			{/if}
 		{:else if found}
+			{#if found.certificate}
+				<AppToolchestCertificate
+					certificate={found.certificate}
+					address={new URL(found.mcpUrl).origin}
+				/>
+			{/if}
 			<div class="actions">
 				<span class="none" role="status">
 					{byHand
@@ -264,8 +302,13 @@
 					disabled={busy !== null}
 					onclick={() => void connect()}
 				>
-					{busy === 'connecting' ? 'Connecting…' : byHand ? 'Use it' : 'Connect'}
+					{busy === 'connecting' ? 'Connecting…' : verb}
 				</button>
+				{#if found.certificate}
+					<button class="btn btn-small" disabled={busy !== null} onclick={() => (found = null)}>
+						Cancel
+					</button>
+				{/if}
 			</div>
 		{:else if nothingYet}
 			<p class="help">Nothing answers there yet.</p>
