@@ -968,9 +968,9 @@ and so is `<folder>-worktrees` beside one, where Code puts a repository's
 worktrees. The file tools stay inside their turn's working folder and Python
 sees only its own, so that keeps the agent in them too. A job saved with
 another folder before doesn't run. Admins work in any folder a remote client
-may name, as before. Make sure the server's account can write
-`--workspaces`; a folder it can't make is logged, and that user then has
-only the folders you give them.
+may name, as before; their folder picker opens in their own. Make sure the
+server's account can write `--workspaces`; a folder it can't make is logged,
+and that user then has only the folders you give them.
 
 **The Shell tab.** An admin's terminal is the server's own account, as
 before. Anyone else's is what Settings → Users → Shell gives them

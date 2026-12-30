@@ -129,6 +129,15 @@ impl HaruspexCore {
         }
     }
 
+    /// `user_id`'s own folder on a server with users, when it is there
+    /// (`workspaces`).
+    pub fn own_folder(&self, user_id: Option<&str>) -> Result<Option<PathBuf>, String> {
+        match (&self.workspaces, user_id) {
+            (Some(workspaces), Some(id)) => workspaces.own_folder(&self.db, id),
+            _ => Ok(None),
+        }
+    }
+
     /// Whether Settings → Remote control → Allow remote shell access is on.
     pub fn remote_shell_allowed(&self) -> bool {
         crate::settings::get_section_value(&self.db, crate::settings::SettingsSection::Remote)
