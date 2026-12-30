@@ -45,6 +45,20 @@ RUN groupadd --system --gid 10001 haruspex \
     && install -d -o haruspex -g haruspex /var/lib/haruspex-server /srv/haruspex
 
 COPY --from=unpack /opt/haruspex-server /opt/haruspex-server
+
+# Sidecars built on a newer distribution than ${BASE} want a newer glibc, and
+# without this they would only fail when somebody uses them. The release's are
+# built on an older one.
+RUN newer="$(find /opt/haruspex-server -name node-modules -prune \
+        -o -type f \( -perm /111 -o -name '*.so*' \) -exec ldd {} + 2>&1 \
+        | grep 'version .* not found' | sort -u)"; \
+    if [ -n "$newer" ]; then \
+        echo "$newer" >&2; \
+        echo "These need newer libraries than the base image has. Pack the tarball with a" \
+            "release's sidecars, or build with a newer --base." >&2; \
+        exit 1; \
+    fi
+
 COPY entrypoint.sh /usr/local/bin/haruspex-entrypoint
 
 ENV HARUSPEX_DATA_DIR=/var/lib/haruspex-server \

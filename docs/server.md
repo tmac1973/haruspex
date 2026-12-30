@@ -412,6 +412,11 @@ To build the image yourself from a tarball:
 scripts/server-image.sh dist/haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz
 ```
 
+The build stops when a program in the tarball needs newer libraries than the
+image has. That happens when you built the sidecars on a distribution newer
+than Ubuntu 26.04, such as Arch. Pack the tarball with the sidecars of a
+release instead, or pass a newer Ubuntu with `--base`.
+
 ## Use your own inference server
 
 The server doesn't have to run the model. If you already have an inference
