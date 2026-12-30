@@ -194,6 +194,27 @@ docker run -d --name haruspex --restart unless-stopped \
 docker logs -f haruspex
 ```
 
+Other devices reach it only if the computer's firewall lets port 8788
+through. With firewalld (Fedora):
+
+```bash
+sudo firewall-cmd --permanent --add-port=8788/tcp && sudo firewall-cmd --reload
+```
+
+or with ufw (Ubuntu), `sudo ufw allow 8788/tcp`.
+
+Docker starts the container again after a reboot. Podman leaves that to a
+systemd unit, which is off at first. For rootless Podman, turn it on as the
+user who runs the container, and let that user's services run without a login:
+
+```bash
+systemctl --user enable podman-restart.service
+sudo loginctl enable-linger "$USER"
+```
+
+With rootful Podman it is `sudo systemctl enable podman-restart.service`.
+`install-container.sh` tells you when this is missing.
+
 `--hostname` gives the container this computer's name. The server's
 certificate covers its name, so without it each new container (each
 upgrade) makes a new certificate, and every browser warns again.
@@ -230,7 +251,12 @@ mount, PID and network namespaces. A container's defaults stop it two ways:
   own. `--security-opt systempaths=unconfined` (Docker) or
   `--security-opt unmask=ALL` (Podman) uncovers them.
 
-With Podman, then, `--security-opt unmask=ALL` is enough.
+With Podman, then, `--security-opt unmask=ALL` is enough on most hosts.
+
+On a host that enforces SELinux (Fedora, RHEL), an ordinary container may not
+mount anything, whatever the other options say. Add
+`--security-opt label=type:container_engine_t`, the type SELinux has for
+containers that run containers. The container stays confined by SELinux.
 
 On a host with AppArmor (Ubuntu, Debian), Docker's own profile refuses the
 sandbox's mounts too, and Ubuntu 23.10 and later refuse the namespaces. Load

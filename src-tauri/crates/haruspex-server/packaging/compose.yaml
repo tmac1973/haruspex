@@ -49,7 +49,8 @@ services:
       - '${VIDEO_GID:?set VIDEO_GID in .env (getent group video)}'
     # The sandbox for run_python and run_command. Under Podman, replace both
     # lines with `unmask=ALL`. On an AppArmor host, add
-    # `apparmor=haruspex-container` (see docs/server.md, "The sandbox").
+    # `apparmor=haruspex-container`, and on an SELinux host
+    # `label=type:container_engine_t` (see docs/server.md, "The sandbox").
     security_opt:
       - seccomp=unconfined
       - systempaths=unconfined
