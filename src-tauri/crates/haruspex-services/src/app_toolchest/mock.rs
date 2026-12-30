@@ -66,7 +66,7 @@ pub async fn connected(mock: Mock) -> (McpSupervisor, Running) {
 /// trusts `ca` for it.
 pub async fn connect(base: &str, ca: Option<&str>) -> Result<McpSupervisor, String> {
     let sup = McpSupervisor::new(None);
-    let config = HttpConfig::bearer(&format!("{base}/mcp"), None).own_ca(ca);
+    let config = HttpConfig::bearer(format!("{base}/mcp"), None).own_ca(ca);
     sup.connect_remote("at", &config, None, None, ProxyUse::Never)
         .await?;
     Ok(sup)

@@ -156,8 +156,13 @@ async fn changes_are_committed_and_reach_the_app() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_chosen_files_are_committed() {
+    // Names git would take for a pattern. Windows allows no `:` or `*`.
+    let pattern = match cfg!(windows) {
+        true => "[ab].txt",
+        false => ":(glob)*",
+    };
     for one in both().await {
-        for file in ["a.txt", "b.txt", ":(glob)*", "-c"] {
+        for file in ["a.txt", "b.txt", pattern, "-c"] {
             one.write(file, file);
         }
         assert!(git(&one.p.root, &["add", "b.txt"]).0);
@@ -165,8 +170,10 @@ async fn only_the_chosen_files_are_committed() {
             files: Some(files.iter().map(|f| f.to_string()).collect()),
             ..one.args("Some")
         };
-        one.ask(choose(&["a.txt", ":(glob)*", "-c"])).await.unwrap();
-        assert_eq!(one.files(), ["-c", ":(glob)*", "AGENTS.md", "a.txt"]);
+        one.ask(choose(&["a.txt", pattern, "-c"])).await.unwrap();
+        let mut committed = ["-c", pattern, "AGENTS.md", "a.txt"];
+        committed.sort_unstable();
+        assert_eq!(one.files(), committed);
         let status = git(&one.p.root, &["status", "--short"]).1;
         assert_eq!(status, "A  b.txt\n");
 

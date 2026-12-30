@@ -761,7 +761,7 @@ mod tests {
         assert!(!server_usable(&db, Some(&bob), &file, "at"));
 
         let whole = integrations["integrations"]["mcp"]["servers"][0].clone();
-        assert_eq!(seen(&ann), [whole.clone()]);
+        assert_eq!(seen(&ann), std::slice::from_ref(&whole));
         assert_eq!(servers_json_for(&db, None, &db.user()), [whole]);
         for user in [Some(ann.as_str()), None, Some("gone")] {
             assert_eq!(deploy_server(&db, user), None);

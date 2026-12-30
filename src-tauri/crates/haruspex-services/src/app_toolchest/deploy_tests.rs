@@ -122,7 +122,9 @@ impl Bench {
     }
 
     pub(super) fn projects(&self) -> PathBuf {
-        self.dir.path().join("projects").canonicalize().unwrap()
+        let folder = self.dir.path().join("projects").canonicalize().unwrap();
+        // Without Windows' `\\?\` prefix, as the app has a folder.
+        haruspex_core::file_util::strip_verbatim(&folder)
     }
 
     pub(super) fn args(&self, app: &str, name: &str) -> DeployProvisionArgs {
@@ -167,7 +169,7 @@ impl Bench {
         )
         .await
         .unwrap();
-        target.repo_dir = format!("{root}/.git");
+        target.repo_dir = targets::repo_dir(&place, &root).await.unwrap().unwrap();
         self.d.scopes.local().db.put_deploy_target(&target).unwrap();
         root
     }

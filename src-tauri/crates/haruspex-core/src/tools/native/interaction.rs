@@ -1097,13 +1097,14 @@ mod tests {
                 json!({ "command": "sqlite3 /app/data/haruspex.db .dump" }),
             )
             .await;
-            let asked = f.approver.asked.lock().unwrap();
-            assert_eq!(asked.len(), 1);
-            assert_eq!(
-                asked[0]["reasons"],
-                json!(["touches Haruspex's data directory"])
-            );
-            drop(asked);
+            {
+                let asked = f.approver.asked.lock().unwrap();
+                assert_eq!(asked.len(), 1);
+                assert_eq!(
+                    asked[0]["reasons"],
+                    json!(["touches Haruspex's data directory"])
+                );
+            }
 
             // Nor does it cover the passwords git has saved.
             run(&f, json!({ "command": "echo url=x | git credential fill" })).await;
