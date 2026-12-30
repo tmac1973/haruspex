@@ -582,6 +582,18 @@ pub fn run_helper_if_asked() {
     }
 }
 
+/// The test binary has a `main` of its own, so it becomes the helper before
+/// that: tests confine a command as the server does.
+#[cfg(all(test, target_os = "linux"))]
+#[used]
+#[link_section = ".init_array"]
+static HELPER_IN_TESTS: extern "C" fn() = {
+    extern "C" fn start() {
+        run_helper_if_asked();
+    }
+    start
+};
+
 /// The elevated run [`command_sandbox_grant_toolchains`] starts. For the
 /// toolchain capability: read on each folder named inside Program Files,
 /// and its own attributes on a drive's root or the profiles folder. Any

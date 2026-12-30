@@ -36,7 +36,8 @@ use super::staging;
 use crate::app_toolchest::existing;
 use crate::app_toolchest::provision;
 use crate::app_toolchest::publish;
-use crate::app_toolchest::targets::{self, Deploy};
+use crate::app_toolchest::targets::{self, Deploy, UserFolders};
+use crate::app_toolchest::{access, status_of_saved};
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
@@ -59,6 +60,10 @@ use haruspex_core::rpc_args::{parse, to_json};
 /// server keeps, and its folders.
 pub trait HostRpcEnv: Send + Sync + 'static {
     fn db(&self) -> &InstanceDb;
+    /// Where each user's own folder is, on a server with users.
+    fn workspaces(&self) -> Option<haruspex_core::workspaces::Workspaces> {
+        None
+    }
     /// Each user's tables, for a command that reads or keeps a caller's own.
     fn scopes(&self) -> &haruspex_core::scope::UserScopes;
     fn models(&self) -> &ModelManager;
@@ -788,12 +793,22 @@ fn not_wsl(distro: Option<&str>) -> Result<(), String> {
 }
 
 /// What the deploy commands run over, for `caller`.
+/// `access` decides what they may do.
 fn deploy(env: &dyn HostRpcEnv, caller: &HostRpcCaller) -> Result<Deploy, String> {
+    // An admin's device that doesn't administer the server: `access` goes by
+    // the person.
+    if own_caller(caller).is_some() && !access::is_held(env.db(), caller.user_id.as_deref())? {
+        return Err(ADMINS_ONLY.into());
+    }
     Ok(Deploy {
         scopes: env.scopes().clone(),
         mcp: env.mcp().clone(),
         data_dir: env.data_dir()?,
         user: caller.user_id.clone(),
+        folders: UserFolders {
+            workspaces: env.workspaces(),
+            hidden: vec![env.data_dir()?, env.cache_dir()?],
+        },
     })
 }
 
@@ -970,22 +985,9 @@ const INSTANCE_CHANGES: &[&str] = &[
     // The probe reaches addresses on the server's own network, and the
     // connection it is about is the admins'.
     "app_toolchest_probe",
-    "app_toolchest_status",
-    // Its apps are made, and their git access given, with that connection.
-    "deploy_target_get",
-    "deploy_templates",
-    "deploy_folder",
-    "deploy_repository_create",
-    "deploy_adopt",
-    "deploy_provision_start",
-    "deploy_provision_retry",
-    "deploy_provision_cancel",
-    "deploy_state",
-    "deploy_publish",
-    "deploy_publish_cancel",
-    "deploy_reconnect",
-    "deploy_target_forget",
 ];
+
+const ADMINS_ONLY: &str = "Only an admin can change this: it applies to everyone on this server.";
 
 /// Of [`INSTANCE_CHANGES`], the ones someone who isn't an admin runs on the
 /// remote servers they added for themselves (`mcp_rpc::save_own_servers`):
@@ -1049,7 +1051,7 @@ fn refused(cmd: &str, caller: &HostRpcCaller) -> Option<String> {
     (INSTANCE_CHANGES.contains(&cmd)
         && !OWN_SERVER_CHANGES.contains(&cmd)
         && own_caller(caller).is_some())
-    .then(|| "Only an admin can change this: it applies to everyone on this server.".to_string())
+    .then(|| ADMINS_ONLY.to_string())
 }
 
 /// The caller, when they are a server user who isn't an admin: one whose MCP
@@ -1065,7 +1067,7 @@ fn own_server_key(user: &str, key: &str) -> Option<Result<String, String>> {
     let rest = key.strip_prefix("mcp:")?;
     let (id, which) = rest.rsplit_once(':')?;
     Some(if which != crate::mcp::server_config::REMOTE_TOKEN_KEY {
-        Err("Only an admin can change this: it applies to everyone on this server.".into())
+        Err(ADMINS_ONLY.into())
     } else {
         mcp_rpc::check_id(id)
             .and_then(|()| crate::mcp::server_config::own_secret_key(Some(user), id, which))
@@ -1194,7 +1196,7 @@ async fn call(
             let mut a: existing::DeployFolderArgs = parse(args)?;
             a.folder = checked_folder(&caller)?;
             not_wsl(a.wsl_distro.as_deref())?;
-            to_json(existing::create_repository(&a).await?)
+            to_json(existing::create_repository(&deploy(e, &caller)?, &a).await?)
         }
         "deploy_adopt" => {
             let mut a: existing::DeployAdoptArgs = parse(args)?;
@@ -1226,8 +1228,7 @@ async fn call(
         }
         "deploy_publish_cancel" => {
             let a: provision::DeployOperationArgs = parse(args)?;
-            publish::cancel(&deploy(e, &caller)?, &a.id);
-            Ok(Value::Null)
+            to_json(publish::cancel(&deploy(e, &caller)?, &a.id)?)
         }
         "deploy_reconnect" => {
             let a: targets::DeploySessionArgs = parse(args)?;
@@ -1673,7 +1674,10 @@ async fn call(
         }
         "app_toolchest_status" => {
             let a: McpLogs = parse(args)?;
-            to_json(crate::app_toolchest::status_of_saved(db, e.mcp(), &a.id).await?)
+            to_json(match own_caller(&caller) {
+                Some(_) => access::status(&deploy(e, &caller)?).await?,
+                None => status_of_saved(db, e.mcp(), &a.id).await?,
+            })
         }
         "mcp_servers_save" => {
             let a: McpServers = parse(args)?;
@@ -2168,6 +2172,18 @@ mod tests {
         assert!(openrouter_key_saved(&db, "k-inference").unwrap());
         assert!(!openrouter_key_saved(&db, "k-toolchest").unwrap());
         assert!(!openrouter_key_saved(&db, "k-brave").unwrap());
+    }
+
+    /// Who may run each is tested command by command
+    /// (`app_toolchest::access_tests`).
+    #[test]
+    fn every_deploy_command_is_in_the_table_of_who_may_run_it() {
+        let mut sent: Vec<&str> = COMMANDS.iter().map(|(c, _)| *c).collect();
+        sent.retain(|c| c.starts_with("deploy_"));
+        let mut table = crate::app_toolchest::access_tests::COMMANDS.to_vec();
+        sent.sort_unstable();
+        table.sort_unstable();
+        assert_eq!(sent, table);
     }
 
     #[test]

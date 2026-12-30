@@ -206,9 +206,9 @@ async fn cancelling_stops_the_job() {
     }
     let twice = publish::publish(&s.b.d, s.args(&commit)).await;
     assert!(twice.unwrap_err().contains("already under way"));
-    publish::cancel(&s.b.d, "another");
+    publish::cancel(&s.b.d, "another").unwrap();
     assert_eq!(s.b.apps.called("job_cancel"), 0);
-    publish::cancel(&s.b.d, &id);
+    publish::cancel(&s.b.d, &id).unwrap();
     let ended = running.await.unwrap().unwrap();
     assert_eq!(ended.outcome, DeployOutcome::Cancelled);
     assert_eq!(s.b.apps.called("job_cancel"), 1);
@@ -225,7 +225,7 @@ async fn a_cancel_before_there_is_a_job_starts_none() {
     let (ended, ()) = tokio::join!(
         biased;
         publish::publish(&s.b.d, args),
-        async { publish::cancel(&s.b.d, &id) },
+        async { publish::cancel(&s.b.d, &id).unwrap() },
     );
     assert_eq!(ended.unwrap().outcome, DeployOutcome::Cancelled);
     assert_eq!(s.b.apps.called("app_promote"), 0);

@@ -8,4 +8,4 @@ export type UserPatch = { admin?: boolean, shell?: ShellAccess, workspaceRoots?:
 /**
  * An empty one clears it.
  */
-hostLogin?: string, };
+hostLogin?: string, mayDeploy?: boolean, };

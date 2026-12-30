@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use haruspex_core::db::types::CodeLocation;
 use haruspex_core::db::{DeployTarget, UserDb};
 use haruspex_core::scope::{UserScope, UserScopes};
+use haruspex_core::workspaces::Workspaces;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::access::{self, Standing};
 use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
 use super::provision::plainly;
@@ -17,6 +19,7 @@ use super::publish::{self, DeployProblem};
 use super::rules::is_commit;
 use super::types::AppConnection;
 use crate::code::git::{self, Place, GIT_TIMEOUT};
+use crate::command_sandbox::{with_worktrees, Confine};
 use crate::mcp::own_ca::same_origin;
 use crate::mcp::server_config::McpServerConfig;
 use crate::mcp::McpSupervisor;
@@ -45,6 +48,24 @@ pub struct Deploy {
     pub data_dir: PathBuf,
     /// The server user whose projects these are; none on the desktop.
     pub user: Option<String>,
+    pub folders: UserFolders,
+}
+
+/// What the sandbox shows of the disk to git at work on a server user's
+/// project. Empty where there are no users.
+#[derive(Clone, Default)]
+pub struct UserFolders {
+    /// Where each user's own folder is.
+    pub workspaces: Option<Workspaces>,
+    /// The server's own folders.
+    pub hidden: Vec<PathBuf>,
+}
+
+/// A project of any user's that deploys to an app.
+struct Sharing {
+    user: Option<String>,
+    db: UserDb,
+    target: DeployTarget,
 }
 
 /// A session of the caller's.
@@ -71,6 +92,39 @@ impl Deploy {
         self.scopes.get(self.user.as_deref())
     }
 
+    /// Where git runs for the caller's projects.
+    pub(super) fn place(&self, wsl_distro: Option<&str>) -> Result<Place, String> {
+        self.place_of(self.user.as_deref(), wsl_distro)
+    }
+
+    /// Where git runs for `user`'s projects, whoever asks. Read anew each
+    /// time: what they may reach can change.
+    fn place_of(&self, user: Option<&str>, wsl_distro: Option<&str>) -> Result<Place, String> {
+        let db = self.scopes.instance();
+        let user = match user {
+            Some(id) if access::is_held(db, user)? => id,
+            _ => return Ok(Place::new(wsl_distro.map(str::to_string))),
+        };
+        if wsl_distro.is_some() {
+            return Err("A project in WSL can't be deployed from a browser yet.".into());
+        }
+        let roots = match &self.folders.workspaces {
+            Some(workspaces) => workspaces.roots_for(db, user)?.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let there: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
+        if there.is_empty() {
+            return Err("None of your folders is there yet: ask an admin to make it.".into());
+        }
+        Ok(Place::Held(Box::new(Confine {
+            writable: with_worktrees(&there),
+            hidden: self.folders.hidden.clone(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            no_network: true,
+            ..Confine::default()
+        })))
+    }
+
     /// The App Toolchest connection.
     pub(super) fn connection(&self) -> Result<McpServerConfig, String> {
         super::saved_connection(self.scopes.instance())
@@ -94,22 +148,43 @@ impl Deploy {
         })
     }
 
+    /// The target of the repository `at` is in, whoever its app belongs to.
+    pub(super) async fn target_at(
+        &self,
+        at: &CodeLocation,
+    ) -> Result<Option<DeployTarget>, String> {
+        let place = self.place(at.wsl_distro.as_deref())?;
+        of_folder(&place, &self.scope()?.db, at).await
+    }
+
     /// The session's target, or why it has none.
-    pub(super) async fn required(&self, session_id: &str) -> Result<DeployTarget, String> {
+    async fn saved(&self, session_id: &str) -> Result<DeployTarget, String> {
+        access::may_deploy(self)?;
         let at = self.session(session_id)?;
-        of_folder(&self.scope()?.db, &at)
+        self.target_at(&at)
             .await?
             .ok_or_else(|| "This project doesn't deploy to App Toolchest.".to_string())
     }
 
+    /// The session's target, whose app the caller may use.
+    pub(super) async fn required(&self, session_id: &str) -> Result<DeployTarget, String> {
+        let target = self.saved(session_id).await?;
+        access::may_use(self, &target.app).await?;
+        Ok(target)
+    }
+
     /// Every user's targets for the app at `git_url`. They share the
     /// connection, so a token replaced for one is replaced for all.
-    fn sharing(&self, git_url: &str) -> Result<Vec<(UserDb, DeployTarget)>, String> {
+    fn sharing(&self, git_url: &str) -> Result<Vec<Sharing>, String> {
         let mut found = Vec::new();
         for scope in self.scopes.all() {
             for target in scope.db.deploy_targets()? {
                 if target.git_url == git_url {
-                    found.push((scope.db.clone(), target));
+                    found.push(Sharing {
+                        user: scope.user_id().map(str::to_string),
+                        db: scope.db.clone(),
+                        target,
+                    });
                 }
             }
         }
@@ -138,13 +213,17 @@ pub(super) async fn repo_dir(place: &Place, folder: &str) -> Result<Option<Strin
         .map(|(_, common, _)| place.canonical(&common)))
 }
 
-/// The target of the repository `at` is in.
-pub async fn of_folder(db: &UserDb, at: &CodeLocation) -> Result<Option<DeployTarget>, String> {
-    let place = Place::new(at.wsl_distro.clone());
+/// The target `db` has for the repository `at` is in, whose git runs at
+/// `place`.
+pub async fn of_folder(
+    place: &Place,
+    db: &UserDb,
+    at: &CodeLocation,
+) -> Result<Option<DeployTarget>, String> {
     if !place.available().await {
         return Ok(None);
     }
-    match repo_dir(&place, &at.root).await? {
+    match repo_dir(place, &at.root).await? {
         Some(dir) => db.deploy_target(&dir, at.wsl_distro.as_deref()),
         None => Ok(None),
     }
@@ -152,20 +231,27 @@ pub async fn of_folder(db: &UserDb, at: &CodeLocation) -> Result<Option<DeployTa
 
 /// The app the session's project deploys to.
 pub async fn get(d: &Deploy, session_id: &str) -> Result<Option<DeployTarget>, String> {
+    access::may_deploy(d)?;
     let at = d.session(session_id)?;
-    of_folder(&d.scope()?.db, &at).await
+    let Some(target) = d.target_at(&at).await? else {
+        return Ok(None);
+    };
+    Ok(match access::standing(d, &target.app).await? {
+        Standing::SomeoneElses => None,
+        _ => Some(target),
+    })
 }
 
 /// Put `connection` in place for `target`: its credential, its repository's
 /// settings and remote, and its row.
 async fn give(
     d: &Deploy,
-    db: &UserDb,
+    (user, db): (Option<&str>, &UserDb),
     target: &DeployTarget,
     server: &McpServerConfig,
     connection: &AppConnection,
 ) -> Result<DeployTarget, String> {
-    let place = Place::new(target.wsl_distro.clone());
+    let place = d.place_of(user, target.wsl_distro.as_deref())?;
     let (data, ca) = (&d.data_dir, server.own_ca());
     let access = credentials::save(&place, data, &target.id, connection, ca).await?;
     let (dir, now) = (&target.repo_dir, &connection.git_url);
@@ -205,6 +291,7 @@ async fn refusal(at: &AppToolchest<'_>, app: &str, e: ClientError) -> String {
 /// server may be another: it has another address, or another id. Without an
 /// id on both sides, the project must have one of the app's commits.
 async fn check_same_app(
+    d: &Deploy,
     at: &AppToolchest<'_>,
     server: &McpServerConfig,
     own: &DeployTarget,
@@ -233,7 +320,7 @@ async fn check_same_app(
     if let Ok(past) = at.app_promotions(app).await {
         commits.extend(past.promotions.into_iter().map(|p| p.commit));
     }
-    let place = Place::new(own.wsl_distro.clone());
+    let place = d.place(own.wsl_distro.as_deref())?;
     for commit in commits.iter().filter(|c| is_commit(c)) {
         let object = format!("{commit}^{{commit}}");
         let args = ["cat-file", "-e", &object];
@@ -251,32 +338,46 @@ async fn check_same_app(
 }
 
 /// A new token for `own`, which needn't be saved yet, and for every other
-/// project of its app. Called with [`CHANGING`] held.
+/// project of its app whose user may use it. Called with [`CHANGING`] held,
+/// for a caller who may use the app.
 pub(super) async fn renew(d: &Deploy, own: &DeployTarget) -> Result<DeployChanged, String> {
     let server = d.connection()?;
     let at = AppToolchest::new(&d.mcp, &server.id);
     // Before the token is replaced: on another server, the app of that name
     // is somebody else's.
-    check_same_app(&at, &server, own).await?;
+    check_same_app(d, &at, &server, own).await?;
     let connection = match at.app_connect(&own.app, true).await {
         Ok(connection) => connection,
         Err(e) => return Err(refusal(&at, &own.app, e).await),
     };
     credentials::hide_connection(&connection);
 
-    let mine = give(d, &d.scope()?.db, own, &server, &connection).await;
+    let caller = d.user.as_deref();
+    let held = access::is_held(d.scopes.instance(), caller)?;
+    let mine = give(d, (caller, &d.scope()?.db), own, &server, &connection).await;
     let mut missed = Vec::new();
-    for (db, target) in d.sharing(&own.git_url)? {
+    for Sharing { user, db, target } in d.sharing(&own.git_url)? {
         if target.id == own.id {
             continue;
         }
-        let given = give(d, &db, &target, &server, &connection).await;
+        let user = user.as_deref();
+        let given = match access::entitled(d, user, &target.app).await {
+            Ok(true) => give(d, (user, &db), &target, &server, &connection)
+                .await
+                .map(|_| ()),
+            // A project left over from before the app was another's.
+            Ok(false) => continue,
+            Err(e) => Err(e),
+        };
         if let Err(e) = given {
             log::warn!(
                 "[app-toolchest] a project missed its new token: {}",
                 scrub(&e)
             );
-            missed.push(target.repo_dir);
+            // Where others keep theirs is not for everyone.
+            if !held || user == caller {
+                missed.push(target.repo_dir);
+            }
         }
     }
     Ok(DeployChanged {
@@ -294,15 +395,20 @@ pub(super) async fn renew(d: &Deploy, own: &DeployTarget) -> Result<DeployChange
 /// does the project's code.
 pub async fn forget(d: &Deploy, session_id: &str) -> Result<DeployChanged, String> {
     let _one = CHANGING.lock().await;
-    let target = d.required(session_id).await?;
-    let place = Place::new(target.wsl_distro.clone());
-    let (dir, url) = (&target.repo_dir, &target.git_url);
-    credentials::remove_remote(&place, dir, url).await?;
-    credentials::unconfigure(&place, dir, url).await?;
-    credentials::remove(&place, &d.data_dir, &target.id).await?;
-    d.scope()?.db.delete_deploy_target(&target.id)?;
+    let target = d.saved(session_id).await?;
+    let standing = access::standing(d, &target.app).await?;
+    if matches!(standing, Standing::SomeoneElses) {
+        return Err(access::SOMEONE_ELSES.into());
+    }
+    untie(d, &target).await?;
     // Last, so that a server which is away doesn't keep the project tied.
-    let notice = d.revoke_unused(&target.app, url).await.err().map(|e| {
+    let revoked = match standing {
+        Standing::Theirs => d.revoke_unused(&target.app, &target.git_url).await,
+        Standing::NoAccess => Err(access::no_access(&target.app)),
+        Standing::Unknown(e) => Err(e.to_string()),
+        Standing::SomeoneElses => Ok(()),
+    };
+    let notice = revoked.err().map(|e| {
         log::warn!(
             "[app-toolchest] {}'s token wasn't revoked: {}",
             target.app,
@@ -314,6 +420,17 @@ pub async fn forget(d: &Deploy, session_id: &str) -> Result<DeployChanged, Strin
         target: None,
         notice,
     })
+}
+
+/// Take what the project of `target` has of App Toolchest away: its remote,
+/// its settings, its credential and its row.
+pub(super) async fn untie(d: &Deploy, target: &DeployTarget) -> Result<(), String> {
+    let place = d.place(target.wsl_distro.as_deref())?;
+    let (dir, url) = (&target.repo_dir, &target.git_url);
+    credentials::remove_remote(&place, dir, url).await?;
+    credentials::unconfigure(&place, dir, url).await?;
+    credentials::remove(&place, &d.data_dir, &target.id).await?;
+    d.scope()?.db.delete_deploy_target(&target.id)
 }
 
 /// At launch: keep every project's token out of logs and command output.

@@ -118,7 +118,9 @@ pub async fn locate_repo(place: &Place, dir: &str) -> Result<(String, String, St
 /// Is `path` a symlink (or a junction)? Never follows it.
 async fn is_link(place: &Place, path: &str) -> bool {
     match place {
-        Place::Host => std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()),
+        Place::Host | Place::Held(_) => {
+            std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+        }
         Place::Wsl(distro) => crate::command_run::wsl::wsl_exec(distro, &["test", "-L", path])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -133,6 +135,8 @@ async fn is_link(place: &Place, path: &str) -> bool {
 async fn make_link(place: &Place, target: &str, link: &str) -> Result<(), String> {
     match place {
         Place::Host => host_link(target, link),
+        // Written by the server's own account, a link could lead anywhere.
+        Place::Held(_) => Err("Subtasks don't link folders in the sandbox.".into()),
         Place::Wsl(distro) => {
             let out = crate::command_run::wsl::wsl_exec(distro, &["ln", "-s", "--", target, link])
                 .output()
@@ -174,6 +178,7 @@ pub async fn remove_link(place: &Place, path: &str) {
         return;
     }
     match place {
+        Place::Held(_) => {}
         // A junction or a directory symlink on Windows is removed as a folder.
         Place::Host => {
             if std::fs::remove_file(path).is_err() {

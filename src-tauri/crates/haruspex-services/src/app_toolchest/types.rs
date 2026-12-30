@@ -55,10 +55,27 @@ pub struct AppSummary {
     pub live_commit: Option<String>,
 }
 
+/// What `apps_lookup` knows of an app.
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppLookup {
+    /// `exists`; `no_access`: this connection may not use it; `gone`: no app
+    /// has that id; `unknown`: the request made none.
+    pub result: Word,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub status: Word,
+}
+
 /// A job a tool started: ask [`Job`] for how it goes.
 #[derive(Clone, Debug, Deserialize)]
 pub struct JobStarted {
     pub job_id: String,
+    /// The app it makes, when it makes one.
+    #[serde(default)]
+    pub app_id: Option<String>,
     #[serde(default)]
     pub status: Word,
 }

@@ -18,6 +18,7 @@ use haruspex_core::tools::deploy::{DeployCaller, DeployHost, DeployRule};
 use haruspex_core::tools::mcp::{McpToolInfo, McpToolPolicy};
 use serde_json::{json, Value};
 
+use super::access;
 use super::client::{text_of, AppToolchest};
 use super::credentials::without_user;
 use super::push::{self, Push, Pushes};
@@ -55,12 +56,19 @@ impl DeployRules {
         }
     }
 
+    /// The caller's tables. None for a server user who isn't an admin: no
+    /// agent of theirs has App Toolchest's tools.
     fn db(&self, caller: &DeployCaller) -> Option<UserDb> {
+        if access::is_held(self.scopes.instance(), caller.user_id.as_deref()).unwrap_or(true) {
+            return None;
+        }
         Some(self.scopes.get(caller.user_id.as_deref()).ok()?.db)
     }
 
     async fn target(&self, caller: &DeployCaller) -> Option<DeployTarget> {
-        let found = targets::of_folder(&self.db(caller)?, caller.at.as_ref()?).await;
+        let at = caller.at.as_ref()?;
+        let place = Place::new(at.wsl_distro.clone());
+        let found = targets::of_folder(&place, &self.db(caller)?, at).await;
         found.unwrap_or_else(|e| {
             log::warn!("[app-toolchest] a project's app can't be looked up: {e}");
             None
@@ -216,11 +224,11 @@ impl DeployRules {
                 let at = haruspex_core::db::types::CodeLocation {
                     wsl_distro: match place {
                         Place::Wsl(distro) => Some(distro.clone()),
-                        Place::Host => None,
+                        Place::Host | Place::Held(_) => None,
                     },
                     root: root.to_string(),
                 };
-                (targets::of_folder(db, &at).await.ok()??, false)
+                (targets::of_folder(place, db, &at).await.ok()??, false)
             }
         };
         if !self.shares_live_data(&target).await {
@@ -367,7 +375,7 @@ fn short(commit: &str) -> &str {
 fn is_absolute(place: &Place, dir: &str) -> bool {
     match place {
         Place::Wsl(_) => dir.starts_with('/'),
-        Place::Host => Path::new(dir).is_absolute(),
+        Place::Host | Place::Held(_) => Path::new(dir).is_absolute(),
     }
 }
 

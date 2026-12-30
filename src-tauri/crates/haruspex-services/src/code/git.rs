@@ -76,7 +76,14 @@ pub enum Place {
     Host,
     /// The git inside a WSL distro; paths are Linux paths.
     Wsl(String),
+    /// The host's git in the command sandbox, seeing only the folders of a
+    /// server user who isn't an admin. They control what is in those, and a
+    /// repository's own config names programs for git to run.
+    Held(Box<crate::command_sandbox::Confine>),
 }
+
+/// How the sandbox's helper exits when it couldn't start the program.
+const NOT_CONFINED: i32 = 125;
 
 impl Place {
     pub fn new(wsl_distro: Option<String>) -> Self {
@@ -112,7 +119,7 @@ impl Place {
         args: &[&str],
         write: bool,
         extra_env: &[String],
-    ) -> tokio::process::Command {
+    ) -> Result<tokio::process::Command, String> {
         let mut env = vec!["GIT_TERMINAL_PROMPT=0", "LC_ALL=C"];
         if !write {
             env.push("GIT_OPTIONAL_LOCKS=0");
@@ -124,8 +131,14 @@ impl Place {
     }
 
     /// `program args…` here — the user's own copy (git, gh) — with `env`
-    /// (`KEY=value`) set and its output piped.
-    pub fn program(&self, program: &str, args: &[&str], env: &[&str]) -> tokio::process::Command {
+    /// (`KEY=value`) set and its output piped. Fails only where the program
+    /// has to be confined and can't be.
+    pub fn program(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[&str],
+    ) -> Result<tokio::process::Command, String> {
         let mut cmd = match self {
             Place::Host => {
                 let mut c = tokio::process::Command::new(program);
@@ -147,17 +160,28 @@ impl Place {
                 argv.extend(args);
                 crate::command_run::wsl::wsl_exec(distro, &argv)
             }
+            // `env` again: the sandbox cuts its own environment down.
+            Place::Held(confine) => {
+                let mut c = tokio::process::Command::new("env");
+                c.args(env).arg(program).args(args);
+                let mut c = crate::command_sandbox::confined(c, confine)?;
+                // The server's own folder isn't there in the sandbox.
+                if let Some(folder) = confine.writable.first() {
+                    c.current_dir(folder);
+                }
+                c
+            }
         };
         cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        cmd
+        Ok(cmd)
     }
 
     /// The host path to stat `path` through: itself, or its distro share.
     pub fn host_path(&self, path: &str) -> PathBuf {
         match self {
-            Place::Host => PathBuf::from(path),
+            Place::Host | Place::Held(_) => PathBuf::from(path),
             Place::Wsl(distro) => crate::command_run::wsl::share_path(distro, path),
         }
     }
@@ -183,7 +207,9 @@ impl Place {
     /// a distro are absolute and resolved already, so those are kept as is.
     pub fn canonical(&self, path: &str) -> String {
         match self {
-            Place::Host => canonical(Path::new(path)).to_string_lossy().into_owned(),
+            Place::Host | Place::Held(_) => {
+                canonical(Path::new(path)).to_string_lossy().into_owned()
+            }
             Place::Wsl(_) => path.trim_end_matches('/').to_string(),
         }
     }
@@ -200,7 +226,9 @@ impl Place {
 
     pub fn join(&self, dir: &str, name: &str) -> String {
         match self {
-            Place::Host => Path::new(dir).join(name).to_string_lossy().into_owned(),
+            Place::Host | Place::Held(_) => {
+                Path::new(dir).join(name).to_string_lossy().into_owned()
+            }
             Place::Wsl(_) if name.is_empty() => dir.to_string(),
             Place::Wsl(_) => format!("{}/{name}", dir.trim_end_matches('/')),
         }
@@ -208,7 +236,7 @@ impl Place {
 
     pub fn parent(&self, path: &str) -> Option<String> {
         match self {
-            Place::Host => Path::new(path)
+            Place::Host | Place::Held(_) => Path::new(path)
                 .parent()
                 .map(|p| p.to_string_lossy().into_owned()),
             Place::Wsl(_) => {
@@ -221,7 +249,7 @@ impl Place {
 
     pub fn file_name(&self, path: &str) -> Option<String> {
         match self {
-            Place::Host => Path::new(path)
+            Place::Host | Place::Held(_) => Path::new(path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned()),
             Place::Wsl(_) => path
@@ -236,7 +264,7 @@ impl Place {
     /// `path` relative to `base`, `""` for `base` itself; None outside it.
     pub fn relative(&self, path: &str, base: &str) -> Option<String> {
         match self {
-            Place::Host => Path::new(path)
+            Place::Host | Place::Held(_) => Path::new(path)
                 .strip_prefix(base)
                 .ok()
                 .map(|p| p.to_string_lossy().into_owned()),
@@ -338,8 +366,20 @@ pub async fn run_raw(
     env: &[String],
     stdin: Option<&[u8]>,
 ) -> Result<RawOutput, String> {
+    let cmd = place.command(dir, args, write, env)?;
+    run_command(place, cmd, &format!("git {}", args[0]), timeout, stdin).await
+}
+
+/// Run `cmd`, which `place` made, feeding it `stdin` when given. `what`
+/// names it in an error.
+pub(crate) async fn run_command(
+    place: &Place,
+    mut cmd: tokio::process::Command,
+    what: &str,
+    timeout: Duration,
+    stdin: Option<&[u8]>,
+) -> Result<RawOutput, String> {
     use tokio::io::AsyncWriteExt;
-    let mut cmd = place.command(dir, args, write, env);
     cmd.stdin(if stdin.is_some() {
         Stdio::piped()
     } else {
@@ -366,12 +406,18 @@ pub async fn run_raw(
     };
     let out = tokio::time::timeout(timeout, work)
         .await
-        .map_err(|_| format!("git {} took too long and was stopped.", args[0]))?
-        .map_err(|e| format!("git {}: {e}", args[0]))?;
+        .map_err(|_| format!("{what} took too long and was stopped."))?
+        .map_err(|e| format!("{what}: {e}"))?;
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    // Not git's answer: taken for one, it would say "no repository here".
+    if matches!(place, Place::Held(_)) && out.status.code() == Some(NOT_CONFINED) {
+        log::warn!("[code] {what} couldn't be confined: {stderr}");
+        return Err("This server can't run git in its sandbox, which your projects need.".into());
+    }
     Ok(RawOutput {
         ok: out.status.success(),
         stdout: out.stdout,
-        stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        stderr,
     })
 }
 

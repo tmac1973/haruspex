@@ -764,6 +764,59 @@ mod tests {
         server.code_bg.stop_all().await;
     }
 
+    /// Deploying goes by the person, and a device of an admin's that doesn't
+    /// administer the server gets what it got before.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deploying_asks_who_the_caller_is() {
+        use haruspex_core::http_api::{HostRpc, HostRpcCaller};
+        let dir = tempfile::tempdir().unwrap();
+        let folders = host::Folders {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            resources: None,
+            web: None,
+            workspaces: dir.path().join("workspaces"),
+        };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        std::fs::create_dir_all(&folders.cache).unwrap();
+        let (server, _owner) = build(folders).await.unwrap();
+        let ann = server.db.create_user("ann", "h", true, 1).unwrap().id;
+        let bob = server.db.create_user("bob", "h", false, 2).unwrap().id;
+        let rpc =
+            haruspex_services::owner::host_rpc::EnvHostRpc(Arc::new(ServerHost(server.clone())));
+        let refusal = |cmd: &'static str, user: &str, admin: bool| {
+            let caller = HostRpcCaller {
+                user_id: Some(user.into()),
+                admin,
+                folder: None,
+            };
+            let args = serde_json::json!({ "id": "x", "url": "http://127.0.0.1:9" });
+            let answer = rpc.call(cmd, args, caller);
+            async move { answer.await.unwrap_err() }
+        };
+        let may_not = haruspex_services::app_toolchest::access::NOT_PERMITTED;
+        let not_connected = "Connect App Toolchest in Settings";
+        for cmd in ["deploy_templates", "app_toolchest_status"] {
+            assert_eq!(refusal(cmd, &bob, false).await, may_not);
+            assert!(refusal(cmd, &ann, false).await.starts_with("Only an admin"));
+        }
+        assert!(refusal("deploy_templates", &ann, true)
+            .await
+            .starts_with(not_connected));
+        let patch = haruspex_core::db::UserPatch {
+            may_deploy: Some(true),
+            ..Default::default()
+        };
+        server.db.update_user(&bob, &patch).unwrap();
+        for cmd in ["deploy_templates", "app_toolchest_status"] {
+            assert!(refusal(cmd, &bob, false).await.starts_with(not_connected));
+        }
+        // Looking for servers on the network stays the admins'.
+        let probe = refusal("app_toolchest_probe", &bob, false).await;
+        assert!(probe.starts_with("Only an admin"));
+        server.code_bg.stop_all().await;
+    }
+
     /// An administrator turns guest chat on and off, and the server stays
     /// on the network it was on: loopback here, as behind a reverse proxy.
     #[tokio::test(flavor = "multi_thread")]

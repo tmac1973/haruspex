@@ -13,11 +13,12 @@ use haruspex_core::inference::CancellationToken;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::access::{self, Standing};
 use super::client::{AppToolchest, ClientError};
 use super::credentials::scrub;
 use super::provision::{plainly, DeployOutcome};
 use super::rules::is_commit;
-use super::targets::{of_folder, Deploy};
+use super::targets::Deploy;
 use super::types::Job;
 use crate::code::git::{self, Place};
 use crate::sync_util::LockExt;
@@ -99,17 +100,24 @@ pub struct DeployPublished {
 
 /// The session's app and how it stands; none when its project has none.
 pub async fn state(d: &Deploy, session_id: &str) -> Result<Option<DeployState>, String> {
-    let db = d.scope()?.db;
+    access::may_deploy(d)?;
     // Most people have none: nothing to run git for.
-    if db.deploy_targets()?.is_empty() {
+    if d.scope()?.db.deploy_targets()?.is_empty() {
         return Ok(None);
     }
     let at = d.session(session_id)?;
-    let Some(target) = of_folder(&db, &at).await? else {
+    let Some(target) = d.target_at(&at).await? else {
         return Ok(None);
     };
+    let standing = tokio::time::timeout(STATUS_WAIT, access::standing(d, &target.app));
+    let standing = match standing.await {
+        Ok(standing) => standing?,
+        Err(_) => Standing::Unknown(ClientError::Offline("it took too long".into())),
+    };
+    // App Toolchest's own pages are its admins'.
+    let held = access::is_held(d.scopes.instance(), d.user.as_deref())?;
     let mut state = DeployState {
-        app_page: app_page(d, &target.app),
+        app_page: (!held).then(|| app_page(d, &target.app)).flatten(),
         target,
         problem: None,
         detail: None,
@@ -119,12 +127,29 @@ pub async fn state(d: &Deploy, session_id: &str) -> Result<Option<DeployState>, 
         unpushed: None,
         uncommitted: 0,
     };
-    let asked = ask(d, &mut state);
-    if tokio::time::timeout(STATUS_WAIT, asked).await.is_err() {
-        state.problem = Some(DeployProblem::Offline);
+    match standing {
+        Standing::SomeoneElses => return Ok(None),
+        Standing::NoAccess => state.problem = Some(DeployProblem::NoGrant),
+        Standing::Unknown(e) => state.problem = Some(problem_of(d, &e)),
+        Standing::Theirs => {
+            let asked = ask(d, &mut state);
+            if tokio::time::timeout(STATUS_WAIT, asked).await.is_err() {
+                state.problem = Some(DeployProblem::Offline);
+            }
+        }
     }
-    look(&at, &mut state).await;
+    look(&d.place(at.wsl_distro.as_deref())?, &at, &mut state).await;
     Ok(Some(state))
+}
+
+/// Why App Toolchest didn't say whose the app is.
+fn problem_of(d: &Deploy, e: &ClientError) -> DeployProblem {
+    match e {
+        _ if d.server().is_err() => DeployProblem::NotConnected,
+        ClientError::SignIn => DeployProblem::SignIn,
+        ClientError::Offline(_) => DeployProblem::Offline,
+        ClientError::Refused(_) | ClientError::Unreadable(_) => DeployProblem::Refused,
+    }
 }
 
 /// The app's page, at the address the connection has.
@@ -194,16 +219,12 @@ pub(super) async fn why(
 
 /// The project's side of `state`: what git knows of the commits, and the
 /// work that isn't in them.
-async fn look(at: &CodeLocation, state: &mut DeployState) {
-    let place = Place::new(at.wsl_distro.clone());
-    let say = |args: Vec<String>| {
-        let place = &place;
-        async move {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let out = git::run(place, &at.root, &args, GIT_WAIT, false).await;
-            let out = out.ok().filter(|out| out.ok)?;
-            Some(out.stdout.trim().to_string())
-        }
+async fn look(place: &Place, at: &CodeLocation, state: &mut DeployState) {
+    let say = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = git::run(place, &at.root, &args, GIT_WAIT, false).await;
+        let out = out.ok().filter(|out| out.ok)?;
+        Some(out.stdout.trim().to_string())
     };
     for commit in [&mut state.preview, &mut state.live].into_iter().flatten() {
         if is_commit(&commit.id) {
@@ -216,7 +237,7 @@ async fn look(at: &CodeLocation, state: &mut DeployState) {
         let args = ["rev-list", "--count", &range, "--"].map(String::from);
         state.unpushed = say(args.into()).await.and_then(|n| n.parse().ok());
     }
-    if let Ok(Some(st)) = git::status_in(&place, &at.root).await {
+    if let Ok(Some(st)) = git::status_in(place, &at.root).await {
         state.uncommitted = st.changed + st.untracked;
     }
 }
@@ -231,6 +252,7 @@ pub async fn publish(d: &Deploy, args: DeployPublishArgs) -> Result<DeployPublis
     if !is_commit(&args.commit) {
         return Err("Publishing needs a full commit id.".into());
     }
+    access::may_deploy(d)?;
     let key = (d.user.clone(), args.id.clone());
     let cancel = CancellationToken::new();
     {
@@ -322,9 +344,11 @@ async fn follow(
 }
 
 /// Stop publishing, whose own call then answers. The live site stays as it is.
-pub fn cancel(d: &Deploy, id: &str) {
+pub fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
+    access::may_deploy(d)?;
     let key = (d.user.clone(), id.to_string());
     if let Some(cancel) = RUNNING.lock_or_recover().get(&key) {
         cancel.cancel();
     }
+    Ok(())
 }

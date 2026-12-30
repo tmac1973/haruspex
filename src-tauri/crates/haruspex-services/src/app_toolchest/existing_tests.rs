@@ -124,8 +124,8 @@ async fn a_folder_without_git_gets_an_empty_repository_when_asked() {
         folder: root.clone(),
         wsl_distro: None,
     };
-    existing::create_repository(&args).await.unwrap();
-    existing::create_repository(&args).await.unwrap();
+    existing::create_repository(&b.d, &args).await.unwrap();
+    existing::create_repository(&b.d, &args).await.unwrap();
     let found = look(&b, &root).await;
     assert!(found.repository);
     assert_eq!(found.branch.as_deref(), Some("main"));

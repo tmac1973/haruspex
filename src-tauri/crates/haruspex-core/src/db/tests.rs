@@ -4866,6 +4866,37 @@ fn a_repository_has_one_deploy_target_in_each_place() {
     assert_eq!(left, ["c"]);
 }
 
+/// Schema 11 had targets, whose server had no id of its own, and users
+/// nobody had let deploy.
+#[test]
+fn a_version_11_database_keeps_its_targets_and_lets_no_one_new_deploy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("haruspex.db");
+    let snapshot = include_str!("schema/v11.sql");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    for table in ["deploy_targets", "users"] {
+        let start = format!("table {table}: ");
+        let sql = snapshot.lines().find_map(|l| l.strip_prefix(&start));
+        conn.execute_batch(sql.unwrap()).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO deploy_targets
+             (id, repo_dir, server_id, app, template, git_url, created_at)
+         VALUES ('t', '/p/.git', 'mcp-1', 'game', 'static', 'http://h/git/game.git', 'then');
+         INSERT INTO users (id, name, password_hash, created_at, password_changed_at)
+         VALUES ('u', 'bob', 'h', 1, 1);
+         PRAGMA user_version = 11;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let db = InstanceDb::open(&path).unwrap();
+    let target = db.user().deploy_target("/p/.git", None).unwrap().unwrap();
+    assert_eq!((target.app.as_str(), target.toolchest_id), ("game", None));
+    assert!(!db.get_user("u").unwrap().unwrap().may_deploy);
+    assert!(db.deploy_owners("srv-1").unwrap().is_empty());
+}
+
 // ── code_session_prs ────────────────────────────────────────────────────
 
 fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {

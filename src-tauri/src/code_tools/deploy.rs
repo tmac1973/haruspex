@@ -22,6 +22,7 @@ fn deploy(app: &AppHandle) -> Result<Deploy, String> {
         mcp: app.state::<McpSupervisor>().inner().clone(),
         data_dir: crate::app_paths::data_dir(app)?,
         user: None,
+        folders: Default::default(),
     })
 }
 
@@ -53,10 +54,12 @@ pub async fn deploy_folder(
 /// Make `folder` a git repository. Nothing is committed.
 #[tauri::command]
 pub async fn deploy_repository_create(
+    app: AppHandle,
     folder: String,
     wsl_distro: Option<String>,
 ) -> Result<(), String> {
-    existing::create_repository(&DeployFolderArgs { folder, wsl_distro }).await
+    let args = DeployFolderArgs { folder, wsl_distro };
+    existing::create_repository(&deploy(&app)?, &args).await
 }
 
 /// Deploy to the app the project's own `toolchest` remote goes to.
@@ -145,8 +148,7 @@ pub async fn deploy_publish(
 /// Stop publishing. The live site stays as it is.
 #[tauri::command]
 pub async fn deploy_publish_cancel(app: AppHandle, id: String) -> Result<(), String> {
-    publish::cancel(&deploy(&app)?, &id);
-    Ok(())
+    publish::cancel(&deploy(&app)?, &id)
 }
 
 /// New git access for the session's project; the old token is revoked.

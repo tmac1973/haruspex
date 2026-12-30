@@ -18,11 +18,13 @@ use haruspex_core::services::host_folders::check_folder_name;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::access;
 use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
 use super::existing;
-use super::targets::{of_folder, repo_dir, Deploy};
-use super::types::{AppConnection, Job, Template};
+use super::sandboxed_git;
+use super::targets::{repo_dir, Deploy, CHANGING};
+use super::types::{AppConnection, Job, JobStarted, Template};
 use crate::code::git::{self, Place};
 use crate::sync_util::LockExt;
 
@@ -31,6 +33,11 @@ const MAIN: &str = "main";
 
 /// How long a stopped creation may take to wind down on the server.
 const CANCEL_WAIT: Duration = Duration::from_secs(60);
+
+/// Between two looks at an app that is being set up.
+const APP_PAUSE: Duration = Duration::from_secs(2);
+
+const COULDNT_SET_UP: &str = "App Toolchest couldn't set the app up.";
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[ts(export)]
@@ -116,6 +123,11 @@ enum Project {
 struct Progress {
     next: DeployStep,
     job_id: Option<String>,
+    /// The request that asked for the app, when its user is held to apps of
+    /// their own (`access`).
+    request: Option<String>,
+    /// The app's id, once `request` is known to have made it.
+    app_id: Option<String>,
     app_made: bool,
     connection: Option<AppConnection>,
     /// The project's folder, once it has the app.
@@ -127,7 +139,6 @@ struct Operation {
     id: String,
     app: String,
     template: String,
-    place: Place,
     wsl_distro: Option<String>,
     project: Project,
     /// The target's id, which names its credential.
@@ -180,6 +191,7 @@ fn operation(d: &Deploy, id: &str) -> Result<Arc<Operation>, String> {
 
 /// The kinds of app the connected server offers, in its order.
 pub async fn templates(d: &Deploy) -> Result<Vec<DeployTemplate>, String> {
+    access::may_deploy(d)?;
     let server = d.server()?;
     let list = AppToolchest::new(&d.mcp, &server).templates_list().await;
     let list = list.map_err(|e| scrub(&plainly(e)))?;
@@ -198,6 +210,7 @@ pub async fn templates(d: &Deploy) -> Result<Vec<DeployTemplate>, String> {
 
 /// Make the app `args` asks for, until it is done, fails or is stopped.
 pub async fn start(d: &Deploy, args: DeployProvisionArgs) -> Result<DeployProvisioned, String> {
+    access::may_deploy(d)?;
     let op = Arc::new(prepare(d, args).await?);
     {
         let mut all = OPERATIONS.lock_or_recover();
@@ -212,12 +225,14 @@ pub async fn start(d: &Deploy, args: DeployProvisionArgs) -> Result<DeployProvis
 
 /// Go on with a failed or stopped operation, after its last finished step.
 pub async fn retry(d: &Deploy, id: &str) -> Result<DeployProvisioned, String> {
+    access::may_deploy(d)?;
     run(operation(d, id)?).await
 }
 
 /// Stop an operation, whose own call then answers. One that isn't running is
 /// given up: there is no retry after this.
 pub async fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
+    access::may_deploy(d)?;
     let Ok(op) = operation(d, id) else {
         return Ok(());
     };
@@ -231,7 +246,11 @@ pub async fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
     op.undo(&progress).await;
     if let Some(c) = &progress.connection {
         // Nobody has the token any more.
-        if let Err(e) = d.revoke_unused(&c.app, &c.git_url).await {
+        let revoked = match access::may_use(d, &c.app).await {
+            Ok(()) => d.revoke_unused(&c.app, &c.git_url).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = revoked {
             log::warn!(
                 "[app-toolchest] an unused token wasn't revoked: {}",
                 scrub(&e)
@@ -247,7 +266,7 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
         return Err("Name the app and its template.".into());
     }
     d.server()?;
-    let (place, at) = existing::locate(&args.folder, args.wsl_distro.as_deref()).await?;
+    let (place, at) = existing::locate(d, &args.folder, args.wsl_distro.as_deref()).await?;
     let folder = at.root.clone();
     let project = match &args.name {
         Some(name) => {
@@ -264,8 +283,9 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
             if repo_dir(&place, &folder).await?.is_none() {
                 return Err("This project has no git repository.".into());
             }
-            if let Some(t) = of_folder(&d.scope()?.db, &at).await? {
-                return Err(format!("This project already deploys to {}.", t.app));
+            {
+                let _one = CHANGING.lock().await;
+                existing::no_target(d, &at).await?;
             }
             existing::no_remote(&place, &folder).await?;
             let branch = existing::branch(&place, &folder, args.branch.as_deref()).await?;
@@ -280,13 +300,14 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
         id: args.id,
         app: args.app.trim().to_string(),
         template: args.template,
-        place,
         wsl_distro: at.wsl_distro,
         project,
         target_id: uuid::Uuid::new_v4().to_string(),
         progress: tokio::sync::Mutex::new(Progress {
             next: DeployStep::Create,
             job_id: None,
+            request: None,
+            app_id: None,
             app_made: false,
             connection: None,
             root: None,
@@ -351,6 +372,11 @@ impl Operation {
         }
     }
 
+    /// Where the project's git runs.
+    fn place(&self) -> Result<Place, String> {
+        self.d.place(self.wsl_distro.as_deref())
+    }
+
     async fn steps(
         &self,
         p: &mut Progress,
@@ -366,11 +392,17 @@ impl Operation {
                 return Err(Stop::Cancelled);
             }
             self.report(p.next, None);
+            // Each time: a permission can be withdrawn meanwhile.
+            let held = access::held(&self.d)?;
+            if !matches!(p.next, DeployStep::Create | DeployStep::Wait) {
+                access::may_use(&self.d, &self.app).await?;
+            }
             p.next = match p.next {
                 DeployStep::Create => {
-                    let empty = matches!(self.project, Project::Existing { .. });
-                    let started = at.apps_create(&self.app, &self.template, empty).await?;
-                    p.job_id = Some(started.job_id);
+                    match held {
+                        Some(user) => self.create_owned(&at, p, user).await?,
+                        None => p.job_id = Some(self.create(&at, None).await?.job_id),
+                    }
                     DeployStep::Wait
                 }
                 DeployStep::Wait => {
@@ -393,6 +425,101 @@ impl Operation {
         }
     }
 
+    async fn create(
+        &self,
+        at: &AppToolchest<'_>,
+        request: Option<&str>,
+    ) -> Result<JobStarted, ClientError> {
+        let empty = matches!(self.project, Project::Existing { .. });
+        at.apps_create(&self.app, &self.template, empty, request)
+            .await
+    }
+
+    /// Ask for an app that will be `user`'s, whose place among theirs is
+    /// kept first. It is known by the request that made it: one that has its
+    /// name may be anybody's.
+    async fn create_owned(
+        &self,
+        at: &AppToolchest<'_>,
+        p: &mut Progress,
+        user: &str,
+    ) -> Result<(), Stop> {
+        // The last answer never came: that request may have made it.
+        if let Some(request) = &p.request {
+            p.app_id = access::settle(&self.d, at, request).await?;
+            if p.app_id.is_some() {
+                return Ok(());
+            }
+            p.request = None;
+        }
+        access::ready(&self.d).await?;
+        let claim = access::claim(&self.d, user, &self.app).await?;
+        let failed = match self.create(at, Some(&claim.0)).await {
+            Ok(JobStarted {
+                app_id: Some(id),
+                job_id,
+                ..
+            }) => {
+                // First, so that a retry finds the app if this isn't saved.
+                p.request = Some(claim.0.clone());
+                access::own(&self.d, &claim.0, &id)?;
+                p.app_id = Some(id);
+                p.job_id = Some(job_id);
+                return Ok(());
+            }
+            Ok(_) => ClientError::Unreadable("apps_create"),
+            Err(e @ (ClientError::Refused(_) | ClientError::SignIn)) => {
+                access::refused(&self.d, &claim)?;
+                return Err(e.into());
+            }
+            Err(e) => e,
+        };
+        p.request = Some(claim.0.clone());
+        match access::settle(&self.d, at, &claim.0).await {
+            Ok(Some(id)) => {
+                p.app_id = Some(id);
+                Ok(())
+            }
+            Ok(None) => {
+                p.request = None;
+                Err(failed.into())
+            }
+            // Its place stays kept until somebody knows.
+            Err(_) => Err(failed.into()),
+        }
+    }
+
+    /// Wait for an app whose job nobody knows, by its own state.
+    async fn wait_for_app(
+        &self,
+        at: &AppToolchest<'_>,
+        p: &mut Progress,
+        app_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), Stop> {
+        loop {
+            let found = at.lookup_app(app_id).await?;
+            match found.result.as_str() {
+                "gone" => {
+                    self.start_over(at, p).await;
+                    return Err(Stop::Failed(COULDNT_SET_UP.into()));
+                }
+                "no_access" => return Err(Stop::Failed(access::no_access(&self.app))),
+                _ => {}
+            }
+            p.app_made = true;
+            match found.status.as_str() {
+                "creating" => {}
+                "error" => return Err(Stop::Failed(COULDNT_SET_UP.into())),
+                _ => return Ok(()),
+            }
+            tokio::select! {
+                () = tokio::time::sleep(APP_PAUSE) => {}
+                () = cancel.cancelled() => return Err(Stop::Cancelled),
+            }
+        }
+    }
+
     /// Wait for the app to be set up. One that wasn't is gone from the
     /// server, so the next run asks for it again.
     async fn wait(
@@ -401,7 +528,11 @@ impl Operation {
         p: &mut Progress,
         cancel: &CancellationToken,
     ) -> Result<(), Stop> {
-        let job_id = p.job_id.clone().unwrap_or_default();
+        let job_id = match (&p.job_id, p.app_id.clone()) {
+            (Some(job), _) => job.clone(),
+            (None, Some(app)) => return self.wait_for_app(at, p, &app, cancel).await,
+            (None, None) => String::new(),
+        };
         let mut said = None;
         let progress = |job: &Job| {
             if job.step != said {
@@ -433,7 +564,11 @@ impl Operation {
             Ok(job) => job,
             // The server doesn't know the job: there is nothing to go on with.
             Err(ClientError::Refused(why)) => {
-                self.start_over(p);
+                if let Some(app) = p.app_id.clone() {
+                    p.job_id = None;
+                    return self.wait_for_app(at, p, &app, cancel).await;
+                }
+                self.start_over(at, p).await;
                 return Err(Stop::Failed(why));
             }
             Err(e) => return Err(e.into()),
@@ -448,16 +583,19 @@ impl Operation {
             }
             return Ok(());
         }
-        self.start_over(p);
+        self.start_over(at, p).await;
         if stopped || job.status == "cancelled" {
             return Err(Stop::Cancelled);
         }
-        Err(Stop::Failed(job.error.unwrap_or_else(|| {
-            "App Toolchest couldn't set the app up.".to_string()
-        })))
+        Err(Stop::Failed(
+            job.error.unwrap_or_else(|| COULDNT_SET_UP.to_string()),
+        ))
     }
 
-    fn start_over(&self, p: &mut Progress) {
+    async fn start_over(&self, at: &AppToolchest<'_>, p: &mut Progress) {
+        if let (Some(request), Some(app)) = (p.request.take(), p.app_id.take()) {
+            access::gave_up(&self.d, at, &request, &app).await;
+        }
         p.job_id = None;
         p.next = DeployStep::Create;
     }
@@ -468,7 +606,7 @@ impl Operation {
         c: &AppConnection,
         cancel: &CancellationToken,
     ) -> Result<String, Stop> {
-        let (place, data) = (&self.place, &self.d.data_dir);
+        let (place, data) = (&self.place()?, &self.d.data_dir);
         let access = credentials::save(
             place,
             data,
@@ -478,6 +616,10 @@ impl Operation {
         )
         .await?;
         let done = match &self.project {
+            Project::New { parent, name } if matches!(place, Place::Held(_)) => {
+                let into = (parent.as_str(), name.as_str());
+                sandboxed_git::clone(place, data, &c.git_url, &access, into, cancel).await
+            }
             Project::New { parent, name } => {
                 git::clone_with_config(
                     place,
@@ -519,14 +661,19 @@ impl Operation {
         let (Some(root), Some(c)) = (&p.root, &p.connection) else {
             return;
         };
-        let (place, url) = (&self.place, &c.git_url);
+        let url = &c.git_url;
+        let place = &match self.place() {
+            Ok(place) => place,
+            Err(e) => return log::warn!("[app-toolchest] {root} was left as it is: {e}"),
+        };
         let undone = match &self.project {
             // A clone nobody has worked in: all of it is on the server.
             Project::New { .. } => match git::status_in(place, root).await {
-                Ok(Some(s)) if s.changed == 0 && s.untracked == 0 => {
-                    std::fs::remove_dir_all(place.host_path(root))
-                        .map_err(|e| format!("Couldn't delete {root}: {e}"))
-                }
+                Ok(Some(s)) if s.changed == 0 && s.untracked == 0 => match place {
+                    Place::Held(_) => sandboxed_git::remove(place, root).await,
+                    _ => std::fs::remove_dir_all(place.host_path(root))
+                        .map_err(|e| format!("Couldn't delete {root}: {e}")),
+                },
                 _ => Err(format!("{root} was left as it is")),
             },
             Project::Existing { .. } => match credentials::remove_remote(place, root, url).await {
@@ -548,7 +695,7 @@ impl Operation {
     ) -> Result<DeployTarget, Stop> {
         let connection = p.connection.as_ref().ok_or_else(no_connection)?;
         let root = p.root.as_deref().unwrap_or_default();
-        let dir = repo_dir(&self.place, root)
+        let dir = repo_dir(&self.place()?, root)
             .await?
             .ok_or_else(|| "The project's git repository is gone.".to_string())?;
         let branch = match &self.project {
