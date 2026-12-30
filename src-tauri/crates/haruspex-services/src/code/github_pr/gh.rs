@@ -62,7 +62,7 @@ impl GhRunner for PlaceRunner {
         let place = self.place.clone();
         Box::pin(async move {
             let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-            let mut cmd = place.program("gh", &argv, GH_ENV);
+            let mut cmd = place.program("gh", &argv, GH_ENV).map_err(PrError::Io)?;
             cmd.stdin(std::process::Stdio::null());
             let out = tokio::time::timeout(GH_TIMEOUT, cmd.output())
                 .await

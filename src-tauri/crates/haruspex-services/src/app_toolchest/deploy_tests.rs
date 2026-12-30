@@ -54,6 +54,7 @@ impl Bench {
             mcp,
             data_dir,
             user: None,
+            folders: Default::default(),
         };
         let bench = Self {
             dir,
@@ -411,8 +412,8 @@ async fn a_failed_clone_leaves_no_folder_and_no_credential() {
 }
 
 /// Make saving the project's app fail.
-fn fail_saving(b: &Bench) {
-    rusqlite::Connection::open(b.dir.path().join("test.db"))
+pub(super) fn fail_saving(db: &Path) {
+    rusqlite::Connection::open(db)
         .unwrap()
         .execute_batch(
             "CREATE TRIGGER no BEFORE INSERT ON deploy_targets
@@ -424,7 +425,7 @@ fn fail_saving(b: &Bench) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn giving_up_after_the_clone_leaves_no_folder_and_no_credential() {
     let b = Bench::new().await;
-    fail_saving(&b);
+    fail_saving(&b.dir.path().join("test.db"));
     for (name, worked_in) in [("game", false), ("tool", true)] {
         let failed = b.make(name, name).await;
         assert_eq!(failed.step, Some(DeployStep::Save), "{failed:?}");
@@ -444,7 +445,7 @@ async fn giving_up_after_the_clone_leaves_no_folder_and_no_credential() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn giving_up_on_a_project_that_is_there_only_takes_the_remote_away() {
     let b = Bench::new().await;
-    fail_saving(&b);
+    fail_saving(&b.dir.path().join("test.db"));
     let root = b.projects().join("mine");
     std::fs::create_dir(&root).unwrap();
     let dir = root.to_str().unwrap();

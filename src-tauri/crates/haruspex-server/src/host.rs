@@ -184,6 +184,9 @@ impl HostRpcEnv for ServerHost {
     fn scopes(&self) -> &haruspex_core::scope::UserScopes {
         &self.s().core.scopes
     }
+    fn workspaces(&self) -> Option<haruspex_core::workspaces::Workspaces> {
+        self.s().core.workspaces.clone()
+    }
     fn models(&self) -> &ModelManager {
         &self.s().models
     }

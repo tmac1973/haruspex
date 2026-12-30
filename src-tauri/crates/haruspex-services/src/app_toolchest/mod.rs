@@ -13,8 +13,13 @@
 //! question, and [`publish`] shows how it stands and puts it live.
 //!
 //! On a server with users, only an admin connects it, and it is never shared:
-//! its sign-in can create and publish apps.
+//! its sign-in can create and publish apps. Haruspex uses it for the others,
+//! each held to the apps that are theirs ([`access`]), and runs git in the
+//! sandbox for them ([`sandboxed_git`]).
 
+pub mod access;
+#[cfg(test)]
+pub(crate) mod access_tests;
 pub mod client;
 pub mod credentials;
 #[cfg(test)]
@@ -33,6 +38,7 @@ mod push;
 pub mod rules;
 #[cfg(test)]
 mod rules_tests;
+mod sandboxed_git;
 pub mod targets;
 #[cfg(test)]
 pub(crate) mod test_support;

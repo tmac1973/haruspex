@@ -8,11 +8,12 @@ use haruspex_core::db::DeployTarget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::access::{self, Standing};
 use super::client::AppToolchest;
 use super::credentials;
 use super::provision::plainly;
 use super::publish::{self, DeployProblem};
-use super::targets::{no_grant, of_folder, renew, repo_dir, Deploy, DeployChanged, CHANGING};
+use super::targets::{no_grant, renew, repo_dir, untie, Deploy, DeployChanged, CHANGING};
 use crate::code::git::{self, Place, GIT_TIMEOUT};
 use crate::code::project::{host_folder, INIT};
 use crate::command_run::wsl::resolve_location;
@@ -68,22 +69,24 @@ pub struct DeployFolder {
 
 /// Where a folder is, checked.
 pub(super) async fn locate(
+    d: &Deploy,
     folder: &str,
     wsl_distro: Option<&str>,
 ) -> Result<(Place, CodeLocation), String> {
     let mut at = resolve_location(wsl_distro, folder).await?;
-    let place = Place::new(at.wsl_distro.clone());
+    let place = d.place(at.wsl_distro.as_deref())?;
     if !place.available().await {
         return Err("Git isn't installed, and deploying to App Toolchest needs it.".into());
     }
-    if place == Place::Host {
+    if !matches!(place, Place::Wsl(_)) {
         at.root = host_folder(&at.root)?;
     }
     Ok((place, at))
 }
 
 pub async fn look(d: &Deploy, args: &DeployFolderArgs) -> Result<DeployFolder, String> {
-    let (place, at) = locate(&args.folder, args.wsl_distro.as_deref()).await?;
+    access::may_deploy(d)?;
+    let (place, at) = locate(d, &args.folder, args.wsl_distro.as_deref()).await?;
     let Some(status) = git::status_in(&place, &at.root).await? else {
         return Ok(DeployFolder {
             repository: false,
@@ -94,17 +97,31 @@ pub async fn look(d: &Deploy, args: &DeployFolderArgs) -> Result<DeployFolder, S
             branches: Vec::new(),
         });
     };
-    let target = of_folder(&d.scope()?.db, &at).await?;
-    let remote = match target {
+    let target = d.target_at(&at).await?;
+    let mut remote = match target {
         Some(_) => None,
         None => credentials::remote_url(&place, &at.root).await?,
-    };
+    }
+    .map(|url| DeployRemote {
+        app: app_at(d, &url),
+    });
+    if let Some(app) = remote.as_mut().and_then(|r| r.app.take()) {
+        // Whether there is an app they may not use isn't said.
+        if !matches!(access::standing(d, &app).await?, Standing::SomeoneElses) {
+            remote = Some(DeployRemote { app: Some(app) });
+        }
+    }
     Ok(DeployFolder {
         repository: true,
-        target,
-        remote: remote.map(|url| DeployRemote {
-            app: app_at(d, &url),
-        }),
+        target: match target {
+            Some(t) => match access::standing(d, &t.app).await? {
+                // Deploying the project again clears what is left of it.
+                Standing::SomeoneElses => None,
+                _ => Some(t),
+            },
+            None => None,
+        },
+        remote,
         branch: status.branch,
         default_branch: status.default_branch,
         branches: git::branches_in(&place, &at.root).await?,
@@ -112,8 +129,9 @@ pub async fn look(d: &Deploy, args: &DeployFolderArgs) -> Result<DeployFolder, S
 }
 
 /// Make `folder` a git repository, with nothing committed.
-pub async fn create_repository(args: &DeployFolderArgs) -> Result<(), String> {
-    let (place, at) = locate(&args.folder, args.wsl_distro.as_deref()).await?;
+pub async fn create_repository(d: &Deploy, args: &DeployFolderArgs) -> Result<(), String> {
+    access::may_deploy(d)?;
+    let (place, at) = locate(d, &args.folder, args.wsl_distro.as_deref()).await?;
     if repo_dir(&place, &at.root).await?.is_some() {
         return Ok(());
     }
@@ -158,6 +176,18 @@ pub(super) async fn branch(
     Ok(Some(asked.to_string()))
 }
 
+/// That the project at `at` deploys to no app yet. What is left of one that
+/// is no longer the caller's is taken away. Called with [`CHANGING`] held.
+pub(super) async fn no_target(d: &Deploy, at: &CodeLocation) -> Result<(), String> {
+    let Some(target) = d.target_at(at).await? else {
+        return Ok(());
+    };
+    match access::standing(d, &target.app).await? {
+        Standing::SomeoneElses => untie(d, &target).await,
+        _ => Err(format!("This project already deploys to {}.", target.app)),
+    }
+}
+
 /// That a remote stands in the way, said before anything is made.
 pub(super) async fn no_remote(place: &Place, root: &str) -> Result<(), String> {
     match credentials::remote_url(place, root).await? {
@@ -169,17 +199,17 @@ pub(super) async fn no_remote(place: &Place, root: &str) -> Result<(), String> {
 /// Deploy to the app the project's own `toolchest` remote goes to. Its
 /// address loses the token it may have, and Haruspex gets one of its own.
 pub async fn adopt(d: &Deploy, args: &DeployAdoptArgs) -> Result<DeployChanged, String> {
+    access::may_deploy(d)?;
     let _one = CHANGING.lock().await;
-    let (place, at) = locate(&args.folder, args.wsl_distro.as_deref()).await?;
+    let (place, at) = locate(d, &args.folder, args.wsl_distro.as_deref()).await?;
     let dir = repo_dir(&place, &at.root).await?.ok_or(NO_REPOSITORY)?;
-    if let Some(t) = of_folder(&d.scope()?.db, &at).await? {
-        return Err(format!("This project already deploys to {}.", t.app));
-    }
+    no_target(d, &at).await?;
     let url = credentials::remote_url(&place, &at.root)
         .await?
         .ok_or("This project has no App Toolchest remote any more.")?;
     credentials::hide_url(&url);
     let app = app_at(d, &url).ok_or(credentials::REMOTE_TAKEN)?;
+    access::may_use(d, &app).await?;
     let branch = branch(&place, &at.root, Some(&args.branch)).await?;
 
     // Before anything changes: whether the app is there for this connection.

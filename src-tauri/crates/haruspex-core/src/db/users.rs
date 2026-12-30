@@ -62,6 +62,10 @@ pub struct User {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_login: Option<String>,
+    /// Whether they may make and publish App Toolchest apps of their own.
+    /// An admin always may.
+    #[serde(default)]
+    pub may_deploy: bool,
     /// Unix seconds.
     #[ts(type = "number")]
     pub created_at: i64,
@@ -85,12 +89,16 @@ pub struct UserPatch {
     #[serde(default)]
     #[ts(optional)]
     pub host_login: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub may_deploy: Option<bool>,
 }
 
-const USER_COLUMNS: &str = "id, name, admin, shell, workspace_roots, created_at, host_login";
+const USER_COLUMNS: &str =
+    "id, name, admin, shell, workspace_roots, created_at, host_login, may_deploy";
 /// How many [`USER_COLUMNS`] there are: a query that selects more reads them
 /// from here on.
-const USER_COLUMN_COUNT: usize = 7;
+const USER_COLUMN_COUNT: usize = 8;
 
 fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     let roots: String = r.get(4)?;
@@ -101,6 +109,7 @@ fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         shell: ShellAccess::parse(&r.get::<_, String>(3)?),
         workspace_roots: serde_json::from_str(&roots).unwrap_or_default(),
         host_login: r.get(6)?,
+        may_deploy: r.get::<_, i64>(7)? != 0,
         created_at: r.get(5)?,
     })
 }
@@ -212,6 +221,7 @@ impl InstanceDb {
             shell: ShellAccess::Off,
             workspace_roots: Vec::new(),
             host_login: None,
+            may_deploy: false,
             created_at: now,
         };
         let conn = self.conn();
@@ -268,7 +278,8 @@ impl InstanceDb {
                     admin = COALESCE(?2, admin),
                     shell = COALESCE(?3, shell),
                     workspace_roots = COALESCE(?4, workspace_roots),
-                    host_login = CASE WHEN ?5 IS NULL THEN host_login ELSE NULLIF(?5, '') END
+                    host_login = CASE WHEN ?5 IS NULL THEN host_login ELSE NULLIF(?5, '') END,
+                    may_deploy = COALESCE(?6, may_deploy)
                  WHERE id = ?1",
                 params![
                     id,
@@ -278,7 +289,8 @@ impl InstanceDb {
                         .workspace_roots
                         .as_ref()
                         .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "[]".into())),
-                    patch.host_login.as_deref()
+                    patch.host_login.as_deref(),
+                    patch.may_deploy.map(i64::from)
                 ],
             )
             .map_err(|e| format!("User update failed: {e}"))?;
@@ -527,16 +539,18 @@ mod tests {
                     shell: Some(ShellAccess::Sandboxed),
                     workspace_roots: Some(vec!["/srv/a".into()]),
                     host_login: Some("bob".into()),
+                    may_deploy: Some(true),
                 },
             )
             .unwrap();
-        assert!(promoted.admin);
+        assert!(promoted.admin && promoted.may_deploy && !bob.may_deploy);
         assert_eq!(promoted.shell, ShellAccess::Sandboxed);
         assert_eq!(promoted.workspace_roots, vec!["/srv/a".to_string()]);
         assert_eq!(promoted.host_login.as_deref(), Some("bob"));
         // Left out, it stays; empty, it goes.
         let same = db.update_user(&bob.id, &UserPatch::default()).unwrap();
         assert_eq!(same.host_login.as_deref(), Some("bob"));
+        assert!(same.may_deploy);
         let cleared = db
             .update_user(
                 &bob.id,

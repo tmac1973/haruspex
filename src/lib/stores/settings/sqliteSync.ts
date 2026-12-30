@@ -179,6 +179,7 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	codeLastTemplate: 'code',
 	codeSidebarWidth: 'code',
 	codeSidebarOpen: 'code',
+	deployMaxAppsPerUser: 'code',
 	// shell
 	shellBinary: 'shell',
 	shellSelection: 'shell',

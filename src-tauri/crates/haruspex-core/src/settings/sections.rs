@@ -271,7 +271,8 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "codeLastDeploy"
         | "codeLastTemplate"
         | "codeSidebarWidth"
-        | "codeSidebarOpen" => SettingsSection::Code,
+        | "codeSidebarOpen"
+        | "deployMaxAppsPerUser" => SettingsSection::Code,
 
         // Shell tab
         "shellBinary"

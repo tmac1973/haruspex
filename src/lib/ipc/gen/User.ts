@@ -23,6 +23,11 @@ workspaceRoots: Array<string>,
  */
 hostLogin?: string, 
 /**
+ * Whether they may make and publish App Toolchest apps of their own.
+ * An admin always may.
+ */
+mayDeploy: boolean, 
+/**
  * Unix seconds.
  */
 createdAt: number, };

@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 
 use super::types::{
-    AppConnection, AppPromotions, AppStatus, AppSyncStatus, AppsList, Job, JobStarted,
+    AppConnection, AppLookup, AppPromotions, AppStatus, AppSyncStatus, AppsList, Job, JobStarted,
     TemplatesList,
 };
 use crate::mcp::types::McpCallOutcome;
@@ -83,18 +83,31 @@ impl<'a> AppToolchest<'a> {
     }
 
     /// Start making an app. `empty`: without starter code, for a project
-    /// that has its own.
+    /// that has its own. `request`: an id of Haruspex's own, which
+    /// [`Self::lookup_request`] finds the app by.
     pub async fn apps_create(
         &self,
         name: &str,
         template: &str,
         empty: bool,
+        request: Option<&str>,
     ) -> Result<JobStarted, ClientError> {
-        self.call(
-            "apps_create",
-            json!({"name": name, "template": template, "empty": empty}),
-        )
-        .await
+        let mut args = json!({"name": name, "template": template, "empty": empty});
+        if let Some(request) = request {
+            args["request_id"] = json!(request);
+        }
+        self.call("apps_create", args).await
+    }
+
+    /// The app that has `app_id`, whatever its name.
+    pub async fn lookup_app(&self, app_id: &str) -> Result<AppLookup, ClientError> {
+        self.call("apps_lookup", json!({"app_id": app_id})).await
+    }
+
+    /// The app that `request` made.
+    pub async fn lookup_request(&self, request: &str) -> Result<AppLookup, ClientError> {
+        self.call("apps_lookup", json!({"request_id": request}))
+            .await
     }
 
     /// A git address and token for `app`. `replace` revokes the ones this
@@ -241,7 +254,10 @@ mod tests {
     async fn a_job_is_waited_for_until_it_ends() {
         let (sup, _server) = connected(Mock::default()).await;
         let at = AppToolchest::new(&sup, "at");
-        let started = at.apps_create("notes", "static", false).await.unwrap();
+        let started = at
+            .apps_create("notes", "static", false, None)
+            .await
+            .unwrap();
         let mut steps = Vec::new();
         let job = at
             .wait_for_job(&started.job_id, |j| steps.push(j.status.clone()))

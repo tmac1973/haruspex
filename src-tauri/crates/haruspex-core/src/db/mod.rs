@@ -1049,6 +1049,20 @@ impl InstanceDb {
                 PRIMARY KEY (repo_dir, wsl_distro)
             );
 
+            -- Which server user owns which App Toolchest app
+            -- (deploy_owners::). server_id is the id App Toolchest gives
+            -- itself. No foreign key: an app outlives its user.
+            CREATE TABLE IF NOT EXISTS deploy_owners (
+                request_id TEXT PRIMARY KEY,
+                server_id TEXT NOT NULL,
+                app_id TEXT,
+                app TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (server_id, app_id)
+            );
+
             -- Background work a chat or Code session started (tasks::). No
             -- foreign key: an owner is a conversation or a Code session, and
             -- deleting one removes its tasks through the registry.
@@ -1552,6 +1566,8 @@ impl InstanceDb {
             // The id the App Toolchest an app is on gives itself; NULL for
             // one made before it was kept.
             "ALTER TABLE deploy_targets ADD COLUMN toolchest_id TEXT",
+            // Whether a user who isn't an admin may deploy to App Toolchest.
+            "ALTER TABLE users ADD COLUMN may_deploy INTEGER NOT NULL DEFAULT 0",
         ] {
             if let Err(e) = conn.execute(stmt, []) {
                 let msg = e.to_string();
@@ -1817,6 +1833,7 @@ mod code_notices;
 mod code_session_prs;
 pub mod code_sessions;
 mod conversations;
+mod deploy_owners;
 mod deploy_targets;
 mod email_requests;
 mod github_requests;
@@ -1854,6 +1871,7 @@ pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
 pub use code_sessions::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
 };
+pub use deploy_owners::DeployOwner;
 pub use deploy_targets::DeployTarget;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
 pub use github_requests::{

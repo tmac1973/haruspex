@@ -6,13 +6,14 @@
 use super::*;
 
 /// The instance's own tables: its settings, users and their sign-ins, the
-/// audit log, the search statistics, the cameras' events and the peers'
-/// lists.
+/// audit log, the search statistics, the cameras' events, the peers' lists,
+/// and who owns which App Toolchest app.
 pub const INSTANCE_TABLES: &[&str] = &[
     "app_settings",
     "audit_log",
     "camera_events",
     "camera_events_fts",
+    "deploy_owners",
     "peer_lists",
     "search_stats_daily",
     "search_stats_daily_globals",

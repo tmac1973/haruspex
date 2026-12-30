@@ -49,7 +49,7 @@ pub async fn create(args: &CodeProjectCreateArgs) -> Result<CodeProjectMade, Str
     let location = resolve_location(args.wsl_distro.as_deref(), &args.parent).await?;
     let place = Place::new(location.wsl_distro.clone());
     let parent = match &place {
-        Place::Host => host_folder(&location.root)?,
+        Place::Host | Place::Held(_) => host_folder(&location.root)?,
         Place::Wsl(_) => location.root,
     };
     let git = place.available().await;

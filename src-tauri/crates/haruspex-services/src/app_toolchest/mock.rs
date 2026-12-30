@@ -82,7 +82,14 @@ pub async fn serve(mock: Mock, authority: Option<&Authority>) -> (String, Runnin
         "/mcp",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
             let (mock, polls) = (mock.clone(), polls.clone());
-            async move { answer(&mock, &polls, &body) }
+            async move {
+                let answer = answer(&mock, &polls, &body);
+                let tool = body["params"]["name"].as_str().unwrap_or_default();
+                match &mock.apps {
+                    Some(apps) => apps.deliver(tool, answer).await,
+                    None => answer,
+                }
+            }
         }),
     );
     let app = app.fallback(move |req: axum::extract::Request| {
@@ -132,7 +139,7 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
             "serverInfo": {"name": "app-toolchest", "version": "0"}
         })),
         Some("tools/list") => {
-            let mut names = vec!["apps_list", "apps_create"];
+            let mut names = vec!["apps_list", "apps_create", "apps_lookup"];
             if mock.jobs {
                 names.push("job_status");
             }
@@ -228,6 +235,18 @@ pub struct Apps {
     tokens: Mutex<HashMap<String, Vec<String>>>,
     /// Tools that fail the next time they are called.
     fail: Mutex<Vec<&'static str>>,
+    /// Tools whose next answer gets lost, though they do their work.
+    lose: Mutex<Vec<&'static str>>,
+    /// The tool whose next answer waits for the permit.
+    delay: Mutex<Option<(&'static str, Arc<tokio::sync::Notify>)>>,
+    /// Each app's id, also while it is being made.
+    ids: Mutex<HashMap<String, String>>,
+    /// The id of the app each request made.
+    requests: Mutex<HashMap<String, String>>,
+    /// The apps this connection may not use.
+    pub no_access: Mutex<Vec<String>>,
+    /// Whether an app whose job fails stays, which is rare.
+    pub keep_failed: AtomicBool,
     /// The app whose job is still going, until it is cancelled.
     held: Mutex<Option<String>>,
     hold: AtomicBool,
@@ -253,6 +272,12 @@ impl Apps {
             base: Mutex::default(),
             tokens: Mutex::default(),
             fail: Mutex::default(),
+            lose: Mutex::default(),
+            delay: Mutex::default(),
+            ids: Mutex::default(),
+            requests: Mutex::default(),
+            no_access: Mutex::default(),
+            keep_failed: AtomicBool::new(false),
             held: Mutex::default(),
             hold: AtomicBool::new(false),
             fail_job: AtomicBool::new(false),
@@ -269,6 +294,70 @@ impl Apps {
 
     pub fn fail_next(&self, tool: &'static str) {
         self.fail.lock().unwrap().push(tool);
+    }
+
+    /// The next answer of `tool` gets lost.
+    pub fn lose_next(&self, tool: &'static str) {
+        self.lose.lock().unwrap().push(tool);
+    }
+
+    /// The next answer of `tool` comes once the result is notified.
+    pub fn delay_next(&self, tool: &'static str) -> Arc<tokio::sync::Notify> {
+        let go = Arc::new(tokio::sync::Notify::new());
+        *self.delay.lock().unwrap() = Some((tool, go.clone()));
+        go
+    }
+
+    async fn deliver(&self, tool: &str, answer: Response) -> Response {
+        let wait = {
+            let mut delay = self.delay.lock().unwrap();
+            match &*delay {
+                Some((name, _)) if *name == tool => delay.take(),
+                _ => None,
+            }
+        };
+        if let Some((_, go)) = wait {
+            go.notified().await;
+        }
+        let mut lose = self.lose.lock().unwrap();
+        match lose.iter().position(|t| *t == tool) {
+            Some(at) => {
+                lose.remove(at);
+                StatusCode::BAD_GATEWAY.into_response()
+            }
+            None => answer,
+        }
+    }
+
+    /// Delete `app`, as App Toolchest's own pages do.
+    pub fn delete(&self, app: &str) {
+        self.ids.lock().unwrap().remove(app);
+        self.tokens.lock().unwrap().remove(app);
+        let _ = std::fs::remove_dir_all(self.repo(app));
+    }
+
+    /// Finish the job that was held.
+    pub fn finish_held(&self) {
+        let app = self.held.lock().unwrap().take().unwrap();
+        self.make(&app, false);
+        self.job.lock().unwrap()["status"] = json!("succeeded");
+    }
+
+    /// `apps_lookup` for the app that has `id`.
+    fn found(&self, id: Option<&String>, none: &str) -> Value {
+        let ids = self.ids.lock().unwrap();
+        let app = ids.iter().find(|(_, i)| Some(*i) == id).map(|(app, _)| app);
+        let Some(app) = app else {
+            return json!({ "result": none });
+        };
+        if self.no_access.lock().unwrap().contains(app) {
+            return json!({"result": "no_access", "app_id": id});
+        }
+        let status = match self.held.lock().unwrap().as_ref() {
+            Some(held) if held == app => "creating",
+            _ => "running",
+        };
+        json!({"result": "exists", "app": app, "app_id": id, "status": status})
     }
 
     /// The next creation's job ends in an error.
@@ -376,10 +465,19 @@ impl Apps {
         Ok(match name {
             "apps_create" => {
                 let app = args["name"].as_str().unwrap().to_string();
-                if self.repo(&app).exists() {
+                if self.ids.lock().unwrap().contains_key(&app) {
                     return Err(format!("The name {app} is taken."));
                 }
+                let id = uuid::Uuid::new_v4().to_string();
+                self.ids.lock().unwrap().insert(app.clone(), id.clone());
+                if let Some(request) = args["request_id"].as_str() {
+                    let mut requests = self.requests.lock().unwrap();
+                    requests.insert(request.into(), id.clone());
+                }
                 *self.job.lock().unwrap() = if self.fail_job.swap(false, Ordering::SeqCst) {
+                    if !self.keep_failed.load(Ordering::SeqCst) {
+                        self.ids.lock().unwrap().remove(&app);
+                    }
                     ended("failed", json!("The build failed."))
                 } else if self.hold.swap(false, Ordering::SeqCst) {
                     *self.held.lock().unwrap() = Some(app);
@@ -388,11 +486,22 @@ impl Apps {
                     self.make(&app, args["empty"] == true);
                     ended("succeeded", Value::Null)
                 };
-                json!({"job_id": "j", "status": "queued"})
+                json!({"job_id": "j", "status": "queued", "app_id": id})
             }
+            "apps_lookup" => match args["request_id"].as_str() {
+                Some(request) => {
+                    let id = self.requests.lock().unwrap().get(request).cloned();
+                    self.found(id.as_ref(), "unknown")
+                }
+                None => self.found(args["app_id"].as_str().map(String::from).as_ref(), "gone"),
+            },
             "job_status" => self.job.lock().unwrap().clone(),
             "job_cancel" => {
-                self.held.lock().unwrap().take().ok_or("It ended.")?;
+                let app = self.held.lock().unwrap().take().ok_or("It ended.")?;
+                // A promotion's app is there, and stays.
+                if !self.repo(&app).exists() {
+                    self.ids.lock().unwrap().remove(&app);
+                }
                 *self.job.lock().unwrap() = ended("cancelled", Value::Null);
                 ended("running", Value::Null)
             }
@@ -440,6 +549,7 @@ impl Apps {
             "app_restart" => json!({"job_id": format!("job-{name}")}),
             "app_exec" | "app_backup" | "app_rollback" => json!({"ok": true}),
             "app_status" => json!({"app": app, "status": "running",
+                "app_id": self.ids.lock().unwrap().get(&app),
                 "backend": *self.backend.lock().unwrap(),
                 "split_data": *self.split.lock().unwrap(),
                 "liveCommit": *self.live.lock().unwrap(),

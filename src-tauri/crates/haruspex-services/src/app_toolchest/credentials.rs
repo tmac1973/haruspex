@@ -151,7 +151,7 @@ pub async fn save(
 /// git there spells it.
 async fn write(place: &Place, data_dir: &Path, name: &str, text: String) -> Result<String, String> {
     match place {
-        Place::Host => {
+        Place::Host | Place::Held(_) => {
             let dir = dir_in(data_dir);
             let path = dir.join(name);
             std::fs::create_dir_all(&dir)
@@ -217,7 +217,7 @@ pub async fn remove(place: &Place, data_dir: &Path, id: &str) -> Result<(), Stri
 /// Delete the file `id` and the certificate beside it, where there are any.
 async fn remove_files(place: &Place, data_dir: &Path, id: &str) -> Result<(), String> {
     match place {
-        Place::Host => {
+        Place::Host | Place::Held(_) => {
             for name in [id.to_string(), certificate_of(id)] {
                 match std::fs::remove_file(dir_in(data_dir).join(name)) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -303,7 +303,8 @@ pub fn settings(git_url: &str, access: &Access) -> Vec<(String, String)> {
 }
 
 /// Put [`settings`] in the repository at `dir`, replacing what an earlier
-/// one left.
+/// one left. A repository whose git runs in the sandbox gets none: the
+/// credential is out of its sight, and Haruspex reaches the app for it.
 pub async fn configure(
     place: &Place,
     dir: &str,
@@ -311,6 +312,9 @@ pub async fn configure(
     access: &Access,
 ) -> Result<(), String> {
     unconfigure(place, dir, git_url).await?;
+    if matches!(place, Place::Held(_)) {
+        return Ok(());
+    }
     for (key, value) in settings(git_url, access) {
         let args = ["config", "--local", "--add", &key, &value];
         git::run_ok(place, dir, &args, GIT_TIMEOUT, true).await?;
