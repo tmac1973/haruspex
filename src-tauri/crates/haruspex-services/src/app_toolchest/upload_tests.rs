@@ -13,7 +13,7 @@ use haruspex_core::tools::{ToolOutput, ToolRegistry};
 use serde_json::{json, Value};
 
 use super::access_tests::{People, Project};
-use super::deploy_tests::{git, Bench};
+use super::deploy_tests::{git, name_in, Bench};
 use super::mock::Apps;
 use super::provision::{self, DeployOutcome, DeployProvisionArgs};
 use super::rules::DeployRules;
@@ -34,6 +34,7 @@ struct One {
 async fn both() -> Vec<One> {
     let desk = Bench::new().await;
     let root = desk.make("game", "game").await.root.unwrap();
+    name_in(&root);
     let mut all = vec![One {
         apps: desk.apps.clone(),
         p: Project {
@@ -246,7 +247,10 @@ async fn a_new_repository_on_master_makes_its_first_commit() {
         assert_eq!(made.outcome, DeployOutcome::Done, "{made:?}");
         let session = match (&one.people, &one._desk) {
             (Some(people), _) => people.opened("bob", "fresh", &root).session,
-            (_, Some(desk)) => desk.session(&root),
+            (_, Some(desk)) => {
+                name_in(&root);
+                desk.session(&root)
+            }
             _ => unreachable!(),
         };
         let args = DeployPushArgs {

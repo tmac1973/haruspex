@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::access::{self, Standing, NOT_PERMITTED, SOMEONE_ELSES};
 use super::credentials;
-use super::deploy_tests::{fail_saving, git, Bench};
+use super::deploy_tests::{fail_saving, git, name_in, Bench};
 use super::existing::{self, DeployAdoptArgs, DeployFolderArgs};
 use super::provision::{self, DeployOutcome, DeployProvisionArgs, DeployProvisioned};
 use super::publish::{self, DeployProblem, DeployPublishArgs};
@@ -297,6 +297,7 @@ fn target_url(p: &Project) -> String {
 async fn the_desktop_an_admin_and_the_owner_may_run_every_command() {
     let desktop = Bench::new().await;
     let root = desktop.make("game", "game").await.root.unwrap();
+    name_in(&root);
     all_work(&Project {
         session: desktop.session(&root),
         d: desktop.d.clone(),
