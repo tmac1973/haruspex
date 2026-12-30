@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.3.6](https://github.com/tmac1973/haruspex/compare/v0.3.5...v0.3.6) (2026-12-30)
+
+
+### Features
+
+* **code:** connect to an App Toolchest with its own certificate ([#2198](https://github.com/tmac1973/haruspex/issues/2198)) ([207d673](https://github.com/tmac1973/haruspex/commit/207d673d2d34d8a25f34958c2b94ea06919bcc58))
+* **code:** create and deploy a new project to App Toolchest ([#2194](https://github.com/tmac1973/haruspex/issues/2194)) ([1f6248e](https://github.com/tmac1973/haruspex/commit/1f6248e9f2b56ba945c44480b362168c3b8ada57))
+* **code:** deploy an existing project to App Toolchest ([#2196](https://github.com/tmac1973/haruspex/issues/2196)) ([07e1518](https://github.com/tmac1973/haruspex/commit/07e15180dc16e9e28e5efd0ced3492ba565fedbb))
+* **code:** keep deploy targets and git access for App Toolchest projects ([#2192](https://github.com/tmac1973/haruspex/issues/2192)) ([dc94e1b](https://github.com/tmac1973/haruspex/commit/dc94e1b08fae15df99dfe58bfe2d92f60747c615))
+* **code:** let the agent use the preview freely and ask before publishing ([#2193](https://github.com/tmac1973/haruspex/issues/2193)) ([8a803f9](https://github.com/tmac1973/haruspex/commit/8a803f9ebc44f2eaeb7317dd1486dbf3b9c5a792))
+* **code:** push a project to its App Toolchest app without a shell ([#2201](https://github.com/tmac1973/haruspex/issues/2201)) ([c086478](https://github.com/tmac1973/haruspex/commit/c086478ce24895bb5e376abce06b1ad61c5423a6))
+* **code:** show the deploy target and publish from the session header ([#2195](https://github.com/tmac1973/haruspex/issues/2195)) ([eaeeadc](https://github.com/tmac1973/haruspex/commit/eaeeadc97914fd47effb1b5d38b7c48ed1d69219))
+* **code:** start a session in a new project by name ([#2190](https://github.com/tmac1973/haruspex/issues/2190)) ([8c98af3](https://github.com/tmac1973/haruspex/commit/8c98af3a9f54ae74bb2134d444cbf62d898f5392))
+* **mcp:** connect to an App Toolchest server from Settings ([#2191](https://github.com/tmac1973/haruspex/issues/2191)) ([d050692](https://github.com/tmac1973/haruspex/commit/d050692ba42c9b08a5ee7018d336db7d10383e19))
+* **server:** let admins choose who may deploy to App Toolchest ([#2203](https://github.com/tmac1973/haruspex/issues/2203)) ([1d880eb](https://github.com/tmac1973/haruspex/commit/1d880eb94207fa49181a2601de8b8d45dcf67898))
+* **server:** let permitted users' agents use App Toolchest for their own apps ([#2200](https://github.com/tmac1973/haruspex/issues/2200)) ([7a7697f](https://github.com/tmac1973/haruspex/commit/7a7697fa6af6dad0b8ddff5c24e4672c6c316d2a))
+* **server:** record who owns each App Toolchest app and who may deploy ([#2199](https://github.com/tmac1973/haruspex/issues/2199)) ([efa0970](https://github.com/tmac1973/haruspex/commit/efa097064d3051152643c41595591587b82138a5))
+* **site:** group the user guide's pages, with a contents page ([#2187](https://github.com/tmac1973/haruspex/issues/2187)) ([c512464](https://github.com/tmac1973/haruspex/commit/c5124640018d2812fcc455e5536b6acf00a83731))
+
+
+### Bug Fixes
+
+* **chat:** keep tool calls and the step limit prompt in view ([#2188](https://github.com/tmac1973/haruspex/issues/2188)) ([6506f32](https://github.com/tmac1973/haruspex/commit/6506f326fc9bbe2baa4ff15351dacbfb211554ad))
+* **code:** close two gaps in App Toolchest pushes, and test them on Windows and macOS ([#2210](https://github.com/tmac1973/haruspex/issues/2210)) ([c5cab0e](https://github.com/tmac1973/haruspex/commit/c5cab0ea0b3b94e0bc6c4679deb67b0c119920f6))
+* **code:** name what a push reaches, and allow projects in the home folder ([#2207](https://github.com/tmac1973/haruspex/issues/2207)) ([5f4ce7a](https://github.com/tmac1973/haruspex/commit/5f4ce7acaeff18cf36c45b82794361af4dccc30c))
+* **server:** let the sandbox work in a container where SELinux is enforced ([#2205](https://github.com/tmac1973/haruspex/issues/2205)) ([cab3e60](https://github.com/tmac1973/haruspex/commit/cab3e60db49882a185a4821e72ea040a24bd363d))
+* **server:** refuse to build an image whose sidecars can't start ([#2206](https://github.com/tmac1973/haruspex/issues/2206)) ([04e0c30](https://github.com/tmac1973/haruspex/commit/04e0c304bb370c53fa9fa2c8286a6152e78594ed))
+
+
+### Documentation
+
+* plan App Toolchest for server users ([#2197](https://github.com/tmac1973/haruspex/issues/2197)) ([f479c13](https://github.com/tmac1973/haruspex/commit/f479c1379a223974c7ced96ed2dc1eba7561853c))
+* plan new projects and App Toolchest deploys ([#2189](https://github.com/tmac1973/haruspex/issues/2189)) ([9b60455](https://github.com/tmac1973/haruspex/commit/9b6045598924597bc7132b7179cbea49d2b85b6a))
+* set up App Toolchest for the people on a server ([#2204](https://github.com/tmac1973/haruspex/issues/2204)) ([2584bcc](https://github.com/tmac1973/haruspex/commit/2584bcc11cf21f9ec5eb0f506df0a546d2ced73a))
+
 ## [0.3.5](https://github.com/tmac1973/haruspex/compare/v0.3.4...v0.3.5) (2026-12-27)
 
 
