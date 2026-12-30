@@ -2430,27 +2430,33 @@ fn blocked_reason(error: &str) -> String {
 /// [`blocked_reason`] for a system where AppArmor restricts user namespaces
 /// (`apparmor`), and Haruspex runs in a container (`container`).
 ///
-/// A container blocks the sandbox one of two ways: its seccomp profile
+/// A container blocks the sandbox one of three ways: its seccomp profile
 /// refuses the namespaces (Docker's default), or it hides parts of `/proc`,
-/// so the kernel won't mount a new one (Podman's and Docker's default). A
+/// so the kernel won't mount a new one (Podman's and Docker's default), or
+/// SELinux refuses every mount (Fedora, whatever the other options). A
 /// privileged container allows both, and distrobox and toolbox make theirs
 /// privileged.
 #[cfg(unix)]
 fn blocked_reason_on(error: &str, apparmor: bool, container: bool) -> String {
     const IN_CONTAINER: &str = "This system blocks the sandbox: Haruspex is running in a container that refuses user namespaces or hides parts of /proc. Start the container with --security-opt unmask=ALL (Podman), or seccomp=unconfined and systempaths=unconfined (Docker), or run Haruspex outside it.";
+    const IN_SELINUX: &str = "This system blocks the sandbox: SELinux keeps Haruspex's container from mounting anything. Start the container with --security-opt label=type:container_engine_t as well.";
     let denied = error.contains("Operation not permitted") || error.contains("Permission denied");
     if !denied {
         return error.to_string();
     }
+    // Where a refused user namespace shows: Ubuntu's AppArmor rule lets
+    // `unshare` through and refuses the first write after it (setgroups).
+    let mounting = !["make its namespaces", "turn off setgroups", "map its"]
+        .iter()
+        .any(|step| error.contains(step));
+    // SELinux answers so; a hidden /proc is "Operation not permitted".
+    if container && mounting && error.contains("Permission denied") {
+        return IN_SELINUX.to_string();
+    }
     if error.contains("mount its /proc") {
         return IN_CONTAINER.to_string();
     }
-    // Where a refused user namespace shows: Ubuntu's AppArmor rule lets
-    // `unshare` through and refuses the first write after it (setgroups).
-    let namespace_step = ["make its namespaces", "turn off setgroups", "map its"]
-        .iter()
-        .any(|step| error.contains(step));
-    if !namespace_step {
+    if mounting {
         return error.to_string();
     }
     if apparmor {
@@ -3195,6 +3201,13 @@ t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
         assert!(blocked_reason_on(ubuntu, true, false).contains("AppArmor"));
         assert_eq!(blocked_reason_on(ns, false, true), in_container);
         assert!(blocked_reason_on(ns, false, false).contains("doesn't allow unprivileged"));
+        // Fedora: the namespaces are made, and SELinux refuses every mount.
+        for step in ["mount its /proc", "hide a private folder"] {
+            let selinux =
+                format!("Network sandbox: couldn't {step}: Permission denied (os error 13)");
+            let said = blocked_reason_on(&selinux, false, true);
+            assert!(said.contains("label=type:container_engine_t"), "{said}");
+        }
         // Anything else is passed on as it is.
         let other = "Network sandbox: couldn't bring up loopback: Invalid argument (os error 22)";
         assert_eq!(blocked_reason_on(other, false, true), other);

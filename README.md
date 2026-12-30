@@ -192,7 +192,7 @@ docker run -d --name haruspex --restart unless-stopped \
   ghcr.io/tmac1973/haruspex-server:latest
 ```
 
-The security options let the Python and command sandbox work inside the container; without them the server still runs, but those two tools don't. NVIDIA GPUs, Podman and AppArmor hosts need a few changes.
+The security options let the Python and command sandbox work inside the container; without them the server still runs, but those two tools don't. NVIDIA GPUs, Podman, and hosts with AppArmor or SELinux need a few changes.
 
 **As a tarball** with a systemd unit, `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz` on the [Releases](https://github.com/tmac1973/haruspex/releases) page, for Ubuntu 24.04, Debian 13, Fedora 41 or newer:
 

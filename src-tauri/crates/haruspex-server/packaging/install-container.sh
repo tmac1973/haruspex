@@ -256,7 +256,8 @@ fi
 # On an AppArmor host the container needs our profile (see docs/server.md).
 apparmor=0
 if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then apparmor=1; fi
-# On an SELinux host a bind-mounted folder needs relabelling (:z).
+# On an SELinux host a bind-mounted folder needs relabelling (:z), and the
+# sandbox a type that may mount.
 selinux=0
 if [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" = 1 ]; then selinux=1; fi
 
@@ -343,6 +344,8 @@ EOF
         echo "      - systempaths=unconfined"
     fi
     [ "$apparmor" = 1 ] && echo "      - apparmor=haruspex-container"
+    # SELinux keeps ordinary containers from mounting anything themselves.
+    [ "$selinux" = 1 ] && echo "      - label=type:container_engine_t"
     cat <<'EOF'
     # Settings → Shell → Memory limit does nothing in a container.
     # mem_limit: 32g
@@ -489,6 +492,13 @@ if [ -n "$toolchest_host" ]; then
             "(\"App Toolchest on the same computer\")."
     fi
 fi
+# Commands and the git of people who aren't admins run in the sandbox.
+if ! why="$("$engine" exec haruspex /opt/haruspex-server/haruspex-server \
+    --haruspex-command-sandbox -- true 2>&1)"; then
+    warn "the sandbox doesn't work in the container, so commands and other people's projects won't:" \
+        "$why. See docs/server.md (\"The sandbox\")."
+fi
+
 # Docker restarts containers after a reboot by itself. Podman has a unit for it.
 if [ "$engine" = podman ] && command -v systemctl >/dev/null; then
     if [ "$rootless" = 1 ]; then

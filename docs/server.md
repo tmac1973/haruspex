@@ -251,7 +251,12 @@ mount, PID and network namespaces. A container's defaults stop it two ways:
   own. `--security-opt systempaths=unconfined` (Docker) or
   `--security-opt unmask=ALL` (Podman) uncovers them.
 
-With Podman, then, `--security-opt unmask=ALL` is enough.
+With Podman, then, `--security-opt unmask=ALL` is enough on most hosts.
+
+On a host that enforces SELinux (Fedora, RHEL), an ordinary container may not
+mount anything, whatever the other options say. Add
+`--security-opt label=type:container_engine_t`, the type SELinux has for
+containers that run containers. The container stays confined by SELinux.
 
 On a host with AppArmor (Ubuntu, Debian), Docker's own profile refuses the
 sandbox's mounts too, and Ubuntu 23.10 and later refuse the namespaces. Load

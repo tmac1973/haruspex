@@ -40,6 +40,7 @@ test("Docker with an AMD or Intel GPU writes the repository's compose.yaml", () 
 	// An AppArmor or SELinux host adds a line; CI's runner may be either.
 	const trimmed = compose
 		.replace(/^\s+- apparmor=haruspex-container\n/m, '')
+		.replace(/^\s+- label=type:container_engine_t\n/m, '')
 		.replaceAll(':/var/lib/haruspex-server:z', ':/var/lib/haruspex-server')
 		.replaceAll(':/srv/haruspex:z', ':/srv/haruspex');
 	assert.doesNotMatch(compose, /extra_hosts/);
@@ -51,6 +52,8 @@ test('Podman swaps the sandbox options, and no GPU drops the devices', () => {
 	assert.match(compose, /- unmask=ALL/);
 	assert.doesNotMatch(compose, /seccomp=unconfined|devices:|group_add:/);
 	assert.doesNotMatch(env, /RENDER_GID/);
+	// Relabelled folders and the type that may mount: both or neither.
+	assert.equal(/:z$/m.test(compose), /- label=type:container_engine_t/.test(compose));
 });
 
 test('App Toolchest on this computer is found on the host under its own name', () => {

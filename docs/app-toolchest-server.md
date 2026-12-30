@@ -202,12 +202,13 @@ and their data; haruspex-server has the record of whose they are. Back up both:
 
 ## If something doesn't work
 
-| What you see                                                         | What to do                                                                                                       |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Find** gets no answer, but the address opens in your browser       | haruspex-server can't look up the name, or a firewall is in the way. Go through step 2 again.                    |
-| "answers, but the server behind it doesn't"                          | Its web server runs and App Toolchest doesn't. `systemctl --user status app-toolchest` on that machine says why. |
-| **Offline**                                                          | Start App Toolchest, then click **Check again**.                                                                 |
-| The app's address isn't found, though App Toolchest's own page opens | The DNS entry covers only the name itself. It needs the wildcard.                                                |
-| The browser warns about the preview                                  | That device doesn't trust the certificate yet.                                                                   |
-| Someone isn't offered **Deploy to**                                  | Tick **May deploy** for them. In a new project it shows once they have chosen a projects folder.                 |
-| "You already have 5 apps"                                            | Raise **Apps per person**, or delete an app they no longer need on App Toolchest.                                |
+| What you see                                                         | What to do                                                                                                                                                                |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Find** gets no answer, but the address opens in your browser       | haruspex-server can't look up the name, or a firewall is in the way. Go through step 2 again.                                                                             |
+| "answers, but the server behind it doesn't"                          | Its web server runs and App Toolchest doesn't. `systemctl --user status app-toolchest` on that machine says why.                                                          |
+| **Offline**                                                          | Start App Toolchest, then click **Check again**.                                                                                                                          |
+| The app's address isn't found, though App Toolchest's own page opens | The DNS entry covers only the name itself. It needs the wildcard.                                                                                                         |
+| The browser warns about the preview                                  | That device doesn't trust the certificate yet.                                                                                                                            |
+| Someone isn't offered **Deploy to**                                  | Tick **May deploy** for them. In a new project it shows once they have chosen a projects folder.                                                                          |
+| "This server can't run git in its sandbox"                           | The container lacks an option the sandbox needs, on Fedora and RHEL the one for SELinux. Run `install-container.sh` again, or see [The sandbox](./server.md#the-sandbox). |
+| "You already have 5 apps"                                            | Raise **Apps per person**, or delete an app they no longer need on App Toolchest.                                                                                         |
