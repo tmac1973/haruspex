@@ -124,6 +124,7 @@ import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { DeployAdoptArgs } from '#lib/ipc/gen/DeployAdoptArgs.ts';
 import type { DeployChanged } from '#lib/ipc/gen/DeployChanged.ts';
+import type { DeployChanges } from '#lib/ipc/gen/DeployChanges.ts';
 import type { DeployFolder } from '#lib/ipc/gen/DeployFolder.ts';
 import type { DeployFolderArgs } from '#lib/ipc/gen/DeployFolderArgs.ts';
 import type { DeployOperationArgs } from '#lib/ipc/gen/DeployOperationArgs.ts';
@@ -131,6 +132,8 @@ import type { DeployProvisionArgs } from '#lib/ipc/gen/DeployProvisionArgs.ts';
 import type { DeployProvisioned } from '#lib/ipc/gen/DeployProvisioned.ts';
 import type { DeployPublishArgs } from '#lib/ipc/gen/DeployPublishArgs.ts';
 import type { DeployPublished } from '#lib/ipc/gen/DeployPublished.ts';
+import type { DeployPushArgs } from '#lib/ipc/gen/DeployPushArgs.ts';
+import type { DeployPushed } from '#lib/ipc/gen/DeployPushed.ts';
 import type { DeploySessionArgs } from '#lib/ipc/gen/DeploySessionArgs.ts';
 import type { DeployState } from '#lib/ipc/gen/DeployState.ts';
 import type { DeployTarget } from '#lib/ipc/gen/DeployTarget.ts';
@@ -633,6 +636,9 @@ export const rpc = {
 	deploy_adopt(args: DeployAdoptArgs): Promise<DeployChanged> {
 		return callRpc<DeployChanged>(IPC.deploy_adopt, { ...args });
 	},
+	deploy_changes(args: DeploySessionArgs): Promise<DeployChanges> {
+		return callRpc<DeployChanges>(IPC.deploy_changes, { ...args });
+	},
 	deploy_folder(args: DeployFolderArgs): Promise<DeployFolder> {
 		return callRpc<DeployFolder>(IPC.deploy_folder, { ...args });
 	},
@@ -650,6 +656,9 @@ export const rpc = {
 	},
 	deploy_publish_cancel(args: DeployOperationArgs): Promise<void> {
 		return callRpc<void>(IPC.deploy_publish_cancel, { ...args });
+	},
+	deploy_push(args: DeployPushArgs): Promise<DeployPushed> {
+		return callRpc<DeployPushed>(IPC.deploy_push, { ...args });
 	},
 	deploy_reconnect(args: DeploySessionArgs): Promise<DeployChanged> {
 		return callRpc<DeployChanged>(IPC.deploy_reconnect, { ...args });

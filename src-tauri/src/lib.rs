@@ -1385,6 +1385,8 @@ command_groups! {
         code_tools::deploy::deploy_state,
         code_tools::deploy::deploy_publish,
         code_tools::deploy::deploy_publish_cancel,
+        code_tools::deploy::deploy_changes,
+        code_tools::deploy::deploy_push,
         code_tools::deploy::deploy_reconnect,
         code_tools::deploy::deploy_target_forget,
         db_commands::code_session_create,

@@ -14,10 +14,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use haruspex_core::db::{DeployTarget, UserDb};
-use haruspex_core::prompts::DeployNote;
+use haruspex_core::prompts::{DeployNote, PushBy};
 use haruspex_core::scope::UserScopes;
 use haruspex_core::sync_util::LockExt;
-use haruspex_core::tools::deploy::{user_tool, DeployCaller, DeployHost, DeployRule, UserTool};
+use haruspex_core::tools::deploy::{
+    user_tool, DeployCaller, DeployHost, DeployRule, PushAnswer, PushRequest, UserTool,
+};
 use haruspex_core::tools::mcp::access::server_usable;
 use haruspex_core::tools::mcp::{McpToolInfo, McpToolPolicy};
 use serde_json::{json, Value};
@@ -28,6 +30,7 @@ use super::credentials::without_user;
 use super::push::{self, Push, Pushes};
 use super::targets::{self, Deploy};
 use super::types::AppStatus;
+use super::upload;
 use crate::code::git::{self, Place};
 use crate::mcp::McpSupervisor;
 
@@ -117,30 +120,11 @@ impl DeployRules {
         })
     }
 
-    /// The app's state, from the server it was made on.
-    async fn status(&self, target: &DeployTarget, wait: Duration) -> Option<AppStatus> {
-        let connected = super::saved_connection(self.scopes.instance())?.id;
-        if connected != target.server_id {
-            return None;
-        }
-        let server = AppToolchest::new(&self.mcp, &connected);
-        tokio::time::timeout(wait, server.app_status(&target.app))
-            .await
-            .ok()?
-            .ok()
-    }
-
     /// Whether nothing was ever pushed to `app`.
     async fn waits_for_first_push(&self, server: &str, app: &str) -> bool {
         let server = AppToolchest::new(&self.mcp, server);
         let sync = tokio::time::timeout(NOTE_WAIT, server.app_sync_status(app)).await;
         matches!(sync, Ok(Ok(sync)) if sync.state == "waiting_for_first_push")
-    }
-
-    /// Whether a change to the preview's data may reach a live site.
-    async fn shares_live_data(&self, target: &DeployTarget) -> bool {
-        let status = self.status(target, FACTS_WAIT).await;
-        status.is_none_or(|s| s.shares_live_data())
     }
 
     async fn promote(&self, info: &McpToolInfo, args: &Value) -> Result<DeployRule, String> {
@@ -237,7 +221,7 @@ impl DeployRules {
         let Some(target) = target else {
             return ask(Some("This project doesn't deploy to that app."));
         };
-        if info.tool_name == "app_restart" && self.shares_live_data(&target).await {
+        if info.tool_name == "app_restart" && shares_live_data(&self.deploy, &target).await {
             return ask(Some(RESTART));
         }
         DeployRule::Run
@@ -273,7 +257,7 @@ impl DeployRules {
                 (targets::of_folder(place, db, &at).await.ok()??, false)
             }
         };
-        if !self.shares_live_data(&target).await {
+        if !shares_live_data(&self.deploy, &target).await {
             return None;
         }
         if !clear {
@@ -317,7 +301,7 @@ impl DeployHost for DeployRules {
         let linked = git::locate(&place, &at.root).await.ok().flatten();
         let linked_worktree = linked
             .is_some_and(|(_, common, own)| place.canonical(&common) != place.canonical(&own));
-        let status = self.status(&target, NOTE_WAIT).await;
+        let status = status(&self.deploy, &target, NOTE_WAIT).await;
         let waiting = match &status {
             Some(s) if s.preview_commit.is_none() => {
                 self.waits_for_first_push(&connected, &target.app).await
@@ -336,7 +320,7 @@ impl DeployHost for DeployRules {
             branch: target.branch,
             linked_worktree,
             waiting,
-            no_push: held,
+            push: if held { PushBy::Tool } else { PushBy::Git },
         })
     }
 
@@ -415,6 +399,14 @@ impl DeployHost for DeployRules {
         }
     }
 
+    async fn push(
+        &self,
+        request: PushRequest,
+        caller: &DeployCaller,
+    ) -> Result<PushAnswer, String> {
+        upload::for_agent(&self.deploy(caller), request, caller).await
+    }
+
     async fn push_question(&self, command: &str, caller: &DeployCaller) -> Option<String> {
         let pushes = push::read(command);
         if pushes == Pushes::None {
@@ -425,7 +417,7 @@ impl DeployHost for DeployRules {
             Pushes::None => None,
             Pushes::Unclear => {
                 let target = self.target(caller).await?;
-                let shares = self.shares_live_data(&target).await;
+                let shares = shares_live_data(&self.deploy, &target).await;
                 shares.then(|| MAY_TOUCH.to_string())
             }
             Pushes::Clear(pushes) => {
@@ -439,6 +431,45 @@ impl DeployHost for DeployRules {
                 None
             }
         }
+    }
+}
+
+/// The app's state, from the server it was made on.
+async fn status(d: &Deploy, target: &DeployTarget, wait: Duration) -> Option<AppStatus> {
+    let connected = d.server().ok().filter(|id| *id == target.server_id)?;
+    let server = AppToolchest::new(&d.mcp, &connected);
+    tokio::time::timeout(wait, server.app_status(&target.app))
+        .await
+        .ok()?
+        .ok()
+}
+
+/// Whether a change to the preview's data may reach a live site.
+async fn shares_live_data(d: &Deploy, target: &DeployTarget) -> bool {
+    let status = status(d, target, FACTS_WAIT).await;
+    status.is_none_or(|s| s.shares_live_data())
+}
+
+/// Why pushing `commit` of the repository at `dir` over `head` needs a
+/// question.
+pub(super) async fn question(
+    d: &Deploy,
+    target: &DeployTarget,
+    (place, dir): (&Place, &str),
+    head: Option<&str>,
+    commit: &str,
+) -> Option<&'static str> {
+    if !shares_live_data(d, target).await {
+        return None;
+    }
+    let changes = match head {
+        Some(head) => changes_data(place, dir, head, commit).await,
+        None => None,
+    };
+    match changes {
+        Some(false) => None,
+        Some(true) => Some(TOUCHES),
+        None => Some(MAY_TOUCH),
     }
 }
 

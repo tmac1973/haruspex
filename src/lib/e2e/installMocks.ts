@@ -348,6 +348,7 @@ const TABLE: Record<string, Handler> = {
 	// Projects deploy nowhere until a test says so.
 	deploy_state: none,
 	deploy_publish_cancel: none,
+	deploy_changes: () => ({ files: [], blocked: null }),
 	mcp_runtimes_available: () => ({ node: true, npm: true, uv: true }),
 	// No ffmpeg or melt in the e2e world: the video tools stay off.
 	video_binaries_status: () => ({ ffmpeg: null, ffprobe: null, melt: null, hints: [] }),

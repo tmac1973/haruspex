@@ -20,13 +20,14 @@ use super::existing::{self, DeployAdoptArgs, DeployFolderArgs};
 use super::provision::{self, DeployOutcome, DeployProvisionArgs, DeployProvisioned};
 use super::publish::{self, DeployProblem, DeployPublishArgs};
 use super::targets::{self, Deploy, UserFolders};
+use super::upload::{self, DeployPushArgs};
 use super::AppToolchestState;
 
 /// A server with an admin, `ann`; `bob` and `eve`, who may deploy; and
 /// `kim`, who may not.
 pub(super) struct People {
     pub b: Bench,
-    base: PathBuf,
+    pub base: PathBuf,
 }
 
 impl People {
@@ -75,7 +76,7 @@ impl People {
         put_section_value(self.b.d.scopes.instance(), SettingsSection::Code, &code).unwrap();
     }
 
-    fn deploy(&self, name: &str) -> Deploy {
+    pub fn deploy(&self, name: &str) -> Deploy {
         Deploy {
             user: Some(self.id(name)),
             ..self.b.d.clone()
@@ -105,7 +106,7 @@ impl People {
         self.opened(name, app, &made.root.unwrap())
     }
 
-    fn opened(&self, name: &str, app: &str, root: &str) -> Project {
+    pub fn opened(&self, name: &str, app: &str, root: &str) -> Project {
         let d = self.deploy(name);
         Project {
             session: session(&d, root),
@@ -116,7 +117,7 @@ impl People {
     }
 
     /// A repository of `name`'s own, with a commit.
-    fn repository(&self, name: &str, folder: &str) -> String {
+    pub fn repository(&self, name: &str, folder: &str) -> String {
         let root = self.base.join(name).join(folder);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("main.js"), "1\n").unwrap();
@@ -140,9 +141,9 @@ impl People {
 
 pub(super) struct Project {
     pub d: Deploy,
-    session: String,
+    pub session: String,
     pub root: String,
-    app: String,
+    pub app: String,
 }
 
 fn session(d: &Deploy, root: &str) -> String {
@@ -170,6 +171,8 @@ pub const COMMANDS: &[&str] = &[
     "deploy_state",
     "deploy_publish",
     "deploy_publish_cancel",
+    "deploy_changes",
+    "deploy_push",
     "deploy_reconnect",
     "deploy_target_forget",
     "deploy_adopt",
@@ -202,6 +205,19 @@ async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
             json!(publish::publish(d, args).await?)
         }
         "deploy_publish_cancel" => json!(publish::cancel(d, &id)?),
+        "deploy_changes" => json!(upload::changes(d, &session).await?),
+        "deploy_push" => {
+            // Whoever may not use the app has nothing committed either.
+            let new = Path::new(&folder).join("pushed.txt");
+            std::fs::write(new, uuid::Uuid::new_v4().to_string()).unwrap();
+            let args = DeployPushArgs {
+                session_id: session,
+                message: Some("Add a file".into()),
+                files: None,
+                agreed: None,
+            };
+            json!(upload::push(d, args).await?)
+        }
         "deploy_reconnect" => json!(targets::reconnect(d, &session).await?),
         "deploy_target_forget" => json!(targets::forget(d, &session).await?),
         "deploy_adopt" => {
@@ -245,6 +261,14 @@ async fn all_work(p: &Project) {
                 (&json!(null), &json!("synced"))
             ),
             "deploy_publish" => assert_eq!(v["outcome"], "done", "{v}"),
+            "deploy_changes" => assert_eq!(v["blocked"], json!(null), "{answer:?}"),
+            "deploy_push" => {
+                assert_eq!(
+                    (&v["outcome"], &v["new"]),
+                    (&json!("done"), &json!(true)),
+                    "{answer:?}"
+                )
+            }
             "deploy_reconnect" | "deploy_adopt" => {
                 assert_eq!(v["target"]["app"], p.app.as_str(), "{answer:?}")
             }
@@ -335,7 +359,11 @@ async fn none_work(people: &People, p: &Project) {
                     (&json!(true), &json!(null))
                 );
             }
-            "deploy_publish" | "deploy_reconnect" | "deploy_target_forget" => {
+            "deploy_publish"
+            | "deploy_changes"
+            | "deploy_push"
+            | "deploy_reconnect"
+            | "deploy_target_forget" => {
                 assert_eq!(answer.unwrap_err(), SOMEONE_ELSES, "{cmd}");
             }
             // What was left of the app went with its remote.

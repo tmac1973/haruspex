@@ -21,7 +21,7 @@ use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOpt
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{
-    build_code_system_prompt, push_spoken_hint, spoken_hint, CodePromptContext, DeployNote,
+    build_code_system_prompt, push_spoken_hint, spoken_hint, CodePromptContext, DeployNote, PushBy,
 };
 use crate::settings::get_section_value;
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
@@ -1106,7 +1106,12 @@ fn tell_deploy(
     cfg: &mut AgentTurnConfig,
     messages: &mut [ChatMessage],
 ) {
-    let mut say = crate::prompts::code::deploy_note(note);
+    let mut note = note.clone();
+    if note.push == PushBy::Tool && cfg.read_only {
+        note.push = PushBy::Nobody;
+    }
+    cfg.deploy_push = note.push == PushBy::Tool;
+    let mut say = crate::prompts::code::deploy_note(&note);
     let mine = McpTurnScope::Code {
         servers: Some(vec![note.server_id.clone()]),
         read_only: cfg.read_only,

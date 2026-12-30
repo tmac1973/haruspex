@@ -77,6 +77,28 @@ pub fn user_tool(name: &str) -> Option<UserTool> {
     })
 }
 
+/// The tool that pushes a project for someone whose git has no token.
+pub const DEPLOY_PUSH: &str = "deploy_push";
+
+/// What [`DEPLOY_PUSH`] is to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PushRequest {
+    pub message: String,
+    /// What to commit, from the turn's folder; None for every change.
+    pub files: Option<Vec<String>>,
+    /// The commit the user said yes to: it is pushed, and nothing is
+    /// committed.
+    pub agreed: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushAnswer {
+    /// `commit` was not pushed: the user is asked first.
+    Ask { why: String, commit: String },
+    /// It was pushed, and this is how it went.
+    Pushed { said: String, failed: bool },
+}
+
 /// What becomes of a call to a tool its catalog entry has a rule for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeployRule {
@@ -124,6 +146,12 @@ pub trait DeployHost: Send + Sync {
 
     /// A call went through, with this `content`.
     fn finished(&self, _info: &McpToolInfo, _content: &Value, _caller: &DeployCaller) {}
+
+    /// Commit the project of `caller` and push it to its app. An error says
+    /// why nothing was pushed.
+    async fn push(&self, _: PushRequest, _: &DeployCaller) -> Result<PushAnswer, String> {
+        Err("Nothing here can push.".into())
+    }
 
     /// Why `command` must be asked about: it pushes to an app whose live
     /// site shares its data with the preview, and may change that data.

@@ -73,6 +73,23 @@ The agent reads the guide for the static template and compares it with the proje
 
 Read more: app-toolchest, code
 
+## Push your own edits without a terminal
+
+Changed a file by hand? Open the app's menu in a session's header and click **Push…**. Haruspex lists what changed, commits the files you pick and waits for the preview. A forgotten `.env` stays out.
+
+Tab: Code
+Required settings: Settings → Code → App Toolchest, connected
+
+Prompt:
+
+> Write me a commit message for what I changed in this project.
+
+Example output:
+
+"Round the total up to the next dollar" goes into **Push…** as the message. The list shows `src/main.ts` ticked and `.env` greyed out as "looks like a secret". A few seconds later the dialog says the preview has it, and **Open preview** shows the new total.
+
+Read more: app-toolchest, code
+
 ## Publish from the session's header
 
 The header of a session shows its App Toolchest app and whether the preview is ahead of the live site. **Publish** puts one exact commit live, and a failed build leaves the live site alone.

@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
 		deploy_state: vi.fn(),
 		deploy_publish: vi.fn(),
 		deploy_publish_cancel: vi.fn(async () => {}),
+		deploy_changes: vi.fn(),
+		deploy_push: vi.fn(),
 		deploy_reconnect: vi.fn(),
 		deploy_target_forget: vi.fn()
 	},
@@ -205,5 +207,100 @@ describe('DeployChip', () => {
 		await fireEvent.click(publish());
 		await waitFor(() => expect(mocks.showToast).toHaveBeenCalledWith('The preview is updating'));
 		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	const openPush = async () => {
+		await fireEvent.click(screen.getByTestId('deploy-chip'));
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Push…' }));
+		return screen.findByRole('dialog');
+	};
+	const pushButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Push' });
+
+	it('offers a push only when there is something to push', async () => {
+		const { view } = await show(state());
+		await fireEvent.click(screen.getByTestId('deploy-chip'));
+		expect(screen.queryByRole('menuitem', { name: 'Push…' })).toBeNull();
+		view.unmount();
+		await show(state({ uncommitted: 1 }), { readOnly: true });
+		await fireEvent.click(screen.getByTestId('deploy-chip'));
+		expect(screen.queryByRole('menuitem', { name: 'Push…' })).toBeNull();
+	});
+
+	it('pushes the picked files with a message, never a refused one', async () => {
+		await show(state({ uncommitted: 3 }));
+		rpc.deploy_changes.mockResolvedValue({
+			files: [
+				{ path: '.env', refused: 'looks like a secret' },
+				{ path: 'a.ts', refused: null },
+				{ path: 'b.ts', refused: null }
+			],
+			blocked: null
+		});
+		await openPush();
+		const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: /\.env/ });
+		expect([box.checked, box.disabled]).toEqual([false, true]);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'b.ts' }));
+		expect(pushButton().disabled).toBe(true);
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Commit message' }), {
+			target: { value: ' Add a ' }
+		});
+		rpc.deploy_push.mockResolvedValue({
+			outcome: 'failed',
+			commit: A,
+			new: true,
+			question: null,
+			error: 'npm ci failed',
+			logTail: 'ERR'
+		});
+		await fireEvent.click(pushButton());
+		expect(rpc.deploy_push).toHaveBeenCalledWith({
+			sessionId: 's1',
+			message: 'Add a',
+			files: ['a.ts']
+		});
+		expect((await screen.findByRole('alert')).textContent).toContain('npm ci failed');
+		expect(screen.getByTestId('push-log').textContent).toBe('ERR');
+	});
+
+	it('names no files when all of them go', async () => {
+		await show(state({ uncommitted: 1 }));
+		rpc.deploy_changes.mockResolvedValue({
+			files: [{ path: 'a.ts', refused: null }],
+			blocked: null
+		});
+		await openPush();
+		await fireEvent.input(await screen.findByRole('textbox', { name: 'Commit message' }), {
+			target: { value: 'm' }
+		});
+		rpc.deploy_push.mockReturnValue(new Promise(() => {}));
+		await fireEvent.click(pushButton());
+		expect(rpc.deploy_push.mock.calls[0][0].files).toBeUndefined();
+	});
+
+	it('pushes commits alone, and asks before one that reaches live data', async () => {
+		await show(state({ unpushed: 2 }));
+		rpc.deploy_changes.mockResolvedValue({ files: [], blocked: null });
+		const dialog = await openPush();
+		await waitFor(() => expect(dialog.textContent).toContain('2 commits on main'));
+		expect(screen.queryByRole('textbox')).toBeNull();
+		const asked = { commit: B, new: true, error: null, logTail: null };
+		rpc.deploy_push.mockResolvedValueOnce({ ...asked, outcome: 'ask', question: 'changes data' });
+		await fireEvent.click(pushButton());
+		await waitFor(() => expect(dialog.textContent).toContain('This push changes data.'));
+		rpc.deploy_push.mockResolvedValueOnce({ ...asked, outcome: 'done', question: null });
+		await fireEvent.click(screen.getByRole('button', { name: 'Push anyway' }));
+		expect(rpc.deploy_push).toHaveBeenLastCalledWith({ sessionId: 's1', agreed: B.id });
+		await waitFor(() => expect(dialog.textContent).toContain('The preview has it.'));
+	});
+
+	it("says why changes can't be pushed from here", async () => {
+		await show(state({ uncommitted: 1 }));
+		rpc.deploy_changes.mockResolvedValue({
+			files: [{ path: 'a.ts', refused: null }],
+			blocked: 'This folder is on the branch feature.'
+		});
+		await openPush();
+		expect((await screen.findByRole('alert')).textContent).toContain('branch feature');
+		expect(pushButton().disabled).toBe(true);
 	});
 });

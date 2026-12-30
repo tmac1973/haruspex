@@ -13,9 +13,9 @@ use serde_json::{json, Map, Value};
 use haruspex_core::agent::HostTurnOptions;
 use haruspex_core::code::CodeTurnService;
 use haruspex_core::events::CoreEvent;
-use haruspex_core::prompts::DeployNote;
+use haruspex_core::prompts::{DeployNote, PushBy};
 use haruspex_core::settings::{put_section_value, SettingsSection};
-use haruspex_core::tools::deploy::{DeployCaller, DeployHost, DeployRule};
+use haruspex_core::tools::deploy::{DeployCaller, DeployHost, DeployRule, DEPLOY_PUSH};
 use haruspex_core::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
 use haruspex_core::tools::ToolDefinition;
 
@@ -63,17 +63,21 @@ impl McpToolBridge for Servers {
     }
 }
 
-/// Knows one project: the folder whose name ends in `mine`.
+/// Knows the projects in folders whose name ends in `mine`. Those of `held`
+/// have no git access of their own.
 struct Targets;
 
 #[async_trait]
 impl DeployHost for Targets {
     async fn note(&self, caller: &DeployCaller) -> Option<DeployNote> {
-        let mine = caller.at.as_ref()?.root.ends_with("mine");
+        let root = &caller.at.as_ref()?.root;
+        let mine = root.ends_with("mine");
+        let held = root.ends_with("held-mine");
         mine.then(|| DeployNote {
             server_id: "at".into(),
             app: "notes".into(),
             branch: "main".into(),
+            push: if held { PushBy::Tool } else { PushBy::Git },
             ..DeployNote::default()
         })
     }
@@ -150,7 +154,7 @@ async fn turn(
     let tools = sent["tools"].as_array().unwrap().iter();
     let tools = tools
         .filter_map(|t| t["function"]["name"].as_str())
-        .filter(|n| n.starts_with("mcp__"))
+        .filter(|n| n.starts_with("mcp__") || *n == DEPLOY_PUSH)
         .map(str::to_string)
         .collect();
     let system = sent["messages"][0]["content"].as_str().unwrap().to_string();
@@ -173,6 +177,17 @@ async fn a_project_with_an_app_gets_its_server_beside_the_sessions_own() {
     // One that only reads gets the tools that only read.
     let (_, tools) = turn("mine", true, false, "off").await;
     assert_eq!(tools, names(&["other__ping", "at__app_status"]));
+}
+
+#[tokio::test]
+async fn only_a_turn_whose_git_cant_push_gets_the_tool_that_does() {
+    // The others are above: none of them has it.
+    let (system, tools) = turn("held-mine", false, false, "off").await;
+    assert!(tools.contains(DEPLOY_PUSH), "{tools:?}");
+    assert!(system.contains("call `deploy_push`") && !system.contains("git push"));
+    let (system, tools) = turn("held-mine", true, false, "off").await;
+    assert!(!tools.contains(DEPLOY_PUSH), "{tools:?}");
+    assert!(system.contains("only reads") && !system.contains("deploy_push"));
 }
 
 #[tokio::test]

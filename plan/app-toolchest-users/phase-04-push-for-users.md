@@ -24,6 +24,15 @@ Haruspex commits and pushes a project to its own app. The agent has a tool for i
 9. For users who aren't admins, provisioning doesn't put credential settings in the repository. The remote is still added, without a token.
 10. The chip's menu gets **Push** for everyone when there is something to push. Its dialog lists the files, asks for a message, and shows the result. It keeps one size.
 
+## As built
+- Names such as `.env.example` are not refused: they are meant to be committed. A private key is found by its first line, in any file.
+- `core.hooksPath` doesn't turn off hooks that git's settings define (`hook.<name>.command`), so each of those is turned off by name.
+- A filter from the computer's own git settings is an admin's, so it doesn't refuse a push.
+- A file that isn't a bundle is never handed to git: git would follow one that names another repository.
+- An admin's and the desktop's projects are pushed with their own git access and their own hooks, not through the copy.
+- The push waits up to 2 minutes for the preview. After that the answer says it is still updating.
+- The live-data question comes after the commit. A no leaves the commit in the project.
+
 ## Build gate
 `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`, `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings`, `cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace`, `./scripts/export-ipc-types.sh` with no further changes, `node scripts/check-rust-cycles.mjs`, `npm run lint`, `npm run format:check`, `npm run check`, `npm test`, `npm run e2e:ui`
 

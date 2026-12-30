@@ -5,6 +5,7 @@ const rpc = vi.hoisted(() => ({
 	deploy_state: vi.fn(),
 	deploy_publish: vi.fn(),
 	deploy_publish_cancel: vi.fn(async () => {}),
+	deploy_push: vi.fn(),
 	deploy_reconnect: vi.fn(),
 	deploy_target_forget: vi.fn()
 }));
@@ -20,9 +21,11 @@ const showToast = vi.hoisted(() => vi.fn());
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast }));
 
 import {
+	fixPushRequest,
 	fixRequest,
 	leftOut,
 	publishBlocked,
+	pushBlocked,
 	SessionDeploy,
 	standing,
 	standingWords,
@@ -202,5 +205,82 @@ describe('SessionDeploy', () => {
 		expect(d.publishing).not.toBeNull();
 		await end('cancelled');
 		expect(d.publishing?.state).toBe('cancelled');
+	});
+});
+
+describe('pushing', () => {
+	const ended = {
+		outcome: 'done',
+		commit: A,
+		new: true,
+		question: null,
+		error: null,
+		logTail: null
+	};
+
+	async function opened() {
+		rpc.deploy_state.mockResolvedValue(state({ uncommitted: 1 }));
+		const deploy = new SessionDeploy({ id: 's1' });
+		await deploy.refresh();
+		return deploy;
+	}
+
+	it('is offered while the project has something the preview lacks', () => {
+		expect(pushBlocked(state(), false)).toBe('The preview has everything.');
+		expect(pushBlocked(state({ uncommitted: 1 }), false)).toBeNull();
+		expect(pushBlocked(state({ unpushed: 2 }), false)).toBeNull();
+		expect(pushBlocked(state({ preview: null, unpushed: null }), false)).toBeNull();
+		expect(pushBlocked(state({ uncommitted: 1 }), true)).toContain('read-only');
+		expect(pushBlocked(state({ uncommitted: 1, problem: 'offline' }), false)).toContain('answer');
+	});
+
+	it('keeps how it ended for its dialog, and looks at the app again', async () => {
+		const deploy = await opened();
+		deploy.watched = true;
+		rpc.deploy_push.mockResolvedValueOnce(ended);
+		const reads = deploy.reads;
+		await deploy.push({ message: 'm', files: ['a'] });
+		expect(rpc.deploy_push).toHaveBeenLastCalledWith({
+			sessionId: 's1',
+			message: 'm',
+			files: ['a']
+		});
+		expect(deploy.pushing).toMatchObject({ state: 'done', commit: A, fresh: true });
+		expect(deploy.reads).toBe(reads + 1);
+		deploy.clearPush();
+		expect(deploy.pushing).toBeNull();
+	});
+
+	it('tells in a toast how one ended whose dialog was closed', async () => {
+		const deploy = await opened();
+		rpc.deploy_push.mockResolvedValueOnce(ended);
+		await deploy.push({ message: 'm' });
+		expect(showToast).toHaveBeenLastCalledWith("game's preview is up to date.", {
+			kind: 'success'
+		});
+		expect(deploy.pushing).toBeNull();
+
+		rpc.deploy_push.mockResolvedValueOnce({ ...ended, outcome: 'ask', question: 'changes data' });
+		await deploy.push({ message: 'm' });
+		expect(showToast).toHaveBeenLastCalledWith('Pushing game needs your answer.');
+		expect(deploy.pushing?.state).toBe('ask');
+
+		rpc.deploy_push.mockRejectedValueOnce(new Error('.env looks like a secret'));
+		await deploy.push({ message: 'm' });
+		expect(showToast).toHaveBeenLastCalledWith("Couldn't push game: .env looks like a secret", {
+			kind: 'error'
+		});
+		expect(deploy.pushing?.state).toBe('refused');
+	});
+
+	it("asks the agent to fix what the preview couldn't take", async () => {
+		const deploy = await opened();
+		deploy.watched = true;
+		const failed = { ...ended, outcome: 'failed', error: 'npm ci failed', logTail: 'ERR' };
+		rpc.deploy_push.mockResolvedValueOnce(failed);
+		await deploy.push({ message: 'm' });
+		const text = fixPushRequest(deploy.pushing!);
+		expect(text).toContain("Commit aaaaaaaaaa didn't reach the preview of game: npm ci failed");
+		expect(text).toContain('```\nERR\n```');
 	});
 });

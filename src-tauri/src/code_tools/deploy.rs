@@ -13,6 +13,7 @@ use haruspex_services::app_toolchest::publish::{
     self, DeployPublishArgs, DeployPublished, DeployState,
 };
 use haruspex_services::app_toolchest::targets::{self, Deploy, DeployChanged};
+use haruspex_services::app_toolchest::upload::{self, DeployChanges, DeployPushArgs, DeployPushed};
 use haruspex_services::mcp::McpSupervisor;
 use tauri::{AppHandle, Manager};
 
@@ -149,6 +150,31 @@ pub async fn deploy_publish(
 #[tauri::command]
 pub async fn deploy_publish_cancel(app: AppHandle, id: String) -> Result<(), String> {
     publish::cancel(&deploy(&app)?, &id)
+}
+
+/// The files the session's project has changed since its last commit.
+#[tauri::command]
+pub async fn deploy_changes(app: AppHandle, session_id: String) -> Result<DeployChanges, String> {
+    upload::changes(&deploy(&app)?, &session_id).await
+}
+
+/// Commit the session's project and push it to its app's preview. Answers
+/// once the preview has it, or with what the user is to be asked first.
+#[tauri::command]
+pub async fn deploy_push(
+    app: AppHandle,
+    session_id: String,
+    message: Option<String>,
+    files: Option<Vec<String>>,
+    agreed: Option<String>,
+) -> Result<DeployPushed, String> {
+    let args = DeployPushArgs {
+        session_id,
+        message,
+        files,
+        agreed,
+    };
+    upload::push(&deploy(&app)?, args).await
 }
 
 /// New git access for the session's project; the old token is revoked.
