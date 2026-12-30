@@ -37,6 +37,7 @@ use crate::app_toolchest::existing;
 use crate::app_toolchest::provision;
 use crate::app_toolchest::publish;
 use crate::app_toolchest::targets::{self, Deploy, UserFolders};
+use crate::app_toolchest::upload;
 use crate::app_toolchest::{access, status_of_saved};
 use crate::code::checkpoints;
 use crate::code::github_pr::ops as pr_ops;
@@ -743,6 +744,8 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("deploy_state", HostRpcAccess::Read),
     ("deploy_publish", HostRpcAccess::Drive),
     ("deploy_publish_cancel", HostRpcAccess::Drive),
+    ("deploy_changes", HostRpcAccess::Read),
+    ("deploy_push", HostRpcAccess::Drive),
     ("deploy_reconnect", HostRpcAccess::Drive),
     ("deploy_target_forget", HostRpcAccess::Drive),
 ];
@@ -1240,6 +1243,14 @@ async fn call(
         "deploy_publish_cancel" => {
             let a: provision::DeployOperationArgs = parse(args)?;
             to_json(publish::cancel(&deploy(e, &caller)?, &a.id)?)
+        }
+        "deploy_changes" => {
+            let a: targets::DeploySessionArgs = parse(args)?;
+            to_json(upload::changes(&deploy(e, &caller)?, &a.session_id).await?)
+        }
+        "deploy_push" => {
+            let a: upload::DeployPushArgs = parse(args)?;
+            to_json(upload::push(&deploy(e, &caller)?, a).await?)
         }
         "deploy_reconnect" => {
             let a: targets::DeploySessionArgs = parse(args)?;

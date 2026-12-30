@@ -147,6 +147,19 @@ pub async fn save(
     })
 }
 
+/// The files saved for target `id` of a project on this computer.
+pub(super) fn saved(data_dir: &Path, id: &str) -> Result<Access, String> {
+    let file = |name: String| {
+        let path = dir_in(data_dir).join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    };
+    Ok(Access {
+        credential: file(id.to_string())
+            .ok_or("This project's git access is gone. Reconnect it first.")?,
+        certificate: file(certificate_of(id)),
+    })
+}
+
 /// Write `text` to the file `name` where `place` keeps these; its path as
 /// git there spells it.
 async fn write(place: &Place, data_dir: &Path, name: &str, text: String) -> Result<String, String> {

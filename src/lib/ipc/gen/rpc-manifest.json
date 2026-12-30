@@ -463,6 +463,26 @@
       ]
     },
     {
+      "name": "deploy_changes",
+      "args": "DeploySessionArgs",
+      "channel": null,
+      "ret": "DeployChanges",
+      "imports": [
+        "DeployChanges",
+        "DeploySessionArgs"
+      ]
+    },
+    {
+      "name": "deploy_push",
+      "args": "DeployPushArgs",
+      "channel": null,
+      "ret": "DeployPushed",
+      "imports": [
+        "DeployPushArgs",
+        "DeployPushed"
+      ]
+    },
+    {
       "name": "deploy_reconnect",
       "args": "DeploySessionArgs",
       "channel": null,

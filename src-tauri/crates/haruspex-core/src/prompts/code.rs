@@ -43,9 +43,18 @@ pub struct DeployNote {
     /// The app was made empty for a project with code of its own, and nothing
     /// was pushed to it yet.
     pub waiting: bool,
-    /// Nothing can push for this person yet: they aren't an admin, and git
-    /// has no token to do it with.
-    pub no_push: bool,
+    pub push: PushBy,
+}
+
+/// What updates the preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PushBy {
+    #[default]
+    Git,
+    /// `deploy_push`: the project's git has no token.
+    Tool,
+    /// Nothing: that, in a session that only reads.
+    Nobody,
 }
 
 /// What a session is told of the app its project deploys to.
@@ -64,15 +73,19 @@ pub fn deploy_note(n: &DeployNote) -> String {
         format!(
             "- The app is empty and waits for its first push. When the user wants this project on it, call `template_guide` with template `{}` and compare the project with it. Tell the user which changes it needs, make them, {}.",
             n.template,
-            if n.no_push { "and commit" } else { "commit, and push" }
+            match n.push {
+                PushBy::Git => "commit, and push",
+                PushBy::Tool => "and call `deploy_push`",
+                PushBy::Nobody => "and leave the push to a session that may write",
+            }
         )
     } else {
         "- Read the project's AGENTS.md first: it has the rules of the app's stack.".to_string()
     };
-    let update = if n.no_push {
-        "- You can't update the preview: this user's projects can't be pushed from Haruspex yet. Commit your work, and say so when the user asks for it. Look at what is there with `app_sync_status`, `preview_console` and `preview_screenshot`.".to_string()
-    } else {
-        format!("- To update the preview, commit and run `{git_push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.")
+    let update = match n.push {
+        PushBy::Tool => "- To update the preview, call `deploy_push` with a commit message. It commits the project's changes, pushes them and waits for the preview. You don't need to ask. This project's git has no token, so a push from a command fails. Then look at the result with `preview_console` and `preview_screenshot`.".to_string(),
+        PushBy::Nobody => "- This session only reads, so it can't update the preview. Look at what is there with `app_sync_status`, `preview_console` and `preview_screenshot`.".to_string(),
+        PushBy::Git => format!("- To update the preview, commit and run `{git_push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`."),
     };
     let mut out = format!(
         "DEPLOYMENT:\nThis project deploys to the App Toolchest app `{app}` (template {}). It has a preview{} and a live site{}.\n\
@@ -84,19 +97,20 @@ pub fn deploy_note(n: &DeployNote) -> String {
         at(&n.preview_url),
         at(&n.live_url),
     );
-    if n.linked_worktree && !n.no_push {
+    if n.linked_worktree && n.push != PushBy::Nobody {
         out.push_str(&format!(
             "\n- This folder is a linked git worktree, and only branch `{branch}` deploys. Merge your work into `{branch}`, in the checkout that has it, before you push."
         ));
     }
-    if n.shares_live_data && n.no_push {
+    if n.shares_live_data {
         out.push_str(
-            "\n- The preview and the live site may share one database, so the user is asked before `app_restart`.",
+            "\n- The preview and the live site may share one database. A push that changes `pb_migrations/` or `pb_hooks/` then reaches the live data, so the user is asked first; so is `app_restart`.",
         );
-    } else if n.shares_live_data {
-        out.push_str(
-            "\n- The preview and the live site may share one database. A push that changes `pb_migrations/` or `pb_hooks/` then reaches the live data, so the user is asked first; so is `app_restart`. Commit in one command and push in another, so that it's clear what a push contains.",
-        );
+        if n.push == PushBy::Git {
+            out.push_str(
+                " Commit in one command and push in another, so that it's clear what a push contains.",
+            );
+        }
     }
     out
 }
@@ -289,7 +303,7 @@ mod tests {
             shares_live_data: false,
             linked_worktree: false,
             waiting: false,
-            no_push: false,
+            push: PushBy::Git,
         };
         assert_eq!(
             deploy_note(&note),
@@ -308,18 +322,29 @@ mod tests {
         assert!(new.contains("`template_guide` with template `web-pocketbase`"));
         assert!(new.contains("`git push toolchest trunk:main`"));
         assert!(!new.contains("AGENTS.md"));
-        for waiting in [true, false] {
+        for (waiting, push) in [
+            (true, PushBy::Tool),
+            (false, PushBy::Tool),
+            (true, PushBy::Nobody),
+            (false, PushBy::Nobody),
+        ] {
             let user = deploy_note(&DeployNote {
                 waiting,
                 branch: "trunk".into(),
                 linked_worktree: true,
                 shares_live_data: true,
-                no_push: true,
+                push,
                 ..note.clone()
             });
             assert!(!user.contains("git push"), "{user}");
-            assert!(user.contains("You can't update the preview"));
-            assert!(user.contains("asked before `app_restart`"));
+            assert_eq!(
+                user.contains("`deploy_push`"),
+                push == PushBy::Tool,
+                "{user}"
+            );
+            assert_eq!(user.contains("can't update"), push == PushBy::Nobody);
+            assert!(user.contains("so is `app_restart`"));
+            assert!(!user.contains("in another"), "{user}");
         }
         let odd = deploy_note(&DeployNote {
             branch: "trunk".into(),

@@ -41,6 +41,7 @@ use haruspex_services::app_toolchest::provision::{
 };
 use haruspex_services::app_toolchest::publish::DeployPublishArgs;
 use haruspex_services::app_toolchest::targets::{DeployChanged, DeploySessionArgs};
+use haruspex_services::app_toolchest::upload::DeployPushArgs;
 use haruspex_services::backup::drive::{DriveAccount, Probe as DriveProbe};
 use haruspex_services::backup::s3::Probe as S3Probe;
 use haruspex_services::backup::sftp::Probe as SftpProbe;
@@ -1808,6 +1809,8 @@ typed_commands! {
     deploy_state(DeploySessionArgs) -> Option<haruspex_services::app_toolchest::publish::DeployState>;
     deploy_publish(DeployPublishArgs) -> haruspex_services::app_toolchest::publish::DeployPublished;
     deploy_publish_cancel(DeployOperationArgs) -> ();
+    deploy_changes(DeploySessionArgs) -> haruspex_services::app_toolchest::upload::DeployChanges;
+    deploy_push(DeployPushArgs) -> haruspex_services::app_toolchest::upload::DeployPushed;
     deploy_reconnect(DeploySessionArgs) -> DeployChanged;
     deploy_target_forget(DeploySessionArgs) -> DeployChanged;
     code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;

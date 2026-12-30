@@ -200,6 +200,13 @@ pub(super) fn git(dir: &str, args: &[&str]) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&text).into())
 }
 
+/// Give the repository a name to commit with. This computer's git may have none,
+/// and Haruspex's own commits don't go through `git` above.
+pub(super) fn name_in(root: &str) {
+    assert!(git(root, &["config", "user.name", "t"]).0);
+    assert!(git(root, &["config", "user.email", "t@example.com"]).0);
+}
+
 pub(super) fn commit_and_push(root: &str, file: &str) -> (bool, String) {
     std::fs::write(Path::new(root).join(file), "x").unwrap();
     assert!(git(root, &["add", "."]).0);

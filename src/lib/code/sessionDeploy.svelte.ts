@@ -63,6 +63,15 @@ export function publishBlocked(s: DeployState, readOnly: boolean): string | null
 	return now === 'ahead' || now === 'unpublished' ? null : standingWords(s);
 }
 
+/** Why the project can't be pushed now, or null. */
+export function pushBlocked(s: DeployState, readOnly: boolean): string | null {
+	if (readOnly) return "A read-only session can't push.";
+	if (s.problem) return standingWords(s);
+	// No count: the app is empty, or has commits the project doesn't.
+	if (s.uncommitted || s.unpushed !== 0) return null;
+	return 'The preview has everything.';
+}
+
 /** What won't go live: the project's work that the preview doesn't have. */
 export function leftOut(s: DeployState): string[] {
 	const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -83,12 +92,25 @@ const LOG_CHARS = 4000;
 
 /** The message that asks the agent to fix a failed publish. */
 export function fixRequest(p: DeployPublish): string {
-	const parts = [`Publishing commit ${shortCommit(p.commit.id)} of ${p.app} failed: ${p.error}`];
-	if (p.logTail) {
+	return withLog(
+		`Publishing commit ${shortCommit(p.commit.id)} of ${p.app} failed: ${p.error}`,
+		p.logTail
+	);
+}
+
+/** The message that asks the agent to fix what the preview couldn't take. */
+export function fixPushRequest(p: DeployPush): string {
+	const what = p.commit ? `Commit ${shortCommit(p.commit.id)}` : 'The last push';
+	return withLog(`${what} didn't reach the preview of ${p.app}: ${p.error}`, p.logTail);
+}
+
+function withLog(failed: string, logTail: string | null): string {
+	const parts = [failed];
+	if (logTail) {
 		// Longer than any run of backticks in the log.
-		const runs = p.logTail.match(/`+/g) ?? [];
+		const runs = logTail.match(/`+/g) ?? [];
 		const fence = '`'.repeat(Math.max(3, ...runs.map((r) => r.length + 1)));
-		parts.push(`${fence}\n${p.logTail.slice(-LOG_CHARS).trim()}\n${fence}`);
+		parts.push(`${fence}\n${logTail.slice(-LOG_CHARS).trim()}\n${fence}`);
 	}
 	parts.push('Fix the cause and push it to the preview.');
 	return parts.join('\n\n');
@@ -107,12 +129,28 @@ export interface DeployPublish {
 	logTail: string | null;
 }
 
+/** A push to the preview, or how that ended. */
+export interface DeployPush {
+	app: string;
+	/** `refused`: nothing was pushed. `failed`: the preview couldn't take it. */
+	state: 'running' | 'ask' | 'done' | 'waiting' | 'failed' | 'refused';
+	/** Known once it was made or found. */
+	commit: DeployCommit | null;
+	/** Whether the app got a commit it didn't have. */
+	fresh: boolean;
+	question: string | null;
+	error: string | null;
+	logTail: string | null;
+}
+
 /** A session's app, as the header shows it. */
 export class SessionDeploy {
 	/** Null: the project deploys nowhere, or that isn't known yet. */
 	state = $state.raw<DeployState | null>(null);
 	/** The one under way, or the last that failed. */
 	publishing = $state<DeployPublish | null>(null);
+	/** The push under way, or how the last one ended. */
+	pushing = $state<DeployPush | null>(null);
 	/** Its dialog is open, so a toast needn't say how it ended. */
 	watched = false;
 	/** How often it was read, for who waits for the next. */
@@ -215,6 +253,60 @@ export class SessionDeploy {
 			if (mine.state === 'stopping') mine.state = 'running';
 			showToast(`Couldn't cancel it: ${errMessage(e)}`, { kind: 'error' });
 		}
+	};
+
+	/**
+	 * Commit `files`, or every change without them, and push to the preview.
+	 * With `agreed`, push that commit, which the user was asked about. Goes on
+	 * when its dialog closes.
+	 */
+	push = async (what: { message?: string; files?: string[]; agreed?: string }): Promise<void> => {
+		const target = this.state?.target;
+		if (!target || this.pushing?.state === 'running') return;
+		this.pushing = {
+			app: target.app,
+			state: 'running',
+			commit: null,
+			fresh: false,
+			question: null,
+			error: null,
+			logTail: null
+		};
+		const mine = this.pushing;
+		try {
+			const ended = await rpc.deploy_push({ sessionId: this.session.id, ...what });
+			Object.assign(mine, {
+				state: ended.outcome,
+				commit: ended.commit,
+				fresh: ended.new,
+				question: ended.question,
+				error: ended.error,
+				logTail: ended.logTail
+			});
+		} catch (e) {
+			mine.state = 'refused';
+			mine.error = errMessage(e);
+		}
+		if (!this.watched) this.tellPush(mine);
+		await this.refresh();
+	};
+
+	private tellPush(p: DeployPush): void {
+		// Its dialog, opened again, has the question.
+		if (p.state === 'ask') showToast(`Pushing ${p.app} needs your answer.`);
+		else if (p.state === 'failed' || p.state === 'refused') {
+			showToast(`Couldn't push ${p.app}: ${p.error}`, { kind: 'error' });
+		} else {
+			this.pushing = null;
+			const done = p.state === 'done';
+			if (done) showToast(`${p.app}'s preview is up to date.`, { kind: 'success' });
+			else showToast(`${p.app} was pushed. Its preview is still updating.`);
+		}
+	}
+
+	/** Forget how the last push ended. */
+	clearPush = (): void => {
+		if (this.pushing?.state !== 'running') this.pushing = null;
 	};
 
 	/** Forget how the last one ended. */

@@ -262,6 +262,77 @@ test.describe('with App Toolchest connected', () => {
 		await expect(app.getByRole('textbox').last()).toHaveValue(/TS2304/);
 	});
 
+	test('the project is pushed from the header, without its secrets', async ({ app }) => {
+		await app.getByRole('tab', { name: 'Code' }).click();
+		const commit = (c: string, subject: string) => ({ id: c.repeat(40), subject });
+		const state = {
+			target: {
+				id: 't1',
+				repoDir: '/e2e/project/.git',
+				wslDistro: null,
+				serverId: 'mcp-at',
+				app: 'tip-calculator',
+				gitUrl: 'http://localhost:8080/git/tip-calculator.git',
+				template: 'static',
+				branch: 'main',
+				previewUrl: 'http://tip-calculator-preview.localhost:8000',
+				liveUrl: null
+			},
+			appPage: null,
+			problem: null,
+			detail: null,
+			sync: 'synced',
+			preview: commit('a', 'First version'),
+			live: null,
+			unpushed: 1,
+			uncommitted: 2
+		};
+		await app.evaluate((s) => {
+			window.__e2e!.mock('deploy_state', s);
+			window.__e2e!.mock('deploy_changes', {
+				files: [
+					{ path: '.env', refused: 'looks like a secret' },
+					{ path: 'src/main.ts', refused: null }
+				],
+				blocked: null
+			});
+			window.__e2e!.mock('deploy_push', {
+				outcome: 'failed',
+				commit: { id: 'c'.repeat(40), subject: 'Round up' },
+				new: true,
+				question: null,
+				error: 'npm ci failed',
+				logTail: 'npm error code E404'
+			});
+		}, state);
+		await app.getByRole('button', { name: 'New session' }).first().click();
+		const start = app.getByRole('dialog');
+		await start.getByText('Existing folder', { exact: true }).click();
+		await start.getByRole('button', { name: 'Start session' }).click();
+
+		const openPush = async () => {
+			await app.getByTestId('deploy-chip').click();
+			await app.getByRole('menuitem', { name: 'Push…' }).click();
+		};
+		await openPush();
+		const dialog = app.getByRole('dialog', { name: 'Push tip-calculator' });
+		await expect(dialog.getByRole('checkbox', { name: /\.env/ })).toBeDisabled();
+		await expect(dialog.getByTestId('push-commits')).toContainText('1 commit on main');
+		const size = await dialog.boundingBox();
+		await dialog.getByRole('textbox', { name: 'Commit message' }).fill('Round up');
+		await dialog.getByRole('button', { name: 'Push', exact: true }).click();
+		await expect(dialog.getByRole('alert')).toContainText('npm ci failed');
+		expect(await dialog.boundingBox()).toEqual(size);
+		await dialog.getByRole('button', { name: 'Ask the agent to fix it' }).click();
+		await expect(app.getByRole('textbox').last()).toHaveValue(/E404/);
+
+		// Nothing left: no Push in the menu.
+		const done = { ...state, unpushed: 0, uncommitted: 0 };
+		await app.evaluate((s) => window.__e2e!.mock('deploy_state', s), done);
+		await app.getByTestId('deploy-chip').click();
+		await expect(app.getByRole('menuitem', { name: 'Push…' })).toBeHidden();
+	});
+
 	test('a new project becomes an app, and a session opens in it', async ({ app }) => {
 		await app.getByRole('tab', { name: 'Code' }).click();
 		await app.getByRole('button', { name: 'New session' }).first().click();

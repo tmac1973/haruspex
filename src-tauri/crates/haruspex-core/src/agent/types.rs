@@ -397,6 +397,9 @@ pub struct AgentTurnConfig {
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
     pub denied_tools: std::collections::HashSet<String>,
+    /// Whether the turn has `deploy_push`: its project deploys to an app, for
+    /// someone whose git can't push there.
+    pub deploy_push: bool,
     /// Where this turn's commands run: as the app's own account, or held to
     /// a server user's folders. A sub-agent it starts gets the same.
     pub command_reach: CommandReach,
@@ -529,6 +532,7 @@ impl AgentTurnConfig {
             record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
+            deploy_push: false,
             command_reach: CommandReach::Own,
             outside_folder: false,
             allowlist_keeps_hosted: false,
@@ -556,6 +560,9 @@ impl AgentTurnConfig {
 
     /// True if `tool_name` is allowed by `denied_tools`, `mcp_allowlist` and `tool_allowlist`.
     pub fn is_tool_permitted(&self, tool_name: &str) -> bool {
+        if tool_name == crate::tools::deploy::DEPLOY_PUSH && !self.deploy_push {
+            return false;
+        }
         if self.denied_tools.contains(tool_name) {
             return false;
         }

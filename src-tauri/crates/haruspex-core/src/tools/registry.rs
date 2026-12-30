@@ -699,6 +699,8 @@ impl ToolRegistry {
                 self.deploy_host(),
             )
             .await
+        } else if name == super::deploy::DEPLOY_PUSH {
+            super::native::deploy_push::execute(self.deploy_host().as_deref(), &args, ctx).await
         } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
         } else if name.starts_with(MCP_TOOL_PREFIX) {
@@ -780,10 +782,16 @@ fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
         ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
         ToolModeProfile::Chat => !matches!(
             family,
-            "shell" | CODE_HELPER_FAMILY | TEXTURE_TOOL_FAMILY | ASSET_TOOL_FAMILY
+            "shell"
+                | CODE_HELPER_FAMILY
+                | TEXTURE_TOOL_FAMILY
+                | ASSET_TOOL_FAMILY
+                | DEPLOY_TOOL_FAMILY
         ),
-        ToolModeProfile::Job => !matches!(family, "shell" | "media" | "video"),
-        ToolModeProfile::Shell => !matches!(family, CODE_HELPER_FAMILY | "video"),
+        ToolModeProfile::Job => !matches!(family, "shell" | "media" | "video" | DEPLOY_TOOL_FAMILY),
+        ToolModeProfile::Shell => {
+            !matches!(family, CODE_HELPER_FAMILY | "video" | DEPLOY_TOOL_FAMILY)
+        }
         ToolModeProfile::Code => true,
     }
 }
@@ -811,6 +819,10 @@ pub const FORWARDED_ATTACHED_ARG: &str = "__haruspex_attached";
 /// helper is on), Shell turns with Full access, and a job whose tool list
 /// names it.
 pub const TEXTURE_TOOL_FAMILY: &str = "textures";
+
+/// The family of `deploy_push`: for a Code turn that was given it
+/// (`AgentTurnConfig::deploy_push`).
+pub const DEPLOY_TOOL_FAMILY: &str = "deploy";
 
 /// The family of `make_asset`, offered as `draw_texture` is, by the Sprites
 /// and icons helper, while an image model is set up.

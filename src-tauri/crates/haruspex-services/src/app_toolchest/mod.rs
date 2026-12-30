@@ -10,7 +10,8 @@
 //! A project deploys to one of its apps: [`provision`] makes the app and gives
 //! the project git access to it ([`credentials`]), and [`targets`] remembers
 //! which it is. [`rules`] says what an agent may do to that app without a
-//! question, and [`publish`] shows how it stands and puts it live.
+//! question, and [`publish`] shows how it stands and puts it live. [`upload`]
+//! commits and pushes for those who can't, or would rather click.
 //!
 //! On a server with users, only an admin connects it, and it is never shared:
 //! its sign-in can create and publish apps. Haruspex uses it for the others,
@@ -47,6 +48,9 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tls_tests;
 pub mod types;
+pub mod upload;
+#[cfg(test)]
+mod upload_tests;
 
 use crate::db::InstanceDb;
 use crate::mcp::server_config::McpServerConfig;

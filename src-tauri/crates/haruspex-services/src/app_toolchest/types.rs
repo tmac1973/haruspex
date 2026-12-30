@@ -148,6 +148,18 @@ pub struct AppSyncStatus {
     pub preview_commit: Option<String>,
     #[serde(default)]
     pub hint: Option<String>,
+    /// What the container did last: a failed sync says why.
+    #[serde(default)]
+    pub last_job: Option<SyncJob>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncJob {
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub log_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use haruspex_core::db::types::CodeLocation;
 use haruspex_core::db::{DeployOwner, UserPatch};
+use haruspex_core::prompts::PushBy;
 use haruspex_core::scope::UserScopes;
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_core::tools::deploy::{user_tool, DeployCaller, DeployHost, UserTool};
@@ -464,7 +465,7 @@ async fn a_users_turn_is_told_of_its_own_app_only() {
     };
     let bob = p.id("bob");
     let note = rules.note(&at(Some(bob.clone()))).await.unwrap();
-    assert_eq!((note.app.as_str(), note.no_push), ("game", true));
+    assert_eq!((note.app.as_str(), note.push), ("game", PushBy::Tool));
     assert!(!haruspex_core::prompts::code::deploy_note(&note).contains("git push"));
     assert_eq!(rules.note(&at(Some(p.id("eve")))).await, None);
 
@@ -477,5 +478,5 @@ async fn a_users_turn_is_told_of_its_own_app_only() {
     let admins = p.project("ann", "admins").await;
     let caller = DeployCaller::new("s", Some(&p.id("ann")), Some(admins.root.as_ref()));
     let note = rules.note(&caller).await.unwrap();
-    assert_eq!((note.app.as_str(), note.no_push), ("admins", false));
+    assert_eq!((note.app.as_str(), note.push), ("admins", PushBy::Git));
 }

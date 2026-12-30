@@ -12,10 +12,13 @@
 	import { onMount, untrack } from 'svelte';
 	import AddDeployDialog from '#lib/components/code/AddDeployDialog.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import PushDialog from '#lib/components/code/PushDialog.svelte';
 	import PublishDialog from '#lib/components/code/PublishDialog.svelte';
 	import {
+		fixPushRequest,
 		fixRequest,
 		publishBlocked,
+		pushBlocked,
 		standing,
 		standingWords,
 		type SessionDeploy
@@ -45,6 +48,8 @@
 	let leaving = $state(false);
 	let adding = $state(false);
 	const mayAdd = $derived(!app && deploy.reads > 0 && !session.readOnly && !!appToolchestServer());
+	const mayPush = $derived(!!app && (!!deploy.pushing || !pushBlocked(app, session.readOnly)));
+	let pushOpen = $state(false);
 	/** What the dialog shows, as it stood when it opened: that is what goes live. */
 	let offered = $state.raw<DeployState | null>(null);
 
@@ -130,6 +135,16 @@
 		closePublish();
 	}
 
+	function closePush() {
+		pushOpen = false;
+		deploy.clearPush();
+	}
+
+	function fixPush() {
+		if (deploy.pushing) session.addToDraft?.(fixPushRequest(deploy.pushing));
+		closePush();
+	}
+
 	function onWindowClick(e: MouseEvent) {
 		if (open && root && !e.composedPath().includes(root)) open = false;
 	}
@@ -168,6 +183,19 @@
 		{#if open}
 			<div class="menu" role="menu" data-testid="deploy-menu">
 				<p class="label">{standingWords(app)}</p>
+				{#if mayPush}
+					<button
+						role="menuitem"
+						title="Commit the project's changes and send them to the preview."
+						onclick={() => {
+							open = false;
+							pushOpen = true;
+						}}
+					>
+						{deploy.pushing?.state === 'running' ? 'Pushing…' : 'Push…'}
+					</button>
+					<div class="sep"></div>
+				{/if}
 				<button
 					role="menuitem"
 					disabled={!app.target.previewUrl}
@@ -238,6 +266,10 @@
 			if (done) void deploy.refresh();
 		}}
 	/>
+{/if}
+
+{#if pushOpen && app}
+	<PushDialog {deploy} session={session.id} {app} onclose={closePush} onfix={fixPush} />
 {/if}
 
 {#if offered}

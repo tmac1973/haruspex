@@ -262,6 +262,8 @@ pub struct Apps {
     pub backend: Mutex<Option<&'static str>>,
     pub live: Mutex<Option<String>>,
     pub promotions: Mutex<Value>,
+    /// What `app_sync_status` says instead of `synced`, and its last job.
+    pub sync: Mutex<Option<(&'static str, Value)>>,
     /// The arguments of the last call of each tool.
     args: Mutex<HashMap<String, Value>>,
     pub calls: Mutex<Vec<String>>,
@@ -290,6 +292,7 @@ impl Apps {
             backend: Mutex::default(),
             live: Mutex::default(),
             promotions: Mutex::default(),
+            sync: Mutex::default(),
             args: Mutex::default(),
             calls: Mutex::default(),
         })
@@ -537,7 +540,14 @@ impl Apps {
                 } else {
                     "waiting_for_first_push"
                 };
-                json!({"app": app, "state": state, "mainHead": head, "previewCommit": head})
+                let (state, job) = self
+                    .sync
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or((state, json!(null)));
+                json!({"app": app, "state": state, "mainHead": head, "previewCommit": head,
+                    "lastJob": job})
             }
             "app_promotions" => json!({"app": app, "promotions": *self.promotions.lock().unwrap()}),
             "apps_list" if self.list_all.load(Ordering::SeqCst) => {

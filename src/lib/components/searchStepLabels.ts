@@ -41,7 +41,8 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 	fs_download_url: 'Downloading',
 	check_3d: 'Checking 3D',
 	draw_texture: 'Drawing texture',
-	make_asset: 'Making'
+	make_asset: 'Making',
+	deploy_push: 'Pushing to the preview'
 };
 
 /** Human-readable label for a running/done tool step. */
@@ -83,6 +84,7 @@ const SPOKEN: Record<string, string> = {
 	check_3d: 'checking a 3D model',
 	draw_texture: 'drawing a texture',
 	make_asset: 'making an asset',
+	deploy_push: 'pushing to the preview',
 	// Not above, but the ones that take long.
 	run_command: 'running a command',
 	run_python: 'running some Python',

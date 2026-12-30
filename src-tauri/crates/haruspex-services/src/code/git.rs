@@ -370,6 +370,72 @@ pub async fn run_raw(
     run_command(place, cmd, &format!("git {}", args[0]), timeout, stdin).await
 }
 
+/// An error when the sandbox's helper couldn't start the program. That is not
+/// git's answer: taken for one, it would say "no repository here".
+fn check_confined(
+    place: &Place,
+    status: std::process::ExitStatus,
+    what: &str,
+    stderr: &str,
+) -> Result<(), String> {
+    if matches!(place, Place::Held(_)) && status.code() == Some(NOT_CONFINED) {
+        log::warn!("[code] {what} couldn't be confined: {stderr}");
+        return Err("This server can't run git in its sandbox, which your projects need.".into());
+    }
+    Ok(())
+}
+
+/// [`run_raw`] with git's output written to the new file `to`, which may take
+/// `limit` bytes. For output too big, or too little trusted, to hold.
+pub(crate) async fn run_to_file(
+    place: &Place,
+    dir: &str,
+    args: &[&str],
+    env: &[String],
+    to: &Path,
+    limit: u64,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let what = format!("git {}", args[0]);
+    let mut cmd = place.command(dir, args, false, env)?;
+    cmd.stdin(Stdio::null());
+    let work = async {
+        let mut child = cmd.spawn()?;
+        let mut out = child.stdout.take().expect("piped").take(limit + 1);
+        let mut err = child.stderr.take().expect("piped");
+        let mut file = tokio::fs::File::create_new(to).await?;
+        let said = async {
+            let mut text = Vec::new();
+            (&mut err).take(64 * 1024).read_to_end(&mut text).await?;
+            tokio::io::copy(&mut err, &mut tokio::io::sink()).await?;
+            std::io::Result::Ok(text)
+        };
+        let copy = async {
+            let size = tokio::io::copy(&mut out, &mut file).await?;
+            // Closed, so that a git with more to say ends.
+            drop(out);
+            file.flush().await?;
+            std::io::Result::Ok(size)
+        };
+        let (size, said) = tokio::try_join!(copy, said)?;
+        std::io::Result::Ok((size, child.wait().await?, said))
+    };
+    let (size, status, said) = tokio::time::timeout(WORKTREE_TIMEOUT, work)
+        .await
+        .map_err(|_| format!("{what} took too long and was stopped."))?
+        .map_err(|e| format!("{what}: {e}"))?;
+    let stderr = String::from_utf8_lossy(&said).trim().to_string();
+    check_confined(place, status, &what, &stderr)?;
+    if size > limit {
+        return Err(format!("It is over {} MB.", limit / 1_000_000));
+    }
+    match status.success() {
+        true => Ok(()),
+        false if stderr.is_empty() => Err(format!("{what} failed.")),
+        false => Err(stderr),
+    }
+}
+
 /// Run `cmd`, which `place` made, feeding it `stdin` when given. `what`
 /// names it in an error.
 pub(crate) async fn run_command(
@@ -409,11 +475,7 @@ pub(crate) async fn run_command(
         .map_err(|_| format!("{what} took too long and was stopped."))?
         .map_err(|e| format!("{what}: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    // Not git's answer: taken for one, it would say "no repository here".
-    if matches!(place, Place::Held(_)) && out.status.code() == Some(NOT_CONFINED) {
-        log::warn!("[code] {what} couldn't be confined: {stderr}");
-        return Err("This server can't run git in its sandbox, which your projects need.".into());
-    }
+    check_confined(place, out.status, what, &stderr)?;
     Ok(RawOutput {
         ok: out.status.success(),
         stdout: out.stdout,
