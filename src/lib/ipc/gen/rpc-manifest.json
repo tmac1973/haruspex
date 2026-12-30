@@ -376,6 +376,15 @@
       ]
     },
     {
+      "name": "deploy_apps",
+      "args": null,
+      "channel": null,
+      "ret": "DeployApps",
+      "imports": [
+        "DeployApps"
+      ]
+    },
+    {
       "name": "deploy_folder",
       "args": "DeployFolderArgs",
       "channel": null,

@@ -107,6 +107,23 @@ After the turn, the dot beside `tip-calculator` turns yellow. **Publish** shows 
 
 Read more: app-toolchest, code
 
+## Let the people on your server deploy too
+
+Tick **May deploy** beside someone's name on a shared haruspex-server and they can make, push and publish apps of their own, without a shell or an App Toolchest account. You decide how many each person gets, and can hand an app to someone else.
+
+Tab: Code
+Required settings: Settings → Users → May deploy; Settings → Code → App Toolchest, connected
+
+Prompt:
+
+> Make a page where the family can add what we need from the shop, and push it to the preview.
+
+Example output:
+
+Bob signs in, names the project `shopping-list` and sets **Deploy to** to **App Toolchest**. The agent builds the page and pushes it. In the admin's Settings → Code → App Toolchest, `shopping-list` is listed under Bob with links to its preview and live site, and **Give to…** beside it.
+
+Read more: app-toolchest, server-users
+
 ## Ask how the apps on your own server are doing
 
 Connect App Toolchest, your own server for web apps on this computer or another one on your network, and the agent can read an app's status and logs and look at its preview.

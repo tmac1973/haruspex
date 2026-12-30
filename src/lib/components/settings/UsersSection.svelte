@@ -10,9 +10,11 @@
 	import {
 		MIN_PASSWORD_CHARS,
 		addUser,
+		deployedApps,
 		listUsers,
 		removeUser,
 		setUserAdmin,
+		setUserDeploy,
 		setUserFolders,
 		setUserPassword,
 		setUserShell,
@@ -21,6 +23,7 @@
 		type ShellAccess,
 		type User
 	} from '#lib/owner/users.ts';
+	import { appToolchestServer } from '#lib/stores/appToolchest.svelte.ts';
 	import { sessionUserId } from '#lib/stores/sessionRole.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -50,6 +53,13 @@
 	let foldersText = $state('');
 	let notice = $state<string | null>(null);
 
+	/** App Toolchest is connected, so that deploying is something to allow. */
+	const deploys = !!appToolchestServer();
+	/** How many apps each user has on it. */
+	let apps = $state<Record<string, number>>({});
+	/** The user who is about to lose the permission, and their apps with it. */
+	let stopping = $state<User | null>(null);
+
 	const me = $derived(sessionUserId());
 
 	onMount(() => {
@@ -63,11 +73,50 @@
 		try {
 			users = await listUsers();
 			error = null;
+			if (deploys) void countApps();
 		} catch (e) {
 			error = errMessage(e);
 		} finally {
 			loaded = true;
 		}
+	}
+
+	async function countApps(): Promise<void> {
+		try {
+			const counts: Record<string, number> = {};
+			for (const { owner } of (await deployedApps()).apps) {
+				if (owner) counts[owner] = (counts[owner] ?? 0) + 1;
+			}
+			apps = counts;
+		} catch (e) {
+			console.warn('Deployed apps:', errMessage(e));
+		}
+	}
+
+	/** What becomes of the user's apps when they lose them; null when they have none. */
+	function appsStay(user: User): string | null {
+		const count = apps[user.id];
+		if (!count) return null;
+		return count === 1
+			? 'Their app stays online and goes to the admins.'
+			: `Their ${count} apps stay online and go to the admins.`;
+	}
+
+	async function toggleDeploy(user: User, box: HTMLInputElement): Promise<void> {
+		const may = box.checked;
+		if (!may && apps[user.id]) {
+			// Asked first: allowing it again doesn't give the apps back.
+			box.checked = true;
+			stopping = user;
+			return;
+		}
+		if (!(await act(() => setUserDeploy(user.id, may)))) box.checked = user.mayDeploy;
+	}
+
+	function confirmStop(): void {
+		const user = stopping!;
+		stopping = null;
+		void act(() => setUserDeploy(user.id, false));
 	}
 
 	/** Run a change; `reload` when it changes what this browser may do. */
@@ -225,42 +274,57 @@
 							</select>
 						</label>
 					{/if}
-					<span class="spacer"></span>
-					{#if !user.admin}
+					{#if deploys && !user.admin}
+						<label
+							class="admin"
+							title="They make and publish apps of their own on App Toolchest. Taken back, their apps stay online and belong to the admins."
+						>
+							<input
+								type="checkbox"
+								checked={user.mayDeploy}
+								disabled={busy}
+								onchange={(e) => void toggleDeploy(user, e.currentTarget)}
+							/>
+							May deploy
+						</label>
+					{/if}
+					<div class="actions">
+						{#if !user.admin}
+							<button
+								class="btn btn-small"
+								title="The server folders they may work in besides their own. Admins work anywhere."
+								disabled={busy}
+								onclick={() => {
+									foldering = foldering === user.id ? null : user.id;
+									foldersText = user.workspaceRoots.join('\n');
+								}}
+							>
+								Folders…
+							</button>
+						{/if}
 						<button
 							class="btn btn-small"
-							title="The server folders they may work in besides their own. Admins work anywhere."
+							title="Give them a new password. Every browser they're signed in on is signed out."
 							disabled={busy}
 							onclick={() => {
-								foldering = foldering === user.id ? null : user.id;
-								foldersText = user.workspaceRoots.join('\n');
+								resetting = resetting === user.id ? null : user.id;
+								resetPassword = '';
 							}}
 						>
-							Folders…
+							New password…
 						</button>
-					{/if}
-					<button
-						class="btn btn-small"
-						title="Give them a new password. Every browser they're signed in on is signed out."
-						disabled={busy}
-						onclick={() => {
-							resetting = resetting === user.id ? null : user.id;
-							resetPassword = '';
-						}}
-					>
-						New password…
-					</button>
-					<button
-						class="btn btn-small btn-danger"
-						title="Remove them, sign out their browsers and revoke their devices."
-						disabled={busy}
-						onclick={() => {
-							deleteData = false;
-							removing = user;
-						}}
-					>
-						Remove
-					</button>
+						<button
+							class="btn btn-small btn-danger"
+							title="Remove them, sign out their browsers and revoke their devices."
+							disabled={busy}
+							onclick={() => {
+								deleteData = false;
+								removing = user;
+							}}
+						>
+							Remove
+						</button>
+					</div>
 					{#if loginFor === user.id}
 						<form
 							class="made reset"
@@ -444,7 +508,9 @@
 		title="Remove {removing.name}?"
 		message={removing.id === me
 			? 'You will be signed out here, and your devices revoked.'
-			: 'Their browsers are signed out and their devices revoked.'}
+			: ['Their browsers are signed out and their devices revoked.', appsStay(removing)]
+					.filter(Boolean)
+					.join(' ')}
 		confirmLabel={deleteData ? 'Remove and delete' : 'Remove'}
 		destructive
 		onconfirm={confirmRemove}
@@ -452,12 +518,23 @@
 	>
 		<label
 			class="delete-data"
-			title="Their chats, Code sessions, notebooks, jobs, memories, pictures, sounds and saved passwords. Their workspace folder stays."
+			title="Their chats, Code sessions, notebooks, jobs, memories, pictures, sounds and saved passwords. Their workspace folder and their apps on App Toolchest stay."
 		>
 			<input type="checkbox" bind:checked={deleteData} />
 			Delete their data too
 		</label>
 	</ConfirmDialog>
+{/if}
+
+{#if stopping}
+	<ConfirmDialog
+		open
+		title="Stop {stopping.name} from deploying?"
+		message="{appsStay(stopping)} Allowing it again doesn't give them back."
+		confirmLabel="Stop"
+		onconfirm={confirmStop}
+		oncancel={() => (stopping = null)}
+	/>
 {/if}
 
 <style>
@@ -498,8 +575,13 @@
 		margin-left: 0.35em;
 	}
 
-	.spacer {
-		flex: 1;
+	/* Wrap to the next line together, at the right. */
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 10px;
+		margin-left: auto;
 	}
 
 	.admin {

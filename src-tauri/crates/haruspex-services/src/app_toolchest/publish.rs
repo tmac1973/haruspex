@@ -20,6 +20,7 @@ use super::provision::{plainly, DeployOutcome};
 use super::rules::is_commit;
 use super::targets::Deploy;
 use super::types::Job;
+use super::work;
 use crate::code::git::{self, Place};
 use crate::sync_util::LockExt;
 
@@ -302,6 +303,9 @@ async fn begin(
     if server != target.server_id {
         return Err("App Toolchest was connected again. Reconnect this project first.".into());
     }
+    // It may be taken away from here on, which stops this.
+    let _work = work::begin(d.user.as_deref(), &target.app, cancel);
+    access::may_use(d, &target.app).await?;
     if cancel.is_cancelled() {
         return Ok(Ok(None));
     }

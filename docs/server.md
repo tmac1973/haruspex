@@ -786,6 +786,8 @@ haruspex-server add-user ann --admin
 haruspex-server add-user bob
 haruspex-server users
 haruspex-server reset-password bob
+haruspex-server allow-deploy bob
+haruspex-server deny-deploy bob
 haruspex-server delete-user-data <id>
 ```
 
@@ -806,6 +808,18 @@ since it may hold work shared with their own login; delete it yourself if you
 want it gone. Without the tick their data stays. `haruspex-server users`
 lists the folders removed users left, with their size, and
 `delete-user-data <id>` deletes one, with its secrets.
+
+`allow-deploy` lets a user who isn't an admin make and publish apps on the
+App Toolchest an admin connected; Settings → Users → **May deploy** does the
+same without a restart. App Toolchest itself knows only the admin's sign-in.
+Whose app is whose is kept in the server's own database, and every command and
+tool call checks it there. `deny-deploy`, removing the user, or **Give to…** in
+Settings → Code → App Toolchest changes that one record, which ends the old
+owner's access at that moment. Afterwards the server stops their running work
+on the app, forgets their projects' deploy targets and replaces the app's git
+token. It keeps trying, also after a restart, until App Toolchest answers. The
+apps themselves stay online and belong to the admins, even with **Delete their
+data too**.
 
 Once a server has a user, nobody gets in without being someone:
 

@@ -16,7 +16,7 @@
 	 * In a git repository the session can work in a new worktree instead, as
 	 * a worktree fork does; the choice is remembered (`codeNewWorktree`).
 	 */
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -34,7 +34,7 @@
 		projectPath,
 		projectsFolder
 	} from '#lib/code/projects.ts';
-	import { appToolchestServer, mayConnectAppToolchest } from '#lib/stores/appToolchest.svelte.ts';
+	import { deployOffered, mayDeploy as mayDeployNow } from '#lib/stores/appToolchest.svelte.ts';
 	import {
 		appStays,
 		connectProject,
@@ -79,8 +79,11 @@
 	/** New project: where it deploys, and the app to make. */
 	let deployTo = $state<DeployChoice>('nowhere');
 	let appOrder = $state<AppOrder | null>(null);
-	const mayDeploy = mayConnectAppToolchest();
-	const deploying = $derived(mayDeploy && mode === 'new' && deployTo === 'app_toolchest');
+	/** An admin may change it while the dialog is open. */
+	const mayDeploy = $derived(mayDeployNow());
+	const deploying = $derived(mayDeploy && mode === 'new' && deployTo !== 'nowhere');
+	/** The app picked to open, whose name the project got. */
+	let namedAfter = '';
 	/** Existing folder: the same, asked anew each time. */
 	let joinTo = $state<DeployChoice>('nowhere');
 	let joinPlan = $state<ExistingPlan | null>(null);
@@ -182,7 +185,8 @@
 			// Remembered only while there is one to deploy to.
 			joinTo = 'nowhere';
 			connected = null;
-			deployTo = appToolchestServer() ? s.codeLastDeploy : 'nowhere';
+			namedAfter = '';
+			deployTo = untrack(deployOffered) ? s.codeLastDeploy : 'nowhere';
 			void tick().then(() => nameInput?.focus());
 			if (onWindows) void loadDistros();
 		}
@@ -295,6 +299,12 @@
 		}
 	}
 
+	/** A project without a name of its own is called as the app it opens. */
+	function nameAfter(app: string): void {
+		if (name.trim() && name !== namedAfter) return;
+		name = namedAfter = app;
+	}
+
 	async function makeFolder(into: CodeLocation): Promise<CodeLocation> {
 		const project = await createCodeProject(into, name);
 		if (project.notice) showToast(project.notice);
@@ -313,8 +323,12 @@
 	}
 
 	/** Where new projects deploy, to save after a start, when it changed. */
-	function deployChange(): { codeLastDeploy?: DeployChoice; codeLastTemplate?: string } {
-		if (!mayDeploy) return {};
+	function deployChange(): {
+		codeLastDeploy?: Exclude<DeployChoice, 'open_app'>;
+		codeLastTemplate?: string;
+	} {
+		// Opening an app is for once: the next project starts as before.
+		if (!mayDeploy || deployTo === 'open_app') return {};
 		const s = getSettings();
 		const template = deploying ? appOrder?.template : undefined;
 		return {
@@ -559,6 +573,7 @@
 					project={name}
 					bind:choice={deployTo}
 					bind:order={appOrder}
+					onpick={nameAfter}
 					lastTemplate={getSettings().codeLastTemplate ?? ''}
 					{fixed}
 					onleave={close}
@@ -580,7 +595,7 @@
 			{#if run && (deploying || joining)}
 				<div class="error" role="alert">
 					{run.error ?? 'Stopped.'}
-					{#if run.appMade}
+					{#if run.appMade && !run.order.open}
 						{appStays(run.order.app)}
 					{/if}
 				</div>
@@ -607,7 +622,7 @@
 
 <ConfirmDialog
 	open={open && asking && underWay}
-	title="Stop creating {run?.order.app}?"
+	title="Stop {run?.order.open ? 'opening' : 'creating'} {run?.order.app}?"
 	message={stopLeaves(run)}
 	confirmLabel="Stop"
 	cancelLabel="Keep going"

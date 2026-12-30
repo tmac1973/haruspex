@@ -83,6 +83,30 @@ pub fn reset_password(data: &Path, name: &str, file: Option<&Path>) -> Result<St
     ))
 }
 
+/// Let a user deploy to App Toolchest, or not any more. Their apps are the
+/// admins' then; the server ends what is left of their access when it runs.
+pub fn set_deploy(data: &Path, name: &str, may_deploy: bool) -> Result<String, String> {
+    let (_held, db) = open(data)?;
+    let user = Users::new(db.clone())
+        .by_name(name)
+        .ok_or_else(|| format!("There is no user called {name}."))?;
+    if user.admin {
+        return Err(format!("{} is an admin, and admins may deploy.", user.name));
+    }
+    let patch = haruspex_core::db::UserPatch {
+        may_deploy: Some(may_deploy),
+        ..Default::default()
+    };
+    let user = db.update_user(&user.id, &patch)?;
+    Ok(match may_deploy {
+        true => format!("{} may deploy to App Toolchest.", user.name),
+        false => format!(
+            "{} may not deploy to App Toolchest. Any apps they had belong to the admins now.",
+            user.name
+        ),
+    })
+}
+
 /// What deleting a removed user's data took away.
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -198,7 +222,13 @@ fn lines(users: &[haruspex_services::db::User]) -> String {
                 haruspex_services::db::ShellAccess::Sandboxed => ", sandboxed shell",
                 haruspex_services::db::ShellAccess::HostAccount => ", own shell",
             };
-            format!("{}{}{shell}", u.name, if u.admin { " (admin)" } else { "" })
+            let deploy = if u.may_deploy && !u.admin {
+                ", may deploy"
+            } else {
+                ""
+            };
+            let admin = if u.admin { " (admin)" } else { "" };
+            format!("{}{admin}{shell}{deploy}", u.name)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -251,6 +281,23 @@ mod tests {
         let users = Users::new(db);
         assert!(users.sign_in("ann", "another one").is_some());
         assert!(users.sign_in("ann", "long enough").is_none());
+    }
+
+    #[test]
+    fn a_user_is_let_deploy_and_stopped_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let pw = password_file(data, "long enough");
+        add(data, "ann", true, Some(&pw)).unwrap();
+        add(data, "bob", false, Some(&pw)).unwrap();
+        assert!(set_deploy(data, "ann", false)
+            .unwrap_err()
+            .contains("admin"));
+        assert!(set_deploy(data, "nobody", true).is_err());
+        set_deploy(data, "Bob", true).unwrap();
+        assert_eq!(list(data).unwrap(), "ann (admin)\nbob, may deploy");
+        assert!(set_deploy(data, "bob", false).unwrap().contains("admins"));
+        assert_eq!(list(data).unwrap(), "ann (admin)\nbob");
     }
 
     #[test]

@@ -1376,6 +1376,7 @@ command_groups! {
         db_commands::code_project_create,
         code_tools::deploy::deploy_target_get,
         code_tools::deploy::deploy_templates,
+        code_tools::deploy::deploy_apps,
         code_tools::deploy::deploy_folder,
         code_tools::deploy::deploy_repository_create,
         code_tools::deploy::deploy_adopt,

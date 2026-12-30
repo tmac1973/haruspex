@@ -39,6 +39,17 @@ vi.mock('#lib/stores/mcpServers.svelte.ts', () => ({
 	signInMcpServer: mcp.signInMcpServer
 }));
 
+/** A browser of a server's user: not an admin when `held`. */
+const who = vi.hoisted(() => ({ held: false, permitted: false }));
+vi.mock('#lib/stores/sessionRole.svelte.ts', () => ({
+	isAdminSession: () => !who.held,
+	isPermittedDeployer: () => who.held && who.permitted
+}));
+vi.mock('#lib/ipc/transport.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/ipc/transport.ts')>()),
+	isTauriRuntime: () => !who.held
+}));
+
 const settings = vi.hoisted(() => ({ servers: [] as unknown[], saved: vi.fn(async () => {}) }));
 vi.mock('#lib/stores/settings.ts', () => ({
 	getSettings: () => ({ integrations: { mcp: { servers: settings.servers } } }),
@@ -53,9 +64,12 @@ import {
 	checkAppToolchest,
 	connectAppToolchest,
 	defaultAppToolchestUrl,
+	deployOffered,
 	disconnectAppToolchest,
 	handAddedFor,
 	isUnencrypted,
+	mayConnectAppToolchest,
+	mayDeploy,
 	signInAppToolchest,
 	trustNewCertificate
 } from './appToolchest.svelte.ts';
@@ -244,6 +258,28 @@ describe('the App Toolchest connection', () => {
 		expect(appToolchestServer()?.storedSecrets).toEqual(['oauth']);
 		expect(stop).toHaveBeenCalledTimes(1);
 		expect(appToolchest().state).toBe('ready');
+	});
+
+	it('asks only how it stands for a user who may deploy but not connect', async () => {
+		Object.assign(who, { held: true, permitted: false });
+		try {
+			settings.servers = [];
+			expect([mayConnectAppToolchest(), mayDeploy(), deployOffered()]).toEqual([
+				false,
+				false,
+				false
+			]);
+			who.permitted = true;
+			expect([mayConnectAppToolchest(), mayDeploy(), deployOffered()]).toEqual([false, true, true]);
+			await checkAppToolchest();
+			expect(appToolchest().state).toBe('ready');
+			expect(start).not.toHaveBeenCalled();
+			rpc.app_toolchest_status.mockRejectedValueOnce(new Error('No App Toolchest is connected.'));
+			await checkAppToolchest();
+			expect(appToolchest()).toMatchObject({ state: 'not_configured', checking: false });
+		} finally {
+			Object.assign(who, { held: false, permitted: false });
+		}
 	});
 
 	it('forgets the server when disconnected', async () => {

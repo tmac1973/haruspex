@@ -4,6 +4,8 @@
  * desktop has no users.
  */
 import { callRpc } from '#lib/ipc/transport.ts';
+import type { DeployedApps } from '#lib/ipc/gen/DeployedApps.ts';
+import type { GiveAppArgs } from '#lib/ipc/gen/GiveAppArgs.ts';
 import type { User } from '#lib/ipc/gen/User.ts';
 
 export type { User };
@@ -65,6 +67,25 @@ export type ShellAccess = User['shell'];
  */
 export function setUserShell(id: string, shell: ShellAccess, hostLogin?: string): Promise<User> {
 	return callRpc<User>('user_set_shell', { id, shell, hostLogin });
+}
+
+/**
+ * Whether a user who isn't an admin may deploy to App Toolchest. Taken back,
+ * their apps are the admins', also when it is given again.
+ */
+export function setUserDeploy(id: string, mayDeploy: boolean): Promise<User> {
+	return callRpc<User>('user_set_deploy', { id, mayDeploy });
+}
+
+/** Every app on the connected App Toolchest, and whose it is. */
+export function deployedApps(): Promise<DeployedApps> {
+	return callRpc<DeployedApps>('deployed_apps');
+}
+
+/** Give an app to a user, or without one to the admins. */
+export async function giveApp(appId: string, to: string | null): Promise<void> {
+	const args: GiveAppArgs = { appId, to };
+	await callRpc<null>('deployed_app_give', { ...args });
 }
 
 /** Which terminals this server can give: the sandbox needs Linux, a host account ssh and sshd. */

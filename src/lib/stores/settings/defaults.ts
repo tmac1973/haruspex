@@ -258,6 +258,7 @@ export const defaults: AppSettings = {
 	codeNewSessionMode: 'existing',
 	codeLastDeploy: 'nowhere',
 	codeLastTemplate: '',
+	deployMaxAppsPerUser: 5,
 	codeSidebarWidth: 240,
 	chatSidebarWidth: 260,
 	codeSidebarOpen: true,

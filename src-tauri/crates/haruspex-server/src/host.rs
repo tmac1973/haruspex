@@ -10,6 +10,7 @@ use std::sync::Arc;
 use haruspex_core::events::EventBus;
 use haruspex_core::http_api::{AuthConfig, HttpApiState};
 use haruspex_core::models::DownloadProgress;
+use haruspex_services::app_toolchest::targets::{Deploy, UserFolders};
 use haruspex_services::db::InstanceDb;
 use haruspex_services::host_tools::media::image_local::LocalEngine;
 use haruspex_services::host_tools::media::MediaHost;
@@ -107,6 +108,20 @@ pub struct Server {
 }
 
 impl Server {
+    /// What App Toolchest's commands run over, for nobody in particular.
+    pub fn deploy(&self) -> Deploy {
+        Deploy {
+            scopes: self.core.scopes.clone(),
+            mcp: self.mcp.clone(),
+            data_dir: self.folders.data.clone(),
+            user: None,
+            folders: UserFolders {
+                workspaces: self.core.workspaces.clone(),
+                hidden: vec![self.folders.data.clone(), self.folders.cache.clone()],
+            },
+        }
+    }
+
     /// The Shell tab's live terminals for a browser, and the interactive
     /// shell tools' PTYs, on the server's terminals. Their output goes out as
     /// core events.

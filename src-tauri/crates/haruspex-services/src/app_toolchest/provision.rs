@@ -23,8 +23,10 @@ use super::client::{AppToolchest, ClientError};
 use super::credentials::{self, scrub};
 use super::existing;
 use super::sandboxed_git;
+use super::takeover;
 use super::targets::{repo_dir, Deploy, CHANGING};
 use super::types::{AppConnection, Job, JobStarted, Template};
+use super::work;
 use crate::code::git::{self, Place};
 use crate::sync_util::LockExt;
 
@@ -62,6 +64,11 @@ pub struct DeployProvisionArgs {
     /// checked out.
     #[ts(optional = nullable)]
     pub branch: Option<String>,
+    /// The app is there and the caller's: `name` gets its code. `template`
+    /// says nothing then.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub open: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
@@ -262,10 +269,14 @@ pub async fn cancel(d: &Deploy, id: &str) -> Result<(), String> {
 
 /// Check what can be checked before anything is made on the server.
 async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, String> {
-    if args.id.is_empty() || args.app.trim().is_empty() || args.template.is_empty() {
+    let open = args.open == Some(true);
+    if args.id.is_empty() || args.app.trim().is_empty() || (args.template.is_empty() && !open) {
         return Err("Name the app and its template.".into());
     }
-    d.server()?;
+    let server = d.server()?;
+    if open {
+        can_open(d, &server, &args).await?;
+    }
     let (place, at) = existing::locate(d, &args.folder, args.wsl_distro.as_deref()).await?;
     let folder = at.root.clone();
     let project = match &args.name {
@@ -304,16 +315,58 @@ async fn prepare(d: &Deploy, args: DeployProvisionArgs) -> Result<Operation, Str
         project,
         target_id: uuid::Uuid::new_v4().to_string(),
         progress: tokio::sync::Mutex::new(Progress {
-            next: DeployStep::Create,
+            next: if open {
+                DeployStep::Connect
+            } else {
+                DeployStep::Create
+            },
             job_id: None,
             request: None,
             app_id: None,
-            app_made: false,
+            app_made: open,
             connection: None,
             root: None,
         }),
         cancel: Mutex::default(),
     })
+}
+
+/// That the app of `args` can be opened as a new project.
+async fn can_open(d: &Deploy, server: &str, args: &DeployProvisionArgs) -> Result<(), String> {
+    if args.name.is_none() {
+        return Err("Name the project.".into());
+    }
+    let app = args.app.trim();
+    access::may_use(d, app).await?;
+    let sync = AppToolchest::new(&d.mcp, server).app_sync_status(app).await;
+    match sync.map_err(|e| scrub(&plainly(e)))?.main_head {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{app} has no code yet, so there is nothing to open."
+        )),
+    }
+}
+
+/// Stop what `user` has under way for `app`, for good: it was taken from
+/// them. What is in their folder stays.
+pub(super) async fn stop(d: &Deploy, user: &str, app: &str) -> Result<(), String> {
+    let theirs: Vec<Arc<Operation>> = OPERATIONS
+        .lock_or_recover()
+        .iter()
+        .filter(|((whose, _), op)| whose.as_deref() == Some(user) && op.app == app)
+        .map(|(_, op)| op.clone())
+        .collect();
+    for op in theirs {
+        op.cancel.lock_or_recover().cancel();
+        let ended = tokio::time::timeout(work::ENDS_WITHIN, op.progress.lock()).await;
+        let _progress = ended.map_err(|_| format!("making {app} is still ending"))?;
+        let key = (op.d.user.clone(), op.id.clone());
+        // Done after all: its project is known, and forgotten with the others.
+        if OPERATIONS.lock_or_recover().remove(&key).is_some() {
+            credentials::remove(&Place::Host, &d.data_dir, &op.target_id).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Run `op` in a task of its own: a browser that closes doesn't stop it.
@@ -410,6 +463,10 @@ impl Operation {
                     DeployStep::Connect
                 }
                 DeployStep::Connect => {
+                    tokio::select! {
+                        done = takeover::finish_first(&self.d, &self.app) => done?,
+                        () = cancel.cancelled() => return Err(Stop::Cancelled),
+                    }
                     let connection = at.app_connect(&self.app, false).await?;
                     credentials::hide_connection(&connection);
                     p.connection = Some(connection);
@@ -710,7 +767,10 @@ impl Operation {
             wsl_distro: self.wsl_distro.clone(),
             server_id: server.to_string(),
             app: self.app.clone(),
-            template: self.template.clone(),
+            template: match status.as_ref().and_then(|s| s.template.clone()) {
+                Some(template) if self.template.is_empty() => template,
+                _ => self.template.clone(),
+            },
             git_url: connection.git_url.clone(),
             preview_url: status.as_ref().and_then(|s| s.preview_url.clone()),
             live_url: status.and_then(|s| s.live_url),

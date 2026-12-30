@@ -67,4 +67,4 @@ speed_bps: number,
 /**
  * What is downloading ("Downloading model"), as the bar shows it.
  */
-stage: string, } | { "type": "taskChanged", task: unknown, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };
+stage: string, } | { "type": "taskChanged", task: unknown, } | { "type": "accessChanged", } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };

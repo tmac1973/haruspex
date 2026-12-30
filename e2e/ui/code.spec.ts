@@ -145,6 +145,13 @@ test.describe('with App Toolchest connected', () => {
 		await app.getByRole('button', { name: /^Stop/ }).last().click();
 
 		await app.getByRole('button', { name: 'New session' }).first().click();
+		await dialog.getByText('Open your app', { exact: true }).click();
+		await dialog.getByRole('combobox', { name: 'App' }).selectOption('notes');
+		await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('notes');
+		await same('an app to open');
+		await dialog.getByRole('button', { name: 'Close' }).click();
+
+		await app.getByRole('button', { name: 'New session' }).first().click();
 		await dialog.getByText('Existing folder', { exact: true }).click();
 		await expect(dialog.getByText('Work in a new worktree')).toBeVisible();
 		await same('existing folder');

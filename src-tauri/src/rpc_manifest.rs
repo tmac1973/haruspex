@@ -1800,6 +1800,7 @@ typed_commands! {
     code_project_create(CodeProjectCreateArgs) -> CodeProjectMade;
     deploy_target_get(DeploySessionArgs) -> Option<haruspex_core::db::DeployTarget>;
     deploy_templates() -> Vec<haruspex_services::app_toolchest::provision::DeployTemplate>;
+    deploy_apps() -> haruspex_services::app_toolchest::apps::DeployApps;
     deploy_folder(DeployFolderArgs) -> haruspex_services::app_toolchest::existing::DeployFolder;
     deploy_repository_create(DeployFolderArgs) -> ();
     deploy_adopt(DeployAdoptArgs) -> DeployChanged;

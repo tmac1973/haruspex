@@ -25,7 +25,8 @@
 	} from '#lib/code/sessionDeploy.svelte.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import type { DeployState } from '#lib/ipc/gen/DeployState.ts';
-	import { appToolchestServer } from '#lib/stores/appToolchest.svelte.ts';
+	import { deployOffered } from '#lib/stores/appToolchest.svelte.ts';
+	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
@@ -47,7 +48,7 @@
 	let checking = $state(false);
 	let leaving = $state(false);
 	let adding = $state(false);
-	const mayAdd = $derived(!app && deploy.reads > 0 && !session.readOnly && !!appToolchestServer());
+	const mayAdd = $derived(!app && deploy.reads > 0 && !session.readOnly && deployOffered());
 	const mayPush = $derived(!!app && (!!deploy.pushing || !pushBlocked(app, session.readOnly)));
 	let pushOpen = $state(false);
 	/** What the dialog shows, as it stood when it opened: that is what goes live. */
@@ -85,7 +86,14 @@
 			if (deploy.state) void deploy.refresh();
 		};
 		window.addEventListener('focus', onFocus);
-		return () => window.removeEventListener('focus', onFocus);
+		// The app may have been given to someone else.
+		const unlisten = registerCoreEventListener((event) => {
+			if (event.type === 'accessChanged') void deploy.refresh();
+		});
+		return () => {
+			window.removeEventListener('focus', onFocus);
+			unlisten();
+		};
 	});
 
 	function toggle() {

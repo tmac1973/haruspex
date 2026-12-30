@@ -242,6 +242,7 @@ async fn a_new_repository_on_master_makes_its_first_commit() {
             wsl_distro: None,
             name: None,
             branch: Some("master".into()),
+            open: None,
         };
         let made = provision::start(&one.p.d, args).await.unwrap();
         assert_eq!(made.outcome, DeployOutcome::Done, "{made:?}");

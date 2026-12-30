@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
+	mayConnectAppToolchest: () => true,
 	appToolchest: () => ({ state: 'ready', detail: null, checking: false }),
 	checkAppToolchest: vi.fn(async () => {})
 }));

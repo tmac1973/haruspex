@@ -339,6 +339,7 @@ const ADMIN_READS: &[&str] = &[
     "owner_trusted_hosts",
     "users_list",
     "users_shell_options",
+    "deployed_apps",
     "audit_log_list",
     "remote_status",
     "remote_lan_address",

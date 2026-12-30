@@ -5,6 +5,8 @@ import {
 	authenticateRemoteToken,
 	getSessionRole,
 	isAdminSession,
+	isPermittedDeployer,
+	refreshSessionRole,
 	canChangeSettings,
 	logoutRemoteSession,
 	sessionDeviceId,
@@ -42,7 +44,8 @@ describe('sessionRole store', () => {
 			settings: true,
 			deviceId: null,
 			userId: null,
-			shell: 'own'
+			shell: 'own',
+			mayDeploy: false
 		});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
@@ -72,7 +75,8 @@ describe('sessionRole store', () => {
 			settings: true,
 			deviceId: null,
 			userId: null,
-			shell: 'own'
+			shell: 'own',
+			mayDeploy: false
 		});
 
 		await logoutRemoteSession();
@@ -192,10 +196,43 @@ describe('sessionRole store', () => {
 			settings: true,
 			deviceId: 'dev-1',
 			userId: null,
-			shell: 'own'
+			shell: 'own',
+			mayDeploy: false
 		});
 		expect(isAdminSession()).toBe(true);
 		expect(sessionDeviceId()).toBe('dev-1');
+	});
+
+	it('learns in an open page that an admin lets the user deploy, and that they stop it', async () => {
+		__setTransportRuntimeForTest('browser');
+		const says = (may_deploy: boolean) =>
+			new Response(
+				JSON.stringify({
+					role: 'owner',
+					scopes: { settings: false },
+					user_id: 'u2',
+					shell: 'off',
+					may_deploy
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			);
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValueOnce(says(false))
+			.mockResolvedValueOnce(says(true))
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockResolvedValueOnce(says(false)) as unknown as typeof fetch;
+		await resolveSessionRole();
+		expect(isPermittedDeployer()).toBe(false);
+		await refreshSessionRole();
+		expect(isPermittedDeployer()).toBe(true);
+		// No answer is no change.
+		await refreshSessionRole();
+		await refreshSessionRole();
+		expect(isPermittedDeployer()).toBe(true);
+		await refreshSessionRole();
+		expect(isPermittedDeployer()).toBe(false);
 	});
 
 	it('knows a device that may look at settings but not change them', async () => {

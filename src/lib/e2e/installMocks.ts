@@ -336,6 +336,7 @@ const TABLE: Record<string, Handler> = {
 			supports_empty: true
 		}
 	],
+	deploy_apps: () => ({ apps: ['game', 'notes'], limit: null, used: 0 }),
 	deploy_provision_cancel: none,
 	deploy_folder: () => ({
 		repository: true,

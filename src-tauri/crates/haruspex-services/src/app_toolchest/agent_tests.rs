@@ -402,6 +402,19 @@ async fn permission_withdrawn_holds_from_the_next_call_and_the_open_question() {
 
     t.permit("bob", true);
     let (db, id) = (t.b.d.scopes.instance().clone(), t.id("bob"));
+    // What they had is the admins' now, until one gives it back.
+    let out = t.call("bob", "app_logs", args.clone()).await;
+    assert!(out.content.contains("no app called"), "{}", out.content);
+    let app_id = db.deploy_cleanups("srv-1").unwrap().remove(0).app_id;
+    let row = DeployOwner {
+        request_id: "back".into(),
+        server_id: "srv-1".into(),
+        app_id: Some(app_id),
+        app: "bobs".into(),
+        user_id: String::new(),
+        created_at: String::new(),
+    };
+    assert!(db.give_deploy_app(&row, Some(&id)).unwrap());
     let withdraw = move || {
         let patch = UserPatch {
             may_deploy: Some(false),

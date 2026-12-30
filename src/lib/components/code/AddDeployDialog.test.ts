@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
 const { rpc } = mocks;
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
 	appToolchest: () => ({ state: 'ready', detail: null, checking: false }),
-	checkAppToolchest: vi.fn(async () => {})
+	checkAppToolchest: vi.fn(async () => {}),
+	mayConnectAppToolchest: () => true
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: mocks.rpc }));
 vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({

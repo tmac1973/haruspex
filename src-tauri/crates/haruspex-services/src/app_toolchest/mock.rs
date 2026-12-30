@@ -157,6 +157,9 @@ fn answer(mock: &Mock, polls: &AtomicUsize, body: &Value) -> Response {
         Some("tools/call") => {
             let args = &body["params"]["arguments"];
             if let Some(apps) = &mock.apps {
+                if apps.away.load(Ordering::SeqCst) {
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
                 if apps.drop_poll.load(Ordering::SeqCst) && body["params"]["name"] == "job_status" {
                     apps.drop_poll.store(false, Ordering::SeqCst);
                     return StatusCode::BAD_GATEWAY.into_response();
@@ -256,6 +259,8 @@ pub struct Apps {
     fail_job: AtomicBool,
     /// Whether the next `job_status` gets no answer from App Toolchest.
     pub drop_poll: AtomicBool,
+    /// Whether it answers nothing at all.
+    pub away: AtomicBool,
     job: Mutex<Value>,
     /// What `app_status` says of the data, and of the live commit.
     pub split: Mutex<Option<bool>>,
@@ -287,6 +292,7 @@ impl Apps {
             hold: AtomicBool::new(false),
             fail_job: AtomicBool::new(false),
             drop_poll: AtomicBool::new(false),
+            away: AtomicBool::new(false),
             job: Mutex::default(),
             split: Mutex::default(),
             backend: Mutex::default(),
