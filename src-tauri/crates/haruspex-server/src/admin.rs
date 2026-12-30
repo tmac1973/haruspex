@@ -7,7 +7,7 @@
 use std::sync::{Arc, Weak};
 
 use haruspex_core::events::CoreEvent;
-use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
+use haruspex_core::http_api::{FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
 use haruspex_core::scope::UserScope;
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_services::app_toolchest::{apps, takeover};
@@ -153,7 +153,7 @@ impl HostRpc for ServerHostRpc {
         self.services.access(cmd)
     }
 
-    fn folder_arg(&self, cmd: &str) -> Option<&'static str> {
+    fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
         self.services.folder_arg(cmd)
     }
 

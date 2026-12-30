@@ -12,8 +12,8 @@ use haruspex_core::code::CodeTurnService;
 use haruspex_core::db::InstanceDb;
 use haruspex_core::events::{CoreEvent, EventReceiver};
 use haruspex_core::http_api::{
-    build_router, AuthConfig, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture, HttpApiState,
-    Role, TokenValidator,
+    build_router, AuthConfig, FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture,
+    HttpApiState, Role, TokenValidator,
 };
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
@@ -79,8 +79,11 @@ impl HostRpc for FolderHost {
         (cmd == "test_make_in").then_some(HostRpcAccess::Drive)
     }
 
-    fn folder_arg(&self, _cmd: &str) -> Option<&'static str> {
-        Some("parent")
+    fn folder_arg(&self, _cmd: &str) -> Option<FolderArg> {
+        Some(FolderArg::NewIn {
+            parent: "parent",
+            name: "name",
+        })
     }
 
     fn call(&self, _cmd: &str, _args: Value, caller: HostRpcCaller) -> HostRpcFuture {

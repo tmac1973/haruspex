@@ -97,7 +97,7 @@ function showConnected(
 describe('AppToolchestSection', () => {
 	it('finds one on this computer when nothing is configured, and connects it', async () => {
 		render(AppToolchestSection);
-		await screen.findByText('App Toolchest 0.1.0 is running here.');
+		await screen.findByText('App Toolchest 0.1.0 is running at http://localhost:8080.');
 		expect(store.findAppToolchest).toHaveBeenCalledWith('http://localhost:8080');
 		await fireEvent.click(await button('Connect'));
 		expect(store.connectAppToolchest).toHaveBeenCalledWith(found);
@@ -105,7 +105,7 @@ describe('AppToolchestSection', () => {
 
 	it('looks again when opened, for one removed in MCP servers', async () => {
 		render(AppToolchestSection);
-		await screen.findByText('App Toolchest 0.1.0 is running here.');
+		await screen.findByText('App Toolchest 0.1.0 is running at http://localhost:8080.');
 		expect(store.checkAppToolchest).toHaveBeenCalled();
 	});
 

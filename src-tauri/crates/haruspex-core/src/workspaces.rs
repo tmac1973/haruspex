@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::db::InstanceDb;
-use crate::tools::native::fs::validate_remote_workdir;
+use crate::tools::native::fs::{validate_remote_parent, validate_remote_workdir};
 
 /// Where users' folders go when the server isn't told.
 pub const DEFAULT_BASE: &str = "/srv/haruspex";
@@ -93,7 +93,21 @@ pub fn check_folder(
     data_dir: &Path,
     roots: Option<&[PathBuf]>,
 ) -> Result<PathBuf, String> {
-    let canon = validate_remote_workdir(raw, data_dir)?;
+    held_to(validate_remote_workdir(raw, data_dir)?, raw, roots)
+}
+
+/// `raw` as the folder a new project called `name` goes in
+/// ([`validate_remote_parent`]), held to `roots` as in [`check_folder`].
+pub fn check_parent(
+    raw: &str,
+    name: &str,
+    data_dir: &Path,
+    roots: Option<&[PathBuf]>,
+) -> Result<PathBuf, String> {
+    held_to(validate_remote_parent(raw, name, data_dir)?, raw, roots)
+}
+
+fn held_to(canon: PathBuf, raw: &str, roots: Option<&[PathBuf]>) -> Result<PathBuf, String> {
     match roots {
         Some(roots) if !inside(&canon, roots) => Err(format!(
             "Error: '{}' is outside your folders ({}); an admin can add one in Settings → Users",

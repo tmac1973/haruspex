@@ -232,7 +232,8 @@ async function routeCommandApproval(
 			requester: requesterOf(sessionId, payload),
 			sessionId,
 			signal,
-			sessionAllowed: !alwaysAsk
+			sessionAllowed: !alwaysAsk,
+			push: record(payload.payload).push === true
 		})
 	);
 	if (choice === 'deny') return { denied: { reason: 'User denied' } };
@@ -241,6 +242,8 @@ async function routeCommandApproval(
 }
 
 const OUTSIDE_THE_PROJECT = 'outside the project';
+/** Core's words for a command that only its risk is asked about for. */
+const RISKY = 'looks destructive or hard to undo';
 
 /**
  * `asking`, while the turn this window started for `sessionId` hears that it
@@ -283,7 +286,9 @@ export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
 				? OUTSIDE_THE_PROJECT
 				: description.startsWith('this session only reads')
 					? 'read-only session'
-					: 'risky command',
+					: description === RISKY
+						? 'risky command'
+						: description,
 			description
 		}));
 }

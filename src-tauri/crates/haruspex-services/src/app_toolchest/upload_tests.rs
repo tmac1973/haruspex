@@ -435,6 +435,7 @@ async fn the_agent_pushes_its_users_project_and_asks_when_it_must() {
     let payloads = yes.payloads.lock().unwrap();
     assert_eq!(payloads.len(), 1);
     assert_eq!(payloads[0]["alwaysAsk"], true);
+    assert_eq!(payloads[0]["push"], true);
 }
 
 /// Looks at every process's arguments until it is told to stop; whether one

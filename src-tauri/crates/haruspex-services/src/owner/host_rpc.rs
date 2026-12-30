@@ -22,7 +22,7 @@
 //! browser uploads to `/api/v1/upload/staged` first, or downloads from
 //! `/api/v1/media/staged/{id}` after.
 
-use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
+use haruspex_core::http_api::{FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -753,13 +753,20 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
 ];
 
 /// The argument of `cmd` that names a folder ([`HostRpc::folder_arg`]).
-fn folder_arg(cmd: &str) -> Option<&'static str> {
+fn folder_arg(cmd: &str) -> Option<FolderArg> {
     match cmd {
-        "code_project_create" => Some("parent"),
-        "deploy_folder"
-        | "deploy_repository_create"
-        | "deploy_adopt"
-        | "deploy_provision_start" => Some("folder"),
+        "code_project_create" => Some(FolderArg::NewIn {
+            parent: "parent",
+            name: "name",
+        }),
+        // A new project with an app, or with no `name` a folder that is there.
+        "deploy_provision_start" => Some(FolderArg::NewIn {
+            parent: "folder",
+            name: "name",
+        }),
+        "deploy_folder" | "deploy_repository_create" | "deploy_adopt" => {
+            Some(FolderArg::At("folder"))
+        }
         _ => None,
     }
 }
@@ -769,7 +776,7 @@ impl HostRpc for EnvHostRpc {
         COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a)
     }
 
-    fn folder_arg(&self, cmd: &str) -> Option<&'static str> {
+    fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
         folder_arg(cmd)
     }
 
@@ -1968,8 +1975,16 @@ mod tests {
     #[test]
     fn a_new_projects_folder_is_checked_by_core() {
         assert!(COMMANDS.contains(&("code_project_create", HostRpcAccess::Drive)));
-        assert_eq!(folder_arg("code_project_create"), Some("parent"));
-        assert_eq!(folder_arg("deploy_provision_start"), Some("folder"));
+        let new_in = |parent| {
+            Some(FolderArg::NewIn {
+                parent,
+                name: "name",
+            })
+        };
+        assert_eq!(folder_arg("code_project_create"), new_in("parent"));
+        assert_eq!(folder_arg("deploy_provision_start"), new_in("folder"));
+        // Only a command that makes a folder is let into the home folder.
+        assert_eq!(folder_arg("deploy_adopt"), Some(FolderArg::At("folder")));
         assert_eq!(folder_arg("preview_serve"), None);
         let mut caller = HostRpcCaller::default();
         assert!(checked_folder(&caller).is_err());

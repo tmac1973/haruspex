@@ -37,6 +37,8 @@ export interface CommandApprovalRequest {
 	 * is asked about every time, so the modal leaves that button out.
 	 */
 	sessionAllowed: boolean;
+	/** Not a command but a push of the agent's: `reasons` say what it does. */
+	push: boolean;
 }
 
 const queue = createApprovalQueue<CommandApprovalRequest, CommandApprovalChoice>();
@@ -54,6 +56,7 @@ export function askCommandApproval(args: {
 	origin?: PromptOrigin;
 	/** See `CommandApprovalRequest.sessionAllowed`; true when left out. */
 	sessionAllowed?: boolean;
+	push?: boolean;
 }): Promise<CommandApprovalChoice> {
 	return queue.ask(
 		{
@@ -62,6 +65,7 @@ export function askCommandApproval(args: {
 			requester: args.requester ?? null,
 			sessionId: args.sessionId ?? null,
 			sessionAllowed: args.sessionAllowed ?? true,
+			push: args.push ?? false,
 			...(args.origin ? { origin: args.origin } : {})
 		},
 		{ signal: args.signal, abortResult: 'deny' }

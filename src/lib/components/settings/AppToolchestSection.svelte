@@ -301,7 +301,7 @@
 				<span class="none" role="status">
 					{byHand
 						? `Already in Settings → MCP servers as “${byHand.label}”.`
-						: `App Toolchest ${found.version} is running here.`}
+						: `App Toolchest ${found.version} is running at ${new URL(found.mcpUrl).origin}.`}
 				</span>
 				<button
 					class="btn btn-small btn-primary"

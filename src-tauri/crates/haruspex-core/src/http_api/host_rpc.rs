@@ -41,6 +41,19 @@ pub struct HostRpcCaller {
 
 pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
+/// Which arguments of a host command name a folder on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderArg {
+    /// This one names the folder the command works in.
+    At(&'static str),
+    /// `parent` names the folder a new one called `name` is made in. With no
+    /// `name` in the call it is [`FolderArg::At`] `parent`.
+    NewIn {
+        parent: &'static str,
+        name: &'static str,
+    },
+}
+
 /// The host's own RPC commands.
 pub trait HostRpc: Send + Sync {
     /// `None` when the host has no command `cmd`.
@@ -48,9 +61,9 @@ pub trait HostRpc: Send + Sync {
 
     /// The argument of `cmd` that names a folder on this computer, when it
     /// has one. Core lets through only a folder the caller may work in
-    /// (`HaruspexCore::folder_for`), as [`HostRpcCaller::folder`]. Without a
+    /// (`HaruspexCore::folder_for`, `parent_for`), as [`HostRpcCaller::folder`]. Without a
     /// default, so a host that wraps another can't forget to pass it on.
-    fn folder_arg(&self, cmd: &str) -> Option<&'static str>;
+    fn folder_arg(&self, cmd: &str) -> Option<FolderArg>;
 
     /// Run `cmd`, which [`HostRpc::access`] named, with its JSON arguments,
     /// for `caller`.
@@ -65,7 +78,7 @@ impl HostRpc for NoHostRpc {
         None
     }
 
-    fn folder_arg(&self, _: &str) -> Option<&'static str> {
+    fn folder_arg(&self, _: &str) -> Option<FolderArg> {
         None
     }
 

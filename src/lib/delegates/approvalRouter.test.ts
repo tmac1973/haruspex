@@ -48,6 +48,13 @@ describe('commandReasons', () => {
 		]);
 	});
 
+	it("says why core asks about a push, in core's words", () => {
+		const why = "changes pb_migrations or pb_hooks, which reaches the live site's data";
+		expect(commandReasons({ payload: { reasons: [why] } })).toEqual([
+			{ label: why, description: why }
+		]);
+	});
+
 	it('gives none for a request without them', () => {
 		expect(commandReasons({ detail: 'ls' })).toEqual([]);
 		expect(commandReasons({ payload: { reasons: 'nope' } })).toEqual([]);
