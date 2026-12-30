@@ -44,7 +44,7 @@
 		}
 	}
 
-	// Each opening starts where the caller asks, or at the home folder. Only
+	// Each opening starts where the caller asks, or at the first jump point. Only
 	// `req` opens it: `load` reads `showHidden`, and tracking that here would
 	// reset the toggle and jump back to the start on every click.
 	$effect(() => {

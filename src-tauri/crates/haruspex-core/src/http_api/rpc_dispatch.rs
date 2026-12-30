@@ -1205,7 +1205,15 @@ async fn dispatch(
                 Ok(roots) => roots,
                 Err(e) => return forbidden_msg(e),
             };
-            match crate::services::list_host_folders_within(&parsed, roots.as_deref()) {
+            let own = match state.core.own_folder(role.user_id()) {
+                Ok(own) => own,
+                Err(e) => return forbidden_msg(e),
+            };
+            match crate::services::list_host_folders_within(
+                &parsed,
+                roots.as_deref(),
+                own.as_deref(),
+            ) {
                 Ok(listing) => (StatusCode::OK, Json(json!(listing))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
             }

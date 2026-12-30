@@ -18,6 +18,7 @@ folders: Array<string>,
  */
 truncated: boolean, 
 /**
- * Where a picker can jump to: the home folder, then `/` or each drive.
+ * Where a picker can jump to: the user's own folder on a server with
+ * users, the home folder, then `/` or each drive.
  */
 roots: Array<string>, };

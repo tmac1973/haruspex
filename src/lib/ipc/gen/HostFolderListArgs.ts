@@ -2,7 +2,7 @@
 
 export type HostFolderListArgs = { 
 /**
- * The folder to list. `None` or empty lists the home folder.
+ * The folder to list. `None` or empty lists the first of `roots`.
  */
 path?: string, 
 /**

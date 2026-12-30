@@ -68,6 +68,13 @@ impl Workspaces {
         Ok(())
     }
 
+    /// User `user_id`'s own folder, an admin's too; `None` while it isn't
+    /// there.
+    pub fn own_folder(&self, db: &InstanceDb, user_id: &str) -> Result<Option<PathBuf>, String> {
+        let user = db.get_user(user_id)?.ok_or("This user was removed.")?;
+        Ok(Some(self.home_of(&user.name, &user.id)).filter(|p| p.is_dir()))
+    }
+
     /// The folders user `user_id` may work in; `None` for an admin, who may
     /// work in any folder [`validate_remote_workdir`] allows.
     pub fn roots_for(
@@ -175,6 +182,21 @@ mod tests {
         }
         // Someone held to no roots goes anywhere the check allows.
         assert!(check_folder(&ann.to_string_lossy(), data.path(), None).is_ok());
+    }
+
+    #[test]
+    fn an_admin_has_a_folder_of_their_own_once_it_is_made() {
+        let base = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open_in_memory();
+        let ann = db.create_user("Ann", "hash", true, 1).unwrap();
+        let w = Workspaces::new(base.path());
+        assert_eq!(w.own_folder(&db, &ann.id).unwrap(), None);
+        w.prepare(&db).unwrap();
+        assert_eq!(
+            w.own_folder(&db, &ann.id).unwrap(),
+            Some(base.path().join("ann"))
+        );
+        assert!(w.own_folder(&db, "gone").is_err());
     }
 
     #[test]

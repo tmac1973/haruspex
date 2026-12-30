@@ -38,7 +38,7 @@ In Settings → Remote control each device belongs to a user and shows their nam
 
 ## Your folders
 
-If you aren't an admin, you work only in your own folders. Each person has one on the server, named after them (under `/srv/haruspex` unless the admin chose another place). An admin can add more in Settings → Users → Folders…. Folder pickers, chats, Code sessions and jobs stay inside them. Admins can pick any folder.
+If you aren't an admin, you work only in your own folders. Each person has one, named after them (in `/srv/haruspex` unless the admin chose another place). An admin can add more in Settings → Users → Folders…. Folder pickers, chats, Code sessions and jobs stay inside them. Admins can pick any folder, starting in their own.
 
 ## What people who aren't admins get
 

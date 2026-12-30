@@ -626,3 +626,29 @@ async fn a_page_asks_for_a_reply_to_be_read_aloud() {
         assert_eq!(told, spoken, "{cmd}: {system}");
     }
 }
+
+/// Everyone's folder picker opens in their own folder. An admin can go up
+/// from theirs, anyone else can't.
+#[tokio::test]
+async fn the_folder_picker_opens_in_ones_own_folder() {
+    let s = server().await;
+    let ann = s.core.db.list_users().unwrap();
+    let ann = ann.iter().find(|u| u.name == "ann").unwrap();
+    let admin = haruspex_core::db::UserPatch {
+        admin: Some(true),
+        ..Default::default()
+    };
+    s.core.db.update_user(&ann.id, &admin).unwrap();
+    let own = |who: &str| {
+        let folder = std::fs::canonicalize(s.folder(who)).unwrap();
+        // Without Windows's `\\?\`, as the picker shows it.
+        let folder = folder.to_string_lossy().into_owned();
+        folder.trim_start_matches(r"\\?\").to_string()
+    };
+    for who in ["ann", "bob"] {
+        let seen = s.ok(who, "host_folder_list", json!({})).await;
+        assert_eq!(seen["path"], own(who));
+        assert_eq!(seen["roots"][0], own(who));
+        assert_eq!(seen["parent"].is_null(), who == "bob");
+    }
+}
