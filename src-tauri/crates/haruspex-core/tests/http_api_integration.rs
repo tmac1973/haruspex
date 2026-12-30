@@ -116,7 +116,7 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
         }
     }
 
-    fn folder_arg(&self, _: &str) -> Option<&'static str> {
+    fn folder_arg(&self, _: &str) -> Option<haruspex_core::http_api::FolderArg> {
         None
     }
 

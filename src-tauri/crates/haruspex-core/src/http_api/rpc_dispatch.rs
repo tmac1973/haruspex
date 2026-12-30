@@ -13,6 +13,7 @@ use crate::chat::ChatSendTurnRequest;
 use crate::db::AuditOutcome;
 use crate::http_api::audit::{audited, target_of, AuditEvent};
 use crate::http_api::auth::Role;
+use crate::http_api::host_rpc::FolderArg;
 use crate::http_api::routes::{redacted_error, HttpApiState};
 use crate::services::home::build_home_snapshot;
 use crate::settings::SettingsSection;
@@ -1250,9 +1251,18 @@ async fn dispatch(
                 }
                 let folder = match state.host_rpc.folder_arg(cmd.as_str()) {
                     None => None,
-                    Some(field) => {
-                        let named = args.get(field).and_then(Value::as_str).unwrap_or("");
-                        match state.core.folder_for(role.user_id(), named) {
+                    Some(arg) => {
+                        let text = |field: &str| args.get(field).and_then(Value::as_str);
+                        let (field, name) = match arg {
+                            FolderArg::At(field) => (field, None),
+                            FolderArg::NewIn { parent, name } => (parent, text(name)),
+                        };
+                        let named = text(field).unwrap_or("");
+                        let checked = match name {
+                            Some(name) => state.core.parent_for(role.user_id(), named, name),
+                            None => state.core.folder_for(role.user_id(), named),
+                        };
+                        match checked {
                             Ok(folder) => Some(folder),
                             Err(e) => return forbidden_msg(state.core.redactor.redact(&e)),
                         }
@@ -1337,7 +1347,7 @@ mod tests {
             }
         }
 
-        fn folder_arg(&self, _: &str) -> Option<&'static str> {
+        fn folder_arg(&self, _: &str) -> Option<FolderArg> {
             None
         }
 

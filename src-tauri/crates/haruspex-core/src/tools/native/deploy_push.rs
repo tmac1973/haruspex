@@ -125,6 +125,7 @@ async fn ask(why: &str, commit: &str, message: &str, ctx: &ToolExecContext) -> R
             "command": format!("Push commit {short}: {message}"),
             "reasons": [why],
             "alwaysAsk": true,
+            "push": true,
         }),
     };
     let asked = ctx

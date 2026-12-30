@@ -26,7 +26,9 @@
 <Modal open={pending != null} maxWidth={640} labelledBy="command-approval-title">
 	{#if pending}
 		<PromptOriginLabel origin={pending.origin} />
-		<h2 id="command-approval-title">Run this command?</h2>
+		<h2 id="command-approval-title">
+			{pending.push ? 'Push to the preview?' : 'Run this command?'}
+		</h2>
 		{#if pending.requester || waiting > 0}
 			<p class="requester" data-testid="command-approval-requester">
 				{#if pending.requester}Asked by <strong>
@@ -36,10 +38,15 @@
 				{/if}{#if waiting > 0}{waiting} more waiting{/if}
 			</p>
 		{/if}
-		<p>
-			The coding agent wants to run a command <strong>on your machine</strong>{#if reasons}
-				— flagged: {reasons}{/if}:
-		</p>
+		{#if pending.push}
+			<p>The coding agent's push {reasons}.</p>
+		{:else}
+			<p>
+				The coding agent wants to run a command <strong>on your machine</strong>{reasons
+					? ` — flagged: ${reasons}`
+					: ''}:
+			</p>
+		{/if}
 		<pre class="code-preview"><code>{pending.command}</code></pre>
 		<div class="button-row">
 			{#if pending.sessionAllowed}
@@ -50,11 +57,13 @@
 			{/if}
 			<ModalButton onclick={() => resolveCommandApproval('allow_once')}>
 				{#snippet title()}Allow once{/snippet}
-				{#snippet subtitle()}Run this command, ask again next time{/snippet}
+				{#snippet subtitle()}{pending.push ? 'Push this commit' : 'Run this command'}, ask again
+					next time{/snippet}
 			</ModalButton>
 			<ModalButton variant="danger" onclick={() => resolveCommandApproval('deny')}>
 				{#snippet title()}Deny{/snippet}
-				{#snippet subtitle()}Don't run; the model will see a denial{/snippet}
+				{#snippet subtitle()}{pending.push ? "Don't push" : "Don't run"}; the model will see a
+					denial{/snippet}
 			</ModalButton>
 		</div>
 	{/if}

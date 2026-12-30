@@ -177,6 +177,18 @@ impl HaruspexCore {
         crate::workspaces::check_folder(raw, &self.data_dir, roots.as_deref())
     }
 
+    /// `raw` as the folder `user_id` makes a new project called `name` in:
+    /// as [`Self::folder_for`], and the home folder too.
+    pub fn parent_for(
+        &self,
+        user_id: Option<&str>,
+        raw: &str,
+        name: &str,
+    ) -> Result<PathBuf, String> {
+        let roots = self.roots_for(user_id)?;
+        crate::workspaces::check_parent(raw, name, &self.data_dir, roots.as_deref())
+    }
+
     pub fn new(cfg: HaruspexCoreConfig) -> Self {
         let python_data_dir = cfg
             .models_dir

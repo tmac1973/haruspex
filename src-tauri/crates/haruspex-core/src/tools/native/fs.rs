@@ -60,6 +60,29 @@ pub fn inside_folders(canon: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
+/// Check the folder a Remote control client asked for a new project `name`
+/// in, and return it canonicalized. It is one [`validate_remote_workdir`]
+/// allows, or the home directory: that is no workspace itself, but a project
+/// in it is. No hidden name there, which could be another program's folder.
+pub fn validate_remote_parent(raw: &str, name: &str, data_dir: &Path) -> Result<PathBuf, String> {
+    let refused = match validate_remote_workdir(raw, data_dir) {
+        Ok(canon) => return Ok(canon),
+        Err(refused) => refused,
+    };
+    let canon = std::fs::canonicalize(raw.trim()).map_err(|_| refused.clone())?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .and_then(|home| std::fs::canonicalize(home).ok());
+    let top_level = as_ruled(&canon).parent().and_then(Path::parent).is_none();
+    if home.as_ref() != Some(&canon) || top_level {
+        return Err(refused);
+    }
+    if name.trim().starts_with('.') {
+        return Err("A project in the home folder can't start with a dot.".into());
+    }
+    Ok(canon)
+}
+
 /// Check a working directory a Remote control client asked for, and return it
 /// canonicalized. A workspace bounds what the file tools reach, so it has to
 /// be a project folder: not a filesystem root or a top-level folder, not a
@@ -947,7 +970,18 @@ pub(crate) mod tests {
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             if home.is_dir() && home.parent().and_then(Path::parent).is_some() {
                 assert!(refused(&home).contains("home directory"));
+                // A project in it is fine, a hidden folder isn't.
+                let new = |name| validate_remote_parent(&home.to_string_lossy(), name, data.path());
+                assert_eq!(new("game").unwrap(), std::fs::canonicalize(&home).unwrap());
+                assert!(new(" .ssh").unwrap_err().contains("dot"));
             }
         }
+        // Whatever else is no workspace takes no new project either.
+        let new =
+            |path: &Path| validate_remote_parent(&path.to_string_lossy(), "game", data.path());
+        assert!(new(project.path()).is_ok());
+        assert!(new(Path::new("/")).is_err());
+        assert!(new(data.path()).unwrap_err().contains("own data"));
+        assert!(new(&data.path().join("none")).is_err());
     }
 }
