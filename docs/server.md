@@ -251,6 +251,10 @@ work as before.
 
 ### App Toolchest on the same computer
 
+This is one step of setting up [App Toolchest for the people on your
+server](https://github.com/tmac1973/haruspex/blob/main/docs/app-toolchest-server.md),
+which has the whole of it.
+
 Inside the container, `localhost` is the container, and this computer's own
 name is too, since `--hostname` gives it that name. So an App Toolchest
 running beside Haruspex on one computer needs two things.
@@ -819,7 +823,9 @@ owner's access at that moment. Afterwards the server stops their running work
 on the app, forgets their projects' deploy targets and replaces the app's git
 token. It keeps trying, also after a restart, until App Toolchest answers. The
 apps themselves stay online and belong to the admins, even with **Delete their
-data too**.
+data too**. [App Toolchest for the people on your
+server](https://github.com/tmac1973/haruspex/blob/main/docs/app-toolchest-server.md)
+goes through the setup from the start.
 
 Once a server has a user, nobody gets in without being someone:
 

@@ -21,7 +21,7 @@ Settings → Users is there for admins only.
 - **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab as the server's own account. The last admin can't be unticked or removed.
 - **Shell** (for people who aren't admins): **Off**, **Sandboxed** (a terminal that sees only their folders) or **Own login** (their own account on the server, over ssh, which asks for that account's password). Own login needs sshd on the server and the login's name.
 - **New password…**: signs that person out of every browser.
-- **May deploy** (once App Toolchest is connected): they make and publish apps of their own on it. Taken back, their apps stay online and belong to the admins; see the `app-toolchest` page.
+- **May deploy** (once App Toolchest is connected): they make and publish web apps, even without a shell. Taken back, their apps stay online with the admins; see the `app-toolchest` page.
 - **Remove**: signs them out, revokes their devices, and stops their jobs, terminals and turns. Tick **Delete their data too** to delete their chats, notebooks, jobs, memories, pictures and saved passwords as well. Their folder under `/srv/haruspex` and their apps stay.
 
 The command line does the same: `haruspex-server users`, `add-user NAME --admin`, `allow-deploy NAME`, `reset-password NAME`.

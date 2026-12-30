@@ -107,6 +107,23 @@ After the turn, the dot beside `tip-calculator` turns yellow. **Publish** shows 
 
 Read more: app-toolchest, code
 
+## Put your first web app online from a shared server
+
+Got a sign-in on someone's haruspex-server? Name a project, say what you want, and open it on your phone. You need no terminal, no git and no account anywhere else.
+
+Tab: Code, in a browser signed in to haruspex-server
+Required settings: An admin ticked Settings → Users → May deploy for you
+
+Prompt:
+
+> Make a page that picks who does the dishes tonight, with a big button. Push it so I can try it.
+
+Example output:
+
+**New session** → **New project** with the name `dishes` and **Deploy to** set to **App Toolchest** makes the app. The agent writes the page and pushes it with `deploy_push`: "It's on the preview. Try the button on your phone." **Publish** in the session's header puts it online for the rest of the house.
+
+Read more: app-toolchest, server-users
+
 ## Let the people on your server deploy too
 
 Tick **May deploy** beside someone's name on a shared haruspex-server and they can make, push and publish apps of their own, without a shell or an App Toolchest account. You decide how many each person gets, and can hand an app to someone else.

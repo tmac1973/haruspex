@@ -1,7 +1,7 @@
 //! The apps on the connected App Toolchest: a person's own, and for the
 //! admins of a server with users, whose each one is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use haruspex_core::db::DeployOwner;
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,8 @@ pub async fn everyones(d: &Deploy) -> Result<DeployedApps, String> {
         }
         ending = db.deploy_cleanups(id)?;
     }
-    let is_ending = |id: &str| ending.iter().any(|c| c.app_id == id);
+    let ending_ids: HashSet<String> = ending.iter().map(|c| c.app_id.clone()).collect();
+    let is_ending = |id: &str| ending_ids.contains(id);
     let listed = AppToolchest::new(&d.mcp, &server.id).apps_list().await;
     let (listed, problem) = match listed {
         Ok(listed) => (listed.apps, None),
@@ -141,6 +142,21 @@ pub async fn everyones(d: &Deploy) -> Result<DeployedApps, String> {
         preview_url: None,
         live_url: None,
     }));
+    // The admins' have no owner to know them by, but what is still to be
+    // done for one stays in sight.
+    for row in ending {
+        if !apps.iter().any(|a| a.app_id.as_ref() == Some(&row.app_id)) {
+            apps.push(DeployedApp {
+                app: row.app,
+                app_id: Some(row.app_id),
+                owner: None,
+                ending: true,
+                status: None,
+                preview_url: None,
+                live_url: None,
+            });
+        }
+    }
     Ok(DeployedApps { apps, problem })
 }
 

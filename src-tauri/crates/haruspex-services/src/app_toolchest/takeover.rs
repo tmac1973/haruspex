@@ -43,11 +43,9 @@ pub fn finish_soon(d: &Deploy) {
 /// the connection back when it is down.
 pub async fn watch<F: std::future::Future<Output = ()>>(d: Deploy, connect: impl Fn() -> F) {
     loop {
-        if left(&d) {
-            if let Err(e) = finish(&d).await {
-                connect().await;
-                said(Err(e));
-            }
+        if left(&d) && finish(&d).await.is_err() {
+            connect().await;
+            said(finish(&d).await);
         }
         tokio::time::sleep(PAUSE).await;
     }

@@ -202,7 +202,7 @@ cd haruspex-server-*-x86_64-unknown-linux-gnu
 sudo ./install.sh --pair laptop
 ```
 
-[`docs/server.md`](./docs/server.md) covers pairing the first browser, adding users, the GPU, backups and upgrades for both.
+[`docs/server.md`](./docs/server.md) covers pairing the first browser, adding users, the GPU, backups and upgrades for both. To let those users put web apps of their own online, see [App Toolchest for the people on your server](./docs/app-toolchest-server.md).
 
 ### Building the packages yourself
 
@@ -275,7 +275,7 @@ A few places to start:
 - [Keyboard shortcuts](https://haruspex.spronglehump.com/guide/shortcuts/)
 - [Troubleshooting](https://haruspex.spronglehump.com/guide/troubleshooting/) — known issues, small-model limits, logs, reporting a bug
 
-The guide's source is [`docs/guide/`](./docs/guide/). Notes for developers and server admins are in [`docs/`](./docs/): running [`haruspex-server`](./docs/server.md), image generation (including the asset spec format and ComfyUI setup), GitHub sign-in, testing, and Windows signing and the Windows Python sandbox.
+The guide's source is [`docs/guide/`](./docs/guide/). Notes for developers and server admins are in [`docs/`](./docs/): running [`haruspex-server`](./docs/server.md), [App Toolchest beside it](./docs/app-toolchest-server.md), image generation (including the asset spec format and ComfyUI setup), GitHub sign-in, testing, and Windows signing and the Windows Python sandbox.
 
 ## Development
 

@@ -241,6 +241,40 @@ while its distro boots, with another starting beside it, left the WSL service
 failing every call (`Wsl/Service/E_UNEXPECTED`) until `wsl --shutdown`. Stop
 the Linux process group instead (`wsl::GroupState`).
 
+## haruspex-server with App Toolchest
+
+`node scripts/app-toolchest-e2e.mjs` runs both servers for real, with an
+admin, two people and the fake LLM, and drives the web client in Chromium. It
+isn't part of CI. Run it after changing how projects deploy, who may, or the
+connection itself.
+
+It needs Linux with rootless Podman (`podman.socket`), Caddy, Bubblewrap and
+git, and a checkout of
+[App Toolchest](https://github.com/tmac1973/app-toolchest) beside this
+repository, or at `--app-toolchest DIR`, after `pnpm install && pnpm build`.
+One run takes about a minute and a half, plus the build; `--no-build` uses the
+last one.
+
+- **Beside your own installs.** It has its own ports, data folders and app
+  names, and starts nothing through systemd. App Toolchest runs in network
+  mode as `toolchest.test`, a name only the script's programs can look up:
+  haruspex-server gets its own `/etc/hosts` from Bubblewrap.
+- **The admin** connects by the fingerprint, signs in, and allows one person
+  to deploy while that person's page is open.
+- **The first person** makes an app. Their agent, without a shell, changes a
+  file and pushes it, and they publish it. Then they meet the limit.
+- **The second person** tries every way into that app: the commands with the
+  other's session, opening it, taking its name, the agent's tools, and git.
+- **What an admin does afterwards.** The app is given away, someone loses the
+  permission while App Toolchest is off and haruspex-server restarts, and a
+  user is removed. The sites have to stay up, and old git tokens have to die.
+- **At the end** it looks for git tokens in the projects, the logs, the
+  databases and everything the model was sent.
+
+When it fails, the servers' logs and a picture of each person's page are in
+`e2e/toolchest-output/`. `--headed` shows the browser, and `--keep` leaves the
+data as well.
+
 ## Driving the app with a real model
 
 `scripts/drive.mjs` runs the same e2e build through tauri-driver, but against

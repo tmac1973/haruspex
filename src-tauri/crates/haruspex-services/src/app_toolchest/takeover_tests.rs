@@ -175,10 +175,10 @@ async fn while_app_toolchest_is_away_the_app_is_out_of_reach_and_the_rest_waits(
         }
         let seen = apps::everyones(&p.b.d).await.unwrap();
         assert!(seen.problem.is_some());
-        if how == How::Given {
-            assert_eq!(seen.apps[0].owner, Some(p.id("eve")));
-            assert!(seen.apps[0].ending);
-        }
+        let next = (how == How::Given).then(|| p.id("eve"));
+        assert_eq!(seen.apps.len(), 1, "{how:?}");
+        assert_eq!(seen.apps[0].owner, next, "{how:?}");
+        assert!(seen.apps[0].ending, "{how:?}");
 
         // It answers again, after a restart and with the work still to do.
         p.b.apps.away.store(false, Ordering::SeqCst);
@@ -408,4 +408,19 @@ async fn until(done: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("it never came to that");
+}
+
+#[tokio::test]
+async fn what_is_left_is_done_as_soon_as_the_connection_is_back() {
+    let Some(p) = People::new().await else {
+        return;
+    };
+    p.project("bob", "game").await;
+    p.b.apps.away.store(true, Ordering::SeqCst);
+    p.take(How::Given);
+    let back = || async { p.b.apps.away.store(false, Ordering::SeqCst) };
+    // Well before the next look, a minute later.
+    let watching = takeover::watch(p.b.d.clone(), back);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), watching).await;
+    assert_eq!(p.left(), 0);
 }
