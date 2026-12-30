@@ -810,7 +810,7 @@ async fn a_tool_with_a_rule_asks_whatever_was_allowed_and_sends_what_was_shown()
         assert_eq!(asked[0]["alwaysAsk"], true);
         assert_eq!(asked[0]["why"], "This publishes abc.");
         assert_eq!(asked[0]["args"], settled);
-        assert_eq!(sent, [settled.clone()]);
+        assert_eq!(sent, std::slice::from_ref(&settled));
         assert_eq!(told, ["app_promote"]);
 
         let (out, asked, sent, told) = ruled(policy, ask(), User::default()).await;

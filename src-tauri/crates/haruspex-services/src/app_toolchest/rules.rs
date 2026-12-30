@@ -412,11 +412,9 @@ impl DeployHost for DeployRules {
     }
 
     async fn push_question(&self, command: &str, caller: &DeployCaller) -> Option<String> {
-        let pushes = push::read(command);
-        if pushes == Pushes::None {
-            return None;
-        }
         let at = caller.at.as_ref()?;
+        let powershell = cfg!(windows) && at.wsl_distro.is_none();
+        let pushes = push::read(command, powershell);
         match pushes {
             Pushes::None => None,
             Pushes::Unclear => {

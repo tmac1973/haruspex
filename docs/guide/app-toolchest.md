@@ -33,7 +33,7 @@ The folder needs a git repository, which the dialog can create. If the main bran
 
 ## Push to the preview
 
-The agent pushes with git. To do it yourself, click the app in the session's header, then **Push…**. Files that look like secrets (`.env`) or are over 50 MB stay out. A push never overwrites newer commits on the app.
+The agent can push. To do it yourself, click the app in the session's header, then **Push…**. Files that look like secrets (`.env`) or are over 50 MB stay out. A push never overwrites newer commits on the app.
 
 ## Publish it
 

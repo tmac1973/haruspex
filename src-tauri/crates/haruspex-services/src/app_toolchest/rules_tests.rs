@@ -127,7 +127,7 @@ pub(super) fn tool(name: &str, read_only: bool) -> McpToolDescriptor {
         title: None,
         description: None,
         input_schema: json!({"type": "object"}),
-        annotations: read_only.then(|| McpToolAnnotations {
+        annotations: read_only.then_some(McpToolAnnotations {
             title: None,
             read_only_hint: Some(true),
             destructive_hint: None,

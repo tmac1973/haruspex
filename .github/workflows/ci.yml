@@ -275,7 +275,7 @@ jobs:
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-services
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-server
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
       # Ubuntu's AppArmor refuses the user namespaces the command sandbox is
       # made of, and its tests would skip. As the server's own profile does
       # (docs/server.md), allow them to the test binaries and nothing else.
