@@ -122,6 +122,7 @@ npm-debug.log*
 /blob-report/
 /e2e/app/output/
 /e2e/drive-output/
+/e2e/toolchest-output/
 
 # Haruspex's retired Google OAuth desktop client (#1605): nothing reads it
 # now, but a checkout may still hold one, and it must stay out of git.

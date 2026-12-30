@@ -167,6 +167,8 @@ enum Reply {
     Body(Vec<u8>),
     /// It sends the question to another address.
     Redirect(Url),
+    /// What answers is in front of a server that doesn't.
+    Away,
     Other,
 }
 
@@ -210,6 +212,7 @@ impl Ask<'_> {
         let body = match reply {
             Reply::Body(body) => body,
             Reply::Redirect(to) => return Ok(Err(to)),
+            Reply::Away => return Err(away(base)),
             Reply::Other => return Err(not_it(base)),
         };
         read(base, &body, ca).map(Ok)
@@ -226,8 +229,10 @@ impl Ask<'_> {
             ))
         };
         let reply = self.get(base, Trust::Unchecked).await;
-        let Ok(Reply::Body(body)) = reply else {
-            return Err(untrusted());
+        let body = match reply {
+            Ok(Reply::Body(body)) => body,
+            Ok(Reply::Away) => return Err(away(base)),
+            _ => return Err(untrusted()),
         };
         let offer: Offer = serde_json::from_slice(&body).map_err(|_| untrusted())?;
         OwnCa::parse(&offer.ca_pem.ok_or_else(untrusted)?).map_err(|_| untrusted())
@@ -243,6 +248,9 @@ impl Ask<'_> {
             _ => trust,
         };
         let response = self.client(trust)?.get(url).send().await?;
+        if matches!(response.status().as_u16(), 502..=504) {
+            return Ok(Reply::Away);
+        }
         if response.status().is_redirection() {
             let to = response
                 .headers()
@@ -308,6 +316,14 @@ impl Ask<'_> {
             _ => format!("The certificate of {place} can't be checked."),
         })
     }
+}
+
+/// App Toolchest's own Caddy, or a proxy, says this while the manager is off.
+fn away(base: &Url) -> No {
+    No::Other(format!(
+        "{} answers, but the server behind it doesn't. Check that App Toolchest is running.",
+        origin(base)
+    ))
 }
 
 fn not_it(base: &Url) -> No {

@@ -4,7 +4,7 @@
 	 * users: how many apps each person may have, and every app with whose it is,
 	 * its links and **Give to…**.
 	 */
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { DeployedApp } from '#lib/ipc/gen/DeployedApp.ts';
 	import type { DeployedApps } from '#lib/ipc/gen/DeployedApps.ts';
@@ -12,6 +12,13 @@
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { clampInt } from '#lib/utils/clampInt.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+
+	interface Props {
+		/** The connection works; the section says why when it doesn't. */
+		ready: boolean;
+	}
+
+	let { ready }: Props = $props();
 
 	/** Between two looks while the access of someone who had an app ends. */
 	const FOLLOW_MS = 5000;
@@ -27,6 +34,7 @@
 	let to = $state('');
 	let busy = $state(false);
 
+	const problem = $derived(error ?? (ready ? listed?.problem : null));
 	const ending = $derived(!!listed?.apps.some((a) => a.ending));
 	/** Who else could have the app being given: an admin has every app. */
 	const takers = $derived.by(() => {
@@ -37,7 +45,11 @@
 		return giving.owner ? [{ id: '', name: 'The admins' }, ...people] : people;
 	});
 
-	onMount(() => void refresh());
+	// Again once it is signed in or answers.
+	$effect(() => {
+		void ready;
+		untrack(() => void refresh());
+	});
 
 	$effect(() => {
 		void listed;
@@ -139,8 +151,8 @@
 		{/each}
 	</ul>
 {/if}
-{#if error ?? listed?.problem}
-	<p class="error" role="alert">{error ?? listed?.problem}</p>
+{#if problem}
+	<p class="error" role="alert">{problem}</p>
 {/if}
 
 {#if giving}

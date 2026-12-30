@@ -50,7 +50,7 @@ beforeEach(() => {
 
 describe('DeployedApps', () => {
 	it('lists each app with its owner, state and links', async () => {
-		render(DeployedApps);
+		render(DeployedApps, { ready: true });
 		const game = await row('game');
 		game.getByText('bob');
 		game.getByText('running');
@@ -59,7 +59,7 @@ describe('DeployedApps', () => {
 	});
 
 	it('gives an app to the admins or to someone who may deploy', async () => {
-		render(DeployedApps);
+		render(DeployedApps, { ready: true });
 		await fireEvent.click((await row('game')).getByRole('button', { name: 'Give to…' }));
 		screen.getByText('bob loses it at once. It stays online.');
 		const to = screen.getByLabelText<HTMLSelectElement>('Give to');
@@ -80,7 +80,7 @@ describe('DeployedApps', () => {
 
 	it('says why it was refused', async () => {
 		users.giveApp.mockRejectedValueOnce(new Error('The app is gone.'));
-		render(DeployedApps);
+		render(DeployedApps, { ready: true });
 		await fireEvent.click((await row('game')).getByRole('button', { name: 'Give to…' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Give' }));
 		expect((await screen.findByRole('alert')).textContent).toBe('The app is gone.');
@@ -93,7 +93,7 @@ describe('DeployedApps', () => {
 				apps: [app('game', { owner: 'u3', status: null, ending: true })],
 				problem: "App Toolchest doesn't answer."
 			});
-			render(DeployedApps);
+			render(DeployedApps, { ready: true });
 			(await row('game')).getByText('Replacing its git token…');
 			expect(screen.getByRole('alert').textContent).toContain("doesn't answer");
 			await vi.advanceTimersByTimeAsync(5000);
@@ -104,14 +104,27 @@ describe('DeployedApps', () => {
 		}
 	});
 
+	it('looks again once App Toolchest is signed in, and leaves the reason to the section', async () => {
+		users.deployedApps.mockResolvedValueOnce({
+			apps: [],
+			problem: "App Toolchest doesn't answer."
+		});
+		const { rerender } = render(DeployedApps, { ready: false });
+		await waitFor(() => expect(users.deployedApps).toHaveBeenCalledTimes(1));
+		expect(screen.queryByRole('alert')).toBeNull();
+		await rerender({ ready: true });
+		await row('game');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('gives nobody an app that has no id', async () => {
 		users.deployedApps.mockResolvedValue({ apps: [app('old', { appId: null })], problem: null });
-		render(DeployedApps);
+		render(DeployedApps, { ready: true });
 		expect((await row('old')).queryByRole('button')).toBeNull();
 	});
 
 	it('saves how many apps a person may have', async () => {
-		render(DeployedApps);
+		render(DeployedApps, { ready: true });
 		const limit = screen.getByLabelText('Apps per person');
 		await fireEvent.input(limit, { target: { value: '0' } });
 		await fireEvent.blur(limit);

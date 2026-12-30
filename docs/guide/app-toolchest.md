@@ -5,7 +5,7 @@ description: Connect Haruspex to App Toolchest, your own server for the web apps
 
 # App Toolchest
 
-[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, which changes when you publish. The agent in the Code tab can see your apps, logs and previews, and your projects can deploy there.
+[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, for what you publish. The Code tab's agent can see your apps, logs and previews, and your projects can deploy there.
 
 It can be on this computer or another. Haruspex uses one at a time.
 
@@ -15,7 +15,7 @@ It can be on this computer or another. Haruspex uses one at a time.
 2. Click **Connect**, then **Sign in**. Your browser opens App Toolchest's own page.
 3. Pick the apps it may use, and allow **Create new apps**.
 
-If the server is already in Settings → MCP servers, **Use it** keeps its sign-in and apps. Once connected, it's listed there with a switch for each tool. Only Code has it until you turn on Chat or Shell.
+If it's already in Settings → MCP servers, **Use it** keeps its sign-in and apps. Once connected, it's listed there with a switch for each tool. Only Code has it until you turn on Chat or Shell.
 
 ## Start a project on it
 
@@ -27,13 +27,13 @@ In Code, click **New session** → **New project** and set **Deploy to** to **Ap
 
 ## Deploy a project you already have
 
-Set **Deploy to** under **New session** → **Existing folder**, or click **Deploy…** in an open session's header. The app shows **Waiting for first push**, and the message box holds a request for the agent to prepare the project.
+Set **Deploy to** under **New session** → **Existing folder**, or click **Deploy…** in an open session's header. The app shows **Waiting for first push**, and the message box asks the agent to prepare the project.
 
 The folder needs a git repository, which the dialog can create. If the main branch isn't `main`, pick the **Branch** to deploy. A `toolchest` remote from an earlier setup can be taken over. If it goes elsewhere, rename it.
 
 ## Push to the preview
 
-The agent pushes with git. To do it yourself, click the app in the session's header, then **Push…**. Files that look like secrets, such as `.env`, and files over 50 MB stay out. A push never overwrites newer commits on the app.
+The agent pushes with git. To do it yourself, click the app in the session's header, then **Push…**. Files that look like secrets (`.env`) or are over 50 MB stay out. A push never overwrites newer commits on the app.
 
 ## Publish it
 
@@ -47,7 +47,7 @@ The session's header shows the app, with a dot that turns green once the preview
 
 Anything that only reads, such as logs and screenshots, runs without a prompt.
 
-Anything that touches a live site asks every time: publishing (`app_promote`), going back to an earlier version (`app_rollback`) or running a command in an app's container (`app_exec`, off until you switch it on). No setting skips those prompts, and with nobody there to answer, it's refused.
+Anything that touches a live site asks every time: publishing (`app_promote`), going back to an earlier version (`app_rollback`) or running a command in an app's container (`app_exec`, off until you switch it on). No setting skips those prompts, and with nobody to answer, it's refused.
 
 Restarting an app, backing it up and cancelling a job ask too, unless the app is the one the session's project deploys to or the session started the job.
 
@@ -55,7 +55,7 @@ Some older apps keep one database for both the preview and the live site. Once s
 
 ## If it asks about a certificate
 
-App Toolchest usually signs its own certificate. Compare the fingerprint Haruspex shows with the one on App Toolchest's `/certificate` page or at the end of its installer's output. If they match, click **Trust and connect**.
+App Toolchest usually signs its own certificate. Compare the fingerprint shown with the one its installer printed, or on its `/certificate` page. If they match, click **Trust and connect**.
 
 ## If the address is refused
 
@@ -67,7 +67,7 @@ If the server moves, disconnect, connect to the new address, then **Reconnect** 
 
 - **Connected**: ready to use.
 - **Sign in needed**: click **Sign in**. This returns when it ends.
-- **Offline**: the server doesn't answer. Start it and click **Check again**, or check its switch in Settings → MCP servers.
+- **Offline**: start the server and click **Check again**, or check its switch in Settings → MCP servers.
 - **Certificate changed**: compare the new fingerprint before you trust it, then **Reconnect** your projects.
 - **Too old**: update App Toolchest.
 - **Can't create apps**: the sign-in works, but not for new apps. Allow **Create new apps** on App Toolchest's **Connections** page.
@@ -80,7 +80,7 @@ Signing in again can leave an older connection on App Toolchest's **Connections*
 
 ## On haruspex-server
 
-Only an admin can connect App Toolchest, and `localhost` means the server's computer, or the container it runs in.
+Only an admin can connect App Toolchest, and `localhost` means the server's computer, or its container. [The setup page](https://github.com/tmac1973/haruspex/blob/main/docs/app-toolchest-server.md) covers both programs.
 
 Others may deploy once an admin ticks **May deploy** for them in Settings → Users. Each person sees and changes only their own apps, up to **Apps per person** in Settings → Code → App Toolchest (5 at first). Haruspex pushes for them, so they need no shell.
 

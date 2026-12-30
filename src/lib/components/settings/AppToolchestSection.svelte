@@ -231,7 +231,7 @@
 			{/if}
 		</div>
 		{#if forOthers}
-			<DeployedApps />
+			<DeployedApps ready={connection.state === 'ready'} />
 		{/if}
 		{#if askPaste}
 			<p class="help">If the page that opens doesn't load, paste its address here.</p>

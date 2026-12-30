@@ -239,6 +239,21 @@ async fn a_certificate_that_does_not_hold_is_never_offered() {
 }
 
 /// A server that sends every question to `to`.
+#[tokio::test]
+async fn one_that_is_off_behind_its_caddy_is_not_blamed_on_the_certificate() {
+    use axum::http::StatusCode;
+    let off = || axum::Router::new().fallback(|| async { StatusCode::BAD_GATEWAY });
+    let secure = Authority::new().serve(off()).await;
+    let plain = serve(off()).await;
+    for address in [
+        format!("https://127.0.0.1:{}", secure.port),
+        format!("http://127.0.0.1:{plain}"),
+    ] {
+        let err = probe(&address, None).await.unwrap_err();
+        assert!(err.contains("the server behind it doesn't"), "{err}");
+    }
+}
+
 fn sending_to(to: String) -> axum::Router {
     axum::Router::new().fallback(move || async move {
         (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, to)]).into_response()

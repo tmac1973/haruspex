@@ -94,6 +94,23 @@ The browser asks for a name and password, then opens the app as that person. Set
 
 Read more: server-users, remote-control
 
+## Give your household a place for its own web apps
+
+Put App Toolchest next to haruspex-server and everyone you allow can build web apps and put them online on your network. One sign-in, yours, serves them all, and nobody can touch another person's apps.
+
+Tab: a browser signed in to haruspex-server as an admin
+Required settings: App Toolchest in network mode; Settings → Code → App Toolchest, connected; Settings → Users → May deploy
+
+Prompt:
+
+> Which apps are on our App Toolchest, and is any of them failing?
+
+Example output:
+
+After **Find**, Haruspex shows the certificate's fingerprint, which matches the one App Toolchest's installer printed. **Trust and connect**, **Sign in**, and a tick on **May deploy** for Bob and Eve. A week later Settings → Code → App Toolchest lists `shopping-list` under Bob and `dishes` under Eve. The agent calls `apps_list`: "Two apps, both running."
+
+Read more: app-toolchest, server-users
+
 ## Share a household's GitHub, and add a server of your own
 
 On haruspex-server, an admin ticks **Everyone** on a server so the whole household can use it. Anyone else can add a remote server of their own, with their own token or sign-in, and nobody else sees it.
