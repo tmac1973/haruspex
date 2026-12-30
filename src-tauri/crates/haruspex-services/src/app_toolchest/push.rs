@@ -38,13 +38,13 @@ const HARMLESS_GIT: [&str; 9] = [
     "push",
 ];
 
-/// What `command` pushes.
-pub(super) fn read(command: &str) -> Pushes {
+/// What `command` pushes, in PowerShell or else in a POSIX shell.
+pub(super) fn read(command: &str, powershell: bool) -> Pushes {
     let lower = command.to_lowercase();
     if !lower.contains("git") || !lower.contains("push") {
         return Pushes::None;
     }
-    let Some(steps) = steps(command) else {
+    let Some(steps) = steps(command, powershell) else {
         return Pushes::Unclear;
     };
     let mut dirs: Vec<String> = Vec::new();
@@ -74,7 +74,7 @@ pub(super) fn read(command: &str) -> Pushes {
                 Some(Git::Other(harmless)) => changed |= !harmless,
                 None => return Pushes::Unclear,
             },
-            "cd" => match rest {
+            cd if cd == "cd" || (powershell && cd == "set-location") => match rest {
                 [dir] if !dir.starts_with(['-', '~']) => dirs.push(dir.clone()),
                 _ => return Pushes::Unclear,
             },
@@ -167,8 +167,9 @@ fn git(mut args: &[String]) -> Option<Git> {
 }
 
 /// `command` as its simple commands' words. None when a shell would work
-/// something out that this doesn't: a variable, a substitution, a group.
-fn steps(command: &str) -> Option<Vec<Vec<String>>> {
+/// something out that this doesn't: a variable, a substitution, a group. A
+/// backslash is one of those, but in PowerShell it is part of a path.
+fn steps(command: &str, powershell: bool) -> Option<Vec<Vec<String>>> {
     let mut steps = vec![Vec::new()];
     let mut word: Option<String> = None;
     // The word being read is where a redirection goes, not an argument.
@@ -190,12 +191,14 @@ fn steps(command: &str) -> Option<Vec<Vec<String>>> {
                 loop {
                     match chars.next()? {
                         q if q == c => break,
-                        '$' | '`' | '\\' if c == '"' => return None,
+                        '$' | '`' if c == '"' => return None,
+                        '\\' if c == '"' && !powershell => return None,
                         other => word.push(other),
                     }
                 }
             }
-            '$' | '`' | '\\' | '(' | ')' | '{' | '}' | '<' | '#' => return None,
+            '$' | '`' | '(' | ')' | '{' | '}' | '<' | '#' => return None,
+            '\\' if !powershell => return None,
             '>' => {
                 // `2>`: the number is no argument.
                 if word.as_deref().is_some_and(|w| w.parse::<u8>().is_ok()) {
@@ -243,12 +246,18 @@ mod tests {
             "git status && git --no-pager log -1 && git push --force toolchest +main",
             "/usr/bin/git push toolchest main:main && npm test",
         ] {
-            assert_eq!(read(command), main, "{command}");
+            assert_eq!(read(command, false), main, "{command}");
         }
-        assert_eq!(read("git push"), push(&[], None, &[]));
-        assert_eq!(read("git push origin"), push(&[], Some("origin"), &[]));
+        assert_eq!(read("git push", false), push(&[], None, &[]));
         assert_eq!(
-            read("cd app && git -C sub push http://x/git/a.git HEAD:main"),
+            read("git push origin", false),
+            push(&[], Some("origin"), &[])
+        );
+        assert_eq!(
+            read(
+                "cd app && git -C sub push http://x/git/a.git HEAD:main",
+                false
+            ),
             push(&["app", "sub"], Some("http://x/git/a.git"), &["HEAD"])
         );
     }
@@ -263,7 +272,7 @@ mod tests {
             "echo git push",
             "grep -rn 'git push' docs",
         ] {
-            assert_eq!(read(command), Pushes::None, "{command}");
+            assert_eq!(read(command, false), Pushes::None, "{command}");
         }
     }
 
@@ -287,8 +296,34 @@ mod tests {
             "cd - && git push",
             "cd ~/app && git push",
             "git push 'toolchest",
+            r"cd C:\app && git push toolchest main",
         ] {
-            assert_eq!(read(command), Pushes::Unclear, "{command}");
+            assert_eq!(read(command, false), Pushes::Unclear, "{command}");
+        }
+    }
+
+    #[test]
+    fn powershells_paths_are_read() {
+        let main = push(&[r"C:\my app"], Some("toolchest"), &["main"]);
+        for command in [
+            r#"cd "C:\my app" && git push toolchest main"#,
+            r"cd 'C:\my app'; git push toolchest main",
+            r"Set-Location 'C:\my app'; git.exe push toolchest main",
+            r#"git -C "C:\my app" push toolchest main"#,
+        ] {
+            assert_eq!(read(command, true), main, "{command}");
+        }
+        assert_eq!(
+            read(r"cd ..\app; git push", true),
+            push(&[r"..\app"], None, &[])
+        );
+        for command in [
+            r"cd $HOME\app; git push",
+            r#"cd "$env:USERPROFILE\app"; git push"#,
+            r"cd ~\app; git push",
+            "git push toolchest `\nmain",
+        ] {
+            assert_eq!(read(command, true), Pushes::Unclear, "{command}");
         }
     }
 }
