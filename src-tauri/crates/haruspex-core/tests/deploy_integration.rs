@@ -77,6 +77,9 @@ impl DeployHost for Targets {
             ..DeployNote::default()
         })
     }
+    async fn check(&self, _: &McpToolInfo, _: &Value, _: &DeployCaller) -> Result<(), String> {
+        Ok(())
+    }
     async fn rule(
         &self,
         _: &McpToolInfo,

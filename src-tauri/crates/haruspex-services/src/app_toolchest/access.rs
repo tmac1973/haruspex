@@ -16,6 +16,7 @@ use std::sync::{LazyLock, Mutex};
 
 use haruspex_core::db::{DeployOwner, InstanceDb};
 use haruspex_core::settings::{get_section_value, SettingsSection};
+use serde_json::{json, Value};
 
 use super::client::{AppToolchest, ClientError};
 use super::provision::plainly;
@@ -115,6 +116,42 @@ pub(super) async fn may_use(d: &Deploy, app: &str) -> Result<(), String> {
         Standing::NoAccess => Err(no_access(app)),
         Standing::Unknown(e) => Err(plainly(e)),
     }
+}
+
+/// [`may_use`], as an agent hears it: someone else's app and one that isn't
+/// there sound the same.
+pub(super) async fn agent_may_use(d: &Deploy, app: &str) -> Result<(), String> {
+    match standing(d, app).await? {
+        Standing::SomeoneElses => Err(format!(
+            "The user has no app called '{app}' on App Toolchest. apps_list shows theirs."
+        )),
+        Standing::Theirs => Ok(()),
+        Standing::NoAccess => Err(no_access(app)),
+        Standing::Unknown(e) => Err(plainly(e)),
+    }
+}
+
+/// `listed`, the answer of `apps_list`, with only the caller's own apps, by
+/// their ids. Nothing else in it is passed on.
+pub(super) fn own_apps(d: &Deploy, listed: &str) -> Result<String, String> {
+    let user = held(d)?.ok_or("they aren't kept apart for an admin.")?;
+    let connection = d.connection()?;
+    let server_id = connection.toolchest_id().ok_or(TOO_OLD)?;
+    let own: HashSet<String> = rows(d, server_id, user)?
+        .into_iter()
+        .filter_map(|r| r.app_id)
+        .collect();
+    let mut listed: Value = serde_json::from_str(listed)
+        .map_err(|_| "App Toolchest's answer couldn't be read.".to_string())?;
+    let mut apps = match listed.get_mut("apps").map(Value::take) {
+        Some(Value::Array(apps)) => apps,
+        _ => return Err("App Toolchest's answer couldn't be read.".into()),
+    };
+    apps.retain(|a| {
+        let id = a.get("app_id").and_then(Value::as_str);
+        id.is_some_and(|id| own.contains(id))
+    });
+    Ok(json!({ "apps": apps }).to_string())
 }
 
 /// What someone who can't change it hears when a grant is missing.

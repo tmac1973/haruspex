@@ -1,6 +1,9 @@
 //! What an agent may do to a project's app without a question. The preview is
 //! its to work on; the live site and its data change only with the user's yes.
 //!
+//! On a server with users it also keeps each person's agent to their own apps
+//! ([`DeployHost::check`]), as `access` does for the deploy commands.
+//!
 //! The catalog entry says which tools have a rule (`alwaysAskTools`,
 //! `projectTools`); core asks, and this says about what.
 
@@ -14,7 +17,8 @@ use haruspex_core::db::{DeployTarget, UserDb};
 use haruspex_core::prompts::DeployNote;
 use haruspex_core::scope::UserScopes;
 use haruspex_core::sync_util::LockExt;
-use haruspex_core::tools::deploy::{DeployCaller, DeployHost, DeployRule};
+use haruspex_core::tools::deploy::{user_tool, DeployCaller, DeployHost, DeployRule, UserTool};
+use haruspex_core::tools::mcp::access::server_usable;
 use haruspex_core::tools::mcp::{McpToolInfo, McpToolPolicy};
 use serde_json::{json, Value};
 
@@ -22,7 +26,7 @@ use super::access;
 use super::client::{text_of, AppToolchest};
 use super::credentials::without_user;
 use super::push::{self, Push, Pushes};
-use super::targets;
+use super::targets::{self, Deploy};
 use super::types::AppStatus;
 use crate::code::git::{self, Place};
 use crate::mcp::McpSupervisor;
@@ -41,34 +45,72 @@ const RESTART: &str = "The live site may share the preview's data, and a restart
      migrations to it.";
 
 pub struct DeployRules {
+    /// What the deploy commands run over, for nobody in particular.
+    deploy: Deploy,
     scopes: UserScopes,
     mcp: McpSupervisor,
     /// The jobs each session's own calls started: the ones it may stop.
     jobs: Mutex<HashMap<String, HashSet<String>>>,
+    /// The jobs each server user's calls started: the ones they may read.
+    users_jobs: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 impl DeployRules {
-    pub fn new(scopes: UserScopes, mcp: McpSupervisor) -> Self {
+    pub fn new(deploy: Deploy) -> Self {
         Self {
-            scopes,
-            mcp,
+            scopes: deploy.scopes.clone(),
+            mcp: deploy.mcp.clone(),
+            deploy,
             jobs: Mutex::default(),
+            users_jobs: Mutex::default(),
         }
     }
 
-    /// The caller's tables. None for a server user who isn't an admin: no
-    /// agent of theirs has App Toolchest's tools.
-    fn db(&self, caller: &DeployCaller) -> Option<UserDb> {
-        if access::is_held(self.scopes.instance(), caller.user_id.as_deref()).unwrap_or(true) {
-            return None;
+    fn deploy(&self, caller: &DeployCaller) -> Deploy {
+        Deploy {
+            user: caller.user_id.clone(),
+            ..self.deploy.clone()
         }
+    }
+
+    /// Whether `info` is a tool of the App Toolchest connection.
+    fn is_ours(&self, info: &McpToolInfo) -> bool {
+        super::saved_connection(self.scopes.instance()).is_some_and(|c| c.id == info.server_id)
+    }
+
+    /// That a held user may call `info` with `args`.
+    async fn may_call(&self, d: &Deploy, info: &McpToolInfo, args: &Value) -> Result<(), String> {
+        let Some(user) = access::held(d)? else {
+            return Ok(());
+        };
+        let tool = &info.tool_name;
+        match user_tool(tool) {
+            None => Err(format!("Only an admin may use {tool}.")),
+            Some(UserTool::Anyone | UserTool::AppList) => Ok(()),
+            Some(UserTool::OwnApp) => within(access::agent_may_use(d, app_of(args)?)).await,
+            Some(UserTool::OwnJob) => {
+                let job = args.get("job_id").and_then(Value::as_str);
+                let job = job.ok_or("The argument job_id is missing.")?;
+                let jobs = self.users_jobs.lock_or_recover();
+                match jobs.get(user).is_some_and(|own| own.contains(job)) {
+                    true => Ok(()),
+                    false => Err(format!("You started no job {job}.")),
+                }
+            }
+        }
+    }
+
+    /// The caller's tables. None for one who may not deploy.
+    fn db(&self, caller: &DeployCaller) -> Option<UserDb> {
+        access::may_deploy(&self.deploy(caller)).ok()?;
         Some(self.scopes.get(caller.user_id.as_deref()).ok()?.db)
     }
 
     async fn target(&self, caller: &DeployCaller) -> Option<DeployTarget> {
         let at = caller.at.as_ref()?;
-        let place = Place::new(at.wsl_distro.clone());
-        let found = targets::of_folder(&place, &self.db(caller)?, at).await;
+        let d = self.deploy(caller);
+        access::may_deploy(&d).ok()?;
+        let found = d.target_at(at).await;
         found.unwrap_or_else(|e| {
             log::warn!("[app-toolchest] a project's app can't be looked up: {e}");
             None
@@ -264,7 +306,14 @@ impl DeployHost for DeployRules {
         let target = self.target(caller).await?;
         let connected = super::saved_connection(self.scopes.instance())?.id;
         let at = caller.at.as_ref()?;
-        let place = Place::new(at.wsl_distro.clone());
+        let d = self.deploy(caller);
+        let held = access::held(&d).ok()?.is_some();
+        if held {
+            // Its app may be someone else's by now, or a new one of its name.
+            let theirs = tokio::time::timeout(NOTE_WAIT, access::may_use(&d, &target.app));
+            theirs.await.ok()?.ok()?;
+        }
+        let place = d.place(at.wsl_distro.as_deref()).ok()?;
         let linked = git::locate(&place, &at.root).await.ok().flatten();
         let linked_worktree = linked
             .is_some_and(|(_, common, own)| place.canonical(&common) != place.canonical(&own));
@@ -287,7 +336,46 @@ impl DeployHost for DeployRules {
             branch: target.branch,
             linked_worktree,
             waiting,
+            no_push: held,
         })
+    }
+
+    async fn check(
+        &self,
+        info: &McpToolInfo,
+        args: &Value,
+        caller: &DeployCaller,
+    ) -> Result<(), String> {
+        let (db, user) = (self.scopes.instance(), caller.user_id.as_deref());
+        if !access::is_held(db, user)? {
+            return Ok(());
+        }
+        if self.is_ours(info) {
+            return self.may_call(&self.deploy(caller), info, args).await;
+        }
+        // Any other server an admin stopped sharing since the turn began.
+        let own = self.scopes.get(user)?.db;
+        match server_usable(db, user, &own, &info.server_id) {
+            true => Ok(()),
+            false => Err("That MCP server isn't shared with you.".into()),
+        }
+    }
+
+    /// `apps_list` names every app Haruspex may use, whoever's it is.
+    fn answer(
+        &self,
+        info: &McpToolInfo,
+        answer: (Value, Option<Value>),
+        caller: &DeployCaller,
+    ) -> (Value, Option<Value>) {
+        let held = access::is_held(self.scopes.instance(), caller.user_id.as_deref());
+        let everyones = user_tool(&info.tool_name) == Some(UserTool::AppList);
+        if !everyones || held == Ok(false) || !self.is_ours(info) {
+            return answer;
+        }
+        let said = access::own_apps(&self.deploy(caller), &text_of(&answer.0))
+            .unwrap_or_else(|e| format!("Your apps can't be listed: {e}"));
+        (json!([{ "type": "text", "text": said }]), None)
     }
 
     async fn rule(
@@ -316,6 +404,11 @@ impl DeployHost for DeployRules {
         let answer: Option<Value> = serde_json::from_str(&text_of(content)).ok();
         let job = answer.as_ref().and_then(|a| a.get("job_id")?.as_str());
         if let Some(job) = job {
+            if let Some(user) = &caller.user_id {
+                let mut jobs = self.users_jobs.lock_or_recover();
+                let own = jobs.entry(user.clone()).or_default();
+                own.insert(job.to_string());
+            }
             let mut jobs = self.jobs.lock_or_recover();
             let own = jobs.entry(caller.session_id.clone()).or_default();
             own.insert(job.to_string());
@@ -337,7 +430,7 @@ impl DeployHost for DeployRules {
             }
             Pushes::Clear(pushes) => {
                 let db = self.db(caller)?;
-                let place = Place::new(at.wsl_distro.clone());
+                let place = self.deploy(caller).place(at.wsl_distro.as_deref()).ok()?;
                 for push in &pushes {
                     if let Some(why) = self.about(&place, &at.root, push, &db).await {
                         return Some(why);

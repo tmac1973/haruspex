@@ -24,14 +24,14 @@ use super::AppToolchestState;
 
 /// A server with an admin, `ann`; `bob` and `eve`, who may deploy; and
 /// `kim`, who may not.
-struct People {
-    b: Bench,
+pub(super) struct People {
+    pub b: Bench,
     base: PathBuf,
 }
 
 impl People {
     /// None where git can't be confined.
-    async fn new() -> Option<Self> {
+    pub async fn new() -> Option<Self> {
         let probe = crate::command_sandbox::command_sandbox_probe().await;
         if !cfg!(target_os = "linux") || !probe.available {
             eprintln!("skipped: {}", probe.reason.unwrap_or_default());
@@ -56,7 +56,7 @@ impl People {
         Some(people)
     }
 
-    fn id(&self, name: &str) -> String {
+    pub fn id(&self, name: &str) -> String {
         let users = self.b.d.scopes.instance().list_users().unwrap();
         users.into_iter().find(|u| u.name == name).unwrap().id
     }
@@ -99,7 +99,7 @@ impl People {
     }
 
     /// A project of `name`'s that has `app`, and its session.
-    async fn project(&self, name: &str, app: &str) -> Project {
+    pub async fn project(&self, name: &str, app: &str) -> Project {
         let made = self.make(name, app).await;
         assert_eq!(made.outcome, DeployOutcome::Done, "{made:?}");
         self.opened(name, app, &made.root.unwrap())
@@ -138,10 +138,10 @@ impl People {
     }
 }
 
-struct Project {
-    d: Deploy,
+pub(super) struct Project {
+    pub d: Deploy,
     session: String,
-    root: String,
+    pub root: String,
     app: String,
 }
 
