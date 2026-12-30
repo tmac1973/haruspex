@@ -1029,6 +1029,13 @@ const SERVER_READS: &[&str] = &[
     "mcp_list_tools",
 ];
 
+/// Whether `id` is the App Toolchest connection, and `caller` someone who may
+/// only deploy to it: they read whether it runs and the tools they may use.
+fn reads_deploy_server(id: &str, caller: &HostRpcCaller, db: &InstanceDb) -> bool {
+    let server = haruspex_core::tools::mcp::access::deploy_server(db, caller.user_id.as_deref());
+    !caller.admin && server.as_deref() == Some(id)
+}
+
 /// Why `caller` may not read the server `cmd` names in `args`, when they may
 /// not (`access::server_usable`).
 fn hidden_server(
@@ -1042,6 +1049,10 @@ fn hidden_server(
         return None;
     }
     let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+    if reads_deploy_server(id, caller, db) {
+        return (cmd == "mcp_server_logs")
+            .then(|| "Only an admin can read App Toolchest's log.".to_string());
+    }
     (!haruspex_core::tools::mcp::access::server_usable(db, caller.user_id.as_deref(), file, id))
         .then(|| "That MCP server isn't shared with you.".to_string())
 }
@@ -1541,17 +1552,28 @@ async fn call(
         "mcp_update_status" => to_json(mcp_rpc::update_status(db, &mcp_root(e)?)?),
         "mcp_server_status" => {
             let a: McpLogs = parse(args)?;
-            to_json(e.mcp().status(&a.id).await)
+            let status = e.mcp().status(&a.id).await;
+            to_json(match reads_deploy_server(&a.id, &caller, db) {
+                true => mcp_rpc::status_for_user(status),
+                false => status,
+            })
         }
         "mcp_connection_info" => {
             let a: McpLogs = parse(args)?;
+            if reads_deploy_server(&a.id, &caller, db) {
+                return Ok(Value::Null);
+            }
             to_json(mcp_rpc::connection_info(e.mcp(), &a.id).await)
         }
         "mcp_list_tools" => {
             let a: McpLogs = parse(args)?;
             let file = own_caller(&caller).map(|_| own_file()).transpose()?;
             let owner = own_caller(&caller).zip(file.as_ref());
-            to_json(mcp_rpc::list_tools(db, e.mcp(), &e.mcp_bridge(), &a.id, owner).await?)
+            let tools = mcp_rpc::list_tools(db, e.mcp(), &e.mcp_bridge(), &a.id, owner).await;
+            to_json(match reads_deploy_server(&a.id, &caller, db) {
+                true => mcp_rpc::tools_for_user(tools)?,
+                false => tools?,
+            })
         }
         "mcp_install_server" => {
             let a: McpInstall = parse(args)?;
@@ -2091,6 +2113,75 @@ mod tests {
             assert!(hidden_server(cmd, &args("mine"), &admin, &db, &file).is_none());
         }
         assert!(hidden_server("mcp_catalog", &args("mine"), &bob, &db, &file).is_none());
+    }
+
+    /// Someone who may only deploy reads whether App Toolchest runs and the
+    /// tools they may use: not its log, where it is, or why it failed.
+    #[test]
+    fn a_user_who_may_deploy_reads_little_of_app_toolchest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&dir.path().join("i.db")).unwrap();
+        db.create_user("ann", "h", true, 0).unwrap();
+        let id = db.create_user("bob", "h", false, 0).unwrap().id;
+        let at = serde_json::json!({ "id": "at", "enabled": true, "source": {
+            "kind": "remote", "url": "https://apps.example.test/mcp", "entryId": "app-toolchest"
+        } });
+        haruspex_core::settings::put_section_value(
+            &db,
+            haruspex_core::settings::SettingsSection::Integrations,
+            &serde_json::json!({ "integrations": { "mcp": { "servers": [at] } } }),
+        )
+        .unwrap();
+        let file = UserDb::open_in_memory();
+        let bob = HostRpcCaller {
+            user_id: Some(id.clone()),
+            admin: false,
+            ..Default::default()
+        };
+        let args = serde_json::json!({ "id": "at" });
+        let hidden = |cmd: &str| hidden_server(cmd, &args, &bob, &db, &file);
+        for cmd in SERVER_READS {
+            assert!(hidden(cmd).is_some(), "{cmd}");
+        }
+        let patch = haruspex_core::db::UserPatch {
+            may_deploy: Some(true),
+            ..Default::default()
+        };
+        db.update_user(&id, &patch).unwrap();
+        for cmd in SERVER_READS {
+            assert_eq!(hidden(cmd).is_some(), *cmd == "mcp_server_logs", "{cmd}");
+        }
+        assert!(reads_deploy_server("at", &bob, &db));
+        assert!(!reads_deploy_server("other", &bob, &db));
+        let admin = HostRpcCaller {
+            admin: true,
+            ..bob.clone()
+        };
+        assert!(!reads_deploy_server("at", &admin, &db));
+        assert!(!reads_deploy_server("at", &HostRpcCaller::default(), &db));
+
+        use crate::sidecar_util::SidecarStatus;
+        let failed = SidecarStatus::Error("https://apps.example.test refused".into());
+        let shown = to_json(mcp_rpc::status_for_user(failed)).unwrap();
+        assert_eq!(shown["type"], "Error");
+        assert!(!shown.to_string().contains("example"));
+        assert_eq!(
+            mcp_rpc::status_for_user(SidecarStatus::Ready),
+            SidecarStatus::Ready
+        );
+        let tool = |name: &str| crate::mcp::types::McpToolDescriptor {
+            name: name.into(),
+            title: None,
+            description: None,
+            input_schema: serde_json::json!({}),
+            annotations: None,
+        };
+        let all = Ok(vec![tool("app_exec"), tool("app_logs"), tool("brand_new")]);
+        let shown = mcp_rpc::tools_for_user(all).unwrap();
+        let shown: Vec<&str> = shown.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(shown, ["app_logs"]);
+        let failed = mcp_rpc::tools_for_user(Err("https://apps.example.test refused".into()));
+        assert!(!failed.unwrap_err().contains("example"));
     }
 
     /// Someone who isn't an admin signs in to and out of their own servers

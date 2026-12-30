@@ -32,6 +32,7 @@ use crate::mcp::types::{McpConnectionInfo, McpToolDescriptor};
 use crate::mcp::{catalog, McpSupervisor};
 use crate::proxy::ProxyConfig;
 use crate::runtimes::NpmPlaces;
+use crate::sidecar_util::SidecarStatus;
 use haruspex_core::scope::UserScopes;
 use haruspex_core::tools::mcp::access;
 
@@ -746,6 +747,27 @@ pub async fn start_all_own(
             }
         }
     }
+}
+
+const ASK_AN_ADMIN: &str = "App Toolchest can't be reached now. Ask an admin to look at it.";
+
+/// The App Toolchest connection's status for someone who may only deploy:
+/// why it failed can say where it is.
+pub fn status_for_user(status: SidecarStatus) -> SidecarStatus {
+    match status {
+        SidecarStatus::Error(_) => SidecarStatus::Error(ASK_AN_ADMIN.into()),
+        other => other,
+    }
+}
+
+/// App Toolchest's `tools`, down to the ones someone who may only deploy can
+/// use.
+pub fn tools_for_user(
+    tools: Result<Vec<McpToolDescriptor>, String>,
+) -> Result<Vec<McpToolDescriptor>, String> {
+    let mut tools = tools.map_err(|_| ASK_AN_ADMIN.to_string())?;
+    tools.retain(|t| haruspex_core::tools::deploy::user_tool(&t.name).is_some());
+    Ok(tools)
 }
 
 /// A running server's tools, handed to core under the stored server's name

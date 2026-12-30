@@ -20,6 +20,8 @@
 pub mod access;
 #[cfg(test)]
 pub(crate) mod access_tests;
+#[cfg(test)]
+mod agent_tests;
 pub mod client;
 pub mod credentials;
 #[cfg(test)]

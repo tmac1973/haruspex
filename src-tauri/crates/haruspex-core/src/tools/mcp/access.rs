@@ -25,11 +25,12 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::McpToolBridge;
 use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, SettingsSection};
+use crate::tools::deploy::user_tool;
 
 /// The turn an MCP tool list is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,10 +182,55 @@ pub fn put_own_servers(
     )
 }
 
-/// The servers `user_id` may use, as stored: every configured one, or, for
-/// a [`shared_only`] user, the shared ones and their own after them.
-pub fn servers_json_for(instance: &InstanceDb, user_id: Option<&str>, user: &UserDb) -> Vec<Value> {
-    let configured = get_section_value(instance, SettingsSection::Integrations)
+/// The catalog entry the App Toolchest connection keeps.
+const APP_TOOLCHEST: &str = "app-toolchest";
+
+fn is_app_toolchest(server: &Value) -> bool {
+    let source = |key: &str| server.pointer(key).and_then(Value::as_str);
+    source("/source/kind") == Some("remote") && source("/source/entryId") == Some(APP_TOOLCHEST)
+}
+
+/// Whether `user_id` has an admin's permission to deploy.
+fn may_deploy(instance: &InstanceDb, user_id: Option<&str>) -> bool {
+    user_id.is_some_and(|id| matches!(instance.get_user(id), Ok(Some(u)) if u.may_deploy))
+}
+
+/// The App Toolchest connection as someone who may only deploy reads it: its
+/// name, where it is on, and the switches of the tools they may use. Nothing
+/// says where it is or how Haruspex signs in to it. It reads as shared, so
+/// their Settings show it as an admin's to change.
+fn app_toolchest_for_user(server: &Value) -> Value {
+    let mut shown = json!({
+        "source": { "kind": "remote", "url": "", "entryId": APP_TOOLCHEST },
+        "secrets": {}, "toolEnabled": {}, "proxyUse": "auto", "addonProjects": [],
+        "shared": true,
+    });
+    for key in ["id", "label", "enabled", "setupComplete", "access"] {
+        if let Some(value) = server.get(key) {
+            shown[key] = value.clone();
+        }
+    }
+    if let Some(Value::Object(switches)) = server.get("toolEnabled") {
+        let theirs = switches.iter().filter(|(t, _)| user_tool(t).is_some());
+        shown["toolEnabled"] = theirs.map(|(t, on)| (t.clone(), on.clone())).collect();
+    }
+    shown
+}
+
+/// The id of the App Toolchest connection, when `user_id` isn't an admin and
+/// may deploy to it. They use it through `tools::deploy` alone, so it isn't
+/// [`server_usable`] to them.
+pub fn deploy_server(instance: &InstanceDb, user_id: Option<&str>) -> Option<String> {
+    if !shared_only(instance, user_id) || !may_deploy(instance, user_id) {
+        return None;
+    }
+    let configured = configured_json(instance);
+    let server = configured.iter().find(|s| is_app_toolchest(s))?;
+    Some(server.get("id")?.as_str()?.to_string())
+}
+
+fn configured_json(instance: &InstanceDb) -> Vec<Value> {
+    get_section_value(instance, SettingsSection::Integrations)
         .ok()
         .flatten()
         .and_then(|v| v.pointer("/integrations/mcp/servers").cloned())
@@ -192,13 +238,24 @@ pub fn servers_json_for(instance: &InstanceDb, user_id: Option<&str>, user: &Use
             Value::Array(servers) => Some(servers),
             _ => None,
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The servers `user_id` may use, as stored: every configured one, or, for
+/// a [`shared_only`] user, the shared ones and their own after them. One who
+/// may deploy also gets App Toolchest, as [`app_toolchest_for_user`] shows it.
+pub fn servers_json_for(instance: &InstanceDb, user_id: Option<&str>, user: &UserDb) -> Vec<Value> {
+    let configured = configured_json(instance);
     if !shared_only(instance, user_id) {
         return configured;
     }
+    let deploys = may_deploy(instance, user_id);
     let mut servers: Vec<Value> = configured
         .into_iter()
-        .filter(|s| s.get("shared").and_then(Value::as_bool) == Some(true))
+        .filter_map(|s| match is_app_toolchest(&s) {
+            true => deploys.then(|| app_toolchest_for_user(&s)),
+            false => (s.get("shared").and_then(Value::as_bool) == Some(true)).then_some(s),
+        })
         .collect();
     servers.extend(own_servers_json(instance, user));
     servers
@@ -215,7 +272,9 @@ pub fn read_mcp_servers_for(
 
 /// Whether `user_id`'s work may call server `server_id` (a turn, a job, the
 /// PR watcher, a browser reading its log): always, but for a
-/// [`shared_only`] user only a shared server or one of their own.
+/// [`shared_only`] user only a shared server or one of their own. Never App
+/// Toolchest, whose every call to one of its tools is checked instead
+/// ([`deploy_server`]).
 pub fn server_usable(
     instance: &InstanceDb,
     user_id: Option<&str>,
@@ -225,7 +284,14 @@ pub fn server_usable(
     !shared_only(instance, user_id)
         || read_mcp_servers_for(instance, user_id, user)
             .iter()
-            .any(|s| s.id == server_id)
+            .any(|s| s.id == server_id && !is_connection(instance, server_id))
+}
+
+/// Whether `server_id` is the App Toolchest connection.
+fn is_connection(instance: &InstanceDb, server_id: &str) -> bool {
+    configured_json(instance)
+        .iter()
+        .any(|s| is_app_toolchest(s) && s.get("id").and_then(Value::as_str) == Some(server_id))
 }
 
 /// Whether `server_id` is one `user` added for themselves.
@@ -401,7 +467,10 @@ pub fn turn_mcp_tools(
     // A server not theirs to use isn't in the list, so neither its tools
     // nor a Code session's own pick of it count.
     let servers = read_mcp_servers_for(db, user_id, user);
-    let connected = connected_tools(bridge);
+    let mut connected = connected_tools(bridge);
+    if let Some(id) = deploy_server(db, user_id) {
+        connected.retain(|t| t.server_id != id || user_tool(&t.tool_name).is_some());
+    }
     allowed_tools(&servers, scope, lean_mode(db), &connected, &|id| {
         bridge.default_tools(id)
     })
@@ -416,7 +485,6 @@ pub fn code_session_servers(stored: Option<&str>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn server(id: &str, value: Value) -> McpServerSettings {
         let mut v = value;
@@ -644,6 +712,63 @@ mod tests {
         crate::settings::put_section_value(&db, SettingsSection::Ui, &json!({ "leanMode": true }))
             .unwrap();
         assert!(lean_mode(&db));
+    }
+
+    /// Someone an admin lets deploy sees that App Toolchest is there, not
+    /// where it is or how it is signed in to; it is never shared.
+    #[test]
+    fn a_user_who_may_deploy_sees_app_toolchest_without_its_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = InstanceDb::open(&dir.path().join("s.db")).unwrap();
+        // Marked shared by hand, which Settings refuses.
+        let integrations = json!({ "integrations": { "mcp": { "servers": [{
+            "id": "at", "label": "App Toolchest", "enabled": true, "setupComplete": true,
+            "shared": true, "access": { "chat": false, "code": true, "shell": false },
+            "source": { "kind": "remote", "url": "https://apps.example.test/mcp",
+                        "entryId": APP_TOOLCHEST, "caPem": "PEM", "toolchestId": "srv" },
+            "secrets": { "remoteToken": "tok" }, "storedSecrets": ["oauth"],
+            "signInGroup": "g", "oauthScopes": ["s"], "proxyUse": "never", "later": "x",
+            "toolEnabled": { "app_logs": false, "app_exec": true }
+        }] } } });
+        crate::settings::put_section_value(&db, SettingsSection::Integrations, &integrations)
+            .unwrap();
+        let id = |name: &str, admin| db.create_user(name, "h", admin, 0).unwrap().id;
+        let (ann, bob) = (id("ann", true), id("bob", false));
+        let file = UserDb::open_in_memory();
+        let seen = |user: &str| servers_json_for(&db, Some(user), &file);
+        assert!(seen(&bob).is_empty());
+        assert_eq!(deploy_server(&db, Some(&bob)), None);
+
+        let patch = crate::db::UserPatch {
+            may_deploy: Some(true),
+            ..Default::default()
+        };
+        for user in [&ann, &bob] {
+            db.update_user(user, &patch).unwrap();
+        }
+        assert_eq!(
+            seen(&bob),
+            [json!({
+                "id": "at", "label": "App Toolchest", "enabled": true, "setupComplete": true,
+                "access": { "chat": false, "code": true, "shell": false },
+                "source": { "kind": "remote", "url": "", "entryId": APP_TOOLCHEST },
+                "secrets": {}, "toolEnabled": { "app_logs": false },
+                "proxyUse": "auto", "addonProjects": [], "shared": true
+            })]
+        );
+        assert_eq!(deploy_server(&db, Some(&bob)).as_deref(), Some("at"));
+        // Only the checked way in is open to them.
+        assert!(!server_usable(&db, Some(&bob), &file, "at"));
+
+        let whole = integrations["integrations"]["mcp"]["servers"][0].clone();
+        assert_eq!(seen(&ann), [whole.clone()]);
+        assert_eq!(servers_json_for(&db, None, &db.user()), [whole]);
+        for user in [Some(ann.as_str()), None, Some("gone")] {
+            assert_eq!(deploy_server(&db, user), None);
+        }
+        assert!(server_usable(&db, Some(&ann), &file, "at"));
+        assert!(server_usable(&db, None, &db.user(), "at"));
+        assert!(seen("gone").is_empty());
     }
 
     /// On a server with users, someone who isn't an admin uses and sees

@@ -24,10 +24,10 @@ use crate::mcp::types::{McpToolAnnotations, McpToolDescriptor};
 
 /// Someone who says no to everything, or isn't there.
 #[derive(Default)]
-struct Asked {
-    away: bool,
-    yes: bool,
-    payloads: Mutex<Vec<Value>>,
+pub(super) struct Asked {
+    pub away: bool,
+    pub yes: bool,
+    pub payloads: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -83,6 +83,36 @@ impl CommandHost for Host {
     }
 }
 
+/// What a call in `folder` runs with, as the user `bus` is stamped with.
+pub(super) fn context(
+    b: &Bench,
+    bus: haruspex_core::events::EventBus,
+    who: Arc<dyn InteractionDelegate>,
+    folder: &str,
+) -> ToolExecContext {
+    ToolExecContext {
+        descriptor: None,
+        user_images: Vec::new(),
+        user_audio: Vec::new(),
+        session_id: "s".into(),
+        turn_id: "t".into(),
+        profile: ToolModeProfile::Code,
+        pty_session: None,
+        deep_research: false,
+        read_only: false,
+        workdir: Some(folder.into()),
+        db: Some(b.d.scopes.instance().clone()),
+        user_db: None,
+        user_paths: None,
+        bus,
+        redactor: haruspex_core::secrets::SecretRedactor::new(),
+        screen: Arc::new(NoopScreenCaptureService),
+        interaction: who,
+        external: None,
+        cancel: CancellationToken::new(),
+    }
+}
+
 struct Desk {
     b: Bench,
     rules: Arc<DeployRules>,
@@ -91,7 +121,7 @@ struct Desk {
     root: String,
 }
 
-fn tool(name: &str, read_only: bool) -> McpToolDescriptor {
+pub(super) fn tool(name: &str, read_only: bool) -> McpToolDescriptor {
     McpToolDescriptor {
         name: name.into(),
         title: None,
@@ -149,7 +179,7 @@ impl Desk {
         ];
         let all: Vec<_> = all.iter().map(|(n, r)| tool(n, *r)).collect();
         bridge.set_server_tools("at", Some("App Toolchest"), &all);
-        let rules = Arc::new(DeployRules::new(b.d.scopes.clone(), b.d.mcp.clone()));
+        let rules = Arc::new(DeployRules::new(b.d.clone()));
         let tools = ToolRegistry::new();
         tools.set_mcp_bridge(bridge.clone());
         tools.set_deploy_host(rules.clone());
@@ -169,27 +199,8 @@ impl Desk {
     }
 
     fn ctx(&self, who: Arc<Asked>, folder: &str) -> ToolExecContext {
-        ToolExecContext {
-            descriptor: None,
-            user_images: Vec::new(),
-            user_audio: Vec::new(),
-            session_id: "s".into(),
-            turn_id: "t".into(),
-            profile: ToolModeProfile::Code,
-            pty_session: None,
-            deep_research: false,
-            read_only: false,
-            workdir: Some(folder.into()),
-            db: Some(self.b.d.scopes.instance().clone()),
-            user_db: None,
-            user_paths: None,
-            bus: haruspex_core::events::EventBus::new(4),
-            redactor: haruspex_core::secrets::SecretRedactor::new(),
-            screen: Arc::new(NoopScreenCaptureService),
-            interaction: who,
-            external: None,
-            cancel: CancellationToken::new(),
-        }
+        let bus = haruspex_core::events::EventBus::new(4);
+        context(&self.b, bus, who, folder)
     }
 
     /// Call `name` as `who`, from `folder`: the result, and what was asked.

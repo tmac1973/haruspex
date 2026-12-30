@@ -570,8 +570,13 @@ pub fn run() {
                 let core = app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>();
                 core.tools.set_deploy_host(std::sync::Arc::new(
                     haruspex_services::app_toolchest::rules::DeployRules::new(
-                        core.scopes.clone(),
-                        mcp_supervisor.clone(),
+                        haruspex_services::app_toolchest::targets::Deploy {
+                            scopes: core.scopes.clone(),
+                            mcp: mcp_supervisor.clone(),
+                            data_dir: data_dir.clone(),
+                            user: None,
+                            folders: Default::default(),
+                        },
                     ),
                 ));
             }

@@ -247,6 +247,8 @@ pub struct Apps {
     pub no_access: Mutex<Vec<String>>,
     /// Whether an app whose job fails stays, which is rare.
     pub keep_failed: AtomicBool,
+    /// Whether `apps_list` names every app there is.
+    pub list_all: AtomicBool,
     /// The app whose job is still going, until it is cancelled.
     held: Mutex<Option<String>>,
     hold: AtomicBool,
@@ -278,6 +280,7 @@ impl Apps {
             requests: Mutex::default(),
             no_access: Mutex::default(),
             keep_failed: AtomicBool::new(false),
+            list_all: AtomicBool::new(false),
             held: Mutex::default(),
             hold: AtomicBool::new(false),
             fail_job: AtomicBool::new(false),
@@ -358,6 +361,14 @@ impl Apps {
             _ => "running",
         };
         json!({"result": "exists", "app": app, "app_id": id, "status": status})
+    }
+
+    /// An app somebody made, with its id.
+    pub fn add(&self, app: &str) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.ids.lock().unwrap().insert(app.into(), id.clone());
+        self.make(app, false);
+        id
     }
 
     /// The next creation's job ends in an error.
@@ -529,6 +540,13 @@ impl Apps {
                 json!({"app": app, "state": state, "mainHead": head, "previewCommit": head})
             }
             "app_promotions" => json!({"app": app, "promotions": *self.promotions.lock().unwrap()}),
+            "apps_list" if self.list_all.load(Ordering::SeqCst) => {
+                let ids = self.ids.lock().unwrap();
+                let apps = ids
+                    .iter()
+                    .map(|(app, id)| json!({"name": app, "app_id": id}));
+                json!({"apps": apps.collect::<Vec<_>>(), "hint": "admins, eves"})
+            }
             // Whatever was made, the connection may use only this one.
             "apps_list" => json!({"canCreateApps": true, "apps": [{"name": "notes"}]}),
             "app_promote" => {
@@ -555,6 +573,17 @@ impl Apps {
                 "liveCommit": *self.live.lock().unwrap(),
                 "previewUrl": format!("http://{app}-preview.localhost"),
                 "liveUrl": format!("http://{app}.localhost")}),
+            "app_logs"
+            | "app_backups"
+            | "preview_url"
+            | "preview_screenshot"
+            | "preview_console"
+            | "pb_collections"
+            | "pb_records"
+            | "pb_migrations"
+            | "db_query"
+            | "template_guide"
+            | "pb_migration_example" => json!({"tool": name}),
             other => return Err(format!("no tool {other}")),
         })
     }

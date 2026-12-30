@@ -461,16 +461,17 @@ async fn answer_requests(
 /// Whether the user lets this call run: without asking when the window
 /// wouldn't ask either.
 ///
-/// The arguments to send: a rule may settle what exactly is approved.
+/// The arguments to send, since a rule may settle what exactly is approved,
+/// and whether the user was asked.
 async fn approved(
     info: &McpToolInfo,
     args: Value,
     ctx: &ToolExecContext,
     deploy: Option<&dyn DeployHost>,
-) -> Result<Value, String> {
+) -> Result<(Value, bool), String> {
     let (args, why, always_ask) = if info.policy == McpToolPolicy::Usual {
         if info.read_only || always_allowed(ctx, info) || is_local_navigation(info, &args) {
-            return Ok(args);
+            return Ok((args, false));
         }
         (args, None, false)
     } else {
@@ -494,7 +495,7 @@ async fn approved(
             },
         };
         match rule {
-            DeployRule::Run => return Ok(args),
+            DeployRule::Run => return Ok((args, false)),
             DeployRule::Ask { .. } if nobody => return refusal(),
             DeployRule::Ask { why, args } => (args, why, true),
         }
@@ -529,7 +530,7 @@ async fn approved(
         )
     };
     match decision {
-        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok(args),
+        Ok(ApprovalDecision::Approved | ApprovalDecision::ApprovedForChat) => Ok((args, true)),
         Ok(ApprovalDecision::Denied { .. }) => Err(declined()),
         Ok(ApprovalDecision::TimedOut) => Err(format!(
             "Nobody answered whether {} may run. Continue without it.",
@@ -537,6 +538,26 @@ async fn approved(
         )),
         Err(e) => Err(e),
     }
+}
+
+/// The arguments to send, once the call is one this caller may make and the
+/// user lets it run. Checked again after a question: the answer can take long
+/// enough for a permission to be withdrawn.
+async fn allowed(
+    info: &McpToolInfo,
+    args: Value,
+    ctx: &ToolExecContext,
+    deploy: Option<&dyn DeployHost>,
+    caller: &DeployCaller,
+) -> Result<Value, String> {
+    if let Some(deploy) = deploy {
+        deploy.check(info, &args, caller).await?;
+    }
+    let (args, asked) = approved(info, args, ctx, deploy).await?;
+    if let (Some(deploy), true) = (deploy, asked) {
+        deploy.check(info, &args, caller).await?;
+    }
+    Ok(args)
 }
 
 /// Run `prefixed_name` through `bridge`: approval, every question round, and
@@ -557,7 +578,8 @@ pub async fn execute(
     if let Some(refusal) = file_navigation_refusal(&info, &args) {
         return ToolOutput::err(format!("Error: {refusal}"));
     }
-    let args = match approved(&info, args, ctx, deploy).await {
+    let caller = DeployCaller::of(ctx);
+    let args = match allowed(&info, args, ctx, deploy, &caller).await {
         Ok(args) => args,
         Err(why) => return ToolOutput::err(format!("Error: {why}")),
     };
@@ -588,8 +610,12 @@ pub async fn execute(
                 is_error,
             }) => {
                 if let (Some(deploy), false) = (deploy, is_error) {
-                    deploy.finished(&info, &content, &DeployCaller::of(ctx));
+                    deploy.finished(&info, &content, &caller);
                 }
+                let (content, structured) = match deploy {
+                    Some(deploy) => deploy.answer(&info, (content, structured), &caller),
+                    None => (content, structured),
+                };
                 let mut out = render(&info.tool_name, &content, structured.as_ref(), is_error);
                 if let (Some((_, filename)), false) = (&shot, is_error) {
                     out.content

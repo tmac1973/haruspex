@@ -96,7 +96,7 @@ async fn a_project_with_history_is_connected_and_nothing_in_it_changes() {
     assert_eq!(look(&b, &root).await.target, done.target);
 
     // The agent is told to prepare it, until something was pushed.
-    let rules = DeployRules::new(b.d.scopes.clone(), b.d.mcp.clone());
+    let rules = DeployRules::new(b.d.clone());
     let caller = DeployCaller {
         session_id: "s".into(),
         user_id: None,

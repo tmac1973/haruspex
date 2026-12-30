@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use haruspex_core::notify::{BatchPolicy, Batched, FanOut, Notifier};
 use haruspex_core::scope::UserScopes;
+use haruspex_services::app_toolchest::targets::{Deploy, UserFolders};
 use haruspex_services::camera::watcher::WatcherHost;
 use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
@@ -115,10 +116,16 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     mcp.set_defaults_source(s.db.clone(), servers_root.clone());
     s.core.tools.set_mcp_bridge(mcp.clone());
     s.core.tools.set_deploy_host(Arc::new(
-        haruspex_services::app_toolchest::rules::DeployRules::new(
-            s.core.scopes.clone(),
-            s.mcp.clone(),
-        ),
+        haruspex_services::app_toolchest::rules::DeployRules::new(Deploy {
+            scopes: s.core.scopes.clone(),
+            mcp: s.mcp.clone(),
+            data_dir: s.folders.data.clone(),
+            user: None,
+            folders: UserFolders {
+                workspaces: s.core.workspaces.clone(),
+                hidden: vec![s.folders.data.clone(), s.folders.cache.clone()],
+            },
+        }),
     ));
     s.core.tools.set_shell_pty_executor(Arc::new(s.shell_pty()));
 

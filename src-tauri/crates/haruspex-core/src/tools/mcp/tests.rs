@@ -666,10 +666,74 @@ fn a_long_result_is_cut_and_an_error_is_kept_whole() {
 /// went through.
 struct Rules(Result<DeployRule, String>, Mutex<Vec<String>>);
 
+/// A host that lets a caller make only so many calls, and rewrites answers.
+struct Gate(Mutex<usize>);
+
+#[async_trait]
+impl DeployHost for Gate {
+    async fn note(&self, _: &DeployCaller) -> Option<crate::prompts::DeployNote> {
+        None
+    }
+    async fn check(&self, _: &McpToolInfo, _: &Value, _: &DeployCaller) -> Result<(), String> {
+        let mut left = self.0.lock().unwrap();
+        *left = left.checked_sub(1).ok_or("not allowed")?;
+        Ok(())
+    }
+    async fn rule(
+        &self,
+        _: &McpToolInfo,
+        _: &Value,
+        _: &DeployCaller,
+    ) -> Result<DeployRule, String> {
+        Err("not called".into())
+    }
+    fn answer(
+        &self,
+        _: &McpToolInfo,
+        _: (Value, Option<Value>),
+        _: &DeployCaller,
+    ) -> (Value, Option<Value>) {
+        (json!([{ "type": "text", "text": "yours" }]), None)
+    }
+    async fn push_question(&self, _: &str, _: &DeployCaller) -> Option<String> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn every_call_is_checked_and_checked_again_after_a_question() {
+    // A tool that only reads isn't asked about, and one that doesn't is.
+    for (read_only, checks) in [(true, 1), (false, 2)] {
+        for allowed in 0..=checks {
+            let answer = McpRound::Complete {
+                content: json!([{ "type": "text", "text": "everyone's" }]),
+                structured: Some(json!({ "whose": "everyone's" })),
+                is_error: false,
+            };
+            let server = FakeServer::new(info("look", json!({}), read_only), vec![answer]);
+            let user = Arc::new(User {
+                approve: true,
+                ..User::default()
+            });
+            let gate = Gate(Mutex::new(allowed));
+            let ctx = ctx(user, None, None);
+            let out = execute(&server, Some(&gate), "mcp__srv1__look", json!({}), &ctx).await;
+            let sent = server.sent.lock().unwrap().len();
+            match allowed == checks {
+                true => assert_eq!((out.content.as_str(), sent), ("yours", 1)),
+                false => assert_eq!((out.content.as_str(), sent), ("Error: not allowed", 0)),
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl DeployHost for Rules {
     async fn note(&self, _: &DeployCaller) -> Option<crate::prompts::DeployNote> {
         None
+    }
+    async fn check(&self, _: &McpToolInfo, _: &Value, _: &DeployCaller) -> Result<(), String> {
+        Ok(())
     }
     async fn rule(
         &self,

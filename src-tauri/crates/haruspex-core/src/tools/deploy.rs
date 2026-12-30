@@ -48,6 +48,35 @@ impl DeployCaller {
     }
 }
 
+/// How a server user who isn't an admin may use one of App Toolchest's tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserTool {
+    /// On an app of theirs, which its argument `app` names.
+    OwnApp,
+    /// It answers the same for everyone.
+    Anyone,
+    /// Its answer is cut down to their own apps.
+    AppList,
+    /// On a job a call of theirs started, which `job_id` names.
+    OwnJob,
+}
+
+/// The tools of App Toolchest a server user who isn't an admin may use. Its
+/// one sign-in reaches every app, so a tool that isn't here is refused: one a
+/// later server adds, too.
+pub fn user_tool(name: &str) -> Option<UserTool> {
+    Some(match name {
+        "app_status" | "app_sync_status" | "app_logs" | "app_restart" | "app_promote"
+        | "app_rollback" | "app_promotions" | "app_backup" | "app_backups" | "preview_url"
+        | "preview_screenshot" | "preview_console" | "pb_collections" | "pb_records"
+        | "pb_migrations" | "db_query" => UserTool::OwnApp,
+        "templates_list" | "template_guide" | "pb_migration_example" => UserTool::Anyone,
+        "apps_list" => UserTool::AppList,
+        "job_status" | "job_cancel" => UserTool::OwnJob,
+        _ => return None,
+    })
+}
+
 /// What becomes of a call to a tool its catalog entry has a rule for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeployRule {
@@ -62,6 +91,27 @@ pub enum DeployRule {
 pub trait DeployHost: Send + Sync {
     /// The app `caller`'s project deploys to; None when it has none.
     async fn note(&self, caller: &DeployCaller) -> Option<DeployNote>;
+
+    /// Whether `caller` may make this call at all, whichever server it is to
+    /// and whether or not it only reads. An error is told to the model
+    /// instead of running it.
+    async fn check(
+        &self,
+        info: &McpToolInfo,
+        args: &Value,
+        caller: &DeployCaller,
+    ) -> Result<(), String>;
+
+    /// What `caller` may read of an answer: its content, and its structured
+    /// content.
+    fn answer(
+        &self,
+        _info: &McpToolInfo,
+        answer: (Value, Option<Value>),
+        _caller: &DeployCaller,
+    ) -> (Value, Option<Value>) {
+        answer
+    }
 
     /// What becomes of this call. An error is told to the model instead of
     /// running it.

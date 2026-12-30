@@ -43,6 +43,9 @@ pub struct DeployNote {
     /// The app was made empty for a project with code of its own, and nothing
     /// was pushed to it yet.
     pub waiting: bool,
+    /// Nothing can push for this person yet: they aren't an admin, and git
+    /// has no token to do it with.
+    pub no_push: bool,
 }
 
 /// What a session is told of the app its project deploys to.
@@ -53,34 +56,44 @@ pub fn deploy_note(n: &DeployNote) -> String {
             .map(|u| format!(" ({u})"))
             .unwrap_or_default()
     };
-    let push = match branch.as_str() {
+    let git_push = match branch.as_str() {
         "main" => "git push toolchest main".to_string(),
         other => format!("git push toolchest {other}:main"),
     };
     let first = if n.waiting {
         format!(
-            "- The app is empty and waits for its first push. When the user wants this project on it, call `template_guide` with template `{}` and compare the project with it. Tell the user which changes it needs, make them, commit, and push.",
-            n.template
+            "- The app is empty and waits for its first push. When the user wants this project on it, call `template_guide` with template `{}` and compare the project with it. Tell the user which changes it needs, make them, {}.",
+            n.template,
+            if n.no_push { "and commit" } else { "commit, and push" }
         )
     } else {
         "- Read the project's AGENTS.md first: it has the rules of the app's stack.".to_string()
     };
+    let update = if n.no_push {
+        "- You can't update the preview: this user's projects can't be pushed from Haruspex yet. Commit your work, and say so when the user asks for it. Look at what is there with `app_sync_status`, `preview_console` and `preview_screenshot`.".to_string()
+    } else {
+        format!("- To update the preview, commit and run `{git_push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.")
+    };
     let mut out = format!(
         "DEPLOYMENT:\nThis project deploys to the App Toolchest app `{app}` (template {}). It has a preview{} and a live site{}.\n\
          {first}\n\
-         - To update the preview, commit and run `{push}`. You don't need to ask. Then call `app_sync_status` until it is synced, and look at the result with `preview_console` and `preview_screenshot`.\n\
+         {update}\n\
          - Pushing never publishes. `app_promote` publishes a commit to the live site and `app_rollback` puts an earlier one back. The user is asked each time, so call them only when the user wants that.\n\
          - Never force-push.",
         n.template,
         at(&n.preview_url),
         at(&n.live_url),
     );
-    if n.linked_worktree {
+    if n.linked_worktree && !n.no_push {
         out.push_str(&format!(
             "\n- This folder is a linked git worktree, and only branch `{branch}` deploys. Merge your work into `{branch}`, in the checkout that has it, before you push."
         ));
     }
-    if n.shares_live_data {
+    if n.shares_live_data && n.no_push {
+        out.push_str(
+            "\n- The preview and the live site may share one database, so the user is asked before `app_restart`.",
+        );
+    } else if n.shares_live_data {
         out.push_str(
             "\n- The preview and the live site may share one database. A push that changes `pb_migrations/` or `pb_hooks/` then reaches the live data, so the user is asked first; so is `app_restart`. Commit in one command and push in another, so that it's clear what a push contains.",
         );
@@ -276,6 +289,7 @@ mod tests {
             shares_live_data: false,
             linked_worktree: false,
             waiting: false,
+            no_push: false,
         };
         assert_eq!(
             deploy_note(&note),
@@ -294,6 +308,19 @@ mod tests {
         assert!(new.contains("`template_guide` with template `web-pocketbase`"));
         assert!(new.contains("`git push toolchest trunk:main`"));
         assert!(!new.contains("AGENTS.md"));
+        for waiting in [true, false] {
+            let user = deploy_note(&DeployNote {
+                waiting,
+                branch: "trunk".into(),
+                linked_worktree: true,
+                shares_live_data: true,
+                no_push: true,
+                ..note.clone()
+            });
+            assert!(!user.contains("git push"), "{user}");
+            assert!(user.contains("You can't update the preview"));
+            assert!(user.contains("asked before `app_restart`"));
+        }
         let odd = deploy_note(&DeployNote {
             branch: "trunk".into(),
             linked_worktree: true,
