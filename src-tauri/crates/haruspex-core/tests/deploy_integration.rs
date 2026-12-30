@@ -17,6 +17,7 @@ use haruspex_core::prompts::{DeployNote, PushBy};
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::tools::deploy::{DeployCaller, DeployHost, DeployRule, DEPLOY_PUSH};
 use haruspex_core::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
+use haruspex_core::tools::reach::denied_policy;
 use haruspex_core::tools::ToolDefinition;
 
 use common::sse::{spawn_scripted_llm, sse_text};
@@ -105,6 +106,17 @@ async fn turn(
     window: bool,
     defer: &str,
 ) -> (String, HashSet<String>) {
+    turn_that(project, read_only, window, defer, true).await
+}
+
+/// [`turn`], which may run commands only with `shell`.
+async fn turn_that(
+    project: &str,
+    read_only: bool,
+    window: bool,
+    defer: &str,
+    shell: bool,
+) -> (String, HashSet<String>) {
     let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("Done.")).await;
     let h = harness_with(vec![], Reply::Echo, 0, |_| {}).await;
     let on = |id: &str| json!({ "id": id, "enabled": true, "setupComplete": true });
@@ -135,8 +147,14 @@ async fn turn(
     let req = json!({
         "sessionId": session, "repoRoot": root, "content": "Hello", "readOnly": read_only,
     });
-    code.send_turn_as_host(serde_json::from_value(req).unwrap(), None, None, host)
-        .unwrap();
+    let req = serde_json::from_value(req).unwrap();
+    if shell {
+        code.send_turn_as_host(req, None, None, host).unwrap();
+    } else {
+        let (denied, reach) = denied_policy();
+        code.send_turn_with_denied_tools(req, None, None, denied, reach)
+            .unwrap();
+    }
     let ended = async {
         loop {
             match rx.try_recv().map(|e| e.event) {
@@ -186,6 +204,16 @@ async fn only_a_turn_whose_git_cant_push_gets_the_tool_that_does() {
     assert!(tools.contains(DEPLOY_PUSH), "{tools:?}");
     assert!(system.contains("call `deploy_push`") && !system.contains("git push"));
     let (system, tools) = turn("held-mine", true, false, "off").await;
+    assert!(!tools.contains(DEPLOY_PUSH), "{tools:?}");
+    assert!(system.contains("only reads") && !system.contains("deploy_push"));
+}
+
+#[tokio::test]
+async fn a_turn_without_a_shell_gets_the_tool_whatever_its_git_can_do() {
+    let (system, tools) = turn_that("mine", false, false, "off", false).await;
+    assert!(tools.contains(DEPLOY_PUSH), "{tools:?}");
+    assert!(system.contains("call `deploy_push`") && !system.contains("git push"));
+    let (system, tools) = turn_that("mine", true, false, "off", false).await;
     assert!(!tools.contains(DEPLOY_PUSH), "{tools:?}");
     assert!(system.contains("only reads") && !system.contains("deploy_push"));
 }

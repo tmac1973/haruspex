@@ -1107,6 +1107,11 @@ fn tell_deploy(
     messages: &mut [ChatMessage],
 ) {
     let mut note = note.clone();
+    // Its git has a token, but nothing in this turn can run git: an admin in a
+    // browser while remote shell access is off.
+    if note.push == PushBy::Git && !cfg.is_tool_permitted("run_command") {
+        note.push = PushBy::Tool;
+    }
     if note.push == PushBy::Tool && cfg.read_only {
         note.push = PushBy::Nobody;
     }
