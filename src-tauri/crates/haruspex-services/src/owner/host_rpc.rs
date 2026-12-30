@@ -33,6 +33,7 @@ use haruspex_core::models::DownloadProgress;
 use super::integrations_rpc;
 use super::mcp_rpc;
 use super::staging;
+use crate::app_toolchest::apps;
 use crate::app_toolchest::existing;
 use crate::app_toolchest::provision;
 use crate::app_toolchest::publish;
@@ -735,6 +736,7 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // to it, and forgetting it.
     ("deploy_target_get", HostRpcAccess::Read),
     ("deploy_templates", HostRpcAccess::Read),
+    ("deploy_apps", HostRpcAccess::Read),
     ("deploy_folder", HostRpcAccess::Read),
     ("deploy_repository_create", HostRpcAccess::Drive),
     ("deploy_adopt", HostRpcAccess::Drive),
@@ -1200,6 +1202,7 @@ async fn call(
             to_json(targets::get(&deploy(e, &caller)?, &a.session_id).await?)
         }
         "deploy_templates" => to_json(provision::templates(&deploy(e, &caller)?).await?),
+        "deploy_apps" => to_json(apps::mine(&deploy(e, &caller)?).await?),
         "deploy_folder" => {
             let mut a: existing::DeployFolderArgs = parse(args)?;
             a.folder = checked_folder(&caller)?;

@@ -19,6 +19,8 @@ usage: haruspex-server [options]
        haruspex-server add-user NAME [--admin] [--password-file F] [--data-dir DIR]
        haruspex-server reset-password NAME [--password-file F] [--data-dir DIR]
        haruspex-server users [--data-dir DIR]
+       haruspex-server allow-deploy NAME [--data-dir DIR]
+       haruspex-server deny-deploy NAME [--data-dir DIR]
        haruspex-server delete-user-data ID [--data-dir DIR]
        haruspex-server export-user NAME FILE [--passphrase-file F] [--data-dir DIR]
        haruspex-server import-user FILE [--name NAME] [--admin] [--password-file F]
@@ -85,7 +87,9 @@ from then on nobody gets in without signing in as someone. reset-password
 gives a user a new password and signs out their browsers. The password
 comes from --password-file, $HARUSPEX_PASSWORD or a prompt. users lists
 them, and the folders removed users left. delete-user-data deletes one of
-those, with the removed user's saved secrets. Stop the server first.
+those, with the removed user's saved secrets. allow-deploy lets a user make
+and publish apps on the connected App Toolchest; deny-deploy ends that, and
+their apps stay online and belong to the admins. Stop the server first.
 
 export-user writes one user's chats, sessions, notebooks, jobs, memories,
 settings, pictures and sounds to FILE while the server runs; their saved
@@ -111,6 +115,11 @@ pub enum Command {
     Restore(PathBuf),
     AddUser(String),
     ResetPassword(String),
+    /// Whether a user may deploy to App Toolchest.
+    SetDeploy {
+        name: String,
+        may_deploy: bool,
+    },
     Users,
     /// What removing a user left: their folder and saved secrets.
     DeleteUserData(String),
@@ -244,6 +253,12 @@ impl Options {
                         Command::ResetPassword(name)
                     };
                 }
+                "allow-deploy" | "deny-deploy" if o.command == Command::Serve => {
+                    o.command = Command::SetDeploy {
+                        name: value(&arg)?,
+                        may_deploy: arg == "allow-deploy",
+                    };
+                }
                 "users" if o.command == Command::Serve => o.command = Command::Users,
                 "delete-user-data" if o.command == Command::Serve => {
                     o.command = Command::DeleteUserData(value(&arg)?);
@@ -286,6 +301,7 @@ impl Options {
             o.command,
             Command::AddUser(_)
                 | Command::ResetPassword(_)
+                | Command::SetDeploy { .. }
                 | Command::Users
                 | Command::DeleteUserData(_)
                 | Command::Audit
@@ -691,6 +707,14 @@ mod tests {
             Options::parse(args(&["users"])).unwrap().command,
             Command::Users
         );
+        for (word, may_deploy) in [("allow-deploy", true), ("deny-deploy", false)] {
+            let name = "bob".to_string();
+            assert_eq!(
+                Options::parse(args(&[word, "bob"])).unwrap().command,
+                Command::SetDeploy { name, may_deploy }
+            );
+            assert!(Options::parse(args(&[word])).is_err());
+        }
         assert!(Options::parse(args(&["add-user"])).is_err());
         assert!(Options::parse(args(&["users", "--admin"])).is_err());
         assert_eq!(

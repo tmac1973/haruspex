@@ -13,18 +13,22 @@ const mocks = vi.hoisted(() => ({
 		deploy_target_forget: vi.fn()
 	},
 	openInBrowser: vi.fn(async () => {}),
-	showToast: vi.fn()
+	showToast: vi.fn(),
+	heard: null as ((event: { type: string }) => void) | null
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: mocks.rpc }));
 vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
-	registerCoreEventListener: () => () => {}
+	registerCoreEventListener: (heard: (event: { type: string }) => void) => {
+		mocks.heard = heard;
+		return () => {};
+	}
 }));
 vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser: mocks.openInBrowser }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => ({ showToast: mocks.showToast }));
 
 const server = vi.hoisted(() => ({ on: false }));
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
-	appToolchestServer: () => (server.on ? { id: 'at' } : null)
+	deployOffered: () => server.on
 }));
 vi.mock('./AddDeployDialog.svelte', () => ({ default: () => {} }));
 
@@ -83,6 +87,15 @@ describe('DeployChip', () => {
 		await show(null);
 		expect(screen.queryByTestId('deploy-chip')).toBeNull();
 		expect(screen.queryByTestId('deploy-add')).toBeNull();
+	});
+
+	it('looks again when an admin changed who may deploy', async () => {
+		await show(null);
+		const before = rpc.deploy_state.mock.calls.length;
+		mocks.heard?.({ type: 'memoryChanged' });
+		expect(rpc.deploy_state).toHaveBeenCalledTimes(before);
+		mocks.heard?.({ type: 'accessChanged' });
+		await waitFor(() => expect(rpc.deploy_state).toHaveBeenCalledTimes(before + 1));
 	});
 
 	it('offers to deploy one once App Toolchest is connected, but not from a read-only session', async () => {

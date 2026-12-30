@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use haruspex_core::db::types::CodeLocation;
 use haruspex_core::db::DeployTarget;
+use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::deploy::{DeployCaller, PushAnswer, PushRequest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -25,7 +26,9 @@ use super::provision::plainly;
 use super::publish::DeployCommit;
 use super::rules;
 use super::sandboxed_git::{self, Own};
+use super::takeover;
 use super::targets::Deploy;
+use super::work;
 use crate::code::git::{self, Place, RawOutput, GIT_TIMEOUT, WORKTREE_TIMEOUT};
 
 pub(super) const DIVERGED: &str = "The app has commits on main that this project doesn't have, so \
@@ -534,6 +537,10 @@ async fn push_at(
     if d.server()? != target.server_id {
         return Err("App Toolchest was connected again. Reconnect this project first.".into());
     }
+    takeover::finish_first(d, &target.app).await?;
+    // Cancelled when the app is taken from them.
+    let taken = CancellationToken::new();
+    let _work = work::begin(d.user.as_deref(), &target.app, &taken);
     let project = Project::open(d, at).await?;
     let branch = &target.branch;
     let own = match project.place {
@@ -602,15 +609,23 @@ async fn push_at(
                 return Ok(pushed);
             }
         }
-        // It may have been taken away while git worked.
-        access::may_use(d, &target.app).await?;
-        match &own {
-            Some(own) => own.push(&commit).await?,
-            None => sandboxed_git::push(&place, &dir, &target.git_url, &commit).await?,
+        let push = async {
+            // It may have been taken away while git worked.
+            access::may_use(d, &target.app).await?;
+            match &own {
+                Some(own) => own.push(&commit).await,
+                None => sandboxed_git::push(&place, &dir, &target.git_url, &commit).await,
+            }
+        };
+        tokio::select! {
+            done = push => done?,
+            () = taken.cancelled() => return Err(access::SOMEONE_ELSES.into()),
         }
     }
-    follow(d, target, &mut pushed).await;
-    Ok(pushed)
+    tokio::select! {
+        () = follow(d, target, &mut pushed) => Ok(pushed),
+        () = taken.cancelled() => Err(access::SOMEONE_ELSES.into()),
+    }
 }
 
 /// The commit of the app's `main`, asked with the project's own git access.

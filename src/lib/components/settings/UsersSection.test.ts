@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 
+/** App Toolchest: whether it is connected, and whose its apps are. */
+const at = vi.hoisted(() => ({ connected: false, owners: [] as (string | null)[] }));
+
 // A server's users as haruspex-server keeps them, with its rules.
 const backend = vi.hoisted(() => {
 	type U = {
@@ -9,6 +12,7 @@ const backend = vi.hoisted(() => {
 		admin: boolean;
 		shell: string;
 		workspaceRoots: string[];
+		mayDeploy: boolean;
 		hostLogin?: string;
 		createdAt: number;
 	};
@@ -32,6 +36,7 @@ const backend = vi.hoisted(() => {
 						admin: (args.admin as boolean) || users.length === 0,
 						shell: 'off',
 						workspaceRoots: [],
+						mayDeploy: false,
 						createdAt: 1
 					};
 					users = [...users, user];
@@ -60,6 +65,13 @@ const backend = vi.hoisted(() => {
 							: u
 					);
 					return users.find((u) => u.id === args.id);
+				case 'user_set_deploy':
+					users = users.map((u) =>
+						u.id === args.id ? { ...u, mayDeploy: args.mayDeploy as boolean } : u
+					);
+					return users.find((u) => u.id === args.id);
+				case 'deployed_apps':
+					return { apps: at.owners.map((owner, i) => ({ app: `app-${i}`, owner })), problem: null };
 				case 'user_set_folders':
 					users = users.map((u) =>
 						u.id === args.id ? { ...u, workspaceRoots: args.folders as string[] } : u
@@ -82,6 +94,10 @@ vi.mock('@tauri-apps/api/core', async () =>
 	)
 );
 
+vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
+	appToolchestServer: () => (at.connected ? { id: 'at' } : null)
+}));
+
 import UsersSection from './UsersSection.svelte';
 
 const ann = {
@@ -90,10 +106,15 @@ const ann = {
 	admin: true,
 	shell: 'off',
 	workspaceRoots: [],
+	mayDeploy: false,
 	createdAt: 1
 };
+const bob = { ...ann, id: 'u2', name: 'bob', admin: false };
 
-beforeEach(() => backend.reset());
+beforeEach(() => {
+	backend.reset();
+	Object.assign(at, { connected: false, owners: [] });
+});
 
 describe('Settings → Users', () => {
 	it('says the first user turns sign-in on', async () => {
@@ -174,6 +195,55 @@ describe('Settings → Users', () => {
 				(c) => c.cmd === 'user_remove' && c.args.id === 'u2' && c.args.deleteData === true
 			)
 		).toBe(true);
+	});
+
+	it('lets a user deploy once App Toolchest is connected', async () => {
+		backend.reset([ann, bob]);
+		const { unmount } = render(UsersSection);
+		await screen.findByText('bob');
+		expect(screen.queryByLabelText('May deploy')).toBeNull();
+		unmount();
+
+		at.connected = true;
+		render(UsersSection);
+		// Admins may anyway: only bob has the box.
+		const box = await screen.findByLabelText<HTMLInputElement>('May deploy');
+		expect(box.checked).toBe(false);
+		await fireEvent.click(box);
+		await waitFor(() => expect(box.checked).toBe(true));
+		// He has no apps, so nothing is asked.
+		await waitFor(() => expect(box.disabled).toBe(false));
+		await fireEvent.click(box);
+		await waitFor(() => expect(box.checked).toBe(false));
+		const sent = backend.calls.filter((c) => c.cmd === 'user_set_deploy');
+		expect(sent.map((c) => c.args)).toEqual([
+			{ id: 'u2', mayDeploy: true },
+			{ id: 'u2', mayDeploy: false }
+		]);
+	});
+
+	it('asks before someone loses their apps, and says how many stay', async () => {
+		Object.assign(at, { connected: true, owners: ['u2', null, 'u2'] });
+		backend.reset([ann, { ...bob, mayDeploy: true }]);
+		render(UsersSection);
+		const box = await screen.findByLabelText<HTMLInputElement>('May deploy');
+		await waitFor(() => expect(backend.calls.some((c) => c.cmd === 'deployed_apps')).toBe(true));
+		await fireEvent.click(box);
+		await screen.findByText('Stop bob from deploying?');
+		screen.getByText(/Their 2 apps stay online and go to the admins\. Allowing it again/);
+		expect(box.checked).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(backend.calls.some((c) => c.cmd === 'user_set_deploy')).toBe(false);
+
+		await fireEvent.click(box);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+		await waitFor(() => expect(box.checked).toBe(false));
+
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1]);
+		await screen.findByText(/devices revoked\. Their 2 apps stay online/);
+		expect(screen.getByLabelText('Delete their data too').closest('label')?.title).toContain(
+			'their apps on App Toolchest stay'
+		);
 	});
 
 	it('gives a user a new password', async () => {

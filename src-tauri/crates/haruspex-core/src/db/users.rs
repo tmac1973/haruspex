@@ -266,7 +266,8 @@ impl InstanceDb {
             .map_err(|e| format!("Password change failed: {e}"))
     }
 
-    /// Change what a user may do. Refused when it would leave no admin.
+    /// Change what a user may do. Refused when it would leave no admin. One
+    /// who may no longer deploy loses their apps to the admins for good.
     pub fn update_user(&self, id: &str, patch: &UserPatch) -> Result<User, String> {
         let mut conn = self.conn();
         let tx = conn
@@ -298,6 +299,9 @@ impl InstanceDb {
             return Err("No such user".into());
         }
         refuse_no_admin(&tx)?;
+        if patch.may_deploy == Some(false) {
+            deploy_owners::release(&tx, id)?;
+        }
         let user = tx
             .query_row(
                 &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"),
@@ -313,7 +317,8 @@ impl InstanceDb {
     /// Remove a user and sign out their browsers. Refused for the last admin,
     /// even as the last user: a server back to no users would let trusted
     /// computers in again, which nobody should do by removing themselves.
-    /// Their devices are the caller's to revoke (`owner::clients`).
+    /// Their devices are the caller's to revoke (`owner::clients`), and their
+    /// App Toolchest apps are the admins' from here on.
     pub fn delete_user(&self, id: &str) -> Result<bool, String> {
         let mut conn = self.conn();
         let tx = conn
@@ -332,6 +337,7 @@ impl InstanceDb {
         if removed > 0 && admins == 0 {
             return Err("The last admin can't be removed: make someone else an admin first".into());
         }
+        deploy_owners::release(&tx, id)?;
         tx.commit()
             .map_err(|e| format!("Removing the user failed: {e}"))?;
         Ok(removed > 0)

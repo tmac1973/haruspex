@@ -5,6 +5,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import AppToolchestCertificate from '#lib/components/settings/AppToolchestCertificate.svelte';
+	import DeployedApps from '#lib/components/settings/DeployedApps.svelte';
 	import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
 	import {
 		adoptAppToolchest,
@@ -25,6 +26,7 @@
 	} from '#lib/stores/appToolchest.svelte.ts';
 	import { pasteMcpSignIn } from '#lib/stores/mcpBrowserSignIn.ts';
 	import { cancelMcpSignIn } from '#lib/stores/mcpServers.svelte.ts';
+	import { isAdminSession, sessionUserId } from '#lib/stores/sessionRole.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 
@@ -41,6 +43,8 @@
 	};
 
 	const allowed = mayConnectAppToolchest();
+	/** A server with users, whose apps an admin looks after. */
+	const forOthers = $derived(isAdminSession() && sessionUserId() !== null);
 	const connection = $derived(appToolchest());
 	const address = $derived(connection.address);
 
@@ -226,6 +230,9 @@
 				</button>
 			{/if}
 		</div>
+		{#if forOthers}
+			<DeployedApps />
+		{/if}
 		{#if askPaste}
 			<p class="help">If the page that opens doesn't load, paste its address here.</p>
 			<div class="row">

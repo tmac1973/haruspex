@@ -349,22 +349,21 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
         .into_response()
 }
 
-/// A server user's role, with what Settings → Users gives them in the Shell
-/// tab's terminal (`shell`): an admin's is the server's own account.
-fn with_shell(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json::Value {
+/// A server user's role, with what Settings → Users gives them: the Shell
+/// tab's terminal (`shell`; an admin's is the server's own account), and
+/// whether they may deploy to App Toolchest (`may_deploy`).
+fn with_access(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json::Value {
     let mut body = json!(role);
-    let shell = match role.user_id() {
-        Some(_) if role.may_use_shell() => json!("own"),
-        Some(id) => state
-            .core
-            .db
-            .get_user(id)
-            .ok()
-            .flatten()
-            .map_or(json!("off"), |u| json!(u.shell)),
-        None => json!("own"),
+    let user = role
+        .user_id()
+        .and_then(|id| state.core.db.get_user(id).ok().flatten());
+    body["shell"] = match &user {
+        _ if role.user_id().is_none() || role.may_use_shell() => json!("own"),
+        Some(user) => json!(user.shell),
+        None => json!("off"),
     };
-    body["shell"] = shell;
+    // An admin's device that doesn't administer the server may not.
+    body["may_deploy"] = json!(user.is_some_and(|u| !u.admin && u.may_deploy));
     body
 }
 
@@ -377,7 +376,7 @@ async fn get_session(
     match state.auth.authenticate_request_quiet(&headers, ip, true) {
         Ok(role) => {
             let body = Json(if role.user_id().is_some() {
-                with_shell(&state, &role)
+                with_access(&state, &role)
             } else {
                 json!(role)
             });

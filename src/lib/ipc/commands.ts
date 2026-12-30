@@ -276,6 +276,7 @@ export const IPC = {
 	debug_log_file_path: 'debug_log_file_path',
 	delete_model: 'delete_model',
 	deploy_adopt: 'deploy_adopt',
+	deploy_apps: 'deploy_apps',
 	deploy_changes: 'deploy_changes',
 	deploy_folder: 'deploy_folder',
 	deploy_provision_cancel: 'deploy_provision_cancel',

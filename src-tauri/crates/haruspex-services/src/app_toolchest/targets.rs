@@ -176,10 +176,14 @@ impl Deploy {
     /// Every user's targets for the app at `git_url`. They share the
     /// connection, so a token replaced for one is replaced for all.
     fn sharing(&self, git_url: &str) -> Result<Vec<Sharing>, String> {
+        self.targets_that(|t| t.git_url == git_url)
+    }
+
+    fn targets_that(&self, which: impl Fn(&DeployTarget) -> bool) -> Result<Vec<Sharing>, String> {
         let mut found = Vec::new();
         for scope in self.scopes.all() {
             for target in scope.db.deploy_targets()? {
-                if target.git_url == git_url {
+                if which(&target) {
                     found.push(Sharing {
                         user: scope.user_id().map(str::to_string),
                         db: scope.db.clone(),
@@ -389,6 +393,48 @@ pub(super) async fn renew(d: &Deploy, own: &DeployTarget) -> Result<DeployChange
             )
         }),
     })
+}
+
+/// Give `connection`, a new token that ended the ones before, to every project
+/// of its app whose user may use it. One that misses it has to be connected
+/// again. Called with [`CHANGING`] held.
+pub(super) async fn hand_out(
+    d: &Deploy,
+    server: &McpServerConfig,
+    connection: &AppConnection,
+) -> Result<(), String> {
+    // Also those with the address the app had before.
+    let of_app = |t: &DeployTarget| {
+        let same = t.toolchest_id.is_some() && t.toolchest_id.as_deref() == server.toolchest_id();
+        t.git_url == connection.git_url || (same && t.app == connection.app)
+    };
+    for Sharing { user, db, target } in d.targets_that(of_app)? {
+        let user = user.as_deref();
+        let given = match access::entitled(d, user, &target.app).await {
+            Ok(true) => give(d, (user, &db), &target, server, connection).await,
+            Ok(false) => continue,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = given {
+            log::warn!(
+                "[app-toolchest] a project missed its new token: {}",
+                scrub(&e)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Take the remote out of a project of `user`'s whose app isn't theirs any
+/// more, so that it can have another. The project may be gone.
+pub(super) async fn drop_remote(d: &Deploy, user: &str, target: &DeployTarget) {
+    let done = match d.place_of(Some(user), None) {
+        Ok(place) => credentials::remove_remote(&place, &target.repo_dir, &target.git_url).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = done {
+        log::info!("[app-toolchest] a project kept its remote: {}", scrub(&e));
+    }
 }
 
 /// Forget which app the session's project deploys to. The app stays, and so

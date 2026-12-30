@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
-use haruspex_core::db::{DeployOwner, InstanceDb};
+use haruspex_core::db::{DeployCleanup, DeployOwner, InstanceDb};
 use haruspex_core::settings::{get_section_value, SettingsSection};
 use serde_json::{json, Value};
 
@@ -26,7 +26,8 @@ use crate::sync_util::LockExt;
 
 pub const NOT_PERMITTED: &str = "An admin hasn't given you permission to deploy.";
 pub const SOMEONE_ELSES: &str = "This app belongs to someone else.";
-const TOO_OLD: &str = "An admin has to update App Toolchest before others can deploy to it.";
+pub(super) const TOO_OLD: &str =
+    "An admin has to update App Toolchest before others can deploy to it.";
 
 /// Settings' limit on the apps of each user who isn't an admin.
 const LIMIT_KEY: &str = "deployMaxAppsPerUser";
@@ -174,6 +175,36 @@ pub(super) async fn entitled(d: &Deploy, user: Option<&str>, app: &str) -> Resul
         Standing::Unknown(e) => Err(plainly(e)),
         Standing::SomeoneElses | Standing::NoAccess => Ok(false),
     }
+}
+
+/// `user`'s places among the apps, and how many they may have.
+pub(super) async fn places(d: &Deploy, user: &str) -> Result<(Vec<DeployOwner>, u32), String> {
+    let server = d.connection()?;
+    let limit = limit(d.scopes.instance());
+    let Some(id) = server.toolchest_id() else {
+        return Ok((Vec::new(), limit));
+    };
+    let mut own = rows(d, id, user)?;
+    if own.len() >= limit as usize {
+        // Some may have been deleted on App Toolchest's own pages.
+        let at = AppToolchest::new(&d.mcp, &server.id);
+        for row in &own {
+            tidy(d, &at, row).await;
+        }
+        own = rows(d, id, user)?;
+    }
+    Ok((own, limit))
+}
+
+/// Whether `user`, from whom the app of `row` was taken, has one of its name
+/// all the same: they are an admin now, got it back, or made another.
+pub(super) fn still_has(d: &Deploy, user: &str, row: &DeployCleanup) -> Result<bool, String> {
+    let db = d.scopes.instance();
+    let Some(now) = db.get_user(user)? else {
+        return Ok(false);
+    };
+    let theirs = rows(d, &row.server_id, user)?;
+    Ok(now.admin || (now.may_deploy && theirs.iter().any(|r| r.app == row.app)))
 }
 
 fn rows(d: &Deploy, server_id: &str, user: &str) -> Result<Vec<DeployOwner>, String> {

@@ -47,6 +47,7 @@
 	} from '#lib/stores/logViewer.svelte.ts';
 	import { initChatStore } from '#lib/stores/chat.svelte.ts';
 	import { initMemory } from '#lib/stores/memory.svelte.ts';
+	import { watchAccessChanges } from '#lib/stores/accessWatch.ts';
 	import { watchCoreMemoryChanges } from '#lib/stores/memoryWatch.ts';
 	import { watchCoreSessionTitles } from '#lib/stores/code/titleWatch.ts';
 	import { watchCoreNoticeTurns } from '#lib/stores/code/noticeTurnWatch.ts';
@@ -285,6 +286,7 @@
 	});
 	// A count shown anywhere follows the memories core saves on its own.
 	onMount(() => (pageOnly ? undefined : watchCoreMemoryChanges()));
+	onMount(() => (pageOnly ? undefined : watchAccessChanges()));
 	// Core names a Code session after its first turn.
 	onMount(() => (pageOnly ? undefined : watchCoreSessionTitles()));
 	// A Code session's PR badge, in every window and in a browser.

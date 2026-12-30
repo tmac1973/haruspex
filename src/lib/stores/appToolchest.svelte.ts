@@ -21,7 +21,7 @@ import {
 	startMcpServer,
 	stopMcpServer
 } from '#lib/stores/mcpServers.svelte.ts';
-import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
+import { isAdminSession, isPermittedDeployer } from '#lib/stores/sessionRole.svelte.ts';
 import { getSettings, mcpServersSaved, setMcpServers } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { newId } from '#lib/utils/id.ts';
@@ -87,6 +87,22 @@ export function appToolchestServer(): McpServerConfig | null {
  */
 export function mayConnectAppToolchest(): boolean {
 	return isTauriRuntime() || isAdminSession();
+}
+
+/**
+ * Whether this session may deploy projects: whoever may connect App Toolchest,
+ * and a server user an admin lets.
+ */
+export function mayDeploy(): boolean {
+	return mayConnectAppToolchest() || isPermittedDeployer();
+}
+
+/**
+ * Whether deploying is offered: there is an App Toolchest. A permitted user is
+ * offered it anyway, and hears from the server when there is none.
+ */
+export function deployOffered(): boolean {
+	return mayConnectAppToolchest() ? !!appToolchestServer() : isPermittedDeployer();
 }
 
 /** Whether `address` is the computer it is used on. */
@@ -208,6 +224,15 @@ export async function disconnectAppToolchest(): Promise<void> {
 /** Look at how the connection stands, connecting it first if it isn't. */
 export async function checkAppToolchest(): Promise<void> {
 	const mine = ++latest;
+	if (!mayConnectAppToolchest()) {
+		// The server is the admins' to reach: it is only asked how it stands.
+		connection = { ...connection, checking: true };
+		const next: Seen = await rpc
+			.app_toolchest_status({ id: APP_TOOLCHEST_ENTRY })
+			.catch((): Seen => ({ state: 'not_configured', detail: null }));
+		if (mine === latest) connection = { ...NONE, ...next };
+		return;
+	}
 	const server = appToolchestServer();
 	if (!server) {
 		connection = NONE;

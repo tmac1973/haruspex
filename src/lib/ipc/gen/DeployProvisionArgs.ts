@@ -27,4 +27,9 @@ name?: string | null,
  * Without `name`: the project's branch that deploys; none for the one
  * checked out.
  */
-branch?: string | null, };
+branch?: string | null, 
+/**
+ * The app is there and the caller's: `name` gets its code. `template`
+ * says nothing then.
+ */
+open?: boolean | null, };

@@ -16,13 +16,16 @@
 //! On a server with users, only an admin connects it, and it is never shared:
 //! its sign-in can create and publish apps. Haruspex uses it for the others,
 //! each held to the apps that are theirs ([`access`]), and runs git in the
-//! sandbox for them ([`sandboxed_git`]).
+//! sandbox for them ([`sandboxed_git`]). An admin sees whose each app is and
+//! can give it to someone else ([`apps`]); [`takeover`] then ends what the one
+//! before still had.
 
 pub mod access;
 #[cfg(test)]
 pub(crate) mod access_tests;
 #[cfg(test)]
 mod agent_tests;
+pub mod apps;
 pub mod client;
 pub mod credentials;
 #[cfg(test)]
@@ -42,6 +45,9 @@ pub mod rules;
 #[cfg(test)]
 mod rules_tests;
 mod sandboxed_git;
+pub mod takeover;
+#[cfg(test)]
+mod takeover_tests;
 pub mod targets;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -51,6 +57,7 @@ pub mod types;
 pub mod upload;
 #[cfg(test)]
 mod upload_tests;
+mod work;
 
 use crate::db::InstanceDb;
 use crate::mcp::server_config::McpServerConfig;

@@ -10,6 +10,7 @@ use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
 use haruspex_core::scope::UserScope;
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
+use haruspex_services::app_toolchest::{apps, takeover};
 use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
 use haruspex_services::owner::clients::{Clients, Scope};
 use haruspex_services::owner::guest;
@@ -35,7 +36,10 @@ const COMMANDS: &[&str] = &[
     "user_remove",
     "user_set_folders",
     "user_set_shell",
+    "user_set_deploy",
     "users_shell_options",
+    "deployed_apps",
+    "deployed_app_give",
     "audit_log_list",
     // Settings → Guest chat.
     "remote_start",
@@ -105,6 +109,13 @@ struct SetShellArgs {
     /// The login a `host_account` terminal signs in to; left out, it stays.
     #[serde(default)]
     host_login: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetDeployArgs {
+    id: String,
+    may_deploy: bool,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +215,10 @@ async fn call(
                     haruspex_services::owner::mcp_rpc::own_servers(&host.0.db, id, &scope.db)
                 })
                 .unwrap_or_default();
+            let deploy = host.0.deploy();
+            let git_access = removed
+                .as_deref()
+                .map(|id| takeover::access_of(&deploy, id));
             let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
             let mut out = users_call(users, &*owner.clients()?, cmd, args).await?;
             if let Some(id) = removed {
@@ -214,6 +229,9 @@ async fn call(
                     &own_servers,
                 )
                 .await;
+                // Their apps are the admins' already.
+                takeover::forget_access(&deploy, &git_access.unwrap_or_default()).await;
+                takeover::finish_soon(&deploy);
                 if let Some(scope) = &removed_scope {
                     stop_users_work(&host.0, &id, scope).await;
                     if delete_data {
@@ -246,7 +264,10 @@ async fn call(
             let a: SetShellArgs = parse(args)?;
             to_json(set_shell(host, a)?)
         }
+        "user_set_deploy" => to_json(set_deploy(host, &parse(args)?)?),
         "users_shell_options" => to_json(shell_options()),
+        "deployed_apps" => to_json(apps::everyones(&host.0.deploy()).await?),
+        "deployed_app_give" => to_json(apps::give(&host.0.deploy(), parse(args)?).await?),
         // Who did what (`haruspex-server audit` reads the same rows).
         "audit_log_list" => {
             let q: haruspex_core::db::AuditQuery = parse(args)?;
@@ -446,6 +467,24 @@ fn set_shell(host: &ServerHost, a: SetShellArgs) -> Result<haruspex_core::db::Us
             .map(|l| format!(" (login {l})"))
             .unwrap_or_default()
     );
+    Ok(user)
+}
+
+/// Settings → Users → May deploy. Off, their apps are the admins' at once, and
+/// what their projects still hold is ended after that.
+fn set_deploy(host: &ServerHost, a: &SetDeployArgs) -> Result<haruspex_core::db::User, String> {
+    let patch = haruspex_core::db::UserPatch {
+        may_deploy: Some(a.may_deploy),
+        ..Default::default()
+    };
+    let user = host.0.db.update_user(&a.id, &patch)?;
+    let may = if user.may_deploy { "may" } else { "may not" };
+    log::info!("[admin] {} {may} deploy to App Toolchest", user.name);
+    let deploy = host.0.deploy();
+    takeover::tell(&deploy, &user.id);
+    if !user.may_deploy {
+        takeover::finish_soon(&deploy);
+    }
     Ok(user)
 }
 

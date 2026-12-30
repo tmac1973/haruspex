@@ -13,6 +13,7 @@ pub const INSTANCE_TABLES: &[&str] = &[
     "audit_log",
     "camera_events",
     "camera_events_fts",
+    "deploy_cleanups",
     "deploy_owners",
     "peer_lists",
     "search_stats_daily",

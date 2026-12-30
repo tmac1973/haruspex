@@ -230,6 +230,8 @@ pub enum CoreEvent {
         #[ts(type = "unknown")]
         task: Value,
     },
+    /// What a server user may do changed: their open pages ask again.
+    AccessChanged {},
     /// A settings section was updated in SQLite `app_settings`.
     SettingsChanged { section: String },
     /// Interactive Shell PTY output bytes (base64-encoded), Owner-only.

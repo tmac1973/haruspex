@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use haruspex_core::notify::{BatchPolicy, Batched, FanOut, Notifier};
 use haruspex_core::scope::UserScopes;
-use haruspex_services::app_toolchest::targets::{Deploy, UserFolders};
 use haruspex_services::camera::watcher::WatcherHost;
 use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
@@ -27,6 +26,8 @@ use haruspex_services::host_tools::bridge::HostTools;
 use haruspex_services::host_tools::check3d::server::HelperAssets;
 use haruspex_services::host_tools::check3d::HeadlessCheck3d;
 use haruspex_services::host_tools::office::{OfficeHost, SCRIPT};
+use haruspex_services::mcp::autostart::{start_enabled, start_where};
+use haruspex_services::mcp::server_config::McpServerConfig;
 use haruspex_services::owner::host_rpc::HostRpcEnv;
 use haruspex_services::video::binaries::BinaryOverrides;
 
@@ -116,16 +117,7 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     mcp.set_defaults_source(s.db.clone(), servers_root.clone());
     s.core.tools.set_mcp_bridge(mcp.clone());
     s.core.tools.set_deploy_host(Arc::new(
-        haruspex_services::app_toolchest::rules::DeployRules::new(Deploy {
-            scopes: s.core.scopes.clone(),
-            mcp: s.mcp.clone(),
-            data_dir: s.folders.data.clone(),
-            user: None,
-            folders: UserFolders {
-                workspaces: s.core.workspaces.clone(),
-                hidden: vec![s.folders.data.clone(), s.folders.cache.clone()],
-            },
-        }),
+        haruspex_services::app_toolchest::rules::DeployRules::new(s.deploy()),
     ));
     s.core.tools.set_shell_pty_executor(Arc::new(s.shell_pty()));
 
@@ -133,13 +125,20 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     // them, after an update a previous run left half done is put right.
     // Then each server user's own servers connect.
     let (db, supervisor, scopes) = (s.db.clone(), s.mcp.clone(), s.core.scopes.clone());
+    let deploy = s.deploy();
     tokio::spawn(async move {
         for id in haruspex_services::mcp::update::recover(&servers_root) {
             log::info!("[mcp] rolled back an interrupted update of {id}");
         }
-        haruspex_services::mcp::autostart::start_enabled(&db, &servers_root, &supervisor, &mcp)
-            .await;
+        start_enabled(&db, &servers_root, &supervisor, &mcp).await;
         haruspex_services::owner::mcp_rpc::start_all_own(&db, &scopes, &supervisor, &mcp).await;
+        // What is left to end of apps that were taken from someone, while the
+        // server was down too.
+        haruspex_services::app_toolchest::takeover::watch(deploy, || async {
+            let ours = |c: &McpServerConfig| c.is_app_toolchest();
+            start_where(&db, &servers_root, &supervisor, &mcp, ours).await;
+        })
+        .await;
     });
 
     // A Code turn's writes take the folder's lease, save files for Rewind and

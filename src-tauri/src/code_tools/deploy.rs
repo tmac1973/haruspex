@@ -3,6 +3,7 @@
 
 use haruspex_core::db::DeployTarget;
 use haruspex_core::scope::UserScopes;
+use haruspex_services::app_toolchest::apps::{self, DeployApps};
 use haruspex_services::app_toolchest::existing::{
     self, DeployAdoptArgs, DeployFolder, DeployFolderArgs,
 };
@@ -40,6 +41,12 @@ pub async fn deploy_target_get(
 #[tauri::command]
 pub async fn deploy_templates(app: AppHandle) -> Result<Vec<DeployTemplate>, String> {
     provision::templates(&deploy(&app)?).await
+}
+
+/// The apps that can be opened as a new project.
+#[tauri::command]
+pub async fn deploy_apps(app: AppHandle) -> Result<DeployApps, String> {
+    apps::mine(&deploy(&app)?).await
 }
 
 /// What deploying the project in `folder` starts from.
@@ -92,6 +99,7 @@ pub async fn deploy_provision_start(
     wsl_distro: Option<String>,
     name: Option<String>,
     branch: Option<String>,
+    open: Option<bool>,
 ) -> Result<DeployProvisioned, String> {
     let args = DeployProvisionArgs {
         id,
@@ -101,6 +109,7 @@ pub async fn deploy_provision_start(
         wsl_distro,
         name,
         branch,
+        open,
     };
     provision::start(&deploy(&host)?, args).await
 }

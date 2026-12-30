@@ -109,6 +109,7 @@ fn one_off(options: &Options) -> Result<(), String> {
     let (action, target) = match &options.command {
         options::Command::AddUser(name) => ("user_add", Some(name.as_str())),
         options::Command::ResetPassword(name) => ("user_set_password", Some(name.as_str())),
+        options::Command::SetDeploy { name, .. } => ("user_set_deploy", Some(name.as_str())),
         options::Command::DeleteUserData(id) => ("delete_user_data", Some(id.as_str())),
         options::Command::ExportUser { name, .. } => ("export_user", Some(name.as_str())),
         options::Command::ImportUser(_) => ("import_user", options.name.as_deref()),
@@ -150,6 +151,9 @@ fn run_one_off(options: &Options, data: &std::path::Path) -> Result<(), String> 
             "{}",
             users::reset_password(&data, name, options.password_file.as_deref())?
         ),
+        options::Command::SetDeploy { name, may_deploy } => {
+            println!("{}", users::set_deploy(&data, name, *may_deploy)?);
+        }
         options::Command::Users => println!("{}", users::list(&data)?),
         options::Command::DeleteUserData(id) => {
             init_secrets(&data);

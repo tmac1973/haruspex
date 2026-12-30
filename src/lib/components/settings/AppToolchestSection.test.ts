@@ -35,6 +35,13 @@ vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
 const openInBrowser = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('#lib/utils/openInBrowser.ts', () => ({ openInBrowser }));
 
+const who = vi.hoisted(() => ({ admin: false, id: null as string | null }));
+vi.mock('#lib/stores/sessionRole.svelte.ts', () => ({
+	isAdminSession: () => who.admin,
+	sessionUserId: () => who.id
+}));
+vi.mock('./DeployedApps.svelte', async () => await import('./DeployedApps.fixture.svelte'));
+
 import AppToolchestSection from './AppToolchestSection.svelte';
 
 const found = {
@@ -62,6 +69,20 @@ beforeEach(() => {
 		offered: null
 	});
 	store.findAppToolchest.mockResolvedValue(found);
+	Object.assign(who, { admin: false, id: null });
+});
+
+it("shows everyone's apps to the admins of a server with users only", () => {
+	for (const [admin, id, shown] of [
+		[true, 'u1', 1],
+		[true, null, 0],
+		[false, null, 0]
+	] as const) {
+		Object.assign(who, { admin, id });
+		const { unmount } = showConnected('ready');
+		expect(screen.queryAllByTestId('deployed-apps')).toHaveLength(shown);
+		unmount();
+	}
 });
 
 function showConnected(
@@ -70,7 +91,7 @@ function showConnected(
 	detail: string | null = null
 ) {
 	Object.assign(store, { state, address, detail });
-	render(AppToolchestSection);
+	return render(AppToolchestSection);
 }
 
 describe('AppToolchestSection', () => {

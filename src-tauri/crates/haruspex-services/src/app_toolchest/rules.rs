@@ -31,6 +31,7 @@ use super::push::{self, Push, Pushes};
 use super::targets::{self, Deploy};
 use super::types::AppStatus;
 use super::upload;
+use super::work;
 use crate::code::git::{self, Place};
 use crate::mcp::McpSupervisor;
 
@@ -392,6 +393,9 @@ impl DeployHost for DeployRules {
                 let mut jobs = self.users_jobs.lock_or_recover();
                 let own = jobs.entry(user.clone()).or_default();
                 own.insert(job.to_string());
+                if let Some(app) = answer.as_ref().and_then(|a| a.get("app")?.as_str()) {
+                    work::started(user, app, job);
+                }
             }
             let mut jobs = self.jobs.lock_or_recover();
             let own = jobs.entry(caller.session_id.clone()).or_default();

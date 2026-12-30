@@ -23,6 +23,16 @@ Admins turn deploying on for people, set the limit and look after apps. Permitte
 8. The new owner has the app but no project for it. **Deploy to** in New session gets **Open one of your apps**, which clones the app's code into the projects folder and sets its target. It is offered to everyone for the apps they own, and to admins for all. The clone works as it does for a new project in phase 02.
 9. **Remove** in Settings → Users says how many apps stay online. **Delete their data too** doesn't delete apps, and says so.
 
+## As built
+- A row in the instance table `deploy_cleanups` is written in the same transaction as the ownership change. It is what is still to do, and the admins' list shows it as **Replacing its git token…**.
+- The clean-up asks App Toolchest to cancel the jobs that the old owner's agent started. Haruspex remembers those in memory, so a job from before a restart runs to its end.
+- An app that is still being created has no git token yet, so there is nothing to replace.
+- `deny-deploy` works on the stopped server's database: access ends at once, and the rest is done at the next start.
+- An `accessChanged` event tells open pages to ask for their role again. It carries nothing about the user.
+- The third choice under **Deploy to** is called **Open your app**, because three choices share one row of the dialog. It is not remembered as the last choice.
+- **Give to…** offers only people who may deploy, and the admins. An app without an id, from an App Toolchest too old to send one, can't be given.
+- Apps deleted on App Toolchest's own pages are dropped before the limit is applied in the form.
+
 ## Build gate
 `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`, `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings`, `cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace`, `./scripts/export-ipc-types.sh` with no further changes, `node scripts/check-rust-cycles.mjs`, `npm run lint`, `npm run format:check`, `npm run check`, `npm test`, `npm run e2e:ui`
 

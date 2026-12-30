@@ -55,8 +55,9 @@ vi.mock('#lib/peers/remoteCodeSession.svelte.ts', () => ({
 
 const at = vi.hoisted(() => ({ allowed: true, server: null as { id: string } | null }));
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
-	mayConnectAppToolchest: () => at.allowed,
-	appToolchestServer: () => at.server,
+	mayDeploy: () => at.allowed,
+	deployOffered: () => at.allowed && !!at.server,
+	mayConnectAppToolchest: () => true,
 	appToolchest: () => ({ state: at.server ? 'ready' : 'not_configured', checking: false }),
 	checkAppToolchest: vi.fn(async () => {})
 }));
@@ -64,6 +65,7 @@ const rpc = vi.hoisted(() => ({
 	deploy_templates: vi.fn(async () => [
 		{ id: 'static', title: 'Static', description: '', supports_empty: true }
 	]),
+	deploy_apps: vi.fn(async () => ({ apps: ['notes'], limit: null, used: 0 })),
 	deploy_folder: vi.fn(async (): Promise<unknown> => ({
 		repository: true,
 		target: null,
@@ -395,6 +397,51 @@ describe('NewSessionDialog', () => {
 					codeLastDeploy: 'app_toolchest',
 					codeLastTemplate: 'static'
 				});
+			});
+
+			it('opens an app as a project called after it, and remembers no choice', async () => {
+				rpc.deploy_provision_start.mockResolvedValueOnce({ ...done, root: '/projects/notes' });
+				const onclose = vi.fn();
+				render(NewSessionDialog, { open: true, onclose });
+				await fireEvent.click(screen.getByLabelText('Open your app'));
+				const app = await screen.findByLabelText('App');
+				await fireEvent.change(app, { target: { value: 'notes' } });
+				expect(screen.getByLabelText<HTMLInputElement>('Project name').value).toBe('notes');
+				await startable();
+				await fireEvent.click(start());
+				await waitFor(() => expect(onclose).toHaveBeenCalled());
+				expect(rpc.deploy_provision_start).toHaveBeenCalledWith(
+					expect.objectContaining({ app: 'notes', name: 'notes', open: true })
+				);
+				expect(settings.updateSettings).toHaveBeenCalledWith({
+					codeLastRoot: '/projects/notes',
+					codeLastWslDistro: ''
+				});
+			});
+
+			it('keeps a name that was typed, and says no app was made when opening fails', async () => {
+				rpc.deploy_provision_start.mockResolvedValueOnce({
+					...failed,
+					step: 'connect',
+					appMade: true,
+					error: 'It went away.'
+				});
+				render(NewSessionDialog, { open: true, onclose: vi.fn() });
+				await named('mine');
+				await fireEvent.click(screen.getByLabelText('Open your app'));
+				await fireEvent.change(await screen.findByLabelText('App'), {
+					target: { value: 'notes' }
+				});
+				expect(screen.getByLabelText<HTMLInputElement>('Project name').value).toBe('mine');
+				await startable();
+				await fireEvent.click(start());
+				const alert = await screen.findByRole('alert');
+				expect(alert.textContent?.trim()).toBe('It went away.');
+				// Another app can be picked instead.
+				expect(screen.getByLabelText<HTMLSelectElement>('App').disabled).toBe(false);
+				// Closing gives up the retry.
+				await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+				await waitFor(() => expect(rpc.deploy_provision_cancel).toHaveBeenCalled());
 			});
 
 			it('starts from the last choice only while there is one to deploy to', async () => {

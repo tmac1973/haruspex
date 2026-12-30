@@ -1063,6 +1063,20 @@ impl InstanceDb {
                 UNIQUE (server_id, app_id)
             );
 
+            -- What is left to do since an app was taken from its owner
+            -- (deploy_owners::). It has its rightful owner already; this ends
+            -- what the one before still holds. replaced: the app's git token
+            -- was.
+            CREATE TABLE IF NOT EXISTS deploy_cleanups (
+                server_id TEXT NOT NULL,
+                app_id TEXT NOT NULL,
+                app TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                replaced INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (server_id, app_id, user_id)
+            );
+
             -- Background work a chat or Code session started (tasks::). No
             -- foreign key: an owner is a conversation or a Code session, and
             -- deleting one removes its tasks through the registry.
@@ -1871,7 +1885,7 @@ pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
 pub use code_sessions::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
 };
-pub use deploy_owners::DeployOwner;
+pub use deploy_owners::{DeployCleanup, DeployOwner};
 pub use deploy_targets::DeployTarget;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
 pub use github_requests::{

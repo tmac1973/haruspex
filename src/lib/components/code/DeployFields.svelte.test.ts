@@ -5,13 +5,16 @@ const at = vi.hoisted(() => ({
 	state: 'ready',
 	detail: null as string | null,
 	checking: false,
+	/** Not an admin of a server with users, but let deploy. */
+	held: false,
 	checkAppToolchest: vi.fn(async () => {})
 }));
 vi.mock('#lib/stores/appToolchest.svelte.ts', () => ({
 	appToolchest: () => ({ state: at.state, detail: at.detail, checking: at.checking }),
-	checkAppToolchest: at.checkAppToolchest
+	checkAppToolchest: at.checkAppToolchest,
+	mayConnectAppToolchest: () => !at.held
 }));
-const rpc = vi.hoisted(() => ({ deploy_templates: vi.fn() }));
+const rpc = vi.hoisted(() => ({ deploy_templates: vi.fn(), deploy_apps: vi.fn() }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc }));
 const openSettings = vi.hoisted(() => vi.fn());
 vi.mock('#lib/stores/settingsNav.svelte.ts', () => ({ openSettings }));
@@ -27,8 +30,8 @@ const TEMPLATES = [
 function show(over: Record<string, unknown> = {}) {
 	const props = $state({
 		project: 'My Game',
-		choice: 'app_toolchest' as 'nowhere' | 'app_toolchest',
-		order: null as { app: string; template: string } | null,
+		choice: 'app_toolchest' as 'nowhere' | 'app_toolchest' | 'open_app',
+		order: null as { app: string; template: string; open?: true } | null,
 		lastTemplate: '',
 		fixed: false,
 		onleave: vi.fn(),
@@ -42,8 +45,9 @@ const appName = () => screen.findByLabelText<HTMLInputElement>('App name');
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	Object.assign(at, { state: 'ready', detail: null, checking: false });
+	Object.assign(at, { state: 'ready', detail: null, checking: false, held: false });
 	rpc.deploy_templates.mockResolvedValue(TEMPLATES);
+	rpc.deploy_apps.mockResolvedValue({ apps: ['game', 'notes'], limit: 5, used: 2 });
 });
 
 describe('DeployFields', () => {
@@ -71,6 +75,58 @@ describe('DeployFields', () => {
 		expect(props.onleave).toHaveBeenCalled();
 		expect(openSettings).toHaveBeenCalledWith('code', 'app-toolchest');
 		expect(props.order).toBeNull();
+	});
+
+	it.each([
+		['not_configured', "App Toolchest isn't connected. Ask an admin."],
+		['offline', "App Toolchest doesn't answer. Ask an admin."],
+		['sign_in', 'App Toolchest needs an admin to sign in. Ask an admin.'],
+		['too_old', 'This App Toolchest is too old. Ask an admin.']
+	])('%s: someone who cannot set it up is sent to an admin', (state, why) => {
+		Object.assign(at, { state, held: true });
+		show();
+		expect(screen.getByRole('status').textContent?.replace(/\s+/g, ' ').trim()).toBe(why);
+		expect(screen.queryByRole('button', { name: /Settings/ })).toBeNull();
+	});
+
+	it('says when someone has as many apps as they may, and how many count', async () => {
+		at.held = true;
+		rpc.deploy_apps.mockResolvedValue({ apps: ['game'], limit: 2, used: 2 });
+		const props = show();
+		await screen.findByText(/You have 2 of 2 apps\./);
+		expect(screen.queryByLabelText('App name')).toBeNull();
+		expect(props.order).toBeNull();
+	});
+
+	it('has no limit for someone below it, or for an admin', async () => {
+		at.held = true;
+		show();
+		await appName();
+		expect(screen.queryByText(/of 5 apps/)).toBeNull();
+	});
+
+	it("opens one of the user's apps in place of making one", async () => {
+		const onpick = vi.fn();
+		const props = show({ onpick });
+		await fireEvent.click(screen.getByLabelText('Open your app'));
+		const select = await screen.findByLabelText<HTMLSelectElement>('App');
+		expect([...select.options].map((o) => o.text)).toEqual(['Pick an app', 'game', 'notes']);
+		expect(props.order).toBeNull();
+		await fireEvent.change(select, { target: { value: 'notes' } });
+		await waitFor(() => expect(props.order).toEqual({ app: 'notes', template: '', open: true }));
+		expect(onpick).toHaveBeenCalledWith('notes');
+	});
+
+	it('opens an app where none can be made, and says when there is none', async () => {
+		at.state = 'cannot_create';
+		rpc.deploy_apps.mockResolvedValue({ apps: [], limit: null, used: 0 });
+		show({ choice: 'open_app' });
+		await screen.findByText('You have no apps yet.');
+	});
+
+	it('does not offer it for a project that is there', () => {
+		show({ existing: true });
+		expect(screen.queryByLabelText('Open your app')).toBeNull();
 	});
 
 	it('says that it is looking', () => {

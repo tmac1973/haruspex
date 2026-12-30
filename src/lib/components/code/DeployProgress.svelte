@@ -5,20 +5,29 @@
 
 	let { run }: { run: Readonly<DeployRun> } = $props();
 
-	const STEPS: { step: DeployStep; label: string }[] = $derived([
+	/** The app is there already. */
+	const opens = $derived(!!run.order.open);
+	const MAKE: { step: DeployStep; label: string }[] = [
 		{ step: 'create', label: 'Ask App Toolchest for the app' },
-		{ step: 'wait', label: 'Set the app up' },
+		{ step: 'wait', label: 'Set the app up' }
+	];
+	const STEPS: { step: DeployStep; label: string }[] = $derived([
+		...(opens ? [] : MAKE),
 		{ step: 'connect', label: 'Get git access' },
 		{
 			step: 'repository',
-			label: run.order.name ? 'Clone the starter project' : 'Add the app to the project'
+			label: opens
+				? "Clone the app's code"
+				: run.order.name
+					? 'Clone the starter project'
+					: 'Add the app to the project'
 		},
 		{ step: 'save', label: 'Connect the project to the app' }
 	]);
 	const at = $derived(STEPS.findIndex((s) => s.step === run.step));
 </script>
 
-<ol aria-label="Creating {run.order.app}">
+<ol aria-label="{opens ? 'Opening' : 'Creating'} {run.order.app}">
 	{#each STEPS as { step, label }, i (step)}
 		<li
 			class:done={i < at}

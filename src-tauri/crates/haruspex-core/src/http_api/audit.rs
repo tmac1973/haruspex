@@ -109,6 +109,8 @@ pub const AUDITED: &[&str] = &[
     "user_set_password",
     "user_set_folders",
     "user_set_shell",
+    "user_set_deploy",
+    "deployed_app_give",
     // Guest chat: turned on or off, a guest sent away, and the link read.
     "remote_start",
     "remote_stop",
@@ -127,6 +129,7 @@ pub const TARGET_KEYS: &[&str] = &[
     "serverId",
     "entryId",
     "sessionId",
+    "appId",
 ];
 
 /// Commands whose `name` argument is the target: the user or device made.

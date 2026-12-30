@@ -56,7 +56,7 @@ export function deployUnderWay(): boolean {
  * is made, and only this operation has its project to finish.
  */
 export function deployIsFixed(): boolean {
-	return !!run && run.kept && run.appMade && !deployUnderWay();
+	return !!run && run.kept && run.appMade && !run.order.open && !deployUnderWay();
 }
 
 /**
@@ -73,7 +73,7 @@ export async function deployProject(order: DeployOrder): Promise<CodeLocation | 
 		id: again ? last.id : newId('deploy'),
 		order,
 		state: 'running',
-		step: again ? last.step : 'create',
+		step: again ? last.step : order.open ? 'connect' : 'create',
 		detail: null,
 		error: null,
 		appMade: again && last.appMade,
@@ -140,7 +140,7 @@ async function settle(mine: DeployRun, ended: DeployProvisioned): Promise<CodeLo
 	});
 	if (left) {
 		await giveUp(mine);
-		if (ended.appMade) showToast(appStays(mine.order.app));
+		if (ended.appMade && !mine.order.open) showToast(appStays(mine.order.app));
 	} else if (ended.outcome === 'cancelled' && !ended.appMade) {
 		// Nothing is left of it.
 		run = null;
@@ -173,6 +173,7 @@ export async function leaveDeploy(): Promise<void> {
 
 /** What stopping the operation under way leaves, for the question before it. */
 export function stopLeaves(r: Readonly<DeployRun> | null): string {
+	if (r?.order.open) return 'No project folder is left behind.';
 	if (!r?.order.name) {
 		return r?.appMade
 			? 'The project stays as it was. The app stays in App Toolchest.'
@@ -208,6 +209,7 @@ function sameOrder(a: DeployOrder, b: DeployOrder): boolean {
 		a.app === b.app &&
 		a.template === b.template &&
 		a.folder === b.folder &&
+		!!a.open === !!b.open &&
 		(a.name ?? null) === (b.name ?? null) &&
 		(a.branch ?? null) === (b.branch ?? null) &&
 		(a.wslDistro ?? null) === (b.wslDistro ?? null)

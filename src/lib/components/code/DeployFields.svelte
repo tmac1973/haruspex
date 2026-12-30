@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Deploy to: nowhere, or a new app on the user's App Toolchest, with its
-	 * template and name. For a new project in the New session dialog, and
-	 * within `DeployExisting` for one that is there.
+	 * template and name. For a new project in the New session dialog, which can
+	 * be the code of an app they have instead, and within `DeployExisting` for
+	 * one that is there.
 	 * `order` is what to
 	 * make, once all of it is known and valid.
 	 *
@@ -12,20 +13,24 @@
 	import { untrack, type Snippet } from 'svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import { appNameFor, appNameProblem } from '#lib/code/appName.ts';
+	import type { DeployApps } from '#lib/ipc/gen/DeployApps.ts';
 	import type { DeployTemplate } from '#lib/ipc/gen/DeployTemplate.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import {
 		appToolchest,
 		checkAppToolchest,
+		mayConnectAppToolchest,
 		type AppToolchestView
 	} from '#lib/stores/appToolchest.svelte.ts';
 	import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
-	export type DeployChoice = 'nowhere' | 'app_toolchest';
+	export type DeployChoice = 'nowhere' | 'app_toolchest' | 'open_app';
 	export interface AppOrder {
 		app: string;
 		template: string;
+		/** The app is there: the project gets its code. */
+		open?: true;
 	}
 
 	interface Props {
@@ -41,6 +46,8 @@
 		onleave: () => void;
 		/** Enter in the name. */
 		onenter: () => void;
+		/** An app to open was picked. */
+		onpick?: (app: string) => void;
 		/** The project has code: only templates that can take it. */
 		existing?: boolean;
 		/** No choice to show: it is App Toolchest. */
@@ -59,6 +66,7 @@
 		fixed,
 		onleave,
 		onenter,
+		onpick,
 		existing = false,
 		only = false,
 		instead,
@@ -73,7 +81,16 @@
 			description: existing
 				? 'Gives the project a preview and a live address on your server.'
 				: 'Starts from a template, with a preview and a live address on your server.'
-		}
+		},
+		...(existing
+			? []
+			: [
+					{
+						value: 'open_app' as const,
+						title: 'Open your app',
+						description: 'Open one of your apps: its code becomes the project.'
+					}
+				])
 	]);
 	const REASONS: Record<Exclude<AppToolchestView, 'ready'>, string> = {
 		not_configured: "App Toolchest isn't connected.",
@@ -85,11 +102,19 @@
 	};
 
 	const connection = $derived(appToolchest());
-	const ready = $derived(connection.state === 'ready');
-	const picked = $derived(choice === 'app_toolchest');
+	const opening = $derived(choice === 'open_app');
+	const picked = $derived(choice !== 'nowhere');
+	const ready = $derived(
+		connection.state === 'ready' || (opening && connection.state === 'cannot_create')
+	);
+	/** Someone who can't set it up isn't sent to where that is done. */
+	const maySetUp = $derived(mayConnectAppToolchest());
 
 	let templates = $state<DeployTemplate[] | null>(null);
 	let template = $state('');
+	/** The user's apps, and how many they may have. */
+	let mine = $state<DeployApps | null>(null);
+	let pickedApp = $state('');
 	let error = $state<string | null>(null);
 	/** The name as typed; null follows the project's. */
 	let typed = $state<string | null>(null);
@@ -100,8 +125,15 @@
 	// Nothing is wrong yet with a name nobody has begun.
 	const said = $derived(app || typed !== null || project.trim() ? problem : null);
 
+	/** They have as many apps as they may. */
+	const full = $derived(!!mine && mine.limit !== null && mine.used >= mine.limit);
+
 	$effect(() => {
-		order = picked && ready && chosen && !problem ? { app, template } : null;
+		if (!picked || !ready) order = null;
+		else if (opening) {
+			const there = mine?.apps.includes(pickedApp);
+			order = there ? { app: pickedApp, template: '', open: true } : null;
+		} else order = chosen && !problem && !full ? { app, template } : null;
 	});
 
 	$effect(() => {
@@ -112,17 +144,25 @@
 		if (!picked || !ready) return;
 		let current = true;
 		error = null;
-		rpc.deploy_templates().then(
-			(list) => {
-				if (!current) return;
-				templates = existing ? list.filter((t) => t.supports_empty) : list;
-				const wanted = untrack(() => template) || lastTemplate;
-				template = (templates.find((t) => t.id === wanted) ?? templates[0])?.id ?? '';
-			},
-			(e: unknown) => {
-				if (current) error = errMessage(e);
-			}
-		);
+		const failed = (e: unknown) => {
+			if (current) error = errMessage(e);
+		};
+		if (opening || !maySetUp) {
+			rpc.deploy_apps().then((found) => {
+				if (current) mine = found;
+			}, failed);
+		}
+		if (opening) {
+			return () => {
+				current = false;
+			};
+		}
+		rpc.deploy_templates().then((list) => {
+			if (!current) return;
+			templates = existing ? list.filter((t) => t.supports_empty) : list;
+			const wanted = untrack(() => template) || lastTemplate;
+			template = (templates.find((t) => t.id === wanted) ?? templates[0])?.id ?? '';
+		}, failed);
 		return () => {
 			current = false;
 		};
@@ -151,16 +191,48 @@
 			<div class="reason" role="status">Looking for App Toolchest…</div>
 		{:else if connection.state !== 'ready'}
 			<div class="reason" role="status" title={connection.detail ?? undefined}>
-				{REASONS[connection.state]}
-				<button type="button" class="link" onclick={toSettings}>
-					Settings → Code → App Toolchest
-				</button>
+				{#if maySetUp}
+					{REASONS[connection.state]}
+					<button type="button" class="link" onclick={toSettings}>
+						Settings → Code → App Toolchest
+					</button>
+				{:else}
+					{connection.state === 'sign_in'
+						? 'App Toolchest needs an admin to sign in.'
+						: REASONS[connection.state]}
+					Ask an admin.
+				{/if}
 			</div>
 		{/if}
 	{:else if picked && instead}
 		{@render instead()}
 	{:else if picked && error}
 		<div class="reason" role="alert">{error}</div>
+	{:else if opening}
+		{#if !mine}
+			<div class="reason" role="status">Loading your apps…</div>
+		{:else if mine.apps.length === 0}
+			<div class="reason" role="status">You have no apps yet.</div>
+		{:else}
+			<div class="app-row">
+				<label for="deploy-open">App</label>
+				<select
+					id="deploy-open"
+					bind:value={pickedApp}
+					disabled={fixed}
+					onchange={() => onpick?.(pickedApp)}
+				>
+					{#if !pickedApp}<option value="">Pick an app</option>{/if}
+					{#each mine.apps as name (name)}
+						<option value={name}>{name}</option>
+					{/each}
+				</select>
+			</div>
+		{/if}
+	{:else if picked && full && !fixed}
+		<div class="reason" role="status">
+			You have {mine?.used} of {mine?.limit} apps. Ask an admin for room for more.
+		</div>
 	{:else if picked && !templates}
 		<div class="reason" role="status">Loading the templates…</div>
 	{:else if picked && existing && templates?.length === 0}

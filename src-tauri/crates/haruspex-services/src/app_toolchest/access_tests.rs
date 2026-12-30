@@ -14,11 +14,13 @@ use haruspex_core::workspaces::Workspaces;
 use serde_json::{json, Value};
 
 use super::access::{self, Standing, NOT_PERMITTED, SOMEONE_ELSES};
+use super::apps;
 use super::credentials;
 use super::deploy_tests::{fail_saving, git, name_in, Bench};
 use super::existing::{self, DeployAdoptArgs, DeployFolderArgs};
 use super::provision::{self, DeployOutcome, DeployProvisionArgs, DeployProvisioned};
 use super::publish::{self, DeployProblem, DeployPublishArgs};
+use super::takeover;
 use super::targets::{self, Deploy, UserFolders};
 use super::upload::{self, DeployPushArgs};
 use super::AppToolchestState;
@@ -62,7 +64,7 @@ impl People {
         users.into_iter().find(|u| u.name == name).unwrap().id
     }
 
-    fn permit(&self, name: &str, may_deploy: bool) {
+    pub fn permit(&self, name: &str, may_deploy: bool) {
         let patch = UserPatch {
             may_deploy: Some(may_deploy),
             ..Default::default()
@@ -71,7 +73,7 @@ impl People {
         db.update_user(&self.id(name), &patch).unwrap();
     }
 
-    fn limit(&self, apps: u32) {
+    pub fn limit(&self, apps: u32) {
         let code = json!({ "deployMaxAppsPerUser": apps });
         put_section_value(self.b.d.scopes.instance(), SettingsSection::Code, &code).unwrap();
     }
@@ -87,14 +89,14 @@ impl People {
         self.base.join(name).to_str().unwrap().to_string()
     }
 
-    fn args(&self, name: &str, app: &str) -> DeployProvisionArgs {
+    pub fn args(&self, name: &str, app: &str) -> DeployProvisionArgs {
         DeployProvisionArgs {
             folder: self.folder(name),
             ..self.b.args(app, app)
         }
     }
 
-    async fn make(&self, name: &str, app: &str) -> DeployProvisioned {
+    pub async fn make(&self, name: &str, app: &str) -> DeployProvisioned {
         let args = self.args(name, app);
         provision::start(&self.deploy(name), args).await.unwrap()
     }
@@ -128,12 +130,12 @@ impl People {
         root
     }
 
-    fn owners(&self) -> Vec<DeployOwner> {
+    pub fn owners(&self) -> Vec<DeployOwner> {
         self.b.d.scopes.instance().deploy_owners("srv-1").unwrap()
     }
 
     /// Who owns what, in order: the app, and whether it is known to be there.
-    fn owned(&self) -> Vec<(String, bool)> {
+    pub fn owned(&self) -> Vec<(String, bool)> {
         let all = self.owners().into_iter();
         all.map(|o| (o.app, o.app_id.is_some())).collect()
     }
@@ -146,7 +148,7 @@ pub(super) struct Project {
     pub app: String,
 }
 
-fn session(d: &Deploy, root: &str) -> String {
+pub(super) fn session(d: &Deploy, root: &str) -> String {
     let at = CodeLocation {
         wsl_distro: None,
         root: root.into(),
@@ -155,7 +157,7 @@ fn session(d: &Deploy, root: &str) -> String {
     db.create_code_session_in(&at, None, None, None).unwrap().id
 }
 
-fn target(d: &Deploy, app: &str) -> DeployTarget {
+pub(super) fn target(d: &Deploy, app: &str) -> DeployTarget {
     let all = d.scope().unwrap().db.deploy_targets().unwrap();
     all.into_iter().find(|t| t.app == app).unwrap()
 }
@@ -166,6 +168,7 @@ fn target(d: &Deploy, app: &str) -> DeployTarget {
 pub const COMMANDS: &[&str] = &[
     "deploy_target_get",
     "deploy_templates",
+    "deploy_apps",
     "deploy_folder",
     "deploy_repository_create",
     "deploy_state",
@@ -182,7 +185,7 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 /// Run the browser's command `cmd` on `p`.
-async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
+pub(super) async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
     let (d, folder) = (&p.d, p.root.clone());
     let session = p.session.clone();
     let at = DeployFolderArgs {
@@ -193,6 +196,7 @@ async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
     Ok(match cmd {
         "deploy_target_get" => json!(targets::get(d, &session).await?),
         "deploy_templates" => json!(provision::templates(d).await?),
+        "deploy_apps" => json!(apps::mine(d).await?),
         "deploy_folder" => json!(existing::look(d, &at).await?),
         "deploy_repository_create" => json!(existing::create_repository(d, &at).await?),
         "deploy_state" => json!(publish::state(d, &session).await?),
@@ -238,6 +242,7 @@ async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
                 wsl_distro: None,
                 name: Some("another".into()),
                 branch: None,
+                open: None,
             };
             json!(provision::start(d, args).await?)
         }
@@ -248,7 +253,7 @@ async fn run(cmd: &str, p: &Project) -> Result<Value, String> {
 }
 
 /// Each command does its work for `p`, who may use its app.
-async fn all_work(p: &Project) {
+pub(super) async fn all_work(p: &Project) {
     for cmd in COMMANDS {
         let url = target_url(p);
         let answer = run(cmd, p).await;
@@ -335,9 +340,12 @@ async fn without_the_permission_every_command_is_refused() {
         assert_eq!(access::status(&project.d).await.unwrap_err(), NOT_PERMITTED);
     }
     assert_eq!(p.b.apps.calls.lock().unwrap().len(), calls);
-    // Given back, it works from the next command on.
+    // Given back, what they had before stays the admins'.
     p.permit("bob", true);
-    all_work(&bobs).await;
+    assert!(p.owners().is_empty());
+    assert_eq!(run("deploy_push", &bobs).await.unwrap_err(), SOMEONE_ELSES);
+    takeover::finish(&p.b.d).await.unwrap();
+    all_work(&p.project("bob", "third").await).await;
 }
 
 /// Each command on `p`, whose app is someone else's: nothing of the app is
@@ -802,8 +810,8 @@ async fn a_permission_withdrawn_while_an_app_is_made_stops_it() {
     assert_eq!((made.outcome, made.app_made), (DeployOutcome::Failed, true));
     assert_eq!(p.b.apps.called("app_connect"), 0);
     assert!(!Path::new(&p.folder("bob")).join("game").exists());
-    // It is theirs, for when they may again.
-    assert_eq!(p.owned(), [("game".to_string(), true)]);
+    // It is the admins' from here on.
+    assert!(p.owners().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

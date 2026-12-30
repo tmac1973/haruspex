@@ -18,7 +18,7 @@
 	import { peerColor } from '#lib/peers/color.ts';
 	import CodeBranchControl from '#lib/components/code/CodeBranchControl.svelte';
 	import DeployChip from '#lib/components/code/DeployChip.svelte';
-	import { mayConnectAppToolchest } from '#lib/stores/appToolchest.svelte.ts';
+	import { mayDeploy } from '#lib/stores/appToolchest.svelte.ts';
 	import PrBadge from '#lib/components/code/PrBadge.svelte';
 	import ExtrasMenu from '#lib/components/code/ExtrasMenu.svelte';
 	import SessionUsageChip from '#lib/components/code/SessionUsageChip.svelte';
@@ -114,7 +114,7 @@
 			<PrBadge pr={session.pr} />
 		{/if}
 	{/if}
-	{#if session.capabilities.deploy && session.deploy && mayConnectAppToolchest()}
+	{#if session.capabilities.deploy && session.deploy && mayDeploy()}
 		<DeployChip {session} deploy={session.deploy} />
 	{/if}
 

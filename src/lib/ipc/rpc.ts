@@ -123,6 +123,7 @@ import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversatio
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { DeployAdoptArgs } from '#lib/ipc/gen/DeployAdoptArgs.ts';
+import type { DeployApps } from '#lib/ipc/gen/DeployApps.ts';
 import type { DeployChanged } from '#lib/ipc/gen/DeployChanged.ts';
 import type { DeployChanges } from '#lib/ipc/gen/DeployChanges.ts';
 import type { DeployFolder } from '#lib/ipc/gen/DeployFolder.ts';
@@ -635,6 +636,9 @@ export const rpc = {
 	},
 	deploy_adopt(args: DeployAdoptArgs): Promise<DeployChanged> {
 		return callRpc<DeployChanged>(IPC.deploy_adopt, { ...args });
+	},
+	deploy_apps(): Promise<DeployApps> {
+		return callRpc<DeployApps>(IPC.deploy_apps);
 	},
 	deploy_changes(args: DeploySessionArgs): Promise<DeployChanges> {
 		return callRpc<DeployChanges>(IPC.deploy_changes, { ...args });

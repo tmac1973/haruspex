@@ -1119,6 +1119,8 @@ export interface AppSettings {
 	codeLastDeploy: 'nowhere' | 'app_toolchest';
 	/** Code tab: the App Toolchest template the last new app used; '' for none. */
 	codeLastTemplate: string;
+	/** A server with users: how many App Toolchest apps each may have. */
+	deployMaxAppsPerUser: number;
 	/** Code tab: the session sidebar's width in px. */
 	codeSidebarWidth: number;
 	/** The Chat tab's conversation list, in px; dragged at its right edge. */

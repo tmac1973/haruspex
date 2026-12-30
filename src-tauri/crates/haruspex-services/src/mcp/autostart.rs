@@ -19,11 +19,22 @@ pub async fn start_enabled(
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
 ) {
+    start_where(db, servers_root, supervisor, bridge, |_| true).await;
+}
+
+/// [`start_enabled`], for the servers `which` picks.
+pub async fn start_where(
+    db: &InstanceDb,
+    servers_root: &Path,
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+    which: impl Fn(&McpServerConfig) -> bool,
+) {
     let saved = saved(db);
     let proxy = saved.proxy;
     for config in saved.servers {
         // As the window starts them: enabled, with the setup finished.
-        if !config.is_startable() {
+        if !config.is_startable() || !which(&config) {
             continue;
         }
         let id = config.id.clone();

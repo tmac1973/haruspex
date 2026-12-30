@@ -134,6 +134,7 @@ impl Bench {
             wsl_distro: None,
             name: Some(name.into()),
             branch: None,
+            open: None,
         }
     }
 

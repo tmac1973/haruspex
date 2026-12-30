@@ -38,6 +38,11 @@ export type SessionRoleState =
 			 * isn't an admin has what Settings → Users gave them.
 			 */
 			shell: TerminalAccess;
+			/**
+			 * A server user who isn't an admin: whether Settings → Users lets them
+			 * deploy to App Toolchest.
+			 */
+			mayDeploy: boolean;
 	  }
 	| {
 			status: 'guest';
@@ -56,7 +61,8 @@ const WINDOW_ROLE: SessionRoleState = {
 	settings: true,
 	deviceId: null,
 	userId: null,
-	shell: 'own'
+	shell: 'own',
+	mayDeploy: false
 };
 
 let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
@@ -122,6 +128,11 @@ export function mayUseShellAgent(): boolean {
 	);
 }
 
+/** Whether this is a server user an admin lets deploy to App Toolchest. */
+export function isPermittedDeployer(): boolean {
+	return roleState.status === 'owner' && roleState.mayDeploy;
+}
+
 const TERMINAL_ACCESS: readonly TerminalAccess[] = ['own', 'sandboxed', 'host_account', 'off'];
 
 /** An unauthenticated state that keeps whether the server signs in with a password. */
@@ -143,7 +154,8 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 			// An older server says nothing: its terminal is its own.
 			shell: TERMINAL_ACCESS.includes(data.shell as TerminalAccess)
 				? (data.shell as TerminalAccess)
-				: 'own'
+				: 'own',
+			mayDeploy: data.may_deploy === true
 		};
 	}
 	if (data.role === 'guest' && typeof data.conversation_id === 'string') {
@@ -282,6 +294,26 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 	} catch {
 		roleState = signedOut(refused ? refused.error : 'Unable to reach Haruspex server.');
 		return roleState;
+	}
+}
+
+/**
+ * Ask again what this browser may do: an admin changed it. Without an answer
+ * all stays as it is; the server checks every call anyway.
+ */
+export async function refreshSessionRole(): Promise<void> {
+	if (isTauriRuntime() || roleState.status !== 'owner') return;
+	try {
+		const res = await fetch('/api/v1/session', {
+			credentials: 'same-origin',
+			headers: { 'X-Haruspex': '1' }
+		});
+		if (!res.ok) return;
+		const next = parseRolePayload((await res.json()) as Record<string, unknown>);
+		// Signed out here meanwhile, the answer is about before.
+		if (roleState.status === 'owner' && next.status === 'owner') roleState = next;
+	} catch {
+		// The next change, or reload, asks again.
 	}
 }
 

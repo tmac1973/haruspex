@@ -43,6 +43,8 @@ pub struct AppsList {
 #[serde(rename_all = "camelCase")]
 pub struct AppSummary {
     pub name: String,
+    #[serde(default, rename = "app_id")]
+    pub app_id: Option<String>,
     #[serde(default)]
     pub status: Word,
     #[serde(default)]
