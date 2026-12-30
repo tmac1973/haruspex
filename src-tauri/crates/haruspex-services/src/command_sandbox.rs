@@ -2592,6 +2592,18 @@ pub async fn command_sandbox_probe() -> SandboxProbe {
     probe
 }
 
+/// Skip a test that needs the sandbox: print `reason`. With
+/// `HARUSPEX_REQUIRE_SANDBOX_TESTS` set, as CI's backend job sets it, fail
+/// instead, so tests that stop running are noticed.
+#[cfg(test)]
+pub(crate) fn skip_sandbox_test(reason: &str) {
+    assert!(
+        std::env::var_os("HARUSPEX_REQUIRE_SANDBOX_TESTS").is_none(),
+        "HARUSPEX_REQUIRE_SANDBOX_TESTS is set, but this test can't run: {reason}"
+    );
+    eprintln!("skipped: {reason}");
+}
+
 /// Let the sandbox read the toolchain folders it can't ([`SandboxProbe::blocked`]):
 /// the app starts itself as an administrator ([`GRANT_FLAG`]), which Windows
 /// asks the person about. The probe after it, or why nothing changed.
@@ -3207,7 +3219,7 @@ t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
         async fn available() -> bool {
             let probe = probe_now().await;
             if !probe.available {
-                eprintln!("skipped: {}", probe.reason.unwrap_or_default());
+                skip_sandbox_test(&probe.reason.unwrap_or_default());
             }
             probe.available
         }
@@ -3267,12 +3279,12 @@ t('spawn inherit', () => spawn(node, ['-e', '1'], { stdio: 'inherit' }));
 
         #[tokio::test]
         async fn a_sandboxed_command_still_talks_to_localhost() {
-            if !available().await
-                || std::process::Command::new("python3")
-                    .arg("-V")
-                    .output()
-                    .is_err()
-            {
+            if !available().await {
+                return;
+            }
+            let python = std::process::Command::new("python3").arg("-V").output();
+            if python.is_err() {
+                skip_sandbox_test("no python3 on PATH");
                 return;
             }
             let dir = temp_dir("sbx_lo");
@@ -3749,7 +3761,7 @@ print('keys:', os.listdir('{h}/.ssh'))
                     .arg(&venv)
                     .output();
                 if !matches!(&made, Ok(out) if out.status.success()) {
-                    eprintln!("skipped: uv could not make an environment");
+                    skip_sandbox_test("uv could not make an environment");
                     return;
                 }
                 // Stands in for an installed package.

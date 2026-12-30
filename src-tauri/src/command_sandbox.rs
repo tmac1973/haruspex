@@ -65,7 +65,13 @@ mod tests {
     async fn run_command_capture_runs_in_the_sandbox_only_when_asked() {
         let probe = command_sandbox_probe().await;
         if !probe.available {
-            eprintln!("skipped: {}", probe.reason.unwrap_or_default());
+            let reason = probe.reason.unwrap_or_default();
+            // CI sets it, so a test that stops running is noticed.
+            assert!(
+                std::env::var_os("HARUSPEX_REQUIRE_SANDBOX_TESTS").is_none(),
+                "HARUSPEX_REQUIRE_SANDBOX_TESTS is set, but the sandbox can't run: {reason}"
+            );
+            eprintln!("skipped: {reason}");
             return;
         }
         let inside = capture("cat /proc/net/dev", Some(CommandSandbox::NoNetwork)).await;
