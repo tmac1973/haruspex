@@ -244,6 +244,14 @@ jobs:
       - name: Check system dependencies
         run: pkg-config --exists --print-errors webkit2gtk-4.1 alsa xcb
 
+      # A command sandbox test runs Python from an environment uv makes. The
+      # script only warns when the download fails; the copy then stops the job.
+      - name: Install uv
+        run: |
+          scripts/fetch-uv.sh
+          mkdir -p "$RUNNER_TEMP/uv"
+          cp src-tauri/binaries/haruspex-uv-* "$RUNNER_TEMP/uv/uv"
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
       - name: Create placeholder sidecar binaries and libs
         run: scripts/ci-placeholder-sidecars.sh
 
@@ -268,7 +276,25 @@ jobs:
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-services
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-server
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
+      # Ubuntu's AppArmor refuses the user namespaces the command sandbox is
+      # made of, and its tests would skip. As the server's own profile does
+      # (docs/server.md), allow them to the test binaries and nothing else.
+      # Cargo 1.101 builds those under build/, older ones under deps/.
+      - name: Let the test binaries make user namespaces
+        run: |
+          sudo tee /etc/apparmor.d/haruspex-tests <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile haruspex-tests "$PWD/src-tauri/target/debug/**/{app_lib,haruspex_services}-*" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser -r /etc/apparmor.d/haruspex-tests
+      # Fail, rather than skip, a sandbox test that can't run here.
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
+        env:
+          HARUSPEX_REQUIRE_SANDBOX_TESTS: 1
       # ts-rs bindings freshness (audit finding X3): the committed
       # src/lib/ipc/gen/ types and src/lib/ipc/rpc.ts must match what the Rust
       # structs and rpc_manifest.rs generate.

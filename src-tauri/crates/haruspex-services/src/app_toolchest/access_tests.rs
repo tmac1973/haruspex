@@ -35,7 +35,7 @@ impl People {
     pub async fn new() -> Option<Self> {
         let probe = crate::command_sandbox::command_sandbox_probe().await;
         if !cfg!(target_os = "linux") || !probe.available {
-            eprintln!("skipped: {}", probe.reason.unwrap_or_default());
+            crate::command_sandbox::skip_sandbox_test(&probe.reason.unwrap_or_default());
             return None;
         }
         let mut b = Bench::new().await;

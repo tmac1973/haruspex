@@ -21,6 +21,18 @@ pub async fn command_sandbox_grant_toolchains() -> Result<SandboxProbe, String> 
 mod tests {
     use super::*;
 
+    /// The services crate starts this program as the sandbox's helper, and
+    /// a test binary has a `main` of its own: become the helper before it.
+    #[cfg(target_os = "linux")]
+    #[used]
+    #[link_section = ".init_array"]
+    static HELPER_IN_TESTS: extern "C" fn() = {
+        extern "C" fn start() {
+            haruspex_services::command_sandbox::run_helper_if_asked();
+        }
+        start
+    };
+
     #[tokio::test]
     async fn a_wsl_command_is_refused_without_running() {
         let err = crate::code_tools::run_command_capture(
@@ -39,9 +51,7 @@ mod tests {
         assert!(err.contains("WSL"), "{err}");
     }
 
-    /// The Tauri command's own path. No memory limit: in tests the
-    /// namespaces are entered from a `pre_exec` hook, which systemd-run's
-    /// wrapper doesn't carry (the app's helper is plain argv).
+    /// The Tauri command's own path, through the helper. No memory limit.
     #[cfg(target_os = "linux")]
     async fn capture(command: &str, sandbox: Option<CommandSandbox>) -> String {
         let dir = crate::test_util::temp_dir("sbx_capture");
@@ -65,7 +75,13 @@ mod tests {
     async fn run_command_capture_runs_in_the_sandbox_only_when_asked() {
         let probe = command_sandbox_probe().await;
         if !probe.available {
-            eprintln!("skipped: {}", probe.reason.unwrap_or_default());
+            let reason = probe.reason.unwrap_or_default();
+            // CI sets it, so a test that stops running is noticed.
+            assert!(
+                std::env::var_os("HARUSPEX_REQUIRE_SANDBOX_TESTS").is_none(),
+                "HARUSPEX_REQUIRE_SANDBOX_TESTS is set, but the sandbox can't run: {reason}"
+            );
+            eprintln!("skipped: {reason}");
             return;
         }
         let inside = capture("cat /proc/net/dev", Some(CommandSandbox::NoNetwork)).await;

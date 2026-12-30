@@ -10,6 +10,18 @@ others are added by `plan/misc_futures/phase-14-automated-end-to-end-testing.md`
 | Real app           | the built app through WebDriver, IPC and Rust real, model and sidecars stubbed | `npm run e2e:app:build`, `npm run e2e:app` |
 | Live               | the real app against real services, on the test machines                       | _(phase 14, part 3)_                       |
 
+## Command sandbox tests
+
+The Rust tests for what the command sandbox confines (`command_sandbox.rs`,
+`app_toolchest/access_tests.rs`) need a sandbox that works, and print
+`skipped: …` and pass where it doesn't. Set `HARUSPEX_REQUIRE_SANDBOX_TESTS=1`
+to make them fail instead. CI's `backend` job sets it, after loading an
+AppArmor profile that lets the test binaries make user namespaces. One of them
+also needs `uv` on `PATH`.
+
+A new test that needs the sandbox skips through `skip_sandbox_test`, never
+with a plain `return`, so CI notices when it stops running.
+
 ## The fake LLM
 
 Model output changes from run to run, so every test that involves the model
