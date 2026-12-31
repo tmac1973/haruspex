@@ -78,6 +78,11 @@ pub fn program_command(path: &Path) -> StdCommand {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Chosen for the app's windows; llama-server's Vulkan would read it too.
+    #[cfg(target_os = "linux")]
+    if crate::webkit_gpu::chosen().is_some() {
+        cmd.env_remove(crate::webkit_gpu::DRI_PRIME);
+    }
     crate::process_util::apply_no_window(&mut cmd);
     cmd
 }

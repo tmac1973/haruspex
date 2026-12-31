@@ -105,7 +105,7 @@ pub fn apply(cmd: &mut std::process::Command) {
 /// an AppImage's environment, apply the media bundle's libraries/plugins when
 /// running a bundled binary, and hide the console window on Windows.
 pub fn prepare_child(cmd: &mut tokio::process::Command) {
-    crate::env_util::sanitize_appimage_env(cmd.as_std_mut());
+    crate::env_util::sanitize_child_env(cmd.as_std_mut());
     apply(cmd.as_std_mut());
     crate::process_util::apply_no_window(cmd.as_std_mut());
 }

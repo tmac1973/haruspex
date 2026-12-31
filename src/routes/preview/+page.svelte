@@ -28,6 +28,7 @@
 	import { followSettingsStorage } from '#lib/stores/settings.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { visibleFrame } from '#lib/preview/frame.ts';
+	import { paceFrame } from '#lib/preview/pace.ts';
 
 	const WIDTH_KEY = 'haruspex.previewWidth';
 	const win = getCurrentWebviewWindow();
@@ -117,7 +118,11 @@
 	});
 </script>
 
-<svelte:window onstorage={followSettingsStorage} onresize={reportFrame} />
+<svelte:window
+	onstorage={followSettingsStorage}
+	onresize={reportFrame}
+	onmessage={(e) => paceFrame(e, frame?.contentWindow)}
+/>
 
 <div class="preview-window">
 	<PreviewToolbar

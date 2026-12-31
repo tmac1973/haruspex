@@ -28,6 +28,8 @@ The toolbar above the page has:
 
 The window follows the app's zoom (see the `shortcuts` page), so the page is zoomed by the same amount.
 
+On Linux with two GPUs, Haruspex draws on the one your monitors are plugged into. If 3D pages are slow with monitors on both, start Haruspex with `DRI_PRIME` set to the GPU you want (such as `pci-0000_03_00_0`).
+
 ## Preview from a browser
 
 In a browser, on Remote control or Haruspex Server, every **Preview** button opens the page in a new tab. Reload the tab yourself after a change. The tab's address needs no sign-in, so don't share it: it lasts until Haruspex restarts, or a day after the session last used it. The agent can't look at the page in your tab.
@@ -47,7 +49,7 @@ You see everything the agent does in the window, and it sees what you do there, 
 
 For the preview window, Haruspex serves the session's folder at a private address on this computer only (`http://127.0.0.1:…`), with a random part no other program knows. The page runs apart from the app and can't reach Haruspex itself. It can still load scripts and fonts from the internet, like any web page.
 
-Each HTML page gets one extra `<script>` tag at the top of its head. That script sends what the page logs back to the preview server, for `preview_console`. In the preview window it also does the agent's actions, and nothing else. The copy **Open in browser** opens takes no actions. Your file on disk doesn't change. **Open in browser** shows the page with the tag too.
+Each HTML page gets one extra `<script>` tag at the top of its head. That script sends what the page logs back to the preview server, for `preview_console`. In the preview window it also does the agent's actions and keeps animation at full speed, and nothing else. The copy **Open in browser** opens takes no actions. Your file on disk doesn't change. **Open in browser** shows the page with the tag too.
 
 The window's address works while it is open. Closing the window stops serving the folder; the next preview gets a new address.
 

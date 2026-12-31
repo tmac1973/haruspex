@@ -119,20 +119,21 @@ pub struct Session {
     pub owner: Option<String>,
 }
 
-/// Strip AppImage-mangled variables out of the spawned shell's env.
+/// Strip the GPU chosen for our own windows (`webkit_gpu`) and
+/// AppImage-mangled variables out of the spawned shell's env.
 /// Without this, an AppImage build leaks its munged LD_LIBRARY_PATH and
 /// PYTHONHOME / PYTHONPATH into the shell, so the shell (and tools it
 /// runs) load the AppImage's bundled libs instead of the system ones —
 /// e.g. fish warning `libpcre2-8.so.0: no version information available`,
 /// or `python` failing to start because PYTHONHOME points into the
-/// AppImage mount. No-op when not running inside an AppImage (APPDIR
-/// unset), so dev mode and .deb / .rpm installs are unaffected. The
+/// AppImage mount. Outside an AppImage (APPDIR unset: dev mode and
+/// .deb / .rpm installs) those are left alone. The
 /// decisions live in `env_util` (shared with the URL opener in
 /// `links.rs`); this just applies them to a portable_pty CommandBuilder.
 #[cfg(target_os = "linux")]
-fn sanitize_appimage_env(cmd: &mut CommandBuilder) {
+fn sanitize_child_env(cmd: &mut CommandBuilder) {
     use crate::env_util::EnvFix;
-    for fix in crate::env_util::appimage_env_fixes() {
+    for fix in crate::env_util::child_env_fixes() {
         match fix {
             EnvFix::Remove(var) => cmd.env_remove(var),
             EnvFix::Set(var, value) => cmd.env(var, value),
@@ -141,7 +142,7 @@ fn sanitize_appimage_env(cmd: &mut CommandBuilder) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn sanitize_appimage_env(_cmd: &mut CommandBuilder) {}
+fn sanitize_child_env(_cmd: &mut CommandBuilder) {}
 
 impl Session {
     // A spawn naturally takes many knobs (shell, cwd, integration, base args,
@@ -251,7 +252,7 @@ impl Session {
         // IDEs and build tools often set TERM=dumb, which breaks curses/TUI apps.
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        sanitize_appimage_env(&mut cmd);
+        sanitize_child_env(&mut cmd);
         // While Settings → Video editing is on, the bundled ffmpeg, ffprobe
         // and melt come first on PATH. Not in WSL, whose PATH is Linux's; and
         // a session keeps the PATH it started with.

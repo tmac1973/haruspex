@@ -173,7 +173,7 @@ fn npm_launch_fix(
 
 /// One correction to apply to a child process's environment.
 ///
-/// Returned by [`appimage_env_fixes`]. The receiver types differ per
+/// Returned by [`child_env_fixes`]. The receiver types differ per
 /// caller (`std::process::Command` in `links.rs`,
 /// `portable_pty::CommandBuilder` in `shell/session.rs`), so this
 /// returns the decisions and each caller applies them to its own
@@ -194,8 +194,9 @@ pub enum EnvFix {
 #[cfg(target_os = "linux")]
 const KEPT: &[&str] = &["PATH", "PWD", "OWD", "APPDIR", "APPIMAGE", "ARGV0"];
 
-/// Compute the corrections needed to undo AppImage's AppRun env mangling
-/// for a child process.
+/// The corrections a child process's environment needs: the GPU
+/// [`crate::webkit_gpu`] chose for the app's own windows is not for the
+/// user's programs, and what AppImage's AppRun set is undone.
 ///
 /// AppImage's AppRun, and the linuxdeploy GTK and GStreamer hooks it
 /// sources, point some twenty variables into the mounted `$APPDIR` so the
@@ -218,15 +219,23 @@ const KEPT: &[&str] = &["PATH", "PWD", "OWD", "APPDIR", "APPIMAGE", "ARGV0"];
 /// Every variable but those in [`KEPT`] loses its `$APPDIR` entries,
 /// keeping the ones the user had; one left with nothing is removed.
 /// `PYTHONDONTWRITEBYTECODE` goes with an AppImage-set `PYTHONHOME`, the
-/// tell that AppRun exported both. Returns no fixes when not running
-/// inside an AppImage (`APPDIR` unset), so dev mode and .deb / .rpm
-/// installs are unaffected.
+/// tell that AppRun exported both. Outside an AppImage (`APPDIR` unset:
+/// dev mode, the .deb and the .rpm) only the GPU is taken out.
 #[cfg(target_os = "linux")]
-pub fn appimage_env_fixes() -> Vec<EnvFix> {
-    match std::env::var("APPDIR") {
+pub fn child_env_fixes() -> Vec<EnvFix> {
+    let mut fixes = match std::env::var("APPDIR") {
         Ok(appdir) if !appdir.is_empty() => fixes_for(std::env::vars(), &appdir),
         _ => Vec::new(),
-    }
+    };
+    fixes.extend(gpu_fix(crate::webkit_gpu::chosen()));
+    fixes
+}
+
+/// `DRI_PRIME` goes only when we set it: the user's own reaches their
+/// programs.
+#[cfg(target_os = "linux")]
+fn gpu_fix(chosen: Option<&str>) -> Option<EnvFix> {
+    chosen.map(|_| EnvFix::Remove(crate::webkit_gpu::DRI_PRIME.into()))
 }
 
 #[cfg(target_os = "linux")]
@@ -244,14 +253,14 @@ fn fixes_for(vars: impl Iterator<Item = (String, String)>, appdir: &str) -> Vec<
     fixes
 }
 
-/// Apply [`appimage_env_fixes`] to a std `Command` (a tokio one through
+/// Apply [`child_env_fixes`] to a std `Command` (a tokio one through
 /// `as_std_mut`). Every host child that may run the user's own tools needs
 /// it: the URL opener, the Code tab's commands, git, the video tools'
 /// ffmpeg and melt. The PTY spawn in `shell/session.rs` applies the same
 /// fixes to its own builder.
 #[cfg(target_os = "linux")]
-pub fn sanitize_appimage_env(cmd: &mut std::process::Command) {
-    for fix in appimage_env_fixes() {
+pub fn sanitize_child_env(cmd: &mut std::process::Command) {
+    for fix in child_env_fixes() {
         match fix {
             EnvFix::Remove(var) => {
                 cmd.env_remove(var);
@@ -264,7 +273,7 @@ pub fn sanitize_appimage_env(cmd: &mut std::process::Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn sanitize_appimage_env(_cmd: &mut std::process::Command) {}
+pub fn sanitize_child_env(_cmd: &mut std::process::Command) {}
 
 /// Strip `$APPDIR`-prefixed entries from a colon-separated path list (a
 /// single path is a list of one), removing the variable outright when
@@ -338,6 +347,15 @@ mod tests {
     fn path_list_empty_value_removes_var() {
         let fix = path_list_fix("LD_LIBRARY_PATH".into(), "", APPDIR);
         assert_eq!(fix, EnvFix::Remove("LD_LIBRARY_PATH".into()));
+    }
+
+    #[test]
+    fn children_lose_only_a_gpu_we_chose() {
+        assert_eq!(
+            gpu_fix(Some("pci-0000_03_00_0")),
+            Some(EnvFix::Remove("DRI_PRIME".into()))
+        );
+        assert_eq!(gpu_fix(None), None);
     }
 
     /// What AppRun and linuxdeploy's GTK hook hand the app, trimmed.
