@@ -80,8 +80,8 @@ Signing in again can leave an older connection on App Toolchest's **Connections*
 
 ## On haruspex-server
 
-Only an admin can connect App Toolchest, and `localhost` means the server's computer, or its container. [The setup page](https://github.com/tmac1973/haruspex/blob/main/docs/app-toolchest-server.md) covers both programs.
+Only an admin can connect App Toolchest. `localhost` is the server's computer, or its container. [The setup page](https://github.com/tmac1973/haruspex/blob/main/docs/app-toolchest-server.md) covers both programs.
 
-Others may deploy once an admin ticks **May deploy** for them in Settings → Users. Each person sees and changes only their own apps, up to **Apps per person** in Settings → Code → App Toolchest (5 at first). Haruspex pushes for them, so they need no shell.
+Others may deploy once an admin ticks **May deploy** for them in Settings → Users. Each sees and changes only their own apps, up to **Apps per person** in Settings → Code → App Toolchest (5 at first). Haruspex pushes for them, so they need no shell, except to add npm packages.
 
 The list there shows every app and its owner. **Give to…** hands one to someone else, who then uses **Open your app**. The old owner loses access at once. When someone loses **May deploy**, their apps stay online with the admins, and ticking it again doesn't return them. **Replacing its git token…** ends once App Toolchest answers.

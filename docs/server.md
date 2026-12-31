@@ -60,6 +60,13 @@ To remove it, `sudo /opt/haruspex-server/install.sh --uninstall`. That
 keeps the data folder, the config file and `/srv/haruspex`. `--purge` also
 removes the first two and the `haruspex` user.
 
+### Node and npm for projects
+
+Agents that work on web projects need `node` and `npm` on the server's
+`PATH`. Install Node from your distribution or nodejs.org; the copy in
+`/opt/haruspex-server` is the server's own and isn't on the `PATH`. The
+container image has both already.
+
 ### Install by hand
 
 A few libraries come from the system, which a minimal install may not have.
@@ -218,6 +225,13 @@ With rootful Podman it is `sudo systemctl enable podman-restart.service`.
 `--hostname` gives the container this computer's name. The server's
 certificate covers its name, so without it each new container (each
 upgrade) makes a new certificate, and every browser warns again.
+
+The image has `node`, `npm` and `npx` for the commands agents run and for
+the Shell tab, so a project can add packages, run its tests and build. They
+are the Node and npm the server ships for itself. There is no compiler or
+Python beside them, so an npm package that builds native code needs a
+prebuilt version. Agents run commands only once you allow it (see "The Shell
+tab").
 
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
