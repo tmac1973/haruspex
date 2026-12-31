@@ -59,6 +59,15 @@ RUN newer="$(find /opt/haruspex-server -name node-modules -prune \
         exit 1; \
     fi
 
+# The server's own Node and npm under the names a project's commands use, for
+# agents and the Shell tab. npm's scripts start with `#!/usr/bin/env node`.
+RUN npm=/opt/haruspex-server/binaries/node-modules/npm/bin \
+    && ln -s /opt/haruspex-server/haruspex-node /usr/local/bin/node \
+    && ln -s "$npm/npm-cli.js" /usr/local/bin/npm \
+    && ln -s "$npm/npx-cli.js" /usr/local/bin/npx \
+    && node --version && npm --version && npx --version \
+    && rm -rf /root/.npm
+
 COPY entrypoint.sh /usr/local/bin/haruspex-entrypoint
 
 ENV HARUSPEX_DATA_DIR=/var/lib/haruspex-server \

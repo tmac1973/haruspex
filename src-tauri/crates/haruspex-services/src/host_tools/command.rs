@@ -123,10 +123,20 @@ fn local_port(url: &str) -> Option<u16> {
     local.then(|| url.port_or_known_default()).flatten()
 }
 
+/// The folders of `own` a server user's command doesn't see: all but the
+/// install directory. That one holds the released program and no one's data,
+/// the sandbox makes it read-only, and the container image's `node` and `npm`
+/// run from it. A sandboxed terminal sees it too.
+fn hidden_from_users(own: &[OwnDir]) -> Vec<std::path::PathBuf> {
+    own.iter()
+        .filter(|d| !d.only_if_ours)
+        .filter_map(|d| d.path.clone())
+        .collect()
+}
+
 impl OsCommandHost {
     /// What a server user's command may reach: their folders and the
-    /// worktrees beside them; never the app's own folders or its account's
-    /// home.
+    /// worktrees beside them; never the app's data or its account's home.
     fn confine(
         &self,
         folders: &[std::path::PathBuf],
@@ -135,7 +145,7 @@ impl OsCommandHost {
         crate::command_sandbox::Confine {
             writable: crate::command_sandbox::with_worktrees(folders),
             readable: Vec::new(),
-            hidden: self.own.iter().filter_map(|d| d.path.clone()).collect(),
+            hidden: hidden_from_users(&self.own),
             home: self.home.clone(),
             no_network: !network,
             keep_env: Vec::new(),
@@ -399,6 +409,27 @@ mod tests {
         assert_eq!(powershell_for(share), None);
         let host = std::env::temp_dir();
         assert_eq!(powershell_for(&host).is_some(), cfg!(windows));
+    }
+
+    #[test]
+    fn a_users_command_sees_the_program_but_not_its_data() {
+        let dir = |path: &str, label, only_if_ours| OwnDir {
+            path: Some(path.into()),
+            label,
+            only_if_ours,
+        };
+        let own = [
+            dir("/var/lib/haruspex-server", "data directory", false),
+            dir("/var/cache/haruspex", "cache directory", false),
+            dir("/opt/haruspex-server", "install directory", true),
+        ];
+        assert_eq!(
+            hidden_from_users(&own),
+            [
+                Path::new("/var/lib/haruspex-server"),
+                Path::new("/var/cache/haruspex")
+            ]
+        );
     }
 
     #[test]

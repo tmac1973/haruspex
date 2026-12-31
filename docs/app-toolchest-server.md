@@ -125,6 +125,10 @@ made. Admins have no limit, and can give somebody an app beyond it.
 
 People don't need **Shell** for any of this. Without it their agent writes the
 code and Haruspex pushes it. App Toolchest builds it in the app's container.
+The exception is adding npm packages: that needs `npm` to write the lock file,
+so an agent without a shell can't do it properly. **Sandboxed** is enough, with
+**Allow remote shell access** on in Settings → Remote control. The container
+image has Node and npm; on other installs, put them on the server first.
 
 ## What to tell people
 
