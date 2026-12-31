@@ -121,3 +121,39 @@ test('a file name opens the file to read', async ({ app }) => {
 		{ sessionId: id, path: 'src/main.ts' }
 	]);
 });
+
+test('the folder opens as a list of files to read and download', async ({ app }) => {
+	const id = await open(app);
+	await mock(app, 'code_session_list_files', {
+		path: '',
+		folders: ['src'],
+		files: [{ name: 'README.md', size: 2048 }],
+		truncated: false
+	});
+	await mock(app, 'code_session_read_file', {
+		path: 'README.md',
+		content: 'Read me first.',
+		truncated: false
+	});
+	await app.getByTitle('see and download its files').click();
+	const files = app.getByRole('dialog', { name: 'project' });
+	await expect(files.getByRole('button', { name: 'src', exact: true })).toBeVisible();
+	await expect(files).toContainText('2.0 KB');
+	expect(await callsOf(app, 'folder_open')).toEqual([]);
+
+	// Escape closes the file, then the list under it.
+	await files.getByRole('button', { name: 'README.md', exact: true }).click();
+	await expect(app.getByText('Read me first.')).toBeVisible();
+	await app.keyboard.press('Escape');
+	await expect(app.getByText('Read me first.')).toHaveCount(0);
+	await expect(files).toBeVisible();
+
+	const saved = app.waitForEvent('download');
+	await files.getByRole('button', { name: /^Download this folder/ }).click();
+	const download = await saved;
+	expect(download.suggestedFilename()).toBe('project.zip');
+	expect(new URL(download.url()).pathname).toBe(`/api/v1/code-session/${id}/download`);
+
+	await app.keyboard.press('Escape');
+	await expect(files).toHaveCount(0);
+});

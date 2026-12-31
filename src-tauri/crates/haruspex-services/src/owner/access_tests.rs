@@ -8,6 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::voice::{VoiceCaller, VoiceChannels, VoiceFuture, VoiceHost};
 use haruspex_core::http_api::{AuthConfig, HttpApiState};
+use haruspex_core::scope::UserFilesMode;
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
@@ -99,6 +100,10 @@ struct Server {
 }
 
 async fn serve(access: OwnerAccess, users: &[&str]) -> Server {
+    serve_with(access, users, UserFilesMode::Shared).await
+}
+
+async fn serve_with(access: OwnerAccess, users: &[&str], files: UserFilesMode) -> Server {
     let dir = crate::test_util::temp_dir("owner_access");
     let db = InstanceDb::open(&dir.join("haruspex.db")).unwrap();
     let all = Arc::new(Users::new(db.clone()));
@@ -106,10 +111,9 @@ async fn serve(access: OwnerAccess, users: &[&str]) -> Server {
         all.add(name, PASSWORD, false).unwrap();
     }
     let owner = OwnerApi::from_db(db.clone());
-    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        Arc::new(db),
-        dir.join("models"),
-    )));
+    let mut config = HaruspexCoreConfig::headless(Arc::new(db), dir.join("models"));
+    config.user_files = files;
+    let core = Arc::new(HaruspexCore::new(config));
     let host = Host {
         core,
         auth: AuthConfig::new(),
@@ -697,4 +701,84 @@ async fn a_computer_listed_by_name_gets_in_from_the_start() {
     assert_eq!(s.session("").await.status(), 200);
     let other = serve(listed("no-such-host.invalid"), &[]).await;
     assert_eq!(other.session("").await.status(), 401);
+}
+
+/// `path` from the session `id`, as the browser with `cookie` downloads it:
+/// a link the browser fetches by itself, so no `X-Haruspex` header.
+async fn downloads(s: &Server, cookie: &str, id: &str, path: &str) -> reqwest::Response {
+    s.http
+        .get(format!("{}/api/v1/code-session/{id}/download", s.base))
+        .query(&[("path", path)])
+        .header("Cookie", cookie)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_code_sessions_files_download_for_its_own_user_alone() {
+    let outer = crate::test_util::temp_dir("owner_download");
+    let project = outer.join("ann/my game");
+    let own_files = UserFilesMode::PerUser {
+        prepare: None,
+        workspaces: Some(outer.to_path_buf()),
+    };
+    // The first is an admin, whom no folders hold.
+    let names = ["root", "ann", "bob"];
+    let s = serve_with(OwnerAccess::default(), &names, own_files).await;
+    let (ann, bob) = (s.signed_in("ann").await, s.signed_in("bob").await);
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("index.html"), "<script>x()</script>").unwrap();
+    // Bigger than one chunk, so the zip is sent in several.
+    let noise: Vec<u8> = (0..700_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(project.join("src/é.bin"), &noise).unwrap();
+    std::fs::write(outer.join("ann/secret.txt"), "no").unwrap();
+    std::fs::create_dir_all(outer.join("shared")).unwrap();
+    std::fs::write(outer.join("shared/a.txt"), "no").unwrap();
+    let ann_id = s.host.users.by_name("ann").unwrap().id;
+    let db = s.host.core.scopes.get(Some(&ann_id)).unwrap().db;
+    let id = db
+        .create_code_session(&project.to_string_lossy(), None, None)
+        .unwrap()
+        .id;
+
+    let r = downloads(&s, &ann, &id, "index.html").await;
+    assert_eq!(r.status(), 200);
+    // Never a page of this origin's.
+    assert_eq!(r.headers()["content-type"], "application/octet-stream");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(
+        r.headers()["content-disposition"],
+        "attachment; filename*=UTF-8''index.html"
+    );
+    assert_eq!(r.text().await.unwrap(), "<script>x()</script>");
+
+    let r = downloads(&s, &ann, &id, "").await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "application/zip");
+    assert_eq!(
+        r.headers()["content-disposition"],
+        "attachment; filename*=UTF-8''my%20game.zip"
+    );
+    let bytes = std::io::Cursor::new(r.bytes().await.unwrap().to_vec());
+    let mut zip = zip::ZipArchive::new(bytes).unwrap();
+    let mut kept = Vec::new();
+    let mut entry = zip.by_name("my game/src/é.bin").unwrap();
+    std::io::Read::read_to_end(&mut entry, &mut kept).unwrap();
+    assert!(kept == noise);
+
+    for path in ["../secret.txt", "nope.txt"] {
+        assert_eq!(downloads(&s, &ann, &id, path).await.status(), 404, "{path}");
+    }
+    assert_eq!(downloads(&s, &bob, &id, "index.html").await.status(), 404);
+    assert_eq!(downloads(&s, "", &id, "index.html").await.status(), 401);
+
+    // A session in a folder that is no longer hers.
+    let lost = db
+        .create_code_session(&outer.join("shared").to_string_lossy(), None, None)
+        .unwrap()
+        .id;
+    assert_eq!(downloads(&s, &ann, &lost, "a.txt").await.status(), 404);
 }

@@ -41,6 +41,7 @@ use crate::app_toolchest::targets::{self, Deploy, UserFolders};
 use crate::app_toolchest::upload;
 use crate::app_toolchest::{access, status_of_saved};
 use crate::code::checkpoints;
+use crate::code::files;
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
 use crate::code::project;
@@ -57,6 +58,7 @@ use crate::server::LlamaServer;
 use crate::tasks::BackgroundTasks;
 use crate::video::binaries::BinaryOverrides;
 use haruspex_core::rpc_args::{parse, to_json};
+use haruspex_core::workspaces::check_folder;
 
 /// What the host RPC commands run on: the services a desktop app or a
 /// server keeps, and its folders.
@@ -729,6 +731,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("code_bg_stop_owner", HostRpcAccess::Drive),
     // A file name clicked in a session, for the read-only viewer.
     ("code_session_read_file", HostRpcAccess::Read),
+    // The session's folder, for the browser's file list. A download goes to
+    // `/api/v1/code-session/<id>/download`.
+    ("code_session_list_files", HostRpcAccess::Read),
     // New project in the New session dialog. Core has checked its folder
     // (`folder_arg`).
     ("code_project_create", HostRpcAccess::Drive),
@@ -1196,6 +1201,21 @@ async fn call(
             }
         }
         "code_session_read_file" => session_file(user()?, parse(args)?).await,
+        "code_session_list_files" => {
+            let a: files::CodeFolderListArgs = parse(args)?;
+            let roots = match (e.workspaces(), caller.user_id.as_deref()) {
+                (Some(places), Some(id)) => places.roots_for(db, id)?,
+                _ => None,
+            };
+            let data = e.data_dir()?;
+            blocking(user()?, move |user| {
+                let (_, folder) = session_folder(user, &a.session_id)?;
+                let root = check_folder(&folder, &data, roots.as_deref())?;
+                let path = a.path.as_deref().unwrap_or("");
+                to_json(files::list(&root, path, a.show_hidden.unwrap_or(false))?)
+            })
+            .await
+        }
         "code_project_create" => {
             let mut a: project::CodeProjectCreateArgs = parse(args)?;
             a.parent = checked_folder(&caller)?;

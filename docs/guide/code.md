@@ -20,7 +20,7 @@ The camera button attaches the screen, a window or a region to your next message
 
 ## Look things up on the web
 
-The agent can search the web and read pages, with Chat's search and proxy; see the `search-and-network` page. To test your web app in a browser, see the `mcp-servers` page.
+The agent searches the web and reads pages as Chat does; see the `search-and-network` page. To test your web app, see the `mcp-servers` page.
 
 ## Read what the agent did
 
@@ -29,7 +29,7 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 - Searches and reads show as steps.
 - **Reasoning** sits above its step, collapsed (live: **Thinking…**); what the agent **says** before a step is above it in grey.
 - A call being written shows as **Writing**, **Editing** or **Preparing command…**.
-- **File names** in the folder (`src/app.ts:42`) open in an editor window; **Preview** beside an `.html` file shows it (see the `web-preview` page).
+- **File names** in the folder (`src/app.ts:42`) open in an editor window; **Preview** beside an `.html` file shows it (see `web-preview`).
 
 ## Commands that need a terminal
 
@@ -39,7 +39,7 @@ The chat shows **Waiting for you in Shell N — press Enter there**, with **Go t
 
 ## Edit files
 
-Files open in an editor window, one per folder, a tab per file. **Open** above the sessions opens any file or folder. **⤢** on a tab moves the file to its own window. Keys: see the `shortcuts` page. The agent can open files but can't see your edits. Models, images and sounds open in viewers (see the `viewers` page).
+Files open in an editor window, one per folder, a tab per file. **Open** above the sessions opens any file or folder. **⤢** on a tab moves the file to its own window. Keys: see `shortcuts`. The agent can open files but can't see your edits. Models, images and sounds open in viewers (see `viewers`).
 
 An outside edit reloads the file, keeping your place. With unsaved edits it shows **Changed on disk** (**Reload** / **Keep mine**), and saving over a change you haven't seen asks **Overwrite** or **Reload first**. A deleted file shows **Deleted on disk**; saving recreates it. **Live reload unavailable**: outside changes won't show.
 
@@ -53,7 +53,7 @@ A dot on a session's tab shows it working (filled) or waiting for the model (hol
 
 The header above the conversation holds:
 
-- the **folder** — click to open it in a file manager;
+- the **folder** — click to open it in a file manager, or in a browser to see and download its files (see `remote-control`);
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
 - its app, or **Deploy…**; see `app-toolchest`;
 - the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. Picking a model never starts it;
@@ -76,5 +76,5 @@ Safe-looking commands run. A risky one (`sudo`, `rm -rf`, a forced push) opens *
 ## What it doesn't do yet
 
 - Each command runs on its own: `cd` and environment changes don't carry over, and a server started with `&` stops with it.
-- **Rewind to here** doesn't undo commands' changes; see the `code-sessions` page.
-- Small local models get stuck; see the `models` page.
+- **Rewind to here** doesn't undo commands' changes; see `code-sessions`.
+- Small local models get stuck; see `models`.

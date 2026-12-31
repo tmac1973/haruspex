@@ -3823,6 +3823,7 @@ dependencies = [
  "iana-time-zone",
  "ical",
  "if-addrs",
+ "ignore",
  "image",
  "ipnet",
  "keyring-core",

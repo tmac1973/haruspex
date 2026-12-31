@@ -21,6 +21,7 @@
 	import { mayDeploy } from '#lib/stores/appToolchest.svelte.ts';
 	import PrBadge from '#lib/components/code/PrBadge.svelte';
 	import ExtrasMenu from '#lib/components/code/ExtrasMenu.svelte';
+	import SessionFilesModal from '#lib/components/code/SessionFilesModal.svelte';
 	import SessionUsageChip from '#lib/components/code/SessionUsageChip.svelte';
 	import { folderName } from '#lib/code/sessionList.ts';
 	import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -74,8 +75,19 @@
 		}
 	}
 
+	/** The folder's files, in a browser. */
+	let browsing = $state(false);
+
+	/** What a click on the folder does; null for another computer's session. */
+	const folderAction = $derived(
+		session.files
+			? { hint: 'see and download its files', run: () => (browsing = true) }
+			: session.capabilities.localFiles
+				? { hint: 'open in the file manager', run: openFolder }
+				: null
+	);
+
 	function openFolder() {
-		if (!session.capabilities.localFiles) return;
 		void rpc
 			.folder_open({ path: ioRoot(session.root, session.wslDistro) })
 			.catch((e: unknown) =>
@@ -91,7 +103,12 @@
 </script>
 
 <div class="header">
-	<button class="folder" title="{session.root} — open in the file manager" onclick={openFolder}>
+	<button
+		class="folder"
+		title={folderAction ? `${session.root} — ${folderAction.hint}` : session.root}
+		disabled={!folderAction}
+		onclick={() => folderAction?.run()}
+	>
 		<svg
 			width="14"
 			height="14"
@@ -201,6 +218,10 @@
 	<BackgroundChip {session} />
 </div>
 
+{#if browsing && session.files}
+	<SessionFilesModal {session} files={session.files} onclose={() => (browsing = false)} />
+{/if}
+
 <style>
 	.header {
 		display: flex;
@@ -228,7 +249,11 @@
 		cursor: pointer;
 	}
 
-	.folder:hover {
+	.folder:disabled {
+		cursor: default;
+	}
+
+	.folder:hover:enabled {
 		border-color: var(--border);
 		background: var(--bg-secondary);
 	}

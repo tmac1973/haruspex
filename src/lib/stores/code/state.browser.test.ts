@@ -55,6 +55,14 @@ it('reads its files through the host, and offers nothing only a window has', asy
 		cmd: 'code_session_read_file',
 		args: { sessionId: 's1', path: 'a.txt' }
 	});
+	await session.files?.list('src', true);
+	expect(asked).toContainEqual({
+		cmd: 'code_session_list_files',
+		args: { sessionId: 's1', path: 'src', showHidden: true }
+	});
+	expect(session.files?.downloadUrl('src/a b&c.txt')).toBe(
+		'/api/v1/code-session/s1/download?path=src%2Fa%20b%26c.txt'
+	);
 	// Tauri's own events: a browser has none to listen for.
 	expect(listen).not.toHaveBeenCalled();
 	await session.dispose();
@@ -65,6 +73,7 @@ it('opens its files in the editor in the window', async () => {
 	listen.mockResolvedValue(() => {});
 	const session = new CodeSession(record);
 	expect(session.readFile).toBeUndefined();
+	expect(session.files).toBeUndefined();
 	expect(session.capabilities.openInEditor).toBe(true);
 	expect(listen.mock.calls.map(([name]) => name as string)).toEqual(
 		expect.arrayContaining(['code-pr-pending', 'code://bg-watch'])

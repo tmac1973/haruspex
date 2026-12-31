@@ -39,6 +39,25 @@ The page lists your Code sessions, open ones first. The session runs on the main
 
 Read more: remote-control, code-sessions
 
+## Download what the agent made to your laptop
+
+Click the folder in a Code session's header to look through its files. Read one, download it, or take a whole folder as a zip.
+
+Tab: a browser on your other computer
+Required settings: Settings → Remote control → Let your other computers use this Haruspex, or an account on a haruspex-server
+
+Prompt:
+
+> Build the game for the web, and tell me which folder it's in.
+
+Example output:
+
+The agent runs the build and answers that the game is in `dist/`. Click the folder's name in the header, then the arrow beside `dist` to download `dist.zip`. A zip of the whole project leaves out `.git` and what Git ignores.
+
+<!-- media: a Code session's files in a laptop browser, with the download arrow beside dist -->
+
+Read more: remote-control, code
+
 ## Preview a page and get its icons from your laptop
 
 Ask for a web page from your laptop's browser. The main computer draws the icons and writes the page, and **Preview** opens it in a new tab on the laptop.

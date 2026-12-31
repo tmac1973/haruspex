@@ -800,7 +800,13 @@ Settings → Skills lists the admin's own skills (`users/<id>/skills`, or
 `<data>/skills` on a server with no users), the folders added under
 **Other skill folders**, and `~/.agents/skills` of the account the server
 runs as. **Open skills folder** and each skill's **Folder** aren't there:
-a browser can't open a folder on the server.
+a browser can't open a folder on the server. A Code session's folder is
+different: its button in the session's header lists the folder's files
+(`code_session_list_files`) and downloads one, or a folder as a zip, from
+`/api/v1/code-session/<id>/download?path=<path>`. Both stay inside the
+session's folder, which has to be one its user may work in, and follow no
+link out of it. The zip is written as it is sent, so it takes no room on the
+server, and leaves out `.git` and what Git ignores.
 
 Settings → Cameras reaches the cameras from the server, so it finds
 network cameras on the server's network and webcams plugged into it.
