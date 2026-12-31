@@ -111,16 +111,17 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[
     ("preview_act", "preview"),
     ("draw_texture", "textures"),
     ("make_asset", "assets"),
+    ("todo_write", "todos"),
 ];
 
 /// The helpers that are on until switched off (`defaultOn` in their
 /// `helper.ts`); every other is off until switched on.
-const CODE_HELPERS_ON_BY_DEFAULT: &[&str] = &["preview", "textures", "assets"];
+const CODE_HELPERS_ON_BY_DEFAULT: &[&str] = &["preview", "textures", "assets", "todos"];
 
 /// The helpers a session's own list may leave unsaid (`followsSettings` in
 /// their `helper.ts`): they came after sessions had lists of their own, so a
 /// list that names neither the id nor `-id` leaves them to Settings.
-const FOLLOWS_SETTINGS: &[&str] = &["textures", "assets"];
+const FOLLOWS_SETTINGS: &[&str] = &["textures", "assets", "todos"];
 
 /// What a session's own list says of `helper`: on, off, or None to follow
 /// Settings.

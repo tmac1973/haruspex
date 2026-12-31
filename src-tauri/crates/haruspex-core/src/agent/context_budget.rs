@@ -11,6 +11,7 @@ use crate::agent::token_estimate::{
 };
 use crate::agent::types::{ChatMessage, MessageContent, MessageContentPart};
 use crate::sync_util::LockExt;
+use crate::tools::native::todo::{is_open, TODO_WRITE};
 use crate::tools::ToolDefinition;
 
 pub const PRESERVE_RECENT_TOOL_MESSAGES: usize = 3;
@@ -384,12 +385,41 @@ fn dropping_unit(messages: &[ChatMessage], idx: usize) -> Vec<usize> {
     unit
 }
 
+/// The id of the call that wrote the newest to-do list and where it is, while
+/// that list has work left.
+fn open_todo_call(messages: &[ChatMessage]) -> Option<(usize, String)> {
+    let (at, id, open) = messages.iter().enumerate().rev().find_map(|(at, m)| {
+        let calls = m.tool_calls.as_ref()?;
+        calls
+            .iter()
+            .rev()
+            .filter(|c| c.function.name == TODO_WRITE)
+            .find_map(|c| Some((at, c.id.clone(), is_open(&c.function.arguments)?)))
+    })?;
+    open.then_some((at, id))
+}
+
+/// What stays of message `i` when its round is dropped and the round holds
+/// the open to-do list (`todo`): the list's own call, or its result.
+fn todo_part(messages: &[ChatMessage], i: usize, todo: &(usize, String)) -> Option<ChatMessage> {
+    let (at, id) = todo;
+    let message = &messages[i];
+    if i > *at {
+        return (message.tool_call_id.as_ref() == Some(id)).then(|| message.clone());
+    }
+    let mut call = message.clone();
+    call.tool_calls.as_mut()?.retain(|c| c.id == *id);
+    Some(call)
+}
+
 /// Drop the oldest messages until the estimate is under `target`. The last
 /// `PROTECTED_TURNS` pairs stay, and so do the message the turn answers
 /// (`asked`, by how it starts) and the latest user message: one long turn is
 /// that message and then only tool rounds, so it can be the oldest here. In
 /// the turn itself, the user's answers to questions stay, and a dropped
-/// round leaves the words the user has already read. Returns how many went.
+/// round leaves the words the user has already read. The newest to-do list
+/// stays while it has work left, without the calls it was sent with: it is
+/// what the model has of its plan. Returns how many went.
 fn drop_oldest_turns(
     messages: &mut Vec<ChatMessage>,
     target: usize,
@@ -422,6 +452,8 @@ fn drop_oldest_turns(
     let mut running = estimate_messages_tokens(messages, tools);
     let mut gone: HashSet<usize> = HashSet::new();
     let mut words: BTreeMap<usize, ChatMessage> = BTreeMap::new();
+    let todo = open_todo_call(messages);
+    let mut list: BTreeMap<usize, ChatMessage> = BTreeMap::new();
     for &idx in &order {
         if running <= target {
             break;
@@ -435,9 +467,20 @@ fn drop_oldest_turns(
         {
             continue;
         }
+        let holds_list = todo.as_ref().filter(|(at, _)| unit.contains(at));
+        // Nothing but the list: there is no more to take out of it.
+        let calls_at = |at: usize| messages[at].tool_calls.as_ref().map_or(0, Vec::len);
+        if holds_list.is_some_and(|(at, _)| calls_at(*at) == 1) {
+            continue;
+        }
         for i in unit {
             gone.insert(i);
             running = running.saturating_sub(message_tokens(&messages[i]));
+            if let Some(kept) = holds_list.and_then(|todo| todo_part(messages, i, todo)) {
+                running += message_tokens(&kept);
+                list.insert(i, kept);
+                continue;
+            }
             let text = messages[i].text();
             if in_turn(i) && messages[i].tool_calls.is_some() && !text.trim().is_empty() {
                 let said = ChatMessage::assistant(text.trim());
@@ -460,7 +503,7 @@ fn drop_oldest_turns(
         .enumerate()
         .filter_map(|(i, m)| {
             if gone.contains(&i) {
-                words.remove(&i)
+                list.remove(&i).or_else(|| words.remove(&i))
             } else {
                 Some(m)
             }
@@ -844,6 +887,63 @@ mod tests {
         assert!(text.contains("RESULT q-0"));
         assert!(text.contains("Page one is done."));
         assert!(!text.contains("a-0"));
+    }
+
+    /// A round that writes the to-do list beside a write with long arguments.
+    fn list_round(id: &str, last: &str) -> Vec<ChatMessage> {
+        let mut out = round(id, "fs_write_text", 2, 40);
+        let calls = out[0].tool_calls.as_mut().unwrap();
+        calls[0].function.arguments = "x".repeat(3_000);
+        calls[1].function.name = TODO_WRITE.into();
+        calls[1].function.arguments = serde_json::json!({ "todos": [
+            { "content": format!("first of {id}"), "status": "completed" },
+            { "content": format!("last of {id}"), "status": last }
+        ] })
+        .to_string();
+        out
+    }
+
+    /// The calls left, each as its name and arguments.
+    fn calls_left(messages: &[ChatMessage]) -> Vec<(String, String)> {
+        messages
+            .iter()
+            .filter_map(|m| m.tool_calls.as_ref())
+            .flatten()
+            .map(|c| (c.function.name.clone(), c.function.arguments.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_newest_to_do_list_outlives_its_round_while_it_has_work_left() {
+        for (last, stays) in [("in_progress", true), ("completed", false)] {
+            let mut msgs = vec![ChatMessage::system("s"), ChatMessage::user(TASK)];
+            msgs.extend(list_round("old", "pending"));
+            msgs.extend(list_round("new", last));
+            for i in 0..8 {
+                let mut one = round(&format!("b{i}"), "fs_write_text", 1, 40);
+                one[0].tool_calls.as_mut().unwrap()[0].function.arguments = "x".repeat(3_000);
+                msgs.extend(one);
+            }
+            let mut again = Vec::new();
+            for _ in 0..2 {
+                let report = fit_messages_to_budget(&mut msgs, 5_900, 1.0, None, None);
+                assert!(report.after_est <= 5_900, "{report:?}");
+                again.push(report.dropped_turns > 0);
+                let left = calls_left(&msgs);
+                let lists: Vec<_> = left.iter().filter(|(name, _)| name == TODO_WRITE).collect();
+                assert_eq!(lists.len(), usize::from(stays), "{last}");
+                assert!(lists.iter().all(|(_, args)| args.contains("last of new")));
+                // Every call left has its result, right after it.
+                for (i, m) in msgs.iter().enumerate() {
+                    for (k, call) in m.tool_calls.iter().flatten().enumerate() {
+                        let answer = msgs[i + 1 + k].tool_call_id.as_ref();
+                        assert_eq!(answer, Some(&call.id));
+                    }
+                }
+            }
+            // The second fit had nothing to do.
+            assert_eq!(again, [true, false]);
+        }
     }
 
     #[test]

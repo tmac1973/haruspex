@@ -79,6 +79,7 @@ describe('stepIcon', () => {
 	it('maps known tools to distinct icons', () => {
 		expect(stepIcon('web_search')).toBe('\u{1F50D}');
 		expect(stepIcon('research_url')).toBe('\u{1F9D0}');
+		expect(stepIcon('todo_write')).toBe('\u{2611}\u{FE0F}');
 	});
 
 	it('matches fs_write / fs_list / fs_edit by prefix', () => {

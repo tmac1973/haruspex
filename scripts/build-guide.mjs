@@ -70,6 +70,7 @@ export const GROUPS = [
 			'code-windows',
 			'app-toolchest',
 			'helpers',
+			'to-do-list',
 			'web-preview',
 			'shell'
 		]

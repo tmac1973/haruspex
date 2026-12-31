@@ -42,7 +42,8 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 	check_3d: 'Checking 3D',
 	draw_texture: 'Drawing texture',
 	make_asset: 'Making',
-	deploy_push: 'Pushing to the preview'
+	deploy_push: 'Pushing to the preview',
+	todo_write: 'To-do list'
 };
 
 /** Human-readable label for a running/done tool step. */
@@ -85,6 +86,7 @@ const SPOKEN: Record<string, string> = {
 	draw_texture: 'drawing a texture',
 	make_asset: 'making an asset',
 	deploy_push: 'pushing to the preview',
+	todo_write: 'updating its to-do list',
 	// Not above, but the ones that take long.
 	run_command: 'running a command',
 	run_python: 'running some Python',
@@ -126,6 +128,7 @@ export function stepIcon(toolName: string): string {
 	if (toolName === 'image_search') return '\u{1F5BC}️'; // framed picture
 	if (toolName === 'research_url') return '\u{1F9D0}'; // face with monocle
 	if (toolName === 'fs_download_url') return '\u{2B07}️'; // down arrow
+	if (toolName === 'todo_write') return '\u{2611}️'; // ticked box
 	if (toolName.startsWith('fs_write')) return '\u{1F4DD}'; // memo
 	if (toolName.startsWith('fs_list')) return '\u{1F4C2}'; // open folder
 	if (toolName.startsWith('fs_edit')) return '✏️'; // pencil

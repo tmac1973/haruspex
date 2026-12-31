@@ -45,7 +45,7 @@ The coding agent in the Code tab and the Shell's Full access.
 - **Additional system prompt**: empty.
 - **Auto-approve commands**: off.
 - **Files outside the folder**: off: a session's file tools only reach its folder. A session can choose for itself with **Files** in its header.
-- **Helpers**: all off (see `helpers`).
+- **Helpers**: all on but Search and 3D (see `helpers`).
 
 See the `code` page.
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Checklist from '#lib/components/Checklist.svelte';
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { jobReport } from '#lib/reportLogs.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
@@ -193,23 +194,7 @@
 					{/if}
 
 					{#if step.checklist?.length}
-						<ul class="checklist">
-							{#each step.checklist as entry, ci (ci)}
-								<li class="check-{entry.status}">
-									<span class="check-mark">
-										{entry.status === 'done'
-											? '✓'
-											: entry.status === 'blocked'
-												? '✗'
-												: entry.status === 'running'
-													? '▸'
-													: '·'}
-									</span>
-									<span class="check-label">{entry.label}</span>
-									{#if entry.detail}<span class="check-detail">{entry.detail}</span>{/if}
-								</li>
-							{/each}
-						</ul>
+						<Checklist entries={step.checklist} />
 					{/if}
 
 					{#if step.sizeWarning}
@@ -378,47 +363,6 @@
 		font-size: 0.75rem;
 		color: var(--text-secondary);
 		font-style: italic;
-	}
-
-	.checklist {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		font-size: 0.82rem;
-	}
-
-	.checklist li {
-		display: flex;
-		align-items: baseline;
-		gap: 6px;
-		color: var(--text-secondary);
-	}
-
-	.check-mark {
-		width: 1em;
-		text-align: center;
-		flex-shrink: 0;
-	}
-
-	.checklist .check-done .check-mark {
-		color: var(--success);
-	}
-
-	.checklist .check-blocked {
-		color: var(--error-text);
-	}
-
-	.checklist .check-running .check-label {
-		color: var(--text-primary);
-		font-weight: 600;
-	}
-
-	.check-detail {
-		font-size: 0.74rem;
-		opacity: 0.8;
 	}
 
 	.stage-desc {

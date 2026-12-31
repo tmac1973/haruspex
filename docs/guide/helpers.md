@@ -1,6 +1,6 @@
 ---
 title: Helpers
-description: Helpers in the Code tab — tools the coding agent has or hasn't, by session. Search finds code, 3D builds and checks a 3D model, Web preview shows a page, Textures and Sprites and icons make game art.
+description: Helpers in the Code tab — tools the coding agent has or hasn't, by session: Search, 3D, Web preview, Textures, Sprites and icons, and To-do list.
 ---
 
 # Helpers
@@ -9,9 +9,9 @@ A helper is a tool the Code tab's agent runs with no model behind it (bar the 3D
 
 ## Turn a helper on
 
-Settings → Code → Helpers has a switch for each helper. **Web preview**, **Textures** and **Sprites and icons** start on. A session follows these switches until you change its own: **Extras: N** in the session's header lists the helpers with a checkbox each, and **Use defaults** goes back to the switches. A change applies from the next message. Hover a helper for what it does.
+Settings → Code → Helpers has a switch for each helper. All but **Search** and **3D** start on. A session follows these switches until you change its own: **Extras: N** in the session's header lists the helpers with a checkbox each, and **Use defaults** goes back to the switches. A change applies from the next message. Hover a helper for what it does.
 
-Helpers work in the Code tab only. Search and Web preview also work in a read-only session; the others need one that can write.
+Helpers work in the Code tab only. Search, Web preview and To-do list also work in a read-only session; the others need one that can write.
 
 ## The Search helper
 
@@ -21,7 +21,7 @@ It searches the text files in the session's folder, fresh on every call. Files y
 
 ### Use it with a reranker
 
-Search is worth turning on only with a reranker. On its own it ranks code by the words it shares with the question, and those snippets are often not the right ones: the agent then searches and greps both, and uses more of its context than with grep alone. With a reranker it usually finds the code in fewer steps. In our tests the difference was small either way, so leave Search off if you have no reranker to point it at.
+Search is worth turning on only with a reranker. On its own it ranks code by the words it shares with the question, and those snippets are often not the right ones: the agent then searches and greps both, and uses more of its context than with grep alone. With a reranker it usually finds the code in fewer steps. The difference was small in our tests, so leave Search off without one.
 
 Set the reranker on the Search row (Settings → Code → Helpers → Search): the server's address, an API key if it needs one, and a model (**Fetch** lists the server's rerank models). Any server with `/v1/rerank` works, such as llama-toolchest or llama-server started with `--reranking`. It adds a couple of seconds a search. If the reranker is down or takes over 15 seconds, the helper uses keyword ranking and tells the agent why.
 
@@ -29,13 +29,13 @@ Set the reranker on the Search row (Settings → Code → Helpers → Search): t
 
 Ask for a 3D asset as usual ("make a low-poly mana potion for my Godot game"). The agent writes a short Three.js file that builds the model and calls the helper's `check_3d` tool on it. The helper builds it hidden in the app, saves it as a `.glb` beside the file, and gives the agent a render sheet of it from every side, its size and parts, and what's wrong with its faces, materials and clips.
 
-The agent can also ask to see one clip moving: eight frames from the side and the front, then all of them overlaid with trails of the parts that move most.
+The agent can also see one clip moving: eight frames from the side and the front, then all overlaid with trails of the parts that move most.
 
 The agent can keep a model's clips in a file of their own, beside the file that builds it. That file's `animate(THREE, object, kit)` gets the built model and returns its clips, and the helper checks the two files together (`anim`), so changing a clip never touches the model.
 
 A model can use a PNG from the project as a texture: the file calls `kit.texture('textures/bark.png')` with the path written out in full, relative to the file, and the PNG ends up inside the `.glb`.
 
-If the file has an error, the agent gets it with its line number and fixes it. It usually checks a few times before it's done.
+If the file has an error, the agent gets it with its line number and fixes it.
 
 The agent can also check a `.glb` made another way, for example with a Blender script. That writes nothing, unless it asks for a resized copy.
 
@@ -60,6 +60,10 @@ Its `draw_texture` tool draws tiling textures by code: 2D tiles (see `textures`)
 Its `make_asset` tool makes sprites, icons and pictures for the project with your image model. Its box is greyed out until you add one in Settings → Image generation. See the `images` page.
 
 Switching either off leaves the Shell assistant and jobs as they were.
+
+## The To-do list helper
+
+Its `todo_write` tool keeps the agent's steps above the message box. See the `to-do-list` page.
 
 ## What it doesn't do
 
