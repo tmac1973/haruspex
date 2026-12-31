@@ -46,7 +46,6 @@ pub struct HttpApiState {
     pub voice: Arc<dyn crate::http_api::voice::VoiceHost>,
     /// Who holds a spoken conversation now.
     pub(crate) voice_seats: crate::http_api::voice::VoiceSeats,
-    pub secure_cookies: bool,
     pub spa: Option<Arc<dyn crate::http_api::static_spa::SpaAssets>>,
     /// Turns true when the server stops, which ends every event stream and
     /// spoken conversation.
@@ -76,7 +75,6 @@ impl HttpApiState {
             speech: Arc::new(crate::http_api::speech::NoSpeech),
             voice: Arc::new(crate::http_api::voice::NoVoice),
             voice_seats: Default::default(),
-            secure_cookies: false,
             spa: None,
             stopping: None,
         }
@@ -126,11 +124,6 @@ impl HttpApiState {
 
     pub fn with_voice(mut self, voice: Arc<dyn crate::http_api::voice::VoiceHost>) -> Self {
         self.voice = voice;
-        self
-    }
-
-    pub fn with_secure_cookies(mut self, secure: bool) -> Self {
-        self.secure_cookies = secure;
         self
     }
 
@@ -208,9 +201,9 @@ async fn auth_create_session(
                 crate::db::AuditOutcome::Ok,
             ));
             let cookie = if role.is_owner() {
-                build_owner_cookie(&session_token, state.secure_cookies)
+                build_owner_cookie(&session_token)
             } else {
-                build_session_cookie(&session_token, state.secure_cookies)
+                build_session_cookie(&session_token)
             };
             (
                 StatusCode::OK,
@@ -300,7 +293,7 @@ async fn auth_login(
     );
     match signed_in {
         Some((token, role)) => {
-            let cookie = build_owner_cookie(&token, state.secure_cookies);
+            let cookie = build_owner_cookie(&token);
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
@@ -335,8 +328,8 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
         // A device's token stays good, but not in this browser's other tabs.
         crate::access::signed_out(&token);
     }
-    let cookie = build_clear_session_cookie(state.secure_cookies);
-    let guest = crate::http_api::guests::Guests::clear_cookie(state.secure_cookies);
+    let cookie = build_clear_session_cookie();
+    let guest = crate::http_api::guests::Guests::clear_cookie();
     (
         StatusCode::OK,
         // Appended: in a plain array the second would replace the first.
@@ -387,10 +380,7 @@ async fn get_session(
             match crate::http_api::auth::session_cookie(&headers).filter(|_| signed_in) {
                 Some(token) => (
                     StatusCode::OK,
-                    [(
-                        axum::http::header::SET_COOKIE,
-                        build_owner_cookie(&token, state.secure_cookies),
-                    )],
+                    [(axum::http::header::SET_COOKIE, build_owner_cookie(&token))],
                     body,
                 )
                     .into_response(),
@@ -420,7 +410,7 @@ async fn get_session(
             if code == StatusCode::UNAUTHORIZED
                 && crate::http_api::auth::session_cookie(&headers).is_some()
             {
-                let clear = crate::http_api::auth::build_login_cookie("", state.secure_cookies, 0);
+                let clear = crate::http_api::auth::build_clear_session_cookie();
                 return (code, [(axum::http::header::SET_COOKIE, clear)], body).into_response();
             }
             (code, body).into_response()

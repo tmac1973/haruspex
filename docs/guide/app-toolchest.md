@@ -7,11 +7,11 @@ description: Connect Haruspex to App Toolchest, your own server for the web apps
 
 [App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, for what you publish. The Code tab's agent can see your apps, logs and previews, and your projects can deploy there.
 
-It can be on this computer or another. Haruspex uses one at a time.
+It can be on this computer or another, at a name or an IP address. Haruspex uses one at a time.
 
 ## Connect it
 
-1. Open Settings → Code → App Toolchest. Haruspex looks at `http://localhost:8080`. For a server elsewhere, type its address and click **Find**.
+1. Open Settings → Code → App Toolchest. It looks at `http://localhost:8080`. For a server elsewhere, type its address and click **Find**.
 2. Click **Connect**, then **Sign in**. Your browser opens App Toolchest's own page.
 3. Pick the apps it may use, and allow **Create new apps**.
 
@@ -19,7 +19,7 @@ If it's already in Settings → MCP servers, **Use it** keeps its sign-in and ap
 
 ## Start a project on it
 
-In Code, click **New session** → **New project** and set **Deploy to** to **App Toolchest**. Pick a template and an app name, which becomes part of its address. **Start session** creates the app and opens a session in a clone of its starter code.
+In Code, click **New session** → **New project** and set **Deploy to** to **App Toolchest**. Pick a template and an app name. **Start session** creates the app and opens a session in a clone of its starter code.
 
 **Cancel** removes the app again, unless it was already finished. If a step fails, **Retry** goes on from there.
 
@@ -74,7 +74,7 @@ If the server moves, disconnect, connect to the new address, then **Reconnect** 
 
 ## Sign in again or disconnect
 
-Signing in again can leave an older connection on App Toolchest's **Connections** page. Removing it revokes its git tokens, so **Reconnect** the projects that used them.
+Signing in again can leave an old connection on App Toolchest's **Connections** page. Removing it revokes its git tokens, so **Reconnect** the projects that used them.
 
 **Disconnect** ends the sign-in and removes the server from Haruspex. Your apps stay, and so do its git tokens until you remove its entry on the **Connections** page.
 

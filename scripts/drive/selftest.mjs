@@ -168,7 +168,7 @@ try {
 	});
 	const cookie = (paired.headers.get('set-cookie') ?? '').split(';')[0];
 	check(
-		paired.ok && cookie.startsWith('haruspex_owner=hsx_'),
+		paired.ok && cookie.startsWith('__Host-haruspex_owner=hsx_'),
 		'a pairing code buys the device cookie'
 	);
 	const again = await fetch(`${base}/api/v1/pair`, {

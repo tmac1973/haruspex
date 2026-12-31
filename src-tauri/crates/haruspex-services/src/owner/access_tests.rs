@@ -80,7 +80,6 @@ impl OwnerHost for Host {
         HttpApiState::new(self.core.clone(), chat, jobs, self.auth.clone())
             .with_media(media)
             .with_voice(Arc::new(Listens))
-            .with_secure_cookies(true)
     }
     fn dispatch(&self) -> Arc<dyn Dispatch> {
         Arc::new(Window(self.window.clone()))
@@ -679,7 +678,7 @@ async fn a_paired_browser_stays_signed_in_when_it_closes() {
     for r in [&paired, &loaded] {
         assert_eq!(r.status(), 200);
         let set = r.headers()["set-cookie"].to_str().unwrap();
-        assert!(set.starts_with("haruspex_session=hsx_"));
+        assert!(set.starts_with("__Host-haruspex_session=hsx_"));
         assert!(set.contains("; Max-Age=31536000"), "{set}");
         assert!(set.contains("; Secure") && set.contains("; HttpOnly"));
     }

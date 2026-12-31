@@ -59,7 +59,7 @@ pub const MAX_NAME_CHARS: usize = 40;
 pub const NO_ANSWER: &str = "No answer — please continue with your best judgement.";
 
 /// The guest cookie's name.
-pub const GUEST_COOKIE: &str = "haruspex_guest";
+pub const GUEST_COOKIE: &str = "__Host-haruspex_guest";
 const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const WINDOW: Duration = Duration::from_secs(60);
 
@@ -269,18 +269,16 @@ impl Guests {
 
     /// `Set-Cookie` for a guest's chat: lax, so a phone opening the link from
     /// its camera keeps it, and kept 30 days.
-    pub fn set_cookie(&self, guest_id: &str, chat: u32, secure: bool) -> Option<String> {
+    pub fn set_cookie(&self, guest_id: &str, chat: u32) -> Option<String> {
         let value = self.cookie_value(guest_id, chat)?;
-        let secure = if secure { "; Secure" } else { "" };
         Some(format!(
-            "{GUEST_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_MAX_AGE}{secure}"
+            "{GUEST_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_MAX_AGE}; Secure"
         ))
     }
 
     /// `Set-Cookie` that removes the guest cookie.
-    pub fn clear_cookie(secure: bool) -> String {
-        let secure = if secure { "; Secure" } else { "" };
-        format!("{GUEST_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}")
+    pub fn clear_cookie() -> String {
+        format!("{GUEST_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure")
     }
 
     /// The guest a cookie value names, when it still lets the request that

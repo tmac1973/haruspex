@@ -323,6 +323,13 @@ Then check that something answers:
 docker exec haruspex bash -c ': <>/dev/tcp/myserver.lan/8443' && echo reached
 ```
 
+If App Toolchest is known by an IP address, a host entry doesn't apply. Under
+rootless Podman the container has that same address itself, so give it another:
+
+```yaml
+network_mode: 'pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2'
+```
+
 Under some versions of rootless Podman `host-gateway` is an address the
 container can't use. Podman's own name for the host works there. Print its
 address and put it in place of `host-gateway`:

@@ -415,8 +415,7 @@ impl OwnerHost for ServerHost {
             host: s.sidecars(),
             data_dir: Some(s.folders.data.clone()),
         }))
-        .with_voice(Arc::new(EngineVoice::new(Arc::new(self.clone()))))
-        .with_secure_cookies(true);
+        .with_voice(Arc::new(EngineVoice::new(Arc::new(self.clone()))));
         if let Some(web) = &s.folders.web {
             state = state.with_spa_dir(web.clone());
         }

@@ -4,10 +4,12 @@
  * people who share the server, a private App Toolchest in network mode, and a
  * scripted model. Everything is driven through the web client in Chromium.
  *
- *   node scripts/app-toolchest-e2e.mjs [--app-toolchest DIR] [--no-build] [--headed] [--keep]
+ *   node scripts/app-toolchest-e2e.mjs [--app-toolchest DIR] [--ports] [--no-build] [--headed] [--keep]
  *
  *   --app-toolchest DIR  a checkout with `pnpm install && pnpm build` done
  *                        (default: ../app-toolchest beside this repository)
+ *   --ports              App Toolchest serves each app on a port of this computer's
+ *                        network address, instead of under names of their own
  *   --no-build           use the web client and the server built before
  *   --headed             show the browser
  *   --keep               leave the logs, pictures and data behind
@@ -35,7 +37,7 @@ import {
 } from 'node:fs';
 import { request } from 'node:https';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -47,6 +49,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: options } = parseArgs({
 	options: {
 		'app-toolchest': { type: 'string', default: resolve(REPO, '../app-toolchest') },
+		ports: { type: 'boolean', default: false },
 		'no-build': { type: 'boolean', default: false },
 		headed: { type: 'boolean', default: false },
 		keep: { type: 'boolean', default: false },
@@ -61,8 +64,15 @@ if (options.help) {
 
 const TOOLCHEST = join(resolve(options['app-toolchest']), 'packages/manager');
 const SERVER = join(REPO, 'src-tauri/target/debug/haruspex-server');
-/** Only this script's programs can look it up. `.test` is nobody's (RFC 2606). */
-const HOST = 'toolchest.test';
+/**
+ * A name only this script's programs can look up (`.test` is nobody's, RFC
+ * 2606), or with a port for each app this computer's address, which needs none.
+ */
+const HOST = options.ports
+	? Object.values(networkInterfaces())
+			.flat()
+			.find((a) => a.family === 'IPv4' && !a.internal)?.address
+	: 'toolchest.test';
 const PASSWORD = 'a-long-enough-password';
 const TAG = process.pid.toString(36);
 const APP = `e2e-${TAG}`;
@@ -160,6 +170,7 @@ function filesIn(folder) {
 
 async function preflight() {
 	if (process.platform !== 'linux') throw new Error('This needs Linux.');
+	if (!HOST) throw new Error('--ports needs a network address.');
 	for (const [tool, arg] of [
 		['podman', '--version'],
 		['caddy', 'version'],
@@ -209,6 +220,9 @@ async function startToolchest() {
 			`httpsPort = ${httpsPort}`,
 			`caddyAdmin = "http://127.0.0.1:${caddyAdmin}"`,
 			`portRange = "${first}-${first + 99}"`,
+			...(options.ports
+				? ['appAddresses = "port"', `appPortRange = "${first + 10_000}-${first + 10_099}"`]
+				: []),
 			''
 		].join('\n')
 	);
@@ -345,7 +359,9 @@ async function startHaruspex() {
 async function launch() {
 	const browser = await chromium.launch({
 		headless: !options.headed,
-		args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP *.${HOST} 127.0.0.1`]
+		args: options.ports
+			? []
+			: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP *.${HOST} 127.0.0.1`]
 	});
 	undo.push(() => browser.close());
 	return browser;
@@ -533,13 +549,18 @@ async function main() {
 	const bobsSession = await openSession(bob);
 	await writesAndPushes('hello from bob', 'Bob, it is on the preview.');
 	await bob.say('say hello', 'Bob, it is on the preview.');
-	const at = (app, kind) => {
-		const name = kind === 'live' ? app : `${app}-preview`;
-		return `https://${name}.${HOST}:${toolchest.httpsPort}/hello.txt`;
-	};
+	// The addresses haruspex was told, which are what its people open.
+	const made = await bob.get('deploy_target_get', { sessionId: bobsSession });
+	const origin = (name) =>
+		options.ports
+			? new RegExp(`^https://${HOST}:\\d+/?$`)
+			: new RegExp(`^https://${name}\\.${HOST}:${toolchest.httpsPort}/?$`);
+	check(origin(APP).test(made.liveUrl), `the live site is at ${made.liveUrl}`);
+	check(origin(`${APP}-preview`).test(made.previewUrl), `the preview is at ${made.previewUrl}`);
+	const at = (kind) => new URL('/hello.txt', kind === 'live' ? made.liveUrl : made.previewUrl).href;
 	const shows = (app, kind, words) =>
 		until(`"${words}" on the ${kind} site of ${app}`, async () =>
-			(await toolchest.get(at(app, kind))).text.includes(words)
+			(await toolchest.get(at(kind))).text.includes(words)
 		);
 	await shows(APP, 'preview', 'hello from bob');
 	check(true, 'the preview has what the agent wrote');

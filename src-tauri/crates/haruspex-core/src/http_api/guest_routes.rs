@@ -40,7 +40,7 @@ pub(crate) fn admit(state: &HttpApiState, by: CameBy) -> Response {
 
 fn with_cookie(state: &HttpApiState, guest_id: &str, chat: u32) -> Response {
     let guests = state.auth.guests();
-    let Some(cookie) = guests.set_cookie(guest_id, chat, state.secure_cookies) else {
+    let Some(cookie) = guests.set_cookie(guest_id, chat) else {
         return refusal(GuestRefusal::Off);
     };
     (
@@ -200,7 +200,7 @@ mod tests {
     use axum::http::HeaderValue;
     use serde_json::Value;
 
-    fn state(secure: bool) -> (tempfile::TempDir, HttpApiState) {
+    fn state() -> (tempfile::TempDir, HttpApiState) {
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(InstanceDb::open(&dir.path().join("i.db")).unwrap());
         let cfg = crate::HaruspexCoreConfig::headless(db, dir.path().join("models"));
@@ -209,7 +209,7 @@ mod tests {
         let jobs = Arc::new(crate::jobs::JobRunner::new(core.clone()));
         let auth = crate::http_api::AuthConfig::new();
         auth.add_owner_token("owner-tok");
-        let state = HttpApiState::new(core, chat, jobs, auth).with_secure_cookies(secure);
+        let state = HttpApiState::new(core, chat, jobs, auth);
         (dir, state)
     }
 
@@ -243,7 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_is_admitted_while_guest_chat_is_off() {
-        let (_dir, state) = state(false);
+        let (_dir, state) = state();
         let resp = admit(&state, CameBy::Link);
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         assert!(resp.headers().get(header::SET_COOKIE).is_none());
@@ -251,7 +251,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_admitted_guest_gets_a_cookie_for_its_first_chat() {
-        let (_dir, state) = state(false);
+        let (_dir, state) = state();
         state.auth.guests().set_link(Some("link".into()));
         let resp = admit(&state, CameBy::Link);
         assert_eq!(resp.status(), StatusCode::OK);
@@ -259,7 +259,7 @@ mod tests {
         assert!(cookie.starts_with(&format!("{GUEST_COOKIE}=")), "{cookie}");
         assert!(cookie.contains("HttpOnly"), "{cookie}");
         assert!(cookie.contains("SameSite=Lax"), "{cookie}");
-        assert!(!cookie.contains("Secure"), "{cookie}");
+        assert!(cookie.contains("Secure"), "{cookie}");
         let role = body(resp).await;
         let conv = role["conversation_id"].as_str().unwrap().to_string();
         assert!(conv.ends_with("-0"), "{conv}");
@@ -275,7 +275,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_secure_server_marks_the_cookie_secure() {
-        let (_dir, state) = state(true);
+        let (_dir, state) = state();
         state.auth.guests().set_link(Some("link".into()));
         let cookie = set_cookie(&admit(&state, CameBy::Link));
         assert!(cookie.ends_with("; Secure"), "{cookie}");
@@ -283,7 +283,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_chat_moves_the_cookie_on() {
-        let (_dir, state) = state(false);
+        let (_dir, state) = state();
         state.auth.guests().set_link(Some("link".into()));
         let first = set_cookie(&admit(&state, CameBy::Link));
         let resp = new_chat(State(state.clone()), None, with(&first)).await;
@@ -311,7 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_guest_gives_its_name() {
-        let (_dir, state) = state(false);
+        let (_dir, state) = state();
         state.auth.guests().set_link(Some("link".into()));
         let cookie = set_cookie(&admit(&state, CameBy::Link));
         let resp = set_name(
@@ -329,7 +329,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_guest_has_a_guest_chat() {
-        let (_dir, state) = state(false);
+        let (_dir, state) = state();
         state.auth.guests().set_link(Some("link".into()));
         let mut owner = HeaderMap::new();
         owner.insert(
