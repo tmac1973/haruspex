@@ -7,7 +7,7 @@ description: Connect Haruspex to App Toolchest, your own server for the web apps
 
 [App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, for what you publish. The Code tab's agent can see your apps, logs and previews, and your projects can deploy there.
 
-It can be on this computer or another, at a name, or an IP address if it gives each app a port. Haruspex uses one at a time.
+It can be on this computer or another, at a name or an IP address. Haruspex uses one at a time.
 
 ## Connect it
 
@@ -74,7 +74,7 @@ If the server moves, disconnect, connect to the new address, then **Reconnect** 
 
 ## Sign in again or disconnect
 
-Signing in again can leave an older connection on App Toolchest's **Connections** page. Removing it revokes its git tokens, so **Reconnect** the projects that used them.
+Signing in again can leave an old connection on App Toolchest's **Connections** page. Removing it revokes its git tokens, so **Reconnect** the projects that used them.
 
 **Disconnect** ends the sign-in and removes the server from Haruspex. Your apps stay, and so do its git tokens until you remove its entry on the **Connections** page.
 
