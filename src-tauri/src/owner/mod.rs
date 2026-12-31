@@ -170,8 +170,7 @@ impl OwnerHost for AppOwnerHost {
         }))
         .with_voice(Arc::new(voice::EngineVoice::new(Arc::new(
             host_rpc::AppEnv(app.clone()),
-        ))))
-        .with_secure_cookies(true);
+        ))));
         if let Some(spa) = unified_spa(app) {
             state = state.with_spa_assets(spa);
         }

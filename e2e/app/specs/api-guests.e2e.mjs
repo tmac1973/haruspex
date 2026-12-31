@@ -14,7 +14,7 @@ const LINK = `e2e-guest-link-${Date.now()}`;
 /** A guest's browser: the link traded for its cookie. */
 async function join(token = LINK) {
 	const res = await api.post('/api/v1/auth/session', { token }, { as: 'none' });
-	return { res, cookie: cookieFrom(res, 'haruspex_guest') };
+	return { res, cookie: cookieFrom(res, '__Host-haruspex_guest') };
 }
 
 before(async () => {
@@ -33,8 +33,8 @@ describe('guest chat', () => {
 		const { res, cookie } = await join();
 		expect(res.status).toBe(200);
 		expect(cookie).toBeTruthy();
-		expect(cookieFrom(res, 'haruspex_session')).toBeNull();
-		const line = setCookieLine(res, 'haruspex_guest');
+		expect(cookieFrom(res, '__Host-haruspex_session')).toBeNull();
+		const line = setCookieLine(res, '__Host-haruspex_guest');
 		expect(line).toContain('SameSite=Lax');
 		expect(line).toContain('Max-Age=2592000');
 		expect(res.json.role).toBe('guest');
@@ -105,7 +105,7 @@ describe('guest chat', () => {
 		const next = await api.post('/api/v1/guest/new-chat', {}, { as: cookie });
 		expect(next.status).toBe(200);
 		expect(next.json.conversation_id).toMatch(/-1$/);
-		const nextCookie = cookieFrom(next, 'haruspex_guest');
+		const nextCookie = cookieFrom(next, '__Host-haruspex_guest');
 		expect((await api.get('/api/v1/session', { as: nextCookie })).json.conversation_id).toBe(
 			next.json.conversation_id
 		);

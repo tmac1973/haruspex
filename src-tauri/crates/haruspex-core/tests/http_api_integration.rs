@@ -418,14 +418,17 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         .to_str()
         .unwrap()
         .to_string();
-    assert!(owner_cookie.contains("haruspex_session=owner-tok-123"));
+    assert!(owner_cookie.contains("__Host-haruspex_session=owner-tok-123"));
     assert!(owner_cookie.contains("HttpOnly"));
     assert!(owner_cookie.contains("SameSite=Strict"));
 
     // 2. Owner cookie WITHOUT X-Haruspex header is rejected (CSRF defence).
     let missing_csrf = client
         .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .json(&json!({}))
         .send()
         .await
@@ -435,7 +438,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     // Owner calls /api/v1/rpc/home_snapshot (with X-Haruspex: 1) and /api/v1/media/images/owner-img via cookie.
     let home_rpc = client
         .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({}))
         .send()
@@ -444,7 +450,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     assert_eq!(home_rpc.status(), StatusCode::OK);
     let owner_img = client
         .get(format!("{api_url}/api/v1/media/images/owner-img"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .send()
         .await
         .unwrap();
@@ -460,7 +469,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     // A notebook's files, which a browser's notebook pictures and Save a copy read.
     let nb_file = client
         .get(format!("{api_url}/api/v1/media/notebook-files/nb-file"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .send()
         .await
         .unwrap();
@@ -470,7 +482,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     // 3. Guest cookie can read own conversation + own image, but gets 403 on owner RPCs & owner image.
     let guest_conv = client
         .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({ "id": "guest-conv" }))
         .send()
@@ -480,7 +495,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let guest_other = client
         .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({ "id": "owner-conv" }))
         .send()
@@ -490,7 +508,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let guest_settings = client
         .post(format!("{api_url}/api/v1/rpc/settings_get_all"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({}))
         .send()
@@ -500,7 +521,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let guest_own_img = client
         .get(format!("{api_url}/api/v1/media/images/guest-img"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .send()
         .await
         .unwrap();
@@ -508,14 +532,20 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let guest_owner_img = client
         .get(format!("{api_url}/api/v1/media/images/owner-img"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .send()
         .await
         .unwrap();
     assert_eq!(guest_owner_img.status(), StatusCode::FORBIDDEN);
     let guest_nb_file = client
         .get(format!("{api_url}/api/v1/media/notebook-files/nb-file"))
-        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=guest-tok-456",
+        )
         .send()
         .await
         .unwrap();
@@ -573,7 +603,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     for sec in ["owner_tls", "owner_clients"] {
         let get_sec = client
             .post(format!("{api_url}/api/v1/rpc/settings_get_section"))
-            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header(
+                reqwest::header::COOKIE,
+                "__Host-haruspex_session=owner-tok-123",
+            )
             .header("X-Haruspex", "1")
             .json(&json!({ "section": sec }))
             .send()
@@ -583,7 +616,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
         let put_sec = client
             .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
-            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header(
+                reqwest::header::COOKIE,
+                "__Host-haruspex_session=owner-tok-123",
+            )
             .header("X-Haruspex", "1")
             .json(&json!({ "section": sec, "value": {} }))
             .send()
@@ -631,7 +667,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     ] {
         let denied = client
             .post(format!("{api_url}/api/v1/rpc/{cmd}"))
-            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header(
+                reqwest::header::COOKIE,
+                "__Host-haruspex_session=owner-tok-123",
+            )
             .header("X-Haruspex", "1")
             .json(&body)
             .send()
@@ -658,7 +697,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     // 8. Owner RPCs across notebooks, jobs, and code dispatch cleanly.
     let nb_create = client
         .post(format!("{api_url}/api/v1/rpc/notebook_create"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({ "title": "HTTP Test NB", "tags": ["audit"] }))
         .send()
@@ -667,7 +709,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
     assert_eq!(nb_create.status(), StatusCode::OK);
     let nb_list = client
         .post(format!("{api_url}/api/v1/rpc/notebook_list"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({}))
         .send()
@@ -678,7 +723,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let jobs_list = client
         .post(format!("{api_url}/api/v1/rpc/db_list_jobs"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({}))
         .send()
@@ -688,7 +736,10 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
 
     let code_list = client
         .post(format!("{api_url}/api/v1/rpc/code_session_list"))
-        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header(
+            reqwest::header::COOKIE,
+            "__Host-haruspex_session=owner-tok-123",
+        )
         .header("X-Haruspex", "1")
         .json(&json!({}))
         .send()
@@ -1081,12 +1132,12 @@ async fn guest_chat_link_cookie_chats_names_and_limits() {
     // The link: a lax, month-long guest cookie and a guest's role.
     let joined = session(json!({ "token": "guest-link-tok" })).await.unwrap();
     assert_eq!(joined.status(), StatusCode::OK);
-    let set = set_cookie(&joined, "haruspex_guest").expect("guest cookie");
+    let set = set_cookie(&joined, "__Host-haruspex_guest").expect("guest cookie");
     assert!(
         set.contains("SameSite=Lax") && set.contains("Max-Age=2592000"),
         "{set}"
     );
-    assert!(set_cookie(&joined, "haruspex_session").is_none());
+    assert!(set_cookie(&joined, "__Host-haruspex_session").is_none());
     let role: Value = joined.json().await.unwrap();
     assert_eq!(role["role"], "guest");
     let conv = role["conversation_id"].as_str().unwrap().to_string();
@@ -1166,7 +1217,7 @@ async fn guest_chat_link_cookie_chats_names_and_limits() {
         .await
         .unwrap();
     assert_eq!(next.status(), StatusCode::OK);
-    let next_cookie = cookie_pair(&set_cookie(&next, "haruspex_guest").unwrap());
+    let next_cookie = cookie_pair(&set_cookie(&next, "__Host-haruspex_guest").unwrap());
     let next_role: Value = next.json().await.unwrap();
     let next_conv = next_role["conversation_id"].as_str().unwrap();
     assert!(
@@ -1213,7 +1264,7 @@ async fn guest_chat_lets_a_trusted_address_in_without_the_link_up_to_eight() {
     for _ in 0..haruspex_core::http_api::guests::MAX_GUESTS {
         let joined = ask().await.unwrap();
         assert_eq!(joined.status(), StatusCode::OK);
-        assert!(set_cookie(&joined, "haruspex_guest").is_some());
+        assert!(set_cookie(&joined, "__Host-haruspex_guest").is_some());
     }
     assert_eq!(
         ask().await.unwrap().status(),
@@ -1245,7 +1296,7 @@ async fn speak_reads_an_answer_aloud_for_a_guest() {
         .send()
         .await
         .unwrap();
-    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let cookie = cookie_pair(&set_cookie(&joined, "__Host-haruspex_guest").unwrap());
     let speak = |body: Value, cookie: Option<&str>| {
         let mut req = client
             .post(format!("{api_url}/api/v1/speak"))
@@ -1332,7 +1383,7 @@ async fn owners_stay_local_while_guest_chat_opens_the_port() {
         .await
         .unwrap();
     assert_eq!(joined.status(), StatusCode::OK);
-    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let cookie = cookie_pair(&set_cookie(&joined, "__Host-haruspex_guest").unwrap());
     let guest = client
         .get(format!("{api_url}/api/v1/session"))
         .header("Cookie", cookie)
@@ -1373,7 +1424,7 @@ async fn a_trusted_owner_who_opens_the_guest_link_stays_the_owner() {
         .send()
         .await
         .unwrap();
-    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let cookie = cookie_pair(&set_cookie(&joined, "__Host-haruspex_guest").unwrap());
     let role = || async {
         client
             .get(format!("{api_url}/api/v1/session"))
@@ -1618,11 +1669,11 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
 
     let wrong = login("ann", "wrong").await.unwrap();
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
-    assert!(set_cookie(&wrong, "haruspex_session").is_none());
+    assert!(set_cookie(&wrong, "__Host-haruspex_session").is_none());
 
     let ok = login("ann", "long enough").await.unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
-    let set = set_cookie(&ok, "haruspex_session").unwrap();
+    let set = set_cookie(&ok, "__Host-haruspex_session").unwrap();
     assert!(set.contains("Max-Age=2592000"), "{set}");
     assert!(
         set.contains("HttpOnly") && set.contains("SameSite=Strict"),
@@ -1641,7 +1692,7 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
         .await
         .unwrap();
     assert_eq!(again.status(), StatusCode::OK);
-    assert!(set_cookie(&again, "haruspex_session")
+    assert!(set_cookie(&again, "__Host-haruspex_session")
         .unwrap()
         .contains("Max-Age=2592000"));
 
@@ -1664,7 +1715,7 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
         .unwrap();
     assert_eq!(gone.status(), StatusCode::UNAUTHORIZED);
     // The dead cookie goes, so the page's next calls don't bring it.
-    assert!(set_cookie(&gone, "haruspex_session")
+    assert!(set_cookie(&gone, "__Host-haruspex_session")
         .unwrap()
         .contains("Max-Age=0"));
     // A page bringing it again and again isn't locked out of signing in.
@@ -1752,12 +1803,12 @@ async fn signing_out_removes_every_cookie_that_lets_a_browser_in() {
     let (_dir, api_url, _core, _auth) = spawn_api_node(&llm_url).await;
     let out = reqwest::Client::new()
         .post(format!("{api_url}/api/v1/auth/logout"))
-        .header("Cookie", "haruspex_session=owner-tok-123")
+        .header("Cookie", "__Host-haruspex_session=owner-tok-123")
         .send()
         .await
         .unwrap();
     assert_eq!(out.status(), StatusCode::OK);
-    for name in ["haruspex_session", "haruspex_guest"] {
+    for name in ["__Host-haruspex_session", "__Host-haruspex_guest"] {
         let set = set_cookie(&out, name).unwrap_or_else(|| panic!("{name} stays"));
         assert!(set.contains("Max-Age=0"), "{set}");
     }

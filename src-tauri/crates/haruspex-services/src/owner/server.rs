@@ -55,7 +55,7 @@ const THROTTLE_FAILURES: u32 = 10;
 const THROTTLE_WINDOW: Duration = Duration::from_secs(60);
 
 /// The web client's cookie: a device token, set by `/api/v1/pair`.
-pub const OWNER_COOKIE: &str = "haruspex_owner";
+pub const OWNER_COOKIE: &str = "__Host-haruspex_owner";
 use haruspex_core::access::AccessWatch;
 use haruspex_core::http_api::auth::{CSRF_HEADER, SESSION_COOKIE};
 
@@ -2486,8 +2486,8 @@ mod tests {
     #[tokio::test]
     async fn a_page_signed_in_through_core_reaches_the_owner_routes() {
         // The page redeems its pairing link at core's `/api/v1/auth/session`
-        // and holds `haruspex_session`; the window's prompts (`/api/v1/op`,
-        // `/api/v1/op/events`) must take it as they take `haruspex_owner`.
+        // and holds `__Host-haruspex_session`; the window's prompts (`/api/v1/op`,
+        // `/api/v1/op/events`) must take it as they take `__Host-haruspex_owner`.
         let h = serve().await;
         let token = h.token(&Scope::ALL);
         let op = |cookie: String| {
@@ -2732,7 +2732,7 @@ mod tests {
             .http
             .post(format!("{}/api/v1/op", h.base))
             .header("X-Haruspex", "1")
-            .header("Cookie", format!("haruspex_session={bob_login}"))
+            .header("Cookie", format!("__Host-haruspex_session={bob_login}"))
             .json(&json!({ "type": "session.send", "id": "s", "text": "hi" }))
             .send()
             .await

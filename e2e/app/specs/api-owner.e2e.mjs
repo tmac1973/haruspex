@@ -36,7 +36,7 @@ describe('who gets in', () => {
 			{ as: 'none', headers: { 'X-Haruspex': '1' } }
 		);
 		expect(traded.status).toBe(200);
-		const cookie = cookieFrom(traded, 'haruspex_session');
+		const cookie = cookieFrom(traded, '__Host-haruspex_session');
 		expect(cookie).toBeTruthy();
 		expect((await api.get('/api/v1/session', { as: cookie })).status).toBe(200);
 		expect((await api.rpc('db_list_conversations', {}, { as: cookie, csrf: false })).status).toBe(

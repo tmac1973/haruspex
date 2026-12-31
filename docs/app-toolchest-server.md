@@ -30,9 +30,11 @@ mode it has a name on your network and serves HTTPS. Follow
 until you can open its address in a browser on another computer. Three things
 from that page matter most here:
 
-- **The name covers everything under it.** Each app gets a name of its own,
-  such as `shop.toolchest.home.arpa`, so your DNS needs a wildcard entry. An
-  ordinary host entry gives you App Toolchest without its apps.
+- **How apps are addressed.** By default each app gets a name of its own, such
+  as `shop.toolchest.home.arpa`, so your DNS needs a wildcard entry. An
+  ordinary host entry gives you App Toolchest without its apps. If you can't
+  add one, install it with `--ports --network auto`: each app is then served on
+  a port of one address, and no DNS setup is needed.
 - **The certificate.** App Toolchest signs its own unless you give it one.
   Every device that opens an app has to trust it once.
 - **The fingerprint.** The installer prints it at the end. You compare it in
@@ -88,6 +90,19 @@ to test them, and what to do under rootless Podman.
 Installed from the tarball, haruspex-server uses the computer's own DNS, so
 there is nothing to set up. The `curl` command above tells you whether the
 name works.
+
+### When App Toolchest serves each app on a port
+
+Its address may then be an IP address or a `.local` name.
+
+- **An IP address** works from a container on another machine as it is. On the
+  same machine under rootless Podman, `install-container.sh` gives the container
+  an internal address of its own, without which it can't reach the host's.
+- **A `.local` name** works in a container only on the same machine, where the
+  script adds the host entry. A container can't look up `.local` names on the
+  network: from another machine, use the IP address or a name your router knows.
+- **The address can change** unless the router reserves it. Connect again if it
+  does.
 
 ## 3. Connect them
 

@@ -591,7 +591,7 @@ impl AuthConfig {
         None
     }
 
-    /// Extract Bearer token (or `haruspex_session=` cookie) from HTTP headers.
+    /// Extract Bearer token (or [`SESSION_COOKIE`]) from HTTP headers.
     pub fn authenticate_headers(&self, headers: &HeaderMap) -> Result<Role, StatusCode> {
         self.authenticate_request(headers, None)
     }
@@ -683,7 +683,11 @@ impl AuthConfig {
         }
         if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
             for part in cookie_hdr.split(';') {
-                if let Some(val) = part.trim().strip_prefix("haruspex_session=") {
+                if let Some(val) = part
+                    .trim()
+                    .strip_prefix(SESSION_COOKIE)
+                    .and_then(|v| v.strip_prefix('='))
+                {
                     if let Some(role) = self.token_role(val.trim(), in_use) {
                         if !has_csrf_header {
                             return Err(StatusCode::FORBIDDEN);
@@ -774,15 +778,16 @@ pub fn brings_credential(headers: &HeaderMap) -> bool {
 
 /// The cookie a browser signed in through `/api/v1/auth/session` holds: a
 /// device's token, so the owner API's own routes take it too.
-pub const SESSION_COOKIE: &str = "haruspex_session";
+///
+/// The `__Host-` prefix: browsers take such a cookie only over HTTPS, for one
+/// host and every path. Other programs on the same host name, on other ports,
+/// share its cookies, and without the prefix one could put its own in the way
+/// on a narrower path.
+pub const SESSION_COOKIE: &str = "__Host-haruspex_session";
 
 /// Format the `Set-Cookie` header value for an authenticated session.
-pub fn build_session_cookie(token: &str, secure: bool) -> String {
-    if secure {
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
-    } else {
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/")
-    }
+pub fn build_session_cookie(token: &str) -> String {
+    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
 }
 
 /// How long a password sign-in lasts after its last use: 30 days. The
@@ -799,19 +804,19 @@ pub const LOGIN_TOKEN_PREFIX: &str = "hsu_";
 /// The `Set-Cookie` value that keeps an owner's browser signed in after it
 /// closes: as long as a password sign-in lasts on the server, or a device's
 /// [`DEVICE_COOKIE_SECS`].
-pub fn build_owner_cookie(token: &str, secure: bool) -> String {
+pub fn build_owner_cookie(token: &str) -> String {
     let max_age = if token.starts_with(LOGIN_TOKEN_PREFIX) {
         LOGIN_LIFETIME_SECS
     } else {
         DEVICE_COOKIE_SECS
     };
-    build_login_cookie(token, secure, max_age)
+    build_login_cookie(token, max_age)
 }
 
 /// The `Set-Cookie` value for a session that lasts `max_age` seconds in the
 /// browser.
-pub fn build_login_cookie(token: &str, secure: bool, max_age: i64) -> String {
-    format!("{}; Max-Age={max_age}", build_session_cookie(token, secure))
+pub fn build_login_cookie(token: &str, max_age: i64) -> String {
+    format!("{}; Max-Age={max_age}", build_session_cookie(token))
 }
 
 /// A request's session cookie, if it has one.
@@ -826,13 +831,9 @@ pub fn session_cookie(headers: &HeaderMap) -> Option<String> {
         .map(|(_, v)| v.trim().to_string())
 }
 
-/// Format the `Set-Cookie` header value that clears `haruspex_session`.
-pub fn build_clear_session_cookie(secure: bool) -> String {
-    if secure {
-        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure".to_string()
-    } else {
-        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_string()
-    }
+/// Format the `Set-Cookie` header value that clears [`SESSION_COOKIE`].
+pub fn build_clear_session_cookie() -> String {
+    build_login_cookie("", 0)
 }
 
 #[cfg(test)]
@@ -881,7 +882,10 @@ mod tests {
             let h = if i % 2 == 0 {
                 with(header::AUTHORIZATION, &format!("Bearer hsx_guess{i}"))
             } else {
-                with(header::COOKIE, &format!("haruspex_session=hsx_guess{i}"))
+                with(
+                    header::COOKIE,
+                    &format!("__Host-haruspex_session=hsx_guess{i}"),
+                )
             };
             let _ = auth.authenticate_request(&h, ip);
         }
@@ -896,7 +900,7 @@ mod tests {
         // page load brings it.
         let stale = with(
             header::COOKIE,
-            "theme=dark; haruspex_session=hsx_from_elsewhere",
+            "theme=dark; __Host-haruspex_session=hsx_from_elsewhere",
         );
         for _ in 0..THROTTLE_MAX_FAILURES * 3 {
             let _ = auth.authenticate_request(&stale, ip);
@@ -928,8 +932,8 @@ mod tests {
         let uses = Arc::new(Uses::default());
         auth.set_token_validator(Some(uses.clone()));
         let ip = Some(IpAddr::from([192, 168, 1, 9]));
-        let good = with(header::COOKIE, "haruspex_session=good");
-        let bad = with(header::COOKIE, "haruspex_session=bad");
+        let good = with(header::COOKIE, "__Host-haruspex_session=good");
+        let bad = with(header::COOKIE, "__Host-haruspex_session=bad");
         // Another browser at the address guesses itself out.
         for _ in 0..THROTTLE_MAX_FAILURES {
             auth.record_auth_failure(ip);
@@ -946,6 +950,28 @@ mod tests {
         assert!(auth.still_allowed(&good, here).is_some());
     }
 
+    /// Another program on this host name, on another port, shares its cookies.
+    /// It can write one under our old name, or for a narrower path, but not one
+    /// with the `__Host-` prefix.
+    #[test]
+    fn a_cookie_without_the_prefix_signs_nobody_in() {
+        let auth = AuthConfig::new();
+        auth.add_owner_token("good");
+        let mut planted = with(header::COOKIE, "haruspex_session=good; haruspex_guest=x");
+        planted.insert(CSRF_HEADER, "1".parse().unwrap());
+        assert_eq!(
+            auth.authenticate_headers(&planted),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert!(!brings_credential(&planted));
+        assert_eq!(session_cookie(&planted), None);
+        for cookie in [build_session_cookie("t"), build_clear_session_cookie()] {
+            assert!(cookie.starts_with("__Host-haruspex_session="), "{cookie}");
+            assert!(cookie.contains("; Path=/") && cookie.contains("; Secure"));
+            assert!(!cookie.contains("Domain"), "{cookie}");
+        }
+    }
+
     #[test]
     fn a_credential_is_a_bearer_or_an_owner_or_guest_cookie() {
         assert!(!brings_credential(&HeaderMap::new()));
@@ -953,8 +979,11 @@ mod tests {
         assert!(brings_credential(&with(header::AUTHORIZATION, "Bearer x")));
         assert!(brings_credential(&with(
             header::COOKIE,
-            "a=1; haruspex_session=x"
+            "a=1; __Host-haruspex_session=x"
         )));
-        assert!(brings_credential(&with(header::COOKIE, "haruspex_guest=x")));
+        assert!(brings_credential(&with(
+            header::COOKIE,
+            "__Host-haruspex_guest=x"
+        )));
     }
 }

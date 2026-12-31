@@ -2,7 +2,7 @@
  * The Remote control API (`POST /api/v1/op`), as the model eval uses it.
  *
  * The app's certificate is its own, so this trusts it for a loopback address
- * only. Another computer needs `--cookie` (a paired device's `haruspex_owner`
+ * only. Another computer needs `--cookie` (a paired device's `__Host-haruspex_owner`
  * cookie) and `--ca` (the app's certificate, which `npm run drive -- status`
  * names as `apiCa`).
  */
@@ -27,7 +27,7 @@ export function apiClient({ base = 'https://localhost:8788', cookie, ca } = {}) 
 						'Content-Type': 'application/json',
 						'X-Haruspex': '1',
 						Origin: url.origin,
-						...(cookie ? { Cookie: `haruspex_owner=${cookie}` } : {})
+						...(cookie ? { Cookie: `__Host-haruspex_owner=${cookie}` } : {})
 					}
 				},
 				(res) => {

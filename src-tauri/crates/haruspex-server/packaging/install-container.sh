@@ -241,6 +241,22 @@ fi
 # Where the container finds the host: rewritten below when it doesn't.
 gateway=host-gateway
 
+# An App Toolchest with a port for each app may be known by an IP address, and
+# a host entry means nothing for one. Elsewhere on the network that works by
+# itself. This computer's own address doesn't under rootless Podman, which gives
+# the container that very address: there it gets another.
+toolchest_name="$toolchest_host" own_network=""
+case "$toolchest_host" in
+*[!0-9.]*) ;;
+?*)
+    toolchest_name=""
+    if [ "$engine" = podman ] && [ "$(id -u)" != 0 ] &&
+        ip -4 -o addr show 2>/dev/null | grep -qF " inet $toolchest_host/"; then
+        own_network="pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2"
+    fi
+    ;;
+esac
+
 # The groups that own the GPU's device files, as this computer numbers them.
 render_gid="" video_gid=""
 if [ "$gpu" = dri ]; then
@@ -280,11 +296,17 @@ services:
     # The certificate covers this name.
     hostname: \${HARUSPEX_HOSTNAME:?set HARUSPEX_HOSTNAME in .env to this computer's name}
 EOF
-    if [ -n "$toolchest_host" ]; then
+    if [ -n "$toolchest_name" ]; then
         cat <<EOF
     # App Toolchest, which runs on the host.
     extra_hosts:
-      - '$toolchest_host:$gateway'
+      - '$toolchest_name:$gateway'
+EOF
+    fi
+    if [ -n "$own_network" ]; then
+        cat <<EOF
+    # An address of its own, so that the host's leads to App Toolchest.
+    network_mode: '$own_network'
 EOF
     fi
     cat <<EOF
@@ -490,6 +512,10 @@ if [ -n "$toolchest_host" ]; then
         warn "the container can't reach App Toolchest at $app_toolchest. Check that it runs and that" \
             "this computer's firewall lets containers in; see docs/server.md" \
             "(\"App Toolchest on the same computer\")."
+        case "$toolchest_host" in
+        *.local) warn "A container can't look up .local names on other computers: if App Toolchest" \
+            "runs on another one, use its IP address or a name your router knows." ;;
+        esac
     fi
 fi
 # Commands and the git of people who aren't admins run in the sandbox.

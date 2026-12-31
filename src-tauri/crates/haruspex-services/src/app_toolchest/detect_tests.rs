@@ -138,7 +138,7 @@ fn an_ip_address_gets_the_hint_to_use_the_name() {
         No::Other(said) => said,
         no => panic!("{no:?}"),
     };
-    assert!(said("http://192.168.1.20:8080").ends_with("instead of its IP address."));
+    assert!(said("http://192.168.1.20:8080").ends_with("App Toolchest was set up with."));
     for at in ["http://hub.lan:8080", "http://127.0.0.1:8080"] {
         assert!(said(at).ends_with("is not App Toolchest."), "{at}");
     }

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -66,6 +66,32 @@ test('App Toolchest on this computer is found on the host under its own name', (
 	for (const bad of ['http://localhost:8080', "https://a'b"])
 		assert.throws(() => written('--app-toolchest', bad));
 });
+
+test('an App Toolchest at an IP address gets no host entry', () => {
+	// Another computer's: the container gets there by itself.
+	const { compose } = written(
+		...['--engine', 'podman', '--gpu', 'none'],
+		...['--app-toolchest', 'https://192.0.2.10:8443']
+	);
+	assert.doesNotMatch(compose, /extra_hosts|network_mode/);
+});
+
+const own = Object.values(networkInterfaces())
+	.flat()
+	.find((a) => a.family === 'IPv4' && !a.internal)?.address;
+
+test(
+	"under rootless Podman, this computer's own address needs another one for the container",
+	{ skip: !own || process.getuid() === 0 },
+	() => {
+		const at = (engine) =>
+			written('--engine', engine, '--gpu', 'none', '--app-toolchest', `https://${own}:8443`)
+				.compose;
+		assert.match(at('podman'), /network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2'/);
+		assert.doesNotMatch(at('podman'), /extra_hosts/);
+		assert.doesNotMatch(at('docker'), /extra_hosts|network_mode/);
+	}
+);
 
 test('its AppArmor profile is the repository one', () => {
 	const text = readFileSync(script, 'utf8');

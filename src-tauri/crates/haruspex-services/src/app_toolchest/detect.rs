@@ -328,9 +328,10 @@ fn away(base: &Url) -> No {
 
 fn not_it(base: &Url) -> No {
     let host = base.host_str().unwrap_or_default();
-    // It answers to its name alone.
+    // It answers to the one address it was set up with: a name, or with a port
+    // for each app, maybe an IP address.
     let hint = match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
-        Ok(ip) if !ip.is_loopback() => " Enter its name instead of its IP address.",
+        Ok(ip) if !ip.is_loopback() => " Enter the address App Toolchest was set up with.",
         _ => "",
     };
     No::Other(format!(
