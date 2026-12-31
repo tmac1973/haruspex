@@ -31,6 +31,7 @@ import {
 	summarizeTurns,
 	summaryMaxTokens
 } from '#lib/code/compaction.ts';
+import type { CodeCompaction } from '#lib/code/session.ts';
 import { estimateMessagesTokens, resetTokenCalibration } from '#lib/agent/contextBudget.ts';
 
 const user = (content: string): ChatMessage => ({ role: 'user', content });
@@ -328,5 +329,61 @@ describe('the changes a compaction keeps (#1116)', () => {
 		expect(sent).not.toContain('git commit');
 		expect(second!.summary).toMatch(/^Second summary\./);
 		expect(second!.summary).toContain('- run_command: git commit -am docs');
+	});
+});
+
+describe('the to-do list a compaction keeps', () => {
+	const compact = (messages: ChatMessage[], compaction: CodeCompaction | null = null) =>
+		compactCodeThread({ messages, compaction, backend: null, contextSize: 32768 });
+	const list = (status: string) => [
+		call(
+			`t-${status}`,
+			'todo_write',
+			JSON.stringify({
+				todos: [
+					{ content: 'Read it', status: 'completed' },
+					{ content: 'Fix it', status }
+				]
+			})
+		),
+		result(`t-${status}`)
+	];
+	const KEPT = 'in those turns:\n- [done] Read it\n- [in progress] Fix it';
+
+	beforeEach(() => mocks.chatCompletion.mockReset().mockResolvedValue({ content: 'Summary.' }));
+
+	it('is the newest one, carried forward until its work is done', async () => {
+		const messages = thread(30);
+		messages.splice(1, 0, ...list('in_progress'));
+		messages.splice(
+			6,
+			0,
+			call('w', 'run_command', '{"command":"git commit -am docs"}'),
+			result('w')
+		);
+		const first = await compact(messages);
+		expect(first!.summary).toMatch(/^Summary\.\n\nYour to-do list/);
+		expect(first!.summary).toContain(`${KEPT}\n\nChanges you made`);
+
+		// No list since: the same one again, once, and not for the model to rewrite.
+		const more = [...messages, ...thread(30)];
+		mocks.chatCompletion.mockClear();
+		const second = await compact(more, first);
+		expect(String(mocks.chatCompletion.mock.calls[0][0].messages[1].content)).not.toContain(
+			'[in progress] Fix it'
+		);
+		expect(second!.summary.split(KEPT)).toHaveLength(2);
+		expect(second!.summary).toContain('- run_command: git commit -am docs');
+
+		more.splice(second!.at + 1, 0, ...list('completed'));
+		const third = await compact([...more, ...thread(30)], second);
+		expect(third!.summary).not.toContain('to-do list');
+	});
+
+	it('is left out when the turns kept whole have a newer one', async () => {
+		const messages = thread(30);
+		messages.splice(1, 0, ...list('in_progress'));
+		messages.splice(messages.length - 1, 0, ...list('pending'));
+		expect((await compact(messages))!.summary).toBe('Summary.');
 	});
 });

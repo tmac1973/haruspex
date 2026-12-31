@@ -1,7 +1,8 @@
 //! `draw_texture` on whole turns: a Code session has it, and its line in the
 //! prompt, while its Textures helper is on; the Shell has it with Full access
 //! whatever that switch says. `make_asset` is offered by the same rules, by its
-//! own helper, on a host that has it.
+//! own helper, on a host that has it. `todo_write` has a helper of its own too,
+//! in Code only, and a read-only session keeps it.
 
 mod common;
 
@@ -24,6 +25,7 @@ use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
 const LINE: &str = "- draw_texture — draw a tiling texture";
 const ASSET_LINE: &str = "- make_asset — make a sprite";
+const TODO_LINE: &str = "- todo_write — keep a list";
 
 /// A host with an image model: it has `make_asset`.
 struct Artist;
@@ -95,6 +97,7 @@ struct Ran {
     prompt: String,
     offered: bool,
     offered_asset: bool,
+    offered_todo: bool,
     /// The names of the files in `tiles/` afterwards.
     drew: Vec<String>,
 }
@@ -217,6 +220,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
         prompt: first["messages"][0]["content"].as_str().unwrap().into(),
         offered: offers("draw_texture"),
         offered_asset: offers("make_asset"),
+        offered_todo: offers("todo_write"),
         drew,
     }
 }
@@ -252,12 +256,14 @@ async fn a_read_only_session_is_not_offered_it() {
     let ran = run(Tab::Code(None, true), None).await;
     assert!(!ran.offered && !ran.prompt.contains(LINE) && ran.drew.is_empty());
     assert!(!ran.offered_asset && !ran.prompt.contains(ASSET_LINE));
+    // The to-do list writes no file.
+    assert!(ran.offered_todo && ran.prompt.contains(TODO_LINE));
 }
 
 #[tokio::test]
 async fn the_shell_has_it_with_full_access_whatever_codes_switch_says() {
     let full = run(Tab::Shell(true), Some(false)).await;
-    assert!(full.offered && full.offered_asset);
+    assert!(full.offered && full.offered_asset && !full.offered_todo);
     assert_eq!(full.drew, ["gravel.png", "gravel_1.png"]);
     let read_only = run(Tab::Shell(false), None).await;
     assert!(!read_only.offered && !read_only.offered_asset && read_only.drew.is_empty());
@@ -276,5 +282,21 @@ async fn a_code_session_makes_sprites_unless_it_switched_them_off() {
         let ran = run(Tab::Code(helpers, false), None).await;
         assert_eq!(ran.offered_asset, on, "{helpers:?}");
         assert_eq!(ran.prompt.contains(ASSET_LINE), on, "{helpers:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_code_session_keeps_a_to_do_list_unless_it_switched_it_off() {
+    let cases = [
+        (None, true),
+        (Some(r#"["-todos"]"#), false),
+        (Some(r#"["todos"]"#), true),
+        // A list from before the helper existed follows Settings.
+        (Some(r#"["preview"]"#), true),
+    ];
+    for (helpers, on) in cases {
+        let ran = run(Tab::Code(helpers, false), None).await;
+        assert_eq!(ran.offered_todo, on, "{helpers:?}");
+        assert_eq!(ran.prompt.contains(TODO_LINE), on, "{helpers:?}");
     }
 }

@@ -5,7 +5,7 @@ description: Coding sessions in a project folder — starting one, diffs and com
 
 # Code tab
 
-The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there. Its file tools stay there (and in a scratch folder) unless you pick **Files: anywhere**. It can move files it made in the session, or trash them, unless you've changed them. For Windows (a Windows folder or WSL), see the `code-windows` page.
+The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there. Its file tools stay there (and in a scratch folder) unless you pick **Files: anywhere**. It can move files it made in the session, or trash them, unless you've changed them. For Windows and WSL, see `code-windows`.
 
 ## Start a session
 
@@ -20,13 +20,14 @@ The camera button attaches the screen, a window or a region to your next message
 
 ## Look things up on the web
 
-The agent searches the web and reads pages as Chat does; see the `search-and-network` page. To test your web app, see the `mcp-servers` page.
+The agent searches the web and reads pages as Chat does (see `search-and-network`). To test your web app, see `mcp-servers`.
 
 ## Read what the agent did
 
 - **Edits** show as a diff with line numbers; past 40 lines **Show all … lines** opens it. Unlike Chat, rewrites don't ask first. A second whole rewrite in one turn needs a command or an edit first.
 - **Commands** show as a card: command, exit code, time, output (last 20 lines until **Show all**); a denied one says **not run**. **Open in Shell** types it in a new Shell tab.
 - Searches and reads show as steps.
+- Long work has a **to-do list** above the message box: see `to-do-list`.
 - **Reasoning** sits above its step, collapsed (live: **Thinking…**); what the agent **says** before a step is above it in grey.
 - A call being written shows as **Writing**, **Editing** or **Preparing command…**.
 - **File names** in the folder (`src/app.ts:42`) open in an editor window; **Preview** beside an `.html` file shows it (see `web-preview`).
@@ -56,11 +57,11 @@ The header above the conversation holds:
 - the **folder** — click to open it in a file manager, or in a browser to see and download its files (see `remote-control`);
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
 - its app, or **Deploy…**; see `app-toolchest`;
-- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. Picking a model never starts it;
+- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see `saved-servers`) or **OpenRouter (cloud)**, then **Save**. Picking a model never starts it;
 - **Effort** — how hard the model thinks;
 - **Files** — **folder only** or **anywhere** (default: Settings → Code);
-- **Extras** — the session's helpers; see the `helpers` page;
-- the **AGENTS.md** badge when the repo's instructions are in use (see the `skills` page), and how full the context is;
+- **Extras** — the session's helpers; see `helpers`;
+- the **AGENTS.md** badge when the repo's instructions are in use (see `skills`), and how full the context is;
 - tokens used, sub-agents' included, and OpenRouter or Anthropic cost.
 
 These apply from the next message.

@@ -8,6 +8,7 @@
 	import CodeSessionHeader from '#lib/components/code/CodeSessionHeader.svelte';
 	import FolderMissingBanner from '#lib/components/code/FolderMissingBanner.svelte';
 	import CodeTranscript from '#lib/components/code/CodeTranscript.svelte';
+	import CodeTodos from '#lib/components/code/CodeTodos.svelte';
 	import CodeComposer from '#lib/components/code/CodeComposer.svelte';
 	import type { SlashHost } from '#lib/slash/slash.ts';
 	import type { TranscriptNote } from '#lib/components/code/CodeTranscript.svelte';
@@ -62,6 +63,7 @@
 		<FolderMissingBanner {session} {ondeleted} />
 	{/if}
 	<CodeTranscript {session} notes={[...notes, ...(session.notes ?? [])]} />
+	<CodeTodos {session} />
 	<CodeComposer {session} {slashHost} />
 </div>
 

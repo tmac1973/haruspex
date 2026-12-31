@@ -19,6 +19,7 @@ import { answerForSummary, summarizeInChunks } from '#lib/agent/summarize.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import { isReadOnlyCommand } from '#lib/code/readOnlyCommand.ts';
+import { openTodos, TODO_TOOL, type Todo } from '#lib/code/todos.ts';
 import type { CodeCompaction } from '#lib/code/session.ts';
 
 export { summaryMaxTokens } from '#lib/agent/summarize.ts';
@@ -59,6 +60,13 @@ Keep paths, names, commands and error messages exact. File contents are not kept
  */
 const ACTIONS_HEADER =
 	'Changes you made in those turns, from your own tool calls (oldest first). Anything on disk these explain is your own work:';
+/**
+ * Heads the to-do list as those turns left it, when it had work left and no
+ * later turn wrote it again: its call goes with the turns, and with it the
+ * agent's plan. Written here for the same reason.
+ */
+const TODOS_HEADER = 'Your to-do list, as you last wrote it in those turns:';
+const TODO_MARK = { pending: '[ ]', in_progress: '[in progress]', completed: '[done]' } as const;
 /** Changes the list keeps, newest; older ones are counted. */
 const MAX_ACTIONS = 80;
 /** A command or path in the list. */
@@ -109,15 +117,23 @@ export function actionLines(messages: ChatMessage[]): string[] {
 	return out;
 }
 
-/** A summary split into the model's prose and the list of changes below it. */
+/** A summary split into the model's prose and the list of changes below it, without the to-do list. */
 function splitSummary(summary: string): { prose: string; actions: string[] } {
+	const proseOf = (text: string) => text.split(TODOS_HEADER)[0].trimEnd();
 	const at = summary.indexOf(ACTIONS_HEADER);
-	if (at < 0) return { prose: summary, actions: [] };
+	if (at < 0) return { prose: proseOf(summary), actions: [] };
 	const actions = summary
 		.slice(at + ACTIONS_HEADER.length)
 		.split('\n')
 		.filter((l) => l.startsWith('- ') || l.startsWith('('));
-	return { prose: summary.slice(0, at).trimEnd(), actions };
+	return { prose: proseOf(summary.slice(0, at)), actions };
+}
+
+/** The model's summary with the to-do list below it. */
+function withTodos(prose: string, todos: Todo[] | null): string {
+	if (!todos) return prose;
+	const lines = todos.map((t) => `- ${TODO_MARK[t.status]} ${t.content}`);
+	return `${prose}\n\n${TODOS_HEADER}\n${lines.join('\n')}`;
 }
 
 /** The model's summary with the list of changes, the newest MAX_ACTIONS of them. */
@@ -338,6 +354,11 @@ export async function compactCodeThread(opts: {
 		instructions: opts.instructions,
 		prompt: opts.prompt
 	});
-	const summary = withActions(prose, previous?.actions ?? [], actionLines(span));
+	// The turns kept whole may have written a newer list.
+	const newer = opts.messages
+		.slice(at)
+		.some((m) => m.tool_calls?.some((c) => c.function.name === TODO_TOOL));
+	const todos = newer ? null : openTodos(opts.messages.slice(0, at));
+	const summary = withActions(withTodos(prose, todos), previous?.actions ?? [], actionLines(span));
 	return { at, summary, summarizedAt: Date.now() };
 }

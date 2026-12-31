@@ -24,6 +24,7 @@ use crate::agent::types::{
 use crate::events::CoreEvent;
 use crate::text_util::truncate_with_note;
 use crate::tools::native::feedback::{with_trace, FEEDBACK_TOOL};
+use crate::tools::native::todo::TODO_WRITE;
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
 /// Mutable per-turn state updated across tool rounds.
@@ -372,6 +373,7 @@ pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Va
         }),
         "load_tools" => pick("family").or_else(|| pick("name")),
         "recall_result" => pick("id").or_else(|| pick("call_id")),
+        TODO_WRITE => crate::tools::native::todo::progress(args),
         _ => pick("query")
             .or_else(|| pick("url"))
             .or_else(|| pick("path"))

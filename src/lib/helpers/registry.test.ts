@@ -101,13 +101,18 @@ describe('the helper registry', () => {
 	});
 
 	it('stores what a followsSettings helper is, and only that it is on for the rest', () => {
-		expect(storedHelperIds(new Set([def.id]))).toEqual(['-textures', '-assets', def.id]);
-		expect(storedHelperIds(new Set(['3d', 'textures']))).toEqual(['3d', 'textures', '-assets']);
+		expect(storedHelperIds(new Set([def.id]))).toEqual(['-textures', '-assets', '-todos', def.id]);
+		expect(storedHelperIds(new Set(['3d', 'textures']))).toEqual([
+			'3d',
+			'textures',
+			'-assets',
+			'-todos'
+		]);
 	});
 
 	it('gives a session its stored ids, or the switched-on ones when it has none', () => {
 		expect(sessionHelpers(null)).not.toContain(def);
-		expect(sessionHelpers([def.id, 'gone', '-textures', '-assets'])).toEqual([def]);
+		expect(sessionHelpers([def.id, 'gone', '-textures', '-assets', '-todos'])).toEqual([def]);
 		setCodeHelper(def.id, true);
 		expect(sessionHelpers(undefined)).toContain(def);
 		expect(sessionHelpers([])).not.toContain(def);

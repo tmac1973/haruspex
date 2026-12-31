@@ -33,6 +33,7 @@ use crate::inference::BackendDescriptor;
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::sync_util::LockExt;
 use crate::tools::delegates::RECALL_ID_SLOT;
+use crate::tools::native::todo::TODO_WRITE;
 use crate::tools::{
     ApprovalDecision, ApprovalRequest, HeadlessInteractionDelegate, InteractionDelegate,
     ToolExecContext, ToolModeProfile, ToolOutput, UserQuestionRequest,
@@ -527,7 +528,13 @@ pub async fn run_subtask_child(
     cfg.max_response_tokens =
         crate::agent::response_room::scaled_response_cap(inference.as_ref(), context_size);
     let denied: &[&str] = if write.is_some() {
-        &["delegate", "delegate_3d", "draw_texture", "make_asset"]
+        &[
+            "delegate",
+            "delegate_3d",
+            "draw_texture",
+            "make_asset",
+            TODO_WRITE,
+        ]
     } else {
         &[
             "fs_write_text",
@@ -537,6 +544,7 @@ pub async fn run_subtask_child(
             "delegate_3d",
             "draw_texture",
             "make_asset",
+            TODO_WRITE,
         ]
     };
     for tool in denied {

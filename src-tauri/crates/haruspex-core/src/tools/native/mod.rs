@@ -19,6 +19,7 @@ pub mod notebooks;
 pub mod python;
 pub mod python_proxy;
 pub mod skills;
+pub mod todo;
 pub mod web;
 
 use std::path::PathBuf;
@@ -100,6 +101,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(fs_extra::FsReadImageTool));
     reg.register_native(Arc::new(draw_texture::DrawTextureTool));
     reg.register_native(Arc::new(deploy_push::DeployPushTool));
+    reg.register_native(Arc::new(todo::TodoWriteTool));
     reg.register_native(Arc::new(code_search::CodeGrepTool));
     reg.register_native(Arc::new(code_search::CodeGlobTool));
     reg.register_native(Arc::new(code_search::SearchCodeTool));

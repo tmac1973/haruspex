@@ -30,6 +30,7 @@ use crate::tools::deploy::DeployCaller;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL};
 use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
+use crate::tools::native::todo::{TODO_WRITE, TODO_WRITE_PROMPT};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -360,19 +361,17 @@ pub(crate) fn subtasks_off(db: &crate::db::InstanceDb) -> bool {
         .is_some_and(|v| v.as_str() == Some("off"))
 }
 
-/// Whether a session's turn is offered `tool`, a helper's that writes
-/// (`draw_texture`, `make_asset`): the helper is on, and the session may write.
-fn writing_helper_offered(
+/// Whether the helper that owns `tool` is on for a session: its own choice,
+/// else Settings → Code → Helpers.
+fn helper_offered(
     db: &crate::db::InstanceDb,
     user: &crate::db::UserDb,
     session_id: &str,
-    read_only: bool,
     tool: &str,
 ) -> bool {
     use crate::tools::settings_gates::{code_helpers_switched_off, session_helpers};
     let chosen = session_helpers(user, session_id);
-    !read_only
-        && !code_helpers_switched_off(db, Some(user), chosen.as_deref(), |_| false).contains(&tool)
+    !code_helpers_switched_off(db, Some(user), chosen.as_deref(), |_| false).contains(&tool)
 }
 
 /// Settings → Code → Files outside the folder: whether a session that hasn't
@@ -851,15 +850,13 @@ impl CodeTurnService {
             system_prompt.push_str("\n\n3D DELEGATE:\n");
             system_prompt.push_str(&crate::code::delegate_3d::delegate_3d_prompt_line(backend));
         }
-        let offers = |tool: &str| {
-            writing_helper_offered(
-                &self.core.db,
-                &scope.db,
-                &req.session_id,
-                req.read_only,
-                tool,
-            )
-        };
+        let offers = |tool: &str| helper_offered(&self.core.db, &scope.db, &req.session_id, tool);
+        if offers(TODO_WRITE) {
+            system_prompt.push_str("\n\nTO-DO LIST:\n");
+            system_prompt.push_str(TODO_WRITE_PROMPT);
+        }
+        // These two write files, which a session that only reads may not.
+        let offers = |tool: &str| !req.read_only && offers(tool);
         if offers(DRAW_TEXTURE_TOOL) {
             system_prompt.push_str("\n\nTEXTURES:\n");
             system_prompt.push_str(DRAW_TEXTURE_PROMPT);

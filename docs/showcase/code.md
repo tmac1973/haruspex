@@ -226,6 +226,31 @@ With **Files: anywhere** picked in the session's header, the agent reads `~/.con
 
 Read more: code, settings-tools
 
+## See what the agent has left to do
+
+On longer work the agent writes its steps down first and ticks them off as it goes, in a list above the message box. You can see what is done, what it is doing and what is left, and say so if a step is wrong.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> Add dark mode: a switch in the header, remembered between visits, and every page readable in both. Update the tests and the README.
+
+Example output:
+
+Above the message box, **To-do 2/5** and the list:
+
+- ✓ Find where the colours are set
+- ✓ Move them into CSS variables
+- ▸ Add the switch and remember it
+- · Update the tests
+- · Update the README
+
+Told "leave the README to me", the agent takes that step out and goes on with the switch.
+
+Read more: to-do-list, code
+
 ## Fix a failing test
 
 Point a session at your project and say what's broken. The agent reads the code, edits it and runs the tests; each edit shows as a diff and each command as a card with its output.

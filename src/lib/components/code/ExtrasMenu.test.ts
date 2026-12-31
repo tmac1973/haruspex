@@ -100,9 +100,9 @@ beforeEach(() => {
 describe('the Extras menu', () => {
 	it('lists the helpers only, and counts the ones on', async () => {
 		await open(session());
-		// Web preview and Textures are on by default; 3D is not, and Sprites and
-		// icons needs an image model.
-		screen.getByRole('button', { name: /Extras: 2/ });
+		// Web preview, Textures and To-do list are on by default; 3D is not, and
+		// Sprites and icons needs an image model.
+		screen.getByRole('button', { name: /Extras: 3/ });
 		screen.getByText('Helpers');
 		// One heading, and a box for each helper and nothing else.
 		expect(document.querySelectorAll('.heading')).toHaveLength(1);
@@ -116,10 +116,10 @@ describe('the Extras menu', () => {
 		settings.codeHelpers = { '3d': true };
 		const s = session();
 		await open(s);
-		screen.getByRole('button', { name: /Extras: 3/ });
+		screen.getByRole('button', { name: /Extras: 4/ });
 		expect(box('3D').checked).toBe(true);
 		await fireEvent.click(box('3D'));
-		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', 'assets']);
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', 'assets', 'todos']);
 	});
 
 	it('switches textures off for this session', async () => {
@@ -127,7 +127,15 @@ describe('the Extras menu', () => {
 		await open(s);
 		expect(box('Textures').checked).toBe(true);
 		await fireEvent.click(box('Textures'));
-		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', '-textures', 'assets']);
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', '-textures', 'assets', 'todos']);
+	});
+
+	it('switches the to-do list off for this session, a read-only one too', async () => {
+		const s = session({ readOnly: true });
+		await open(s);
+		expect(box('To-do list').checked).toBe(true);
+		await fireEvent.click(box('To-do list'));
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', 'assets', '-todos']);
 	});
 
 	it('shows textures off once the session stored it', async () => {
@@ -136,7 +144,7 @@ describe('the Extras menu', () => {
 	});
 
 	it('disables sprites without an image model, keeping the choice', async () => {
-		await open(session({ helpers: ['assets', '-textures'] }));
+		await open(session({ helpers: ['assets', '-textures', '-todos'] }));
 		screen.getByRole('button', { name: /Extras: 0/ });
 		expect(box('Sprites and icons').checked).toBe(false);
 		expect(box('Sprites and icons').disabled).toBe(true);
@@ -149,9 +157,9 @@ describe('the Extras menu', () => {
 		settings.imageModels = imageModelsFor('local');
 		const s = session();
 		await open(s);
-		screen.getByRole('button', { name: /Extras: 3/ });
+		screen.getByRole('button', { name: /Extras: 4/ });
 		await fireEvent.click(box('Sprites and icons'));
-		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', '-assets']);
+		expect(s.setSessionHelpers).toHaveBeenCalledWith(['preview', 'textures', '-assets', 'todos']);
 	});
 
 	it('offers sprites in a browser too', async () => {
@@ -171,7 +179,7 @@ describe('the Extras menu', () => {
 	});
 
 	it("counts the session's own choice", async () => {
-		await open(session({ helpers: ['3d', 'preview', '-textures'] }));
+		await open(session({ helpers: ['3d', 'preview', '-textures', '-todos'] }));
 		screen.getByRole('button', { name: /Extras: 2/ });
 	});
 
@@ -296,8 +304,8 @@ describe('the Extras menu’s MCP servers', () => {
 		const s = session();
 		await open(s);
 
-		// 2 default helpers (Web preview, Textures) + 1 default-on MCP server (GitHub) = 3
-		screen.getByRole('button', { name: /Extras: 3/ });
+		// 3 default helpers (Web preview, Textures, To-do list) + 1 default-on MCP server (GitHub) = 4
+		screen.getByRole('button', { name: /Extras: 4/ });
 		screen.getByText('MCP servers');
 		expect(box(/^Blender/).checked).toBe(false);
 		expect(box(/^GitHub/).checked).toBe(true);
@@ -312,7 +320,7 @@ describe('the Extras menu’s MCP servers', () => {
 
 	it('allows unchecking the last MCP server to an empty allowlist and resets both via Use defaults', async () => {
 		settings.mcpServers = [mcpServer('srv-gh', 'GitHub')];
-		const s = session({ helpers: ['3d', '-textures'], mcpServers: ['srv-gh'] });
+		const s = session({ helpers: ['3d', '-textures', '-todos'], mcpServers: ['srv-gh'] });
 		await open(s);
 		screen.getByRole('button', { name: /Extras: 2/ });
 

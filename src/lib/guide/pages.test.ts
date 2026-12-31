@@ -39,6 +39,7 @@ const PAGES = [
 	'code-windows',
 	'app-toolchest',
 	'helpers',
+	'to-do-list',
 	'3d-helper',
 	'3d-delegate',
 	'web-preview',

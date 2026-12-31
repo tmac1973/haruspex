@@ -93,6 +93,8 @@ export function describePendingCall(call: PartialToolCall): PendingCallLabel {
 			const command = partialJsonString(args, 'command');
 			return { verb: 'Preparing command…', ...(command ? { command } : {}) };
 		}
+		case 'todo_write':
+			return { verb: 'Updating the to-do list…' };
 		default:
 			return { verb: call.name ? `Calling ${call.name}…` : 'Calling a tool…' };
 	}
