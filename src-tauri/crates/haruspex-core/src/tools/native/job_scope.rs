@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::sync_util::LockExt;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::deploy::{DeployCaller, DeployHost};
 use crate::tools::native::boundary::check_boundary;
 use crate::tools::native::interaction::{
-    format_outcome, run_without_host, setting, DEFAULT_COMMAND_TIMEOUT_SECS,
+    background_started, format_outcome, run_without_host, setting, DEFAULT_COMMAND_TIMEOUT_SECS,
 };
 use crate::tools::registry::{CommandHost, CommandSandbox, ToolExecContext};
 
@@ -28,6 +29,9 @@ pub struct RefusedCommand {
 
 /// The commands a run refused at the project boundary, for its report.
 pub type RefusalLog = Arc<Mutex<Vec<RefusedCommand>>>;
+
+/// The ids of the background commands a turn started.
+pub type StartedLog = Arc<Mutex<Vec<String>>>;
 
 /// How one job turn's writes and commands are held. Set on
 /// `AgentTurnConfig::job_scope`.
@@ -43,6 +47,10 @@ pub struct JobTurnScope {
     pub sandbox: Option<CommandSandbox>,
     /// Where a command refused at the boundary is noted.
     pub refusals: RefusalLog,
+    /// Where a background command's id is noted. Set for a turn that has the
+    /// tools to read and stop one, by a caller that stops what the turn
+    /// leaves running. `None`: the turn may start none.
+    pub background: Option<StartedLog>,
 }
 
 /// Whether the relative path `rel` stays inside `root`. An absolute path and
@@ -349,20 +357,29 @@ impl JobTurnScope {
             Some(c) if !c.trim().is_empty() => c.trim().to_string(),
             _ => return ToolOutput::err("Error: missing required argument 'command'"),
         };
-        if self.sandbox.is_some()
-            && ["background", "watch"]
-                .iter()
-                .any(|key| args.get(*key).and_then(Value::as_bool) == Some(true))
-        {
-            return ToolOutput::err(
-                "Error: A command of this run cannot be started in the background: it runs in a sandbox.",
-            );
+        let asked = |key: &str| args.get(key).and_then(Value::as_bool) == Some(true);
+        let watch = asked("watch");
+        let background = watch || asked("background");
+        if background {
+            if self.sandbox.is_some() {
+                return ToolOutput::err(
+                    "Error: A command of this run cannot be started in the background: it runs in a sandbox.",
+                );
+            }
+            if self.background.is_none() || host.is_none() {
+                return ToolOutput::err(
+                    "Error: This turn cannot start a command in the background; run it in the foreground.",
+                );
+            }
         }
         if let Err(refusal) = self
             .approve(&command, ctx, host.as_deref(), deploy.as_deref())
             .await
         {
             return refusal;
+        }
+        if let (true, Some(host), Some(started)) = (background, &host, &self.background) {
+            return start_background(&command, watch, ctx, host.as_ref(), started).await;
         }
         let outcome = match &host {
             Some(host) => {
@@ -418,6 +435,38 @@ impl JobTurnScope {
             "run_command" => Some(self.run_command(args, ctx, host, deploy).await),
             _ => None,
         }
+    }
+}
+
+/// Start `command` in the background for a job turn and note its id in
+/// `log`. A `watch` is only a background command here: its notification is a
+/// turn of the session, and a job run takes none.
+async fn start_background(
+    command: &str,
+    watch: bool,
+    ctx: &ToolExecContext,
+    host: &dyn CommandHost,
+    log: &StartedLog,
+) -> ToolOutput {
+    let Some(cwd) = ctx.workdir.as_deref() else {
+        return ToolOutput::err("Error: No working directory set.");
+    };
+    match host
+        .start_background(command, cwd, &ctx.session_id, false)
+        .await
+    {
+        Ok(started) => {
+            log.lock_or_recover().push(started.id.clone());
+            let mut said = background_started(&started, false);
+            if watch {
+                said.push_str(
+                    " No notification comes when it finishes: check on it with command_output.",
+                );
+            }
+            said.push_str(" It is stopped when your turn ends.");
+            ToolOutput::ok(said)
+        }
+        Err(e) => ToolOutput::err(format!("Error: run_command failed: {e}")),
     }
 }
 

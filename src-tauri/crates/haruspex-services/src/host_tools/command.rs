@@ -338,6 +338,10 @@ impl CommandHost for OsCommandHost {
             .await
     }
 
+    async fn stop_background(&self, ids: &[String]) {
+        self.bg.stop_all_of(ids).await;
+    }
+
     async fn run_confined(
         &self,
         command: &str,
@@ -430,6 +434,58 @@ mod tests {
                 Path::new("/var/cache/haruspex")
             ]
         );
+    }
+
+    /// Only what was named is stopped, with everything it started.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_background_commands_ends_what_they_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let bg = CodeBgManager::new(dir.path().join("logs"), None);
+        let host = OsCommandHost::new(
+            InstanceDb::open_in_memory(),
+            bg.clone(),
+            Vec::new(),
+            None,
+            std::sync::Arc::new(|_| false),
+        );
+        let start = |command: &'static str| {
+            let host = &host;
+            let cwd = dir.path();
+            async move {
+                let started = host.start_background(command, cwd, "job-1-run-1", false);
+                started.await.unwrap().id
+            }
+        };
+        let server = start("sleep 60 & echo $! > child; wait").await;
+        let other = start("sleep 60").await;
+        let child = dir.path().join("child");
+        let mut pid = None;
+        for _ in 0..100 {
+            pid = std::fs::read_to_string(&child)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok());
+            if pid.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let pid = pid.expect("the server started its child");
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        assert!(alive());
+
+        host.stop_background(&[server, "bg-gone".into()]).await;
+        for _ in 0..100 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "its child is still running");
+        let left: Vec<String> = bg.status(None).into_iter().map(|p| p.id).collect();
+        assert_eq!(left, [other]);
+        bg.stop_all().await;
     }
 
     #[test]

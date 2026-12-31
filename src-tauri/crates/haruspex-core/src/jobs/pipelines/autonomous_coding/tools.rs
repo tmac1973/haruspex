@@ -54,6 +54,10 @@ pub const CODING_TURN_TOOLS: &[&str] = &[
     RECALL_TOOL,
 ];
 
+/// What reads and stops the background commands a loop turn started. A turn
+/// without them may start none.
+pub const BACKGROUND_TOOLS: &[&str] = &["command_output", "command_stop"];
+
 /// The report and README turns: reads, the shell, and the one write.
 pub const FINALIZE_TOOLS: &[&str] = &[
     "fs_read_text",
@@ -104,10 +108,11 @@ pub fn preflight_tools(interactive: bool, web_research: bool) -> Vec<String> {
     tools
 }
 
-/// A loop turn's tools: the coding tools, its result tool, and `delegate`
-/// when it has subtasks.
+/// A loop turn's tools: the coding tools, those for its background commands,
+/// its result tool, and `delegate` when it has subtasks.
 pub fn loop_tools(result_tool: &str, subtasks: bool) -> Vec<String> {
     let mut tools = owned(CODING_TURN_TOOLS);
+    tools.extend(owned(BACKGROUND_TOOLS));
     tools.push(result_tool.to_string());
     if subtasks {
         tools.push("delegate".into());
@@ -284,7 +289,14 @@ mod tests {
         ] {
             assert!(loop_turn.contains(&kept.to_string()), "{kept}");
         }
-        for gone in ["web_search", "research_url", "delegate"] {
+        // Its commands run in a sandbox, which starts none in the background.
+        for gone in [
+            "web_search",
+            "research_url",
+            "delegate",
+            "command_output",
+            "command_stop",
+        ] {
             assert!(!loop_turn.contains(&gone.to_string()), "{gone}");
         }
     }

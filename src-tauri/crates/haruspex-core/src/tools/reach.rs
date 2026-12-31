@@ -157,6 +157,10 @@ impl CommandHost for ConfinedHost {
             .await
     }
 
+    async fn stop_background(&self, ids: &[String]) {
+        self.inner.stop_background(ids).await;
+    }
+
     async fn run_confined(
         &self,
         command: &str,
@@ -352,6 +356,9 @@ mod tests {
                 watched: false,
             })
         }
+        async fn stop_background(&self, ids: &[String]) {
+            self.note(format!("stop {}", ids.join(",")));
+        }
     }
 
     /// However a confined run's host is asked to run a command, it runs
@@ -375,6 +382,7 @@ mod tests {
             .await
             .unwrap();
         host.start_background("c", &proj, "o", false).await.unwrap();
+        host.stop_background(&["b".into()]).await;
         assert!(host.run("d", &base.join("ann"), 5, cancel()).await.is_err());
         assert!(host
             .run_confined("e", &proj, std::slice::from_ref(&base), true, 5, cancel())
@@ -386,6 +394,7 @@ mod tests {
                 "confined a folders=1 network=true",
                 "confined b folders=1 network=false",
                 "background confined c",
+                "stop b",
             ]
         );
 
@@ -407,6 +416,6 @@ mod tests {
             assert!(host.start_background("g", &proj, "o", false).await.is_err());
             assert!(!host.sandbox_probe().await.available);
         }
-        assert_eq!(recorder.0.lock().unwrap().len(), 4);
+        assert_eq!(recorder.0.lock().unwrap().len(), 5);
     }
 }

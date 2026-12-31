@@ -38,7 +38,10 @@ use haruspex_core::jobs::JobRunner;
 use haruspex_core::notify::Notifier;
 use haruspex_core::scope::UserFilesMode;
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedTargets};
-use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
+use haruspex_core::tools::{
+    BackgroundStarted, CommandHost, CommandOutcome, CommandSandbox, HostToolBridge, SandboxProbe,
+    ToolDefinition, ToolExecContext, ToolMeta, ToolOutput,
+};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
 use common::{make_job, spawn_mock_llm, Reply};
@@ -232,6 +235,37 @@ struct FakeHost {
     /// Every command run held to a user's folders, and whether it had the
     /// network (`CommandHost::run_confined`).
     confined: Mutex<Vec<(String, bool)>>,
+    /// Every background command started and stopped, in order, with how many
+    /// checks had run by then.
+    background: Mutex<Vec<(String, usize)>>,
+    /// Called when a background command starts.
+    on_background: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+/// The computer's tools for background commands, as both binaries offer them.
+struct BackgroundTools;
+
+#[async_trait]
+impl HostToolBridge for BackgroundTools {
+    fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+        ["command_output", "command_stop"]
+            .map(|name| {
+                let meta = ToolMeta {
+                    name: name.into(),
+                    family: "code".into(),
+                    deferred_on_lean: true,
+                    covering_skill: None,
+                    parallel_safe: false,
+                };
+                let schema = json!({ "type": "object", "properties": {} });
+                (ToolDefinition::function(name, name, schema), meta)
+            })
+            .into()
+    }
+
+    async fn execute(&self, name: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+        (name == "command_output").then(|| ToolOutput::ok("Running for 1s: npm run dev"))
+    }
 }
 
 fn git_command(command: &str, cwd: &Path) -> std::process::Output {
@@ -293,6 +327,29 @@ impl CommandHost for FakeHost {
         self.answer(command, cwd).await
     }
 
+    async fn start_background(
+        &self,
+        command: &str,
+        _cwd: &Path,
+        _owner: &str,
+        watch: bool,
+    ) -> Result<BackgroundStarted, String> {
+        assert!(!watch, "a job run takes no notification turn");
+        self.note_background(format!("start {command}"));
+        if let Some(f) = &self.on_background {
+            f();
+        }
+        Ok(BackgroundStarted {
+            id: "bg-7".into(),
+            process: None,
+            watched: false,
+        })
+    }
+
+    async fn stop_background(&self, ids: &[String]) {
+        self.note_background(format!("stop {}", ids.join(",")));
+    }
+
     async fn run_confined(
         &self,
         command: &str,
@@ -311,6 +368,11 @@ impl CommandHost for FakeHost {
 }
 
 impl FakeHost {
+    fn note_background(&self, what: String) {
+        let checks = self.checks.lock().unwrap().len();
+        self.background.lock().unwrap().push((what, checks));
+    }
+
     /// What a command gives: git for real, the verification command its
     /// next exit code.
     async fn answer(&self, command: &str, cwd: &Path) -> Result<CommandOutcome, String> {
@@ -378,6 +440,10 @@ struct Opts {
     probe: SandboxProbe,
     /// The kind of turn at whose start the run is cancelled.
     cancel_at: Option<&'static str>,
+    /// The run is cancelled once it has started a background command.
+    cancel_on_background: bool,
+    /// The computer has the tools that read and stop a background command.
+    background_tools: bool,
     /// The folder is a repository with one commit before the run.
     init_repo: bool,
     /// The title of a Code session that holds the folder's lease.
@@ -402,6 +468,8 @@ impl Default for Opts {
                 reason: None,
             },
             cancel_at: None,
+            cancel_on_background: false,
+            background_tools: false,
             init_repo: false,
             held_by: None,
             bob: None,
@@ -676,8 +744,19 @@ async fn run(opts: Opts) -> Ended {
         probe: opts.probe,
         protected: PathBuf::from("/haruspex-test-app-data"),
         confined: Mutex::new(Vec::new()),
+        background: Mutex::new(Vec::new()),
+        on_background: opts.cancel_on_background.then(|| {
+            let cancel = cancel.clone();
+            Box::new(move || {
+                let (runner, run_id) = cancel.get().expect("the run has started");
+                runner.cancel_run(None, *run_id);
+            }) as Box<dyn Fn() + Send + Sync>
+        }),
     });
     core.tools.set_command_host(host.clone());
+    if opts.background_tools {
+        core.tools.set_host_bridge(Arc::new(BackgroundTools));
+    }
     if let Some(title) = opts.held_by {
         core.code_write_host()
             .take_folder(&repo, "code-session", title, "window")
@@ -1895,6 +1974,95 @@ async fn a_confined_run_gives_every_turn_the_sandbox_and_no_web_or_subtask_tools
     assert!(commands
         .iter()
         .all(|(_, sandbox)| *sandbox == Some(CommandSandbox::NoNetwork)));
+}
+
+/// A loop turn that starts a dev server, reads it, and leaves it running.
+fn leaves_a_server_running() -> Script {
+    always(vec![
+        call(
+            "run_command",
+            json!({ "command": "npm run dev", "background": true }),
+        ),
+        call("command_output", json!({ "id": "bg-7" })),
+        write("src/lib.rs", "fn main() {}\n"),
+        call("submit_phase_result", json!({ "note": "Phase built." })),
+    ])
+}
+
+#[tokio::test]
+async fn a_server_a_turn_started_is_stopped_before_the_phase_is_checked() {
+    let r = run(Opts {
+        background_tools: true,
+        turns: vec![("loop.phase", leaves_a_server_running())],
+        ..Opts::default()
+    })
+    .await;
+
+    assert_eq!(r.run.status, "succeeded", "{}", r.error());
+    assert_eq!(
+        *r.host.background.lock().unwrap(),
+        [
+            ("start npm run dev".to_string(), 0),
+            ("stop bg-7".to_string(), 0)
+        ]
+    );
+    assert_eq!(r.checks(), [VERIFY_CMD]);
+    let results = r.tool_results();
+    assert!(
+        results
+            .iter()
+            .any(|t| t.starts_with("Started in the background (id bg-7).")
+                && t.ends_with("It is stopped when your turn ends.")),
+        "{results:?}"
+    );
+    assert!(results.iter().any(|t| t == "Running for 1s: npm run dev"));
+
+    // Only the turns that can start one hear of it.
+    for turn in r.turns() {
+        let told = turn.system.contains("SERVERS AND WATCHERS");
+        assert_eq!(told, turn.kind == "loop.phase", "{}", turn.kind);
+        let has = turn.tools.contains(&"command_stop".to_string());
+        assert_eq!(has, turn.kind == "loop.phase", "{}", turn.kind);
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_run_stops_the_server_its_turn_started() {
+    let r = run(Opts {
+        background_tools: true,
+        cancel_on_background: true,
+        turns: vec![("loop.phase", leaves_a_server_running())],
+        ..Opts::default()
+    })
+    .await;
+
+    assert_eq!(r.run.status, "cancelled");
+    let background = r.host.background.lock().unwrap();
+    assert_eq!(background.last().unwrap().0, "stop bg-7", "{background:?}");
+}
+
+/// A turn that couldn't read or stop it, and one whose commands run in the
+/// network sandbox, is told so instead of waiting out the timeout.
+#[tokio::test]
+async fn a_turn_that_cant_look_after_a_background_command_starts_none() {
+    for (config, background_tools, why) in [
+        (json!({}), false, "run it in the foreground"),
+        (json!({ "confined": true }), true, "it runs in a sandbox"),
+    ] {
+        let r = run(Opts {
+            config,
+            background_tools,
+            turns: vec![("loop.phase", leaves_a_server_running())],
+            ..Opts::default()
+        })
+        .await;
+
+        assert_eq!(r.run.status, "succeeded", "{}", r.error());
+        assert!(r.host.background.lock().unwrap().is_empty());
+        assert!(!r.commands().iter().any(|(c, _)| c == "npm run dev"));
+        let results = r.tool_results();
+        assert!(results.iter().any(|t| t.contains(why)), "{results:?}");
+    }
 }
 
 #[tokio::test]
