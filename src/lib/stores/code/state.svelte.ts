@@ -1,5 +1,5 @@
 import { rpc } from '#lib/ipc/rpc.ts';
-import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { followSessionSubtasks } from '#lib/stores/code/coreDriver.ts';
 import {
 	activeBackgroundSubtasks,
@@ -62,6 +62,7 @@ import type {
 	SubtaskNotice
 } from '#lib/stores/code/types.ts';
 import { followNext } from '#lib/stores/code/followTurn.ts';
+import { hostFiles } from '#lib/stores/code/hostFiles.ts';
 import { showThread, syncedFrom, type SyncedThread } from '#lib/stores/code/sync.ts';
 import {
 	compactSessionNow,
@@ -114,13 +115,8 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	readonly id: string;
 	readonly capabilities = isTauriRuntime() ? ALL_CAPABILITIES : BROWSER_CAPABILITIES;
 	/** A browser reads its files through the computer it runs on. */
-	readonly readFile = isTauriRuntime()
-		? undefined
-		: (path: string) =>
-				callRpc<{ content: string; truncated: boolean }>('code_session_read_file', {
-					sessionId: this.id,
-					path
-				});
+	readonly readFile: CodeSessionView['readFile'];
+	readonly files: CodeSessionView['files'];
 	root = $state('');
 	wslDistro = $state<string | null>(null);
 	readonly readOnly: boolean;
@@ -208,6 +204,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		void this.pr.load();
 		onConstructedHook?.();
 		this.id = record.id;
+		({ readFile: this.readFile, files: this.files } = hostFiles(record.id));
 		this.root = record.root;
 		this.wslDistro = record.wsl_distro ?? null;
 		this.readOnly = record.read_only ?? false;

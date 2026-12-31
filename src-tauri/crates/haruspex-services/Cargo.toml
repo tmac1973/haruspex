@@ -42,6 +42,8 @@ socket2 = "0.6.5"
 ical = "0.11.0"
 rrule = "0.14.0"
 futures-util = "0.3.32"
+# What Git ignores stays out of a folder downloaded from a Code session.
+ignore = "0.4"
 image = "0.25"
 ipnet = "2.11"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }

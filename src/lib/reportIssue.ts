@@ -5,16 +5,17 @@
  * GitHub's new-issue link can't carry a file, so the issue's text holds the
  * error and the tail of the log nearest it, as much as fits in the URL. The
  * full diagnostics bundle (every log; see `feedback.ts`) is saved into
- * Downloads, which opens, for the user to drag onto the issue. Nothing is
- * sent from here: the user reads it and submits in their browser. All of it
- * is redacted first (secrets read this session, URL query strings, email
- * addresses).
+ * Downloads, which opens, for the user to drag onto the issue; a browser
+ * downloads it instead. Nothing is sent from here: the user reads it and
+ * submits in their browser. All of it is redacted first (secrets read this
+ * session, URL query strings, email addresses).
  */
 
 import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { buildFeedbackUrl, buildFullBundle, gatherDiagnostics } from '#lib/feedback.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
+import { downloadBytes, hasSaveDialog } from '#lib/utils/download.ts';
 import { openUrl } from '#lib/utils/openInBrowser.ts';
 
 export interface IssueReport {
@@ -76,8 +77,26 @@ async function redact(lines: string[]): Promise<string[]> {
 }
 
 /**
- * Save the diagnostics into Downloads, open that folder, and open the issue.
- * Resolves to where the bundle went.
+ * Put the bundle in Downloads and open that folder. A browser downloads it
+ * itself: the other computer's Downloads is no use to it. Returns where it
+ * went, and its name.
+ */
+async function saveBundle(contents: string): Promise<{ path: string; name: string }> {
+	const stem = `haruspex-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+	if (!hasSaveDialog()) {
+		const name = `${stem}.md`;
+		downloadBytes(contents, name, 'text/markdown');
+		return { path: name, name };
+	}
+	const path = await invoke<string>('feedback_save_download', { stem, extension: 'md', contents });
+	const folder = path.replace(/[\\/][^\\/]*$/, '');
+	await rpc.folder_open({ path: folder });
+	return { path, name: path.slice(folder.length + 1) };
+}
+
+/**
+ * Save the diagnostics into Downloads and open the issue. Resolves to where
+ * the bundle went.
  */
 export async function reportIssue(r: IssueReport): Promise<string> {
 	const [d, error, log] = await Promise.all([
@@ -85,19 +104,12 @@ export async function reportIssue(r: IssueReport): Promise<string> {
 		redact(r.error.split('\n')).then((l) => l.join('\n')),
 		r.log?.length ? redact(r.log) : Promise.resolve(undefined)
 	]);
-	const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-	const path = await invoke<string>('feedback_save_download', {
-		stem: `haruspex-diagnostics-${stamp}`,
-		extension: 'md',
-		contents: buildFullBundle(d)
-	});
-	const folder = path.replace(/[\\/][^\\/]*$/, '');
-	await rpc.folder_open({ path: folder });
+	const saved = await saveBundle(buildFullBundle(d));
 	const report = { ...r, error, log };
 	const url = buildFeedbackUrl(d, {
 		title: issueTitle(report),
-		whatHappened: issueText(report, path.slice(folder.length + 1))
+		whatHappened: issueText(report, saved.name)
 	});
 	await openUrl(url);
-	return path;
+	return saved.path;
 }

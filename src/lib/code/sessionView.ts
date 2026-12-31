@@ -8,6 +8,7 @@
  * whose capability is off rather than disabling it; a local session has
  * them all in the window, and nearly all in a browser.
  */
+import type { CodeFolderListing } from '#lib/ipc/gen/CodeFolderListing.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
 
@@ -49,8 +50,8 @@ export const ALL_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze
 
 /**
  * A browser's own session: it runs on the computer that serves the page, so
- * its files open in the read-only viewer (`readFile`), and a browser has no
- * windows to move it to.
+ * its files open in the read-only viewer (`readFile`), its folder in a list
+ * of its own (`files`), and a browser has no windows to move it to.
  */
 export const BROWSER_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze({
 	...ALL_CAPABILITIES,
@@ -160,4 +161,13 @@ export interface CodeSessionView {
 	readonly notes?: { text: string; at: number }[];
 	/** Read a file in its folder, for the read-only viewer. */
 	readFile?: (path: string) => Promise<{ content: string; truncated: boolean } | undefined>;
+	/** Its folder in a browser (`SessionFilesModal`), which has no file manager. */
+	readonly files?: SessionFiles;
+}
+
+/** Paths are from the session's folder; empty is that folder. */
+export interface SessionFiles {
+	list(path: string, showHidden: boolean): Promise<CodeFolderListing>;
+	/** Where a file downloads from, or a folder as a zip. */
+	downloadUrl(path: string): string;
 }

@@ -5,6 +5,7 @@
 
 pub mod checkout;
 pub mod checkpoints;
+pub mod files;
 pub mod folders;
 pub mod git;
 pub mod github_pr;

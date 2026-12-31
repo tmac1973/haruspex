@@ -25,8 +25,8 @@ use crate::mime::content_type;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
 use axum::http::header::{
-    ACCEPT_RANGES, AUTHORIZATION, CACHE_CONTROL, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, RANGE, SET_COOKIE,
+    ACCEPT_RANGES, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_RANGE,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, RANGE, SET_COOKIE,
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -177,6 +177,9 @@ struct AppState {
     /// Core's access settings, read at each request: where owners may come
     /// from. None without core's API.
     auth: Option<haruspex_core::http_api::AuthConfig>,
+    /// Whose Code sessions a browser downloads files of. None without core's
+    /// API.
+    core: Option<Arc<haruspex_core::HaruspexCore>>,
     /// Turns true on shutdown, which ends every event stream.
     stopping: watch::Receiver<bool>,
 }
@@ -245,6 +248,7 @@ pub async fn start(
             users: services.users,
             tasks: services.tasks,
             auth: core_api.as_ref().map(|core| core.auth.clone()),
+            core: core_api.as_ref().map(|api| api.core.clone()),
         };
         if let Some(core_state) = core_api {
             let core_state = core_state.with_stopping(state.stopping.clone());
@@ -474,6 +478,7 @@ pub async fn start(
                 .route("/api/v1/upload", post(upload))
                 .route("/api/v1/audio/{hash}", get(audio))
                 .route("/api/v1/task/{id}/file", get(task_file))
+                .route("/api/v1/code-session/{id}/download", get(session_download))
                 .layer(axum::middleware::from_fn_with_state(
                     state.clone(),
                     where_owners_may,
@@ -1268,8 +1273,6 @@ async fn task_file(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    use crate::audio_cache::range;
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let client = match authorise_with(&state, peer.ip(), &headers, false).await {
         Ok(c) => c,
         Err((status, why)) => return refuse(status, why),
@@ -1287,9 +1290,17 @@ async fn task_file(
     else {
         return nothing();
     };
-    let Ok(mut file) = tokio::fs::File::open(&path).await else {
+    let Ok(file) = tokio::fs::File::open(&path).await else {
         return nothing();
     };
+    send_file(file, mime, &headers).await
+}
+
+/// `file` as `mime`, whole or the part `Range` asks for, read as it is sent.
+async fn send_file(mut file: tokio::fs::File, mime: &str, headers: &HeaderMap) -> Response {
+    use crate::audio_cache::range;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let nothing = || refuse(StatusCode::NOT_FOUND, "no such file");
     let Ok(total) = file.metadata().await.map(|m| m.len()) else {
         return nothing();
     };
@@ -1335,7 +1346,7 @@ async fn task_file(
         h.insert(CONTENT_TYPE, v);
     }
     h.insert(ACCEPT_RANGES, "bytes".parse().expect("static header"));
-    // A render may be made again under the same name: don't keep it.
+    // A file may be made again under the same name: don't keep it.
     h.insert(
         CACHE_CONTROL,
         "private, no-cache".parse().expect("static header"),
@@ -1345,6 +1356,121 @@ async fn task_file(
         "nosniff".parse().expect("static header"),
     );
     response
+}
+
+#[derive(serde::Deserialize)]
+struct DownloadQuery {
+    /// From the session's folder; empty is the folder itself.
+    #[serde(default)]
+    path: String,
+}
+
+/// A file from one of the caller's Code sessions, or a folder as a zip
+/// (`code::files`). A cookie is enough, as for a render: the browser fetches
+/// a download by itself. Always an attachment of no particular type, so a
+/// project's page never runs on this origin.
+async fn session_download(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<PeerAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<DownloadQuery>,
+) -> Response {
+    use crate::code::files::{self, Download};
+    let client = match authorise_with(&state, peer.ip(), &headers, false).await {
+        Ok(c) => c,
+        Err((status, why)) => return refuse(status, why),
+    };
+    if let Some(r) = missing(&client, Scope::Read) {
+        return r;
+    }
+    let nothing = || refuse(StatusCode::NOT_FOUND, "no such file");
+    let Some(core) = state.core.clone() else {
+        return nothing();
+    };
+    let found = tokio::task::spawn_blocking(move || {
+        let user = client.user_id.as_deref();
+        let session = core.scopes.get(user)?.db.load_code_session(&id)?;
+        let distro = session.wsl_distro.as_deref();
+        let folder = haruspex_core::wsl_path::session_folder(&session.root, distro)?;
+        let root = core.folder_for(user, &folder.to_string_lossy())?;
+        files::download(&root, &query.path).map(|found| (root, found))
+    })
+    .await;
+    let (mut response, name) = match found {
+        Ok(Ok((_, Download::File { name, file }))) => {
+            let file = tokio::fs::File::from_std(file);
+            let sent = send_file(file, "application/octet-stream", &headers).await;
+            (sent, name)
+        }
+        Ok(Ok((root, Download::Folder { name, dir }))) => {
+            let zip = format!("{name}.zip");
+            (send_zip(root, dir, name), zip)
+        }
+        Ok(Err(e)) => {
+            log::warn!("[owner] a download was refused: {e}");
+            return nothing();
+        }
+        Err(_) => return nothing(),
+    };
+    let as_attachment = format!(
+        "attachment; filename*=UTF-8''{}",
+        urlencoding::encode(&name)
+    );
+    if let Ok(v) = as_attachment.parse() {
+        response.headers_mut().insert(CONTENT_DISPOSITION, v);
+    }
+    response
+}
+
+/// The zip of `dir`, sent while it is written, so its size doesn't matter
+/// and nothing is kept. A browser that stops the download stops the writing;
+/// a file that can't be finished breaks the download off.
+fn send_zip(root: PathBuf, dir: PathBuf, name: String) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(2);
+    tokio::task::spawn_blocking(move || {
+        let out = std::io::BufWriter::with_capacity(STREAM_CHUNK, ChannelWriter(tx.clone()));
+        let done = crate::code::files::write_zip(&root, &dir, &name, out)
+            .and_then(|mut out| std::io::Write::flush(&mut out));
+        if let Err(e) = done {
+            log::warn!("[owner] a folder's download stopped: {e}");
+            let _ = tx.blocking_send(Err(e));
+        }
+    });
+    let chunks = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|chunk| (chunk, rx))
+    });
+    let mut response = axum::body::Body::from_stream(chunks).into_response();
+    let h = response.headers_mut();
+    h.insert(
+        CONTENT_TYPE,
+        "application/zip".parse().expect("static header"),
+    );
+    h.insert(
+        CACHE_CONTROL,
+        "private, no-store".parse().expect("static header"),
+    );
+    h.insert(
+        "x-content-type-options",
+        "nosniff".parse().expect("static header"),
+    );
+    response
+}
+
+/// Hands what is written to a response's stream, waiting while it is full.
+struct ChannelWriter(tokio::sync::mpsc::Sender<std::io::Result<Bytes>>);
+
+impl std::io::Write for ChannelWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .blocking_send(Ok(Bytes::copy_from_slice(bytes)))
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// `ready` first, so a client knows it is connected, then every engine event.
