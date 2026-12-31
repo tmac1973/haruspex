@@ -15,7 +15,11 @@ fn main() {
     // Work around WebKitGTK DMA-BUF rendering bugs (blank/corrupted window)
     // on certain GPU/driver combinations. Safe to set unconditionally on Linux.
     #[cfg(target_os = "linux")]
-    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        // Without that renderer WebKit may draw on the wrong GPU of two.
+        haruspex_services::webkit_gpu::use_display_gpu();
+    }
 
     app_lib::run();
 }

@@ -84,7 +84,7 @@ pub fn open_notebook_copy(file: &std::path::Path) -> Result<(), String> {
 fn spawn_folder_handler(dir: &std::path::Path) -> Result<(), String> {
     let mut cmd = std::process::Command::new("xdg-open");
     cmd.arg(dir);
-    crate::env_util::sanitize_appimage_env(&mut cmd);
+    crate::env_util::sanitize_child_env(&mut cmd);
     cmd.spawn()
         .map(|_| ())
         .map_err(|e| format!("xdg-open spawn failed: {}", e))
@@ -114,7 +114,7 @@ fn spawn_folder_handler(dir: &std::path::Path) -> Result<(), String> {
 fn spawn_url_handler(url: &str) -> Result<(), String> {
     let mut cmd = std::process::Command::new("xdg-open");
     cmd.arg(url);
-    crate::env_util::sanitize_appimage_env(&mut cmd);
+    crate::env_util::sanitize_child_env(&mut cmd);
     cmd.spawn()
         .map(|_| ())
         .map_err(|e| format!("xdg-open spawn failed: {}", e))

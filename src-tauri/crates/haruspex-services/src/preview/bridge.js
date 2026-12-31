@@ -2,7 +2,8 @@
 // HTML page it serves on this computer. It sends what the page logs back to
 // that server, for the Code tab's `preview_console`. In a page the preview
 // window frames, it also takes the agent's actions from that server and does
-// them in the page (`preview_read`, `preview_act`). It talks to nothing else.
+// them in the page (`preview_read`, `preview_act`), and asks the window for
+// animation frames. It talks to nothing else.
 (() => {
 	const self = document.currentScript;
 	if (!self || window.__haruspexConsole) return;
@@ -92,9 +93,69 @@
 	);
 	addEventListener('pagehide', flush);
 
-	// The rest is the agent's actions, for the page the preview window frames
-	// and no other: not a page opened in a browser, not a frame inside it.
+	// The rest is for the page the preview window frames and no other: not a
+	// page opened in a browser, not a frame inside it.
 	if (window.parent === window || window.parent !== window.top) return;
+
+	// WebKit holds a frame from another origin near 30 animation frames a
+	// second until the user clicks or types in it. The window isn't held back,
+	// so until then callbacks run on its frames (`src/lib/preview/pace.ts`).
+	if (!/\bChrome\//.test(navigator.userAgent)) {
+		const FRAME = 'haruspex-preview-frame';
+		const request = window.requestAnimationFrame.bind(window);
+		const cancel = window.cancelAnimationFrame.bind(window);
+		/** Callbacks for the next frame, and those of the frame being run. */
+		let next = new Map();
+		let now = new Map();
+		// Far past any id the browser gives out.
+		let id = 1e9;
+		// One question at a time: two would run every callback twice a frame.
+		let asked = false;
+		let answered = false;
+		let fallback = false;
+		const run = () => {
+			now = next;
+			next = new Map();
+			const time = performance.now();
+			for (const [key, callback] of now) {
+				now.delete(key);
+				try {
+					callback(time);
+				} catch (e) {
+					// As the browser does: the other callbacks still run.
+					reportError(e);
+				}
+			}
+		};
+		window.requestAnimationFrame = (callback) => {
+			if (typeof callback !== 'function' || navigator.userActivation?.hasBeenActive)
+				return request(callback);
+			next.set(++id, callback);
+			if (!asked) {
+				asked = true;
+				window.parent.postMessage(FRAME, '*');
+			}
+			// Until the window has answered once, it may never.
+			if (!answered && !fallback) {
+				fallback = true;
+				request(() => {
+					fallback = false;
+					if (!answered) run();
+				});
+			}
+			return id;
+		};
+		window.cancelAnimationFrame = (key) => {
+			if (!next.delete(key) && !now.delete(key)) cancel(key);
+		};
+		addEventListener('message', (e) => {
+			if (e.source !== window.parent || e.data !== FRAME) return;
+			e.stopImmediatePropagation();
+			asked = false;
+			answered = true;
+			run();
+		});
+	}
 
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const clean = (s) =>

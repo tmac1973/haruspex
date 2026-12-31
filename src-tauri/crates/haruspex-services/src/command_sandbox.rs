@@ -145,7 +145,7 @@ fn kept(name: &str) -> bool {
 }
 
 /// `vars` cut to what a sandboxed command keeps, with the AppImage's own
-/// entries taken out of the path lists (`env_util::appimage_env_fixes`).
+/// entries taken out of the path lists (`env_util::child_env_fixes`).
 pub fn scrubbed_env(
     vars: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
@@ -156,7 +156,7 @@ pub fn scrubbed_env(
         .filter(|(k, _)| k.to_str().is_some_and(kept))
         .collect();
     #[cfg(target_os = "linux")]
-    for fix in crate::env_util::appimage_env_fixes() {
+    for fix in crate::env_util::child_env_fixes() {
         match fix {
             crate::env_util::EnvFix::Remove(var) => out.retain(|(k, _)| k != var.as_str()),
             crate::env_util::EnvFix::Set(var, value) if kept(&var) => {

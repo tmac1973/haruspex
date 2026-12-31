@@ -44,7 +44,7 @@ impl From<&TestDir> for PathBuf {
 /// as the app's own spawns are, so the real-tool tests can run inside one.
 pub fn host_command(program: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
-    crate::env_util::sanitize_appimage_env(&mut cmd);
+    crate::env_util::sanitize_child_env(&mut cmd);
     cmd
 }
 

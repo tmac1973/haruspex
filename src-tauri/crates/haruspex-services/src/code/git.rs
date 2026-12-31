@@ -148,7 +148,7 @@ impl Place {
                 }
                 c.args(args);
                 // Hooks and credential helpers run the user's own tools.
-                crate::env_util::sanitize_appimage_env(c.as_std_mut());
+                crate::env_util::sanitize_child_env(c.as_std_mut());
                 crate::command_run::hide_window(&mut c);
                 c
             }

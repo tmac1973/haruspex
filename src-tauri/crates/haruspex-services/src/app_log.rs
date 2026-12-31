@@ -169,6 +169,10 @@ pub fn init() {
     log::set_max_level(level);
     install_panic_hook();
     warn_about_release_environment(level);
+    #[cfg(target_os = "linux")]
+    if let Some(gpu) = crate::webkit_gpu::chosen() {
+        log::info!("[gpu] the windows draw on {gpu}, where the monitors are");
+    }
 }
 
 /// A release build says at startup what it ignores, and when its log will
