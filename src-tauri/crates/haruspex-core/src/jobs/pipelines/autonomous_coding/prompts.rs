@@ -63,6 +63,21 @@ fn shell_safety_rules(lines: &mut Vec<String>, stage: ShellStage) {
     );
 }
 
+/// What a turn that may start background commands is told about them.
+pub fn background_rules() -> String {
+    [
+        "",
+        "",
+        "SERVERS AND WATCHERS:",
+        "A program that does not exit on its own (a dev server, a watcher) goes in",
+        "the background: run_command with background:true returns an id at once.",
+        "Read its output with command_output and stop it with command_stop. The app",
+        "stops whatever you leave running when your turn ends, so the runner's",
+        "verification and the next turn never find it: they start their own.",
+    ]
+    .join("\n")
+}
+
 /// How a loop turn hands reading to subtasks, when it has `delegate`.
 fn subtask_rules(lines: &mut Vec<String>, subtasks: bool) {
     if !subtasks {

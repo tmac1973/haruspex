@@ -39,7 +39,7 @@ use crate::jobs::pipelines::{
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
-use crate::tools::native::job_scope::{JobTurnScope, RefusalLog};
+use crate::tools::native::job_scope::{JobTurnScope, RefusalLog, StartedLog};
 use crate::tools::{CommandHost, CommandOutcome, CommandSandbox, ToolModeProfile, ToolPolicy};
 
 use config::{normalize_plan_dir, parse_config, CodingConfig, SigningFallback, DEFAULT_MAX_TURNS};
@@ -56,12 +56,13 @@ use plan_parse::{
     VERIFICATION_COMMAND_HEADING,
 };
 use prompts::{
-    decompose_prompt, finalize_prompt, iteration_prompt, phase_turn_prompt, preflight_prompt,
-    readme_prompt, BoundaryRefusal, PreflightBrief,
+    background_rules, decompose_prompt, finalize_prompt, iteration_prompt, phase_turn_prompt,
+    preflight_prompt, readme_prompt, BoundaryRefusal, PreflightBrief,
 };
 use tools::{
     confined_allowlist, decompose_tools, finalize_tools, loop_tools, preflight_tools, result_tool,
-    SUBMIT_ITERATION_RESULT, SUBMIT_PHASE_RESULT, SUBMIT_PREFLIGHT, SUBMIT_TASK_LIST,
+    BACKGROUND_TOOLS, SUBMIT_ITERATION_RESULT, SUBMIT_PHASE_RESULT, SUBMIT_PREFLIGHT,
+    SUBMIT_TASK_LIST,
 };
 
 pub const PREFLIGHT: i64 = 0;
@@ -426,29 +427,47 @@ impl Run<'_> {
         };
         let mut defs = self.offered(&names);
         defs.extend(names.iter().filter_map(|name| result_tool(name)));
+        // Only a turn that can read and stop a background command starts one.
+        let started = BACKGROUND_TOOLS
+            .iter()
+            .all(|tool| defs.iter().any(|def| def.function.name == *tool))
+            .then(StartedLog::default);
+        let mut system = turn.system;
+        if started.is_some() {
+            system.push_str(&background_rules());
+        }
         cfg.override_tools = Some(defs);
         cfg.job_scope = Some(Arc::new(JobTurnScope {
             write_root: turn.write_root.filter(|root| !root.trim().is_empty()),
             attended: turn.interactive,
             sandbox: self.sandbox(),
             refusals: self.refusals.clone(),
+            background: started.clone(),
         }));
 
-        let started = now_ms();
+        let began = now_ms();
         let res = self
             .ctx
             .core
             .run_ephemeral(
                 cfg,
-                turn.system,
+                system,
                 turn.user,
                 self.ctx.interaction.clone(),
                 None,
                 self.ctx.cancel.clone(),
             )
-            .await
-            .map_err(|e| e.to_string())?;
-        let spent = step_stats_from_turn(&res, now_ms() - started);
+            .await;
+        // However the turn ended: the next one knows nothing of what this one
+        // started, and a server left up holds its port against the checks.
+        if let (Some(host), Some(started)) = (&self.host, started) {
+            let ids = std::mem::take(&mut *started.lock_or_recover());
+            if !ids.is_empty() {
+                host.stop_background(&ids).await;
+            }
+        }
+        let res = res.map_err(|e| e.to_string())?;
+        let spent = step_stats_from_turn(&res, now_ms() - began);
         {
             let mut stats = self.stage_stats.lock_or_recover();
             *stats = Some(match stats.as_ref() {

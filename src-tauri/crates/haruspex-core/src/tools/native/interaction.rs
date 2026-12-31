@@ -484,7 +484,7 @@ fn background_refusal(
 }
 
 /// What the model is told when its background command has started.
-fn background_started(started: &BackgroundStarted, watch: bool) -> String {
+pub(crate) fn background_started(started: &BackgroundStarted, watch: bool) -> String {
     let named = match &started.process {
         Some(process) => format!("id {}, {process}", started.id),
         None => format!("id {}", started.id),

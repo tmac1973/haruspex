@@ -227,6 +227,10 @@ pub trait CommandHost: Send + Sync {
         Err("this host can't run background commands".into())
     }
 
+    /// Stop the background commands `ids` ([`BackgroundStarted::id`]) and
+    /// everything they started. One already stopped is passed over.
+    async fn stop_background(&self, _ids: &[String]) {}
+
     /// [`Self::run`], in the command sandbox, writing only in `folders`
     /// (a server user's, `CommandReach::Confined`), with the network when
     /// `network`. A host that can't confine refuses; it never runs such a

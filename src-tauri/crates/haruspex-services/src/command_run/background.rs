@@ -405,6 +405,11 @@ impl CodeBgManager {
         Ok(())
     }
 
+    /// Stop those of `ids` that are still here, all together.
+    pub async fn stop_all_of(&self, ids: &[String]) {
+        self.stop_ids(ids.to_vec()).await;
+    }
+
     /// Stop everything an owner started. Returns how many were stopped.
     pub async fn stop_owner(&self, owner: &str) -> usize {
         let ids: Vec<String> = self
