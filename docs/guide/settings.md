@@ -108,7 +108,7 @@ See the `chat` and `speech` pages.
 
 Which provider answers web searches.
 
-- **Search provider**: Auto (rotates engines), DuckDuckGo, Brave Search (key), SearXNG or Browser-assisted.
+- **Search provider**: Auto (rotates engines), DuckDuckGo, Brave Search (key), SearXNG or Browser-assisted (in a web page, it names the browser found).
 - **SearXNG Instance URL**: http://localhost:8080.
 - **Result recency**: Any time.
 

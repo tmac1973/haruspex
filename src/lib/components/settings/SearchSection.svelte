@@ -21,7 +21,7 @@
 		type SecretStoreKind
 	} from '#lib/stores/secrets.ts';
 	import { errMessage } from '#lib/utils/error.ts';
-	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 
 	/** The desktop window; a browser can't reach the secret store or this computer's browsers. */
 	const desktop = isTauriRuntime();
@@ -45,6 +45,23 @@
 	// Rust owns this state; the card mirrors it and clears when Rust says so.
 	let fallback = $state<BrowserFallbackState | null>(null);
 
+	/** In a browser page: what the computer Haruspex runs on found. undefined = not known. */
+	let hostBrowser = $state<string | null | undefined>();
+
+	async function askHostBrowser() {
+		probing = true;
+		try {
+			hostBrowser = await callRpc<string | null>('search_browser_version');
+		} catch {
+			hostBrowser = undefined;
+		} finally {
+			probing = false;
+		}
+	}
+
+	/** "Chromium 156" of "Chromium 156.0.8078.159 built on Debian". */
+	const shortVersion = (version: string) => version.match(/^.*?\d+(?=\.)/)?.[0] ?? version;
+
 	async function probeBrowser() {
 		probing = true;
 		try {
@@ -64,7 +81,10 @@
 		// Probe only when the mode is actually selected: launching --version on
 		// every Settings visit is process churn for a label most users never
 		// read.
-		if (!desktop) return;
+		if (!desktop) {
+			if (searchProvider === 'browser') void askHostBrowser();
+			return;
+		}
 		if (searchProvider === 'browser') void probeBrowser();
 		const unlisten = [
 			listen<BrowserFallbackState>('browser-search-fallback', (e) => (fallback = e.payload)),
@@ -81,7 +101,9 @@
 	function setSearchProvider(provider: SearchProvider) {
 		searchProvider = provider;
 		updateSettings({ searchProvider: provider });
-		if (desktop && provider === 'browser' && !browser && !browserFailure) void probeBrowser();
+		if (provider !== 'browser') return;
+		if (!desktop) void askHostBrowser();
+		else if (!browser && !browserFailure) void probeBrowser();
 	}
 
 	async function saveBraveKey() {
@@ -165,7 +187,19 @@
 	{/if}
 
 	{#if searchProvider === 'browser' && !desktop}
-		<p class="hint">Searches run in a browser on the computer Haruspex runs on. Set it up there.</p>
+		{#if probing}
+			<p class="hint">Looking for a browser…</p>
+		{:else if hostBrowser}
+			<p class="hint" title={hostBrowser}>
+				Searches run in {shortVersion(hostBrowser)} on the computer Haruspex runs on.
+			</p>
+		{:else if hostBrowser === null}
+			<p class="hint" title="Until then, searches use the standard rotation.">
+				No browser found. Install Chrome or Chromium on the computer Haruspex runs on.
+			</p>
+		{:else}
+			<p class="hint">Searches run in a browser on the computer Haruspex runs on.</p>
+		{/if}
 	{:else if searchProvider === 'browser'}
 		<div class="browser-block">
 			{#if fallback}
