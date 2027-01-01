@@ -2420,11 +2420,15 @@ fn blocked_reason(error: &str) -> String {
     let apparmor =
         std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
             .is_ok_and(|v| v.trim() == "1");
-    // Podman marks its containers with the first, Docker with the second.
-    let container = ["/run/.containerenv", "/.dockerenv"]
+    blocked_reason_on(error, apparmor, in_container())
+}
+
+/// Whether Haruspex runs in a container: Podman marks its own with the first
+/// file, Docker with the second.
+pub fn in_container() -> bool {
+    ["/run/.containerenv", "/.dockerenv"]
         .iter()
-        .any(|marker| Path::new(marker).exists());
-    blocked_reason_on(error, apparmor, container)
+        .any(|marker| std::path::Path::new(marker).exists())
 }
 
 /// [`blocked_reason`] for a system where AppArmor restricts user namespaces

@@ -52,6 +52,8 @@ pub const WEBGL_ARGS: &[&str] = &[
     // Everything it loads is on loopback; no system proxy has a say.
     "--no-proxy-server",
     "--mute-audio",
+    // A container gives /dev/shm 64 MB, and a page that fills it crashes.
+    "--disable-dev-shm-usage",
 ];
 
 /// A running headless browser, owned by the caller. Dropping it kills the

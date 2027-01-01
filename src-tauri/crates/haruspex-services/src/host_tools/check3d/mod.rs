@@ -16,6 +16,10 @@
 //! turn is stopped. None is kept warm: a call already takes seconds, and an
 //! idle browser holds hundreds of MB.
 //!
+//! `haruspex-server` has no window, and its container no browser of its own,
+//! so there the Chromium that the Browser (Playwright) MCP server downloaded
+//! stands in when nothing is installed ([`HeadlessCheck3d::with_playwright`]).
+//!
 //! The tool is offered while the main window is open or a browser is found.
 //! Without either, a call says the window or a browser is needed. Settings → Code → Helpers → 3D
 //! is the core's to apply (`settings_gates::code_helpers_switched_off`): a
@@ -26,8 +30,10 @@
 
 mod chrome;
 pub mod judge;
+mod playwright;
 pub mod server;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,6 +63,9 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// What a call says when it can't run here.
 const NO_BROWSER: &str = "Error: check_3d needs the Haruspex window open, or a Chromium-family browser (Chrome, Chromium, Brave or Edge) installed.";
+
+/// [`NO_BROWSER`] where there is no window to open.
+const NO_BROWSER_ON_SERVER: &str = "Error: check_3d needs a Chromium-family browser on the server. An admin can add Browser (Playwright) in Settings → MCP servers, which downloads one.";
 
 /// Whether the model is given the sheet. Always: the turn loop drops the
 /// picture for a model that can't see (`agent::iteration`), as it does for
@@ -102,6 +111,11 @@ pub struct HeadlessCheck3d {
     assets: Arc<dyn HelperAssets>,
     /// The browser found, by the override it was looked for with.
     found: Mutex<Option<(String, Option<DetectedBrowser>)>>,
+    /// The MCP servers' folder, where Playwright's Chromium may be.
+    playwright_root: Option<PathBuf>,
+    /// Playwright's Chromium as last checked, by its path; `None` when that
+    /// one doesn't run.
+    playwright: Mutex<Option<(PathBuf, Option<DetectedBrowser>)>>,
     /// The main window, once the app has one to offer.
     window: std::sync::OnceLock<Arc<dyn Check3dWindow>>,
 }
@@ -112,8 +126,17 @@ impl HeadlessCheck3d {
             db,
             assets,
             found: Mutex::new(None),
+            playwright_root: None,
+            playwright: Mutex::new(None),
             window: std::sync::OnceLock::new(),
         }
+    }
+
+    /// With no browser installed, use the one the Browser (Playwright) MCP
+    /// server downloaded under `servers_root` (`<data>/mcp/servers`).
+    pub fn with_playwright(mut self, servers_root: PathBuf) -> Self {
+        self.playwright_root = Some(servers_root);
+        self
     }
 
     /// Run calls in the main window while it is open.
@@ -125,9 +148,41 @@ impl HeadlessCheck3d {
         self.window.get().filter(|w| w.open())
     }
 
-    /// The browser to run, looked for again only when Settings → Network's
-    /// browser path changes.
+    /// The browser to run: an installed one, or else Playwright's.
     pub fn browser(&self) -> Option<DetectedBrowser> {
+        self.installed_browser()
+            .or_else(|| self.playwright_browser())
+    }
+
+    /// Playwright's Chromium, looked for every time, since an admin may add
+    /// or remove it while the server runs, and checked once.
+    fn playwright_browser(&self) -> Option<DetectedBrowser> {
+        let program = playwright::find(self.playwright_root.as_deref()?)?;
+        let mut checked = self.playwright.lock_or_recover();
+        if let Some((path, browser)) = checked.as_ref() {
+            if *path == program {
+                return browser.clone();
+            }
+        }
+        let browser = match crate::proxy::browser::detect::verify(&program) {
+            Ok(version) => Some(DetectedBrowser {
+                path: program.display().to_string(),
+                version,
+                from_override: false,
+                override_error: None,
+            }),
+            Err(e) => {
+                log::warn!("check_3d: Playwright's Chromium doesn't run: {e}");
+                None
+            }
+        };
+        *checked = Some((program, browser.clone()));
+        browser
+    }
+
+    /// An installed browser, looked for again only when Settings → Network's
+    /// browser path changes.
+    fn installed_browser(&self) -> Option<DetectedBrowser> {
         let path = super::media::text_setting(&self.db, "browserPath");
         let mut found = self.found.lock_or_recover();
         if let Some((key, browser)) = found.as_ref() {
@@ -169,7 +224,10 @@ impl HeadlessCheck3d {
             }
         }
         let Some(browser) = self.browser() else {
-            return Some(ToolOutput::err(NO_BROWSER));
+            return Some(ToolOutput::err(match self.playwright_root {
+                Some(_) => NO_BROWSER_ON_SERVER,
+                None => NO_BROWSER,
+            }));
         };
         let runner = chrome::ChromeRunner::new(browser);
         Some(run(args, ctx, &runner, self.assets.clone()).await)
@@ -380,7 +438,6 @@ mod tests {
         ExternalToolDelegate, HeadlessInteractionDelegate, NoopScreenCaptureService,
         ToolModeProfile,
     };
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct NoAssets;
