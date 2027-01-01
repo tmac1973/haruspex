@@ -23,7 +23,8 @@ vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
 	registerCoreEventListener: (l: (event: CoreEvent, seq: number) => void) => {
 		mocks.listeners.push(l);
 		return () => {};
-	}
+	},
+	registerResyncListener: () => () => {}
 }));
 vi.mock('#lib/stores/llamaServer.svelte.ts', () => mocks.server);
 
@@ -148,8 +149,9 @@ describe('reading a changed section again', () => {
 		expect(sectionValue({ section: 'inference', value: { contextSize: 2 } })).toEqual({
 			contextSize: 2
 		});
-		expect(sectionValue({ section: 'inference', value: null })).toBeNull();
-		expect(sectionValue(null)).toBeNull();
+		// No settings saved there, as after a reset.
+		expect(sectionValue({ section: 'inference', value: null })).toEqual({});
+		expect(sectionValue(null)).toEqual({});
 		expect(sectionValue([1])).toBeNull();
 	});
 
@@ -168,6 +170,13 @@ describe('following another device', () => {
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
 		await vi.waitFor(() => expect(mocks.server.restartServerWhenIdle).toHaveBeenCalled());
 		expect(mocks.server.restartServerWhenIdle.mock.calls[0][2]).toBe('context');
+	});
+
+	it('leaves what a window changed, which went through Tauri', async () => {
+		followSettingsChangedElsewhere(true);
+		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference', by: 'window' }, 1);
+		await new Promise((done) => setTimeout(done, 0));
+		expect(mocks.getSection).not.toHaveBeenCalled();
 	});
 
 	it('another window only reloads', async () => {

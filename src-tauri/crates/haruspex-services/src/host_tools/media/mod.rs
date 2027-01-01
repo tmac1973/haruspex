@@ -399,6 +399,7 @@ pub fn save_caps(
     if let Some(events) = events {
         events.publish(CoreEvent::SettingsChanged {
             section: section.as_str().to_string(),
+            by: None,
         });
     }
 }

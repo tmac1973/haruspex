@@ -428,8 +428,40 @@ async fn signing_out_ends_the_browsers_other_pages() {
     }
     s.host.core.events.publish(CoreEvent::SettingsChanged {
         section: "still-here".into(),
+        by: None,
     });
     assert!(hears(&mut bobs, "still-here").await);
+}
+
+/// A user's own settings reach their other pages, and nobody else's.
+#[tokio::test]
+async fn a_users_own_settings_change_is_told_to_their_pages_only() {
+    let own_files = UserFilesMode::PerUser {
+        prepare: None,
+        workspaces: None,
+    };
+    // The first is an admin, whose changes are the server's.
+    let names = ["root", "ann", "bob"];
+    let s = serve_with(OwnerAccess::default(), &names, own_files).await;
+    let ann = s.signed_in("ann").await;
+    let bob = s.signed_in("bob").await;
+    let (mut anns, mut bobs) = (s.open(CORE, &ann).await, s.open(CORE, &bob).await);
+    let save = json!({ "section": "ui", "payload": { "theme": "dark" }, "by": "bobs-laptop" });
+    for (cmd, args) in [
+        ("settings_update_section", save),
+        ("settings_reset_defaults", json!({})),
+    ] {
+        let r = s.post(&format!("/api/v1/rpc/{cmd}"), &bob, args).await;
+        assert_eq!(r.status(), 200, "{cmd}");
+        assert!(hears(&mut bobs, "settingsChanged").await, "{cmd}");
+    }
+    let bobs_id = s.host.users.by_name("bob").unwrap().id;
+    s.write(Some(&bobs_id), "bob's");
+    let anns_id = s.host.users.by_name("ann").unwrap().id;
+    s.write(Some(&anns_id), "the next thing");
+    let first = anns.chunk().await.unwrap().unwrap();
+    let first = String::from_utf8_lossy(&first);
+    assert!(first.contains("the next thing"), "{first}");
 }
 
 #[tokio::test]

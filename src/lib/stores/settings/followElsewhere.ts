@@ -1,25 +1,31 @@
 /**
- * Settings another device changed, followed by this window.
+ * Settings changed elsewhere, followed by this window or page.
  *
- * A browser on Remote control saves a section through core
- * (`settings_update_section` over HTTP), and core says so with a
- * `settingsChanged` event. This window's own saves go through Tauri and say
- * nothing, so every such event is someone else's change. Without this, the
- * window kept the settings it loaded until it restarted: it showed the old
- * values, and acted on them.
+ * Core says which section changed, and who changed it, with a
+ * `settingsChanged` event: a window's own command says so, as does a save
+ * over HTTP. Without this, a window or an open page kept the settings it
+ * loaded until it started again. It showed the old values, acted on them,
+ * and, since a section is saved whole, put them back with its next change.
  *
- * So each desktop window reads the changed section again. The main window
- * also does to the local server what the change asks, as Settings → Inference
- * does when the change is made here: start or stop it on a switch between
- * local and remote, and restart it for another model, context size or
- * server option ([`inferenceActions`]).
+ * So each one reads the changed section again, unless the change was its
+ * own. A window leaves the other windows' too: a pop-out follows the storage
+ * they share (`followSettingsStorage`). The main window also does to the
+ * local server what the change asks, as Settings → Inference does when the
+ * change is made here: start or stop it on a switch between local and
+ * remote, and restart it for another model, context size or server option
+ * ([`inferenceActions`]).
  */
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
+import {
+	registerCoreEventListener,
+	registerResyncListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
+import { getSessionRole } from '#lib/stores/sessionRole.svelte.ts';
 import {
 	cancelPendingRestart,
 	enterRemoteMode,
@@ -33,19 +39,16 @@ import {
 } from '#lib/stores/llamaServer.svelte.ts';
 import type { AppSettings } from '#lib/stores/settings/types.ts';
 import { SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
+import {
+	FRONTEND_SECTIONS,
+	mergeServed,
+	PAGE_ID,
+	readLocalSettingsObject,
+	settingsSaved,
+	type FrontendSettingsSection
+} from '#lib/stores/settings/sqliteSync.ts';
 import { getSettings, reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
-
-/** The sections a window holds (`sqliteSync.ts`). */
-const WINDOW_SECTIONS = new Set([
-	'inference',
-	'ui',
-	'integrations',
-	'media',
-	'cameras',
-	'remote',
-	'code',
-	'shell'
-]);
+import { applyAccent, applyTheme, applyUiScale } from '#lib/stores/settings/ui.ts';
 
 /** What a change to the inference settings asks of the local server. */
 export type InferenceAction =
@@ -130,78 +133,136 @@ export async function applyInferenceActions(actions: InferenceAction[]): Promise
 	}
 }
 
-/** The window's stored settings, as the loader reads them. */
-function storedObject(): Record<string, unknown> {
-	try {
-		const raw = localStorage.getItem(SETTINGS_KEY);
-		const parsed: unknown = raw ? JSON.parse(raw) : {};
-		return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-	} catch {
-		return {};
-	}
-}
+type Section = Record<string, unknown>;
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
+const isObject = (v: unknown): v is Section =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * The section's settings from `settings_get_section`'s answer. The Tauri
- * command gives the section itself; over HTTP core wraps it as
- * `{ section, value }`. Null when there is none.
+ * The section's settings from `settings_get_section`'s answer: the Tauri
+ * command gives the section itself, core over HTTP wraps it as
+ * `{ section, value }`. Empty when none are saved, as after a reset; null
+ * for an answer that is neither.
  */
-export function sectionValue(got: unknown): Record<string, unknown> | null {
-	if (!isObject(got)) return null;
-	if (typeof got.section === 'string' && 'value' in got) {
-		return isObject(got.value) ? got.value : null;
-	}
-	return got;
+export function sectionValue(got: unknown): Section | null {
+	const value =
+		isObject(got) && typeof got.section === 'string' && 'value' in got ? got.value : got;
+	if (value === null || value === undefined) return {};
+	return isObject(value) ? value : null;
+}
+
+interface Change {
+	prev: AppSettings;
+	next: AppSettings;
 }
 
 /**
- * Read `section` again from SQLite into this window's settings. Returns the
- * settings before and after, or null when nothing was read.
+ * What `read` finds in core, into this window's or page's settings. Returns
+ * them before and after, or null when nothing was read.
+ *
+ * What was changed here goes first: it is saved before the reading, and a
+ * change made during it means reading again.
  */
-export async function reloadSection(
-	section: string
-): Promise<{ prev: AppSettings; next: AppSettings } | null> {
-	if (!WINDOW_SECTIONS.has(section)) return null;
-	const got = await rpc.settings_get_section({
-		section: section as Parameters<typeof rpc.settings_get_section>[0]['section']
+async function follow(
+	read: () => Promise<Partial<Record<FrontendSettingsSection, Section>> | null>
+): Promise<Change | null> {
+	for (;;) {
+		await settingsSaved();
+		const prev = getSettings();
+		const served = await read();
+		if (!served) return null;
+		if (getSettings() !== prev) continue;
+		const stored = readLocalSettingsObject(SETTINGS_KEY);
+		const merged = mergeServed(stored, served);
+		if (Object.keys({ ...stored, ...merged }).every((key) => same(stored[key], merged[key]))) {
+			return { prev, next: prev };
+		}
+		try {
+			localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+		} catch {
+			return null;
+		}
+		reloadSettingsFromStorage();
+		const next = getSettings();
+		showLook(prev, next);
+		return { prev, next };
+	}
+}
+
+/** The theme, accent and zoom are on the page's root, which nothing else updates. */
+function showLook(prev: AppSettings, next: AppSettings): void {
+	if (prev.theme !== next.theme) applyTheme();
+	if (prev.accentColor !== next.accentColor) applyAccent();
+	if (prev.uiScale !== next.uiScale) applyUiScale();
+}
+
+/** Read `section` again from core; null for one a page doesn't hold. */
+export async function reloadSection(section: string): Promise<Change | null> {
+	if (!FRONTEND_SECTIONS.has(section)) return null;
+	return follow(async () => {
+		const value = sectionValue(
+			await rpc.settings_get_section({ section: section as SettingsSection })
+		);
+		return value && { [section]: value };
 	});
-	const value = sectionValue(got);
-	if (!value) return null;
-	const prev = getSettings();
-	try {
-		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...storedObject(), ...value }));
-	} catch {
-		return null;
-	}
-	reloadSettingsFromStorage();
-	return { prev, next: getSettings() };
 }
 
+/** Read every section again, when changes may have been missed. */
+export async function reloadAllSections(): Promise<Change | null> {
+	return follow(async () => {
+		const { sections } = await rpc.settings_load_all();
+		return Object.fromEntries([...FRONTEND_SECTIONS].map((s) => [s, sections[s] ?? {}]));
+	});
+}
+
+/** How long to wait before each new try, when a changed section can't be read. */
+const RETRY_MS = [1_000, 3_000, 10_000, 30_000];
+
+/** Who a change made here is from, in core's event (`CoreEvent::BY_WINDOW`). */
+const me = () => (isTauriRuntime() ? 'window' : PAGE_ID);
+
 /**
- * Follow settings another device changes. `main`: also apply an inference
- * change to the local server, which only the main window runs.
+ * Follow settings changed elsewhere. `main`: also apply an inference change
+ * to the local server, which only the main window runs.
  */
 export function followSettingsChangedElsewhere(main: boolean): () => void {
-	if (!isTauriRuntime()) return () => {};
-	// One section at a time, in the order they changed.
+	// One at a time, in the order they changed.
 	let queue = Promise.resolve();
-	return registerCoreEventListener((event: CoreEvent) => {
-		if (event.type !== 'settingsChanged') return;
-		const { section } = event;
+	const retries = new Set<ReturnType<typeof setTimeout>>();
+	const read = (what: string, reload: () => Promise<Change | null>, failed = 0): void => {
+		// Only the owner's page has settings; a guest's hears of a resync too.
+		if (getSessionRole().status !== 'owner') return;
 		queue = queue
 			.then(async () => {
-				const changed = await reloadSection(section);
-				if (main && changed && section === 'inference') {
+				const changed = await reload();
+				if (main && changed) {
 					await applyInferenceActions(inferenceActions(changed.prev, changed.next));
 				}
 			})
-			.catch((e: unknown) =>
-				logDebug('settings', `could not follow a change to ${section} made elsewhere`, {
+			.catch((e: unknown) => {
+				logDebug('settings', `could not follow a change to ${what} made elsewhere`, {
 					error: errMessage(e)
-				})
-			);
-	});
+				});
+				// The network may be gone for a moment, and the change is told once.
+				if (failed >= RETRY_MS.length) return;
+				const retry = setTimeout(() => {
+					retries.delete(retry);
+					read(what, reload, failed + 1);
+				}, RETRY_MS[failed]);
+				retries.add(retry);
+			});
+	};
+	const stops = [
+		registerCoreEventListener((event: CoreEvent) => {
+			if (event.type !== 'settingsChanged' || event.by === me()) return;
+			const { section } = event;
+			read(section, () => reloadSection(section));
+		}),
+		// A phone that slept, or a server that started again: events were missed.
+		registerResyncListener(() => read('settings', reloadAllSections))
+	];
+	return () => {
+		stops.forEach((stop) => stop());
+		retries.forEach((retry) => clearTimeout(retry));
+	};
 }

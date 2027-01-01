@@ -11,6 +11,7 @@ import {
 	type StoredApiKey
 } from '#lib/stores/settings/types.ts';
 import { commit, getSettings } from '#lib/stores/settings/state.ts';
+import { PAGE_ID } from '#lib/stores/settings/sqliteSync.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -61,7 +62,7 @@ export function setMcpServers(servers: McpServerConfig[]): void {
 	if (!isTauriRuntime()) {
 		mcpSave = mcpSave
 			.catch(() => {})
-			.then(() => callRpc('mcp_servers_save', { servers }))
+			.then(() => callRpc('mcp_servers_save', { servers, by: PAGE_ID }))
 			.then(
 				() => undefined,
 				(e: unknown) => {

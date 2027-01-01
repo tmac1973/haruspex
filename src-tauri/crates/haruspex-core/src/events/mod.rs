@@ -189,9 +189,11 @@ mod tests {
 
         let s1 = bus.publish(CoreEvent::SettingsChanged {
             section: "ui".into(),
+            by: None,
         });
         let s2 = bus.publish(CoreEvent::SettingsChanged {
             section: "inference".into(),
+            by: None,
         });
         assert_eq!(s1, 1);
         assert_eq!(s2, 2);
@@ -204,7 +206,8 @@ mod tests {
         assert_eq!(
             e2.event,
             CoreEvent::SettingsChanged {
-                section: "inference".into()
+                section: "inference".into(),
+                by: None,
             }
         );
     }
@@ -217,12 +220,15 @@ mod tests {
         assert_eq!(bobs.user(), Some("bob"));
         bobs.publish(CoreEvent::SettingsChanged {
             section: "a".into(),
+            by: None,
         });
         bus.publish(CoreEvent::SettingsChanged {
             section: "b".into(),
+            by: None,
         });
         bobs.for_user(None).publish(CoreEvent::SettingsChanged {
             section: "c".into(),
+            by: None,
         });
 
         let got: Vec<_> = (0..3).map(|_| rx.try_recv().unwrap()).collect();
@@ -249,6 +255,7 @@ mod tests {
         for i in 0..5 {
             bus.publish(CoreEvent::SettingsChanged {
                 section: format!("sec-{i}"),
+                by: None,
             });
         }
 

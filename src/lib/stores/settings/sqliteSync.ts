@@ -196,6 +196,18 @@ export function sectionForKey(key: string): FrontendSettingsSection {
 	return KEY_TO_SECTION[key] ?? 'ui';
 }
 
+/**
+ * This page, for the event of what it saves: each other page follows the
+ * change, this one made it.
+ */
+export const PAGE_ID = crypto.randomUUID();
+
+/**
+ * Settings changed in this browser that the host doesn't take. They stay as
+ * they are here while the page follows the host's (`mergeServed`).
+ */
+const keptHere = new Set<string>();
+
 function canSyncSqlite(): boolean {
 	if ((globalThis as { isTauri?: boolean }).isTauri === true) return true;
 	if (import.meta.env?.VITEST) return false;
@@ -246,7 +258,8 @@ async function sendPendingSections(): Promise<void> {
 			try {
 				await rpc.settings_update_section({
 					section: section as SettingsSection,
-					payload
+					payload,
+					...(isTauriRuntime() ? {} : { by: PAGE_ID })
 				});
 			} catch (e) {
 				logDebug('settings', 'Saving settings section to SQLite failed', {
@@ -290,6 +303,18 @@ function sendablePart(
 	return ownOnly ? personalPart(kept) : kept;
 }
 
+/** Remember what of `next` a browser changed and couldn't send. */
+function keepUnsent(
+	prev: Record<string, unknown> | null,
+	next: Record<string, unknown>,
+	isSent: (key: string) => boolean
+): void {
+	if (isTauriRuntime() || !prev) return;
+	for (const key of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+		if (!isSent(key) && JSON.stringify(prev[key]) !== JSON.stringify(next[key])) keptHere.add(key);
+	}
+}
+
 /**
  * Persist only the sections whose serialized payload changed between `prev`
  * and `next` to SQLite `app_settings`.
@@ -298,11 +323,13 @@ export function persistDirtySections(
 	prev: Record<string, unknown> | null,
 	next: Record<string, unknown>
 ): void {
-	if (!canSyncSqlite() || settingsRefused()) return;
+	if (!canSyncSqlite()) return;
+	if (settingsRefused()) return keepUnsent(prev, next, () => false);
 	const remoteBrowser = !isTauriRuntime() && !isAdminSession();
 	const ownOnly = personalSettingsOnly();
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
+	keepUnsent(prev, next, (key) => key in sendablePart({ [key]: true }, remoteBrowser, ownOnly));
 	let queued = false;
 	for (const section of Object.keys(nextParts) as FrontendSettingsSection[]) {
 		if (remoteBrowser && section === 'remote') continue;
@@ -317,7 +344,8 @@ export function persistDirtySections(
 	if (queued) flushSections();
 }
 
-const FRONTEND_SECTIONS = new Set<string>([
+/** The sections a page holds; core keeps others for itself. */
+export const FRONTEND_SECTIONS: ReadonlySet<string> = new Set<FrontendSettingsSection>([
 	'inference',
 	'ui',
 	'integrations',
@@ -328,7 +356,7 @@ const FRONTEND_SECTIONS = new Set<string>([
 	'shell'
 ]);
 
-function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
+export function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
 	try {
 		const raw = localStorage.getItem(storageKey);
 		if (!raw) return {};
@@ -361,6 +389,28 @@ export function hydratedSettings(
 }
 
 /**
+ * `stored` with each section of `served` as the host has it now. What the
+ * host has no value for is back to its default, but for the keys a browser
+ * keeps for itself, and what was changed here and not taken stays.
+ */
+export function mergeServed(
+	stored: Record<string, unknown>,
+	served: Partial<Record<FrontendSettingsSection, Record<string, unknown>>>
+): Record<string, unknown> {
+	const next = Object.fromEntries(
+		Object.entries(stored).filter(
+			([key]) => !(sectionForKey(key) in served) || isDesktopOnlyKey(key) || keptHere.has(key)
+		)
+	);
+	for (const values of Object.values(served)) {
+		for (const [key, value] of Object.entries(values)) {
+			if (!keptHere.has(key)) next[key] = value;
+		}
+	}
+	return next;
+}
+
+/**
  * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
  * startup before any Svelte route loads. Merges SQLite sections on top of any
  * existing `localStorage` object so partial SQLite updates never wipe out
@@ -383,6 +433,8 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 			const existing = readLocalSettingsObject(storageKey);
 			const next = hydratedSettings(existing, merged, browser);
 			localStorage.setItem(storageKey, JSON.stringify(next));
+			// What was changed here and not taken has given way to the host's.
+			keptHere.clear();
 		}
 	} catch (e) {
 		logDebug('settings', 'Could not hydrate settings from SQLite; falling back to localStorage', {

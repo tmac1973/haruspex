@@ -1,13 +1,26 @@
 //! Thin Tauri commands exposing [`haruspex_core::settings`] over typed IPC.
 
+use std::sync::Arc;
+
 use haruspex_core::db::InstanceDb;
+use haruspex_core::events::CoreEvent;
 use haruspex_core::generation_spend::{self, GenerationSpend, SpendKind};
 use haruspex_core::settings::{
     get_section_value, load_all_frontend, put_section_value, reset_frontend_defaults,
     SettingsSection, SettingsSnapshot,
 };
+use haruspex_core::HaruspexCore;
 use serde_json::Value;
 use tauri::State;
+
+/// Tell the open browser pages what a window changed. The windows leave it:
+/// they share their storage, which a pop-out follows.
+fn say_changed(core: &HaruspexCore, section: SettingsSection) {
+    core.events.publish(CoreEvent::SettingsChanged {
+        section: section.as_str().to_string(),
+        by: Some(CoreEvent::BY_WINDOW.to_string()),
+    });
+}
 
 #[tauri::command]
 pub async fn settings_load_all(db: State<'_, InstanceDb>) -> Result<SettingsSnapshot, String> {
@@ -31,6 +44,7 @@ pub async fn settings_get_section(
 #[tauri::command]
 pub async fn settings_update_section(
     db: State<'_, InstanceDb>,
+    core: State<'_, Arc<HaruspexCore>>,
     section: SettingsSection,
     payload: Value,
 ) -> Result<(), String> {
@@ -44,12 +58,21 @@ pub async fn settings_update_section(
         return Err("settings section payload must be a JSON object".into());
     }
     db.run(move |db| put_section_value(db, section, &payload))
-        .await
+        .await?;
+    say_changed(&core, section);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn settings_reset_defaults(db: State<'_, InstanceDb>) -> Result<(), String> {
-    db.run(reset_frontend_defaults).await
+pub async fn settings_reset_defaults(
+    db: State<'_, InstanceDb>,
+    core: State<'_, Arc<HaruspexCore>>,
+) -> Result<(), String> {
+    db.run(reset_frontend_defaults).await?;
+    for &section in SettingsSection::FRONTEND_SECTIONS {
+        say_changed(&core, section);
+    }
+    Ok(())
 }
 
 /// What pictures and clips on OpenRouter have cost since the count began.

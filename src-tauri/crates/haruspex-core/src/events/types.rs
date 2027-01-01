@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::settings::SettingsSection;
+
 /// Every event published onto [`super::EventBus`], serialized with a `"type"` tag.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[ts(export)]
@@ -233,7 +235,15 @@ pub enum CoreEvent {
     /// What a server user may do changed: their open pages ask again.
     AccessChanged {},
     /// A settings section was updated in SQLite `app_settings`.
-    SettingsChanged { section: String },
+    SettingsChanged {
+        section: String,
+        /// Who changed it, so that they don't follow their own change:
+        /// [`CoreEvent::BY_WINDOW`], or the id a browser page saved it with.
+        /// None when Haruspex itself did, or a client that gave no id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        by: Option<String>,
+    },
     /// Interactive Shell PTY output bytes (base64-encoded), Owner-only.
     ShellOutput { session_id: String, base64: String },
     /// Interactive Shell PTY exited, Owner-only.
@@ -327,6 +337,24 @@ pub struct SubtaskApplyCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub message: Option<String>,
+}
+
+/// The longest page id an event carries on.
+const MAX_BY: usize = 64;
+
+impl CoreEvent {
+    /// The desktop's own windows, as who changed a setting
+    /// ([`CoreEvent::SettingsChanged`]).
+    pub const BY_WINDOW: &'static str = "window";
+
+    /// What a browser changed in `section`, `by` the id its page gave. No page
+    /// passes for the window, which would then miss the change.
+    pub fn settings_changed_by_page(section: SettingsSection, by: Option<String>) -> Self {
+        Self::SettingsChanged {
+            section: section.as_str().to_string(),
+            by: by.filter(|id| id.len() <= MAX_BY && id != Self::BY_WINDOW),
+        }
+    }
 }
 
 /// One line of a running step's live checklist.

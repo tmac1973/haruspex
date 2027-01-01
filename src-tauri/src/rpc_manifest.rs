@@ -205,6 +205,10 @@ pub struct SettingsUpdateSectionArgs {
     pub section: SettingsSection,
     #[ts(type = "Record<string, unknown>")]
     pub payload: Value,
+    /// A browser page's id, which the event of the change carries. A window
+    /// gives none: the command says it was one.
+    #[ts(optional)]
+    pub by: Option<String>,
 }
 
 /// Optional JSON object returned by `settings_get_section`.

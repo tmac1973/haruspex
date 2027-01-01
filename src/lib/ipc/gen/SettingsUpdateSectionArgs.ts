@@ -4,4 +4,9 @@ import type { SettingsSection } from "./SettingsSection";
 /**
  * Arguments for `settings_update_section`.
  */
-export type SettingsUpdateSectionArgs = { section: SettingsSection, payload: Record<string, unknown>, };
+export type SettingsUpdateSectionArgs = { section: SettingsSection, payload: Record<string, unknown>, 
+/**
+ * A browser page's id, which the event of the change carries. A window
+ * gives none: the command says it was one.
+ */
+by?: string, };

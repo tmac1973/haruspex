@@ -1559,7 +1559,7 @@ mod tests {
         // An open window hears that the section changed.
         let event = heard.try_recv().unwrap().event;
         assert!(
-            matches!(&event, CoreEvent::SettingsChanged { section: s } if s == section.as_str()),
+            matches!(&event, CoreEvent::SettingsChanged { section: s, .. } if s == section.as_str()),
             "{event:?}"
         );
 

@@ -5,7 +5,7 @@
  * what needs a real model or media server stays in the live pass (#1545).
  */
 import { REMOTE, seed, useScenario } from '../helpers.mjs';
-import { cookieFrom, eventually, startApi } from '../api.mjs';
+import { cookieFrom, eventually, hook, startApi } from '../api.mjs';
 
 /** @type {import('../api.mjs').Api} */
 let api;
@@ -76,6 +76,27 @@ describe('settings', () => {
 		expect(program.status).toBe(403);
 		const inner = await api.rpc('settings_get_section', { section: 'owner_tls' });
 		expect(inner.status).toBeGreaterThanOrEqual(400);
+	});
+});
+
+describe('settings', () => {
+	const inWindow = (key) =>
+		browser.execute((k) => JSON.parse(localStorage.getItem('haruspex-settings') ?? '{}')[k], key);
+
+	it('changed in the window are told to open pages, and the other way round', async () => {
+		const told = (seen) =>
+			seen.some(({ event: e }) => e?.type === 'settingsChanged' && e.by === 'window');
+		const stream = api.events(told, { ms: 15_000 });
+		await new Promise((r) => setTimeout(r, 500));
+		await hook('updateSettings', { notebooksTab: false });
+		expect(told(await stream)).toBe(true);
+		const { value } = await api.ok('settings_get_section', { section: 'ui' });
+		expect(value.notebooksTab).toBe(false);
+
+		await api.ok('settings_update_section', { section: 'ui', payload: { notebooksTab: true } });
+		await eventually(async () => (await inWindow('notebooksTab')) === true, {
+			what: 'the window following a page'
+		});
 	});
 });
 

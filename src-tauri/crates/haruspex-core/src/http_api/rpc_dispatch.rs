@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::chat::ChatSendTurnRequest;
 use crate::db::AuditOutcome;
+use crate::events::{CoreEvent, EventBus};
 use crate::http_api::audit::{audited, target_of, AuditEvent};
 use crate::http_api::auth::Role;
 use crate::http_api::host_rpc::FolderArg;
@@ -194,6 +195,16 @@ struct SettingsUpdateArgs {
     section: SettingsSection,
     #[serde(alias = "payload")]
     value: Value,
+    /// The page's id, which the event of this change carries.
+    #[serde(default)]
+    by: Option<String>,
+}
+
+/// Say that every section is back to its defaults.
+fn publish_reset(events: &EventBus) {
+    for &section in SettingsSection::FRONTEND_SECTIONS {
+        events.publish(CoreEvent::settings_changed_by_page(section, None));
+    }
 }
 
 fn forbidden() -> axum::response::Response {
@@ -999,7 +1010,8 @@ async fn dispatch(
             if !role.is_owner() {
                 return forbidden();
             }
-            let user = user_db!(state, role);
+            let scope = crate::http_api::rpc_util::user_scope!(state, role);
+            let user = scope.db.clone();
             let own = !user.same_file_as(&state.core.db);
             if own {
                 // Their own MCP servers aren't settings to reset: they stay,
@@ -1017,6 +1029,7 @@ async fn dispatch(
                         .into_response();
                 }
                 if !role.can_write_settings() {
+                    publish_reset(&scope.events);
                     return (StatusCode::OK, Json(json!(null))).into_response();
                 }
             }
@@ -1024,7 +1037,10 @@ async fn dispatch(
                 return resp;
             }
             match crate::settings::reset_frontend_defaults_remote(&state.core.db) {
-                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Ok(()) => {
+                    publish_reset(&state.core.events);
+                    (StatusCode::OK, Json(json!(null))).into_response()
+                }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
@@ -1135,11 +1151,10 @@ async fn dispatch(
                     &parsed.value,
                 ) {
                     Ok(()) => {
-                        scope
-                            .events
-                            .publish(crate::events::CoreEvent::SettingsChanged {
-                                section: parsed.section.as_str().to_string(),
-                            });
+                        scope.events.publish(CoreEvent::settings_changed_by_page(
+                            parsed.section,
+                            parsed.by,
+                        ));
                         (StatusCode::OK, Json(json!(null))).into_response()
                     }
                     Err(e) => settings_error(&state, e),
@@ -1177,12 +1192,13 @@ async fn dispatch(
                         role.device_id().unwrap_or("(none)"),
                         parsed.section.as_str()
                     );
-                    let _ = state
+                    state
                         .core
                         .events
-                        .publish(crate::events::CoreEvent::SettingsChanged {
-                            section: parsed.section.as_str().to_string(),
-                        });
+                        .publish(CoreEvent::settings_changed_by_page(
+                            parsed.section,
+                            parsed.by,
+                        ));
                     (StatusCode::OK, Json(json!(null))).into_response()
                 }
                 Err(e) => settings_error(&state, e),

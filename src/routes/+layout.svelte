@@ -371,11 +371,11 @@
 	onMount(() => {
 		if (!pageOnly) void initWebviewExecutor();
 	});
-	// Settings another device changed: every window reads them again, and
-	// the main window applies an inference change to the local server.
+	// Settings changed elsewhere: every window and browser page reads them
+	// again, and the main window applies an inference change to the local server.
 	onMount(() => {
 		// A preview or print window follows its own settings (`followSettingsStorage`).
-		if (desktop && !pageOnly) return followSettingsChangedElsewhere(!detached);
+		if (!pageOnly) return followSettingsChangedElsewhere(desktop && !detached);
 	});
 	onMount(() => {
 		// `hooks.client.ts` has asked, before the first route.
