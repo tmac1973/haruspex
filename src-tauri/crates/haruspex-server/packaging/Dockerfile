@@ -32,10 +32,20 @@ LABEL org.opencontainers.image.title="haruspex-server" \
 # libraries are the ones the tarball's sidecars take from the system: OpenMP
 # (llama.cpp, whisper.cpp), Opus and the sound libraries (koko, ffmpeg) and
 # fontconfig and FreeType (melt's Qt).
+#
+# The last five lines are for the Chromium that the Browser (Playwright) MCP
+# server downloads: the libraries it takes from the system, and fonts for its
+# pages and screenshots (Arial's metrics, and emoji). To see what a newer
+# Chromium misses, run ldd on its chrome in the container.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates git openssh-client libvulkan1 mesa-vulkan-drivers tini \
         libgomp1 libopus0 libasound2t64 libpulse0 libfontconfig1 libfreetype6 \
+        libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+        libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 \
+        libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+        fonts-liberation \
+        fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 # A fixed uid, so a bind-mounted folder can be given to it (chown 10001).

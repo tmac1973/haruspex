@@ -233,6 +233,12 @@ Python beside them, so an npm package that builds native code needs a
 prebuilt version. Agents run commands only once you allow it (see "The Shell
 tab").
 
+The image also has the system libraries and fonts that Chromium needs, for the
+Browser (Playwright) MCP server. Add the server in Settings → MCP servers → Add
+from the catalog. Its setup downloads Chromium (400 MB on disk) into the data
+folder, so it survives an upgrade. The image has no browser of its own, and
+`check_3d` doesn't use Playwright's, so `check_3d` doesn't run in the container.
+
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
 `--port` needs a matching `-p`.
