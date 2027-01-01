@@ -329,8 +329,18 @@ pub fn dispatch(
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;
+            let closes = (cmd == "shell_kill")
+                .then(|| args.get("sessionId").and_then(Value::as_u64))
+                .flatten();
             match pty.dispatch(cmd, args, &caller) {
-                Ok(Some(val)) => Some((StatusCode::OK, Json(val)).into_response()),
+                Ok(Some(val)) => {
+                    // The agent's turn there has no terminal left, and a page
+                    // that closed sends nothing else to stop it.
+                    if let (Some(id), Some(shell)) = (closes, state.shell.as_ref()) {
+                        shell.cancel_turn(role.user_id(), &id.to_string());
+                    }
+                    Some((StatusCode::OK, Json(val)).into_response())
+                }
                 Ok(None) => None,
                 Err(e) => Some(err_500(state, &e)),
             }

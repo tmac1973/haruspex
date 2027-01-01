@@ -12,6 +12,7 @@
 		ensureShellSession
 	} from '#lib/stores/shell.svelte.ts';
 	import { listenForReattach } from '#lib/shell/windows.ts';
+	import { endShellsWithPage } from '#lib/shell/pageShells.ts';
 	import type { UnlistenFn } from '@tauri-apps/api/event';
 
 	// Default to true so the placeholder doesn't flash on a supported platform
@@ -38,6 +39,7 @@
 				.then((ok) => (platformSupported = ok))
 				.catch(() => (platformSupported = true));
 		}
+		const stopEnding = isDesktop ? undefined : endShellsWithPage();
 		// Adopt shells handed back from detached windows (Desktop only).
 		let unlistenReattach: UnlistenFn | null = null;
 		let unmounted = false;
@@ -51,6 +53,7 @@
 		}
 		return () => {
 			unmounted = true;
+			stopEnding?.();
 			document.body.classList.remove('shell-tab-active');
 			unlistenReattach?.();
 		};

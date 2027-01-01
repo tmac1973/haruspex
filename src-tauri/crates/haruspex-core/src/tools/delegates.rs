@@ -361,15 +361,14 @@ pub trait InteractionDelegate: Send + Sync {
         false
     }
 
+    /// Show the user something to read, change, and accept or refuse. An
+    /// error when nobody can be shown it: a refusal is the user's own.
     async fn open_review_editor(
         &self,
-        req: ReviewEditorRequest,
+        _req: ReviewEditorRequest,
         _cancel: CancellationToken,
     ) -> Result<ReviewEditorResponse, String> {
-        Ok(ReviewEditorResponse {
-            accepted: false,
-            payload: req.payload,
-        })
+        Err("there is nowhere to show it for review here".into())
     }
 
     async fn resolve_file_conflict(

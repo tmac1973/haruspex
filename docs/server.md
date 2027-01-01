@@ -1022,7 +1022,8 @@ before. Anyone else's is what Settings → Users → Shell gives them
 A terminal is its user's alone: nobody else can type into it, read it or
 close it, admins included. So is a Shell turn: a tab with no terminal
 names its session after the tab, so two users' tabs can share a name, but
-each one's turn is kept under its user and only they steer or stop it.
+each one's turn is kept under its user and only they steer or stop it. A
+page that closes or reloads ends its terminals, and the turns in them.
 Settings → Remote control → Allow remote shell access still has to be on.
 
 The Shell agent is for admins and for sandboxed users. A sandboxed user's

@@ -35,13 +35,13 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 ## Use it from a browser
 
-The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes and whether to use a repo's instructions. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: each shows the other's turn as it runs, and can steer or stop it.
+The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools and skills to save. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: each shows the other's turn as it runs, and can steer or stop it.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file, or the folder in its header to see all its files, read them and download them. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. A picture, song or clip made in the background shows its card, with Stop.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file, or the folder in its header to read and download its files. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
 
 On a phone, arrows at the edges open the lists. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
-In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** label; turn it off at this computer.
+In lean mode (see `lean-mode`) the page shows Chat only.
 
 **Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists**. These, and a step limit, wait for you after a reload too.
 
@@ -54,13 +54,14 @@ In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** la
 
 ## Remote shell access
 
-In Settings → Remote control, **Allow remote shell access** is off by default. Turn it on to use the **Shell** tab from a browser, and for remote Code sessions to run commands.
+In Settings → Remote control, **Allow remote shell access** is off by default. On, a browser gets the **Shell** tab, and remote Code sessions can run commands. A shell ends when its page closes or reloads.
 
 ## What it doesn't do
 
 - Change who connects or what this computer runs: Remote control, accounts, custom MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
 - Start or fork a session in a new worktree.
+- Ask **Use this repo's instructions?**: answer that in Haruspex.
 - Open file pickers: folder pickers browse this computer's folders; files upload or download.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
 

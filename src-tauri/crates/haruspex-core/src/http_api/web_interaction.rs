@@ -16,7 +16,8 @@ use crate::events::{CoreEvent, EventBus};
 use crate::sync_util::LockExt;
 use crate::tools::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, FileConflictDecision,
-    FileConflictRequest, InteractionDelegate, UserQuestionRequest,
+    FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
+    UserQuestionRequest,
 };
 
 /// A prompt waiting for its answer: the session that asked, what was asked
@@ -203,6 +204,22 @@ impl InteractionDelegate for WebInteractionDelegate {
         serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
     }
 
+    /// A skill or an `AGENTS.md` the model wants to save, shown whole. A page
+    /// has no editor for a job's own files (`can_edit_files`).
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        if req.kind != "skill" {
+            return Err("a browser page has no editor for these files".into());
+        }
+        let val = self
+            .ask_web(&req.session_id, "open_review_editor", json!(req), cancel)
+            .await?;
+        serde_json::from_value(val).map_err(|e| format!("Invalid review reply: {e}"))
+    }
+
     async fn resolve_file_conflict(
         &self,
         req: FileConflictRequest,
@@ -312,6 +329,67 @@ mod tests {
             .unwrap();
         assert_eq!(limit.await.unwrap(), Ok(json!("yes")));
         assert!(shared.open_checkpoints().is_empty());
+    }
+
+    /// The page's answer is the review's: the text as the user left it, or
+    /// why they said no.
+    #[tokio::test]
+    async fn a_page_reviews_what_the_model_wants_to_save() {
+        for answer in [
+            json!({ "accepted": true, "payload": { "text": "edited" } }),
+            json!({ "accepted": false, "payload": { "reason": "too long" } }),
+        ] {
+            let bus = EventBus::new(16);
+            let mut events = bus.subscribe();
+            let delegate = WebInteractionDelegate::new(bus);
+            let asking = {
+                let delegate = delegate.clone();
+                let request = ReviewEditorRequest {
+                    session_id: "s1".into(),
+                    kind: "skill".into(),
+                    payload: json!({ "name": "tidy", "text": "draft" }),
+                };
+                tokio::spawn(async move {
+                    delegate
+                        .open_review_editor(request, CancellationToken::new())
+                        .await
+                })
+            };
+            let asked = events.recv().await.expect("the prompt is published");
+            let CoreEvent::PromptRequest {
+                prompt_id,
+                kind,
+                payload,
+                ..
+            } = asked.event
+            else {
+                panic!("expected the prompt, got {:?}", asked.event);
+            };
+            assert_eq!(kind, "open_review_editor");
+            assert_eq!(payload["payload"]["text"], "draft");
+
+            delegate
+                .resolve_for_role(&prompt_id, &owner(None), answer.clone())
+                .unwrap();
+            assert_eq!(json!(asking.await.unwrap().unwrap()), answer);
+        }
+    }
+
+    /// A job's "Edit here" opens its files in the window's editor: a page is
+    /// not asked for what it can't show.
+    #[tokio::test]
+    async fn a_page_is_not_asked_to_edit_a_jobs_files() {
+        let delegate = WebInteractionDelegate::new(EventBus::new(16));
+        let request = ReviewEditorRequest {
+            session_id: "s1".into(),
+            kind: "workdir_files".into(),
+            payload: json!({ "files": ["plan.md"] }),
+        };
+        let out = delegate
+            .open_review_editor(request, CancellationToken::new())
+            .await;
+        assert!(out.is_err());
+        assert!(delegate.pending.lock_or_recover().is_empty());
     }
 
     fn owner(user: Option<&str>) -> crate::http_api::auth::Role {

@@ -10,7 +10,8 @@ import {
 	__setTransportRuntimeForTest,
 	callRpc,
 	isTauriRuntime,
-	mediaUrl
+	mediaUrl,
+	sendRpcLeaving
 } from '#lib/ipc/transport.ts';
 import { subscribeCoreEvents } from '#lib/ipc/events.ts';
 
@@ -97,6 +98,21 @@ describe('ipc transport', () => {
 
 		unsub();
 		expect(close).toHaveBeenCalled();
+	});
+
+	it('sends a command that outlives its page, and lets its failure go', async () => {
+		__setTransportRuntimeForTest('browser');
+		const fetched = vi.fn().mockRejectedValue(new Error('gone'));
+		globalThis.fetch = fetched as unknown as typeof fetch;
+		sendRpcLeaving('shell_kill', { sessionId: 4 });
+		const [url, init] = fetched.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe('/api/v1/rpc/shell_kill');
+		expect(init).toMatchObject({
+			method: 'POST',
+			keepalive: true,
+			headers: { 'X-Haruspex': '1' },
+			body: '{"sessionId":4}'
+		});
 	});
 
 	it('throws server JSON error or status text on non-OK HTTP RPC responses', async () => {

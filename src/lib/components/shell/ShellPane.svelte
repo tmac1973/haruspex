@@ -4,6 +4,7 @@
 	import { errMessage } from '#lib/utils/error.ts';
 	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
 	import { callRpc } from '#lib/ipc/transport.ts';
+	import { writeToPty } from '#lib/shell/ptyWrite.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import Terminal, { type TerminalHandle } from '#lib/components/shell/Terminal.svelte';
 	import {
@@ -254,10 +255,7 @@
 		const sessionId = handle.sessionId;
 		const bracketed = await bracketedPasteSafe(sessionId);
 		try {
-			await callRpc('shell_write', {
-				sessionId,
-				data: toPtyPaste(cleaned, { bracketed })
-			});
+			await writeToPty(sessionId, toPtyPaste(cleaned, { bracketed }));
 			showTerminal();
 		} catch (e) {
 			logDebug('shell', 'shell_write (paste) failed', { error: errMessage(e) });
@@ -311,10 +309,7 @@
 			// command(s) literally (no quote/highlight mangling) then runs.
 			const sessionId = handle.sessionId;
 			const bracketed = await bracketedPasteSafe(sessionId);
-			await callRpc('shell_write', {
-				sessionId,
-				data: toPtyPaste(cleaned, { execute: true, bracketed })
-			});
+			await writeToPty(sessionId, toPtyPaste(cleaned, { execute: true, bracketed }));
 			showTerminal();
 		} catch (e) {
 			logDebug('shell', 'shell_write (run) failed', { error: errMessage(e) });

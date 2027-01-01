@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { writeToPty } from '#lib/shell/ptyWrite.ts';
 	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { Terminal, type IBufferCell } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
@@ -367,9 +368,7 @@
 			// xterm's own replies to terminal queries always go through: fish
 			// asks after every command and waits 10 s for the answer.
 			if (isInputBlocked?.() && !isTerminalReply(data)) return;
-			void callRpc('shell_write', { sessionId, data }).catch((e) =>
-				console.error('shell_write failed', e)
-			);
+			void writeToPty(sessionId, data).catch((e) => console.error('shell_write failed', e));
 		});
 		onSelectionDisposable = t.onSelectionChange(() => onSelectionChange?.(t.hasSelection()));
 		resizeObserver = observeResize(t, fit, newSessionId, container);

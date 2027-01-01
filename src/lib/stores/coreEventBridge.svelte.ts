@@ -7,7 +7,8 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import {
 	routeCoreApproval,
 	routeCoreCheckpoint,
-	routeCoreFileConflict
+	routeCoreFileConflict,
+	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
@@ -78,6 +79,7 @@ async function askHere(
 		return { answer: coreAnswerText(answer) };
 	}
 	if (kind === 'resolve_file_conflict') return routeCoreFileConflict(payload, signal);
+	if (kind === 'open_review_editor') return routeCoreReviewEditor(payload, signal);
 	return kind === 'request_approval'
 		? routeCoreApproval(payload, signal)
 		: routeCoreCheckpoint(payload, signal);
@@ -87,7 +89,8 @@ const PROMPT_KINDS = [
 	'ask_user',
 	'request_approval',
 	'request_checkpoint',
-	'resolve_file_conflict'
+	'resolve_file_conflict',
+	'open_review_editor'
 ];
 
 type PromptRequest = Extract<CoreEvent, { type: 'promptRequest' }>;
