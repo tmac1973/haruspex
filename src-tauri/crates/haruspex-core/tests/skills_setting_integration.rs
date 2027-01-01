@@ -257,6 +257,20 @@ async fn the_model_sees_and_loads_skills_only_when_the_setting_lets_it() {
     }
 }
 
+/// Saving one is the user's own request, so the setting doesn't come into it.
+#[tokio::test]
+async fn every_tab_can_save_a_skill_whatever_the_setting() {
+    for tab in TABS {
+        for setting in ["on", "off"] {
+            let requests = turn_requests(tab, Some(setting), Medium, "save it", vec![]).await;
+            for tool in ["create_skill", "update_skill"] {
+                let offered = offered(&requests[0]);
+                assert!(offered.contains(&tool), "{tool}, {tab:?}, {setting}");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_skill_run_by_name_reads_its_files_when_the_model_may_not_pick_one() {
     let calls = || {

@@ -31,6 +31,7 @@ use super::McpToolBridge;
 use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::tools::deploy::user_tool;
+use crate::tools::lean::LeanMode;
 
 /// The turn an MCP tool list is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,15 +346,6 @@ pub fn show_servers_in_snapshot(
     }
 }
 
-/// Settings → General → Lean mode.
-fn lean_mode(db: &InstanceDb) -> bool {
-    get_section_value(db, SettingsSection::Ui)
-        .ok()
-        .flatten()
-        .and_then(|ui| ui.get("leanMode").and_then(Value::as_bool))
-        .unwrap_or(false)
-}
-
 /// The ids of the servers `scope` may use, of `servers`.
 pub fn allowed_server_ids(
     servers: &[McpServerSettings],
@@ -471,9 +463,13 @@ pub fn turn_mcp_tools(
     if let Some(id) = deploy_server(db, user_id) {
         connected.retain(|t| t.server_id != id || user_tool(&t.tool_name).is_some());
     }
-    allowed_tools(&servers, scope, lean_mode(db), &connected, &|id| {
-        bridge.default_tools(id)
-    })
+    allowed_tools(
+        &servers,
+        scope,
+        LeanMode::of(db).is_some(),
+        &connected,
+        &|id| bridge.default_tools(id),
+    )
 }
 
 /// A Code session's own MCP server list, from its stored JSON
@@ -708,10 +704,10 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].id, "a");
         assert!(servers[0].tool_on("t", &[]));
-        assert!(!lean_mode(&db));
+        assert!(LeanMode::of(&db).is_none());
         crate::settings::put_section_value(&db, SettingsSection::Ui, &json!({ "leanMode": true }))
             .unwrap();
-        assert!(lean_mode(&db));
+        assert!(LeanMode::of(&db).is_some());
     }
 
     /// Someone an admin lets deploy sees that App Toolchest is there, not

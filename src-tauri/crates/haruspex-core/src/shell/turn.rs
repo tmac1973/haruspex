@@ -150,6 +150,10 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
         "ask_user_question".to_string(),
         "load_skill".to_string(),
         "read_skill_file".to_string(),
+        // The user's own skills folder, after the user has read the text: no
+        // file of the project, and nothing in the terminal.
+        "create_skill".to_string(),
+        "update_skill".to_string(),
         "shell_read".to_string(),
         "shell_snapshot".to_string(),
         "command_output".to_string(),
@@ -336,6 +340,7 @@ impl ShellTurnService {
             user_skills: &scope.paths.skills(),
             workdir: cwd_path.as_deref(),
             in_project: req.full_access,
+            saves_in_project: req.full_access && !nested,
             db: &self.core.db,
             user: &scope.db,
             tier: descriptor.capability_tier,
@@ -357,7 +362,8 @@ impl ShellTurnService {
         system_prompt.push_str(&shell_syntax_hint(&req.shell_kind));
         if !req.full_access {
             system_prompt.push_str(
-                "\n\nMode: Read-only troubleshooting. Do not mutate files or run commands.",
+                "\n\nMode: Read-only troubleshooting. Do not mutate files or run commands. Saving \
+                 a skill the user asks for is fine: they review it first.",
             );
         } else if nested {
             system_prompt.push_str(
@@ -467,6 +473,7 @@ mod tests {
         assert!(!ro.contains("run_command"));
         assert!(!ro.contains("fs_write_text"));
         assert!(!ro.contains(COPY_SKILL_FILES_TOOL));
+        assert!(!ro.contains("write_agents_md"));
 
         let full = shell_allowed_tools(true, false);
         assert!(full.contains("run_command"));
@@ -478,5 +485,10 @@ mod tests {
         assert!(!nested.contains("fs_write_text"));
         assert!(!nested.contains("fs_edit_text"));
         assert!(!nested.contains(COPY_SKILL_FILES_TOOL));
+
+        // A skill goes in the user's own folder, so every Shell can save one.
+        for allowed in [ro, full, nested] {
+            assert!(allowed.contains("create_skill") && allowed.contains("update_skill"));
+        }
     }
 }

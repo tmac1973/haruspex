@@ -16,6 +16,7 @@ use crate::skills::catalog::{self, SkillNeed, SkillSource};
 use crate::skills::content;
 use crate::skills::discover::{self, Found, Root};
 use crate::sync_util::LockExt;
+use crate::tools::lean::LeanMode;
 use crate::tools::settings_gates::{enabled_entries, families_switched_off};
 
 /// The tool a model loads a skill with.
@@ -167,6 +168,8 @@ pub struct TurnSkillsFor<'a> {
     /// Only there do a trusted project's own skills count, and the skills
     /// written for that (`haruspex-mode: code`).
     pub in_project: bool,
+    /// A skill may be saved in the project: the turn may change its files.
+    pub saves_in_project: bool,
     pub db: &'a InstanceDb,
     pub user: &'a UserDb,
     /// The model's.
@@ -198,6 +201,7 @@ struct Loaded {
 /// See the module's docs.
 pub struct TurnSkills {
     roots: Vec<Root>,
+    saves_in_project: bool,
     offered: Vec<Offered>,
     loaded: Mutex<Loaded>,
     db: InstanceDb,
@@ -227,6 +231,11 @@ impl TurnSkills {
     fn from_roots(roots: Vec<Root>, turn: &TurnSkillsFor<'_>) -> Self {
         let (db, user) = (turn.db, turn.user);
         let picks = SkillsConfig::load(Some(db), Some(user)).model_picks(turn.tier);
+        // As Settings → Skills marks them "Off in lean mode" (`leanBlocks` in
+        // `src/lib/skills/needs.ts`): the skill names a tool lean mode hasn't.
+        let lean = LeanMode::of(db);
+        let lean_allows =
+            |tools: &[String]| lean.is_none_or(|lean| tools.iter().all(|t| lean.offers(t)));
         let offered = if picks {
             switched_on(&roots, Some(db), Some(user))
                 .into_iter()
@@ -235,6 +244,7 @@ impl TurnSkills {
                     let (needs, _) = catalog::needs_of(&f.parsed.metadata);
                     needs.into_iter().all(|need| is_met(need, db, user))
                 })
+                .filter(|f| lean_allows(&catalog::tools_of(&f.parsed.metadata).0))
                 .map(|f| Offered {
                     tools: catalog::tools_of(&f.parsed.metadata).0,
                     name: f.parsed.name,
@@ -247,6 +257,7 @@ impl TurnSkills {
         };
         Self {
             roots,
+            saves_in_project: turn.saves_in_project,
             offered,
             loaded: Mutex::default(),
             db: db.clone(),
@@ -268,6 +279,11 @@ impl TurnSkills {
             lines.push(format!("- `{}` ({scope}): {}", s.name, s.description));
         }
         Some(lines.join("\n"))
+    }
+
+    /// Whether a skill may be saved in the project the turn works in.
+    pub fn saves_in_project(&self) -> bool {
+        self.saves_in_project
     }
 
     /// Whether the turn has the skill tool `tool`; true for any other tool.
@@ -468,6 +484,7 @@ pub(crate) mod tests {
                 user_skills: &self.user_skills,
                 workdir,
                 in_project,
+                saves_in_project: in_project,
                 db: &self.db,
                 user: &user,
                 tier,
@@ -595,6 +612,23 @@ pub(crate) mod tests {
             text.contains("Set up now:\n- a: draws; not probed yet"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn lean_mode_leaves_out_a_skill_whose_tool_it_has_not() {
+        let f = Fixture::new("turn_skills_lean");
+        f.user_skill("song", "haruspex-tools: generate_music", "b");
+        f.user_skill(
+            "report",
+            "haruspex-tools: fs_write_document web_search",
+            "b",
+        );
+        f.user_skill("notes", "", "b");
+        assert_eq!(names(&f.turn(true)), ["notes", "report", "song"]);
+        save(&f.db, "leanMode", json!(true));
+        assert_eq!(names(&f.turn(true)), ["notes"]);
+        save(&f.db, "leanFileWrites", json!(true));
+        assert_eq!(names(&f.turn(true)), ["notes", "report"]);
     }
 
     #[test]

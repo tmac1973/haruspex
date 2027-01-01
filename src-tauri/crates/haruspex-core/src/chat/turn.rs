@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, is_summary_message, COMPACTION_THRESHOLD};
-use crate::agent::deferred::lean_mode;
 use crate::agent::loop_driver::tools_at_start;
 use crate::agent::response_room::turn_response_cap_for;
 use crate::agent::stored::stored_content;
@@ -39,6 +38,7 @@ use crate::prompts::{
 use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LIMIT};
 use crate::settings::SettingsSection;
 use crate::sync_util::LockExt;
+use crate::tools::lean::LeanMode;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
 use crate::tools::turn_skills::{TurnSkills, TurnSkillsFor, LOAD_SKILL};
 use crate::tools::{
@@ -497,6 +497,7 @@ impl ChatTurnService {
                 user_skills: &scope.paths.skills(),
                 workdir: workdir_path.as_deref(),
                 in_project: false,
+                saves_in_project: false,
                 db: &self.core.db,
                 user: &scope.db,
                 tier: descriptor.capability_tier,
@@ -506,9 +507,14 @@ impl ChatTurnService {
 
         let deep_research = req.deep_research.unwrap_or(false);
         let spoken = spoken_hint(&self.core.db, &scope.db, req.spoken.unwrap_or(false));
-        // Settings → General → Load tools when needed. A guest's turn, held
-        // to its allowlist, gets its whole list.
+        // A guest's turn is held to its allowlist instead.
+        let lean = LeanMode::of(&self.core.db).filter(|_| tool_allowlist.is_none());
+        let lean_section =
+            lean.map(|lean| lean.prompt_section(&self.core.db, &scope.db, req.workdir.is_some()));
+        // Settings → General → Load tools when needed. A turn with a list of
+        // its own, a guest's or lean mode's, gets the whole of it.
         let defer_tools = tool_allowlist.is_none()
+            && lean.is_none()
             && crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);
         // Settings → MCP servers: as the window decided, or as it would have.
         let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
@@ -538,6 +544,7 @@ impl ChatTurnService {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
+            lean_section,
             skills_section,
             custom_instructions,
             defer: Some(defer_tools),
@@ -575,6 +582,7 @@ impl ChatTurnService {
         cfg.profile = ToolModeProfile::Chat;
         cfg.scope = Some(scope.clone());
         cfg.defer_tools = Some(defer_tools);
+        cfg.lean = lean;
         cfg.skills = skills;
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
         if let Some(on) = req.thinking_enabled {
@@ -946,7 +954,7 @@ fn nearly_fills_window(
     external: Option<&Arc<dyn ExternalToolDelegate>>,
 ) -> bool {
     let context_size = cfg.descriptor.context_size as usize;
-    let tools = tools_at_start(cfg, &core.tools, external.cloned(), lean_mode(&core.db));
+    let tools = tools_at_start(cfg, &core.tools, external.cloned(), cfg.lean.is_some());
     let calibration = core
         .calibrations
         .get(cfg.descriptor.calibration_key.as_deref().unwrap_or(""));

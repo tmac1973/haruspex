@@ -610,7 +610,7 @@ pub async fn execute_tool_batch(
             let out = if let Some(out) = held.take() {
                 out
             } else if call.name == LOAD_TOOLS_NAME {
-                if config.tool_allowlist.is_some() {
+                if config.tool_allowlist.is_some() || config.lean.is_some() {
                     ToolOutput::err("Error: tool 'load_tools' is not permitted in this session")
                 } else {
                     let mcp = mcp_family_definitions(config, registry, exec_ctx.external.as_ref());

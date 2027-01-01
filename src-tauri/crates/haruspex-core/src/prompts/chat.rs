@@ -7,6 +7,8 @@ pub struct ChatPromptContext {
     pub tier: ModelCapabilityTier,
     pub workdir: Option<String>,
     pub deferred_families: Vec<String>,
+    /// What a lean turn is told (`LeanMode::prompt_section`).
+    pub lean_section: Option<String>,
     pub skills_section: Option<String>,
     pub custom_instructions: Option<String>,
     /// Whether the turn defers its tool families (lists them by name).
@@ -80,6 +82,10 @@ fn push_turn_context(sections: &mut Vec<String>, ctx: &ChatPromptContext) {
         if let Some(line) = crate::prompts::deferred_families_line(&ctx.deferred_families) {
             sections.push(line);
         }
+    }
+
+    if let Some(lean) = &ctx.lean_section {
+        sections.push(lean.clone());
     }
 
     if let Some(skills) = &ctx.skills_section {

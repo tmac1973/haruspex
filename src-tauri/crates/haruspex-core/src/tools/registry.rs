@@ -315,8 +315,9 @@ pub struct ToolPolicy {
 
 /// The families Settings → General → Load tools when needed holds back on a
 /// turn that isn't on the small-lean tier: the groups the `tool-loading`
-/// guide page names. The small-lean tier (lean mode) holds back every
-/// `deferred_on_lean` family, which is its short list.
+/// guide page names. The small-lean tier holds back every `deferred_on_lean`
+/// family. A Chat turn in lean mode holds none back: it has a list of its own
+/// (`tools::lean`).
 pub const ON_DEMAND_FAMILIES: &[&str] = &[
     "documents",
     "files",

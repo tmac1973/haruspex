@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::agent::context_budget::RECALL_TOOL;
 use crate::agent::types::AgentTurnConfig;
+use crate::tools::lean::LeanMode;
 use crate::tools::mcp::families::{connected_families, families_of, family_of};
 use crate::tools::mcp::MCP_TOOL_PREFIX;
 use crate::tools::registry::profile_allows_mcp;
@@ -19,15 +20,16 @@ use crate::tools::{ExternalToolDelegate, ToolDefinition, ToolRegistry};
 const AUTO_MIN_PARAMS_B: f64 = 12.0;
 
 /// Whether a Chat or Code turn defers its tool families: Settings → General
-/// → Load tools when needed (`deferTools`). Lean mode always does: its short
-/// tool list is the deferred one. Off sends every tool; On defers whatever
+/// → Load tools when needed (`deferTools`). Lean mode always does, bar a Chat
+/// turn, which has a short list of its own (`tools::lean`) and isn't asked
+/// about here. Off sends every tool; On defers whatever
 /// the model; Auto defers for models above 12B and for one whose size its
 /// name doesn't give.
 pub fn turn_defers_tools(
     db: &crate::db::InstanceDb,
     descriptor: &crate::inference::BackendDescriptor,
 ) -> bool {
-    if lean_mode(db) {
+    if LeanMode::of(db).is_some() {
         return true;
     }
     let ui = crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
@@ -40,15 +42,6 @@ pub fn turn_defers_tools(
         _ => crate::inference::parse_params_b(&descriptor.model_id)
             .is_none_or(|b| b > AUTO_MIN_PARAMS_B),
     }
-}
-
-/// Settings → General → Lean mode.
-pub fn lean_mode(db: &crate::db::InstanceDb) -> bool {
-    crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
-        .ok()
-        .flatten()
-        .and_then(|ui| ui.get("leanMode").and_then(Value::as_bool))
-        .unwrap_or(false)
 }
 
 /// The families a turn on `tier` holds back when it defers (`defer`): what

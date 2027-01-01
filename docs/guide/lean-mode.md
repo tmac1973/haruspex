@@ -36,7 +36,7 @@ If you switch to a bigger model while lean mode is on (one over 9B, or a remote 
 - With **Lean + files**: save text files (.md, .txt, .csv and the like) and documents (Word, PDF, .odt) to the working folder, so a research answer can end as a report. Ask for the file by name or type ("save it as report.docx").
 - Answer questions about Haruspex from this guide.
 - Remember something when you ask it to, if memory is on (see the `memory` page).
-- Run your installed skills with `/name`, except the ones for pictures, music, speech, video and game art: Settings → Skills marks them "Off in lean mode" (see the `skills` page).
+- Run your installed skills with `/name`, except the ones for pictures, music, speech, video and game art: Settings → Skills marks them "Off in lean mode" (see the `skills` page). The model loads one by itself only with Settings → Skills → When the model uses skills on **Always**.
 
 ## What it turns off
 

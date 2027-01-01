@@ -17,12 +17,13 @@ use crate::tools::turn_skills::{
     skill_roots, switched_on, trusted_project_root, LOAD_SKILL, READ_SKILL_FILE,
 };
 
-/// The folders the turn's user's skills are in, its project's among them.
-fn roots(ctx: &ToolExecContext) -> Vec<discover::Root> {
+/// The folders the turn's user's skills are in, with those of the project at
+/// `workdir`.
+fn roots(ctx: &ToolExecContext, workdir: Option<&Path>) -> Vec<discover::Root> {
     let user = ctx.user_paths.as_ref().map(crate::scope::UserPaths::skills);
     skill_roots(
         user.as_deref(),
-        ctx.workdir.as_deref(),
+        workdir,
         ctx.db.as_deref(),
         ctx.user_db.as_ref(),
     )
@@ -30,7 +31,8 @@ fn roots(ctx: &ToolExecContext) -> Vec<discover::Root> {
 
 /// The folder of the skill `name`, one that is switched on.
 pub(super) fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
-    switched_on(&roots(ctx), ctx.db.as_deref(), ctx.user_db.as_ref())
+    let roots = roots(ctx, ctx.workdir.as_deref());
+    switched_on(&roots, ctx.db.as_deref(), ctx.user_db.as_ref())
         .into_iter()
         .find(|f| f.parsed.name == name.trim())?
         .dir
@@ -246,15 +248,19 @@ async fn write_skill(ctx: &ToolExecContext, args: &Value, update: bool) -> Resul
         .as_ref()
         .map(crate::scope::UserPaths::skills)
         .ok_or("a skill can be saved only in a user's turn")?;
-    let project = ctx
-        .workdir
-        .as_deref()
-        .and_then(|wd| trusted_project_root(ctx.db.as_deref(), ctx.user_db.as_ref(), wd));
+    // Chat and a read-only Shell change nothing in a project, so there a
+    // project's skills are neither a place to save nor there to change.
+    let workdir = ctx.workdir.as_deref().filter(|_| {
+        let skills = ctx.skills.as_ref();
+        skills.is_none_or(|skills| skills.saves_in_project())
+    });
+    let project =
+        workdir.and_then(|wd| trusted_project_root(ctx.db.as_deref(), ctx.user_db.as_ref(), wd));
     let to = Destinations {
         user: &user,
         project_root: project.as_deref(),
     };
-    let skills = || discover::discover(&roots(ctx), BUILTINS);
+    let skills = || discover::discover(&roots(ctx, workdir), BUILTINS);
     let draft = write::draft(&skills(), &to, &request).map_err(unsaved)?;
     let in_project = project
         .as_deref()
@@ -473,7 +479,7 @@ mod tests {
         ApprovalDecision, ApprovalRequest, InteractionDelegate, ReviewEditorResponse,
         UserQuestionRequest,
     };
-    use crate::tools::turn_skills::tests::{save, Fixture};
+    use crate::tools::turn_skills::tests::{save, write_skill, Fixture};
     use std::sync::{Arc, Mutex};
     use tokio_util::sync::CancellationToken;
 
@@ -667,6 +673,34 @@ mod tests {
         assert!(!out.is_error, "{}", out.content);
         assert!(read(&dir).contains("New."));
         assert_eq!(root(&reviewer), json!(f.repo));
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_may_not_change_the_project_saves_only_the_users_skills() {
+        let f = Fixture::new("native_read_only");
+        save(
+            &f.db,
+            "skills",
+            json!({ "trustedRepos": { f.repo.to_string_lossy(): { "trusted": true } } }),
+        );
+        let theirs = f.repo.join(".agents/skills");
+        write_skill(&theirs, "deploy", "", "The repo's.");
+        let (mut ctx, reviewer) = turn(&f, accepts);
+        ctx.skills = Some(Arc::new(f.turn(false)));
+
+        let args = json!({ "name": "ship", "description": "d", "body": "b", "where": "project" });
+        let out = CreateSkillTool.execute(args, &ctx).await;
+        assert!(out.content.contains("no trusted repo"), "{}", out.content);
+        let args = json!({ "name": "deploy", "body": "New." });
+        assert!(UpdateSkillTool.execute(args, &ctx).await.is_error);
+        assert!(reviewer.shown.lock().unwrap().is_none());
+        assert!(read(&theirs.join("deploy")).contains("The repo's."));
+
+        let args = json!({ "name": "ship", "description": "d", "body": "b" });
+        let out = CreateSkillTool.execute(args, &ctx).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(read(&f.user_skills.join("ship")).contains("created-by: haruspex"));
+        assert!(!theirs.join("ship").exists());
     }
 
     #[tokio::test]
