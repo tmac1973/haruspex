@@ -111,6 +111,8 @@ function address(origin: string | null): string | null {
 /**
  * What makes an earlier answer about this path out of date, or null. Answers
  * from before the origin and skills were recorded are taken as they stand.
+ * Core holds each turn to the same rule (`turn_skills::trusted_project_root`),
+ * so one started where nobody is asked goes without the repo.
  */
 export function trustChange(known: RepoTrust, info: ProjectInstructions): RepoTrustChange | null {
 	if (known.origin !== undefined && address(known.origin) !== address(info.origin)) {
@@ -170,6 +172,8 @@ async function isTrusted(
 		// an answer from before origins were kept, is judged against today.
 		const now = refreshed(known, info);
 		if (!sameRecord(known, now)) setRepoTrust(root, now);
+		// A skill approved just before this turn may still be on its way.
+		await settingsSaved();
 		return known.trusted;
 	}
 	const trusted = await askRepoTrust({

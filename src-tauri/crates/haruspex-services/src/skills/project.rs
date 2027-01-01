@@ -3,14 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use haruspex_core::skills::links;
+use haruspex_core::skills::{links, origin};
 use serde::{Deserialize, Serialize};
 
 pub use haruspex_core::skills::agents_md::find_project_root;
 
-use super::catalog::SkillSource;
-use super::discover::{self, Root};
-use crate::code::origin;
+use super::catalog;
 use crate::command_run::wsl::follow_share_link;
 
 /// What a repo would contribute to a turn, and which repo it is, so the
@@ -53,24 +51,11 @@ pub struct SkillsAgentsMdArgs {
 }
 
 pub fn project_instructions(root: &Path) -> ProjectInstructions {
-    let roots: Vec<Root> = [".agents", ".claude"]
-        .iter()
-        .map(|sub| Root {
-            source: SkillSource::Project,
-            dir: root.join(sub).join("skills"),
-        })
-        .collect();
-    let mut skill_names: Vec<String> = discover::discover(&roots, &[])
-        .into_iter()
-        .map(|f| f.parsed.name)
-        .collect();
-    skill_names.sort();
-    skill_names.dedup();
     let agents_md = ["AGENTS.md", "CLAUDE.md"]
         .iter()
         .any(|f| follow_share_link(&root.join(f)).is_file());
     ProjectInstructions {
-        skill_names,
+        skill_names: catalog::project_skill_names(root),
         agents_md,
         origin: origin::origin_url(root),
     }
@@ -90,27 +75,8 @@ pub fn project_instructions_for_page(root: &Path, one_of_many: bool) -> ProjectI
     } else {
         project_instructions(root)
     };
-    info.origin = info.origin.map(|url| without_credentials(&url));
+    info.origin = info.origin.map(|url| origin::without_credentials(&url));
     info
-}
-
-/// `url` without a name, password or token in it. An `ssh://` user is part of
-/// the address, and not a secret.
-fn without_credentials(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, path) = rest.split_at(end);
-    let Some((who, host)) = authority.rsplit_once('@') else {
-        return url.to_string();
-    };
-    match who.split(':').next() {
-        Some(name) if scheme.eq_ignore_ascii_case("ssh") => {
-            format!("{scheme}://{name}@{host}{path}")
-        }
-        _ => format!("{scheme}://{host}{path}"),
-    }
 }
 
 /// The project `cwd` is in, when `allowed` lets its root be one: a repo
@@ -195,23 +161,6 @@ mod tests {
         let page = project_instructions_for_page(&base, true);
         assert_eq!(page.skill_names, vec!["a", "b"]);
         assert_eq!(page.origin.as_deref(), Some("https://h/r.git"));
-    }
-
-    #[test]
-    fn a_browser_never_gets_an_origins_password() {
-        for (url, shown) in [
-            (
-                "https://tok@github.com/a/b.git",
-                "https://github.com/a/b.git",
-            ),
-            ("https://me:p@ss@h:8443/a@b", "https://h:8443/a@b"),
-            ("ssh://git:pw@h/a.git", "ssh://git@h/a.git"),
-            ("git@github.com:a/b.git", "git@github.com:a/b.git"),
-            ("https://github.com/a/b.git", "https://github.com/a/b.git"),
-            ("/srv/git/a.git", "/srv/git/a.git"),
-        ] {
-            assert_eq!(without_credentials(url), shown);
-        }
     }
 
     #[test]

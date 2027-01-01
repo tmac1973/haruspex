@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use crate::db::InstanceDb;
-use crate::tools::turn_skills::{skill_roots, switched_on};
+use crate::tools::turn_skills::{project_root_for_picked_skill, skill_roots, switched_on};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanningSkill {
@@ -31,7 +31,8 @@ pub fn load(
             "Couldn't read the planning skill \"{name}\": {why}. Pick another in the job editor, or none."
         )
     };
-    let roots = skill_roots(Some(user_skills), Some(workdir), Some(db), Some(user));
+    let project = project_root_for_picked_skill(Some(db), Some(user), workdir);
+    let roots = skill_roots(Some(user_skills), project.as_deref(), Some(db), Some(user));
     let found = switched_on(&roots, Some(db), Some(user))
         .into_iter()
         .find(|f| f.parsed.name == name)
@@ -111,8 +112,27 @@ pub fn outline_requirements_section(skill: &PlanningSkill) -> String {
 mod tests {
     use super::*;
     use crate::skills::parse::parse_skill;
+    use crate::tools::turn_skills::tests::Fixture;
+    use serde_json::json;
 
     const SKILL: &str = "---\nname: web-game\ndescription: x\n---\n\n# Web game\n\n## Questions\n\n- Engine?\n\n## Plan requirements\n\n- Phase 1 sets up tests.\n- Keep it under 60 fps.\n\n## Notes\n\nNone.\n";
+
+    #[test]
+    fn a_projects_skill_counts_while_it_is_the_repository_the_user_trusted() {
+        let f = Fixture::new("planning_skill_trust");
+        f.repo_skill("web-game");
+        f.set_origin("https://example.com/r.git");
+        let origin = "https://example.com/r.git";
+        f.answer(json!({ "trusted": true, "origin": origin, "skills": ["web-game"] }));
+        let user = f.db.user();
+        let read = || load(&f.user_skills, &f.repo, &f.db, &user, "web-game");
+        assert_eq!(read().unwrap().body.trim(), "The repo's.");
+        // The user picked this one: another the repository gained is not read.
+        f.repo_skill("pulled");
+        assert!(read().is_ok());
+        f.set_origin("https://example.com/other.git");
+        assert!(read().unwrap_err().contains("no skill named"));
+    }
 
     #[test]
     fn the_requirements_run_to_the_next_heading() {

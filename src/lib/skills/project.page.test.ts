@@ -7,6 +7,7 @@ import { defaultSkills, updateSkills } from '#lib/stores/settings.ts';
 import {
 	keepsRepoTrust,
 	knownTrustedRoot,
+	noteProjectSkill,
 	setRepoTrust,
 	shellProject,
 	trustedProjectRoot
@@ -81,6 +82,25 @@ describe('a page of a server with no window', () => {
 			{ [ROOT]: { trusted: true, origin: 'https://h/app.git', skills: ['ship'] } }
 		]);
 		expect(await knownTrustedRoot(ROOT)).toBe(ROOT);
+	});
+
+	it('waits for a skill just approved to be saved, as core reads the record', async () => {
+		await open(BOB);
+		setRepoTrust(ROOT, { trusted: true, origin: info.origin, skills: [] });
+		await settingsSaved();
+		let release = () => {};
+		save = () => new Promise((done) => (release = done));
+		noteProjectSkill(ROOT, 'ship');
+		let root: string | null | undefined;
+		const turn = trustedProjectRoot(ROOT).then((r) => (root = r));
+		await vi.waitFor(() => expect(asked.at(-1)).toBe('skills_project_info'));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(root).toBeUndefined();
+		release();
+		await turn;
+		expect(root).toBe(ROOT);
+		expect(saved.at(-1)).toMatchObject({ [ROOT]: { skills: ['ship'] } });
+		expect(getPendingRepoTrust()).toBeNull();
 	});
 
 	it('keeps a no, and asks no more', async () => {

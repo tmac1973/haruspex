@@ -4,14 +4,17 @@
 //!
 //! One reader for every user of them: Settings → Skills and the `/` menu
 //! (`catalog`), a turn (`tools::turn_skills`), and the model writing one
-//! (`write`) or a project's `AGENTS.md` (`agents_md`). Nothing here knows the settings: whoever asks says which
-//! folders to search, and a trusted project's only when the user trusts it.
+//! (`write`) or a project's `AGENTS.md` (`agents_md`). Nothing here knows the
+//! settings: whoever asks says which folders to search, and a trusted
+//! project's only when the user trusts it. What they trusted is known by its
+//! `origin` and its skills' names (`catalog::project_skill_names`).
 
 pub mod agents_md;
 pub mod catalog;
 pub mod content;
 pub mod discover;
 pub mod links;
+pub mod origin;
 pub mod parse;
 pub mod write;
 
