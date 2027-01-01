@@ -7,7 +7,7 @@
 	import ConversationIndicator from '#lib/components/ConversationIndicator.svelte';
 	import ShellPane from '#lib/components/shell/ShellPane.svelte';
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
-	import { followSettingsStorage, getLiveSettings } from '#lib/stores/settings.ts';
+	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import { reattachShellSession, getActiveShellSession } from '#lib/stores/shell.svelte.ts';
 	import { fullAccessFromUrl, handBackToMain, shellNameFromUrl } from '#lib/shell/windows.ts';
 	import { relayToMain, useCodeRelay } from '#lib/code/bridge.ts';
@@ -69,8 +69,6 @@
 		return () => unlisten?.();
 	});
 </script>
-
-<svelte:window onstorage={followSettingsStorage} />
 
 <div class="detached">
 	<div class="bar">

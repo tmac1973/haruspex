@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -36,7 +36,12 @@ import {
 	sectionValue
 } from '#lib/stores/settings/followElsewhere.ts';
 import { defaults, SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
-import { getSettings, reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
+import { partitionSettings } from '#lib/stores/settings/sqliteSync.ts';
+import {
+	getSettings,
+	reloadSettingsFromStorage,
+	updateSettings
+} from '#lib/stores/settings/state.ts';
 import type { AppSettings } from '#lib/stores/settings/types.ts';
 
 const base: AppSettings = structuredClone(defaults);
@@ -55,7 +60,14 @@ const remote = (url = 'http://box:3000', model = 'm'): AppSettings => ({
 	}
 });
 
+let stop: () => void;
+/** This window follows the others, as the layout has it do. */
+function follow(main: boolean): void {
+	stop = followSettingsChangedElsewhere(main);
+}
+
 beforeEach(() => {
+	stop = () => {};
 	localStorage.clear();
 	reloadSettingsFromStorage();
 	mocks.getSection.mockReset();
@@ -63,6 +75,8 @@ beforeEach(() => {
 	for (const fn of Object.values(mocks.server)) fn.mockClear();
 	mocks.server.getServerState.mockReturnValue({ status: 'ready' });
 });
+
+afterEach(() => stop());
 
 describe('what an inference change asks of the server', () => {
 	it('switches between local and remote', () => {
@@ -166,14 +180,14 @@ describe('following another device', () => {
 		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ contextSize: 65536 }));
 		reloadSettingsFromStorage();
 		mocks.getSection.mockResolvedValue({ contextSize: 131072 });
-		followSettingsChangedElsewhere(true);
+		follow(true);
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
 		await vi.waitFor(() => expect(mocks.server.restartServerWhenIdle).toHaveBeenCalled());
 		expect(mocks.server.restartServerWhenIdle.mock.calls[0][2]).toBe('context');
 	});
 
 	it('leaves what a window changed, which went through Tauri', async () => {
-		followSettingsChangedElsewhere(true);
+		follow(true);
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference', by: 'window' }, 1);
 		await new Promise((done) => setTimeout(done, 0));
 		expect(mocks.getSection).not.toHaveBeenCalled();
@@ -181,9 +195,60 @@ describe('following another device', () => {
 
 	it('another window only reloads', async () => {
 		mocks.getSection.mockResolvedValue({ contextSize: 131072 });
-		followSettingsChangedElsewhere(false);
+		follow(false);
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
 		await vi.waitFor(() => expect(getSettings().contextSize).toBe(131072));
 		expect(mocks.server.restartServerWhenIdle).not.toHaveBeenCalled();
+	});
+});
+
+describe('following another window', () => {
+	/** Another window changes `values`: it stores them, and the others are told. */
+	function changedInAnotherWindow(values: Partial<AppSettings>): void {
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...getSettings(), ...values }));
+		window.dispatchEvent(new StorageEvent('storage', { key: SETTINGS_KEY }));
+	}
+
+	it('the main window takes what a pop-out changes, and doesn’t put it back', () => {
+		follow(true);
+		changedInAnotherWindow({ shellSidebarWidth: 611, theme: 'light' });
+		expect(getSettings().shellSidebarWidth).toBe(611);
+		expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+		updateSettings({ shellMaxIterations: 33 });
+		expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)).toMatchObject({
+			shellSidebarWidth: 611,
+			shellMaxIterations: 33
+		});
+	});
+
+	it('the main window applies a device’s change that a pop-out stored first', async () => {
+		follow(true);
+		changedInAnotherWindow({ contextSize: 131072 });
+		mocks.getSection.mockResolvedValue(
+			partitionSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)).inference
+		);
+		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
+		await vi.waitFor(() => expect(mocks.server.restartServerWhenIdle).toHaveBeenCalled());
+		await vi.waitFor(() => expect(mocks.getSection).toHaveBeenCalled());
+		await new Promise((done) => setTimeout(done, 0));
+		expect(mocks.server.restartServerWhenIdle).toHaveBeenCalledTimes(1);
+	});
+
+	it('a pop-out follows too, and leaves the server to the main window', async () => {
+		follow(false);
+		changedInAnotherWindow({ contextSize: 131072 });
+		expect(getSettings().contextSize).toBe(131072);
+		await new Promise((done) => setTimeout(done, 0));
+		expect(mocks.server.restartServerWhenIdle).not.toHaveBeenCalled();
+	});
+
+	it('leaves anything else in the storage, and stops when asked', () => {
+		follow(true);
+		const before = getSettings();
+		window.dispatchEvent(new StorageEvent('storage', { key: 'haruspex-other' }));
+		expect(getSettings()).toBe(before);
+		stop();
+		changedInAnotherWindow({ shellSidebarWidth: 611 });
+		expect(getSettings()).toBe(before);
 	});
 });

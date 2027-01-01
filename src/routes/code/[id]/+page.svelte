@@ -26,7 +26,7 @@
 	} from '#lib/code/windows.ts';
 	import { closeSession, openSession, type CodeSession } from '#lib/stores/code.svelte.ts';
 	import { closeWarning } from '#lib/stores/code/closeWarning.ts';
-	import { followSettingsStorage, getLiveSettings } from '#lib/stores/settings.ts';
+	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -109,8 +109,6 @@
 		return () => void stop.then((f) => f());
 	});
 </script>
-
-<svelte:window onstorage={followSettingsStorage} />
 
 <div class="detached">
 	<div class="bar">
