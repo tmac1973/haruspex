@@ -117,7 +117,8 @@ Keep Code projects and chats' working folders in `/srv/haruspex`, made
 by the install. Nothing under `/var` (the service's home included) can be a working
 folder from a browser, and the data folder is hidden from the sandbox. On
 a server with users each gets `/srv/haruspex/<name>` of their own (see
-"Users"); with none, make project folders there that `haruspex` can write.
+"Users"); with none, make project folders there that `haruspex` can write: the folder
+picker opens there.
 
 The data folder is `/var/lib/haruspex-server`. The server listens on this
 computer only until a paired browser turns on Settings → Remote control's
@@ -654,19 +655,19 @@ The link works for 10 minutes. Each run with `--pair` adds another device.
 it the administrator (see below). Without it the device can read, drive and
 approve, but not change settings.
 
-| Option                      | Default                                                                             |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `--config FILE`             | `$HARUSPEX_CONFIG`, else `/etc/haruspex-server/config.toml` when it's there         |
-| `--data-dir DIR`            | the config file's, else `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server` |
-| `--resources DIR`           | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/`  |
-| `--web DIR`                 | `RESOURCES/build`                                                                   |
-| `--port N`                  | Settings → Remote control's port, else 8788                                         |
-| `--bind-all`                | Settings → Remote control's choice, else this computer only                         |
-| `--admin`                   | with `--pair`: the device administers the server; with `add-user`: the user does    |
-| `--workspaces DIR`          | `/srv/haruspex`: each user's own folder is `DIR/<name>`                             |
-| `--cert`, `--key`           | a certificate the server makes (see "Use your own certificate")                     |
-| `--trusted-proxy`           | none (see "Use your own certificate, or a reverse proxy")                           |
-| `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                               |
+| Option                      | Default                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `--config FILE`             | `$HARUSPEX_CONFIG`, else `/etc/haruspex-server/config.toml` when it's there                           |
+| `--data-dir DIR`            | the config file's, else `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                   |
+| `--resources DIR`           | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/`                    |
+| `--web DIR`                 | `RESOURCES/build`                                                                                     |
+| `--port N`                  | Settings → Remote control's port, else 8788                                                           |
+| `--bind-all`                | Settings → Remote control's choice, else this computer only                                           |
+| `--admin`                   | with `--pair`: the device administers the server; with `add-user`: the user does                      |
+| `--workspaces DIR`          | `/srv/haruspex`: each user's own folder is `DIR/<name>`; the folder picker starts there with no users |
+| `--cert`, `--key`           | a certificate the server makes (see "Use your own certificate")                                       |
+| `--trusted-proxy`           | none (see "Use your own certificate, or a reverse proxy")                                             |
+| `--metrics-token-file FILE` | no `/api/v1/metrics` (see "Watch it with Prometheus")                                                 |
 
 `$HARUSPEX_CONFIG` and `$HARUSPEX_DATA_DIR` have to be absolute paths, and the
 server won't start with a data folder that is a file.

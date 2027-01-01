@@ -505,35 +505,33 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         Arc::new(db.clone()),
         &tokio::runtime::Handle::current(),
     );
-    let core = Arc::new(haruspex_core::HaruspexCore::new(
-        haruspex_core::HaruspexCoreConfig {
-            db: Arc::new(db.clone()),
-            models_dir: models.models_dir().to_path_buf(),
-            events: events.clone(),
-            queue: Arc::new(haruspex_core::inference_queue::InferenceQueue::new()),
-            secrets: Arc::new(haruspex_services::secrets::AppSecretStore),
-            redactor,
-            screen: Arc::new(haruspex_core::tools::delegates::NoopScreenCaptureService),
-            keep_awake: Arc::new(haruspex_core::keep_awake::NoopKeepAwakeGuard),
-            python: Some(python_runner(&folders)),
-            web_research: Some(Arc::new(
-                haruspex_services::proxy::ProxyWebResearchService::new(
-                    db.clone(),
-                    web.clone(),
-                    Arc::new(|_| {}),
-                ),
-            )),
-            email: Some(Arc::new(
-                haruspex_services::email::service::ImapEmailService {
-                    alert_sender: Some(
-                        haruspex_services::camera::commands::camera_alert_send_headless,
-                    ),
-                },
-            )),
-            tools: None,
-            user_files,
-        },
-    ));
+    let core = haruspex_core::HaruspexCore::new(haruspex_core::HaruspexCoreConfig {
+        db: Arc::new(db.clone()),
+        models_dir: models.models_dir().to_path_buf(),
+        events: events.clone(),
+        queue: Arc::new(haruspex_core::inference_queue::InferenceQueue::new()),
+        secrets: Arc::new(haruspex_services::secrets::AppSecretStore),
+        redactor,
+        screen: Arc::new(haruspex_core::tools::delegates::NoopScreenCaptureService),
+        keep_awake: Arc::new(haruspex_core::keep_awake::NoopKeepAwakeGuard),
+        python: Some(python_runner(&folders)),
+        web_research: Some(Arc::new(
+            haruspex_services::proxy::ProxyWebResearchService::new(
+                db.clone(),
+                web.clone(),
+                Arc::new(|_| {}),
+            ),
+        )),
+        email: Some(Arc::new(
+            haruspex_services::email::service::ImapEmailService {
+                alert_sender: Some(haruspex_services::camera::commands::camera_alert_send_headless),
+            },
+        )),
+        tools: None,
+        user_files,
+    })
+    .with_work_folder(&folders.workspaces);
+    let core = Arc::new(core);
     {
         // The email and calendar accounts from before there were users go to
         // the first admin. The secret store blocks; keep it off the runtime's
@@ -765,6 +763,29 @@ mod tests {
         let targets = tools.command_host().unwrap().protected_targets();
         let data = server.folders.data.to_string_lossy().into_owned();
         assert!(targets.paths.iter().any(|p| p.path.starts_with(&data)));
+        server.code_bg.stop_all().await;
+    }
+
+    /// With no users, folder pickers open in the work folder, not in the
+    /// service's home, which is its data folder.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn with_no_users_folder_pickers_open_in_the_work_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = host::Folders {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            resources: None,
+            web: None,
+            workspaces: dir.path().join("workspaces"),
+        };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        std::fs::create_dir_all(&folders.cache).unwrap();
+        let work = folders.workspaces.clone();
+        let (server, _owner) = build(folders).await.unwrap();
+        // Not there: the picker falls back to the home folder.
+        assert_eq!(server.core.own_folder(None).unwrap(), None);
+        std::fs::create_dir(&work).unwrap();
+        assert_eq!(server.core.own_folder(None).unwrap(), Some(work));
         server.code_bg.stop_all().await;
     }
 

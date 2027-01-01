@@ -90,6 +90,9 @@ pub struct HaruspexCore {
     /// The folders each server user may work in; `None` on the desktop and
     /// a server with no users, where nobody is held to any.
     pub workspaces: Option<crate::workspaces::Workspaces>,
+    /// Where a folder picker opens on a server with no users, when it is
+    /// there (`with_work_folder`).
+    work_folder: Option<PathBuf>,
     pub models: ModelManager,
     pub events: EventBus,
     pub queue: Arc<InferenceQueue>,
@@ -129,12 +132,22 @@ impl HaruspexCore {
         }
     }
 
-    /// `user_id`'s own folder on a server with users, when it is there
-    /// (`workspaces`).
+    /// Open folder pickers in `folder` on a server with no users. The home
+    /// folder there is the data folder when it runs as a service or in a
+    /// container.
+    pub fn with_work_folder(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.work_folder = Some(folder.into());
+        self
+    }
+
+    /// Where `user_id`'s folder picker opens, when it is there: their own
+    /// folder on a server with users (`workspaces`), the work folder on one
+    /// with none.
     pub fn own_folder(&self, user_id: Option<&str>) -> Result<Option<PathBuf>, String> {
         match (&self.workspaces, user_id) {
             (Some(workspaces), Some(id)) => workspaces.own_folder(&self.db, id),
-            _ => Ok(None),
+            (Some(_), None) => Ok(None),
+            (None, _) => Ok(self.work_folder.clone().filter(|p| p.is_dir())),
         }
     }
 
@@ -250,6 +263,7 @@ impl HaruspexCore {
             db: cfg.db,
             scopes,
             workspaces,
+            work_folder: None,
             models,
             events: cfg.events,
             queue: cfg.queue,
