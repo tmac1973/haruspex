@@ -1,7 +1,8 @@
 //! Helpers shared by the unit tests.
 
 use std::ops::Deref;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A scratch directory unique to one test, removed when it drops. Its path
 /// is canonical, as `src-tauri/src/test_util.rs` makes the app's.
@@ -58,4 +59,45 @@ pub fn host_has(program: &str) -> bool {
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// A script that runs as `name` in `dir`.
+///
+/// On Unix the script is put in place by `install`, a child process, so this
+/// process never holds a write fd on it. Writing it here would race the other
+/// tests' spawns: a child forked while the fd is open keeps a copy until it
+/// execs, and running the script then fails with ETXTBSY.
+pub fn make_exe(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    {
+        let src = dir.join(format!(".{name}.src"));
+        std::fs::write(&src, script).unwrap();
+        let status = std::process::Command::new("install")
+            .args(["-m", "755"])
+            .arg(&src)
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "install {}", path.display());
+        std::fs::remove_file(&src).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, script).unwrap();
+    path
+}
+
+/// Whether the render `cmd` runs with melt succeeds. melt can hang as it
+/// starts (`video::tasks::START_LIMIT` says why), so each of three starts has
+/// a limit, far above what any test's render takes.
+pub async fn melt_renders(cmd: impl Into<tokio::process::Command>) -> bool {
+    let mut cmd = cmd.into();
+    cmd.kill_on_drop(true);
+    for _ in 0..3 {
+        if let Ok(status) = tokio::time::timeout(Duration::from_secs(120), cmd.status()).await {
+            return status.unwrap().success();
+        }
+        eprintln!("melt hung; starting it again");
+    }
+    panic!("melt hung three times");
 }

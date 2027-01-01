@@ -2095,6 +2095,7 @@ mod tests {
 #[cfg(test)]
 mod loudness_end_to_end {
     use super::*;
+    use crate::test_util::melt_renders;
 
     /// Clips at very different levels, cut with a crossfade and evened out,
     /// render at YouTube's loudness.
@@ -2334,7 +2335,7 @@ mod loudness_end_to_end {
                 .args(["vcodec=libx264", "qp=0", "an=1"])
                 .env("QT_QPA_PLATFORM", "offscreen");
             crate::video::prepare_child(&mut cmd);
-            assert!(cmd.status().await.unwrap().success());
+            assert!(melt_renders(cmd).await);
             for (k, end) in ends.iter().enumerate() {
                 // The clip's last frame as rendered, and the hold after it.
                 let hold = r.summary.items[2 * k + 1].start_secs;
@@ -2466,15 +2467,12 @@ mod loudness_end_to_end {
             .is_some_and(|c| (c - 1.0).abs() < 0.05));
         assert!(r.summary.items.iter().all(|i| i.gain_db.is_some()));
         let out = dir.join("out.mp4");
-        let ok = crate::test_util::host_command("melt")
-            .arg(dir.join("ep1/ep1.kdenlive"))
+        let mut cmd = crate::test_util::host_command("melt");
+        cmd.arg(dir.join("ep1/ep1.kdenlive"))
             .arg("-consumer")
             .arg(format!("avformat:{}", out.display()))
-            .args(["vcodec=libx264", "acodec=aac", "ab=192k"])
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok);
+            .args(["vcodec=libx264", "acodec=aac", "ab=192k"]);
+        assert!(melt_renders(cmd).await);
         let l = crate::video::check::measure("ffmpeg", &out).await.unwrap();
         println!("render: {l:?}");
         assert!((l.lufs + 14.0).abs() <= 1.0, "{l:?}");

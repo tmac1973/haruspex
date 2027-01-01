@@ -16,14 +16,17 @@ use super::loudness::MAX_GAIN;
 use super::project::VideoSettings;
 use super::{binaries, encode, paths, project};
 use crate::orphans::{self, RunningServer};
-use crate::sync_util::LockExt;
 use crate::tasks::{BackgroundTask, BackgroundTasks, TaskFollower, TaskKind, TaskPatch, TaskState};
+use log::warn;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
+use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
 
 /// The orphan registry kind for renders.
 pub const ORPHAN_KIND: &str = "video";
@@ -33,6 +36,19 @@ const LOG_TAIL: usize = 40;
 
 /// Progress updates at most this often.
 const EMIT_EVERY: Duration = Duration::from_millis(500);
+
+/// How long melt may keep an empty file before it says which frame it is at.
+/// One that works says so moments after it opens the file.
+///
+/// Up to 7.42, MLT can hang as it starts. It creates the thread that writes
+/// the file and only then marks itself running; on a busy computer that thread
+/// can look first, take the render for stopped, close the empty file and end.
+/// melt then waits for it for ever. It can't happen once a frame is out, so a
+/// render that has begun is never stopped for being slow.
+const START_LIMIT: Duration = Duration::from_secs(60);
+
+/// How many times a render is started before it counts as failed.
+const MAX_STARTS: usize = 3;
 
 /// A finished render, as its task's `result`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
@@ -62,11 +78,16 @@ pub struct RenderRequest {
 #[derive(Clone)]
 pub struct VideoTasks {
     registry: Option<PathBuf>,
+    /// [`START_LIMIT`], bar in tests.
+    start_limit: Duration,
 }
 
 impl VideoTasks {
     pub fn new(registry: Option<PathBuf>) -> Self {
-        VideoTasks { registry }
+        VideoTasks {
+            registry,
+            start_limit: START_LIMIT,
+        }
     }
 }
 
@@ -173,6 +194,84 @@ fn part_path(out: &Path) -> PathBuf {
     out.with_file_name(format!("{}.part.mp4", name.trim_end_matches(".mp4")))
 }
 
+/// How one start of melt ended.
+enum Ran {
+    Ended(std::io::Result<ExitStatus>),
+    Cancelled,
+    /// It hung before its first frame (see [`START_LIMIT`]).
+    NeverBegan,
+}
+
+/// What melt says on stderr.
+enum Said<'a> {
+    Percent(f64),
+    Line(&'a str),
+}
+
+/// Follow melt until it ends. It is stopped here when the render is cancelled
+/// or never began.
+async fn follow(
+    melt: &mut Child,
+    part: &Path,
+    start_limit: Duration,
+    cancel: &mut oneshot::Receiver<()>,
+    mut said: impl FnMut(Said),
+) -> Ran {
+    let stderr = melt.stderr.take();
+    let began = AtomicBool::new(false);
+    let read = async {
+        let Some(mut stderr) = stderr else { return };
+        let mut buf = [0u8; 4096];
+        let mut line = String::new();
+        while let Ok(n) = stderr.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            for ch in String::from_utf8_lossy(&buf[..n]).chars() {
+                if ch != '\r' && ch != '\n' {
+                    line.push(ch);
+                    continue;
+                }
+                if let Some((_, pct)) = parse_progress(&line) {
+                    began.store(true, Ordering::Relaxed);
+                    said(Said::Percent(pct));
+                } else if !line.trim().is_empty() && !line.contains("mlt_repository") {
+                    said(Said::Line(&line));
+                }
+                line.clear();
+            }
+        }
+    };
+    let ran = tokio::select! {
+        status = async { read.await; melt.wait().await } => Ran::Ended(status),
+        _ = never_began(part, &began, start_limit) => Ran::NeverBegan,
+        _ = cancel => Ran::Cancelled,
+    };
+    if !matches!(ran, Ran::Ended(_)) {
+        let _ = melt.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), melt.wait()).await;
+    }
+    ran
+}
+
+/// Comes back once `part` has been there and empty for `limit` with no frame
+/// done, and never for a render that has begun.
+async fn never_began(part: &Path, began: &AtomicBool, limit: Duration) {
+    let mut empty_since = None;
+    while !began.load(Ordering::Relaxed) {
+        if std::fs::metadata(part).is_ok_and(|m| m.len() == 0) {
+            if empty_since.get_or_insert_with(Instant::now).elapsed() >= limit {
+                return;
+            }
+        } else {
+            // Still loading the project, or writing already.
+            empty_since = None;
+        }
+        tokio::time::sleep((limit / 10).min(Duration::from_secs(1))).await;
+    }
+    std::future::pending().await
+}
+
 /// Start rendering a project in the background.
 pub async fn start_render(
     tasks: BackgroundTasks,
@@ -227,7 +326,7 @@ pub async fn start_render(
         req.encoder.trim()
     };
 
-    let mut cmd = tokio::process::Command::new(&melt);
+    let mut cmd = Command::new(&melt);
     cmd.arg("-progress")
         .arg(&project_path)
         .arg("-consumer")
@@ -241,7 +340,6 @@ pub async fn start_render(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start melt: {e}"))?;
-    let pid = child.id().unwrap_or(0);
     let name = project_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -254,70 +352,70 @@ pub async fn start_render(
         serde_json::json!({ "workingDir": req.working_dir }),
     );
     let id = task.id.clone();
-    // The part file is in melt's command line and nobody else's.
-    orphans::register(
-        video.registry.as_deref(),
-        RunningServer {
-            id: id.clone(),
-            pid,
-            started_at: crate::time_util::now_secs_u64(),
-            program: part.to_string_lossy().into_owned(),
-            owner: None,
-        },
-    );
-    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
+    let (cancel_tx, mut cancel_rx) = oneshot::channel();
     tasks.attach_cancel(&id, cancel_tx);
 
-    let stderr = child.stderr.take();
     let worker = tasks.clone();
     let working_dir = req.working_dir.clone();
     tokio::spawn(async move {
         let started = Instant::now();
-        let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
-        let reader = {
-            let (worker, id, tail) = (worker.clone(), id.clone(), tail.clone());
-            async move {
-                let Some(mut stderr) = stderr else { return };
-                let mut buf = [0u8; 4096];
-                let mut line = String::new();
-                let mut last_emit = Instant::now() - EMIT_EVERY;
-                while let Ok(n) = stderr.read(&mut buf).await {
-                    if n == 0 {
-                        break;
+        let registry = video.registry.as_deref();
+        let mut tail = VecDeque::<String>::new();
+        let mut last_emit = Instant::now() - EMIT_EVERY;
+        let mut starts = 1;
+        let ran = loop {
+            let pid = child.id().unwrap_or(0);
+            // The part file is in melt's command line and nobody else's.
+            orphans::register(
+                registry,
+                RunningServer {
+                    id: id.clone(),
+                    pid,
+                    started_at: crate::time_util::now_secs_u64(),
+                    program: part.to_string_lossy().into_owned(),
+                    owner: None,
+                },
+            );
+            let ran = follow(
+                &mut child,
+                &part,
+                video.start_limit,
+                &mut cancel_rx,
+                |said| match said {
+                    Said::Percent(pct) if last_emit.elapsed() >= EMIT_EVERY => {
+                        last_emit = Instant::now();
+                        progress(&worker, &id, pct, started);
                     }
-                    for ch in String::from_utf8_lossy(&buf[..n]).chars() {
-                        if ch != '\r' && ch != '\n' {
-                            line.push(ch);
-                            continue;
+                    Said::Percent(_) => {}
+                    Said::Line(line) => {
+                        tail.push_back(line.to_string());
+                        while tail.len() > LOG_TAIL {
+                            tail.pop_front();
                         }
-                        if let Some((_, pct)) = parse_progress(&line) {
-                            if last_emit.elapsed() >= EMIT_EVERY {
-                                last_emit = Instant::now();
-                                progress(&worker, &id, pct, started);
-                            }
-                        } else if !line.trim().is_empty() && !line.contains("mlt_repository") {
-                            let mut t = tail.lock_or_recover();
-                            t.push_back(line.clone());
-                            while t.len() > LOG_TAIL {
-                                t.pop_front();
-                            }
-                        }
-                        line.clear();
                     }
-                }
+                },
+            )
+            .await;
+            orphans::deregister_pid(registry, &id, pid);
+            if !matches!(ran, Ran::NeverBegan) || starts == MAX_STARTS {
+                break ran;
+            }
+            warn!("melt hung before its first frame (start {starts} of {MAX_STARTS})");
+            let _ = std::fs::remove_file(&part);
+            starts += 1;
+            match cmd.spawn() {
+                Ok(again) => child = again,
+                Err(e) => break Ran::Ended(Err(e)),
             }
         };
-        let outcome = tokio::select! {
-            status = async { reader.await; child.wait().await } => Some(status),
-            _ = &mut cancel_rx => None,
-        };
-        let ending = match outcome {
-            None => {
-                let _ = child.start_kill();
-                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-                Ending::cancelled()
-            }
-            Some(Ok(status)) if status.success() && part.exists() => {
+        let log_tail = Vec::from(tail).join("\n");
+        let ending = match ran {
+            Ran::Cancelled => Ending::cancelled(),
+            Ran::NeverBegan => Ending::failed(
+                format!("melt hung before its first frame, {MAX_STARTS} times. Render again."),
+                log_tail,
+            ),
+            Ran::Ended(Ok(status)) if status.success() && part.exists() => {
                 match std::fs::rename(&part, &out) {
                     Ok(()) => {
                         let check = check::check(&ffprobe, &ffmpeg, &out, expected, &gains)
@@ -334,13 +432,7 @@ pub async fn start_render(
                     }
                 }
             }
-            Some(result) => {
-                let log_tail = tail
-                    .lock_or_recover()
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n");
+            Ran::Ended(result) => {
                 let message = match result {
                     Ok(status) => format!("melt stopped with {status}"),
                     Err(e) => format!("melt failed: {e}"),
@@ -351,7 +443,6 @@ pub async fn start_render(
         if ending.state != TaskState::Done {
             let _ = std::fs::remove_file(&part);
         }
-        orphans::deregister_pid(video.registry.as_deref(), &id, pid);
         let _ = worker.update(&id, ending.patch());
     });
     Ok(task)
@@ -395,6 +486,7 @@ mod tests {
     use super::*;
     use crate::test_util::temp_dir;
     use crate::video::format::Format;
+    use std::sync::{Arc, Mutex};
 
     /// A render task in `tasks` that ran in `wd` and made `file`.
     fn finished(tasks: &BackgroundTasks, wd: &Path, file: &Path) -> String {
@@ -515,6 +607,122 @@ mod tests {
         let q = output_path(&dir, Path::new("/x/ep012.kdenlive"));
         assert_ne!(p, q);
         assert!(part_path(&p).to_str().unwrap().ends_with(".part.mp4"));
+    }
+
+    /// A whole render by a stand-in for melt: it opens its file, runs `then`
+    /// and writes the file. Gives how the task ended, how often melt was
+    /// started, and what was left in the renders folder.
+    #[cfg(unix)]
+    async fn render_with(
+        then: &str,
+        start_limit: Duration,
+    ) -> (BackgroundTask, usize, Vec<String>) {
+        use crate::test_util::make_exe;
+        let dir = temp_dir("render_stand_in");
+        std::fs::create_dir(dir.join("ep1")).unwrap();
+        let project = include_str!("shotcut/fixtures/edited-26.6.mlt");
+        std::fs::write(dir.join("ep1/ep1.mlt"), project).unwrap();
+        let script = format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = -version ] && echo stand-in 1 && exit\n\
+             for arg; do case $arg in avformat:*) out=${{arg#avformat:}};; esac; done\n\
+             echo start >> '{starts}'\n\
+             start=$(wc -l < '{starts}')\n\
+             : > \"$out\"\n\
+             {then}\n\
+             echo video > \"$out\"\n",
+            starts = dir.join("starts").display(),
+        );
+        let tool = |name, script: &str| {
+            let path = make_exe(&dir, name, script);
+            path.to_string_lossy().into_owned()
+        };
+        // There is no real video to check.
+        let none = "#!/bin/sh\n[ \"$1\" = -version ] && echo stand-in 1\n";
+        let overrides = binaries::BinaryOverrides {
+            melt: tool("melt", &script),
+            ffmpeg: tool("ffmpeg", none),
+            ffprobe: tool("ffprobe", none),
+            melt_choice: binaries::ToolChoice::Custom,
+            ffmpeg_choice: binaries::ToolChoice::Custom,
+        };
+        let registry_file = dir.join("running.json");
+        let tasks = registry();
+        let video = VideoTasks {
+            registry: Some(registry_file.clone()),
+            start_limit,
+        };
+        let req = RenderRequest {
+            working_dir: dir.to_string_lossy().into_owned(),
+            episode: "ep1".into(),
+            project: None,
+            owner: "chat:test".into(),
+            encoder: String::new(),
+            settings: VideoSettings {
+                overrides,
+                ..Default::default()
+            },
+        };
+        let id = start_render(tasks.clone(), video, req).await.unwrap().id;
+        let ended = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let task = tasks.get(&id).unwrap();
+                if task.state != TaskState::Running {
+                    return task;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the render never ended");
+        // No melt is left for the next launch to kill.
+        let recorded = std::fs::read_to_string(registry_file).unwrap();
+        assert!(!recorded.contains("part.mp4"), "{recorded}");
+        let starts = std::fs::read_to_string(dir.join("starts")).unwrap();
+        let left = std::fs::read_dir(dir.join("ep1/renders")).unwrap();
+        let left = left
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        (ended, starts.lines().count(), left)
+    }
+
+    /// Long enough for a loaded machine to run the stand-in's few lines.
+    #[cfg(unix)]
+    const SHORT: Duration = Duration::from_millis(1500);
+
+    #[cfg(unix)]
+    const SAY_A_FRAME: &str = "printf 'Current Frame: 9, percentage: 50\\r' >&2";
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_render_whose_melt_hangs_as_it_starts_is_started_again() {
+        let hang_once = format!("[ $start = 1 ] && exec sleep 600\n{SAY_A_FRAME}");
+        let (task, starts, left) = render_with(&hang_once, SHORT).await;
+        assert_eq!(task.state, TaskState::Done, "{:?}", task.error);
+        assert_eq!(starts, 2);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(!left[0].contains(".part."), "{left:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_render_that_hangs_at_every_start_fails_and_says_so() {
+        let (task, starts, left) = render_with("exec sleep 600", SHORT).await;
+        assert_eq!(task.state, TaskState::Failed);
+        let error = task.error.unwrap();
+        assert!(error.contains("hung before its first frame"), "{error}");
+        assert_eq!(starts, MAX_STARTS);
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Its file can stay empty for long while the encoder fills up.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_render_that_has_begun_is_left_alone_however_slow() {
+        let slow = format!("{SAY_A_FRAME}\nsleep 4");
+        let (task, starts, _) = render_with(&slow, SHORT).await;
+        assert_eq!(task.state, TaskState::Done, "{:?}", task.error);
+        assert_eq!(starts, 1);
     }
 
     /// A real render of a project each editor's format, through the task: two

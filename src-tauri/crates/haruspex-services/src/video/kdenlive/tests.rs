@@ -1,6 +1,7 @@
 use super::doc::{Doc, Fps, Item};
 use super::edit::{apply, current};
 use super::*;
+use crate::test_util::melt_renders;
 use crate::video::mlt::mlt_path;
 use crate::video::mlt::project_file::melt_loads;
 use crate::video::timeline::{Fit, GainRange, Media, Placement, Source};
@@ -501,14 +502,12 @@ async fn kdenlive_accepts() {
     std::fs::write(&project, &text).unwrap();
     melt_loads("melt", &project).await.unwrap();
     let out = dir.join("melt.mp4");
-    let status = crate::test_util::host_command("melt")
-        .arg(&project)
+    let mut cmd = crate::test_util::host_command("melt");
+    cmd.arg(&project)
         .arg("-consumer")
         .arg(format!("avformat:{}", out.display()))
-        .args(["vcodec=libx264", "acodec=aac"])
-        .status()
-        .unwrap();
-    assert!(status.success() && out.metadata().unwrap().len() > 0);
+        .args(["vcodec=libx264", "acodec=aac"]);
+    assert!(melt_renders(cmd).await && out.metadata().unwrap().len() > 0);
     println!("project: {}", project.display());
     if crate::test_util::host_command("kdenlive")
         .arg("--version")
@@ -829,15 +828,14 @@ async fn kdenlive_reads_crossfades_and_gains() {
     wanted[2].gain_db = Some(12.0);
     let project = dir.join("mixes.kdenlive");
     std::fs::write(&project, apply(&doc, &wanted).unwrap().text).unwrap();
-    let render = |cmd: &mut std::process::Command| assert!(cmd.status().unwrap().success());
     let melt_out = dir.join("melt.mp4");
-    render(
-        crate::test_util::host_command("melt")
-            .arg(&project)
-            .arg("-consumer")
-            .arg(format!("avformat:{}", melt_out.display()))
-            .args(["vcodec=libx264", "acodec=aac", "ab=192k"]),
-    );
+    let mut cmd = crate::test_util::host_command("melt");
+    cmd.arg(&project)
+        .arg("-consumer")
+        .arg(format!("avformat:{}", melt_out.display()))
+        .args(["vcodec=libx264", "acodec=aac", "ab=192k"]);
+    assert!(melt_renders(cmd).await);
+    let render = |cmd: &mut std::process::Command| assert!(cmd.status().unwrap().success());
     let kd_out = dir.join("kdenlive.mp4");
     render(
         crate::test_util::host_command("kdenlive")
@@ -1103,7 +1101,7 @@ async fn melt_mutes_a_kdenlive_gain_range() {
         .arg(format!("avformat:{}", out.display()))
         .args(["acodec=pcm_s16le", "vn=1"]);
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let db = |at: f64| {
         let o = crate::test_util::host_command("ffmpeg")
             .args(["-v", "info", "-ss", &at.to_string(), "-t", "0.3", "-i"])
@@ -1186,7 +1184,7 @@ async fn melt_plays_a_kdenlive_clip_at_half_speed_in_twice_the_time() {
         .arg(format!("avformat:{}", out.display()))
         .args(["vcodec=mjpeg", "acodec=pcm_s16le"]);
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let probe = crate::test_util::host_command("ffprobe")
         .args([
             "-v",
@@ -1290,7 +1288,7 @@ async fn melt_mutes_the_right_part_of_a_faster_kdenlive_clip() {
         .arg(format!("avformat:{}", out.display()))
         .args(["acodec=pcm_s16le", "vn=1"]);
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let db = |at: f64| {
         let o = crate::test_util::host_command("ffmpeg")
             .args(["-v", "info", "-ss", &at.to_string(), "-t", "0.8", "-i"])

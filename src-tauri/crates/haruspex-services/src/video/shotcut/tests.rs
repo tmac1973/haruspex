@@ -1,6 +1,7 @@
 use super::doc::{Doc, OURS};
 use super::edit::{apply, current};
 use super::*;
+use crate::test_util::melt_renders;
 use crate::video::mlt::fps::Fps;
 use crate::video::timeline::{Fit, GainRange, Media, Placement, Source};
 use std::path::Path;
@@ -508,8 +509,7 @@ async fn melt_loads_and_renders_a_written_project() {
         .args(["vcodec=mjpeg", "acodec=pcm_s16le"])
         .env("QT_QPA_PLATFORM", "offscreen");
     crate::video::prepare_child(&mut cmd);
-    let status = cmd.status().await.unwrap();
-    assert!(status.success() && out.metadata().unwrap().len() > 0);
+    assert!(melt_renders(cmd).await && out.metadata().unwrap().len() > 0);
 }
 
 #[tokio::test]
@@ -542,7 +542,7 @@ async fn melt_fills_a_portrait_clip_without_bars() {
         .args(["vcodec=png", "f=image2", "update=1"])
         .env("QT_QPA_PLATFORM", "offscreen");
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let img = image::open(&out).unwrap().to_rgb8();
     assert_eq!((img.width(), img.height()), (1920, 1080));
     // The left edge is the clip's red, not a bar.
@@ -663,7 +663,7 @@ async fn melt_mutes_a_gain_range_and_keeps_the_rest() {
         .args(["acodec=pcm_s16le", "vn=1"])
         .env("QT_QPA_PLATFORM", "offscreen");
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let before = mean_db(&out, 0.1, 0.3);
     let muted = mean_db(&out, 0.6, 0.3);
     let after = mean_db(&out, 1.2, 0.3);
@@ -760,7 +760,7 @@ async fn melt_plays_a_clip_at_twice_the_speed_in_half_the_time() {
         .args(["vcodec=mjpeg", "acodec=pcm_s16le"])
         .env("QT_QPA_PLATFORM", "offscreen");
     crate::video::prepare_child(&mut cmd);
-    assert!(cmd.status().await.unwrap().success());
+    assert!(melt_renders(cmd).await);
     let probe = crate::test_util::host_command("ffprobe")
         .args([
             "-v",
@@ -892,7 +892,7 @@ async fn melt_mutes_the_right_part_of_a_faster_and_a_slower_clip() {
             .args(["acodec=pcm_s16le", "vn=1"])
             .env("QT_QPA_PLATFORM", "offscreen");
         crate::video::prepare_child(&mut cmd);
-        assert!(cmd.status().await.unwrap().success());
+        assert!(melt_renders(cmd).await);
         // The clip's 0–2, 2–4, 4–6 and 6–8 s, clear of the ramps.
         let db: Vec<f64> = (0..4)
             .map(|k| mean_db(&out, (k as f64 * 2.0 + 0.2) / speed, 1.6 / speed))
