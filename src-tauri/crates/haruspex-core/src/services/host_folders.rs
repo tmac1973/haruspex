@@ -34,8 +34,8 @@ pub struct HostFolderListing {
     pub folders: Vec<String>,
     /// More than the listing holds.
     pub truncated: bool,
-    /// Where a picker can jump to: the user's own folder on a server with
-    /// users, the home folder, then `/` or each drive.
+    /// Where a picker can jump to: on a server, the user's own folder or the
+    /// work folder; the home folder; then `/` or each drive.
     pub roots: Vec<String>,
 }
 
@@ -89,9 +89,9 @@ pub fn list_host_folders(args: &HostFolderListArgs) -> Result<HostFolderListing,
 
 /// [`list_host_folders`] for someone held to `roots` (`workspaces`): it
 /// starts in the first, lists nothing outside them, and offers them as the
-/// places to jump to. Someone held to none starts in `own`, their own folder
-/// on a server with users: the home folder there is the server's data folder
-/// when it runs as a service or in a container.
+/// places to jump to. Someone held to none starts in `own` (`own_folder`):
+/// the home folder on a server is its data folder when it runs as a service
+/// or in a container.
 pub fn list_host_folders_within(
     args: &HostFolderListArgs,
     roots: Option<&[PathBuf]>,
