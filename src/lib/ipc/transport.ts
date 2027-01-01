@@ -45,6 +45,31 @@ export function isRemoteBrowser(): boolean {
 	return typeof window !== 'undefined' && !isTauriRuntime() && !import.meta.env?.VITEST;
 }
 
+function postRpc(
+	command: string,
+	args?: Record<string, unknown>,
+	init?: RequestInit
+): Promise<Response> {
+	return fetch(`/api/v1/rpc/${encodeURIComponent(command)}`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: {
+			'Content-Type': 'application/json',
+			'X-Haruspex': '1'
+		},
+		body: JSON.stringify(args ?? {}),
+		...init
+	});
+}
+
+/**
+ * Send a browser's command as its page goes away. The browser sees the
+ * request through after the page is gone, and nobody is left for its answer.
+ */
+export function sendRpcLeaving(command: string, args: Record<string, unknown>): void {
+	void postRpc(command, args, { keepalive: true }).catch(() => {});
+}
+
 /**
  * Execute a typed RPC command over Tauri `invoke()` on Desktop or
  * `POST /api/v1/rpc/{cmd}` (using the `HttpOnly` session cookie) in a Browser.
@@ -53,15 +78,7 @@ export async function callRpc<T>(command: string, args?: Record<string, unknown>
 	if (isTauriRuntime()) {
 		return args === undefined ? invoke<T>(command) : invoke<T>(command, args);
 	}
-	const res = await fetch(`/api/v1/rpc/${encodeURIComponent(command)}`, {
-		method: 'POST',
-		credentials: 'same-origin',
-		headers: {
-			'Content-Type': 'application/json',
-			'X-Haruspex': '1'
-		},
-		body: JSON.stringify(args ?? {})
-	});
+	const res = await postRpc(command, args);
 	if (!res.ok) {
 		let message = `RPC ${command} failed (${res.status})`;
 		try {

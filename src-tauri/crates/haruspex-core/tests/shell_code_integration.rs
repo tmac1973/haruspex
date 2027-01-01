@@ -1826,6 +1826,84 @@ async fn users_shell_tabs_of_one_name_keep_their_own_turns() {
     assert!(!svc.turn_running(Some("bob"), sid, &bob));
 }
 
+/// A terminal bridge with every terminal there, and each one the caller's.
+struct AnyTerminal;
+
+impl haruspex_core::http_api::ShellPtyBridge for AnyTerminal {
+    fn dispatch(
+        &self,
+        _: &str,
+        _: Value,
+        _: &haruspex_core::http_api::TerminalCaller,
+    ) -> Result<Option<Value>, String> {
+        Ok(Some(Value::Null))
+    }
+}
+
+/// A page that closes ends its terminals and sends nothing more, so the turn
+/// in one ends with it, and the turn in another goes on.
+#[tokio::test]
+async fn closing_a_terminal_stops_the_turn_in_it() {
+    use haruspex_core::http_api::{rpc_shell, AuthConfig, HttpApiState, Role};
+    let (base_url, _) =
+        spawn_scripted_llm(|_, _| sse_tool("h1", "run_command", json!({ "command": "ls" }))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Remote,
+        &json!({ "ownerApiAllowShell": true }),
+    )
+    .unwrap();
+    let svc = Arc::new(ShellTurnService::new(core.clone()));
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let chat = Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone()));
+    let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
+    let state = HttpApiState::new(core, chat, jobs, AuthConfig::new())
+        .with_shell(svc.clone())
+        .with_shell_pty(Arc::new(AnyTerminal));
+    let send = |terminal: &str| {
+        let req = ShellSendTurnRequest {
+            user_id: None,
+            denied_tools: Default::default(),
+            command_reach: Default::default(),
+            session_id: terminal.into(),
+            content: "list files".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            os_name: "linux".into(),
+            shell_kind: "bash".into(),
+            full_access: true,
+            terminal_state: None,
+            history: None,
+            images: None,
+            thinking_enabled: Some(false),
+            project_instructions: None,
+            spoken: None,
+        };
+        let ack = svc.send_turn(req, Some(Arc::new(HoldingDelegate)));
+        ack.unwrap().turn_id
+    };
+    let (closed, other) = (send("7"), send("8"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(svc.turn_running(None, "7", &closed));
+
+    let args = json!({ "sessionId": 7 });
+    let answer = rpc_shell::dispatch(&state, &Role::owner_all(), "shell_kill", args).unwrap();
+    assert_eq!(answer.status(), 200);
+    for _ in 0..100 {
+        if !svc.turn_running(None, "7", &closed) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!svc.turn_running(None, "7", &closed));
+    assert!(svc.turn_running(None, "8", &other));
+}
+
 /// Says "check the journal" at a checkpoint.
 struct SteeringDelegate;
 

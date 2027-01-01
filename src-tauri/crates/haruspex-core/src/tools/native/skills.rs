@@ -228,7 +228,8 @@ async fn approved_text(ctx: &ToolExecContext, payload: Value) -> Result<String, 
     let answer = ctx
         .interaction
         .open_review_editor(request, ctx.cancel.clone())
-        .await?;
+        .await
+        .map_err(|e| format!("nothing was saved: {e}"))?;
     let said = |key: &str| answer.payload.get(key).and_then(Value::as_str);
     if answer.accepted {
         return Ok(said("text").map_or(shown, String::from));
@@ -628,6 +629,24 @@ mod tests {
             assert!(out.is_error && out.content.contains(why), "{}", out.content);
         }
         assert!(reviewer.shown.lock().unwrap().is_none());
+    }
+
+    /// Nobody could be shown it, which is no answer of the user's.
+    #[tokio::test]
+    async fn a_skill_nobody_can_review_is_not_called_declined() {
+        let f = Fixture::new("native_no_review");
+        let (mut ctx, _) = turn(&f, accepts);
+        ctx.interaction = Arc::new(crate::tools::HeadlessInteractionDelegate);
+        let args = json!({ "name": "tidy", "description": "Tidy.", "body": "Sweep." });
+        let out = CreateSkillTool.execute(args, &ctx).await;
+        assert!(out.is_error);
+        assert!(
+            out.content.contains("nothing was saved: there is nowhere"),
+            "{}",
+            out.content
+        );
+        assert!(!out.content.contains("declined"), "{}", out.content);
+        assert!(!f.user_skills.join("tidy").exists());
     }
 
     #[tokio::test]

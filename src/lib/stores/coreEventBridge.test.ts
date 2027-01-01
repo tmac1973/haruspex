@@ -37,6 +37,7 @@ import {
 } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
 import { getPendingApproval, resolveApproval } from '#lib/stores/sandboxApproval.svelte.ts';
+import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 
 describe('coreEventBridge browser prompt handlers', () => {
 	beforeEach(() => {
@@ -117,6 +118,30 @@ describe('coreEventBridge browser prompt handlers', () => {
 			payload: null,
 			error: expect.stringContaining('Aborted')
 		});
+	});
+
+	it('shows a skill the model wants to save, and sends core the edited text', async () => {
+		__emitCoreEventForTest({
+			type: 'promptRequest',
+			session_id: '4',
+			prompt_id: 'p5',
+			kind: 'open_review_editor',
+			payload: {
+				session_id: '4',
+				kind: 'skill',
+				payload: { kind: 'skill', name: 'tidy', dir: '/skills/tidy', text: 'draft', root: null }
+			}
+		});
+		await vi.waitFor(() => expect(getPendingSkillApproval()?.name).toBe('tidy'));
+		await getPendingSkillApproval()!.save('edited');
+		resolveSkillApproval({ kind: 'saved', edited: true });
+		await vi.waitFor(() =>
+			expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+				requestId: 'p5',
+				ok: true,
+				payload: { accepted: true, payload: { text: 'edited' } }
+			})
+		);
 	});
 
 	it('asks about a file that exists, and sends core the answer', async () => {

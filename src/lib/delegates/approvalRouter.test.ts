@@ -16,6 +16,7 @@ import {
 	resolveMcpApproval
 } from '#lib/stores/mcpApproval.svelte.ts';
 import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
@@ -320,6 +321,22 @@ describe('routeCoreReviewEditor, for a skill or an AGENTS.md', () => {
 		await save('# Build');
 		expect((await asked).accepted).toBe(true);
 		expect(project.trustApprovedAgentsMd).toHaveBeenCalledWith('/r');
+	});
+
+	it("leaves a repo's trust alone in a browser, which may not change it", async () => {
+		__setTransportRuntimeForTest('browser');
+		try {
+			const skill = review({});
+			await save('x');
+			expect((await skill).accepted).toBe(true);
+			const agentsMd = review({ kind: 'agentsMd', name: 'AGENTS.md', dir: '/r/AGENTS.md' });
+			await save('# Build');
+			expect((await agentsMd).accepted).toBe(true);
+		} finally {
+			__setTransportRuntimeForTest(null);
+		}
+		expect(project.noteProjectSkill).not.toHaveBeenCalled();
+		expect(project.trustApprovedAgentsMd).not.toHaveBeenCalled();
 	});
 
 	it("touches no repo's trust for the user's own skill, or after a no", async () => {
