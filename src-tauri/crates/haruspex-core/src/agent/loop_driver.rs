@@ -38,7 +38,8 @@ use crate::secrets::SecretRedactor;
 use crate::tools::mcp::families::{connected_families, family_of};
 use crate::tools::{
     CheckpointDecision, CheckpointRequest, ExternalToolDelegate, InteractionDelegate,
-    ScreenCaptureService, ToolDefinition, ToolExecContext, ToolPolicy, ToolRegistry,
+    ScreenCaptureService, ToolDefinition, ToolExecContext, ToolModeProfile, ToolPolicy,
+    ToolRegistry,
 };
 
 const STUCK_CONTINUE_NUDGE: &str =
@@ -56,6 +57,14 @@ const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
 
 const EMPTY_REPLY_NUDGE: &str =
     "Your last reply was empty. Carry on with the task: call the next tool, or write your answer.";
+
+/// How often a Code turn asks again after a reply with only reasoning in it.
+/// Counted over the whole turn, so a model that is done and only thinks can't
+/// keep it going.
+const MAX_REASONING_ONLY_RETRIES: u32 = 2;
+
+/// Leaves the model both ways out: a turn whose work is done answers here.
+const REASONING_ONLY_NUDGE: &str = "Your last reply had only thinking in it, so no tool ran and nothing was written. If the task is not finished, call the next tool now. If it is finished, write your answer.";
 
 /// What a turn ends with when the model gave it nothing to show.
 const EMPTY_ANSWER_ERROR: &str =
@@ -793,6 +802,37 @@ pub async fn run_agent_loop(
                     }
                 }
 
+                // Only reasoning, in a Code turn. Its work is what its tools do,
+                // and a model that planned and then stopped has done none of it,
+                // so ask it to go on while the turn has a round left for it.
+                let only_reasoned = response.finish_reason != "length"
+                    && (!is_blank(response.reasoning.as_deref()) || !is_blank(Some(&text)));
+                let round_left = max_iters.is_none_or(|limit| iterations < limit)
+                    && config
+                        .max_cost_usd
+                        .is_none_or(|max| spent_usd.unwrap_or(0.0) < max);
+                if only_reasoned
+                    && config.profile == ToolModeProfile::Code
+                    && !offered_tools.is_empty()
+                {
+                    if round_left && nudges.reasoning_only_retries < MAX_REASONING_ONLY_RETRIES {
+                        nudges.reasoning_only_retries += 1;
+                        log::warn!(
+                            "[agent] only reasoning in round {iterations} (finish_reason {}, {} completion tokens); asking it to go on",
+                            response.finish_reason,
+                            response.usage.as_ref().map_or(0, |u| u.completion_tokens)
+                        );
+                        messages.push(ChatMessage::user(REASONING_ONLY_NUDGE));
+                        runtime.bus.publish(CoreEvent::Nudge {
+                            session_id: config.session_id.clone(),
+                            turn_id: config.turn_id.clone(),
+                            reason: "reasoning_only".into(),
+                        });
+                        continue;
+                    }
+                    break;
+                }
+
                 // Nothing at all: no words, no reasoning, no call. A model that
                 // fumbles a step (a large batch of pictures, say) does this; it
                 // is not an answer, so ask once more before giving up.
@@ -815,9 +855,10 @@ pub async fn run_agent_loop(
                     continue;
                 }
 
-                // Reasoning only, with nothing to show: fall through to synthesis,
-                // which writes the answer. That is how a turn ends, not a stop: the
-                // window would show "stopped early" under a finished answer.
+                // Reasoning only, with nothing to show (in a Code turn, after it
+                // was asked to go on): fall through to synthesis, which writes the
+                // answer. That is how a turn ends, not a stop: the window would
+                // show "stopped early" under a finished answer.
                 break;
             }
         }
