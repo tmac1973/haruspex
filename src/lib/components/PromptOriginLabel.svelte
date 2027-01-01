@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * Which computer a prompt came from, at the top of its modal, when it
-	 * isn't this one (plan/archive/instance-sync/). Answering it decides there.
+	 * Where a prompt came from, at the top of its modal, when it isn't a turn
+	 * of this window's: another computer (plan/archive/instance-sync/), where
+	 * answering it decides, or a browser.
 	 */
 	import type { PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
 
@@ -12,9 +13,10 @@
 	<p
 		class="origin"
 		data-testid="prompt-origin"
-		title="Asked by {origin.name}. Your answer, and anything it allows, applies there."
+		title={origin.title ??
+			`Asked by ${origin.name}. Your answer, and anything it allows, applies there.`}
 	>
-		On {origin.name}
+		{origin.label ?? `On ${origin.name}`}
 	</p>
 {/if}
 

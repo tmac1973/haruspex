@@ -87,8 +87,28 @@ struct InteractionReplyArgs {
     prompt_id: String,
     #[serde(default)]
     session_id: String,
+    /// False when there is no answer, and `error` says why.
+    #[serde(default = "yes")]
+    ok: bool,
     #[serde(default)]
     payload: Value,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl InteractionReplyArgs {
+    fn answer(self) -> Result<Value, String> {
+        if self.ok {
+            return Ok(self.payload);
+        }
+        Err(self
+            .error
+            .unwrap_or_else(|| "The question was closed without an answer".into()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -620,9 +640,10 @@ async fn dispatch(
                 Err(e) => return bad_args(e),
             };
             let _ = &parsed.session_id;
+            let prompt_id = parsed.prompt_id.clone();
             match state
                 .web_interaction
-                .resolve_for_role(&parsed.prompt_id, &role, parsed.payload)
+                .resolve_for_role(&prompt_id, &role, parsed.answer())
             {
                 Ok(ok) => (StatusCode::OK, Json(json!(ok))).into_response(),
                 Err(StatusCode::FORBIDDEN) => forbidden(),
@@ -1375,6 +1396,32 @@ mod tests {
         fn call(&self, _: &str, _: Value, _: HostRpcCaller) -> HostRpcFuture {
             Box::pin(async { Ok(json!(true)) })
         }
+    }
+
+    /// A question closed in a browser stops its turn, as in the window: the
+    /// turn must not read it as an answer.
+    #[tokio::test]
+    async fn a_question_closed_in_a_browser_is_no_answer() {
+        let (_dir, state) = state();
+        let mut events = state.core.events.subscribe();
+        let asker = state.web_interaction.clone();
+        let asking = tokio::spawn(async move {
+            let question = crate::tools::UserQuestionRequest {
+                session_id: "s1".into(),
+                ..Default::default()
+            };
+            crate::tools::InteractionDelegate::ask_user(&asker, question, Default::default()).await
+        });
+        let asked = events.recv().await.expect("the prompt is published").event;
+        let crate::events::CoreEvent::PromptRequest { prompt_id, .. } = asked else {
+            panic!("expected the prompt, got {asked:?}");
+        };
+        let args =
+            json!({ "requestId": prompt_id, "ok": false, "payload": null, "error": "Aborted" });
+        let role = owner(true, true, false, false);
+        let res = dispatch(state.clone(), &role, "core_interaction_reply", args).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(asking.await.unwrap(), Err("Aborted".to_string()));
     }
 
     fn state() -> (tempfile::TempDir, HttpApiState) {

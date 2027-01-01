@@ -1,0 +1,39 @@
+[
+	{
+		"match": { "lastUser": "^Title this coding session" },
+		"reply": { "content": "\"Write the note.\"" }
+	},
+	{
+		"match": { "lastUser": "write the note" },
+		"reply": {
+			"tool_calls": [{ "name": "run_command", "arguments": { "command": "echo sudo > asked.txt" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "Command denied by the user" },
+		"reply": { "content": "Understood, I wrote no note." }
+	},
+	{
+		"match": { "toolResult": "Exit code: 0" },
+		"reply": { "content": "The note is written." }
+	},
+	{
+		"match": { "lastUser": "pick a colour" },
+		"reply": {
+			"tool_calls": [
+				{
+					"name": "ask_user_question",
+					"arguments": { "question": "Which colour?", "options": ["Red", "Blue"] }
+				}
+			]
+		}
+	},
+	{
+		"match": { "toolResult": "Blue" },
+		"reply": { "content": "Blue it is." }
+	},
+	{
+		"match": { "toolResult": "null" },
+		"reply": { "content": "The answer was null." }
+	}
+]

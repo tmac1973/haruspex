@@ -23,7 +23,7 @@ The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns
 
 ## Who can connect
 
-- **Devices with a token**: only devices you add. Click **Add a device…**, give it a name, choose what it may do, and click **Create link**. Open its link on that computer, or scan the QR code: it works once, within 10 minutes, and the browser stays signed in. For a script, open **Token for a script**. **Show link** brings them back in that page until the link is used or expires.
+- **Devices with a token**: only devices you add. Click **Add a device…**, name it, choose what it may do, and click **Create link**. Open its link on that computer, or scan the QR code: it works once, within 10 minutes, and the browser stays signed in. For a script, open **Token for a script**. **Show link** brings them back in that page until the link is used or expires.
 - **These computers**: the computers you list, by name or IP address, connect without a token.
 - **My whole network**: any computer on your local network connects without a token. Only on one you trust.
 
@@ -35,15 +35,15 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 ## Use it from a browser
 
-The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools and skills to save. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: each shows the other's turn as it runs, and can steer or stop it.
+The page lists your Code sessions, open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what it asks: commands, the agent's questions, MCP tools and skills to save. Haruspex asks them too, marked **From Remote control**; the first answer counts. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. With a session open in both, each shows the other's turn and can steer or stop it.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file, or the folder in its header to read or download any. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name to read the file, or the folder in the header to read or download any. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
 
 On a phone, arrows at the edges open the lists. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
 In lean mode (see `lean-mode`) the page shows Chat only.
 
-**Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists**. These, a step limit and a notebook's question wait for you after a reload.
+**Chat** shows your chats, newest first. Open one to read or carry on; its working folder, Python sandbox and memory work as usual; this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists**. These, a step limit and a notebook's question wait for you after a reload.
 
 ## Advanced
 

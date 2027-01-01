@@ -880,6 +880,15 @@
       ]
     },
     {
+      "name": "browser_prompts_open",
+      "args": null,
+      "channel": null,
+      "ret": "Array<CoreEvent>",
+      "imports": [
+        "CoreEvent"
+      ]
+    },
+    {
       "name": "model_judge_reply",
       "args": "ModelJudgeReplyArgs",
       "channel": null,

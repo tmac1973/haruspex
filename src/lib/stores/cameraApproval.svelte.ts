@@ -11,7 +11,7 @@
  * page (Settings → Remote control) answers it too, through `engine/prompts`.
  */
 
-import { createApprovalQueue } from '#lib/stores/approvalQueue.svelte.ts';
+import { createApprovalQueue, type PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
 import { cameraUseQuestion, type CameraAction } from '#lib/camera/useQuestion.ts';
 
 export type { CameraAction };
@@ -24,6 +24,8 @@ export interface CameraUseRequest {
 	/** The chat or Code session whose turn asks, so the remote page shows it there. */
 	chatId?: string | null;
 	sessionId?: string | null;
+	/** A browser's turn asks, shown in the window. */
+	origin?: PromptOrigin;
 }
 
 export type CameraUseChoice = 'allow' | 'deny';

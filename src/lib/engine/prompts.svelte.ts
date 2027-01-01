@@ -49,7 +49,7 @@ function idFor(label: string, request: object): string {
  * Not another computer's prompt, shown here to answer (plan/archive/instance-sync/):
  * that one is its own computer's to publish. Publishing it again would hand
  * it on to this computer's clients, and back to its own computer as this
- * one's, for ever.
+ * one's, for ever. Nor a browser's, which core has sent to the browsers.
  */
 function mine(request: { origin?: unknown }): boolean {
 	return !request.origin;
@@ -186,7 +186,7 @@ export function currentPrompts(label: string): Prompt[] {
 		});
 	}
 	const camera = getPendingCameraUse();
-	if (camera) {
+	if (camera && mine(camera)) {
 		out.push({
 			promptId: idFor(label, camera),
 			kind: 'camera',

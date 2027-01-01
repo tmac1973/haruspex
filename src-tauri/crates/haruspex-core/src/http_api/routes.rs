@@ -80,6 +80,14 @@ impl HttpApiState {
         }
     }
 
+    /// Ask the browsers' questions through `prompts`, which outlives this
+    /// state: the desktop's window answers them too, also once the server has
+    /// stopped. Before [`Self::with_code`], which keeps a handle of it.
+    pub fn with_prompts(mut self, prompts: WebInteractionDelegate) -> Self {
+        self.web_interaction = prompts;
+        self
+    }
+
     /// The Code turn service, whose notice turns ask this API's browsers
     /// (`code::notice_prompts`).
     pub fn with_code(mut self, code: Arc<CodeTurnService>) -> Self {
@@ -618,7 +626,7 @@ async fn prompt_reply(
     };
     match state
         .web_interaction
-        .resolve_for_role(&body.prompt_id, &role, body.payload)
+        .resolve_for_role(&body.prompt_id, &role, Ok(body.payload))
     {
         Ok(ok) => (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response(),
         Err(code) => (code, Json(json!({ "error": "Forbidden" }))).into_response(),

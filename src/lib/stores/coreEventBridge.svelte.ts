@@ -10,6 +10,8 @@ import {
 	routeCoreFileConflict,
 	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
+import type { PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
+import { browserOrigin } from '#lib/stores/browserPrompts.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
@@ -68,20 +70,24 @@ const asking = new Map<string, AbortController>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const answered = new Set<string>();
 
-/** Answer a prompt with the dialog its kind has in this page, as the desktop window does. */
+/**
+ * Answer a prompt with the dialog its kind has in this page, as the desktop
+ * window does for its own turns. `origin` names the browser in the window.
+ */
 async function askHere(
 	kind: string,
 	payload: Record<string, unknown>,
-	signal: AbortSignal
+	signal: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<unknown> {
 	if (kind === 'ask_user') {
-		const answer = await askUserQuestion(coreQuestionRequest(payload), signal);
-		return { answer: coreAnswerText(answer) };
+		const request = { ...coreQuestionRequest(payload), ...(origin ? { origin } : {}) };
+		return { answer: coreAnswerText(await askUserQuestion(request, signal)) };
 	}
-	if (kind === 'resolve_file_conflict') return routeCoreFileConflict(payload, signal);
-	if (kind === 'open_review_editor') return routeCoreReviewEditor(payload, signal);
+	if (kind === 'resolve_file_conflict') return routeCoreFileConflict(payload, signal, origin);
+	if (kind === 'open_review_editor') return routeCoreReviewEditor(payload, signal, origin);
 	return kind === 'request_approval'
-		? routeCoreApproval(payload, signal)
+		? routeCoreApproval(payload, signal, origin)
 		: routeCoreCheckpoint(payload, signal);
 }
 
@@ -104,12 +110,13 @@ const isShellTurn = ({ payload }: PromptRequest): boolean =>
  * of it. A page that neither runs nor follows the turn leaves it: an answer
  * from here would be taken for the user's, while another page asks them. The
  * next page to come to the turn asks it from the turn's tape
- * (`askOpenPrompts`). A Shell turn's is still answered (wrap up).
+ * (`askOpenPrompts`). A Shell turn's is still answered (wrap up), but not by
+ * the desktop's window, which never runs a browser's.
  */
 const leaveToAnotherPage = (event: PromptRequest): boolean =>
 	event.kind === 'request_checkpoint' &&
 	!hasSessionCheckpointHandler(event.session_id) &&
-	!isShellTurn(event);
+	(isTauriRuntime() || !isShellTurn(event));
 
 /**
  * The checkpoint's bar closed without an answer: the turn was stopped, which
@@ -118,8 +125,13 @@ const leaveToAnotherPage = (event: PromptRequest): boolean =>
 const closedUnanswered = (event: PromptRequest, e: unknown): boolean =>
 	event.kind === 'request_checkpoint' && isAbortError(e) && !isShellTurn(event);
 
+/**
+ * Ask what a browser's turn waits for: in the user's pages, and in the
+ * desktop's window, which says that a browser asks (`browserOrigin`). A step
+ * limit shows with its turn there, as in a page.
+ */
 async function handleBrowserPrompt(event: PromptRequest): Promise<void> {
-	if (isTauriRuntime() || !PROMPT_KINDS.includes(event.kind) || leaveToAnotherPage(event)) return;
+	if (!PROMPT_KINDS.includes(event.kind) || leaveToAnotherPage(event)) return;
 	const payload =
 		typeof event.payload === 'object' && event.payload !== null
 			? (event.payload as Record<string, unknown>)
@@ -127,7 +139,13 @@ async function handleBrowserPrompt(event: PromptRequest): Promise<void> {
 	const asked = new AbortController();
 	asking.set(event.prompt_id, asked);
 	try {
-		const reply = await askHere(event.kind, payload, asked.signal);
+		let origin: PromptOrigin | undefined;
+		if (isTauriRuntime()) {
+			const from = await browserOrigin(event.session_id, asked.signal);
+			if (!from) return;
+			origin = from;
+		}
+		const reply = await askHere(event.kind, payload, asked.signal, origin);
 		// Answered elsewhere, or its turn stopped: nobody waits for this one.
 		if (asked.signal.aborted) return;
 		await rpc.core_interaction_reply({ requestId: event.prompt_id, ok: true, payload: reply });
@@ -182,6 +200,12 @@ export async function startCoreEventBridge(): Promise<void> {
 	if (started) return;
 	started = true;
 	stopFn = await subscribeCoreEvents(dispatchEnvelope, dispatchResync, streamOpen);
+	if (!isTauriRuntime()) return;
+	// Asked before this window opened.
+	void rpc
+		.browser_prompts_open()
+		.then(askOpenPrompts)
+		.catch((e: unknown) => console.warn("reading the browsers' questions:", errMessage(e)));
 }
 
 export function stopCoreEventBridge(): void {

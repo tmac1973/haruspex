@@ -2,7 +2,9 @@
 //!
 //! Emits `CoreEvent::PromptRequest` onto `EventBus` (filtered to the client's
 //! session on `/api/v1/events`) and resolves via `POST /api/v1/prompts/reply`,
-//! never touching the Desktop window's delegate.
+//! never touching the Desktop window's delegate. The desktop's window hears
+//! the event too: it shows the question, and answers it here
+//! ([`WebInteractionDelegate::resolve`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -26,8 +28,12 @@ struct Pending {
     session_id: String,
     asked: CoreEvent,
     user: Option<Arc<str>>,
-    tx: oneshot::Sender<Result<Value, String>>,
+    tx: oneshot::Sender<Answer>,
 }
+
+/// What a client sends back: the answer, or why there is none (the user
+/// closed the question, which stops the turn).
+pub type Answer = Result<Value, String>;
 
 /// The kind of a step-limit (or stuck) question.
 const CHECKPOINT: &str = "request_checkpoint";
@@ -80,9 +86,9 @@ impl WebInteractionDelegate {
         &self,
         prompt_id: &str,
         role: &crate::http_api::auth::Role,
-        payload: Value,
+        answer: Answer,
     ) -> Result<bool, axum::http::StatusCode> {
-        let mut guard = self.pending.lock_or_recover();
+        let guard = self.pending.lock_or_recover();
         let Some(pending) = guard.get(prompt_id) else {
             return Ok(false);
         };
@@ -94,18 +100,33 @@ impl WebInteractionDelegate {
                 return Err(axum::http::StatusCode::FORBIDDEN);
             }
         }
-        let Some(pending) = guard.remove(prompt_id) else {
-            return Ok(false);
-        };
         drop(guard);
-        let _ = pending.tx.send(Ok(payload));
+        Ok(self.resolve(prompt_id, answer))
+    }
+
+    /// Resolve a pending prompt without asking who answers: for the desktop's
+    /// own window, whose user may answer whatever this computer's turns ask.
+    /// The first answer counts, and every client is told. False when it was
+    /// answered already, or withdrawn.
+    pub fn resolve(&self, prompt_id: &str, answer: Answer) -> bool {
+        let Some(pending) = self.pending.lock_or_recover().remove(prompt_id) else {
+            return false;
+        };
+        let _ = pending.tx.send(answer);
         self.bus
             .for_user(pending.user.as_deref())
             .publish(CoreEvent::PromptResolved {
                 session_id: pending.session_id,
                 prompt_id: prompt_id.to_string(),
             });
-        Ok(true)
+        true
+    }
+
+    /// Every question that still waits, for a desktop window that opens after
+    /// it was asked.
+    pub fn open_prompts(&self) -> Vec<CoreEvent> {
+        let pending = self.pending.lock_or_recover();
+        pending.values().map(|p| p.asked.clone()).collect()
     }
 
     /// The step-limit questions that still wait, with the user each is for. A
@@ -325,7 +346,7 @@ mod tests {
         assert_eq!(payload["turnId"], "turn-1");
 
         shared
-            .resolve_for_role(prompt_id, &owner(Some("ann")), json!("yes"))
+            .resolve_for_role(prompt_id, &owner(Some("ann")), Ok(json!("yes")))
             .unwrap();
         assert_eq!(limit.await.unwrap(), Ok(json!("yes")));
         assert!(shared.open_checkpoints().is_empty());
@@ -369,7 +390,7 @@ mod tests {
             assert_eq!(payload["payload"]["text"], "draft");
 
             delegate
-                .resolve_for_role(&prompt_id, &owner(None), answer.clone())
+                .resolve_for_role(&prompt_id, &owner(None), Ok(answer.clone()))
                 .unwrap();
             assert_eq!(json!(asking.await.unwrap().unwrap()), answer);
         }
@@ -417,15 +438,43 @@ mod tests {
         };
 
         assert_eq!(
-            shared.resolve_for_role(&prompt_id, &owner(Some("bob")), json!("no")),
+            shared.resolve_for_role(&prompt_id, &owner(Some("bob")), Ok(json!("no"))),
             Err(axum::http::StatusCode::FORBIDDEN)
         );
         assert_eq!(
-            shared.resolve_for_role(&prompt_id, &owner(Some("ann")), json!("yes")),
+            shared.resolve_for_role(&prompt_id, &owner(Some("ann")), Ok(json!("yes"))),
             Ok(true)
         );
         assert_eq!(asking.await.unwrap(), Ok(json!("yes")));
         let resolved = events.recv().await.expect("the answer is published");
         assert_eq!(resolved.user_id.as_deref(), Some("ann"));
+    }
+
+    #[tokio::test]
+    async fn the_desktops_window_sees_what_is_open_and_the_first_answer_counts() {
+        let bus = EventBus::new(16);
+        let mut events = bus.subscribe();
+        let delegate = WebInteractionDelegate::new(bus);
+        let asker = delegate.clone();
+        let asking = tokio::spawn(async move {
+            asker
+                .ask_web("s1", "ask_user", json!({}), CancellationToken::new())
+                .await
+        });
+        let asked = events.recv().await.expect("the prompt is published").event;
+        let CoreEvent::PromptRequest { prompt_id, .. } = &asked else {
+            panic!("expected the prompt, got {asked:?}");
+        };
+        assert_eq!(json!(delegate.open_prompts()), json!([asked]));
+
+        assert!(delegate.resolve(prompt_id, Ok(json!("here"))));
+        let told = events.recv().await.expect("the answer is published").event;
+        assert!(matches!(told, CoreEvent::PromptResolved { prompt_id: p, .. } if p == *prompt_id));
+        assert_eq!(
+            delegate.resolve_for_role(prompt_id, &owner(None), Ok(json!("there"))),
+            Ok(false)
+        );
+        assert_eq!(asking.await.unwrap(), Ok(json!("here")));
+        assert!(delegate.open_prompts().is_empty());
     }
 }

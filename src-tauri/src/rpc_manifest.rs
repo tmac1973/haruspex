@@ -19,6 +19,7 @@ use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionPr, CodeSessionRow, CodeSessionSaved, CodeSessionSummary,
     ConversationSummary, ConversationWithMessages, ImageRow, MessageInput,
 };
+use haruspex_core::events::CoreEvent;
 use haruspex_core::generation_spend::{
     GenerationSpend, GenerationSpendAdoptArgs, GenerationSpendRecordArgs,
 };
@@ -1806,6 +1807,7 @@ typed_commands! {
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_external_tool_progress(CoreExternalToolProgressArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
+    browser_prompts_open() -> Vec<CoreEvent>;
     model_judge_reply(ModelJudgeReplyArgs) -> bool;
     core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;
     core_reset_python(CoreResetPythonArgs) -> ();

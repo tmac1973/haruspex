@@ -106,6 +106,7 @@ import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMess
 import type { CoreEphemeralCancelArgs } from '#lib/ipc/gen/CoreEphemeralCancelArgs.ts';
 import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
 import type { CoreEphemeralTurnResponse } from '#lib/ipc/gen/CoreEphemeralTurnResponse.ts';
+import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { CoreExternalToolProgressArgs } from '#lib/ipc/gen/CoreExternalToolProgressArgs.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
@@ -352,6 +353,9 @@ export const rpc = {
 	},
 	backup_sftp_restore_stage(args: BackupSftpRestoreStageArgs): Promise<void> {
 		return callRpc<void>(IPC.backup_sftp_restore_stage, { ...args });
+	},
+	browser_prompts_open(): Promise<Array<CoreEvent>> {
+		return callRpc<Array<CoreEvent>>(IPC.browser_prompts_open);
 	},
 	camera_aim(args: CameraAimArgs): Promise<CameraAimResult> {
 		return callRpc<CameraAimResult>(IPC.camera_aim, { ...args });

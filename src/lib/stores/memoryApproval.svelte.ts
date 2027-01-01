@@ -62,18 +62,21 @@ export function resolveMemoryApproval(choice: MemoryApprovalChoice): void {
 // Session-wide "stop asking". In-memory only — re-prompts on app restart,
 // because a standing permission to write to long-term memory is not something
 // that should outlive the session that granted it.
-let approvedForSession = false;
+// Kept apart for this window's own turns and for those a browser sends.
+// Nothing renders it.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const approvedFor = new Set<string>();
 
-export function isMemorySessionApproved(): boolean {
-	return approvedForSession;
+export function isMemorySessionApproved(origin?: PromptOrigin): boolean {
+	return approvedFor.has(origin?.peerId ?? '');
 }
 
-export function approveMemorySession(): void {
-	approvedForSession = true;
+export function approveMemorySession(origin?: PromptOrigin): void {
+	approvedFor.add(origin?.peerId ?? '');
 }
 
 /** Re-arm the prompt. Called when memory is switched off, so an earlier
  *  "allow for this session" cannot carry past the user changing their mind. */
 export function resetMemoryApproval(): void {
-	approvedForSession = false;
+	approvedFor.clear();
 }

@@ -100,14 +100,20 @@ export function codeApprovalKey(sessionId: string): string {
 	return `code:${sessionId}`;
 }
 
-export function isSessionApproved(key: string): boolean {
-	return approvedSessions.has(key);
+// What was allowed for the window's own turns is not allowed for those a
+// browser starts, which may be another device's, nor the other way round.
+const BROWSER = 'browser:';
+const keyFor = (key: string, origin?: PromptOrigin) => (origin ? BROWSER + key : key);
+
+export function isSessionApproved(key: string, origin?: PromptOrigin): boolean {
+	return approvedSessions.has(keyFor(key, origin));
 }
 
-export function approveSession(key: string): void {
-	approvedSessions.add(key);
+export function approveSession(key: string, origin?: PromptOrigin): void {
+	approvedSessions.add(keyFor(key, origin));
 }
 
 export function resetSessionApproval(key: string): void {
 	approvedSessions.delete(key);
+	approvedSessions.delete(BROWSER + key);
 }
