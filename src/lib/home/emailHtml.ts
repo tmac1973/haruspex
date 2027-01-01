@@ -8,6 +8,9 @@
  * another page. Pictures sent inside the message come as `data:` addresses
  * from Rust and still show, and so do web pictures once the user asks for
  * them and Rust has fetched them.
+ *
+ * Links ask for a new window, which opens in the user's browser (see
+ * `HtmlEmail.svelte`).
  */
 
 /** Elements that load, embed or run something; none of them is content. */
@@ -27,7 +30,7 @@ function isRemote(url: string | null): boolean {
 	return !!url && !url.trim().toLowerCase().startsWith('data:');
 }
 
-/** A picture's web address as written in the message, or null if it isn't one. */
+/** A picture's or link's web address as written in the message, or null if it isn't one. */
 function webAddress(raw: string | null): string | null {
 	const url = raw?.trim() ?? '';
 	const full = url.startsWith('//') ? `https:${url}` : url;
@@ -53,6 +56,27 @@ export function remotePictures(html: string): string[] {
 		if (url) urls.add(url);
 	}
 	return [...urls];
+}
+
+/**
+ * Make every web link ask for a new window, so none can load its page in the
+ * frame, and leave any other link (`mailto:`, `#part`, a path) as plain text.
+ */
+function retargetLinks(doc: Document): void {
+	// `a` is an SVG picture's link too, and `area` an image map's.
+	for (const a of doc.querySelectorAll('a, area')) {
+		const url = webAddress(a.getAttribute('href') ?? a.getAttribute('xlink:href'));
+		a.removeAttribute('xlink:href');
+		a.removeAttribute('ping');
+		a.removeAttribute('download');
+		if (!url) {
+			a.removeAttribute('href');
+			continue;
+		}
+		a.setAttribute('href', url);
+		a.setAttribute('target', '_blank');
+		a.setAttribute('rel', 'noopener noreferrer');
+	}
 }
 
 /**
@@ -89,6 +113,8 @@ export function prepareEmailHtml(html: string, pictures: Record<string, string> 
 		else img.removeAttribute('src');
 	}
 
+	retargetLinks(doc);
+
 	const policy = doc.createElement('meta');
 	policy.setAttribute('http-equiv', 'Content-Security-Policy');
 	policy.setAttribute('content', POLICY);
@@ -98,13 +124,4 @@ export function prepareEmailHtml(html: string, pictures: Record<string, string> 
 	// before the sender's, so theirs wins.
 	doc.head.prepend(policy, style);
 	return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
-}
-
-/** The web address a click in the message should open, or null. */
-export function linkTarget(target: EventTarget | null): string | null {
-	const el = target as Element | null;
-	const a = el?.closest?.('a[href]');
-	const href = a?.getAttribute('href')?.trim();
-	if (!href) return null;
-	return /^https?:\/\//i.test(href) ? href : null;
 }

@@ -154,6 +154,8 @@ npm run e2e:app         # start the driver and run e2e/app/specs/*.e2e.mjs
   - a notebook's chat adding a table, and a Chat table saved to a notebook;
   - printing and emailing an answer, the email preview in the dark theme,
     and contact suggestions;
+  - a link in the email reader opening in the browser while the message
+    stays (Linux only; a stand-in `xdg-open` notes the address);
   - a detached Shell window asking its own command approvals;
   - a tool call writing a real file, through a research job's working
     directory (Chat's needs a native folder dialog, which WebDriver can't

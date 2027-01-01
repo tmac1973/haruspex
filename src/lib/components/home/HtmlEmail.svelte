@@ -1,12 +1,14 @@
 <script lang="ts">
 	/**
 	 * An email's HTML in a sandboxed frame: no script runs, nothing loads from
-	 * the web (see `emailHtml.ts`), and a click on a link opens it in the
-	 * user's browser. `pictures` holds the web pictures Rust fetched for
+	 * the web (see `emailHtml.ts`), and a link opens in the user's browser.
+	 * Links ask for a new window: the app hands that to the browser
+	 * (`open_new_windows_in_browser` in Rust), and a browser opens a tab. Not
+	 * a click listener: WebKitGTK runs none in a frame without scripts, so the
+	 * link's page would load here instead. `pictures` holds the web pictures Rust fetched for
 	 * "Show pictures". The frame grows to its content; its box scrolls.
 	 */
-	import { linkTarget, prepareEmailHtml } from '#lib/home/emailHtml.ts';
-	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+	import { prepareEmailHtml } from '#lib/home/emailHtml.ts';
 
 	let { html, pictures }: { html: string; pictures?: Record<string, string> } = $props();
 
@@ -15,17 +17,11 @@
 	let height = $state(200);
 
 	function loaded() {
-		// Same origin without scripts: the parent may read and listen; the message can't act.
+		// Same origin without scripts: the parent may read; the message can't act.
 		const inner = frame?.contentDocument;
 		if (!inner) return;
 		// The root's own box, not scrollHeight, which is never less than the frame.
 		height = Math.max(Math.ceil(inner.documentElement.getBoundingClientRect().height), 40);
-		inner.addEventListener('click', (e) => {
-			const url = linkTarget(e.target);
-			if (!(e.target as Element | null)?.closest?.('a')) return;
-			e.preventDefault();
-			if (url) void openInBrowser(url);
-		});
 	}
 </script>
 
@@ -33,7 +29,7 @@
 	<iframe
 		bind:this={frame}
 		title="Message"
-		sandbox="allow-same-origin"
+		sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 		srcdoc={doc}
 		style:height={`${height}px`}
 		onload={loaded}

@@ -234,11 +234,11 @@ pub fn run() {
             if let Err(e) = haruspex_core::settings::seed_music_models(&database) {
                 log::warn!("[settings] seeding the music models: {e}");
             }
-            // The main window starts hidden (tauri.conf.json); this shows it,
+            // This makes the main window (tauri.conf.json leaves it to us),
             // unless a login start can stay in the tray. See background.
             app.manage(background::Background::from_db(database.clone()));
             let starts_windowless =
-                background::on_startup(app.handle(), background::started_hidden(std::env::args()));
+                background::on_startup(app.handle(), background::started_hidden(std::env::args()))?;
             // Legacy webview key store (non-settings UI keys only; settings live
             // in SQLite `app_settings`).
             app.manage(std::sync::Arc::new(webview_store::WebviewStore::new(

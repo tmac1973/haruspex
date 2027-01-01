@@ -10,9 +10,9 @@
  * nothing carries over and the user's own Haruspex data is never touched.
  */
 import { spawn } from 'node:child_process';
-import { rmSync, mkdirSync } from 'node:fs';
+import { rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { clearTestBuild, killTestBuild } from './leftovers.mjs';
 import {
 	forgetKeychainEntries,
@@ -21,7 +21,7 @@ import {
 	webDriverEnv,
 	webDriverUp
 } from './macos.mjs';
-import { appBinary, E2E_ID, ROOT, STUB_PIDS } from './paths.mjs';
+import { appBinary, E2E_ID, FAKE_BIN, OPENED_LINKS, ROOT, STUB_PIDS } from './paths.mjs';
 import { createFakeLlm } from '../fake-llm/server.mjs';
 
 const isWindows = process.platform === 'win32';
@@ -51,6 +51,19 @@ export function e2eDataDirs() {
 		join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), E2E_ID),
 		join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), E2E_ID)
 	];
+}
+
+/**
+ * A folder for the front of the app's PATH, whose `xdg-open` notes the address
+ * in OPENED_LINKS rather than open the browser of whoever runs the tests.
+ * Linux only: elsewhere the app opens links with the system's own program.
+ */
+function fakeXdgOpen() {
+	rmSync(OPENED_LINKS, { force: true });
+	mkdirSync(FAKE_BIN, { recursive: true });
+	const script = `#!/bin/sh\nprintf '%s\\n' "$1" >> '${OPENED_LINKS}'\n`;
+	writeFileSync(join(FAKE_BIN, 'xdg-open'), script, { mode: 0o755 });
+	return FAKE_BIN;
 }
 
 /** tauri-driver, or on macOS the app itself. */
@@ -106,6 +119,7 @@ export const config = {
 			});
 			return webDriverUp(driver, PORT);
 		}
+		if (!isWindows) env.PATH = fakeXdgOpen() + delimiter + env.PATH;
 		const args = [];
 		if (isWindows && process.env.MSEDGEDRIVER)
 			args.push('--native-driver', process.env.MSEDGEDRIVER);
