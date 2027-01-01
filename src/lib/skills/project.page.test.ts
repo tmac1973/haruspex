@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { getPendingRepoTrust, resolveRepoTrust } from '#lib/stores/repoTrust.svelte.ts';
 import { __resetSessionRoleForTest, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
-import { defaultSkills, getSettings, updateSkills } from '#lib/stores/settings.ts';
+import { settingsSaved } from '#lib/stores/settings/sqliteSync.ts';
+import { defaultSkills, updateSkills } from '#lib/stores/settings.ts';
 import {
 	keepsRepoTrust,
 	knownTrustedRoot,
@@ -108,13 +109,29 @@ describe('a page of a server with no window', () => {
 });
 
 describe('a page of the desktop', () => {
-	it('asks nothing, looks nothing up and records nothing', async () => {
-		await open({ scopes: { drive: true, settings: true } });
+	const DESKTOP = { scopes: { drive: true, settings: true } };
+
+	it('goes by the answer given in the window, and records nothing', async () => {
+		await open(DESKTOP);
 		expect(keepsRepoTrust()).toBe(false);
 		expect(await shellProject(ROOT)).toEqual({ root: null, agentsMd: null });
 		expect(await knownTrustedRoot(ROOT)).toBeNull();
+		setRepoTrust(ROOT, { trusted: true, origin: info.origin, skills: ['ship'] });
+		await settingsSaved();
+		asked = [];
+		expect((await shellProject(ROOT)).agentsMd?.text).toBe('rules');
+		expect(await knownTrustedRoot(ROOT)).toBe(ROOT);
 		expect(getPendingRepoTrust()).toBeNull();
-		expect(asked).toEqual([]);
-		expect(getSettings().skills.trustedRepos).toEqual({});
+		expect(asked).not.toContain('settings_update_section');
+	});
+
+	it('knows a repo whose remote holds a token, which a page never sees', async () => {
+		await open(DESKTOP);
+		const known = (origin: string) =>
+			setRepoTrust(ROOT, { trusted: true, origin, skills: ['ship'] });
+		known('https://[REDACTED]@h/app.git');
+		expect(await trustedProjectRoot(ROOT)).toBe(ROOT);
+		known('https://h/other.git');
+		expect(await trustedProjectRoot(ROOT)).toBeNull();
 	});
 });

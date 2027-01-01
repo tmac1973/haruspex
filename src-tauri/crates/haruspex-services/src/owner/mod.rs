@@ -18,6 +18,7 @@ pub mod media;
 pub mod metrics;
 pub mod pairing;
 pub mod server;
+pub mod skills_rpc;
 pub mod speech;
 pub mod staging;
 pub mod tls;

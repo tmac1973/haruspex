@@ -240,13 +240,17 @@ from the catalog. Its setup downloads Chromium (400 MB on disk) into the data
 folder, so it survives an upgrade.
 
 The image has a Chromium of its own, Debian's build, for browser-assisted
-search (Settings → Search → Search provider). `check_3d` doesn't work with it
-yet: Chromium's 3D drawing crashes in the container. The image's settings stop
-Chromium from contacting Google by itself: no sign-in, metrics, Safe Browsing
-lists or updates. The pages it opens load what they load in any browser. A new image
+search (Settings → Search → Search provider). Its settings stop it from
+contacting Google by itself: no sign-in, metrics, Safe Browsing lists or
+updates. The pages it opens load what they load in any browser. A new image
 brings a newer Chromium. It needs the namespaces that the sandbox needs: with
 Docker, add the options in "The sandbox" below, or searches fall back to the
 normal rotation.
+
+That Chromium can't draw 3D in a container, so `check_3d` and the 3D models job
+use the one Playwright downloads, as soon as it is there. They draw on the CPU.
+They keep Chromium's own sandbox on, which needs the container options in "The
+sandbox" below.
 
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
@@ -970,7 +974,10 @@ the administrator's device is asked, and its answer counts for everyone. A
 repo whose `AGENTS.md` or skills folder links to something outside the repo
 isn't used on a server with users: the server's account could read another
 user's file through it. The desktop's page doesn't ask: the answer is given in
-its window.
+its window, and the page gets a repo's skills and `AGENTS.md` only after a
+yes there (a page that is open already, once it is reloaded). It can run
+skills with `/name`, but not add, change or delete them, or name other
+folders to read them from (`owner::skills_rpc`).
 
 **Reset to defaults** forgets a user's own settings; an admin's also resets
 the server's.
@@ -1351,7 +1358,8 @@ same events. `gh` runs as the server's own account for everyone.
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers
 Settings names, video editing and transcription, documents, spreadsheets and
-decks on the bundled Node, PDF pages, `check_3d` in an installed Chromium,
+decks on the bundled Node, PDF pages, `check_3d` in an installed Chromium
+(or the one Browser (Playwright) downloaded),
 calendars, contacts and cameras. The office builder and `check_3d`'s helpers
 come from the web client's `helpers/` (`--web`); a dev build reads the
 repository's `static/helpers/`.

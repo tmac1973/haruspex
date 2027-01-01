@@ -407,8 +407,6 @@ impl OwnerHost for ServerHost {
                 scopes: s.core.scopes.clone(),
                 data: s.folders.data.clone(),
                 cameras: s.cameras.clone(),
-                home: haruspex_services::env_util::home_dir(),
-                workspaces: s.core.workspaces.clone(),
             },
         }))
         .with_speech(Arc::new(haruspex_services::owner::speech::KokoSpeech {

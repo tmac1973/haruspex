@@ -79,6 +79,16 @@ describe('settings', () => {
 	});
 });
 
+describe('skills', () => {
+	it('are there for /name, and change only on this computer', async () => {
+		const names = (await api.ok('skills_list')).map((s) => s.name);
+		expect(names).toContain('code-audit');
+		expect((await api.ok('skill_read', { name: 'code-audit' })).body).toBeTruthy();
+		expect((await api.rpc('skill_delete_user', { name: 'code-audit' })).status).not.toBe(200);
+		expect((await api.ok('skills_list')).map((s) => s.name)).toEqual(names);
+	});
+});
+
 describe('chat', () => {
 	it('a turn streams over the events and is saved', async () => {
 		const id = `api-chat-${Date.now()}`;

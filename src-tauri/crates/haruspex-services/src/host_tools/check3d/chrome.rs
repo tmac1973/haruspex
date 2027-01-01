@@ -48,9 +48,26 @@ impl PageRunner for ChromeRunner {
         let handle = launching.0.as_mut().expect("just set");
         let launched = handle.await;
         launching.0 = None;
-        let process = launched.map_err(|e| e.to_string())??;
+        let process = launched.map_err(|e| e.to_string())?.map_err(|e| {
+            let container = crate::command_sandbox::in_container();
+            explain_start_failure(e, container)
+        })?;
         Ok(Box::new(ChromePage { process, tab: None }))
     }
+}
+
+/// `error`, and in a container what usually causes it: Chromium ends at once
+/// when it can't make the namespaces of its own sandbox, which Docker refuses
+/// by default. The page runs code a model wrote, so the sandbox stays on.
+fn explain_start_failure(error: String, container: bool) -> String {
+    if !container || !error.contains("exited during startup") {
+        return error;
+    }
+    format!(
+        "{error}. Haruspex is running in a container, which may refuse the browser's sandbox: \
+         start the container with --security-opt seccomp=unconfined (Docker), and on an \
+         AppArmor host --security-opt apparmor=haruspex-container as well."
+    )
 }
 
 struct ChromePage {
@@ -75,5 +92,21 @@ impl Page for ChromePage {
             tab.close().await;
         }
         self.process.close().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_start_failure;
+
+    #[test]
+    fn a_browser_that_ends_at_once_in_a_container_names_the_sandbox() {
+        let ended = "browser exited during startup (signal: 5)".to_string();
+        let said = explain_start_failure(ended.clone(), true);
+        assert!(said.starts_with(&ended), "{said}");
+        assert!(said.contains("seccomp=unconfined"), "{said}");
+        assert_eq!(explain_start_failure(ended.clone(), false), ended);
+        let slow = "browser did not open a debugging port in time".to_string();
+        assert_eq!(explain_start_failure(slow.clone(), true), slow);
     }
 }

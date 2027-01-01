@@ -57,7 +57,7 @@ const COMMANDS: &[&str] = &[
 pub struct ServerHostRpc {
     pub services: EnvHostRpc,
     pub host: ServerHost,
-    /// Settings → Skills and Settings → Cameras.
+    /// Settings → Cameras.
     pub settings: crate::settings_rpc::SettingsRpc,
 }
 
@@ -154,7 +154,7 @@ impl HostRpc for ServerHostRpc {
     }
 
     fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
-        crate::settings_rpc::folder_arg(cmd).or_else(|| self.services.folder_arg(cmd))
+        self.services.folder_arg(cmd)
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
