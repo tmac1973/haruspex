@@ -28,7 +28,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_autostart::ManagerExt;
 
@@ -139,8 +140,8 @@ pub fn started_hidden(args: impl IntoIterator<Item = String>) -> bool {
 }
 
 /// Bring the main window forward: from the tray, the Dock, or a second launch.
-/// If the window was destroyed when closed to tray, recreate it cleanly from
-/// the app's window configuration so it syncs fresh from `HaruspexCore`.
+/// If there is none (at startup, or destroyed when closed to tray), make it,
+/// so it syncs fresh from `HaruspexCore`.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -148,31 +149,53 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.set_focus();
         return;
     }
-    let built = app
+    match build_main(app) {
+        Ok(w) => {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        Err(e) => log::warn!("[background] failed to create main window: {e}"),
+    }
+}
+
+/// Make the main window from the app's configuration. Tauri doesn't make it
+/// itself (`"create": false`), because only a builder can say what becomes of
+/// a link that asks for a new window.
+fn build_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    let configured = app
         .config()
         .app
         .windows
         .iter()
         .find(|cfg| cfg.label == "main")
-        .or_else(|| app.config().app.windows.first())
-        .map(|cfg| {
+        .or_else(|| app.config().app.windows.first());
+    let builder = match configured {
+        Some(cfg) => {
             let mut cfg = cfg.clone();
             cfg.visible = true;
-            tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build())
-        })
-        .unwrap_or_else(|| {
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-                .title("Haruspex")
-                .inner_size(800.0, 600.0)
-                .build()
-        });
-    match built {
-        Ok(w) => {
-            let _ = w.show();
-            let _ = w.set_focus();
+            WebviewWindowBuilder::from_config(app, &cfg)?
         }
-        Err(e) => log::warn!("[background] failed to recreate main window: {e}"),
-    }
+        None => WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            .title("Haruspex")
+            .inner_size(800.0, 600.0),
+    };
+    open_new_windows_in_browser(builder).build()
+}
+
+/// A link that asks for a new window opens in the user's browser, and never
+/// in a window of ours. An email's links do (`HtmlEmail.svelte`): a click in
+/// its frame, which runs no script, reaches no listener in WebKitGTK.
+/// `open_url` refuses anything but a web address.
+fn open_new_windows_in_browser<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder.on_new_window(|url, _| {
+        tauri::async_runtime::spawn(async move {
+            // It logs its own failure.
+            let _ = haruspex_services::links::open_url(url.to_string()).await;
+        });
+        NewWindowResponse::Deny
+    })
 }
 
 /// Quit for real: close the main window the ordinary way, so editor and Code
@@ -237,7 +260,7 @@ fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
 /// start can stay in the tray. A login start with the tray off shows the
 /// window, since nothing else would let the user find it.
 /// Returns whether the app starts in the tray with no window.
-pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> bool {
+pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<bool> {
     let bg = app.state::<Background>();
     let mut tray = bg.tray_enabled();
     if tray {
@@ -247,14 +270,10 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> bool {
         }
     }
     let windowless = hidden && tray;
-    if windowless {
-        // Destroy the initial hidden WebView so login-to-tray starts with zero
-        // renderer processes while HaruspexCore keeps running in Rust.
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.close();
-        }
-    } else {
-        show_main(app);
+    // Login-to-tray starts with zero renderer processes while HaruspexCore
+    // keeps running in Rust.
+    if !windowless {
+        let _ = build_main(app)?.set_focus();
     }
     #[cfg(target_os = "linux")]
     if let Some(appimage) = app.env().appimage.map(PathBuf::from) {
@@ -266,7 +285,7 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> bool {
             }
         }
     }
-    windowless
+    Ok(windowless)
 }
 
 /// Whether the OS starts Haruspex at login.

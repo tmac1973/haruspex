@@ -15,6 +15,9 @@ export const TARGET = process.env.E2E_TARGET_DIR ?? join(ROOT, 'src-tauri', 'tar
 export const BIN_DIR = join(TARGET, 'debug');
 /** Where the stub sidecars write their pids (E2E_STUB_PIDS). */
 export const STUB_PIDS = join(tmpdir(), 'haruspex-e2e-stub-pids');
+/** On Linux, a stand-in `xdg-open` and the addresses it was given (wdio.conf.mjs). */
+export const FAKE_BIN = join(tmpdir(), 'haruspex-e2e-bin');
+export const OPENED_LINKS = join(tmpdir(), 'haruspex-e2e-opened-links');
 
 const exe = process.platform === 'win32' ? '.exe' : '';
 export function appBinary() {

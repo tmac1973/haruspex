@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkTarget, prepareEmailHtml, remotePictures } from './emailHtml.ts';
+import { prepareEmailHtml, remotePictures } from './emailHtml.ts';
 
 function parse(html: string, pictures?: Record<string, string>): Document {
 	return new DOMParser().parseFromString(prepareEmailHtml(html, pictures), 'text/html');
@@ -77,15 +77,34 @@ describe('remotePictures', () => {
 	});
 });
 
-describe('linkTarget', () => {
-	it('finds the web link around the clicked element', () => {
-		const doc = new DOMParser().parseFromString(
-			'<a href=" https://example.com/x "><span id="s">go</span></a><a id="m" href="mailto:a@b.c">m</a><a id="j" href="javascript:x()">j</a>',
-			'text/html'
+describe('links', () => {
+	it('ask for a new window, so the frame never loads one', () => {
+		const doc = parse(
+			'<a id="a" href=" https://example.com/x " target="_self" ping="https://t.test/p">go</a><a id="b" href="//example.com/y">go</a>' +
+				'<map><area id="c" href="http://example.com/z"></map>' +
+				'<svg><a id="d" xlink:href="https://example.com/s"><text>go</text></a></svg>'
 		);
-		expect(linkTarget(doc.getElementById('s'))).toBe('https://example.com/x');
-		expect(linkTarget(doc.getElementById('m'))).toBeNull();
-		expect(linkTarget(doc.getElementById('j'))).toBeNull();
-		expect(linkTarget(doc.body)).toBeNull();
+		const hrefs = {
+			a: 'https://example.com/x',
+			b: 'https://example.com/y',
+			c: 'http://example.com/z',
+			d: 'https://example.com/s'
+		};
+		for (const [id, href] of Object.entries(hrefs)) {
+			const a = doc.getElementById(id);
+			expect(a?.getAttribute('href'), id).toBe(href);
+			expect(a?.getAttribute('target'), id).toBe('_blank');
+			expect(a?.getAttribute('rel'), id).toBe('noopener noreferrer');
+			expect(a?.hasAttribute('ping'), id).toBe(false);
+			expect(a?.hasAttribute('xlink:href'), id).toBe(false);
+		}
+	});
+
+	it('that are not web addresses go nowhere but keep their text', () => {
+		const doc = parse(
+			'<a href="mailto:a@b.c">mail</a><a href="javascript:x()">js</a><a href="#part">part</a><a href="/path">path</a><a href="file:///etc/passwd">file</a>'
+		);
+		expect(doc.querySelectorAll('[href]').length).toBe(0);
+		expect(doc.body.textContent).toBe('mailjspartpathfile');
 	});
 });
