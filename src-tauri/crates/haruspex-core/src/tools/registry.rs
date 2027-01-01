@@ -88,6 +88,8 @@ pub struct ToolExecContext {
     /// The model the turn runs on, for a tool that starts a sub-agent on the
     /// same one (`delegate`). None outside a model turn.
     pub descriptor: Option<crate::inference::BackendDescriptor>,
+    /// The turn's skills (`AgentTurnConfig::skills`).
+    pub skills: Option<Arc<super::turn_skills::TurnSkills>>,
 }
 
 impl ToolExecContext {
@@ -104,8 +106,6 @@ pub struct ToolMeta {
     pub family: String,
     /// If true, this tool is hidden behind `load_tools` / `use_tool` on small-lean tiers.
     pub deferred_on_lean: bool,
-    /// Optional skill slug whose instructions should be preloaded alongside this family.
-    pub covering_skill: Option<String>,
     /// True for read-only tools safe to execute in parallel batches.
     pub parallel_safe: bool,
 }
@@ -626,29 +626,20 @@ impl ToolRegistry {
         out
     }
 
-    /// Return distinct deferred family names and their covering skill (if any).
-    pub fn deferred_families(&self) -> BTreeMap<String, Option<String>> {
-        let mut map = BTreeMap::new();
-        for tool in self.native.values() {
-            let meta = tool.meta();
-            if meta.deferred_on_lean {
-                map.entry(meta.family).or_insert(meta.covering_skill);
-            }
-        }
-        if let Some(host) = self.host_bridge() {
-            for (_, meta) in host.definitions() {
-                if meta.deferred_on_lean {
-                    map.entry(meta.family).or_insert(meta.covering_skill);
-                }
-            }
-        }
-        for (_, meta) in self.external_schemas.values() {
-            if meta.deferred_on_lean {
-                map.entry(meta.family.clone())
-                    .or_insert_with(|| meta.covering_skill.clone());
-            }
-        }
-        map
+    /// The distinct deferred family names.
+    pub fn deferred_families(&self) -> BTreeSet<String> {
+        let hosted = self
+            .host_bridge()
+            .map(|host| host.definitions())
+            .unwrap_or_default();
+        self.native
+            .values()
+            .map(|tool| tool.meta())
+            .chain(hosted.into_iter().map(|(_, meta)| meta))
+            .chain(self.external_schemas.values().map(|(_, meta)| meta.clone()))
+            .filter(|meta| meta.deferred_on_lean)
+            .map(|meta| meta.family)
+            .collect()
     }
 
     /// The names of the tools `family` holds back on a deferring turn (its
@@ -898,7 +889,6 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
             name: "fs_write_document".into(),
             family: "documents".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         },
     );
@@ -931,7 +921,6 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
             name: "fs_write_spreadsheet".into(),
             family: "documents".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         },
     );
@@ -959,7 +948,6 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
             name: "fs_write_slides".into(),
             family: "documents".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         },
     );
@@ -1031,6 +1019,7 @@ mod tests {
             descriptor: None,
             user_images: images.iter().map(|s| s.to_string()).collect(),
             user_audio: audio.iter().map(|s| s.to_string()).collect(),
+            skills: None,
             session_id: "remote-1".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Chat,
@@ -1139,7 +1128,6 @@ mod tests {
                     name: "check_3d".into(),
                     family: CODE_HELPER_FAMILY.into(),
                     deferred_on_lean: false,
-                    covering_skill: None,
                     parallel_safe: false,
                 },
             )]
@@ -1162,7 +1150,6 @@ mod tests {
                     name: "delegate".into(),
                     family: "core".into(),
                     deferred_on_lean: false,
-                    covering_skill: None,
                     parallel_safe: true,
                 },
             )]

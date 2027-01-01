@@ -1,9 +1,9 @@
 /**
  * The skills the model may load by itself, and the system-prompt section that
  * lists them, for the prompt the Shell tab measures before a turn.
- * `haruspex-core` runs the turn and decides the same from the same setting
- * (`model_picks_skills` in its `tools/native/skills.rs`), so the two must
- * change together.
+ * `haruspex-core` runs the turn and decides the same from the same settings
+ * (`TurnSkills` in its `tools/turn_skills.rs`), so the two must change
+ * together.
  */
 
 import type { BackendOverride } from '#lib/api.ts';

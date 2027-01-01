@@ -58,7 +58,7 @@ For more than about eight it suggests an Asset generation job (see the `job-type
 ## What they don't do
 
 - `fix-picture` doesn't draw a new picture; just ask for one (see the `images` page).
-- Skills don't run in jobs or subtasks.
+- Skills don't run in jobs or subtasks, where nobody is there to answer a skill's questions.
 
 ## What has been tested
 

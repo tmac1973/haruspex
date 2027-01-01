@@ -45,7 +45,6 @@ impl NativeTool for DeployPushTool {
             name: DEPLOY_PUSH.into(),
             family: DEPLOY_TOOL_FAMILY.into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

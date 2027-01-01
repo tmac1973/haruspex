@@ -12,11 +12,8 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { BackendOverride } from '#lib/api.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
-import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
-import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
-import type { SkillWriteRequest } from '#lib/ipc/gen/SkillWriteRequest.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { cleanPath } from '#lib/utils/cleanPath.ts';
 import { needsNotes, unmetFor, unmetNeed } from '#lib/skills/needs.ts';
@@ -146,42 +143,12 @@ async function withBase(
 }
 
 /**
- * Check what the model asked to write and build the `SKILL.md` to show the
- * user. Rejects with the reason the request was turned back.
- */
-export function draftSkill(
-	request: SkillWriteRequest,
-	projectRoot?: string | null
-): Promise<SkillDraft> {
-	return rpc.skill_draft({ request, ...searchArgs(projectRoot) });
-}
-
-/** Write the text the user approved; resolves to the file written. */
-export function saveSkill(
-	request: SkillWriteRequest,
-	text: string,
-	projectRoot?: string | null
-): Promise<string> {
-	return rpc.skill_save({ request, text, ...searchArgs(projectRoot) });
-}
-
-/** Where `write_agents_md` writes for a shell in `cwd`, and what is there now. */
-export function draftAgentsMd(cwd: string): Promise<AgentsMdDraft> {
-	return rpc.agents_md_draft({ cwd });
-}
-
-/** Write the repo's AGENTS.md as the user approved it; resolves to its path. */
-export function saveAgentsMd(cwd: string, text: string): Promise<string> {
-	return rpc.agents_md_save({ cwd, text });
-}
-
-/**
  * Whether the model sees the skill list and may load a skill by itself on
  * `backend` (the turn's override, or Settings when absent). `auto` keeps it
  * off for the `small-lean` tier (Lean Mode or <= 9B models, where multi-step
  * "notice, load, follow" struggles) and enables it for medium+ local and
  * remote models (e.g. Gemma 4 12B, Bonsai 27B, Qwen 3.6 35B, Qwen 3.8 Flash).
- * Core applies the same rule to the turns it runs (`model_picks_skills`).
+ * Core applies the same rule to the turns it runs (`SkillsConfig::model_picks`).
  */
 export function skillsAutonomous(backend?: BackendOverride): boolean {
 	const setting = getSettings().skills.autonomous;

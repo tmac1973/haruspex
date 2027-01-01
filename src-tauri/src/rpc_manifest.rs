@@ -12,8 +12,6 @@ use crate::code_tools::background::BgProcess;
 use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
-use crate::skills::agents_md::AgentsMdDraft;
-use crate::skills::write::{SkillDraft, SkillWriteRequest};
 use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck, ChatTurnLive};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnLive, CodeTurnOutcome};
@@ -502,60 +500,7 @@ pub struct InferenceCompleteResponse(#[ts(type = "Record<string, unknown>")] pub
 
 // ---- Skills, folders, secrets and image tools ------------------------------
 //
-// These take a type that is only `Deserialize` (`SkillWriteRequest`), so the
-// argument structs derive only `TS` and name their fields with `ts(...)`.
-
-/// Arguments for `skill_read_file`: one file from inside a skill's folder.
-#[derive(ts_rs::TS)]
-#[ts(export, rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct SkillReadFileArgs {
-    pub name: String,
-    pub path: String,
-    pub extra_dirs: Vec<String>,
-    #[ts(optional = nullable)]
-    pub project_root: Option<String>,
-}
-
-/// Arguments for `skill_draft`.
-#[derive(ts_rs::TS)]
-#[ts(export, rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct SkillDraftArgs {
-    pub request: SkillWriteRequest,
-    pub extra_dirs: Vec<String>,
-    #[ts(optional = nullable)]
-    pub project_root: Option<String>,
-}
-
-/// Arguments for `skill_save`.
-#[derive(ts_rs::TS)]
-#[ts(export, rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct SkillSaveArgs {
-    pub request: SkillWriteRequest,
-    pub text: String,
-    pub extra_dirs: Vec<String>,
-    #[ts(optional = nullable)]
-    pub project_root: Option<String>,
-}
-
-/// Arguments for `agents_md_draft`.
-#[derive(ts_rs::TS)]
-#[ts(export)]
-#[allow(dead_code)]
-pub struct AgentsMdDraftArgs {
-    pub cwd: String,
-}
-
-/// Arguments for `agents_md_save`.
-#[derive(ts_rs::TS)]
-#[ts(export)]
-#[allow(dead_code)]
-pub struct AgentsMdSaveArgs {
-    pub cwd: String,
-    pub text: String,
-}
+// Some derive only `TS`, and name their fields with `ts(...)`.
 
 /// Arguments for `models_wizard_mtp`.
 #[derive(Serialize, ts_rs::TS)]
@@ -1881,12 +1826,7 @@ typed_commands! {
     skills_shipped() -> Vec<ShippedSkill>;
     skill_restore_shipped(SkillRestoreArgs) -> ();
     skill_delete_user(SkillNameArgs) -> ();
-    skill_read_file(SkillReadFileArgs) -> String;
-    skill_draft(SkillDraftArgs) -> SkillDraft;
-    skill_save(SkillSaveArgs) -> String;
     skills_user_dir() -> String;
-    agents_md_draft(AgentsMdDraftArgs) -> AgentsMdDraft;
-    agents_md_save(AgentsMdSaveArgs) -> String;
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;

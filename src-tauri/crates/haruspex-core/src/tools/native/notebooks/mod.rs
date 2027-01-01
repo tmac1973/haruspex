@@ -123,7 +123,6 @@ fn meta(name: &str, deferred_on_lean: bool, parallel_safe: bool) -> ToolMeta {
         name: name.into(),
         family: "notebooks".into(),
         deferred_on_lean,
-        covering_skill: None,
         parallel_safe,
     }
 }

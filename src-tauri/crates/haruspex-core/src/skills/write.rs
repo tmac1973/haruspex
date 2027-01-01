@@ -1,29 +1,24 @@
 //! The model writing a skill: `create_skill` and `update_skill`.
 //!
-//! Two steps, both here so the frontend never names a path. `draft` checks the
-//! request and builds the `SKILL.md` the user is shown; `save` writes the text
-//! the user approved, which they may have edited, after checking it again and
-//! working out the folder afresh.
+//! Two steps. `draft` checks the request and builds the `SKILL.md` the user is
+//! shown; `save` writes the text the user approved, which they may have
+//! edited, after checking it again and working out the folder afresh.
 //!
-//! Only the user's own folder and, in Code mode, the trusted repo's are
-//! written. A skill from a built-in, an extra folder or `~/.agents/skills/`
+//! Only the user's own folder and a trusted repo's are written. A skill from a built-in, an extra folder or `~/.agents/skills/`
 //! belongs to the app or another tool; the model can save its own copy under
 //! the same name instead, which takes its place.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 use serde_norway::{Mapping, Value};
 
+use super::catalog::{builds_on_of, SkillNeed, SkillSource};
 use super::discover::{self, Found};
 use super::parse::{parse_skill, split_frontmatter, DESCRIPTION_MAX, NAME_MAX};
-use super::{SkillNeed, SkillSource};
 
 /// What the model asked for.
-#[derive(Clone, Debug, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[derive(Clone, Debug)]
 pub struct SkillWriteRequest {
     /// True for `update_skill`.
     pub update: bool,
@@ -42,9 +37,7 @@ pub struct SkillWriteRequest {
 }
 
 /// The `SKILL.md` to show the user before anything is written.
-#[derive(Clone, Debug, Serialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[derive(Clone, Debug)]
 pub struct SkillDraft {
     /// The skill's folder.
     pub dir: String,
@@ -220,7 +213,7 @@ fn check_builds_on(all: &[Found], req: &SkillWriteRequest) -> Result<(), String>
     }
     let found = discover::find(all, base)
         .ok_or_else(|| format!("builds_on names \"{base}\", and there is no such skill"))?;
-    if let Some(next) = super::builds_on_of(base, &found.parsed.metadata) {
+    if let Some(next) = builds_on_of(base, &found.parsed.metadata) {
         return Err(format!(
             "\"{base}\" builds on \"{next}\" itself; a skill can build on one that doesn't"
         ));

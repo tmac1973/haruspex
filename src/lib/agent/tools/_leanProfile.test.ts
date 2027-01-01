@@ -75,7 +75,6 @@ const CHAT = {
 	interactive: true,
 	visionSupported: true,
 	deepResearch: false,
-	hasSkills: true,
 	taskOwner: 'chat:1'
 };
 

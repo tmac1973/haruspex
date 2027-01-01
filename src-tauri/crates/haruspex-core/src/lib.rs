@@ -53,6 +53,7 @@ pub mod secrets;
 pub mod services;
 pub mod settings;
 pub mod shell;
+pub mod skills;
 pub mod subtask_worktree;
 pub mod sync_util;
 pub mod text_edit;
@@ -64,3 +65,6 @@ pub mod workspaces;
 pub mod wsl_path;
 
 pub use core::{same_for_all, HaruspexCore, HaruspexCoreConfig, HostFor};
+
+#[cfg(test)]
+mod test_util;

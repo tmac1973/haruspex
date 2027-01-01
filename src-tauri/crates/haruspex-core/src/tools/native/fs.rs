@@ -209,7 +209,6 @@ impl NativeTool for FsReadTextTool {
             name: "fs_read_text".into(),
             family: "fs".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -294,7 +293,6 @@ impl NativeTool for FsWriteTextTool {
             name: "fs_write_text".into(),
             family: "fs".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -399,7 +397,6 @@ impl NativeTool for FsEditTextTool {
             name: "fs_edit_text".into(),
             family: "fs".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -487,7 +484,6 @@ impl NativeTool for FsListDirTool {
             name: "fs_list_dir".into(),
             family: "fs".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -536,6 +532,7 @@ pub(crate) mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "fs-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,

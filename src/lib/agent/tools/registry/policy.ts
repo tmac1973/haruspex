@@ -140,7 +140,6 @@ export interface ToolSchemaOpts {
 	interactive?: boolean;
 	toolAllowlist?: Iterable<string>;
 	harnessFeedback?: boolean;
-	hasSkills?: boolean;
 	taskOwner?: string;
 	backend?: BackendOverride | null;
 }

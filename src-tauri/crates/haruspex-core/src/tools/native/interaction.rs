@@ -41,7 +41,6 @@ impl NativeTool for AskUserQuestionTool {
             name: "ask_user_question".into(),
             family: "core".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -116,7 +115,6 @@ impl NativeTool for CaptureScreenTool {
             name: "capture_screen".into(),
             family: "screen".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -705,7 +703,6 @@ impl NativeTool for ShellRunCommandTool {
             name: "run_command".into(),
             family: "shell".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -799,6 +796,7 @@ mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "s1".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,
@@ -939,6 +937,7 @@ mod tests {
                 descriptor: None,
                 user_images: Vec::new(),
                 user_audio: Vec::new(),
+                skills: None,
                 session_id: "s1".into(),
                 turn_id: "t1".into(),
                 profile,

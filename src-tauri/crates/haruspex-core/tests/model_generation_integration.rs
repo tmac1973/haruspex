@@ -134,7 +134,6 @@ impl HostToolBridge for Check3d {
                 name: "check_3d".into(),
                 family: CODE_HELPER_FAMILY.into(),
                 deferred_on_lean: false,
-                covering_skill: None,
                 parallel_safe: false,
             },
         )]

@@ -38,7 +38,6 @@ fn media_tool(
             name: name.into(),
             family: FAMILY.into(),
             deferred_on_lean,
-            covering_skill: None,
             parallel_safe: false,
         },
     )
@@ -410,7 +409,6 @@ impl NativeTool for SaveGeneratedTool {
             name: "save_generated".into(),
             family: FAMILY.into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

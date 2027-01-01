@@ -2,7 +2,6 @@
  * What the Shell tab decides for a turn it sends `haruspex-core`: the tools
  * this window hosts for it and what they run with (`#lib/delegates/hostedTools.ts`).
  */
-import type { ChatMessage } from '#lib/api.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { getSettings } from '#lib/stores/settings.ts';
@@ -10,7 +9,6 @@ import { getSettings } from '#lib/stores/settings.ts';
 export interface ShellTurnHosting {
 	/** The id core knows the turn's session by. */
 	sessionId: string;
-	messages: ChatMessage[];
 	/** Full access is the registry's Shell code profile: codeMode with shellMode. */
 	fullAccess: boolean;
 	cwd: string | null;
@@ -27,7 +25,6 @@ export function startShellHostedTurn(turn: ShellTurnHosting): HostedTurn {
 	return startHostedTurn(
 		turn.sessionId,
 		{
-			messages: turn.messages,
 			workingDir: null,
 			shellMode: true,
 			codeMode: turn.fullAccess,

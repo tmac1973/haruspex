@@ -64,8 +64,8 @@ fn descriptor(base_url: String, tier: ModelCapabilityTier) -> BackendDescriptor 
     }
 }
 
-/// A core whose user has one skill, `deploy-check`, with a file of its own,
-/// and `setting` for when the model uses skills (`None`: never saved).
+/// A core whose user has the skill `deploy-check`, with a file of its own, and
+/// `tidy-folder`, which covers `fs_list_dir`, and `setting` for when the model uses skills (`None`: never saved).
 fn core_with_a_skill(setting: Option<&str>) -> (tempfile::TempDir, Arc<HaruspexCore>) {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(InstanceDb::open(&dir.path().join("skills.db")).unwrap());
@@ -89,6 +89,13 @@ fn core_with_a_skill(setting: Option<&str>) -> (tempfile::TempDir, Arc<HaruspexC
     )
     .unwrap();
     std::fs::write(skill.join("references/steps.md"), "Ping the server.").unwrap();
+    let covering = core.scopes.local().paths.skills().join("tidy-folder");
+    std::fs::create_dir_all(&covering).unwrap();
+    std::fs::write(
+        covering.join("SKILL.md"),
+        "---\nname: tidy-folder\ndescription: Tidies.\nmetadata:\n  haruspex-tools: fs_list_dir\n---\n\nList first.\n",
+    )
+    .unwrap();
     (dir, core)
 }
 
@@ -304,8 +311,66 @@ async fn load_tools_does_not_give_load_skill_while_the_setting_is_off() {
 }
 
 #[tokio::test]
-async fn a_subtask_and_a_job_are_never_told_the_skills_and_load_none_when_it_is_off() {
-    for (setting, may) in [("auto", true), ("off", false)] {
+async fn the_first_call_of_a_covered_tool_loads_its_skill_and_the_next_one_runs() {
+    let list = || ("fs_list_dir", json!({ "path": "." }));
+    for tab in TABS {
+        let calls = vec![list(), list()];
+        let requests = turn_requests(tab, Some("on"), Medium, "tidy up", calls.clone()).await;
+        let results = tool_results(requests.last().unwrap());
+        assert!(
+            results[0].starts_with("<skill_content name=\"tidy-folder\">\nList first."),
+            "{tab:?}: {}",
+            results[0]
+        );
+        assert!(results[0].contains("This fs_list_dir call was not run."));
+        // The same call again is what it asked for, not a repeat.
+        assert!(results[1].contains("models") || results[1].contains("skills.db"));
+        assert!(!results[1].contains("Haruspex hint"), "{}", results[1]);
+
+        // Nor does `use_tool` get round it, in the tabs that have it.
+        if tab != Tab::Shell {
+            let proxied = json!({ "name": "fs_list_dir", "arguments": { "path": "." } });
+            let calls = vec![("use_tool", proxied)];
+            let requests = turn_requests(tab, Some("on"), Medium, "tidy up", calls).await;
+            let results = tool_results(requests.last().unwrap());
+            assert!(results[0].contains("List first."), "{tab:?}: {results:?}");
+        }
+
+        // A model that may not pick a skill isn't given one.
+        let requests = turn_requests(tab, Some("off"), Medium, "tidy up", calls).await;
+        let results = tool_results(requests.last().unwrap());
+        assert!(!results[0].contains("skill_content"), "{tab:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_skills_files_can_be_read_only_once_it_is_loaded() {
+    let file = || {
+        (
+            "read_skill_file",
+            json!({ "skill": "deploy-check", "path": "references/steps.md" }),
+        )
+    };
+    let calls = vec![
+        file(),
+        ("load_skill", json!({ "name": "deploy-check" })),
+        file(),
+    ];
+    for tab in TABS {
+        let requests = turn_requests(tab, None, Medium, "check", calls.clone()).await;
+        let results = tool_results(requests.last().unwrap());
+        assert!(
+            results[0].contains("Load it with load_skill first"),
+            "{tab:?}"
+        );
+        assert!(results[1].contains("<file>references/steps.md</file>"));
+        assert_eq!(results[2], "Ping the server.", "{tab:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_subtask_and_a_job_have_no_skills_whatever_the_setting() {
+    for setting in ["auto", "on"] {
         let (base_url, recorded) = spawn_scripted_llm(|_, _| sse_text("A full report.")).await;
         let (dir, core) = core_with_a_skill(Some(setting));
         let descriptor = descriptor(base_url, Medium);
@@ -338,11 +403,9 @@ async fn a_subtask_and_a_job_are_never_told_the_skills_and_load_none_when_it_is_
 
         for (who, request) in [("subtask", &subtask[0]), ("job", &job[0])] {
             assert!(!system(request).contains("deploy-check"), "{who}");
-            assert_eq!(
-                offered(request).contains(&"load_skill"),
-                may,
-                "{who}, {setting}"
-            );
+            for tool in ["load_skill", "read_skill_file"] {
+                assert!(!offered(request).contains(&tool), "{who}, {setting}");
+            }
         }
     }
 }

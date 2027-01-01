@@ -356,7 +356,6 @@ impl haruspex_core::tools::NativeTool for PanickingDocs {
             name: "haruspex_docs".into(),
             family: "docs".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

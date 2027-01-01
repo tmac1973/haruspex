@@ -7,9 +7,6 @@ import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/tra
 import type { AccountIdArgs } from '#lib/ipc/gen/AccountIdArgs.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { ActiveModelPathArgs } from '#lib/ipc/gen/ActiveModelPathArgs.ts';
-import type { AgentsMdDraft } from '#lib/ipc/gen/AgentsMdDraft.ts';
-import type { AgentsMdDraftArgs } from '#lib/ipc/gen/AgentsMdDraftArgs.ts';
-import type { AgentsMdSaveArgs } from '#lib/ipc/gen/AgentsMdSaveArgs.ts';
 import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
 import type { AppToolchestProbeArgs } from '#lib/ipc/gen/AppToolchestProbeArgs.ts';
 import type { AppToolchestStatus } from '#lib/ipc/gen/AppToolchestStatus.ts';
@@ -256,13 +253,9 @@ import type { ShellWriteArgs } from '#lib/ipc/gen/ShellWriteArgs.ts';
 import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
 import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
-import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
-import type { SkillDraftArgs } from '#lib/ipc/gen/SkillDraftArgs.ts';
 import type { SkillNameArgs } from '#lib/ipc/gen/SkillNameArgs.ts';
 import type { SkillReadArgs } from '#lib/ipc/gen/SkillReadArgs.ts';
-import type { SkillReadFileArgs } from '#lib/ipc/gen/SkillReadFileArgs.ts';
 import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
-import type { SkillSaveArgs } from '#lib/ipc/gen/SkillSaveArgs.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
 import type { SpeechToTextReadyArgs } from '#lib/ipc/gen/SpeechToTextReadyArgs.ts';
@@ -281,12 +274,6 @@ import type { VoiceListenHoldArgs } from '#lib/ipc/gen/VoiceListenHoldArgs.ts';
 import type { VoiceListenStartArgs } from '#lib/ipc/gen/VoiceListenStartArgs.ts';
 
 export const rpc = {
-	agents_md_draft(args: AgentsMdDraftArgs): Promise<AgentsMdDraft> {
-		return callRpc<AgentsMdDraft>(IPC.agents_md_draft, { ...args });
-	},
-	agents_md_save(args: AgentsMdSaveArgs): Promise<string> {
-		return callRpc<string>(IPC.agents_md_save, { ...args });
-	},
 	app_toolchest_probe(args: AppToolchestProbeArgs): Promise<AppToolchestProbe> {
 		return callRpc<AppToolchestProbe>(IPC.app_toolchest_probe, { ...args });
 	},
@@ -1041,20 +1028,11 @@ export const rpc = {
 	skill_delete_user(args: SkillNameArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_delete_user, { ...args });
 	},
-	skill_draft(args: SkillDraftArgs): Promise<SkillDraft> {
-		return callRpc<SkillDraft>(IPC.skill_draft, { ...args });
-	},
 	skill_read(args: SkillReadArgs): Promise<SkillDoc> {
 		return callRpc<SkillDoc>(IPC.skill_read, { ...args });
 	},
-	skill_read_file(args: SkillReadFileArgs): Promise<string> {
-		return callRpc<string>(IPC.skill_read_file, { ...args });
-	},
 	skill_restore_shipped(args: SkillRestoreArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_restore_shipped, { ...args });
-	},
-	skill_save(args: SkillSaveArgs): Promise<string> {
-		return callRpc<string>(IPC.skill_save, { ...args });
 	},
 	skills_list(args: SkillsListArgs): Promise<Array<SkillSummary>> {
 		return callRpc<Array<SkillSummary>>(IPC.skills_list, { ...args });

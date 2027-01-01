@@ -33,8 +33,8 @@ pub enum SkillSource {
 
 /// Something a skill needs set up before it can do its work, named in
 /// `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`,
-/// separated by commas or spaces). The frontend hides a skill whose need is off, so a turn never
-/// carries one it can't run.
+/// separated by commas or spaces). A skill whose need is off is hidden from the
+/// `/` menu and from the model, so a turn never carries one it can't run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -94,6 +94,12 @@ pub fn builds_on_of(
         .map(|b| b.trim())
         .filter(|b| !b.is_empty() && *b != name)
         .map(String::from)
+}
+
+/// Whether a skill is only for working on a project
+/// (`metadata.haruspex-mode: code`), such as `init`.
+pub fn is_code_mode_only(metadata: &std::collections::BTreeMap<String, String>) -> bool {
+    metadata.get("haruspex-mode").map(String::as_str) == Some("code")
 }
 
 /// The tools a skill covers (`metadata.haruspex-tools`, names separated by
@@ -201,7 +207,7 @@ impl From<&Found> for SkillSummary {
             error: p.error.clone(),
             shadowed: f.shadowed,
             created_by_model: p.metadata.get("created-by").map(String::as_str) == Some("haruspex"),
-            code_mode_only: p.metadata.get("haruspex-mode").map(String::as_str) == Some("code"),
+            code_mode_only: is_code_mode_only(&p.metadata),
             for_guided_planning: p.metadata.get("haruspex-job").map(String::as_str)
                 == Some("guided-planning"),
             needs,
@@ -361,35 +367,9 @@ pub struct SkillRestoreArgs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{parse, shipped};
+    use super::super::parse;
     use super::*;
     use crate::test_util::temp_dir;
-
-    #[test]
-    fn init_ships_on_disk_and_only_for_code_mode() {
-        let base = temp_dir("shipped_init");
-        let record = base.join("shipped-skills.json");
-        let user = base.join("skills");
-        fs::create_dir_all(&user).unwrap();
-        assert!(shipped::seed(&user, &record, shipped::SHIPPED).is_empty());
-        let roots = [Root {
-            source: SkillSource::User,
-            dir: user,
-        }];
-        let all = discover::discover(&roots, BUILTINS);
-        let init = SkillSummary::from(discover::find(&all, "init").expect("init"));
-        assert_eq!(init.source, SkillSource::User);
-        assert!(init.code_mode_only);
-        assert!(!init.for_guided_planning);
-        let plan = SkillSummary::from(discover::find(&all, "plan-2d-game").unwrap());
-        assert!(!plan.code_mode_only);
-        assert!(plan.for_guided_planning);
-        assert!(plan.needs.is_empty());
-        let fix = SkillSummary::from(discover::find(&all, "fix-picture").unwrap());
-        assert_eq!(fix.needs, vec![SkillNeed::Image]);
-        assert!(fix.warnings.is_empty(), "{:?}", fix.warnings);
-        assert!(!fix.code_mode_only);
-    }
 
     #[test]
     fn reads_the_skill_one_builds_on_but_not_itself() {

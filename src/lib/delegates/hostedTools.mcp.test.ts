@@ -17,7 +17,7 @@ import { desktopTurnOptions } from './hostedTools.ts';
 
 describe('desktopTurnOptions with an MCP server on', () => {
 	it("hosts the turn's MCP tools, so they ask and show as the window's do", () => {
-		const options = desktopTurnOptions({ messages: [], workingDir: null, interactive: true });
+		const options = desktopTurnOptions({ workingDir: null, interactive: true });
 		const hosted = (options.hostedTools as { function: { name: string } }[]).map(
 			(t) => t.function.name
 		);

@@ -48,7 +48,6 @@ import '#lib/agent/tools/video-speech-edits.ts';
 import '#lib/agent/tools/video-frames.ts';
 import '#lib/agent/tools/video-thumbnail.ts';
 import '#lib/agent/tools/save-generated.ts';
-import '#lib/agent/tools/create-skill.ts';
 import '#lib/agent/tools/propose-job.ts';
 import '#lib/agent/tools/haruspex-docs.ts';
 import '#lib/agent/tools/recall-result.ts';

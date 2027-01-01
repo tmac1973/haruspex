@@ -1143,58 +1143,11 @@
       ]
     },
     {
-      "name": "skill_read_file",
-      "args": "SkillReadFileArgs",
-      "channel": null,
-      "ret": "string",
-      "imports": [
-        "SkillReadFileArgs"
-      ]
-    },
-    {
-      "name": "skill_draft",
-      "args": "SkillDraftArgs",
-      "channel": null,
-      "ret": "SkillDraft",
-      "imports": [
-        "SkillDraft",
-        "SkillDraftArgs"
-      ]
-    },
-    {
-      "name": "skill_save",
-      "args": "SkillSaveArgs",
-      "channel": null,
-      "ret": "string",
-      "imports": [
-        "SkillSaveArgs"
-      ]
-    },
-    {
       "name": "skills_user_dir",
       "args": null,
       "channel": null,
       "ret": "string",
       "imports": []
-    },
-    {
-      "name": "agents_md_draft",
-      "args": "AgentsMdDraftArgs",
-      "channel": null,
-      "ret": "AgentsMdDraft",
-      "imports": [
-        "AgentsMdDraft",
-        "AgentsMdDraftArgs"
-      ]
-    },
-    {
-      "name": "agents_md_save",
-      "args": "AgentsMdSaveArgs",
-      "channel": null,
-      "ret": "string",
-      "imports": [
-        "AgentsMdSaveArgs"
-      ]
     },
     {
       "name": "folder_open",

@@ -63,13 +63,13 @@ fn setting(db: &InstanceDb, key: &str) -> Option<Value> {
 
 /// The entries of a list of models that are on: an entry is turned off with
 /// `disabled: true` (`src/lib/generation/entry.ts`).
-fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
-    setting(db, key)
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter(|entry| entry.get("disabled").and_then(Value::as_bool) != Some(true))
-        .count()
+pub fn enabled_entries(db: &InstanceDb, key: &str) -> Vec<Value> {
+    let mut entries = match setting(db, key) {
+        Some(Value::Array(entries)) => entries,
+        _ => Vec::new(),
+    };
+    entries.retain(|entry| entry.get("disabled").and_then(Value::as_bool) != Some(true));
+    entries
 }
 
 /// The generation tools whose backend is not set up in Settings: pictures
@@ -79,7 +79,7 @@ fn enabled_entries(db: &InstanceDb, key: &str) -> usize {
 /// `src/lib/agent/tools/registry/schema.ts`.
 pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     let mut off = Vec::new();
-    if enabled_entries(db, "imageModels") == 0 {
+    if enabled_entries(db, "imageModels").is_empty() {
         off.extend([
             "generate_image",
             "edit_image",
@@ -87,13 +87,13 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
             "make_asset",
         ]);
     }
-    if enabled_entries(db, "musicModels") == 0 {
+    if enabled_entries(db, "musicModels").is_empty() {
         off.extend(["generate_music", "edit_music"]);
     }
-    if enabled_entries(db, "soundModels") == 0 {
+    if enabled_entries(db, "soundModels").is_empty() {
         off.push("generate_sound");
     }
-    if enabled_entries(db, "videoModels") == 0 {
+    if enabled_entries(db, "videoModels").is_empty() {
         off.extend(["generate_video", "upscale_video"]);
     }
     off

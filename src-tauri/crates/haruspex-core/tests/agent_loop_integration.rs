@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -79,7 +78,6 @@ struct StubTool {
     name: &'static str,
     family: &'static str,
     deferred: bool,
-    skill: Option<&'static str>,
     parallel_safe: bool,
     output: String,
 }
@@ -99,7 +97,6 @@ impl NativeTool for StubTool {
             name: self.name.into(),
             family: self.family.into(),
             deferred_on_lean: self.deferred,
-            covering_skill: self.skill.map(String::from),
             parallel_safe: self.parallel_safe,
         }
     }
@@ -264,7 +261,7 @@ async fn parallel_tool_batch_and_secret_redaction() {
 }
 
 #[tokio::test]
-async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool() {
+async fn load_tools_gives_a_family_whose_tool_use_tool_runs() {
     let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| match idx {
         0 => (
             StatusCode::OK,
@@ -287,18 +284,16 @@ async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool()
         name: "make_deck",
         family: "slides_fam",
         deferred: true,
-        skill: Some("slides"),
         parallel_safe: false,
         output: "deck-ok".into(),
     }));
     let (_dir, core) = make_core(Some(reg));
 
-    let mut cfg = AgentTurnConfig::new(
+    let cfg = AgentTurnConfig::new(
         "s3",
         "t3",
         test_descriptor(base_url, ModelCapabilityTier::SmallLean),
     );
-    cfg.skill_docs = HashMap::from([("slides".into(), "Use 16:9 layout.".into())]);
 
     let res = core
         .run_agent_turn(
@@ -315,7 +310,7 @@ async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool()
     assert!(res
         .messages
         .iter()
-        .any(|m| m.role == "tool" && m.text().contains("Use 16:9 layout.")));
+        .any(|m| m.role == "tool" && m.text().contains("Loaded family 'slides_fam'")));
     assert!(res
         .messages
         .iter()
@@ -341,7 +336,6 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
         name: "fetch_url",
         family: "web",
         deferred: false,
-        skill: None,
         parallel_safe: true,
         output: "Page text\n[Image: https://cdn.example.com/hero.jpg]".into(),
     }));
@@ -387,7 +381,6 @@ async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_trigger
         name: "image_search",
         family: "web",
         deferred: false,
-        skill: None,
         parallel_safe: true,
         output: "thumb_url: https://real.example.com/macaque.jpg".into(),
     }));
@@ -744,7 +737,6 @@ async fn context_overflow_retries_during_final_synthesis_and_force_final_preserv
         name: "submit_findings",
         family: "audit",
         deferred: false,
-        skill: None,
         parallel_safe: false,
         output: "submitted".into(),
     }));
@@ -887,7 +879,6 @@ fn registry_with_shell_and_notes() -> ToolRegistry {
         name: "type_into_terminal",
         family: "shell",
         deferred: false,
-        skill: None,
         parallel_safe: false,
         output: "TERMINAL RAN".into(),
     }));
@@ -895,7 +886,6 @@ fn registry_with_shell_and_notes() -> ToolRegistry {
         name: "read_notes",
         family: "fs",
         deferred: false,
-        skill: None,
         parallel_safe: false,
         output: "NOTES RAN".into(),
     }));
@@ -1017,7 +1007,6 @@ async fn a_tool_switched_off_in_settings_is_not_offered_and_does_not_run() {
         name: "run_snake",
         family: "python",
         deferred: false,
-        skill: None,
         parallel_safe: false,
         output: "PYTHON RAN".into(),
     }));
@@ -1069,7 +1058,6 @@ impl NativeTool for KeepWholeTool {
             name: "long_report".into(),
             family: "core".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -1142,7 +1130,6 @@ impl NativeTool for CallIdTool {
             name: "which_call".into(),
             family: "core".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -1346,7 +1333,6 @@ impl NativeTool for StopTool {
             name: self.name.into(),
             family: "core".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: self.parallel_safe,
         }
     }
@@ -1459,7 +1445,6 @@ async fn a_picture_sent_at_a_pause_reaches_the_model() {
         name: "look",
         family: "core",
         deferred: false,
-        skill: None,
         parallel_safe: false,
         output: "seen".into(),
     }));
@@ -1509,7 +1494,6 @@ async fn a_call_with_broken_arguments_is_asked_for_again() {
         name: "look",
         family: "core",
         deferred: false,
-        skill: None,
         parallel_safe: true,
         output: "seen".into(),
     }));
@@ -1596,7 +1580,6 @@ async fn reasoning_turn(
             name,
             family: "core",
             deferred: false,
-            skill: None,
             parallel_safe: false,
             output: "ok".into(),
         }));

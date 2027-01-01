@@ -905,6 +905,7 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
         user_audio: Vec::new(),
+        skills: None,
         descriptor: Some(mock_descriptor(base_url)),
     };
     let out = haruspex_core::code::subtasks::execute_delegate(
@@ -1114,6 +1115,7 @@ fn writing_setup(
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
         user_audio: Vec::new(),
+        skills: None,
         descriptor: Some(mock_descriptor(base_url)),
     };
     (dir, core, git, folder, ctx)
@@ -1703,7 +1705,6 @@ impl haruspex_core::tools::HostToolBridge for DelegateBridge {
                 name: "delegate".into(),
                 family: "code".into(),
                 deferred_on_lean: false,
-                covering_skill: None,
                 parallel_safe: true,
             },
         )]

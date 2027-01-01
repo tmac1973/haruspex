@@ -112,7 +112,6 @@ function hostedHelperLines(host: CodeSessionHost, hosted: HostedTurn): string {
 /** What this window decides for the session's turn, and its hosted tools' context. */
 function hostCodeTurn(
 	host: CodeSessionHost,
-	thread: ChatMessage[],
 	backend: BackendOverride | null,
 	vision: boolean,
 	images: string[],
@@ -134,7 +133,6 @@ function hostCodeTurn(
 		host.id,
 		{
 			...session,
-			messages: thread,
 			workingDir: host.root,
 			codeMode: true,
 			shellMode: false,
@@ -251,14 +249,7 @@ export async function runLiveCoreCodeTurn(
 	if (!compaction) return turnResultFromOutcome(null, '', { how: 'aborted' });
 	const earlier = modelThread({ messages: thread, compaction: compaction.c }).slice(0, -1);
 	const images = opening ? imagesOf(opening) : [];
-	const hosted = hostCodeTurn(
-		host,
-		thread,
-		backend,
-		descriptor.vision,
-		images,
-		hooks.onApprovalWait
-	);
+	const hosted = hostCodeTurn(host, backend, descriptor.vision, images, hooks.onApprovalWait);
 	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
 		.filter(Boolean)
 		.join('\n\n');

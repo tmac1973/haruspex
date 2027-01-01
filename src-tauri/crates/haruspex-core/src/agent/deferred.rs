@@ -73,7 +73,7 @@ pub fn held_back_families(
     };
     registry
         .deferred_families()
-        .into_keys()
+        .into_iter()
         .filter(|family| policy.holds_back(family) && !off.contains(&family.as_str()))
         .map(|family| {
             let tools = registry.deferred_tool_names(&family);
@@ -138,7 +138,7 @@ pub const USE_TOOL_NAME: &str = "use_tool";
 pub fn load_tools_definition() -> ToolDefinition {
     ToolDefinition::function(
         LOAD_TOOLS_NAME,
-        "Load schemas (and covering skill instructions) for one or more deferred tool families so you can call them via use_tool.",
+        "Load schemas for one or more deferred tool families so you can call them via use_tool.",
         json!({
             "type": "object",
             "properties": {
@@ -185,17 +185,16 @@ pub fn recall_result_definition() -> ToolDefinition {
     )
 }
 
-/// Handle `load_tools({ families: [...] })`: returns tool schemas for each requested
-/// family and inlines any covering skill doc from `skill_docs` so the model immediately
-/// has both the schema and workflow guidance in one round-trip. A tool the turn
-/// may not call is left out of its family.
+/// Handle `load_tools({ families: [...] })`: returns tool schemas for each
+/// requested family, and names the skills that cover them, which the first
+/// call to such a tool would load anyway (`iteration::hold_for_skills`). A
+/// tool the turn may not call is left out of its family.
 pub fn execute_load_tools(
     args: &Value,
     config: &AgentTurnConfig,
     registry: &ToolRegistry,
     external: Option<&Arc<dyn ExternalToolDelegate>>,
     loaded_families: &mut HashSet<String>,
-    loaded_skills: &mut HashSet<String>,
     mcp: &BTreeMap<String, Vec<ToolDefinition>>,
 ) -> String {
     let families: Vec<String> = args
@@ -214,7 +213,7 @@ pub fn execute_load_tools(
     if families.is_empty() {
         let available: Vec<String> = registry
             .deferred_families()
-            .into_keys()
+            .into_iter()
             .chain(mcp.keys().cloned())
             .collect();
         return format!(
@@ -230,7 +229,6 @@ pub fn execute_load_tools(
         config.is_registry_tool_permitted(name)
             || (config.is_tool_permitted(name) && external.is_some_and(|ext| ext.hosts(name)))
     };
-    let deferred_meta = registry.deferred_families();
     let mut sections = Vec::new();
     for fam in families {
         let defs = match mcp.get(&fam) {
@@ -251,11 +249,14 @@ pub fn execute_load_tools(
             "Loaded family '{fam}' ({} tools). Invoke them via use_tool(name, arguments):\n{schema_json}",
             defs.len()
         );
-        if let Some(Some(skill_slug)) = deferred_meta.get(&fam) {
-            if let Some(doc) = config.skill_docs.get(skill_slug) {
-                loaded_skills.insert(skill_slug.clone());
+        if let Some(skills) = &config.skills {
+            let names: Vec<&str> = defs.iter().map(|d| d.function.name.as_str()).collect();
+            for (skill, covered) in skills.unread_covering(&names) {
                 block.push_str(&format!(
-                    "\n\n<skill name=\"{skill_slug}\">\n{doc}\n</skill>"
+                    "\n\nThe \"{skill}\" skill covers {}: load it with load_skill before you \
+                     call {}.",
+                    covered.join(", "),
+                    if covered.len() == 1 { "it" } else { "them" }
                 ));
             }
         }
@@ -407,7 +408,6 @@ mod defer_rule_tests {
             &registry,
             Some(&window),
             &mut loaded,
-            &mut HashSet::new(),
             &BTreeMap::new(),
         );
         (out, loaded)

@@ -610,6 +610,7 @@ impl PipelineContext {
             descriptor: Some(self.descriptor.clone()),
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
             profile: ToolModeProfile::Job,

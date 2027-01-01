@@ -171,7 +171,7 @@ impl<'a> RunAsk<'a> {
         let system = build_chat_system_prompt(&ChatPromptContext {
             tier: ctx.descriptor.capability_tier,
             workdir: ctx.workdir.as_ref().map(|p| p.display().to_string()),
-            deferred_families: ctx.core.tools.deferred_families().keys().cloned().collect(),
+            deferred_families: ctx.core.tools.deferred_families().into_iter().collect(),
             defer: None,
             skills_section: None,
             custom_instructions: None,

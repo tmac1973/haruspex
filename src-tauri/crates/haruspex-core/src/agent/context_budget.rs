@@ -10,6 +10,7 @@ use crate::agent::token_estimate::{
     TOKEN_BYTES_RATIO,
 };
 use crate::agent::types::{ChatMessage, MessageContent, MessageContentPart};
+use crate::skills::content::holds_skill;
 use crate::sync_util::LockExt;
 use crate::tools::native::todo::{is_open, TODO_WRITE};
 use crate::tools::ToolDefinition;
@@ -177,10 +178,6 @@ fn already_cut(text: &str) -> bool {
     text.starts_with("[Trimmed") || text.starts_with("[Removed to fit context")
 }
 
-fn holds_skill_content(text: &str) -> bool {
-    text.contains("<skill ") || text.contains("# Skill:")
-}
-
 fn tool_name_for(messages: &[ChatMessage], tool_idx: usize) -> Option<String> {
     let call_id = messages[tool_idx].tool_call_id.as_deref()?;
     for m in messages[..tool_idx].iter().rev() {
@@ -245,7 +242,7 @@ pub fn trim_old_tool_messages(
     let mut candidates: Vec<(usize, String, usize, bool, String)> = Vec::new();
     for &idx in older {
         let text = messages[idx].text();
-        if already_cut(&text) || holds_skill_content(&text) {
+        if already_cut(&text) || holds_skill("tool", &text) {
             continue;
         }
         let name = tool_name_for(messages, idx).unwrap_or_else(|| "tool".into());
@@ -663,6 +660,7 @@ pub fn fit_turn_to_budget(
             if messages[i].role == "system"
                 || message_tokens(&messages[i]) <= cap_tokens
                 || text.len() <= cap_bytes
+                || holds_skill(&messages[i].role, &text)
             {
                 continue;
             }
@@ -970,5 +968,66 @@ mod tests {
         assert_eq!(archive.keep("run_command(npm test)", &cut), id);
         assert_eq!(archive.get(&id).unwrap().1, whole);
         assert_ne!(archive.keep("other", "another result"), id);
+    }
+
+    /// A turn that loaded a skill and then read `pages` pages, each of which
+    /// quotes the skill tag, and the skill's text.
+    fn turn_with_a_skill(pages: usize) -> (Vec<ChatMessage>, String) {
+        let skill = format!(
+            "<skill_content name=\"waves\">\n{}\n</skill_content>",
+            "step ".repeat(4_000)
+        );
+        let page = format!(
+            "About <skill_content name=\"x\">. {}",
+            "word ".repeat(4_000)
+        );
+        let mut messages = vec![ChatMessage::system("s"), ChatMessage::user("make waves")];
+        for i in 0..=pages {
+            let id = format!("c{i}");
+            let (name, text) = match i {
+                0 => ("load_skill", &skill),
+                _ => ("fetch_url", &page),
+            };
+            messages.push(ChatMessage::assistant_with_tools(
+                None,
+                vec![WireToolCall {
+                    id: id.clone(),
+                    kind: "function".into(),
+                    function: WireToolCallFunction {
+                        name: name.into(),
+                        arguments: "{}".into(),
+                    },
+                }],
+            ));
+            messages.push(ChatMessage::tool(&id, text.clone()));
+        }
+        (messages, skill)
+    }
+
+    fn result_of(messages: &[ChatMessage], id: &str) -> String {
+        let found = messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id));
+        found.map(|m| m.text()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_loaded_skill_is_not_stubbed_and_a_page_that_quotes_one_is() {
+        let (mut messages, skill) = turn_with_a_skill(PRESERVE_RECENT_TOOL_MESSAGES + 1);
+        let over_by_little = estimate_messages_tokens(&messages, None) - 100;
+        let report = fit_turn_to_budget(&mut messages, over_by_little, 1.0, None, None, None);
+        assert!(report.trimmed_tools, "{report:?}");
+        assert_eq!(result_of(&messages, "c0"), skill);
+        assert!(already_cut(&result_of(&messages, "c1")));
+    }
+
+    #[test]
+    fn a_loaded_skill_is_not_cut_short_when_a_long_page_is() {
+        let (mut messages, skill) = turn_with_a_skill(1);
+        let over_by_little = estimate_messages_tokens(&messages, None) - 100;
+        let report = fit_turn_to_budget(&mut messages, over_by_little, 1.0, None, None, None);
+        assert_eq!(report.truncated_messages, 1, "{report:?}");
+        assert_eq!(result_of(&messages, "c0"), skill);
+        assert!(result_of(&messages, "c1").contains("truncated to fit context"));
     }
 }

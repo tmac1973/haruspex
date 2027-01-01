@@ -761,6 +761,7 @@ lines.on('line', (line) => {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Chat,

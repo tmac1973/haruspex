@@ -12,10 +12,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use haruspex_core::skills::agents_md::MAX_BYTES;
 use serde::Serialize;
-
-/// The most a turn carries from these files.
-pub const MAX_BYTES: usize = 16 * 1024;
 
 /// What a Code mode turn takes from the repo.
 #[derive(Clone, Debug, Serialize, PartialEq, ts_rs::TS)]
@@ -30,57 +28,6 @@ pub struct AgentsMd {
     pub truncated: bool,
     /// Size of everything read before the cap, in bytes.
     pub total_bytes: u32,
-}
-
-/// Where `/init` writes, and what is there now.
-#[derive(Clone, Debug, Serialize, PartialEq, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct AgentsMdDraft {
-    pub path: String,
-    /// The file as it is now; None when there isn't one.
-    pub current: Option<String>,
-}
-
-/// The `AGENTS.md` at the root of the project `cwd` is in: its repo, or
-/// outside one the folder itself (see `instructions_root`).
-fn target(cwd: &Path) -> Result<PathBuf, String> {
-    super::instructions_root(cwd)
-        .map(|root| root.join("AGENTS.md"))
-        .ok_or_else(|| {
-            "the shell is in the home folder; AGENTS.md goes in a project's folder".into()
-        })
-}
-
-pub fn draft(cwd: &Path) -> Result<AgentsMdDraft, String> {
-    let path = target(cwd)?;
-    let current = match fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
-    };
-    Ok(AgentsMdDraft {
-        path: path.to_string_lossy().into_owned(),
-        current,
-    })
-}
-
-/// Write `text` as the repo's `AGENTS.md`. Text over the cap is refused, since
-/// a turn would only read part of it.
-pub fn save(cwd: &Path, text: &str) -> Result<PathBuf, String> {
-    if text.trim().is_empty() {
-        return Err("AGENTS.md is empty".into());
-    }
-    if text.len() > MAX_BYTES {
-        return Err(format!(
-            "AGENTS.md is {} KB; turns read only the first {} KB, so shorten it",
-            text.len().div_ceil(1024),
-            MAX_BYTES / 1024
-        ));
-    }
-    let path = target(cwd)?;
-    crate::file_util::write_atomic(&path, text.as_bytes())?;
-    Ok(path)
 }
 
 /// The instructions file in `dir`: `AGENTS.md`, else `CLAUDE.md`. A symlink
@@ -147,44 +94,6 @@ pub fn read(root: &Path, cwd: &Path) -> Option<AgentsMd> {
 mod tests {
     use super::*;
     use crate::test_util::temp_dir;
-
-    #[test]
-    fn drafts_and_saves_the_root_file_from_a_subfolder() {
-        let base = temp_dir("write");
-        fs::create_dir_all(base.join(".git")).unwrap();
-        fs::create_dir_all(base.join("src/deep")).unwrap();
-        let cwd = base.join("src/deep");
-        let d = draft(&cwd).unwrap();
-        assert_eq!(d.path, base.join("AGENTS.md").to_string_lossy());
-        assert_eq!(d.current, None);
-        save(&cwd, "# Build\n").unwrap();
-        assert_eq!(draft(&cwd).unwrap().current.as_deref(), Some("# Build\n"));
-        assert!(!base.join(".AGENTS.md.tmp").exists());
-    }
-
-    #[test]
-    fn writes_in_a_folder_that_is_not_a_repo() {
-        let base = temp_dir("write_plain");
-        let d = draft(&base).unwrap();
-        assert_eq!(d.path, base.join("AGENTS.md").to_string_lossy());
-        save(&base, "# Songs\n").unwrap();
-        // Saved, it makes the folder a project, found from below too.
-        fs::create_dir_all(base.join("examples")).unwrap();
-        assert_eq!(
-            draft(&base.join("examples")).unwrap().current.as_deref(),
-            Some("# Songs\n")
-        );
-    }
-
-    #[test]
-    fn refuses_to_write_past_the_cap() {
-        let base = temp_dir("write_refused");
-        fs::create_dir_all(base.join(".git")).unwrap();
-        assert!(save(&base, " ").unwrap_err().contains("empty"));
-        let long = "x".repeat(MAX_BYTES + 1);
-        assert!(save(&base, &long).unwrap_err().contains("shorten it"));
-        assert!(!base.join("AGENTS.md").exists());
-    }
 
     #[test]
     fn reads_the_root_file() {

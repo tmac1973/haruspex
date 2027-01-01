@@ -145,7 +145,6 @@ fn tool(
             name: name.into(),
             family: "video".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe,
         },
     )

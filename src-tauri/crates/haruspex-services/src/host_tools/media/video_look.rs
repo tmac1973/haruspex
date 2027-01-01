@@ -498,7 +498,6 @@ fn tool(name: &str, description: &str, parameters: Value) -> (ToolDefinition, To
             name: name.into(),
             family: "video".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         },
     )

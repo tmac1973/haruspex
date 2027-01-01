@@ -11,12 +11,13 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::skills::discover::list_files;
 use crate::tools::delegates::ToolOutput;
 use crate::tools::file_conflict;
 use crate::tools::native::draw_texture::io;
 use crate::tools::native::fs::{resolve_path, shown};
 use crate::tools::native::fs_extra::tidy_refusal;
-use crate::tools::native::skills::{find_skill_dir, other_files, MAX_LISTED_FILES};
+use crate::tools::native::skills::find_skill_dir;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 pub const COPY_SKILL_FILES_TOOL: &str = "copy_skill_files";
@@ -68,15 +69,12 @@ pub fn files_of(args: &Value) -> Vec<String> {
 
 /// The skill's files, for an error that says what to name instead.
 fn what_it_has(dir: &Path) -> String {
-    let files = other_files(dir);
-    match files.len() {
-        0 => "The skill has no files but its SKILL.md.".into(),
-        n if n > MAX_LISTED_FILES => {
-            let some = files[..MAX_LISTED_FILES].join(", ");
-            format!("The skill has: {some} and {} more.", n - MAX_LISTED_FILES)
-        }
-        _ => format!("The skill has: {}", files.join(", ")),
+    let (files, truncated) = list_files(dir);
+    if files.is_empty() {
+        return "The skill has no files but its SKILL.md.".into();
     }
+    let more = if truncated { " and more." } else { "" };
+    format!("The skill has: {}{more}", files.join(", "))
 }
 
 /// The skill's file `file` and its size. Held to the skill's folder also in
@@ -262,7 +260,6 @@ impl NativeTool for CopySkillFilesTool {
             name: COPY_SKILL_FILES_TOOL.into(),
             family: "skills".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

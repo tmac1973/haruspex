@@ -3,7 +3,7 @@
 /**
  * Something a skill needs set up before it can do its work, named in
  * `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`,
- * separated by commas or spaces). The frontend hides a skill whose need is off, so a turn never
- * carries one it can't run.
+ * separated by commas or spaces). A skill whose need is off is hidden from the
+ * `/` menu and from the model, so a turn never carries one it can't run.
  */
 export type SkillNeed = "image" | "music" | "video" | "video-gen";

@@ -194,7 +194,6 @@ impl NativeTool for CameraLogTool {
             name: "camera_log".into(),
             family: "camera".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

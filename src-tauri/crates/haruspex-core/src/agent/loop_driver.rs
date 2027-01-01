@@ -16,14 +16,13 @@ use crate::agent::forced_final::{
     force_final_tool_already_called, request_forced_final_tool, stream_final_synthesis,
 };
 use crate::agent::heuristics::has_non_thinking_content;
-use crate::agent::iteration::{execute_tool_batch, ToolBatchState};
+use crate::agent::iteration::{execute_tool_batch, messages_by_role, ToolBatchState};
 use crate::agent::model_call::{
     call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions, INTERRUPTED,
 };
 use crate::agent::nudges::{NudgeState, MAX_MID_ANSWER_LENGTH_CONTINUES};
 use crate::agent::parser::{resolve_tool_calls, strip_think_blocks, ToolCallResolution};
 use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_call};
-use crate::agent::skill_gate::SkillGate;
 use crate::agent::stored::stored_content;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::token_estimate::{estimate_messages_tokens, estimate_tokens};
@@ -399,7 +398,9 @@ pub async fn run_agent_loop(
     let mut stuckness = StucknessState::new();
     let mut archive = RecallArchive::new();
     let mut loaded_families = HashSet::new();
-    let mut skill_gate = SkillGate::new();
+    if let Some(skills) = &config.skills {
+        skills.sync(messages_by_role(&messages));
+    }
 
     let mut iterations: u32 = 0;
     let mut tool_calls_executed: u32 = 0;
@@ -424,6 +425,7 @@ pub async fn run_agent_loop(
         descriptor: Some(config.descriptor.clone()),
         user_images,
         user_audio,
+        skills: config.skills.clone(),
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
         profile: config.profile,
@@ -576,7 +578,6 @@ pub async fn run_agent_loop(
                     stuckness: &mut stuckness,
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
-                    skill_gate: &mut skill_gate,
                     tool_steps: &mut tool_steps,
                 };
                 let count = execute_tool_batch(
@@ -898,7 +899,6 @@ pub async fn run_agent_loop(
                     stuckness: &mut stuckness,
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
-                    skill_gate: &mut skill_gate,
                     tool_steps: &mut tool_steps,
                 };
                 tool_calls_executed += execute_tool_batch(

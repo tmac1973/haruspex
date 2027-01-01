@@ -165,6 +165,7 @@ fn ctx(s: &Setup, window: Option<Arc<FakeWindow>>) -> ToolExecContext {
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
         user_audio: Vec::new(),
+        skills: None,
         descriptor: None,
     }
 }

@@ -4,13 +4,12 @@
  */
 
 import type { ToolSchemaOpts } from '#lib/agent/tools/registry.ts';
-import type { BackendOverride, ChatMessage } from '#lib/api.ts';
+import type { BackendOverride } from '#lib/api.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import type { FeedbackTurn } from '#lib/harnessFeedback/report.ts';
 
 /** What deciding a turn's tools reads of its options. */
 export interface TurnToolsInput {
-	messages: ChatMessage[];
 	workingDir?: string | null;
 	deepResearch?: boolean;
 	visionSupported?: boolean;

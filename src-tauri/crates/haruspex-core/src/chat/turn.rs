@@ -40,7 +40,7 @@ use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LI
 use crate::settings::SettingsSection;
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
-use crate::tools::native::skills::{skills_prompt_section, LOAD_SKILL};
+use crate::tools::turn_skills::{TurnSkills, TurnSkillsFor, LOAD_SKILL};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -492,17 +492,17 @@ impl ChatTurnService {
         let may_load_skills = tool_allowlist
             .as_ref()
             .is_none_or(|allow| allow.iter().any(|tool| tool == LOAD_SKILL));
-        let skills_section = may_load_skills
-            .then(|| {
-                skills_prompt_section(
-                    &scope.paths.skills(),
-                    workdir_path.as_deref(),
-                    &self.core.db,
-                    &scope.db,
-                    descriptor.capability_tier,
-                )
-            })
-            .flatten();
+        let skills = may_load_skills.then(|| {
+            Arc::new(TurnSkills::new(&TurnSkillsFor {
+                user_skills: &scope.paths.skills(),
+                workdir: workdir_path.as_deref(),
+                in_project: false,
+                db: &self.core.db,
+                user: &scope.db,
+                tier: descriptor.capability_tier,
+            }))
+        });
+        let skills_section = skills.as_ref().and_then(|skills| skills.prompt_section());
 
         let deep_research = req.deep_research.unwrap_or(false);
         let spoken = spoken_hint(&self.core.db, &scope.db, req.spoken.unwrap_or(false));
@@ -575,6 +575,7 @@ impl ChatTurnService {
         cfg.profile = ToolModeProfile::Chat;
         cfg.scope = Some(scope.clone());
         cfg.defer_tools = Some(defer_tools);
+        cfg.skills = skills;
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
         if let Some(on) = req.thinking_enabled {
             cfg.thinking_enabled = on;

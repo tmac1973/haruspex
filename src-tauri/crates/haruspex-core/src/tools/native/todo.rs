@@ -159,7 +159,6 @@ impl NativeTool for TodoWriteTool {
             name: TODO_WRITE.into(),
             family: CODE_HELPER_FAMILY.into(),
             deferred_on_lean: false,
-            covering_skill: None,
             // It touches nothing, so reads it is sent with still run together.
             parallel_safe: true,
         }

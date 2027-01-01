@@ -109,8 +109,6 @@ unicode-normalization = "0.1"
 grep = "0.4"
 ignore = "0.4"
 globset = "0.4"
-# YAML frontmatter in SKILL.md files. The maintained fork of serde_yaml.
-serde_norway = "0.9"
 tauri-plugin-notification = "2.3.3"
 # Settings → General → Background: start at login, and one process at a
 # time, so a second launch shows the running window instead of fighting it

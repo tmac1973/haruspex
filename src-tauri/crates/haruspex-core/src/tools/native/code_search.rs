@@ -67,7 +67,6 @@ impl NativeTool for CodeGrepTool {
             name: "code_grep".into(),
             family: "code".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -154,7 +153,6 @@ impl NativeTool for CodeGlobTool {
             name: "code_glob".into(),
             family: "code".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -233,7 +231,6 @@ impl NativeTool for SearchCodeTool {
             name: "search_code".into(),
             family: "code".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }

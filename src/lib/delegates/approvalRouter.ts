@@ -30,6 +30,7 @@ import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
 import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
 import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
+import { noteProjectSkill, trustApprovedAgentsMd } from '#lib/skills/project.ts';
 import { hostedTurnContext } from '#lib/delegates/hostedTools.ts';
 
 type ApprovalReply = 'approved' | 'approvedForChat' | { denied: { reason: string } };
@@ -150,10 +151,21 @@ export async function routeCoreReviewEditor(
 		},
 		signal
 	);
-	return {
-		accepted: res.kind === 'saved',
-		payload: res.kind === 'saved' ? { text: savedText } : { reason: res.reason }
-	};
+	if (res.kind !== 'saved') return { accepted: false, payload: { reason: res.reason } };
+	await trustWhatWasSaved(inner);
+	return { accepted: true, payload: { text: savedText } };
+}
+
+/**
+ * A project's instructions the user has just approved need no "Use this
+ * repo's instructions?" on the next turn. `root` is the project, as core
+ * found it; none for a skill of the user's own.
+ */
+async function trustWhatWasSaved(saved: Record<string, unknown>): Promise<void> {
+	const root = str(saved, 'root');
+	if (!root) return;
+	if (str(saved, 'kind') === 'agentsMd') await trustApprovedAgentsMd(root);
+	else noteProjectSkill(root, str(saved, 'name'));
 }
 
 async function routeSkillApproval(

@@ -32,6 +32,7 @@ use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL}
 use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
 use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
 use crate::tools::native::todo::{TODO_WRITE, TODO_WRITE_PROMPT};
+use crate::tools::turn_skills::{TurnSkills, TurnSkillsFor};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -741,6 +742,9 @@ impl CodeTurnService {
                 DRAW_TEXTURE_TOOL,
                 MAKE_ASSET_TOOL,
                 COPY_SKILL_FILES_TOOL,
+                "create_skill",
+                "update_skill",
+                "write_agents_md",
             ] {
                 denied_tools.insert(t.to_string());
             }
@@ -783,7 +787,7 @@ impl CodeTurnService {
         };
         // The repository's own instructions reach the turn only once the user
         // has said yes to them.
-        let agents_md = crate::tools::native::skills::trusted_project_root(
+        let agents_md = crate::tools::turn_skills::trusted_project_root(
             Some(&self.core.db),
             Some(&scope.db),
             &repo_path,
@@ -803,13 +807,15 @@ impl CodeTurnService {
                 .command_host()
                 .and_then(|host| host.powershell(&repo_path)),
         });
-        if let Some(skills_sec) = crate::tools::native::skills::skills_prompt_section(
-            &scope.paths.skills(),
-            Some(&repo_path),
-            &self.core.db,
-            &scope.db,
-            descriptor.capability_tier,
-        ) {
+        let skills = Arc::new(TurnSkills::new(&TurnSkillsFor {
+            user_skills: &scope.paths.skills(),
+            workdir: Some(&repo_path),
+            in_project: true,
+            db: &self.core.db,
+            user: &scope.db,
+            tier: descriptor.capability_tier,
+        }));
+        if let Some(skills_sec) = skills.prompt_section() {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&skills_sec);
         }
@@ -910,6 +916,7 @@ impl CodeTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
+        cfg.skills = Some(skills);
         cfg.scope = Some(scope.clone());
         let turn_user = req.user_id.clone();
         cfg.defer_tools = Some(defer_tools);
