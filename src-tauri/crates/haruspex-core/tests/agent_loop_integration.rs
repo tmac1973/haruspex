@@ -1552,3 +1552,275 @@ async fn lean_mode_is_not_offered_recall_result() {
         assert_eq!(tools.contains("recall_result"), !lean);
     }
 }
+
+/// A finished reply with reasoning and nothing else: no text, no call.
+fn sse_only_reasons() -> String {
+    sse_stream(
+        &[json!({ "reasoning_content": "First I'll write the page, then the script." })],
+        "stop",
+        Some(usage(20, 40)),
+    )
+}
+
+/// What a turn on `profile` did with a model that follows `script`.
+struct Reasoned {
+    result: haruspex_core::agent::AgentTurnResult,
+    /// The bodies the model was sent.
+    requests: Vec<Value>,
+    /// How often the turn asked the model to go on after reasoning alone.
+    asked: usize,
+    /// The stop reason every client was told.
+    told: Option<String>,
+}
+
+impl Reasoned {
+    fn last_words(&self, request: usize) -> String {
+        let messages = self.requests[request]["messages"].as_array().unwrap();
+        messages.last().unwrap()["content"].to_string()
+    }
+}
+
+/// Run a turn with one tool, `save_page`, and `submit_result` for a turn that
+/// must end with it.
+async fn reasoning_turn(
+    profile: ToolModeProfile,
+    lean: bool,
+    change: impl FnOnce(&mut AgentTurnConfig),
+    script: impl Fn(usize) -> String + Send + Sync + 'static,
+) -> Reasoned {
+    let (base_url, recorded) =
+        spawn_scripted_llm_with_status(move |idx, _| (StatusCode::OK, script(idx))).await;
+    let mut registry = ToolRegistry::new();
+    for name in ["save_page", "submit_result"] {
+        registry.register_native(Arc::new(StubTool {
+            name,
+            family: "core",
+            deferred: false,
+            skill: None,
+            parallel_safe: false,
+            output: "ok".into(),
+        }));
+    }
+    let (_dir, core) = make_core(Some(registry));
+    haruspex_core::settings::put_section_value(
+        &core.db,
+        haruspex_core::settings::SettingsSection::Ui,
+        &json!({ "leanMode": lean }),
+    )
+    .unwrap();
+    let mut rx = core.events.subscribe();
+    let mut cfg = medium(base_url);
+    cfg.profile = profile;
+    change(&mut cfg);
+    let result = run_turn(
+        &core,
+        cfg,
+        Arc::new(HeadlessInteractionDelegate),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let (mut asked, mut told) = (0, None);
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::Nudge { reason, .. } if reason == "reasoning_only" => asked += 1,
+            CoreEvent::TurnComplete { stop_reason, .. } => told = stop_reason,
+            _ => {}
+        }
+    }
+    let requests = recorded.lock().unwrap().clone();
+    Reasoned {
+        result,
+        requests,
+        asked,
+        told,
+    }
+}
+
+/// A Code turn whose model plans and then sends nothing is asked to go on,
+/// and does the work. Lean mode changes nothing here.
+#[tokio::test]
+async fn a_code_turn_that_only_reasons_is_asked_to_go_on() {
+    for lean in [false, true] {
+        let turn = reasoning_turn(
+            ToolModeProfile::Code,
+            lean,
+            |_| {},
+            |idx| match idx {
+                0 => sse_only_reasons(),
+                1 => sse_tool_calls(&[("c1", "save_page", json!({}))]),
+                _ => sse_text(&["The page is saved."]),
+            },
+        )
+        .await;
+        assert_eq!(turn.result.tool_calls_executed, 1, "lean {lean}");
+        assert_eq!(turn.result.final_answer, "The page is saved.");
+        assert_eq!((turn.asked, turn.told.clone()), (1, None));
+        assert_eq!(turn.requests.len(), 3);
+        assert!(turn.last_words(1).contains("only thinking in it"));
+        assert!(turn.requests[1]["tools"].is_array(), "it can still act");
+    }
+}
+
+/// A Code turn whose work is done answers when asked: no synthesis on top,
+/// and nothing that says it stopped early.
+#[tokio::test]
+async fn a_finished_code_turn_that_only_reasons_answers_when_asked() {
+    let turn = reasoning_turn(
+        ToolModeProfile::Code,
+        false,
+        |_| {},
+        |idx| match idx {
+            0 => sse_tool_calls(&[("c1", "save_page", json!({}))]),
+            1 => sse_only_reasons(),
+            _ => sse_text(&["The page is saved."]),
+        },
+    )
+    .await;
+    assert_eq!(turn.result.final_answer, "The page is saved.");
+    assert_eq!((turn.asked, turn.told), (1, None));
+    assert_eq!(turn.result.stop_reason, None);
+    assert_eq!(turn.requests.len(), 3);
+}
+
+/// Asked twice and no more, however much it does in between: then the answer
+/// is written with no tools, and the turn still ends as a finished one.
+#[tokio::test]
+async fn a_code_turn_that_keeps_reasoning_stops_asking_and_writes_its_answer() {
+    let always = reasoning_turn(
+        ToolModeProfile::Code,
+        false,
+        |_| {},
+        |idx| match idx {
+            0..=2 => sse_only_reasons(),
+            _ => sse_text(&["Nothing is written yet."]),
+        },
+    )
+    .await;
+    let between = reasoning_turn(
+        ToolModeProfile::Code,
+        false,
+        |_| {},
+        |idx| match idx {
+            0 | 2 | 4 => sse_only_reasons(),
+            1 | 3 => sse_tool_calls(&[("c1", "save_page", json!({ "url": idx }))]),
+            _ => sse_text(&["Nothing is written yet."]),
+        },
+    )
+    .await;
+    for (turn, calls) in [(always, 4), (between, 6)] {
+        assert_eq!(turn.asked, 2);
+        assert_eq!(turn.requests.len(), calls);
+        assert!(turn.requests[calls - 1].get("tools").is_none());
+        assert!(turn.last_words(calls - 1).contains("had no answer in it"));
+        assert_eq!(turn.result.final_answer, "Nothing is written yet.");
+        assert_eq!(turn.result.stop_reason, None);
+        assert_eq!(turn.told, None);
+    }
+}
+
+/// A turn that must end with a tool is asked to go on too, and only then
+/// made to call it: a job's step would otherwise report work it never did.
+#[tokio::test]
+async fn a_code_turn_with_a_forced_final_tool_is_asked_before_it_is_forced() {
+    let forced = |cfg: &mut AgentTurnConfig| cfg.force_final_tool = Some("submit_result".into());
+    let works = reasoning_turn(ToolModeProfile::Code, false, forced, |idx| match idx {
+        0 => sse_only_reasons(),
+        1 => sse_tool_calls(&[("c1", "save_page", json!({}))]),
+        _ => sse_tool_calls(&[("c2", "submit_result", json!({}))]),
+    })
+    .await;
+    assert_eq!((works.asked, works.result.tool_calls_executed), (1, 2));
+    assert!(works
+        .requests
+        .iter()
+        .all(|r| r.get("tool_choice").is_none()));
+
+    let never = reasoning_turn(ToolModeProfile::Code, false, forced, |idx| match idx {
+        0..=2 => sse_only_reasons(),
+        _ => sse_tool_calls(&[("c2", "submit_result", json!({}))]),
+    })
+    .await;
+    assert_eq!((never.asked, never.requests.len()), (2, 4));
+    assert_eq!(
+        never.requests[3]["tool_choice"]["function"]["name"],
+        "submit_result"
+    );
+    assert_eq!(never.result.tool_calls_executed, 1);
+}
+
+/// Nothing is asked of a turn with no round or money left for the reply, or
+/// with no tool to call.
+#[tokio::test]
+async fn a_code_turn_with_nothing_left_to_go_on_with_is_not_asked() {
+    type Change = fn(&mut AgentTurnConfig);
+    let cases: [(&str, Change, Option<&str>); 3] = [
+        (
+            "rounds",
+            |c| c.max_iterations = Some(1),
+            Some("max_iterations"),
+        ),
+        ("money", |c| c.max_cost_usd = Some(0.0001), None),
+        ("tools", |c| c.override_tools = Some(Vec::new()), None),
+    ];
+    for (left, change, stop) in cases {
+        let turn = reasoning_turn(ToolModeProfile::Code, false, change, |idx| match idx {
+            0 => {
+                let mut spent = usage(20, 40);
+                spent["cost"] = json!(0.01);
+                let thought = json!({ "reasoning_content": "First the page." });
+                sse_stream(&[thought], "stop", Some(spent))
+            }
+            _ => sse_text(&["Nothing is written yet."]),
+        })
+        .await;
+        assert_eq!((turn.asked, turn.requests.len()), (0, 2), "{left}");
+        assert_eq!(turn.result.stop_reason.as_deref(), stop, "{left}");
+    }
+}
+
+/// Every other turn goes straight to its answer, as a finished turn: a chat
+/// reply that stayed in the reasoning only needs writing out.
+#[tokio::test]
+async fn a_turn_outside_code_that_only_reasons_has_its_answer_written() {
+    for profile in [
+        ToolModeProfile::Chat,
+        ToolModeProfile::Shell,
+        ToolModeProfile::Job,
+        ToolModeProfile::Guest,
+    ] {
+        let turn = reasoning_turn(
+            profile,
+            false,
+            |_| {},
+            |idx| match idx {
+                0 => sse_only_reasons(),
+                _ => sse_text(&["It is a prime."]),
+            },
+        )
+        .await;
+        assert_eq!(turn.asked, 0, "{profile:?}");
+        assert_eq!(turn.requests.len(), 2, "{profile:?}");
+        assert!(turn.requests[0]["tools"].is_array(), "{profile:?}");
+        assert!(turn.requests[1].get("tools").is_none(), "{profile:?}");
+        assert_eq!(turn.result.final_answer, "It is a prime.");
+        assert_eq!((turn.result.stop_reason, turn.told), (None, None));
+    }
+}
+
+/// Reasoning a server leaves in the text, as a think block, counts the same.
+#[tokio::test]
+async fn a_think_block_alone_counts_as_only_reasoning() {
+    let turn = reasoning_turn(
+        ToolModeProfile::Code,
+        false,
+        |_| {},
+        |idx| match idx {
+            0 => sse_text(&["<think>First the page.</think>\n\n"]),
+            1 => sse_tool_calls(&[("c1", "save_page", json!({}))]),
+            _ => sse_text(&["The page is saved."]),
+        },
+    )
+    .await;
+    assert_eq!((turn.asked, turn.result.tool_calls_executed), (1, 1));
+}
