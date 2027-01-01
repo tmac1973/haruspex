@@ -663,6 +663,10 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("comfy_cancel", HostRpcAccess::Drive),
     ("conversation_memory_cursor", HostRpcAccess::Read),
     ("conversation_set_memory_enabled", HostRpcAccess::Drive),
+    // Settings → Search → Browser-assisted: the browser here, looked for by
+    // the path in Settings as stored. It is run to ask its version, so a
+    // page can't name one.
+    ("search_browser_version", HostRpcAccess::Read),
     // Settings → Inference: the local models and the local server.
     ("list_models", HostRpcAccess::Read),
     ("get_active_model_path", HostRpcAccess::Read),
@@ -989,6 +993,14 @@ async fn download_model(env: Arc<dyn HostRpcEnv>, model_id: String) -> Result<Va
         .await
         .map_err(|e| format!("The download stopped: {e}"))??;
     to_json(path.to_string_lossy().to_string())
+}
+
+/// The browser that browser-assisted searches run in, as it names itself
+/// ("Chromium 156.0.8078.159"), or `None` when there is none.
+async fn search_browser_version(db: &InstanceDb) -> Option<String> {
+    let path = crate::host_tools::media::text_setting(db, "browserPath");
+    let found = crate::proxy::detect_browser(Some(path)).await;
+    found.ok().map(|browser| browser.version)
 }
 
 /// Settings → Inference's Start, Restart and Stop Server, for a browser.
@@ -1342,6 +1354,7 @@ async fn call(
                 a.kv_cache_quant,
             ))
         }
+        "search_browser_version" => to_json(search_browser_version(db).await),
         "hardware_detect" => to_json(crate::hardware::detect(&e.engine_host().sidecars).await),
         "download_status" => to_json(crate::models::download_status(e.models())),
         "get_server_status" => to_json(e.llama().get_status().await),
@@ -2020,6 +2033,29 @@ mod tests {
         let outside = preview_serve(&preview, &user, Some("u1"), &args(&id, "../x.html"));
         assert!(outside.unwrap_err().starts_with("Not inside"));
         assert!(COMMANDS.contains(&("preview_serve", HostRpcAccess::Drive)));
+    }
+
+    /// Any program that answers `--version` like Chromium will do.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_search_browser_is_the_one_in_settings() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("chromium");
+        std::fs::write(&program, "#!/bin/sh\necho Chromium 1.2.3\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let db = InstanceDb::open_in_memory();
+        haruspex_core::settings::put_section_value(
+            &db,
+            haruspex_core::settings::SettingsSection::Integrations,
+            &json!({ "browserPath": program.to_string_lossy() }),
+        )
+        .unwrap();
+        assert_eq!(
+            search_browser_version(&db).await.as_deref(),
+            Some("Chromium 1.2.3")
+        );
+        assert!(COMMANDS.contains(&("search_browser_version", HostRpcAccess::Read)));
     }
 
     #[test]
