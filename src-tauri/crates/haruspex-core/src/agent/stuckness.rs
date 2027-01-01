@@ -197,4 +197,21 @@ mod tests {
         let _ = s.record_tool_call("fs_read_text", &args, "ok", false, false);
         assert_eq!(s.stuck_event().unwrap().reason, StuckReason::RepeatedTool);
     }
+
+    #[test]
+    fn a_blocked_web_read_neither_adds_to_an_error_streak_nor_ends_it() {
+        let mut s = StucknessState::new();
+        let mut call = |n: usize, blocked: bool| {
+            let args = json!({ "n": n }).as_object().unwrap().clone();
+            s.record_tool_call("t", &args, "no", true, blocked);
+            s.stuck_event().map(|e| e.reason.clone())
+        };
+        for n in 0..5 {
+            assert_eq!(call(n, false), None);
+        }
+        for n in 5..15 {
+            assert_eq!(call(n, true), None);
+        }
+        assert_eq!(call(15, false), Some(StuckReason::ErrorStreak));
+    }
 }

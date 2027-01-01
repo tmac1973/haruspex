@@ -1,0 +1,5 @@
+# Sourced by Debian's /usr/bin/chromium (/etc/chromium.d). With policy.json,
+# it keeps the browser from contacting Google by itself: no component or
+# extension updates, no account check. Both go to a closed local port, as
+# Chromium has no switch that turns them off. A new image brings a new Chromium.
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-component-update --disable-sync --component-updater=url-source=http://127.0.0.1:9/ --gaia-url=http://127.0.0.1:9"

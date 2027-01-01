@@ -989,6 +989,7 @@ pub(super) async fn search_auto(
     }
 
     let mut last_error = String::new();
+    let mut answered_empty = false;
 
     for (idx, engine) in engines.iter().enumerate() {
         // Brave's free HTML endpoint 429s far more eagerly than the others, so
@@ -1046,7 +1047,7 @@ pub(super) async fn search_auto(
                     "Auto-search: {} returned empty results, trying next",
                     engine
                 );
-                last_error = format!("{} returned no results", engine);
+                answered_empty = true;
             }
             Err(e) => {
                 warn!("Auto-search: {} failed: {}, trying next", engine, e);
@@ -1056,14 +1057,29 @@ pub(super) async fn search_auto(
         }
     }
 
-    // All engines failed — still advance the cursor so the next attempt
-    // starts somewhere new.
+    // Nothing found — still advance the cursor so the next attempt starts
+    // somewhere new.
     state.advance_rotation_cursor();
-    record_global_both(stats, sink, GlobalCounter::AllEnginesFailed);
-    Err(format!(
-        "All search engines failed. Last error: {}",
-        last_error
-    ))
+    if !answered_empty {
+        record_global_both(stats, sink, GlobalCounter::AllEnginesFailed);
+    }
+    nothing_found(
+        answered_empty,
+        format!("All search engines failed. Last error: {last_error}"),
+    )
+}
+
+/// What a search no engine had results for comes to. One engine that answered
+/// with nothing makes it an empty answer; `error` is for when none answered.
+pub(super) fn nothing_found(
+    answered_empty: bool,
+    error: String,
+) -> Result<Vec<SearchResult>, String> {
+    if answered_empty {
+        Ok(Vec::new())
+    } else {
+        Err(error)
+    }
 }
 
 /// How much of a Brave error body goes into the error.
@@ -1230,6 +1246,15 @@ mod tests {
         // Zero cooldown ⇒ the just-failed engine already counts as healthy.
         let ordered = order_engines(&state, &rotation, Duration::from_secs(0));
         assert_eq!(ordered, rotation);
+    }
+
+    #[test]
+    fn a_search_fails_only_when_no_engine_answered() {
+        assert!(nothing_found(true, "blocked".into()).unwrap().is_empty());
+        assert_eq!(
+            nothing_found(false, "blocked".into()).err().as_deref(),
+            Some("blocked")
+        );
     }
 
     #[test]

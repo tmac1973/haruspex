@@ -143,7 +143,7 @@ impl NativeTool for WebSearchTool {
                 let redacted = ctx.redactor.redact(&out);
                 ToolOutput::ok(truncate_with_note(&redacted, 16_000).unwrap_or(redacted))
             }
-            Err(e) => ToolOutput::err(ctx.redactor.redact(&e)),
+            Err(e) => ToolOutput::web_err(ctx.redactor.redact(&e)),
         }
     }
 }
@@ -199,7 +199,7 @@ impl NativeTool for FetchUrlTool {
                 let redacted = ctx.redactor.redact(&body);
                 ToolOutput::ok(truncate_with_note(&redacted, 20_000).unwrap_or(redacted))
             }
-            Err(e) => ToolOutput::err(ctx.redactor.redact(&e)),
+            Err(e) => ToolOutput::web_err(ctx.redactor.redact(&e)),
         }
     }
 }
@@ -278,7 +278,7 @@ impl NativeTool for ResearchUrlTool {
                 let redacted = ctx.redactor.redact(&body);
                 ToolOutput::ok(truncate_with_note(&redacted, 28_000).unwrap_or(redacted))
             }
-            Err(e) => ToolOutput::err(ctx.redactor.redact(&e)),
+            Err(e) => ToolOutput::web_err(ctx.redactor.redact(&e)),
         }
     }
 }
@@ -352,7 +352,7 @@ impl NativeTool for ImageSearchTool {
                     ..ToolOutput::ok(ctx.redactor.redact(&content))
                 }
             }
-            Err(e) => ToolOutput::err(ctx.redactor.redact(&format!("Error: image_search: {e}"))),
+            Err(e) => ToolOutput::web_err(ctx.redactor.redact(&format!("Error: image_search: {e}"))),
         }
     }
 }
@@ -472,7 +472,7 @@ impl NativeTool for FetchUrlImagesTool {
                 }
             }
             Err(e) => {
-                ToolOutput::err(ctx.redactor.redact(&format!("Error: fetch_url_images: {e}")))
+                ToolOutput::web_err(ctx.redactor.redact(&format!("Error: fetch_url_images: {e}")))
             }
         }
     }

@@ -19,11 +19,11 @@ Pick one in Settings → Search → **Search provider**:
 | SearXNG | Instance URL | Unlimited, if you host it yourself. |
 | Browser-assisted | Chrome or Chromium | Drives a hidden browser, so it can reach engines that block simple requests (it adds Startpage). |
 
-Free public engines rate-limit and change their pages. If searches keep failing, use a Brave key or SearXNG. The log viewer's **Stats** tab shows how each engine is doing: totals for this session and all time, and a **By day** table, so an engine that broke today stands out.
+Free public engines rate-limit and change their pages. If searches keep failing, use a Brave key or SearXNG. The log viewer's **Stats** tab shows each engine's totals for this session and all time, and a **By day** table.
 
 **Brave Search:** paste the key into **Brave API Key**; it is saved when you leave the field. **Remove key** deletes it.
 
-**Browser-assisted:** any Chromium-based browser works (Chrome, Chromium, Brave, Edge). Haruspex finds it, or uses the **Browser path** you set and warns if that fails. Searches are slower, but three run at once; the browser uses about 1.2 GB of RAM. It quits when idle. It uses the Web Search Proxy. If no browser works, or that proxy needs a password, searches fall back to the normal rotation and say so.
+**Browser-assisted:** any Chromium-based browser works (Chrome, Chromium, Brave, Edge); the server's container image has one. Haruspex finds it, or uses the **Browser path** you set and warns if that fails. Searches are slower, but three run at once; the browser uses about 1.2 GB of RAM. It quits when idle. It uses the Web Search Proxy. If no browser works, or that proxy needs a password, searches fall back to the normal rotation and say so.
 
 **Result recency** limits results to the past day, week, month or year (default: Any time).
 

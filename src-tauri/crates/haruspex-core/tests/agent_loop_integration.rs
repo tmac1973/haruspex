@@ -1807,3 +1807,44 @@ async fn a_think_block_alone_counts_as_only_reasoning() {
     .await;
     assert_eq!((turn.asked, turn.result.tool_calls_executed), (1, 1));
 }
+
+/// Every web call fails, as it does when sites and engines refuse us.
+#[tokio::test]
+async fn a_run_of_failed_web_calls_does_not_stop_the_turn() {
+    let (base_url, _) = spawn_scripted_llm_with_status(|idx, _| {
+        let url = format!("https://example.com/{idx}");
+        let reply = match idx {
+            0..=8 => match idx % 3 {
+                0 => sse_tool_calls(&[("a", "web_search", json!({ "query": url }))]),
+                1 => sse_tool_calls(&[("a", "fetch_url", json!({ "url": url }))]),
+                _ => sse_tool_calls(&[("a", "research_url", json!({ "url": url }))]),
+            },
+            _ => sse_text(&["Nothing would load."]),
+        };
+        (StatusCode::OK, reply)
+    })
+    .await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+    let mut cfg = medium(base_url);
+    cfg.max_iterations = Some(20);
+    let done = run_turn(
+        &core,
+        cfg,
+        Arc::new(HeadlessInteractionDelegate),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(done.stop_reason, None);
+    assert_eq!(done.final_answer, "Nothing would load.");
+    // They still show as failed.
+    let mut failed = 0;
+    while let Some(ev) = rx.try_recv() {
+        failed += usize::from(
+            matches!(ev.event, CoreEvent::ToolStep { ref status, .. } if status == "error"),
+        );
+    }
+    assert_eq!(failed, 9);
+}

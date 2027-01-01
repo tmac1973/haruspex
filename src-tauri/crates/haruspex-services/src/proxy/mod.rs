@@ -288,10 +288,12 @@ pub async fn search(
     };
 
     if results.is_empty() {
+        // Not cached: an engine that is quietly refusing us also answers with
+        // nothing, and the same search may work in a minute.
         warn!("Search returned no results");
+    } else {
+        state.cache_search(&cache_key, &results);
     }
-
-    state.cache_search(&cache_key, &results);
     Ok(results)
 }
 

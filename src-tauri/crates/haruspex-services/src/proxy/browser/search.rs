@@ -12,8 +12,8 @@ use super::process::{proxy_args, BrowserProcess};
 use super::{cdp, detect};
 use crate::proxy::config::{ENGINE_COOLDOWN, RATE_LIMIT_INTERVAL};
 use crate::proxy::search::{
-    looks_like_bot_challenge, parse_brave_html, parse_ddg_html, parse_startpage_html,
-    parse_yahoo_html, reject_if_irrelevant,
+    looks_like_bot_challenge, nothing_found, parse_brave_html, parse_ddg_html,
+    parse_startpage_html, parse_yahoo_html, reject_if_irrelevant,
 };
 use crate::proxy::stats::{
     record_engine_result, SearchFailure, SearchFailureKind, SearchStats, StatSink,
@@ -379,6 +379,7 @@ pub async fn search_via_browser(
     };
 
     let mut last_error = String::new();
+    let mut answered_empty = false;
     let mut engine_ran = false;
 
     // Start at the rotation cursor and wrap, exactly as `search_auto` does.
@@ -459,7 +460,7 @@ pub async fn search_via_browser(
             }
             Ok(_) => {
                 state.note_empty(engine.stats_key);
-                last_error = format!("{} returned no results", engine.stats_key);
+                answered_empty = true;
             }
             Err(e) => {
                 state.record_failure(engine.stats_key);
@@ -468,11 +469,12 @@ pub async fn search_via_browser(
         }
     }
 
-    Ok(Err(if last_error.is_empty() {
+    let error = if last_error.is_empty() {
         "All browser search engines are cooling down.".to_string()
     } else {
         format!("All browser search engines failed. Last error: {last_error}")
-    }))
+    };
+    Ok(nothing_found(answered_empty, error))
 }
 
 /// Shared handle so the app can own one session for its life.

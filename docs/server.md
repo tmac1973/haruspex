@@ -239,10 +239,18 @@ Browser (Playwright) MCP server. Add the server in Settings → MCP servers → 
 from the catalog. Its setup downloads Chromium (400 MB on disk) into the data
 folder, so it survives an upgrade.
 
-The image has no browser of its own, so `check_3d` and the 3D models job use
-that Chromium too, as soon as it is downloaded. They draw on the CPU. They keep
-Chromium's own sandbox on, which needs the container options in "The sandbox"
-below.
+The image has a Chromium of its own, Debian's build, for browser-assisted
+search (Settings → Search → Search provider). Its settings stop it from
+contacting Google by itself: no sign-in, metrics, Safe Browsing lists or
+updates. The pages it opens load what they load in any browser. A new image
+brings a newer Chromium. It needs the namespaces that the sandbox needs: with
+Docker, add the options in "The sandbox" below, or searches fall back to the
+normal rotation.
+
+That Chromium can't draw 3D in a container, so `check_3d` and the 3D models job
+use the one Playwright downloads, as soon as it is there. They draw on the CPU.
+They keep Chromium's own sandbox on, which needs the container options in "The
+sandbox" below.
 
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed

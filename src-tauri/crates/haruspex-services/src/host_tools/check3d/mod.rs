@@ -16,9 +16,10 @@
 //! turn is stopped. None is kept warm: a call already takes seconds, and an
 //! idle browser holds hundreds of MB.
 //!
-//! `haruspex-server` has no window, and its container no browser of its own,
-//! so there the Chromium that the Browser (Playwright) MCP server downloaded
-//! stands in when nothing is installed ([`HeadlessCheck3d::with_playwright`]).
+//! `haruspex-server` has no window, so there the Chromium that the Browser
+//! (Playwright) MCP server downloaded stands in when nothing is installed
+//! ([`HeadlessCheck3d::with_playwright`]). Its container image has a Chromium
+//! for searches, but that one can't draw WebGL there, so it doesn't count.
 //!
 //! The tool is offered while the main window is open or a browser is found.
 //! Without either, a call says the window or a browser is needed. Settings → Code → Helpers → 3D
@@ -120,6 +121,13 @@ pub struct HeadlessCheck3d {
     window: std::sync::OnceLock<Arc<dyn Check3dWindow>>,
 }
 
+/// Whether an installed browser can draw the model. The container image's
+/// Chromium, Debian's, crashes on WebGL there (#2239); one the user set the
+/// path of is theirs to choose.
+fn can_draw(browser: &DetectedBrowser, in_image: bool) -> bool {
+    !in_image || browser.from_override
+}
+
 impl HeadlessCheck3d {
     pub fn new(assets: Arc<dyn HelperAssets>, db: InstanceDb) -> Self {
         Self {
@@ -150,7 +158,9 @@ impl HeadlessCheck3d {
 
     /// The browser to run: an installed one, or else Playwright's.
     pub fn browser(&self) -> Option<DetectedBrowser> {
+        let in_image = self.playwright_root.is_some() && crate::command_sandbox::in_container();
         self.installed_browser()
+            .filter(|b| can_draw(b, in_image))
             .or_else(|| self.playwright_browser())
     }
 
@@ -439,6 +449,19 @@ mod tests {
         ToolModeProfile,
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn the_images_own_chromium_is_passed_over_unless_it_was_chosen() {
+        let chromium = |from_override| DetectedBrowser {
+            path: "/usr/bin/chromium".into(),
+            version: "Chromium 156.0.8078.159".into(),
+            from_override,
+            override_error: None,
+        };
+        assert!(!can_draw(&chromium(false), true));
+        assert!(can_draw(&chromium(true), true));
+        assert!(can_draw(&chromium(false), false));
+    }
 
     struct NoAssets;
 
