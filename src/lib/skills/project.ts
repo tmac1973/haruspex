@@ -13,6 +13,8 @@
  * user answers for their own turns. A page of the desktop asks nothing and
  * records nothing: which repos are trusted there is set on that computer
  * (`remote_policy.rs`), and its turns go by the answer given in the window.
+ * It is given a repo's skills and `AGENTS.md` only after a yes
+ * (`owner::skills_rpc`).
  */
 
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -40,9 +42,8 @@ export function keepsRepoTrust(): boolean {
 	return !hasDesktopWindow() && (isAdminSession() || personalSettingsOnly());
 }
 
-/** The repo `cwd` is in, or null; always null in a page of the desktop. */
+/** The repo `cwd` is in, or null. */
 async function projectRoot(cwd: string): Promise<string | null> {
-	if (!isTauriRuntime() && hasDesktopWindow()) return null;
 	return (await rpc.skills_project_root({ cwd }).catch(() => null)) ?? null;
 }
 
@@ -99,11 +100,20 @@ export async function trustApprovedAgentsMd(root: string): Promise<void> {
 }
 
 /**
+ * A remote's address without who signs in there. A browser gets one without
+ * its password or token, and the saved one with that blanked, so the two
+ * compare only by the rest.
+ */
+function address(origin: string | null): string | null {
+	return origin && origin.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1');
+}
+
+/**
  * What makes an earlier answer about this path out of date, or null. Answers
  * from before the origin and skills were recorded are taken as they stand.
  */
 export function trustChange(known: RepoTrust, info: ProjectInstructions): RepoTrustChange | null {
-	if (known.origin !== undefined && known.origin !== info.origin) {
+	if (known.origin !== undefined && address(known.origin) !== address(info.origin)) {
 		return { kind: 'origin', was: known.origin, now: info.origin };
 	}
 	if (known.trusted && known.skills) {

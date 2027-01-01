@@ -32,6 +32,7 @@ use haruspex_core::models::DownloadProgress;
 
 use super::integrations_rpc;
 use super::mcp_rpc;
+use super::skills_rpc::{self, SkillsRpc};
 use super::staging;
 use crate::app_toolchest::apps;
 use crate::app_toolchest::existing;
@@ -778,18 +779,35 @@ fn folder_arg(cmd: &str) -> Option<FolderArg> {
 
 impl HostRpc for EnvHostRpc {
     fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
-        COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a)
+        let own = COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a);
+        own.or_else(|| skills_rpc::access(cmd))
     }
 
     fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
-        folder_arg(cmd)
+        folder_arg(cmd).or_else(|| skills_rpc::folder_arg(cmd))
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
         let env = self.0.clone();
         let cmd = cmd.to_string();
-        Box::pin(async move { call(env, &cmd, args, caller).await })
+        Box::pin(async move {
+            if skills_rpc::access(&cmd).is_some() {
+                return skills(&*env)?.call(&cmd, args, caller).await;
+            }
+            call(env, &cmd, args, caller).await
+        })
     }
+}
+
+/// What the skills commands run on.
+fn skills(env: &dyn HostRpcEnv) -> Result<SkillsRpc, String> {
+    Ok(SkillsRpc {
+        db: env.db().clone(),
+        scopes: env.scopes().clone(),
+        data: env.data_dir()?,
+        home: crate::env_util::home_dir(),
+        workspaces: env.workspaces(),
+    })
 }
 
 /// The folder core checked for this call, never one from its arguments.

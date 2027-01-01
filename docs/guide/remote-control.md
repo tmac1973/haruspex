@@ -61,7 +61,7 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 - Change who connects or what this computer runs: Remote control, accounts, custom MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder, as in the home folder, a top-level one or Haruspex's data.
 - Start or fork a session in a new worktree.
-- Ask **Use this repo's instructions?**: answer in Haruspex. A haruspex-server's page asks.
+- Ask **Use this repo's instructions?**: your answer in Haruspex counts. A server asks.
 - Open file pickers: folder pickers browse this computer's folders; files upload or download.
 - Move a shell to its own window.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
