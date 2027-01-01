@@ -157,7 +157,7 @@ fn not_found(tool: Tool) -> String {
 }
 
 #[cfg(test)]
-use crate::process_util::{exe_name, which_in};
+use crate::process_util::which_in;
 pub use crate::process_util::{path_dirs, which_any};
 
 /// Where Shotcut and Kdenlive installs keep their binaries, beyond PATH.
@@ -386,31 +386,7 @@ pub async fn resolve(overrides: &BinaryOverrides) -> VideoBinariesStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::temp_dir;
-
-    /// On Unix the script is put in place by `install`, a child process, so
-    /// this process never holds a write fd on it. Writing it here would race
-    /// the other tests' spawns: a child forked while the fd is open keeps a
-    /// copy until it execs, and running the script then fails with ETXTBSY.
-    fn make_exe(dir: &Path, name: &str, script: &str) -> PathBuf {
-        let path = dir.join(exe_name(name));
-        #[cfg(unix)]
-        {
-            let src = dir.join(format!(".{name}.src"));
-            std::fs::write(&src, script).unwrap();
-            let status = std::process::Command::new("install")
-                .args(["-m", "755"])
-                .arg(&src)
-                .arg(&path)
-                .status()
-                .unwrap();
-            assert!(status.success(), "install {}", path.display());
-            std::fs::remove_file(&src).unwrap();
-        }
-        #[cfg(not(unix))]
-        std::fs::write(&path, script).unwrap();
-        path
-    }
+    use crate::test_util::{make_exe, temp_dir};
 
     #[test]
     fn which_in_finds_the_first_executable() {
