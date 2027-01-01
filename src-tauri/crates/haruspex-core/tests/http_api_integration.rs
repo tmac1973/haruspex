@@ -1782,6 +1782,7 @@ async fn a_page_that_missed_events_or_a_restart_is_told_to_read_again() {
         core.events
             .publish(haruspex_core::events::CoreEvent::SettingsChanged {
                 section: "ui".into(),
+                by: None,
             });
     };
     publish(&core);
@@ -1803,6 +1804,51 @@ async fn a_page_that_missed_events_or_a_restart_is_told_to_read_again() {
     }
     // As are the plain numbers pages had before an update.
     assert_eq!(first_frame(&restarted, Some("3")).await.0, "resync");
+}
+
+/// The other pages and the windows follow a change, the page that made it
+/// doesn't.
+#[tokio::test]
+async fn a_change_to_the_settings_says_which_page_made_it() {
+    use haruspex_core::events::CoreEvent;
+    use haruspex_core::settings::SettingsSection;
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, core, _auth) = spawn_api_node(&llm_url).await;
+    let mut events = core.events.subscribe();
+    let client = reqwest::Client::new();
+    let rpc = |cmd: &'static str, args: Value| {
+        client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .bearer_auth("owner-tok-123")
+            .json(&args)
+            .send()
+    };
+    for (given, carried) in [
+        (json!("page-1"), Some("page-1")),
+        (Value::Null, None),
+        // The windows would leave a change that passed for theirs.
+        (json!(CoreEvent::BY_WINDOW), None),
+        (json!("x".repeat(65)), None),
+    ] {
+        let args = json!({ "section": "ui", "payload": { "theme": "dark" }, "by": given });
+        let saved = rpc("settings_update_section", args).await.unwrap();
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(
+            events.recv().await.unwrap().event,
+            CoreEvent::SettingsChanged {
+                section: "ui".into(),
+                by: carried.map(str::to_string),
+            }
+        );
+    }
+    let reset = rpc("settings_reset_defaults", json!({})).await.unwrap();
+    assert_eq!(reset.status(), StatusCode::OK);
+    for section in SettingsSection::FRONTEND_SECTIONS {
+        assert_eq!(
+            events.recv().await.unwrap().event,
+            CoreEvent::settings_changed_by_page(*section, None)
+        );
+    }
 }
 
 #[tokio::test]

@@ -22,7 +22,9 @@
 //! browser uploads to `/api/v1/upload/staged` first, or downloads from
 //! `/api/v1/media/staged/{id}` after.
 
+use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::{FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture};
+use haruspex_core::settings::SettingsSection;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -344,6 +346,9 @@ struct McpInstall {
 #[derive(Deserialize)]
 struct McpServers {
     servers: Vec<Value>,
+    /// The page's id, for the event (`CoreEvent::SettingsChanged`).
+    #[serde(default)]
+    by: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1771,6 +1776,13 @@ async fn call(
                 }
                 None => mcp_rpc::save_servers(db, a.servers)?,
             }
+            // A shared one shows to everyone, a user's own only to them.
+            e.events()
+                .for_user(own_caller(&caller))
+                .publish(CoreEvent::settings_changed_by_page(
+                    SettingsSection::Integrations,
+                    a.by,
+                ));
             Ok(Value::Null)
         }
         "mcp_stop_server" => {

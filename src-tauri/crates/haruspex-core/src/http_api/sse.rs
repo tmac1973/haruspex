@@ -262,6 +262,7 @@ mod tests {
         };
         let settings = CoreEvent::SettingsChanged {
             section: "ui".into(),
+            by: None,
         };
         let ann = Role::Owner {
             scopes: crate::http_api::auth::OwnerScopes::ALL,

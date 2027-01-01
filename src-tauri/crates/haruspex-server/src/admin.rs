@@ -683,6 +683,7 @@ fn restore_saved(host: &ServerHost, served: &OwnerApiConfig) {
     }
     let _ = host.0.events.publish(CoreEvent::SettingsChanged {
         section: SettingsSection::Remote.as_str().to_string(),
+        by: None,
     });
 }
 

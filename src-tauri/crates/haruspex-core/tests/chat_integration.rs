@@ -1135,6 +1135,7 @@ async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
     // A request from nowhere (the desktop) stamps nothing.
     core.events.publish(CoreEvent::SettingsChanged {
         section: "ui".into(),
+        by: None,
     });
     assert_eq!(rx.try_recv().unwrap().user_id, None);
 }

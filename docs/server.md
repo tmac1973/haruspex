@@ -978,9 +978,13 @@ repo whose `AGENTS.md` or skills folder links to something outside the repo
 isn't used on a server with users: the server's account could read another
 user's file through it. The desktop's page doesn't ask: the answer is given in
 its window, and the page gets a repo's skills and `AGENTS.md` only after a
-yes there (a page that is open already, once it is reloaded). It can run
-skills with `/name`, but not add, change or delete them, or name other
-folders to read them from (`owner::skills_rpc`).
+yes there. It can run skills with `/name`, but not add, change or delete
+them, or name other folders to read them from (`owner::skills_rpc`).
+
+An open page follows a setting changed on another of the user's pages, by an
+admin, or in the desktop's window: core says which section changed
+(`settingsChanged`), and the page reads that section again. A page that was
+away reads them all when it is back.
 
 **Reset to defaults** forgets a user's own settings; an admin's also resets
 the server's.
