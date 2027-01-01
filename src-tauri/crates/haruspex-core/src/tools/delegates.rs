@@ -63,7 +63,9 @@ pub struct ToolOutput {
     /// Optional hero/fetched image URLs from web reads, eligible for markdown rendering without `image_search`.
     #[serde(default)]
     pub fetched_image_urls: Vec<String>,
-    /// True when a web read was externally blocked (403/paywall) so stuckness ignores it.
+    /// True when a web search or page read failed through no fault of the
+    /// model (rate limit, 403, paywall), so stuckness ignores it. See
+    /// [`ToolOutput::web_err`].
     #[serde(default)]
     pub is_blocked_web_read: bool,
     /// A longer text the turn keeps for `recall_result`, with its label: a
@@ -120,6 +122,16 @@ impl ToolOutput {
             is_blocked_web_read: false,
             keep_whole: None,
             task: None,
+        }
+    }
+
+    /// A web search or page read the other end refused or failed. It shows as
+    /// an error, but doesn't count toward the streak that stops a turn: the
+    /// model did nothing wrong, and may well find another source.
+    pub fn web_err(message: impl Into<String>) -> Self {
+        Self {
+            is_blocked_web_read: true,
+            ..Self::err(message)
         }
     }
 

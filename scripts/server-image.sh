@@ -45,6 +45,7 @@ else
 fi
 cp "$packaging/Dockerfile" "$stage/"
 install -m 755 "$packaging/entrypoint.sh" "$stage/entrypoint.sh"
+cp -r "$packaging/chromium" "$stage/"
 cp "$tarball" "$stage/"
 if [ -n "$stage_only" ]; then
     echo "$stage"

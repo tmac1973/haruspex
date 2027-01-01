@@ -1,7 +1,7 @@
 # The haruspex-server container image, built from a release tarball
 # (scripts/package-server.sh). See docs/server.md ("Run the container image").
 #
-# The build context is a folder holding this file, entrypoint.sh and exactly
+# The build context is a folder holding this file, entrypoint.sh, chromium/ and exactly
 # one haruspex-server-*.tar.gz; scripts/server-image.sh stages one and builds.
 #
 # The tarball needs a glibc as new as Ubuntu 25.10's, which the release is
@@ -47,6 +47,26 @@ RUN apt-get update \
         fonts-liberation \
         fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
+
+# Chromium, for browser-assisted search. Ubuntu's own package only installs a
+# snap, so it is Debian's, from Debian's security updates; the pin
+# keeps every library Ubuntu has Ubuntu's. Chrome isn't ours to pass on.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends debian-archive-keyring \
+    && for suite in "debian trixie" "debian-security trixie-security"; do \
+        echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg]" \
+            "http://deb.debian.org/$suite main"; \
+    done > /etc/apt/sources.list.d/debian.list \
+    && printf 'Package: *\nPin: release o=Debian\nPin-Priority: 100\n' \
+        > /etc/apt/preferences.d/debian \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends chromium \
+    && rm -rf /etc/apt/sources.list.d/debian.list /etc/apt/preferences.d/debian \
+        /var/lib/apt/lists/* \
+    && chromium --version
+# What keeps it from contacting Google by itself.
+COPY chromium/policy.json /etc/chromium/policies/managed/haruspex.json
+COPY chromium/flags /etc/chromium.d/haruspex
 
 # A fixed uid, so a bind-mounted folder can be given to it (chown 10001).
 RUN groupadd --system --gid 10001 haruspex \

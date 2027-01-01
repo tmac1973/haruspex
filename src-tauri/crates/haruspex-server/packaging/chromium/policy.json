@@ -1,0 +1,17 @@
+{
+	"AutofillAddressEnabled": false,
+	"AutofillCreditCardEnabled": false,
+	"BrowserNetworkTimeQueriesEnabled": false,
+	"BrowserSignin": 0,
+	"ComponentUpdatesEnabled": false,
+	"DomainReliabilityAllowed": false,
+	"GenAiDefaultSettings": 2,
+	"MetricsReportingEnabled": false,
+	"PasswordManagerEnabled": false,
+	"SafeBrowsingProtectionLevel": 0,
+	"SearchSuggestEnabled": false,
+	"SpellcheckEnabled": false,
+	"SyncDisabled": true,
+	"TranslateEnabled": false,
+	"UrlKeyedAnonymizedDataCollectionEnabled": false
+}

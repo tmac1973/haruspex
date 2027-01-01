@@ -237,8 +237,16 @@ tab").
 The image also has the system libraries and fonts that Chromium needs, for the
 Browser (Playwright) MCP server. Add the server in Settings → MCP servers → Add
 from the catalog. Its setup downloads Chromium (400 MB on disk) into the data
-folder, so it survives an upgrade. The image has no browser of its own, and
-`check_3d` doesn't use Playwright's, so `check_3d` doesn't run in the container.
+folder, so it survives an upgrade.
+
+The image has a Chromium of its own, Debian's build, for browser-assisted
+search (Settings → Search → Search provider). `check_3d` doesn't work with it
+yet: Chromium's 3D drawing crashes in the container. The image's settings stop
+Chromium from contacting Google by itself: no sign-in, metrics, Safe Browsing
+lists or updates. The pages it opens load what they load in any browser. A new image
+brings a newer Chromium. It needs the namespaces that the sandbox needs: with
+Docker, add the options in "The sandbox" below, or searches fall back to the
+normal rotation.
 
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
