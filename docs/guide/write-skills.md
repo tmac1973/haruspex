@@ -11,7 +11,9 @@ A skill is a folder holding a `SKILL.md`. You can write one by hand in your skil
 
 Ask, for example, "save what we just did as a skill called deploy-check", or ask it to improve one. Every write opens the whole file in a review editor. Edit it and **Save skill** (or **Save changes**), or **Reject** it with a reason that goes back to the model. Nothing is written until you save.
 
-The model can only change skills in your own folder or a trusted repo. To change a shipped skill or one from another folder, it saves your own copy under the same name, which takes its place. Skills it wrote are labelled **Written by the model** in Settings → Skills.
+This works in Chat, the Code tab and the Shell, in both of the Shell's modes. It doesn't work in a Read-only Code session or in lean mode.
+
+The model can only change skills in your own folder or a trusted repo. It changes a repo's skills only in the Code tab and the Shell with Full access; elsewhere it saves to your own folder. To change a shipped skill or one from another folder, it saves your own copy under the same name, which takes its place. Skills it wrote are labelled **Written by the model** in Settings → Skills.
 
 When a skill uses the picture, music, video or video generation tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
 

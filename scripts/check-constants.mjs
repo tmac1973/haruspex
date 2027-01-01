@@ -26,6 +26,9 @@
  * window's microphone and for a spoken conversation, and the page for its own
  * push-to-talk and for the frames it sends to the host.
  *
+ * And lean mode's tools: core holds a Chat turn to them, and the window
+ * holds the tools it hosts for that turn to the same lists.
+ *
  * Deliberately NOT covered: context-size defaults — server/mod.rs
  * documents that the user-facing default lives in TS and the Rust side
  * requires the parameter, so there is nothing to drift.
@@ -57,6 +60,9 @@ function quotedList(body) {
 
 const jobTypesTs = 'src/lib/agent/jobs/rustBridge.ts';
 const jobTypesRs = 'src-tauri/crates/haruspex-core/src/jobs/pipelines/mod.rs';
+
+const leanTs = 'src/lib/agent/tools/_leanProfile.ts';
+const leanRs = 'src-tauri/crates/haruspex-core/src/tools/lean.rs';
 
 const silenceRs = 'src-tauri/crates/haruspex-services/src/voice/silence.rs';
 const noSoundRs = extract(
@@ -135,6 +141,27 @@ const pairs = [
 			rs: noSoundRs
 		})
 	),
+	...['LEAN_CHAT_TOOLS', 'LEAN_WRITE_TOOLS'].map((list) => ({
+		name: `lean mode's ${list}`,
+		tsFile: leanTs,
+		rsFile: leanRs,
+		ts: quotedList(
+			extract(
+				readFileSync(join(root, leanTs), 'utf8'),
+				new RegExp(`${list}[^=]*= new Set\\(\\[([^\\]]*)\\]\\)`),
+				list,
+				leanTs
+			)
+		),
+		rs: quotedList(
+			extract(
+				readFileSync(join(root, leanRs), 'utf8'),
+				new RegExp(`${list}: &\\[&str\\] =\\s*&\\[([^\\]]*)\\]`),
+				list,
+				leanRs
+			)
+		)
+	})),
 	{
 		// The job types haruspex-core runs. The window's runner skips them and
 		// the core's refuses the rest, so a type in one list only would run

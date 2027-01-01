@@ -59,7 +59,8 @@ export const LEAN_UNMET = 'Off in lean mode: Settings → General → Lean mode.
 /**
  * Lean mode is on and the skill names a tool it doesn't offer
  * (`metadata.haruspex-tools`), such as `write-song`'s `generate_music`. A
- * skill that names none is left in: nothing says it can't run.
+ * skill that names none is left in: nothing says it can't run. Core leaves the
+ * same ones out of a turn (`TurnSkills` in its `tools/turn_skills.rs`).
  */
 export function leanBlocks(tools: readonly string[]): boolean {
 	const s = getSettings();

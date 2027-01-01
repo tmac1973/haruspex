@@ -811,6 +811,7 @@ impl CodeTurnService {
             user_skills: &scope.paths.skills(),
             workdir: Some(&repo_path),
             in_project: true,
+            saves_in_project: !req.read_only,
             db: &self.core.db,
             user: &scope.db,
             tier: descriptor.capability_tier,

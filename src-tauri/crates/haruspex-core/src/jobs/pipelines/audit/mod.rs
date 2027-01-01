@@ -276,6 +276,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         workdir: ctx.workdir.as_ref().map(|p| p.display().to_string()),
         deferred_families: ctx.core.tools.deferred_families().into_iter().collect(),
         defer: None,
+        lean_section: None,
         skills_section: None,
         custom_instructions: None,
     });

@@ -5,6 +5,10 @@
  * costs prompt time and context room and a long list makes the model pick
  * badly.
  *
+ * `haruspex-core` holds the turn to the same lists (its `tools/lean.rs`); the
+ * ones here are for the tools this window hosts for it, and for which skills
+ * Settings greys out. `check-constants.mjs` compares the two.
+ *
  * Only constants live here, so the registry can import it without the cycle a
  * tool module would make (tool modules register through the registry).
  */

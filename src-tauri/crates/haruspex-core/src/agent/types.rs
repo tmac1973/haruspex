@@ -425,6 +425,10 @@ pub struct AgentTurnConfig {
     /// model loads them (`agent::deferred::turn_defers_tools`). `None`: the
     /// small-lean tier does.
     pub defer_tools: Option<bool>,
+    /// Lean mode, for a Chat turn with its user at it: the turn has the lean
+    /// tools and no others (`tools::lean`). `None`: lean mode is off, or the
+    /// turn isn't held to it.
+    pub lean: Option<crate::tools::lean::LeanMode>,
     /// The registry's tools the user has switched off in Settings
     /// (`tools::settings_gates`). A tool the turn's window hosts under one of
     /// these names is not covered: that window applied the same settings when
@@ -542,6 +546,7 @@ impl AgentTurnConfig {
             max_cost_usd: None,
             cap_prompts: None,
             defer_tools: None,
+            lean: None,
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
             steering: SteeringQueue::new(),
@@ -560,12 +565,24 @@ impl AgentTurnConfig {
         self.scope.as_ref().and_then(|s| s.user_id())
     }
 
-    /// True if `tool_name` is allowed by `denied_tools`, `mcp_allowlist` and `tool_allowlist`.
+    /// Whether lean mode lets the turn have `tool_name`. A file tool also
+    /// needs a working folder, and a picture a model that can see it: each
+    /// schema the model can't use costs a slow machine time.
+    fn lean_allows(&self, tool_name: &str) -> bool {
+        self.lean.is_none_or(|lean| {
+            lean.offers(tool_name)
+                && (self.workdir.is_some() || !tool_name.starts_with("fs_"))
+                && (self.descriptor.vision || tool_name != "fs_read_image")
+        })
+    }
+
+    /// True if `tool_name` is allowed by lean mode, `denied_tools`, `mcp_allowlist` and
+    /// `tool_allowlist`.
     pub fn is_tool_permitted(&self, tool_name: &str) -> bool {
         if tool_name == crate::tools::deploy::DEPLOY_PUSH && !self.deploy_push {
             return false;
         }
-        if self.denied_tools.contains(tool_name) {
+        if self.denied_tools.contains(tool_name) || !self.lean_allows(tool_name) {
             return false;
         }
         if tool_name.starts_with("mcp__") {

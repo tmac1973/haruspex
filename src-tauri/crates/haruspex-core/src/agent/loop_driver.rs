@@ -419,7 +419,7 @@ pub async fn run_agent_loop(
     let lean = runtime
         .db
         .as_deref()
-        .is_some_and(crate::agent::deferred::lean_mode);
+        .is_some_and(|db| crate::tools::lean::LeanMode::of(db).is_some());
 
     let exec_ctx = ToolExecContext {
         descriptor: Some(config.descriptor.clone()),
