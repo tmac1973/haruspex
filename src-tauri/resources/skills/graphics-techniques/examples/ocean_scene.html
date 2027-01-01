@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ocean</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+</style>
+<!-- Point this at your copy of three.js (r188 or newer). -->
+<script type="importmap">
+  { "imports": { "three": "./node_modules/three/build/three.module.js" } }
+</script>
+<script type="module">
+  // A complete ocean scene. Needs ocean.js beside it.
+  import * as THREE from 'three';
+  import { Ocean } from './ocean.js';
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  document.body.append(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 20000); // the horizon is far away
+
+  // The direction towards the sun. Lower is warmer: 5 to 12 degrees is evening.
+  const height = THREE.MathUtils.degToRad(12), side = THREE.MathUtils.degToRad(25);
+  const towardsSun = new THREE.Vector3(Math.sin(side) * Math.cos(height), Math.sin(height), -Math.cos(side) * Math.cos(height));
+  const sun = new THREE.DirectionalLight(0xffd9b0, 3);
+  sun.position.copy(towardsSun).multiplyScalar(100);
+  scene.add(sun, new THREE.HemisphereLight(0xbfd0e6, 0x23323c, 1.5)); // or the side you see is black
+
+  const ocean = new Ocean(renderer, { windSpeed: 12 }); // metres per second: 5 calm, 12 fresh, 22 storm
+  ocean.setSun(towardsSun);
+  scene.add(ocean.mesh, ocean.sky);
+
+  const buoy = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.7, 1.6, 24), new THREE.MeshStandardMaterial({ color: 0xcc2010, roughness: 0.5 }));
+  hull.position.y = 0.4;
+  buoy.add(hull);
+  buoy.position.set(3, 0, -12);
+  scene.add(buoy);
+
+  // Puts a thing on the water and tilts it with the waves. Its length is along z.
+  const ahead = new THREE.Vector3(), across = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Quaternion(), basis = new THREE.Matrix4();
+  function floatOnSea(thing, length, width, delta, heading = 0) {
+    const { x, z } = thing.position, s = Math.sin(heading), c = Math.cos(heading), l = length / 2, w = width / 2;
+    const front = ocean.heightAt(x + s * l, z + c * l), back = ocean.heightAt(x - s * l, z - c * l);
+    const right = ocean.heightAt(x + c * w, z - s * w), left = ocean.heightAt(x - c * w, z + s * w);
+    ahead.set(s * length, front - back, c * length).normalize();
+    across.set(c * width, right - left, -s * width).normalize();
+    up.crossVectors(ahead, across).normalize();
+    across.crossVectors(up, ahead);
+    target.setFromRotationMatrix(basis.makeBasis(across, up, ahead));
+    const follow = 1 - Math.exp(-4 * delta); // heavier things follow more slowly
+    thing.position.y += ((front + back + right + left) / 4 - thing.position.y) * follow;
+    thing.quaternion.slerp(target, follow);
+  }
+
+  function resize() {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const timer = new THREE.Timer();
+  renderer.setAnimationLoop((now) => {
+    timer.update(now);
+    camera.position.set(0, 5, 0);
+    camera.lookAt(4, 1, -25);
+    ocean.update(timer.getElapsed(), camera); // before the render
+    floatOnSea(buoy, 1.4, 1.4, timer.getDelta());
+    renderer.render(scene, camera);
+  });
+</script>

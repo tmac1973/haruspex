@@ -23,6 +23,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::sync_util::LockExt;
+use crate::tools::native::skill_copy::{files_of, COPY_SKILL_FILES_TOOL};
 
 /// The text a file may have and still be shown in a diff card.
 const MAX_DIFF_TEXT_BYTES: u64 = 1024 * 1024;
@@ -195,6 +196,10 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
             }
         }
         "draw_texture" => match crate::tools::native::draw_texture::files_of(args) {
+            files if files.is_empty() => Writes::Nothing,
+            files => Writes::Files(files),
+        },
+        COPY_SKILL_FILES_TOOL => match files_of(args) {
             files if files.is_empty() => Writes::Nothing,
             files => Writes::Files(files),
         },
@@ -508,6 +513,13 @@ mod tests {
         assert_eq!(
             writes_of("fs_move", &json!({ "from": "a.txt", "to": "b.txt" })),
             Writes::Files(vec!["a.txt".into(), "b.txt".into()])
+        );
+        assert_eq!(
+            writes_of(
+                "copy_skill_files",
+                &json!({ "skill": "s", "files": ["examples/a.js", "b.js"], "to": "src" })
+            ),
+            Writes::Files(vec!["src/a.js".into(), "src/b.js".into()])
         );
         assert_eq!(
             writes_of("run_command", &json!({ "command": "cargo build" })),

@@ -32,9 +32,10 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  * final check, which passes `verdict: true` (`check3dVerdict`). One in the
  * background outlives the turn, and runs them as the app's own.
  *
- * Nor are `draw_texture`, `make_asset` and `todo_write`: only Rust has them
- * (`tools/native/draw_texture/`, `host_tools/media/make_asset.rs`,
- * `tools/native/todo.rs`), and they need no window.
+ * Nor are `draw_texture`, `make_asset`, `todo_write` and `copy_skill_files`:
+ * only Rust has them (`tools/native/draw_texture/`,
+ * `host_tools/media/make_asset.rs`, `tools/native/todo.rs`,
+ * `tools/native/skill_copy.rs`), and they need no window.
  */
 export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ocean</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<canvas></canvas>
+<script type="module">
+  // A complete ocean scene in plain WebGL2. Needs ocean_webgl2.js and webgl2.js beside it.
+  import { Shape, World, add, cross, mat4, normalize, rgb } from './webgl2.js';
+  import { Ocean } from './ocean_webgl2.js';
+
+  const world = new World(document.querySelector('canvas'), { shadowArea: 4 });
+  Object.assign(world.camera, { position: [0, 5, 0], target: [4, 1, -25], fov: 60, far: 20000 }); // the horizon is far away
+
+  // The direction towards the sun. Lower is warmer: 5 to 12 degrees is evening.
+  const height = (12 * Math.PI) / 180, side = (25 * Math.PI) / 180;
+  world.sun = { towards: [Math.sin(side) * Math.cos(height), Math.sin(height), -Math.cos(side) * Math.cos(height)], color: [3, 2.1, 1.3] };
+
+  const ocean = new Ocean(world, { windSpeed: 12 }); // metres per second: 5 calm, 12 fresh, 22 storm
+  ocean.setSun(world.sun.towards);
+
+  const buoy = { at: [3, 0, -12], up: [0, 1, 0], mesh: world.add(new Shape().cylinder(0.25, 0.7, 1.6, [0, 0.4, 0], rgb(0xcc2010), 24)) };
+  world.shadowCentre = buoy.at;
+
+  // Puts a thing on the water and tilts it with the waves. Its length is along its own z.
+  function floatOnSea(thing, length, width, delta, heading = 0) {
+    const [x, , z] = thing.at, s = Math.sin(heading), c = Math.cos(heading), l = length / 2, w = width / 2;
+    const front = ocean.heightAt(x + s * l, z + c * l), back = ocean.heightAt(x - s * l, z - c * l);
+    const right = ocean.heightAt(x + c * w, z - s * w), left = ocean.heightAt(x - c * w, z + s * w);
+    const follow = 1 - Math.exp(-4 * delta); // heavier things follow more slowly
+    thing.at[1] += ((front + back + right + left) / 4 - thing.at[1]) * follow;
+    const up = normalize(cross([s * length, front - back, c * length], [c * width, right - left, -s * width]));
+    thing.up = normalize(add(thing.up, add(up, thing.up, -1), follow));
+    const across = normalize(cross(thing.up, [s, 0, c]));
+    thing.mesh.model = mat4.place(thing.at, across, thing.up, cross(across, thing.up));
+  }
+
+  let last = 0;
+  requestAnimationFrame(function frame(now) {
+    const time = now / 1000, delta = Math.min(time - last, 0.1);
+    last = time;
+    ocean.update(time);
+    floatOnSea(buoy, 1.4, 1.4, delta);
+    world.shadows();
+    world.render(null, (matrices) => ocean.draw(matrices)); // the sky and the sea first, then the things in it
+    requestAnimationFrame(frame);
+  });
+</script>

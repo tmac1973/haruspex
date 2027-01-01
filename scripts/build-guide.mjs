@@ -75,7 +75,10 @@ export const GROUPS = [
 			'shell'
 		]
 	},
-	{ title: 'Skills', pages: ['skills', 'write-skills', 'media-skills', 'video-skills'] },
+	{
+		title: 'Skills',
+		pages: ['skills', 'write-skills', 'graphics-skill', 'media-skills', 'video-skills']
+	},
 	{
 		title: 'Jobs and backups',
 		pages: [

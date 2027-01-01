@@ -238,7 +238,7 @@ fn user_skills(ctx: &ToolExecContext) -> Option<PathBuf> {
     ctx.user_paths.as_ref().map(crate::scope::UserPaths::skills)
 }
 
-fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
+pub(super) fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
     let valid = validate_skill_name(name).ok()?;
     let user = user_skills(ctx);
     list_skill_catalog(
@@ -250,6 +250,60 @@ fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
     .into_iter()
     .find(|entry| entry.name == valid)
     .map(|entry| entry.dir)
+}
+
+/// The most files a loaded skill names.
+pub(super) const MAX_LISTED_FILES: usize = 100;
+
+/// The files under `dir`, `/`-separated and sorted, other than its `SKILL.md`
+/// and hidden ones.
+pub(super) fn other_files(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if name.starts_with('.') || name == "node_modules" || name == "__pycache__" {
+                continue;
+            }
+            let rel = format!("{prefix}{name}");
+            if kind.is_dir() {
+                if depth < 4 {
+                    walk(&entry.path(), &format!("{rel}/"), depth + 1, out);
+                }
+            } else if rel != "SKILL.md" && entry.path().is_file() {
+                out.push(rel);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, "", 1, &mut files);
+    files.sort();
+    files
+}
+
+/// Where a loaded skill's other files are, so the model can read the one its
+/// instructions name, or copy it whole instead of writing it out again.
+/// Empty for a skill that is only its `SKILL.md`.
+fn other_files_note(dir: &Path) -> String {
+    let files = other_files(dir);
+    if files.is_empty() {
+        return String::new();
+    }
+    let more = match files.len().saturating_sub(MAX_LISTED_FILES) {
+        0 => String::new(),
+        n => format!("\n- and {n} more"),
+    };
+    format!(
+        "\n\n---\nThis skill's folder is `{}`. Its other files (`read_skill_file` reads one; \
+         `copy_skill_files`, in a turn that has it, puts them into the project):\n- {}{more}\n",
+        dir.display(),
+        files[..files.len().min(MAX_LISTED_FILES)].join("\n- ")
+    )
 }
 
 #[derive(Default)]
@@ -295,7 +349,7 @@ impl NativeTool for LoadSkillTool {
             return ToolOutput::err(format!("Error: skill '{name}' not found"));
         };
         match std::fs::read_to_string(dir.join("SKILL.md")) {
-            Ok(body) => ToolOutput::ok(body),
+            Ok(body) => ToolOutput::ok(body + &other_files_note(&dir)),
             Err(e) => ToolOutput::err(format!("Error reading skill '{name}': {e}")),
         }
     }
@@ -836,5 +890,32 @@ mod tests {
             .execute(load("weather"), &turn(&db, None))
             .await;
         assert!(nobody.is_error);
+    }
+
+    #[tokio::test]
+    async fn a_loaded_skill_names_its_folder_and_other_files() {
+        let (_tmp, data, _repo, db) = fixture();
+        let dir = data.join("skills").join("weather");
+        let ctx = turn(&db, Some(&data));
+        let load = || LoadSkillTool.execute(json!({ "name": "weather" }), &ctx);
+
+        let alone = load().await.content;
+        assert!(alone.ends_with("Steps.\n"), "{alone}");
+
+        std::fs::create_dir_all(dir.join("examples/.cache")).unwrap();
+        for file in [
+            "rain.md",
+            "examples/b.js",
+            "examples/a.js",
+            "examples/.cache/x",
+        ] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        let with_files = load().await.content;
+        assert!(with_files.contains(&dir.display().to_string()));
+        assert!(
+            with_files.ends_with("\n- examples/a.js\n- examples/b.js\n- rain.md\n"),
+            "{with_files}"
+        );
     }
 }

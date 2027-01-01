@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cloth</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<canvas></canvas>
+<script type="module">
+  // A complete cloth scene in plain WebGL2. Needs cloth_webgl2.js and webgl2.js beside it.
+  import { Shape, World, rgb } from './webgl2.js';
+  import { Cloth } from './cloth_webgl2.js';
+
+  const world = new World(document.querySelector('canvas'), { shadowArea: 5 });
+  Object.assign(world.camera, { position: [0.5, 2.2, 7.5], target: [0, 1.5, 0], fov: 50 });
+  world.sun.towards = [4, 7, 5];
+
+  // Everything that stands still is one Shape. Each call adds to it.
+  const centre = [1.6, 0.8, 0];
+  world.add(new Shape()
+    .floor(60, rgb(0x737f6b))
+    .cylinder(0.04, 0.04, 3.4, [-3.04, 1.7, 0], rgb(0x999a9e))
+    .sphere(0.49, centre, rgb(0xd9b24c), 48)); // a little smaller than the sphere the cloth meets
+
+  // A flag: pinned along its left edge.
+  const flag = new Cloth(world, { width: 2.4, height: 1.6, cols: 60, rows: 40, color: rgb(0xb3262a) });
+  flag.place((u, v) => [-3 + u * 2.4, 3.3 - v * 1.6, 0]);
+  for (let row = 0; row < flag.rows; row++) flag.pin(row * flag.cols);
+
+  // A sheet that falls on a ball. To hang a cloth from its top edge instead, pin
+  // particles 0, 4, 8 and so on up to cols, and let `place` go down with v.
+  const sheet = new Cloth(world, { width: 2, height: 2, cols: 48, rows: 48, selfCollision: true, color: rgb(0x2f5f9f) });
+  sheet.place((u, v) => [centre[0] + (u - 0.5) * 2, 2, centre[2] + (v - 0.5) * 2]);
+
+  let last = 0;
+  requestAnimationFrame(function frame(now) {
+    const time = now / 1000, delta = Math.min(time - last, 0.1);
+    last = time;
+    const gust = 1 + 0.35 * Math.sin(time * 1.3) + 0.2 * Math.sin(time * 3.1);
+    flag.update(delta, { wind: [9 * gust, 0, 2 * gust] });
+    sheet.update(delta, { spheres: [{ center: centre, radius: 0.5 }], floor: 0 });
+    world.shadows();
+    world.render();
+    requestAnimationFrame(frame);
+  });
+</script>

@@ -15,6 +15,10 @@ The model can only change skills in your own folder or a trusted repo. To change
 
 When a skill uses the picture, music, video or video generation tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
 
+## Keep other files with a skill
+
+A skill's folder can hold more than its `SKILL.md`: longer notes, a template, a script, example code. When the skill loads, the model sees the list and reads a file when the instructions point at it, so name them there. In a turn that may write files, it can also copy them into the working folder unchanged, without asking you. It replaces a file of yours that differs only when told to, and in Chat it asks you first.
+
 ## Make your own version of a skill
 
 A skill can build on another one. Its own instructions then list only what you do differently, and the other skill's steps load ahead of them each time it runs. When the shipped skill is updated, your version gets the update too.
