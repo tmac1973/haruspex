@@ -41,7 +41,10 @@
 		error = null;
 		try {
 			const file = await read(path);
-			openRemoteFile({ root: session.root, peer: session.peer, readFile: async () => file }, path);
+			await openRemoteFile(
+				{ root: session.root, peer: session.peer, readFile: async () => file },
+				path
+			);
 		} catch (e) {
 			console.warn('Session files: not shown', e);
 			error = `${basename(path)} can't be shown here. Download it instead.`;

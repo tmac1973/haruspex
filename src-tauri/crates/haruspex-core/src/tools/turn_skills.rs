@@ -15,6 +15,7 @@ use crate::settings::{get_section_value, section_for_app_key};
 use crate::skills::catalog::{self, SkillNeed, SkillSource};
 use crate::skills::content;
 use crate::skills::discover::{self, Found, Root};
+use crate::skills::links;
 use crate::sync_util::LockExt;
 use crate::tools::lean::LeanMode;
 use crate::tools::settings_gates::{enabled_entries, families_switched_off};
@@ -85,10 +86,24 @@ fn project_root(workdir: &Path) -> &Path {
         .unwrap_or(workdir)
 }
 
+/// Whether `user` is one of a server's users, with a file of their own: the
+/// server's account reads every user's files, so a repository of theirs
+/// counts only as far as its links stay in it (`skills::links`).
+pub fn one_of_many(db: Option<&InstanceDb>, user: Option<&UserDb>) -> bool {
+    matches!((db, user), (Some(db), Some(user)) if !user.same_file_as(db))
+}
+
+/// The folders Settings → Skills → Other skill folders names, as `user` has
+/// them.
+pub fn extra_dirs(db: &InstanceDb, user: &UserDb) -> Vec<String> {
+    SkillsConfig::load(Some(db), Some(user)).extra_dirs
+}
+
 /// The root of `workdir`'s project, when the user has said yes to its
 /// instructions. A cloned repository's `AGENTS.md` and skills are a
 /// stranger's text: until the user answers, and after a "no", no turn reads
-/// them.
+/// them. Nor does one of a server user's whose instructions lead out of it
+/// ([`one_of_many`]).
 pub fn trusted_project_root(
     db: Option<&InstanceDb>,
     user: Option<&UserDb>,
@@ -104,6 +119,12 @@ pub fn trusted_project_root(
         .get(&key)
         .is_some_and(|answer| answer.trusted)
         .then(|| root.to_path_buf())
+        .filter(|root| {
+            !one_of_many(db, user)
+                || [root.as_path(), workdir]
+                    .iter()
+                    .all(|dir| links::instructions_stay_in(root, dir))
+        })
 }
 
 /// The folders `user`'s skills are read from: a trusted project's too, for
@@ -545,6 +566,60 @@ pub(crate) mod tests {
             trusted(Path::new(r"\\wsl.localhost\Debian\home\tim\proj")),
             None
         );
+    }
+
+    #[test]
+    fn each_of_a_servers_users_trusts_a_repository_for_themselves() {
+        let f = Fixture::new("turn_skills_users");
+        let (ann, bob) = (UserDb::open_in_memory(), UserDb::open_in_memory());
+        let yes = json!({
+            "skills": { "trustedRepos": { f.repo.to_string_lossy(): { "trusted": true } } }
+        });
+        crate::settings::personal::put_personal_keys(
+            &f.db,
+            &ann,
+            crate::settings::SettingsSection::Code,
+            &yes,
+        )
+        .unwrap();
+        let trusted = |user: &UserDb| trusted_project_root(Some(&f.db), Some(user), &f.repo);
+        assert_eq!(trusted(&ann), Some(f.repo.clone()));
+        assert_eq!(trusted(&bob), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_users_repository_counts_only_while_it_stays_in_itself() {
+        let f = Fixture::new("turn_skills_links");
+        let theirs = f.base.join("theirs");
+        write_skill(&theirs, "secret", "", "Another user's.");
+        f.trust(true);
+        let ann = UserDb::open_in_memory();
+        crate::settings::personal::put_personal_keys(
+            &f.db,
+            &ann,
+            crate::settings::SettingsSection::Code,
+            &get_section_value(&f.db, crate::settings::SettingsSection::Code)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        let sub = f.repo.join("app");
+        std::fs::create_dir(&sub).unwrap();
+        let of_ann = |dir: &Path| trusted_project_root(Some(&f.db), Some(&ann), dir).is_some();
+        let on_desktop = |dir: &Path| {
+            let user = f.db.user();
+            trusted_project_root(Some(&f.db), Some(&user), dir).is_some()
+        };
+        assert!(of_ann(&f.repo) && of_ann(&sub));
+        let link = |to: &Path, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+        link(&theirs.join("secret/SKILL.md"), sub.join("AGENTS.md"));
+        assert!(of_ann(&f.repo) && !of_ann(&sub));
+        std::fs::create_dir(f.repo.join(".agents")).unwrap();
+        link(&theirs, f.repo.join(".agents/skills"));
+        assert!(!of_ann(&f.repo));
+        // The desktop's files are one person's.
+        assert!(on_desktop(&f.repo) && on_desktop(&sub));
     }
 
     #[test]

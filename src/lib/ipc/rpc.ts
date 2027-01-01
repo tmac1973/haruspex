@@ -7,6 +7,7 @@ import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/tra
 import type { AccountIdArgs } from '#lib/ipc/gen/AccountIdArgs.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { ActiveModelPathArgs } from '#lib/ipc/gen/ActiveModelPathArgs.ts';
+import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
 import type { AppToolchestProbe } from '#lib/ipc/gen/AppToolchestProbe.ts';
 import type { AppToolchestProbeArgs } from '#lib/ipc/gen/AppToolchestProbeArgs.ts';
 import type { AppToolchestStatus } from '#lib/ipc/gen/AppToolchestStatus.ts';
@@ -223,6 +224,7 @@ import type { PreviewConsole } from '#lib/ipc/gen/PreviewConsole.ts';
 import type { PreviewFrameArgs } from '#lib/ipc/gen/PreviewFrameArgs.ts';
 import type { PreviewSessionArgs } from '#lib/ipc/gen/PreviewSessionArgs.ts';
 import type { PreviewShot } from '#lib/ipc/gen/PreviewShot.ts';
+import type { ProjectInstructions } from '#lib/ipc/gen/ProjectInstructions.ts';
 import type { PtySessionArgs } from '#lib/ipc/gen/PtySessionArgs.ts';
 import type { PtzCalibration } from '#lib/ipc/gen/PtzCalibration.ts';
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
@@ -257,7 +259,10 @@ import type { SkillNameArgs } from '#lib/ipc/gen/SkillNameArgs.ts';
 import type { SkillReadArgs } from '#lib/ipc/gen/SkillReadArgs.ts';
 import type { SkillRestoreArgs } from '#lib/ipc/gen/SkillRestoreArgs.ts';
 import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
+import type { SkillsAgentsMdArgs } from '#lib/ipc/gen/SkillsAgentsMdArgs.ts';
 import type { SkillsListArgs } from '#lib/ipc/gen/SkillsListArgs.ts';
+import type { SkillsProjectInfoArgs } from '#lib/ipc/gen/SkillsProjectInfoArgs.ts';
+import type { SkillsProjectRootArgs } from '#lib/ipc/gen/SkillsProjectRootArgs.ts';
 import type { SpeechToTextReadyArgs } from '#lib/ipc/gen/SpeechToTextReadyArgs.ts';
 import type { SpeechToTextTranscribeArgs } from '#lib/ipc/gen/SpeechToTextTranscribeArgs.ts';
 import type { StartServerArgs } from '#lib/ipc/gen/StartServerArgs.ts';
@@ -1034,8 +1039,17 @@ export const rpc = {
 	skill_restore_shipped(args: SkillRestoreArgs): Promise<void> {
 		return callRpc<void>(IPC.skill_restore_shipped, { ...args });
 	},
+	skills_agents_md(args: SkillsAgentsMdArgs): Promise<AgentsMd | null> {
+		return callRpc<AgentsMd | null>(IPC.skills_agents_md, { ...args });
+	},
 	skills_list(args: SkillsListArgs): Promise<Array<SkillSummary>> {
 		return callRpc<Array<SkillSummary>>(IPC.skills_list, { ...args });
+	},
+	skills_project_info(args: SkillsProjectInfoArgs): Promise<ProjectInstructions> {
+		return callRpc<ProjectInstructions>(IPC.skills_project_info, { ...args });
+	},
+	skills_project_root(args: SkillsProjectRootArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.skills_project_root, { ...args });
 	},
 	skills_shipped(): Promise<Array<ShippedSkill>> {
 		return callRpc<Array<ShippedSkill>>(IPC.skills_shipped);

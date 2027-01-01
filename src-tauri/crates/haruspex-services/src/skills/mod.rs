@@ -1,6 +1,9 @@
 //! The skills Haruspex ships (`shipped`), seeded into the data folder's
-//! `skills/` at start. Reading skills is core's (`haruspex_core::skills`).
+//! `skills/` at start, and what a repo would bring to a turn (`project`,
+//! `agents_md`). Reading skills is core's (`haruspex_core::skills`).
 
+pub mod agents_md;
+pub mod project;
 pub mod shipped;
 
 pub use haruspex_core::skills::{catalog, discover, parse};

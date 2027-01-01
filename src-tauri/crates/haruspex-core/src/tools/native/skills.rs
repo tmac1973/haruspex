@@ -10,11 +10,12 @@ use serde_json::{json, Value};
 use crate::skills::agents_md;
 use crate::skills::catalog::{SkillNeed, BUILTINS};
 use crate::skills::discover;
+use crate::skills::links;
 use crate::skills::write::{self, Destinations, SkillWriteRequest};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 use crate::tools::turn_skills::{
-    skill_roots, switched_on, trusted_project_root, LOAD_SKILL, READ_SKILL_FILE,
+    one_of_many, skill_roots, switched_on, trusted_project_root, LOAD_SKILL, READ_SKILL_FILE,
 };
 
 /// The folders the turn's user's skills are in, with those of the project at
@@ -417,6 +418,14 @@ async fn write_agents_md(ctx: &ToolExecContext, args: &Value) -> Result<String, 
         .workdir
         .as_deref()
         .ok_or("write_agents_md requires an active workspace folder")?;
+    // What is there now is shown to the user and the model, so it must be the
+    // project's own (`skills::links`).
+    if one_of_many(ctx.db.as_deref(), ctx.user_db.as_ref()) {
+        let root = agents_md::instructions_root(workdir);
+        if root.is_some_and(|root| !links::stays_in(&root, &root.join("AGENTS.md"))) {
+            return Err(unsaved("AGENTS.md links outside the project".into()));
+        }
+    }
     let draft = agents_md::draft(workdir).map_err(unsaved)?;
     let approved = approved_text(
         ctx,
@@ -751,5 +760,32 @@ mod tests {
             .execute(json!({ "content": long }), &ctx)
             .await;
         assert!(out.content.contains("shorten it"), "{}", out.content);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_user_is_not_shown_a_file_their_agents_md_links_to() {
+        let f = Fixture::new("native_agents_md_link");
+        std::fs::write(f.base.join("theirs.md"), "another user's").unwrap();
+        std::os::unix::fs::symlink("../theirs.md", f.repo.join("AGENTS.md")).unwrap();
+        let (mut ctx, reviewer) = turn(&f, accepts);
+        let write = || WriteAgentsMdTool.execute(json!({ "content": "# Build" }), &ctx);
+        // On the desktop it is the user's own.
+        assert!(!write().await.is_error);
+        let shown = reviewer.shown.lock().unwrap().take().unwrap();
+        assert_eq!(shown["current"], "another user's");
+
+        std::fs::remove_file(f.repo.join("AGENTS.md")).unwrap();
+        std::os::unix::fs::symlink("../theirs.md", f.repo.join("AGENTS.md")).unwrap();
+        ctx.user_db = Some(crate::db::UserDb::open_in_memory());
+        let out = WriteAgentsMdTool
+            .execute(json!({ "content": "# Build" }), &ctx)
+            .await;
+        assert!(out.content.contains("links outside"), "{}", out.content);
+        assert!(reviewer.shown.lock().unwrap().is_none());
+        assert_eq!(
+            std::fs::read_to_string(f.base.join("theirs.md")).unwrap(),
+            "another user's"
+        );
     }
 }

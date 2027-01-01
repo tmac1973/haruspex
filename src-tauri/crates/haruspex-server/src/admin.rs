@@ -147,18 +147,18 @@ struct SetPasswordArgs {
 
 impl HostRpc for ServerHostRpc {
     fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
-        if COMMANDS.contains(&cmd) || crate::settings_rpc::COMMANDS.contains(&cmd) {
+        if COMMANDS.contains(&cmd) {
             return Some(HostRpcAccess::Admin);
         }
-        self.services.access(cmd)
+        crate::settings_rpc::access(cmd).or_else(|| self.services.access(cmd))
     }
 
     fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
-        self.services.folder_arg(cmd)
+        crate::settings_rpc::folder_arg(cmd).or_else(|| self.services.folder_arg(cmd))
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
-        if crate::settings_rpc::COMMANDS.contains(&cmd) {
+        if crate::settings_rpc::access(cmd).is_some() {
             let settings = self.settings.clone();
             let cmd = cmd.to_string();
             return Box::pin(async move { settings.call(&cmd, args, caller).await });

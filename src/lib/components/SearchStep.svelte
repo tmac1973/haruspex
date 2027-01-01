@@ -6,6 +6,8 @@
 	export interface PathLinks {
 		link: (path: string) => string | null;
 		open: (relPath: string) => void;
+		/** `open` shows text alone: a file of a folder that is on another computer. */
+		textOnly?: boolean;
 	}
 </script>
 
@@ -26,7 +28,7 @@
 	import MemoryRecallStep from '#lib/components/MemoryRecallStep.svelte';
 	import { MEMORY_RECALL_STEP } from '#lib/agent/memory/stepName.ts';
 	import { splitGrepLine } from '#lib/code/paths.ts';
-	import { check3dFile } from '3d_model_checker_core/three/output';
+	import { check3dFile, MODULE_FILE } from '3d_model_checker_core/three/output';
 	import { stepImageSrc } from '#lib/code/stepImages.ts';
 
 	hljs.registerLanguage('python', python);
@@ -60,13 +62,21 @@
 	/** Steps whose `path` argument names one file. */
 	const FILE_TOOLS = new Set(['fs_read_text', 'fs_write_text', 'fs_edit_text']);
 
+	/**
+	 * check_3d links the model it wrote or checked, not the module it ran.
+	 * Where only text opens, it links the module, and a model by itself not.
+	 */
+	function check3dLink(args: SearchStep['args'], { textOnly }: PathLinks): unknown {
+		if (!textOnly) return check3dFile(args);
+		return MODULE_FILE.test(String(args?.path ?? '').trim()) ? args?.path : null;
+	}
+
 	/** The step's file, relative to the folder, when it can be a link. */
 	function stepFile(step: SearchStep): string | null {
 		if (!pathLinks) return null;
-		// check_3d links the model it wrote or checked, not the module it ran.
 		const path =
 			step.toolName === 'check_3d'
-				? check3dFile(step.args)
+				? check3dLink(step.args, pathLinks)
 				: FILE_TOOLS.has(step.toolName)
 					? step.args?.path
 					: null;

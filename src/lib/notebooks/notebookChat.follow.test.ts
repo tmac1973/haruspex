@@ -4,7 +4,10 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { openBrowserPage, type BrowserPage } from '#lib/testing/browserPage.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 import { initDb } from '#lib/stores/db.ts';
+import { cancelUserQuestion, getPendingQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import {
+	anyNotebookChatBusy,
+	followRunningNotebooks,
 	getNotebookChat,
 	loadNotebookChat,
 	resolveNotebookCheckpoint,
@@ -53,6 +56,8 @@ beforeEach(async () => {
 			return 1;
 		},
 		chat_turn_live: () => live,
+		chat_turns_active: () =>
+			live ? [session(), 'some-chat'].map((c) => ({ conversationId: c, turnId: 't1' })) : [],
 		chat_turn_running: () => live !== null,
 		chat_cancel_turn: () => true,
 		core_interaction_reply: () => true
@@ -98,6 +103,28 @@ describe('a notebook turn that runs when its chat is opened', () => {
 				{ requestId: `limit-${id}`, ok: true, payload: { action: 'continue' } }
 			])
 		);
+	});
+
+	it('asks at its step limit in a page that never opened the notebook', async () => {
+		await followRunningNotebooks();
+		expect(anyNotebookChatBusy()).toBe(false);
+		running(checkpoint());
+		tell(checkpoint());
+		await vi.waitFor(() => expect(getNotebookChat(id).checkpoint?.kind).toBe('step_limit'));
+	});
+
+	it('marks the tab and asks its question in a page that has just loaded', async () => {
+		running(word('First '), {
+			type: 'promptRequest',
+			prompt_id: `ask-${id}`,
+			kind: 'ask_user',
+			payload: { session_id: session(), question: 'Museum or park?', options: ['Museum', 'Park'] }
+		});
+		await followRunningNotebooks();
+		await vi.waitFor(() => expect(getPendingQuestion()?.question).toBe('Museum or park?'));
+		expect(anyNotebookChatBusy()).toBe(true);
+		expect(page.callsOf('chat_turn_live')).not.toContainEqual({ conversationId: 'some-chat' });
+		cancelUserQuestion();
 	});
 
 	it('stops from here, and keeps what it had written', async () => {

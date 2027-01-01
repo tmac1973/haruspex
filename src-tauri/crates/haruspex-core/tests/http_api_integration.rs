@@ -1681,9 +1681,15 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
     );
     let role: Value = ok.json().await.unwrap();
     assert_eq!(role["user_id"], "ann-id");
+    assert_eq!(
+        role["window"], true,
+        "the desktop's page follows its window"
+    );
     let cookie = cookie_pair(&set);
 
-    // Each page load sets the cookie for another 30 days.
+    // Each page load sets the cookie for another 30 days. A server with no
+    // window says so.
+    auth.set_settings_administers(true);
     let again = client
         .get(format!("{api_url}/api/v1/session"))
         .header("Cookie", &cookie)
@@ -1695,6 +1701,8 @@ async fn a_user_signs_in_with_a_password_for_thirty_days_and_out_again() {
     assert!(set_cookie(&again, "__Host-haruspex_session")
         .unwrap()
         .contains("Max-Age=2592000"));
+    let role: Value = again.json().await.unwrap();
+    assert_eq!(role["window"], false);
 
     // Signing out ends the sign-in on the server, not only in the browser.
     let out = client

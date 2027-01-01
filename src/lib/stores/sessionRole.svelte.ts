@@ -43,6 +43,8 @@ export type SessionRoleState =
 			 * deploy to App Toolchest.
 			 */
 			mayDeploy: boolean;
+			/** A desktop window runs behind this API: false on haruspex-server. */
+			hasWindow: boolean;
 	  }
 	| {
 			status: 'guest';
@@ -62,7 +64,8 @@ const WINDOW_ROLE: SessionRoleState = {
 	deviceId: null,
 	userId: null,
 	shell: 'own',
-	mayDeploy: false
+	mayDeploy: false,
+	hasWindow: true
 };
 
 let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
@@ -133,6 +136,11 @@ export function isPermittedDeployer(): boolean {
 	return roleState.status === 'owner' && roleState.mayDeploy;
 }
 
+/** Whether a desktop window runs behind this page, with questions of its own. */
+export function hasDesktopWindow(): boolean {
+	return roleState.status === 'owner' && roleState.hasWindow;
+}
+
 const TERMINAL_ACCESS: readonly TerminalAccess[] = ['own', 'sandboxed', 'host_account', 'off'];
 
 /** An unauthenticated state that keeps whether the server signs in with a password. */
@@ -155,7 +163,9 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 			shell: TERMINAL_ACCESS.includes(data.shell as TerminalAccess)
 				? (data.shell as TerminalAccess)
 				: 'own',
-			mayDeploy: data.may_deploy === true
+			mayDeploy: data.may_deploy === true,
+			// An older server says nothing: asking it finds out.
+			hasWindow: data.window !== false
 		};
 	}
 	if (data.role === 'guest' && typeof data.conversation_id === 'string') {

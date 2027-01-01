@@ -128,7 +128,7 @@
 	/** `path:line` in answers links to the editor, for files in the folder. */
 	/** Another computer's files open read-only, through it. */
 	const openRemote = $derived(
-		session.readFile ? (rel: string) => openRemoteFile(session, rel) : undefined
+		session.readFile ? (rel: string) => void openRemoteFile(session, rel) : undefined
 	);
 	const linkFiles = $derived(session.capabilities.openInEditor || !!session.readFile);
 	/** Pages open in the preview window while the session offers Web preview. */
@@ -161,7 +161,7 @@
 		const target = codePathFromClick(event);
 		if (!target) return;
 		if (session.readFile)
-			openRemoteFile(session, relativeToRoot(session.root, target.path) ?? target.path);
+			void openRemoteFile(session, relativeToRoot(session.root, target.path) ?? target.path);
 		else if (session.capabilities.openInEditor)
 			openFileFromClick(session.root, target.path, session.wslDistro, target.line);
 	}

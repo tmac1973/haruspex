@@ -76,6 +76,9 @@ interface ChatState {
 	aloud: boolean;
 }
 
+/** A notebook's chat is the conversation with this and the notebook's id. */
+const CHAT_PREFIX = 'notebook-';
+
 const chats = $state<Record<string, ChatState>>({});
 // Non-reactive per-notebook checkpoint gates (kept outside `$state` proxy).
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -208,7 +211,7 @@ export async function steerNotebookChat(
 	// makes this the next message with any other that still waits.
 	await rpc
 		.chat_steer_turn({
-			conversationId: `notebook-${notebookId}`,
+			conversationId: `${CHAT_PREFIX}${notebookId}`,
 			message: text,
 			...(interrupts ? { interrupts } : {})
 		})
@@ -242,7 +245,7 @@ async function runCoreTurn(
 	send: Parameters<typeof rpc.notebook_chat_send>[0],
 	begin: (inCore: boolean) => void
 ): Promise<string> {
-	const conversationId = `notebook-${send.notebookId}`;
+	const conversationId = `${CHAT_PREFIX}${send.notebookId}`;
 	let turnId = '';
 	const answer = await awaitCoreTurn({
 		...turnView(s, conversationId),
@@ -327,6 +330,33 @@ async function followRunning(notebookId: string): Promise<void> {
 	}
 }
 
+/** The notebook whose chat this conversation is, or null. */
+const notebookOf = (conversationId: string): string | null =>
+	conversationId.startsWith(CHAT_PREFIX) ? conversationId.slice(CHAT_PREFIX.length) : null;
+
+/**
+ * Show the turns that already run in notebooks' chats, opened here or not, in
+ * a browser: a reloaded page gets the Notebooks tab's dot back, and the
+ * question a turn waits for.
+ */
+export async function followRunningNotebooks(): Promise<void> {
+	if (isTauriRuntime()) return;
+	watchRunning();
+	try {
+		await coreEventsOpen();
+		for (const { conversationId } of await rpc.chat_turns_active()) {
+			const id = notebookOf(conversationId);
+			if (id !== null) void comeTo(id);
+		}
+	} catch (e) {
+		console.warn('notebook chat: could not look for running turns:', errMessage(e));
+	}
+}
+
+/** Show the notebook's running turn, reading its chat first if it isn't here yet. */
+const comeTo = (notebookId: string): Promise<void> =>
+	chats[notebookId]?.loaded ? followRunning(notebookId) : loadNotebookChat(notebookId);
+
 let watching = false;
 
 /**
@@ -338,12 +368,10 @@ function watchRunning(): void {
 	watching = true;
 	registerCoreEventListener((event) => {
 		if (event.type !== 'promptRequest' || event.kind !== 'request_checkpoint') return;
-		const id = event.session_id.replace(/^notebook-/, '');
-		if (id !== event.session_id && chats[id]?.loaded && !chats[id].busy) void followRunning(id);
+		const id = notebookOf(event.session_id);
+		if (id !== null && !chats[id]?.busy) void comeTo(id);
 	});
-	registerResyncListener(() => {
-		for (const [id, s] of Object.entries(chats)) if (s.loaded) void followRunning(id);
-	});
+	registerResyncListener(() => void followRunningNotebooks());
 }
 
 /** Send a message in a notebook's chat and run the turn. False when it couldn't be sent. */

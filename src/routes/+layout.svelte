@@ -64,6 +64,7 @@
 	import { startCardWatch } from '#lib/home/cardWatch.svelte.ts';
 	import { notifyCorePrEvents, watchCorePrRows } from '#lib/code/prWatch.ts';
 	import { startNotebookIndexer } from '#lib/notebooks/indexer.svelte.ts';
+	import { followRunningNotebooks } from '#lib/notebooks/notebookChat.svelte.ts';
 	import { showRestoreOutcome } from '#lib/backup/restore.ts';
 	import NotebookPickerHost from '#lib/components/notebooks/NotebookPickerHost.svelte';
 	import RowMenuHost from '#lib/components/RowMenuHost.svelte';
@@ -108,6 +109,7 @@
 	import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
 	import {
 		getSessionRole,
+		hasDesktopWindow,
 		logoutRemoteSession,
 		resolveSessionRole,
 		sessionUserId
@@ -355,10 +357,11 @@
 			// switch to Local in Settings → Inference may start from here.
 			void initServerStore();
 			void initChatStore();
+			void followRunningNotebooks();
 			void loadJobs();
 			void loadHomeCards();
 			// The window's own questions for this page's turns ("File already exists"…).
-			startWindowPrompts();
+			if (hasDesktopWindow()) startWindowPrompts();
 		})();
 	});
 

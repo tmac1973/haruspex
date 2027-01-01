@@ -30,9 +30,8 @@ import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
 import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
 import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
-import { noteProjectSkill, trustApprovedAgentsMd } from '#lib/skills/project.ts';
+import { keepsRepoTrust, noteProjectSkill, trustApprovedAgentsMd } from '#lib/skills/project.ts';
 import { hostedTurnContext } from '#lib/delegates/hostedTools.ts';
-import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 type ApprovalReply = 'approved' | 'approvedForChat' | { denied: { reason: string } };
 
@@ -160,12 +159,12 @@ export async function routeCoreReviewEditor(
 /**
  * A project's instructions the user has just approved need no "Use this
  * repo's instructions?" on the next turn. `root` is the project, as core
- * found it; none for a skill of the user's own. Only the window records it:
- * which repos are trusted is set on this computer (`remote_policy.rs`).
+ * found it; none for a skill of the user's own. A page of the desktop records
+ * nothing: which repos are trusted is set on that computer (`keepsRepoTrust`).
  */
 async function trustWhatWasSaved(saved: Record<string, unknown>): Promise<void> {
 	const root = str(saved, 'root');
-	if (!root || !isTauriRuntime()) return;
+	if (!root || !keepsRepoTrust()) return;
 	if (str(saved, 'kind') === 'agentsMd') await trustApprovedAgentsMd(root);
 	else noteProjectSkill(root, str(saved, 'name'));
 }

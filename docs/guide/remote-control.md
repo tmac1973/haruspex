@@ -27,7 +27,7 @@ The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns
 - **These computers**: the computers you list, by name or IP address, connect without a token.
 - **My whole network**: any computer on your local network connects without a token. Only on one you trust.
 
-With either of the last two, open the address shown under **Open on your other computer** on that computer. Those computers can do everything a device can, except change settings: tick **Let them change settings** to allow that too (scripts only; see `remote-control-api`). Devices with a token work in every mode.
+With the last two, open the address under **Open on your other computer** there. They can do all a device can, except change settings: tick **Let them change settings** to allow that too (scripts only; see `remote-control-api`). Devices with a token work in every mode.
 
 Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (off for a new device, which then sees Settings without changing it; on haruspex-server, every setting). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
 
@@ -37,19 +37,19 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools and skills to save. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. A session can be open here and in Haruspex at once: each shows the other's turn as it runs, and can steer or stop it.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file, or the folder in its header to read and download its files. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name in a session to read the file, or the folder in its header to read or download any. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
 
 On a phone, arrows at the edges open the lists. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
 In lean mode (see `lean-mode`) the page shows Chat only.
 
-**Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists**. These, and a step limit, wait for you after a reload too.
+**Chat** shows your chats, newest first. Open one to read it or carry it on; its working folder, Python sandbox and memory work as usual, and this computer stays on its chat. Chats answer at once, and sending to one that's answering steers it (see `chat-conversations`); each is marked Writing, Waiting or New. You can stop, continue or retry a reply, edit one of your messages, and answer **Run this Python?**, **Remember this?**, **Take a screenshot?** and **File already exists**. These, a step limit and a notebook's question wait for you after a reload.
 
 ## Advanced
 
 - **Port**: 8788; guest chat shares it.
 - **Listen on all networks**: on, so other computers can reach it; **These computers** or **My whole network** turns it on. Off, only this computer (or a proxy on it) can use it, even with guest chat on.
-- **Link address**: the address other computers use to reach this one, if it isn't the one shown, such as a name from your router. Links use it, and the page accepts it.
+- **Link address**: the address other computers use to reach this one, if not the one shown, such as a name from your router. Links use it, and the page accepts it.
 - **Certificate**: its fingerprint, and **Copy certificate** for a script.
 
 ## Remote shell access
@@ -59,10 +59,11 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 ## What it doesn't do
 
 - Change who connects or what this computer runs: Remote control, accounts, custom MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
-- Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
+- Work outside a project folder, as in the home folder, a top-level one or Haruspex's data.
 - Start or fork a session in a new worktree.
-- Ask **Use this repo's instructions?**: answer that in Haruspex.
+- Ask **Use this repo's instructions?**: answer in Haruspex. A haruspex-server's page asks.
 - Open file pickers: folder pickers browse this computer's folders; files upload or download.
+- Move a shell to its own window.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
 
 ## Security notes

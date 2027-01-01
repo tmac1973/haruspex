@@ -11,6 +11,7 @@ pub mod agents_md;
 pub mod catalog;
 pub mod content;
 pub mod discover;
+pub mod links;
 pub mod parse;
 pub mod write;
 

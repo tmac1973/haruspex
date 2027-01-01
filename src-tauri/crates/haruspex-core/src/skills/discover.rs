@@ -110,8 +110,9 @@ pub fn find<'a>(all: &'a [Found], name: &str) -> Option<&'a Found> {
 /// Subfolders of `root` that hold a `SKILL.md`, sorted by name.
 ///
 /// A project's skills come from a repo that may not be the user's, so there a
-/// symlink that leads out of the skills folder is skipped: it could point a
-/// "skill" at any directory on the machine. The user's own folders keep their
+/// symlink that leads out of the skills folder is skipped, and a `SKILL.md`
+/// that leads out of the repo: it could point a "skill" at anything on the
+/// machine. The user's own folders keep their
 /// symlinks, because installing a skill by linking it in is common practice.
 fn skill_dirs(root: &Root) -> Vec<PathBuf> {
     // A skills folder that is itself a link (`.claude/skills` →
@@ -131,13 +132,24 @@ fn skill_dirs(root: &Root) -> Vec<PathBuf> {
                 return true;
             }
             match (p.canonicalize(), &canon_root) {
-                (Ok(real), Some(base)) => real.starts_with(base),
+                (Ok(real), Some(base)) => {
+                    real.starts_with(base) && skill_file_stays(root, base, &p.join("SKILL.md"))
+                }
                 _ => false,
             }
         })
         .collect();
     dirs.sort();
     dirs
+}
+
+/// Whether a project skill's `file` is in the skills folder (`base`, with its
+/// links followed) or elsewhere in the repo.
+fn skill_file_stays(root: &Root, base: &Path, file: &Path) -> bool {
+    // `<repo>/.agents/skills`
+    let repo = root.dir.parent().and_then(Path::parent);
+    super::links::stays_in(base, file)
+        || repo.is_some_and(|repo| super::links::stays_in(repo, file))
 }
 
 /// Files under a skill's folder other than its `SKILL.md`, as `/`-separated
@@ -387,6 +399,29 @@ mod tests {
         assert!(all.is_empty());
         let all = discover(&[root(SkillSource::User, &user)], &[]);
         assert_eq!(all.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_projects_skill_file_may_link_within_the_repo_but_not_out_of_it() {
+        let base = temp_dir("file_links");
+        let skills = base.join("repo/.claude/skills");
+        write_skill(&base.join("repo/.agents/skills"), "near", "the repo's");
+        write_skill(&base, "far", "another's");
+        for (name, to) in [
+            ("near", "../../../.agents/skills/near/SKILL.md"),
+            ("far", "../../../../far/SKILL.md"),
+        ] {
+            fs::create_dir_all(skills.join(name)).unwrap();
+            std::os::unix::fs::symlink(to, skills.join(name).join("SKILL.md")).unwrap();
+            assert!(skills.join(name).join("SKILL.md").is_file());
+        }
+        let names = |source| -> Vec<String> {
+            let all = discover(&[root(source, &skills)], &[]);
+            all.into_iter().map(|f| f.parsed.name).collect()
+        };
+        assert_eq!(names(SkillSource::Project), ["near"]);
+        assert_eq!(names(SkillSource::User), ["far", "near"]);
     }
 
     #[test]

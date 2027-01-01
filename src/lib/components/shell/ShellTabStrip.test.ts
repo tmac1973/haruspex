@@ -19,9 +19,26 @@ const store = vi.hoisted(() => ({
 vi.mock('#lib/stores/shell.svelte.ts', () => store);
 vi.mock('#lib/shell/windows.ts', () => ({ openDetachedShell: vi.fn() }));
 
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import ShellTabStrip from './ShellTabStrip.svelte';
 
 describe('ShellTabStrip', () => {
+	it('offers a window of its own in the desktop app alone', () => {
+		try {
+			for (const [runtime, buttons] of [
+				['tauri', 40],
+				['browser', 0]
+			] as const) {
+				__setTransportRuntimeForTest(runtime);
+				const { unmount } = render(ShellTabStrip);
+				expect(screen.queryAllByRole('button', { name: /^Detach/ })).toHaveLength(buttons);
+				unmount();
+			}
+		} finally {
+			__setTransportRuntimeForTest(null);
+		}
+	});
+
 	it('keeps the active tab of many in view, and walks them with the arrow keys', async () => {
 		const scrolled: string[] = [];
 		Element.prototype.scrollIntoView = vi.fn(function (this: Element) {

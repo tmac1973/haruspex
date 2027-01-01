@@ -13,6 +13,7 @@
 		closeShellSession,
 		type ShellSession
 	} from '#lib/stores/shell.svelte.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { openDetachedShell } from '#lib/shell/windows.ts';
 	import ShellPicker from '#lib/components/shell/ShellPicker.svelte';
 	import {
@@ -68,14 +69,16 @@
 				{#if session.isSubmitting}
 					<span class="busy" title="A turn is running" aria-label="running">●</span>
 				{/if}
-				<button
-					class="detach"
-					title="Detach to its own window"
-					aria-label="Detach {session.name}"
-					onclick={(e) => detach(e, session)}
-				>
-					⤢
-				</button>
+				{#if isTauriRuntime()}
+					<button
+						class="detach"
+						title="Detach to its own window"
+						aria-label="Detach {session.name}"
+						onclick={(e) => detach(e, session)}
+					>
+						⤢
+					</button>
+				{/if}
 				{#if sessions.length > 1}
 					<button
 						class="close"
