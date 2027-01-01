@@ -56,6 +56,8 @@ If you aren't an admin, **Add a remote server** there adds one of your own: an a
 
 Everyone has some settings of their own, in Settings → General (theme, highlight color, reply format, the Home and Notebooks tabs), Settings → Chat and Settings → Code (system prompt, max steps, Code helpers), Settings → Audio (voices, spoken language), Settings → Memory and Settings → Notebooks. Controls for the whole server are greyed out unless you're an admin.
 
+Settings → Skills is yours too: skills, and answers to **Use this repo's instructions?**.
+
 Email and calendar accounts are yours alone: add them in Settings → Integrations. Nobody else sees them or their passwords. Accounts from before the server had users belong to the first admin.
 
 Until you change one, it follows the server's. When an admin changes the look, the tabs, step limits, thinking, memory or the voice, that becomes the default for everyone who hasn't chosen their own. An admin's system prompts stay theirs.
@@ -64,4 +66,3 @@ Until you change one, it follows the server's. When an admin changes the look, t
 
 - Fully sandbox people. A sandboxed command still runs as the server's own account, and so do MCP servers. Give accounts only to people you would share one login with.
 - Give each person their own API keys, or MCP servers that install on the server. Only admins add those, and share each with everyone or nobody.
-- Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

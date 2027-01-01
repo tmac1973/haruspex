@@ -8,15 +8,47 @@
  * skill: skills can run commands, and a new one arrives with a `git pull`
  * nobody reads. AGENTS.md edits don't ask again — in your own repo you make
  * them all the time, and it's guidance rather than something that runs.
+ *
+ * Who is asked: the window, and a page of a server with no window, where each
+ * user answers for their own turns. A page of the desktop asks nothing and
+ * records nothing: which repos are trusted there is set on that computer
+ * (`remote_policy.rs`), and its turns go by the answer given in the window.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
 import type { ProjectInstructions } from '#lib/ipc/gen/ProjectInstructions.ts';
 import { askRepoTrust, type RepoTrustChange } from '#lib/stores/repoTrust.svelte.ts';
 import { repoKey, repoTrust } from '#lib/skills/client.ts';
 import { getSettings, updateSkills, type RepoTrust } from '#lib/stores/settings.ts';
 import { loadAgentsMd } from '#lib/skills/agentsMd.ts';
+import { settingsSaved } from '#lib/stores/settings/sqliteSync.ts';
+import {
+	hasDesktopWindow,
+	isAdminSession,
+	personalSettingsOnly
+} from '#lib/stores/sessionRole.svelte.ts';
+
+/**
+ * Whether an answer given here is kept: in the window, and on a server with
+ * no window for its administrator or one of its users. Any other device there
+ * goes by the answer that is saved.
+ */
+export function keepsRepoTrust(): boolean {
+	if (isTauriRuntime()) return true;
+	return !hasDesktopWindow() && (isAdminSession() || personalSettingsOnly());
+}
+
+/** The repo `cwd` is in, or null; always null in a page of the desktop. */
+async function projectRoot(cwd: string): Promise<string | null> {
+	if (!isTauriRuntime() && hasDesktopWindow()) return null;
+	return (await rpc.skills_project_root({ cwd }).catch(() => null)) ?? null;
+}
+
+function projectInfo(root: string): Promise<ProjectInstructions | null> {
+	return rpc.skills_project_info({ root }).catch(() => null);
+}
 
 /** Record (or, with null, forget) the answer for `root`. */
 export function setRepoTrust(root: string, answer: RepoTrust | null): void {
@@ -38,7 +70,7 @@ export function setRepoTrusted(root: string, trusted: boolean): void {
  */
 export async function knownTrustedRoot(cwd: string | null): Promise<string | null> {
 	if (!cwd) return null;
-	const root = await invoke<string | null>('skills_project_root', { cwd }).catch(() => null);
+	const root = await projectRoot(cwd);
 	return root && repoTrust(root) === true ? root : null;
 }
 
@@ -60,7 +92,7 @@ export function noteProjectSkill(root: string, name: string): void {
  */
 export async function trustApprovedAgentsMd(root: string): Promise<void> {
 	if (getSettings().skills.trustedRepos[repoKey(root)]) return;
-	const info = await invoke<ProjectInstructions>('skills_project_info', { root }).catch(() => null);
+	const info = await projectInfo(root);
 	// Skills the user hasn't seen still need the prompt.
 	if (!info || info.skillNames.length > 0) return;
 	setRepoTrust(root, { trusted: true, origin: info.origin, skills: [] });
@@ -99,26 +131,36 @@ function sameRecord(a: RepoTrust, b: RepoTrust): boolean {
  * the user declined, or one with nothing to contribute. Asks the user when a
  * repo with project skills or an `AGENTS.md` turns up for the first time, or
  * when an earlier answer no longer fits it (`trustChange`) — so it can wait on
- * a modal.
+ * a modal. Core reads the answer from the settings as the turn starts, so this
+ * waits until it is saved.
  */
 export async function trustedProjectRoot(cwd: string | null): Promise<string | null> {
 	if (!cwd) return null;
-	const root = await invoke<string | null>('skills_project_root', { cwd }).catch(() => null);
+	const root = await projectRoot(cwd);
 	if (!root) return null;
+	const info = await projectInfo(root);
 	const known = getSettings().skills.trustedRepos[repoKey(root)];
-	const info = await invoke<ProjectInstructions>('skills_project_info', { root }).catch(() => null);
 	// Can't tell what's there: stand by the last answer rather than ask blind.
 	if (!info) return known?.trusted ? root : null;
 	// Nothing to trust: don't ask, and don't record an answer the user never gave.
 	if (info.skillNames.length === 0 && !info.agentsMd) return null;
+	return (await isTrusted(root, info, known)) ? root : null;
+}
 
+/** The answer for the repo at `root` as it is now, asked for when there is none that fits. */
+async function isTrusted(
+	root: string,
+	info: ProjectInstructions,
+	known: RepoTrust | undefined
+): Promise<boolean> {
 	const change = known ? trustChange(known, info) : null;
+	if (!keepsRepoTrust()) return known?.trusted === true && !change;
 	if (known && !change) {
 		// Keep the record current, so a skill removed and later re-added, or
 		// an answer from before origins were kept, is judged against today.
 		const now = refreshed(known, info);
 		if (!sameRecord(known, now)) setRepoTrust(root, now);
-		return known.trusted ? root : null;
+		return known.trusted;
 	}
 	const trusted = await askRepoTrust({
 		root,
@@ -127,7 +169,8 @@ export async function trustedProjectRoot(cwd: string | null): Promise<string | n
 		change: change ?? undefined
 	});
 	setRepoTrust(root, { trusted, origin: info.origin, skills: info.skillNames });
-	return trusted ? root : null;
+	await settingsSaved();
+	return trusted;
 }
 
 /**

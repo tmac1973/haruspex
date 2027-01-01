@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use haruspex_core::skills::agents_md::MAX_BYTES;
+use haruspex_core::skills::links;
 use serde::Serialize;
 
 /// What a Code mode turn takes from the repo.
@@ -32,17 +33,27 @@ pub struct AgentsMd {
 
 /// The instructions file in `dir`: `AGENTS.md`, else `CLAUDE.md`. A symlink
 /// in a WSL repo is followed inside the distro (see
-/// `code_tools::wsl::follow_share_link`); Linux and macOS follow it anyway.
+/// `wsl_path::follow_share_link`); Linux and macOS follow it anyway.
 fn instructions_in(dir: &Path) -> Option<PathBuf> {
     ["AGENTS.md", "CLAUDE.md"]
         .iter()
-        .map(|f| crate::code_tools::wsl::follow_share_link(&dir.join(f)))
+        .map(|f| crate::command_run::wsl::follow_share_link(&dir.join(f)))
         .find(|p| p.is_file())
 }
 
 /// The instructions for a turn in `cwd`, inside the repo at `root`. None when
 /// the repo has none.
 pub fn read(root: &Path, cwd: &Path) -> Option<AgentsMd> {
+    read_where(root, cwd, |_| true)
+}
+
+/// [`read`] for one of a server's users: only files that stay in the repo,
+/// with their links followed (`skills::links`).
+pub fn read_inside(root: &Path, cwd: &Path) -> Option<AgentsMd> {
+    read_where(root, cwd, |path| links::stays_in(root, path))
+}
+
+fn read_where(root: &Path, cwd: &Path, allowed: impl Fn(&Path) -> bool) -> Option<AgentsMd> {
     let mut paths: Vec<PathBuf> = instructions_in(root).into_iter().collect();
     // The nearest nested file between the cwd and the root, if the cwd is in
     // this repo at all.
@@ -53,6 +64,8 @@ pub fn read(root: &Path, cwd: &Path) -> Option<AgentsMd> {
             .find_map(instructions_in);
         paths.extend(nested);
     }
+
+    paths.retain(|path| allowed(path));
 
     let mut sections = Vec::new();
     let mut files = Vec::new();
@@ -145,6 +158,23 @@ mod tests {
         let other = temp_dir("none_other");
         fs::write(other.join("AGENTS.md"), "not this repo").unwrap();
         assert!(read(&root, &other).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_repo_is_read_only_where_one_person_owns_the_files() {
+        let base = temp_dir("linked");
+        let root = base.join("repo");
+        fs::create_dir_all(root.join("app")).unwrap();
+        fs::write(base.join("theirs.md"), "another user's").unwrap();
+        fs::write(root.join("AGENTS.md"), "root rules").unwrap();
+        std::os::unix::fs::symlink("../../theirs.md", root.join("app/AGENTS.md")).unwrap();
+        let app = root.join("app");
+        assert!(read(&root, &app).unwrap().text.contains("another user's"));
+        assert_eq!(
+            read_inside(&root, &app).unwrap().text,
+            "From AGENTS.md:\nroot rules"
+        );
     }
 
     #[test]

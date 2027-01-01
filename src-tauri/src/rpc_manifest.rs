@@ -65,8 +65,12 @@ use haruspex_services::db::CameraEvent;
 use haruspex_services::image_engine::ImageEngineStatus;
 use haruspex_services::mcp::server_config::McpServerConfig;
 use haruspex_services::proxy::ProxyConfig;
+use haruspex_services::skills::agents_md::AgentsMd;
 use haruspex_services::skills::catalog::{
     SkillDoc, SkillNameArgs, SkillReadArgs, SkillRestoreArgs, SkillSummary, SkillsListArgs,
+};
+use haruspex_services::skills::project::{
+    ProjectInstructions, SkillsAgentsMdArgs, SkillsProjectInfoArgs, SkillsProjectRootArgs,
 };
 use haruspex_services::skills::shipped::ShippedSkill;
 use serde::Serialize;
@@ -1827,6 +1831,9 @@ typed_commands! {
     skill_restore_shipped(SkillRestoreArgs) -> ();
     skill_delete_user(SkillNameArgs) -> ();
     skills_user_dir() -> String;
+    skills_project_root(SkillsProjectRootArgs) -> Option<String>;
+    skills_project_info(SkillsProjectInfoArgs) -> ProjectInstructions;
+    skills_agents_md(SkillsAgentsMdArgs) -> Option<AgentsMd>;
     folder_open(FolderOpenArgs) -> ();
     backup_inspect(BackupPathArgs) -> BackupSummary;
     backup_list(BackupPathArgs) -> Vec<BackupSummary>;

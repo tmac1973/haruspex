@@ -26,6 +26,7 @@ import {
 } from '#lib/stores/code.svelte.ts';
 import { dataUrlBytes } from '#lib/utils/base64.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { peerOp, type PeerOperation } from '#lib/peers/peerOp.ts';
 
 /** Nothing that reaches into this computer applies to another's session. */
@@ -398,26 +399,34 @@ export class RemoteCodeSession implements CodeSessionView {
 
 /**
  * Show a file of another computer's session in the editor, read-only: its
- * folder is there, so nothing here can save it.
+ * folder is there, so nothing here can save it. One that can't be read as
+ * text (a picture, a model) opens nothing, and a notice says why.
  */
-export function openRemoteFile(
+export async function openRemoteFile(
 	session: Pick<CodeSessionView, 'root' | 'readFile' | 'peer'>,
 	relPath: string
-): void {
+): Promise<void> {
 	const read = session.readFile;
 	if (!read) return;
+	let file: Awaited<ReturnType<typeof read>>;
+	try {
+		file = await read(relPath);
+		if (!file) throw new Error('not found');
+	} catch (e) {
+		console.warn('Other computers: file not shown', e);
+		showToast(`${relPath} can't be shown here.`, { kind: 'error' });
+		return;
+	}
 	void editWorkdirFiles({
 		workdir: session.root,
 		files: [relPath],
 		title: session.peer ? `${relPath} on ${session.peer.name}` : relPath,
 		readOnly: true,
-		io: readOnlyIO(async (rel) => {
-			const file = await read(rel);
-			if (!file) throw new Error('not found');
-			return file.truncated
+		io: readOnlyIO(async () =>
+			file.truncated
 				? `${file.content}\n\n… (the rest is on ${session.peer?.name ?? 'that computer'})`
-				: file.content;
-		})
+				: file.content
+		)
 	}).catch((e: unknown) => console.warn('Other computers: file viewer', e));
 }
 

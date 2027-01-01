@@ -347,9 +347,6 @@ const ADMIN_READS: &[&str] = &[
     "remote_link_qr",
     "remote_trusted_hosts",
     "remote_sessions",
-    "skills_list",
-    "skill_read",
-    "skills_shipped",
     "camera_watch_status",
     "camera_events_list",
 ];

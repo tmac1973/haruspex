@@ -69,7 +69,8 @@
 		if (!dir || !linkFiles) return undefined;
 		return {
 			link: (path) => relativeToRoot(dir, path),
-			open: (rel) => (openFile ? openFile(rel) : openFileFromClick(dir, rel, wslDistro))
+			open: (rel) => (openFile ? openFile(rel) : openFileFromClick(dir, rel, wslDistro)),
+			textOnly: !!openFile
 		};
 	});
 	const codePaths = $derived(

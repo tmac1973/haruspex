@@ -1150,6 +1150,35 @@
       "imports": []
     },
     {
+      "name": "skills_project_root",
+      "args": "SkillsProjectRootArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "SkillsProjectRootArgs"
+      ]
+    },
+    {
+      "name": "skills_project_info",
+      "args": "SkillsProjectInfoArgs",
+      "channel": null,
+      "ret": "ProjectInstructions",
+      "imports": [
+        "ProjectInstructions",
+        "SkillsProjectInfoArgs"
+      ]
+    },
+    {
+      "name": "skills_agents_md",
+      "args": "SkillsAgentsMdArgs",
+      "channel": null,
+      "ret": "AgentsMd | null",
+      "imports": [
+        "AgentsMd",
+        "SkillsAgentsMdArgs"
+      ]
+    },
+    {
       "name": "folder_open",
       "args": "FolderOpenArgs",
       "channel": null,

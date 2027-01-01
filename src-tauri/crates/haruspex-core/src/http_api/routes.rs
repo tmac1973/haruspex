@@ -208,7 +208,7 @@ async fn auth_create_session(
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
-                Json(json!(role)),
+                Json(session_body(&state, &role)),
             )
                 .into_response()
         }
@@ -297,7 +297,7 @@ async fn auth_login(
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
-                Json(json!(role)),
+                Json(session_body(&state, &role)),
             )
                 .into_response()
         }
@@ -342,11 +342,24 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
         .into_response()
 }
 
-/// A server user's role, with what Settings → Users gives them: the Shell
-/// tab's terminal (`shell`; an admin's is the server's own account), and
-/// whether they may deploy to App Toolchest (`may_deploy`).
-fn with_access(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json::Value {
+/// Who the page is, as `GET /api/v1/session` and a sign-in answer it. An owner
+/// also learns whether a desktop window runs behind this API (`window`): a
+/// server has none, so its page has no window's questions to follow.
+fn session_body(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json::Value {
     let mut body = json!(role);
+    if role.is_owner() {
+        body["window"] = json!(!state.auth.settings_administers());
+    }
+    if role.user_id().is_some() {
+        add_access(state, role, &mut body);
+    }
+    body
+}
+
+/// What Settings → Users gives a server user: the Shell tab's terminal
+/// (`shell`; an admin's is the server's own account), and whether they may
+/// deploy to App Toolchest (`may_deploy`).
+fn add_access(state: &HttpApiState, role: &crate::http_api::Role, body: &mut serde_json::Value) {
     let user = role
         .user_id()
         .and_then(|id| state.core.db.get_user(id).ok().flatten());
@@ -357,7 +370,6 @@ fn with_access(state: &HttpApiState, role: &crate::http_api::Role) -> serde_json
     };
     // An admin's device that doesn't administer the server may not.
     body["may_deploy"] = json!(user.is_some_and(|u| !u.admin && u.may_deploy));
-    body
 }
 
 async fn get_session(
@@ -368,11 +380,7 @@ async fn get_session(
     let ip = peer_ip.map(|e| e.0 .0);
     match state.auth.authenticate_request_quiet(&headers, ip, true) {
         Ok(role) => {
-            let body = Json(if role.user_id().is_some() {
-                with_access(&state, &role)
-            } else {
-                json!(role)
-            });
+            let body = Json(session_body(&state, &role));
             // A signed-in browser's cookie runs on from each page load: a
             // password sign-in's as it does on the server, a device's for
             // another year.

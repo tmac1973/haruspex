@@ -312,11 +312,11 @@
 
 	/**
 	 * Of those, what a server user who isn't an admin has of their own: their
-	 * email and calendar accounts, with passwords under their own prefix, and
-	 * the remote MCP servers they add. Core keeps each user's apart and
-	 * refuses what applies to everyone.
+	 * email and calendar accounts, with passwords under their own prefix, the
+	 * remote MCP servers they add, and their skills with the repos they trust.
+	 * Core keeps each user's apart and refuses what applies to everyone.
 	 */
-	const USER_OPEN: ReadonlySet<Category> = new Set<Category>(['integrations', 'mcp']);
+	const USER_OPEN: ReadonlySet<Category> = new Set<Category>(['integrations', 'mcp', 'skills']);
 
 	const hostOnly = (id: Category): boolean =>
 		!isTauriRuntime() &&
@@ -340,7 +340,8 @@
 		'code',
 		'audio',
 		'mcp',
-		'integrations'
+		'integrations',
+		'skills'
 	]);
 
 	/** A device paired without Settings sees the section, but every control is off. */

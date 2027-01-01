@@ -28,6 +28,8 @@ vi.mock('#lib/helpers/registry.ts', async (importOriginal) => {
 import CodeTranscript from './CodeTranscript.svelte';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
 import { ALL_CAPABILITIES } from '#lib/code/sessionView.ts';
+import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
+import { getToasts } from '#lib/stores/toasts.svelte.ts';
 
 /** The fields the transcript reads, on a plain object. */
 function fakeSession(over: Partial<Record<string, unknown>> = {}): CodeSession {
@@ -508,6 +510,43 @@ describe('CodeTranscript paths', () => {
 		});
 		await fireEvent.click(screen.getByTitle('Open imp.glb'));
 		expect(openWindows).toHaveBeenLastCalledWith('/p/app', ['imp.glb']);
+	});
+
+	it('links the module where only text opens, and no model', async () => {
+		const readFile = vi.fn(async (path: string) => {
+			if (path.endsWith('.glb')) throw new Error('stream did not contain valid UTF-8');
+			return { path, content: 'export default 1;', truncated: false };
+		});
+		const check = (path: string) => ({
+			id: path,
+			toolName: 'check_3d',
+			query: path,
+			status: 'done',
+			args: { path },
+			result: 'Checked.'
+		});
+		render(CodeTranscript, {
+			session: fakeSession({
+				readFile,
+				messages: [
+					{ role: 'user', content: 'go' },
+					{ role: 'assistant', content: 'See `/p/app/imp.glb`.' }
+				],
+				messageSteps: { 1: [check('imp.js'), check('old.glb')] }
+			})
+		});
+		expect(screen.queryByTitle('Open old.glb')).toBeNull();
+		await fireEvent.click(screen.getByTitle('Open imp.js'));
+		await vi.waitFor(() => expect(getPendingEdit()?.files).toEqual(['imp.js']));
+		getPendingEdit()?.finish({ saved: [] });
+
+		// A model named in the answer: a notice, not an empty page.
+		vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+		await fireEvent.click(screen.getByRole('button', { name: /imp\.glb/ }));
+		await vi.waitFor(() =>
+			expect(getToasts().map((t) => t.message)).toContain("imp.glb can't be shown here.")
+		);
+		expect(getPendingEdit()).toBeNull();
 	});
 
 	it('links grep hits inside the folder', async () => {

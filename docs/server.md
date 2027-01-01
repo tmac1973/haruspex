@@ -804,17 +804,18 @@ can. Secrets can be set from it but are never sent back to a browser. A
 trusted computer ("These computers", "My whole network") never administers,
 whatever Settings → Remote control allows it.
 
-Settings → Skills lists the admin's own skills (`users/<id>/skills`, or
-`<data>/skills` on a server with no users), the folders added under
-**Other skill folders**, and `~/.agents/skills` of the account the server
-runs as. **Open skills folder** and each skill's **Folder** aren't there:
-a browser can't open a folder on the server. A Code session's folder is
-different: its button in the session's header lists the folder's files
-(`code_session_list_files`) and downloads one, or a folder as a zip, from
-`/api/v1/code-session/<id>/download?path=<path>`. Both stay inside the
-session's folder, which has to be one its user may work in, and follow no
-link out of it. The zip is written as it is sent, so it takes no room on the
-server, and leaves out `.git` and what Git ignores.
+Settings → Skills lists the signed-in person's own skills
+(`users/<id>/skills`, or `<data>/skills` on a server with no users), the
+folders added under **Other skill folders**, and `~/.agents/skills` of the
+account the server runs as. Each user has the section, and only an admin
+changes the other folders. **Open skills folder** and each skill's
+**Folder** aren't there: a browser can't open a folder on the server. A Code
+session's folder is different: its button in the session's header lists the
+folder's files (`code_session_list_files`) and downloads one, or a folder as
+a zip, from `/api/v1/code-session/<id>/download?path=<path>`. Both stay
+inside the session's folder, which has to be one its user may work in, and
+follow no link out of it. The zip is written as it is sent, so it takes no
+room on the server, and leaves out `.git` and what Git ignores.
 
 Settings → Cameras reaches the cameras from the server, so it finds
 network cameras on the server's network and webcams plugged into it.
@@ -945,8 +946,20 @@ and an admin's change to the look, the tabs, step limits, thinking, memory,
 the voice or helpers is also the server's, so it is everyone else's default
 too. An admin's prompts, folders, notebooks and skills stay their own. The
 folders skills are read from (Settings → Skills → Other skill folders) are
-the server's: only an admin changes them. **Reset to defaults** forgets a
-user's own settings; an admin's also resets the server's.
+the server's: only an admin changes them.
+
+A repo's `AGENTS.md` and skills reach a user's turns only once that user has
+said yes to **Use this repo's instructions?**, which the page asks before the
+first Code or Shell turn in the repo (`skills_project_root`,
+`skills_project_info`, held to the user's folders). On a server with no users
+the administrator's device is asked, and its answer counts for everyone. A
+repo whose `AGENTS.md` or skills folder links to something outside the repo
+isn't used on a server with users: the server's account could read another
+user's file through it. The desktop's page doesn't ask: the answer is given in
+its window.
+
+**Reset to defaults** forgets a user's own settings; an admin's also resets
+the server's.
 
 Email and calendar accounts are each user's too, and never fall back to the
 server's: a user with none has none. Their passwords are kept under the

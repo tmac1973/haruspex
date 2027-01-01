@@ -4,12 +4,12 @@
  * prompt section that carries it.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
 
 /** The repo's instructions for a turn in `cwd`, or null. Never throws. */
 export async function loadAgentsMd(root: string, cwd: string | null): Promise<AgentsMd | null> {
-	return invoke<AgentsMd | null>('skills_agents_md', { root, cwd: cwd ?? root }).catch(() => null);
+	return rpc.skills_agents_md({ root, cwd: cwd ?? root }).catch(() => null);
 }
 
 /** The system-prompt section carrying the repo's instructions; empty without any. */

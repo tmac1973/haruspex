@@ -207,7 +207,7 @@ describe('settings in a browser', () => {
 		}
 	});
 
-	it("opens a server user's own accounts and MCP servers, and keeps the server's shut", async () => {
+	it("opens a server user's own accounts, MCP servers and skills, and keeps the server's shut", async () => {
 		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
 		const { resolveSessionRole, __resetSessionRoleForTest } =
 			await import('#lib/stores/sessionRole.svelte.ts');
@@ -233,7 +233,7 @@ describe('settings in a browser', () => {
 		try {
 			await resolveSessionRole();
 			render(SettingsPanel);
-			for (const name of ['Integrations', 'MCP servers']) {
+			for (const name of ['Integrations', 'MCP servers', 'Skills']) {
 				rail('Cameras').click();
 				await shows('Change these on the computer Haruspex runs on.');
 				rail(name).click();
@@ -246,7 +246,7 @@ describe('settings in a browser', () => {
 			await vi.waitFor(() => expect(off(/Spoken language/)).toBe(false));
 			expect(off(/^Speech model/)).toBe(true);
 			expect(off(/Audio output/)).toBe(false);
-			for (const name of ['Skills', 'API keys', 'Network', 'Guest chat']) {
+			for (const name of ['API keys', 'Network', 'Guest chat']) {
 				rail(name).click();
 				await shows('Change these on the computer Haruspex runs on.');
 			}

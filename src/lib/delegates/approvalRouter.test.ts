@@ -16,7 +16,6 @@ import {
 	resolveMcpApproval
 } from '#lib/stores/mcpApproval.svelte.ts';
 import { getPendingSkillApproval, resolveSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
-import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
@@ -35,6 +34,7 @@ import {
 } from '#lib/stores/sandboxApproval.svelte.ts';
 
 const project = vi.hoisted(() => ({
+	keepsRepoTrust: vi.fn(() => true),
 	noteProjectSkill: vi.fn(),
 	trustApprovedAgentsMd: vi.fn(async () => {})
 }));
@@ -323,8 +323,8 @@ describe('routeCoreReviewEditor, for a skill or an AGENTS.md', () => {
 		expect(project.trustApprovedAgentsMd).toHaveBeenCalledWith('/r');
 	});
 
-	it("leaves a repo's trust alone in a browser, which may not change it", async () => {
-		__setTransportRuntimeForTest('browser');
+	it("leaves a repo's trust alone in a page that may not change it", async () => {
+		project.keepsRepoTrust.mockReturnValue(false);
 		try {
 			const skill = review({});
 			await save('x');
@@ -333,7 +333,7 @@ describe('routeCoreReviewEditor, for a skill or an AGENTS.md', () => {
 			await save('# Build');
 			expect((await agentsMd).accepted).toBe(true);
 		} finally {
-			__setTransportRuntimeForTest(null);
+			project.keepsRepoTrust.mockReturnValue(true);
 		}
 		expect(project.noteProjectSkill).not.toHaveBeenCalled();
 		expect(project.trustApprovedAgentsMd).not.toHaveBeenCalled();

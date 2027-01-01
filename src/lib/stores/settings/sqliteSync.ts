@@ -232,9 +232,9 @@ export function partitionSettings(
 
 const pendingSections = new Map<FrontendSettingsSection, Record<string, unknown>>();
 let flushing = false;
+let flushed: Promise<void> = Promise.resolve();
 
-async function flushSections(): Promise<void> {
-	if (flushing) return;
+async function sendPendingSections(): Promise<void> {
 	flushing = true;
 	try {
 		while (pendingSections.size > 0) {
@@ -258,6 +258,19 @@ async function flushSections(): Promise<void> {
 	} finally {
 		flushing = false;
 	}
+}
+
+function flushSections(): void {
+	// One that runs takes what was added meanwhile too.
+	if (!flushing) flushed = sendPendingSections();
+}
+
+/**
+ * Resolves once every change made so far is saved, or has failed: for a turn
+ * that goes by a setting just changed, which core reads for itself.
+ */
+export function settingsSaved(): Promise<void> {
+	return flushed;
 }
 
 /**
@@ -301,7 +314,7 @@ export function persistDirtySections(
 			queued = true;
 		}
 	}
-	if (queued) void flushSections();
+	if (queued) flushSections();
 }
 
 const FRONTEND_SECTIONS = new Set<string>([

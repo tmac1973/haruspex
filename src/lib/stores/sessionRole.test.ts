@@ -4,6 +4,7 @@ import {
 	__resetSessionRoleForTest,
 	authenticateRemoteToken,
 	getSessionRole,
+	hasDesktopWindow,
 	isAdminSession,
 	isPermittedDeployer,
 	refreshSessionRole,
@@ -45,7 +46,8 @@ describe('sessionRole store', () => {
 			deviceId: null,
 			userId: null,
 			shell: 'own',
-			mayDeploy: false
+			mayDeploy: false,
+			hasWindow: true
 		});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
@@ -76,7 +78,8 @@ describe('sessionRole store', () => {
 			deviceId: null,
 			userId: null,
 			shell: 'own',
-			mayDeploy: false
+			mayDeploy: false,
+			hasWindow: true
 		});
 
 		await logoutRemoteSession();
@@ -184,7 +187,8 @@ describe('sessionRole store', () => {
 				JSON.stringify({
 					role: 'owner',
 					scopes: { read: true, drive: true, approve: true, settings: true, admin: true },
-					device_id: 'dev-1'
+					device_id: 'dev-1',
+					window: false
 				}),
 				{ status: 200, headers: { 'Content-Type': 'application/json' } }
 			)
@@ -197,8 +201,10 @@ describe('sessionRole store', () => {
 			deviceId: 'dev-1',
 			userId: null,
 			shell: 'own',
-			mayDeploy: false
+			mayDeploy: false,
+			hasWindow: false
 		});
+		expect(hasDesktopWindow()).toBe(false);
 		expect(isAdminSession()).toBe(true);
 		expect(sessionDeviceId()).toBe('dev-1');
 	});
