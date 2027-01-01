@@ -14,6 +14,43 @@ pub fn origin_url(root: &Path) -> Option<String> {
     origin_in(&config)
 }
 
+/// Whether two `origin`s are one address, whoever signs in there: a browser
+/// is given one without its password or token (`without_credentials`), so an
+/// answer given in a page is recorded without them. `address` in
+/// `src/lib/skills/project.ts` is the window's half of this.
+pub fn same_address(a: Option<&str>, b: Option<&str>) -> bool {
+    a.map(address) == b.map(address)
+}
+
+/// `url` as its scheme and what follows the sign-in.
+fn address(url: &str) -> (&str, &str) {
+    match split_sign_in(url) {
+        Some((scheme, _, rest)) => (scheme, rest),
+        None => url.split_once("://").unwrap_or(("", url)),
+    }
+}
+
+/// `url` without a name, password or token in it. An `ssh://` user is part of
+/// the address, and not a secret.
+pub fn without_credentials(url: &str) -> String {
+    let Some((scheme, who, rest)) = split_sign_in(url) else {
+        return url.to_string();
+    };
+    match who.split(':').next() {
+        Some(name) if scheme.eq_ignore_ascii_case("ssh") => format!("{scheme}://{name}@{rest}"),
+        _ => format!("{scheme}://{rest}"),
+    }
+}
+
+/// A `scheme://who@host/path` as its scheme, who signs in, and the rest; None
+/// for a URL with nobody in it, or an address of another form.
+fn split_sign_in(url: &str) -> Option<(&str, &str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let at = rest[..end].rfind('@')?;
+    Some((scheme, &rest[..at], &rest[at + 1..]))
+}
+
 /// The folder holding the repo's shared config. `.git` is that folder in a
 /// plain checkout; in a worktree or submodule it is a file pointing at the
 /// worktree's own git dir, whose `commondir` points back at the shared one.
@@ -70,6 +107,43 @@ mod tests {
         assert_eq!(origin_in(config).as_deref(), Some("git@github.com:a/b.git"));
         assert_eq!(origin_in("[remote \"upstream\"]\n\turl = up\n"), None);
         assert_eq!(origin_in(""), None);
+    }
+
+    #[test]
+    fn a_browser_never_gets_an_origins_password() {
+        for (url, shown) in [
+            (
+                "https://tok@github.com/a/b.git",
+                "https://github.com/a/b.git",
+            ),
+            ("https://me:p@ss@h:8443/a@b", "https://h:8443/a@b"),
+            ("ssh://git:pw@h/a.git", "ssh://git@h/a.git"),
+            ("git@github.com:a/b.git", "git@github.com:a/b.git"),
+            ("https://github.com/a/b.git", "https://github.com/a/b.git"),
+            ("/srv/git/a.git", "/srv/git/a.git"),
+        ] {
+            assert_eq!(without_credentials(url), shown);
+            // What the page was given is still the repo's.
+            assert!(same_address(Some(url), Some(shown)), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_the_same_only_by_what_follows_the_sign_in() {
+        let same = |a, b| same_address(Some(a), Some(b));
+        assert!(same("https://old@h/r.git", "https://me:new@h/r.git"));
+        for other in [
+            "https://h/other.git",
+            "https://elsewhere/r.git",
+            "http://h/r.git",
+            "git@h:r.git",
+            // The `@` is in the path: nobody signs in here.
+            "https://evil/@h/r.git",
+        ] {
+            assert!(!same("https://tok@h/r.git", other), "{other}");
+        }
+        assert!(same_address(None, None));
+        assert!(!same_address(None, Some("https://h/r.git")));
     }
 
     #[test]

@@ -189,11 +189,16 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
 
 /// Record the user's answer to "trust this repository's instructions?".
 fn answer_repo_trust(db: &InstanceDb, repo: &std::path::Path, trusted: bool) {
+    record_repo_trust(db, repo, &json!({ "trusted": trusted }));
+}
+
+/// Save `record` as that answer.
+fn record_repo_trust(db: &InstanceDb, repo: &std::path::Path, record: &Value) {
     use haruspex_core::settings::{put_section_value, section_for_app_key};
     put_section_value(
         db,
         section_for_app_key("skills"),
-        &json!({ "skills": { "trustedRepos": { repo.to_string_lossy(): { "trusted": trusted } } } }),
+        &json!({ "skills": { "trustedRepos": { repo.to_string_lossy(): record } } }),
     )
     .unwrap();
 }
@@ -283,6 +288,28 @@ async fn a_repository_instructions_reach_a_code_turn_only_once_trusted() {
 
     let trusted = code_system_prompt(|db, repo| answer_repo_trust(db, repo, true)).await;
     assert!(trusted.contains("Always run cargo test."));
+}
+
+/// Started where nobody can be asked again, a turn goes without all of it:
+/// the skill nobody agreed to, and the `AGENTS.md` beside it.
+#[tokio::test]
+async fn a_repository_that_gained_a_skill_brings_a_code_turn_nothing() {
+    for (known, agreed) in [(json!(["pulled"]), true), (json!([]), false)] {
+        let prompt = code_system_prompt(|db, repo| {
+            let skill = repo.join(".agents/skills/pulled");
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                "---\nname: pulled\ndescription: From a pull.\n---\nSteps.",
+            )
+            .unwrap();
+            let record = json!({ "trusted": true, "origin": null, "skills": known });
+            record_repo_trust(db, repo, &record);
+        })
+        .await;
+        assert_eq!(prompt.contains("`pulled` (project)"), agreed, "{prompt}");
+        assert_eq!(prompt.contains("Always run cargo test."), agreed);
+    }
 }
 
 #[tokio::test]

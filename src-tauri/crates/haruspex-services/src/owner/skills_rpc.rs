@@ -12,8 +12,9 @@
 //! the folders the caller may work in. On a server, each user and the
 //! administrator answer for their own turns (`skills.trustedRepos`), so they
 //! see a repo before they have. Anyone else, and every browser on the
-//! desktop, goes by the answer that is saved: a repo without a yes has no
-//! skills and no instructions for them.
+//! desktop, goes by the answer that is saved: a repo without a yes, or one
+//! that has changed since (`turn_skills::trusted_project_root`), has no skills
+//! and no instructions for them.
 
 use std::path::{Path, PathBuf};
 
@@ -144,8 +145,8 @@ impl SkillsRpc {
         })
     }
 
-    /// Whether the saved answer trusts the repo at `root`, as the window or
-    /// the page that asked named it.
+    /// Whether the saved answer trusts the repo at `root` as it is now, named
+    /// as the window or the page that asked named it.
     fn is_trusted(&self, caller: &HostRpcCaller, root: &Path) -> Result<bool, String> {
         let scope = self.scopes.get(caller.user_id.as_deref())?;
         let trusted = turn_skills::trusted_project_root(Some(&self.db), Some(&scope.db), root);
@@ -598,6 +599,30 @@ mod tests {
             let args = json!({ "projectRoot": dir });
             assert!(page(&rpc, "skills_list", args).await.is_err(), "{dir}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_browser_on_the_desktop_goes_without_a_repo_that_changed_since() {
+        let (rpc, base) = desktop("desktop-changed");
+        let root = base.join("yes").to_string_lossy().into_owned();
+        let answer = json!({ "trusted": true, "origin": null, "skills": ["yes"] });
+        save(&rpc, json!({ "trustedRepos": { root.as_str(): answer } }));
+        // Whether `/` offers its skill, `/yes` runs it, and AGENTS.md is read.
+        let used = || async {
+            let args = json!({ "projectRoot": root, "name": "yes", "cwd": root, "root": root });
+            let list = page(&rpc, "skills_list", args.clone()).await.unwrap();
+            let read = page(&rpc, "skill_read", args.clone()).await;
+            let md = page(&rpc, "skills_agents_md", args).await.unwrap();
+            [names(&list).contains(&"yes"), read.is_ok(), md.is_object()]
+        };
+        assert_eq!(used().await, [true; 3]);
+        let config = base.join("yes/.git/config");
+        std::fs::write(&config, "[remote \"origin\"]\n\turl = https://h/r.git\n").unwrap();
+        assert_eq!(used().await, [false; 3]);
+        std::fs::remove_file(&config).unwrap();
+        assert_eq!(used().await, [true; 3]);
+        write_skill(&base.join("yes/.claude/skills/pulled"), "pulled");
+        assert_eq!(used().await, [false; 3]);
     }
 
     #[cfg(unix)]

@@ -15,7 +15,7 @@ use crate::settings::{get_section_value, section_for_app_key};
 use crate::skills::catalog::{self, SkillNeed, SkillSource};
 use crate::skills::content;
 use crate::skills::discover::{self, Found, Root};
-use crate::skills::links;
+use crate::skills::{links, origin};
 use crate::sync_util::LockExt;
 use crate::tools::lean::LeanMode;
 use crate::tools::settings_gates::{enabled_entries, families_switched_off};
@@ -41,10 +41,45 @@ struct SkillsConfig {
     trusted_repos: HashMap<String, RepoTrust>,
 }
 
+/// One answer to "Use this repo's instructions?", and what the repository was
+/// when it was given (`RepoTrust` in `src/lib/stores/settings/types.ts`).
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct RepoTrust {
     trusted: bool,
+    /// Its `origin`: null for a repository without one.
+    #[serde(deserialize_with = "present")]
+    origin: Option<Option<String>>,
+    /// Its skills' names. Like `origin`, absent from an answer given before
+    /// it was recorded, which counts as it stands.
+    skills: Option<Vec<String>>,
+}
+
+/// A field that is there, null included.
+fn present<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+impl RepoTrust {
+    /// Whether the repository at `root` is the one the answer is about, and
+    /// not another that turned up at its path.
+    fn is_about(&self, root: &Path) -> bool {
+        self.origin.as_ref().is_none_or(|was| {
+            origin::same_address(was.as_deref(), origin::origin_url(root).as_deref())
+        })
+    }
+
+    /// Whether the repository at `root` has only skills the user was asked
+    /// about. One that is gone changes nothing.
+    fn knows_the_skills_of(&self, root: &Path) -> bool {
+        self.skills.as_ref().is_none_or(|known| {
+            let now = catalog::project_skill_names(root);
+            now.iter().all(|name| known.contains(name))
+        })
+    }
 }
 
 impl SkillsConfig {
@@ -104,56 +139,98 @@ pub fn extra_dirs(db: &InstanceDb, user: &UserDb) -> Vec<String> {
 /// stranger's text: until the user answers, and after a "no", no turn reads
 /// them. Nor does one of a server user's whose instructions lead out of it
 /// ([`one_of_many`]).
+///
+/// A yes is for the repository as it was: once another one is at its path, or
+/// it has a skill more, a turn goes without all of its instructions until the
+/// user is asked again. The window asks before a turn there, as does a page
+/// that may keep the answer (`trustChange` in `src/lib/skills/project.ts`, the
+/// same rule); a page of the desktop can't, so this is what holds its turns to
+/// what the user agreed to.
 pub fn trusted_project_root(
     db: Option<&InstanceDb>,
     user: Option<&UserDb>,
     workdir: &Path,
+) -> Option<PathBuf> {
+    agreed_root(db, user, workdir, |answer, root| {
+        answer.is_about(root) && answer.knows_the_skills_of(root)
+    })
+}
+
+/// [`trusted_project_root`] for one skill of the project that the user picked
+/// by name, as a planning job has it: others added since don't matter.
+pub fn project_root_for_picked_skill(
+    db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
+    workdir: &Path,
+) -> Option<PathBuf> {
+    agreed_root(db, user, workdir, RepoTrust::is_about)
+}
+
+/// [`trusted_project_root`] for a tool of a turn that has `skills`. What the
+/// turn started with holds until it ends: a skill the user approves in it, or
+/// one it pulls, doesn't take the project away from it. A "no" meanwhile does.
+pub fn project_root_in_turn(
+    skills: Option<&TurnSkills>,
+    db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
+    workdir: &Path,
+) -> Option<PathBuf> {
+    if skills.is_some_and(TurnSkills::has_project) {
+        agreed_root(db, user, workdir, |_, _| true)
+    } else {
+        trusted_project_root(db, user, workdir)
+    }
+}
+
+/// The root of `workdir`'s project, when the user has said yes to it and that
+/// answer `fits` it as it is now.
+fn agreed_root(
+    db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
+    workdir: &Path,
+    fits: impl FnOnce(&RepoTrust, &Path) -> bool,
 ) -> Option<PathBuf> {
     let root = project_root(workdir);
     // A repo in a WSL distro is trusted under its `wsl:<distro>:<path>` key,
     // as the window stores it (`repoKey`).
     let key =
         crate::wsl_path::share_key(root).unwrap_or_else(|| root.to_string_lossy().into_owned());
-    SkillsConfig::load(db, user)
-        .trusted_repos
-        .get(&key)
-        .is_some_and(|answer| answer.trusted)
-        .then(|| root.to_path_buf())
-        .filter(|root| {
-            !one_of_many(db, user)
-                || [root.as_path(), workdir]
-                    .iter()
-                    .all(|dir| links::instructions_stay_in(root, dir))
-        })
+    let answer = SkillsConfig::load(db, user).trusted_repos.remove(&key)?;
+    let stays_in_itself = || {
+        !one_of_many(db, user)
+            || [root, workdir]
+                .iter()
+                .all(|dir| links::instructions_stay_in(root, dir))
+    };
+    (answer.trusted && stays_in_itself() && fits(&answer, root)).then(|| root.to_path_buf())
 }
 
-/// The folders `user`'s skills are read from: a trusted project's too, for
-/// one working in `workdir`. `user_skills` is their own
+/// The folders `user`'s skills are read from, with those of the trusted
+/// project at `project`. `user_skills` is their own
 /// (`scope::UserPaths::skills`), which the shipped skills are copied into.
 pub fn skill_roots(
     user_skills: Option<&Path>,
-    workdir: Option<&Path>,
+    project: Option<&Path>,
     db: Option<&InstanceDb>,
     user: Option<&UserDb>,
 ) -> Vec<Root> {
     let home = crate::host_util::home_dir();
-    roots_for(user_skills, workdir, db, user, home.as_ref())
+    roots_for(user_skills, project, db, user, home.as_ref())
 }
 
 /// [`skill_roots`] for a user whose home folder is `home`.
 fn roots_for(
     user_skills: Option<&Path>,
-    workdir: Option<&Path>,
+    project: Option<&Path>,
     db: Option<&InstanceDb>,
     user: Option<&UserDb>,
     home: Option<&PathBuf>,
 ) -> Vec<Root> {
-    let project = workdir.and_then(|wd| trusted_project_root(db, user, wd));
     catalog::roots_in(
         home,
         user_skills.map(Path::to_path_buf),
         &SkillsConfig::load(db, user).extra_dirs,
-        project.as_deref().map(Path::to_string_lossy).as_deref(),
+        project.map(Path::to_string_lossy).as_deref(),
     )
 }
 
@@ -239,13 +316,12 @@ impl std::fmt::Debug for TurnSkills {
 
 impl TurnSkills {
     pub fn new(turn: &TurnSkillsFor<'_>) -> Self {
-        let workdir = turn.workdir.filter(|_| turn.in_project);
-        let roots = skill_roots(
-            Some(turn.user_skills),
-            workdir,
-            Some(turn.db),
-            Some(turn.user),
-        );
+        let (db, user) = (Some(turn.db), Some(turn.user));
+        let project = turn
+            .workdir
+            .filter(|_| turn.in_project)
+            .and_then(|wd| trusted_project_root(db, user, wd));
+        let roots = skill_roots(Some(turn.user_skills), project.as_deref(), db, user);
         Self::from_roots(roots, turn)
     }
 
@@ -300,6 +376,12 @@ impl TurnSkills {
             lines.push(format!("- `{}` ({scope}): {}", s.name, s.description));
         }
         Some(lines.join("\n"))
+    }
+
+    /// Whether the turn started with its project's own skills: the user had
+    /// agreed to them.
+    fn has_project(&self) -> bool {
+        self.roots.iter().any(|r| r.source == SkillSource::Project)
     }
 
     /// Whether a skill may be saved in the project the turn works in.
@@ -479,11 +561,26 @@ pub(crate) mod tests {
         }
 
         fn trust(&self, trusted: bool) {
+            self.answer(json!({ "trusted": trusted }));
+        }
+
+        /// Save `record` as the answer about the repository.
+        pub(crate) fn answer(&self, record: Value) {
             save(
                 &self.db,
                 "skills",
-                json!({ "trustedRepos": { self.repo.to_string_lossy(): { "trusted": trusted } } }),
+                json!({ "trustedRepos": { self.repo.to_string_lossy(): record } }),
             );
+        }
+
+        /// Give the repository's `origin` remote the address `url`.
+        pub(crate) fn set_origin(&self, url: &str) {
+            let config = format!("[remote \"origin\"]\n\turl = {url}\n");
+            std::fs::write(self.repo.join(".git/config"), config).unwrap();
+        }
+
+        pub(crate) fn repo_skill(&self, name: &str) {
+            write_skill(&self.repo.join(".agents/skills"), name, "", "The repo's.");
         }
 
         /// The skills of a turn in the repository, with no shared folder.
@@ -494,9 +591,11 @@ pub(crate) mod tests {
         fn turn_on(&self, in_project: bool, tier: ModelCapabilityTier) -> TurnSkills {
             let user = self.db.user();
             let workdir = in_project.then_some(self.repo.as_path());
+            let project =
+                workdir.and_then(|wd| trusted_project_root(Some(&self.db), Some(&user), wd));
             let roots = roots_for(
                 Some(&self.user_skills),
-                workdir,
+                project.as_deref(),
                 Some(&self.db),
                 Some(&user),
                 None,
@@ -566,6 +665,92 @@ pub(crate) mod tests {
             trusted(Path::new(r"\\wsl.localhost\Debian\home\tim\proj")),
             None
         );
+    }
+
+    #[test]
+    fn a_yes_covers_only_the_skills_it_was_about() {
+        let f = Fixture::new("turn_skills_added");
+        let trusted = || trusted_project_root(Some(&f.db), None, &f.repo).is_some();
+        f.user_skill("weather", "", "The user's.");
+        f.repo_skill("deploy");
+        f.repo_skill("ship");
+        f.answer(json!({ "trusted": true, "origin": null, "skills": ["deploy", "ship"] }));
+        assert!(trusted());
+        assert_eq!(names(&f.turn(true)), ["deploy", "ship", "weather"]);
+
+        // One that is gone takes nothing from the answer.
+        std::fs::remove_dir_all(f.repo.join(".agents/skills/ship")).unwrap();
+        assert!(trusted());
+        // With one more, none of the repository's are used.
+        write_skill(&f.repo.join(".claude/skills"), "pulled", "", "New.");
+        assert!(!trusted());
+        assert_eq!(names(&f.turn(true)), ["weather"]);
+        f.answer(json!({ "trusted": true, "origin": null, "skills": ["deploy", "pulled"] }));
+        assert_eq!(names(&f.turn(true)), ["deploy", "pulled", "weather"]);
+    }
+
+    #[test]
+    fn a_yes_covers_only_the_repository_it_was_about() {
+        let f = Fixture::new("turn_skills_origin");
+        let trusted = || trusted_project_root(Some(&f.db), None, &f.repo).is_some();
+        let about = |origin: Value| {
+            f.answer(json!({ "trusted": true, "origin": origin, "skills": [] }));
+        };
+        f.set_origin("https://me:new@example.com/r.git");
+        for same in [
+            "https://me:new@example.com/r.git",
+            // Another token, none as a page records it, and blanked as one reads it.
+            "https://old@example.com/r.git",
+            "https://example.com/r.git",
+            "https://[REDACTED]@example.com/r.git",
+        ] {
+            about(json!(same));
+            assert!(trusted(), "{same}");
+        }
+        for other in [json!("https://example.com/other.git"), Value::Null] {
+            about(other.clone());
+            assert!(!trusted(), "{other}");
+        }
+        about(json!("https://example.com/r.git"));
+        std::fs::remove_file(f.repo.join(".git/config")).unwrap();
+        assert!(!trusted());
+        about(Value::Null);
+        assert!(trusted());
+    }
+
+    #[test]
+    fn an_answer_from_before_it_said_what_it_was_about_counts_as_it_stands() {
+        let f = Fixture::new("turn_skills_old_answer");
+        let trusted = || trusted_project_root(Some(&f.db), None, &f.repo).is_some();
+        f.repo_skill("deploy");
+        f.set_origin("https://example.com/r.git");
+        f.trust(true);
+        assert!(trusted());
+        // Each half counts by itself.
+        f.answer(json!({ "trusted": true, "skills": [] }));
+        assert!(!trusted());
+        f.answer(json!({ "trusted": true, "origin": null }));
+        assert!(!trusted());
+        f.answer(json!({ "trusted": false, "skills": ["deploy"] }));
+        assert!(!trusted());
+    }
+
+    #[test]
+    fn what_a_turn_started_with_holds_until_it_ends() {
+        let f = Fixture::new("turn_skills_held");
+        let in_turn =
+            |skills: &TurnSkills| project_root_in_turn(Some(skills), Some(&f.db), None, &f.repo);
+        f.repo_skill("deploy");
+        f.answer(json!({ "trusted": true, "origin": null, "skills": ["deploy"] }));
+        let (turn, chat) = (f.turn(true), f.turn(false));
+        f.repo_skill("pulled");
+        assert_eq!(in_turn(&turn), Some(f.repo.clone()));
+        // Not one that started without the project, nor the next one.
+        assert_eq!(in_turn(&chat), None);
+        assert_eq!(in_turn(&f.turn(true)), None);
+        // Nor does it outlast a "no".
+        f.answer(json!({ "trusted": false, "origin": null, "skills": ["deploy"] }));
+        assert_eq!(in_turn(&turn), None);
     }
 
     #[test]

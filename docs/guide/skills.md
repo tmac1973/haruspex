@@ -5,11 +5,11 @@ description: Skills (SKILL.md folders) — where they live, running them with /n
 
 # Skills and repo instructions
 
-A skill is a folder holding a `SKILL.md`: a name, a description of when to use it, and instructions. Haruspex uses the open Agent Skills format (agentskills.io), so a skill written for another tool usually works unchanged.
+A skill is a folder holding a `SKILL.md`: a name, a description of when to use it, and instructions. Haruspex uses the open Agent Skills format (agentskills.io), so skills written for other tools usually work unchanged.
 
 ## Where skills are read from
 
-Haruspex reads skills from:
+Skills come from:
 
 - its own skills folder (Settings → Skills → Open skills folder), inside the app's data folder, for example `~/.local/share/com.haruspex.app/skills/` on Linux;
 - `~/.agents/skills/`, shared with other tools;
@@ -44,19 +44,19 @@ Small models often load a skill and then ignore it, so Automatic leaves them out
 
 ## Have the model write or update a skill
 
-Ask, for example, "save what we just did as a skill called deploy-check", or ask it to improve one. Every write opens the whole file in a review editor, and nothing is written until you save. A skill can also build on another, such as your own version of a shipped skill that lists only your changes. See the `write-skills` page.
+Ask, for example, "save what we just did as a skill called deploy-check", or ask it to improve one. Every write opens the whole file for review, and nothing is written until you save. A skill can also build on another, such as your own version of a shipped skill that lists only your changes. See the `write-skills` page.
 
 ## Skills that ship with Haruspex
 
-`init`, `code-audit`, `guided-planning`, `watch-github-issues`, `graphics-techniques` (see `graphics-skill`), the planning skills and the media skills (see `media-skills`) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them with your own. An update replaces only unedited ones. An edited one gets **Restore** to put it back. A deleted one stays deleted until you click **Restore deleted shipped skills**.
+`init`, `code-audit`, `guided-planning`, `watch-github-issues`, `graphics-techniques` (see `graphics-skill`), the planning skills and the media skills (see `media-skills`) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them with your own. An update replaces only unedited ones. **Restore** puts an edited one back, **Restore deleted shipped skills** the deleted ones.
 
 ## Repo instructions (AGENTS.md)
 
-In a git repo with an `AGENTS.md` at its root (or a `CLAUDE.md` if none), the Shell assistant reads it into every turn, in both modes. Outside a repo, the nearest folder with one (below your home folder) counts. A file in a subfolder nearer your current folder is read too. Up to 16 KB is read per turn; the badge warns when the file was cut.
+In a git repo with an `AGENTS.md` at its root (or a `CLAUDE.md` if none), the Shell assistant reads it into every turn, in both modes. Outside a repo, the nearest folder with one (below your home folder) counts. A file in a subfolder nearer your current folder is read too. Up to 16 KB is read per turn; the badge warns when it was cut.
 
-A repo's instructions and skills come from whoever made it, so the first time Haruspex finds them it asks **Use this repo's instructions?**, with **Use them** or **Ignore them**. It asks again if a different repo appears in that folder, or the repo gains new skills.
+A repo's instructions and skills come from whoever made it, so the first time Haruspex finds them it asks **Use this repo's instructions?**, with **Use them** or **Ignore them**. It asks again if a different repo appears in that folder, or the repo gains new skills, and uses neither until you answer. A Remote control page can't ask: answer in Haruspex.
 
-Settings → Skills → Repos keeps the answers: switch a repo between Use and Ignore, or **Forget** it to be asked again. While a file is in use, the **AGENTS.md** badge in the Shell sidebar shows it; click it and choose **Stop using this repo's instructions**.
+Settings → Skills → Repos keeps the answers: switch a repo between Use and Ignore, or **Forget** it to be asked again. While a file is in use, the **AGENTS.md** badge in the Shell sidebar shows it; click it for **Stop using this repo's instructions**.
 
 ## Draft an AGENTS.md with /init
 

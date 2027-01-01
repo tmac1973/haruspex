@@ -962,7 +962,10 @@ A repo's `AGENTS.md` and skills reach a user's turns only once that user has
 said yes to **Use this repo's instructions?**, which the page asks before the
 first Code or Shell turn in the repo (`skills_project_root`,
 `skills_project_info`, held to the user's folders). On a server with no users
-the administrator's device is asked, and its answer counts for everyone. A
+the administrator's device is asked, and its answer counts for everyone. A yes
+is for the repo as it was: when its `origin` is another, or it has gained a
+skill, the page asks again, and a turn started where nobody is asked goes
+without its `AGENTS.md` and skills (`turn_skills::trusted_project_root`). A
 repo whose `AGENTS.md` or skills folder links to something outside the repo
 isn't used on a server with users: the server's account could read another
 user's file through it. The desktop's page doesn't ask: the answer is given in

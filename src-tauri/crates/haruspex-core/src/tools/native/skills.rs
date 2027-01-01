@@ -15,16 +15,25 @@ use crate::skills::write::{self, Destinations, SkillWriteRequest};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 use crate::tools::turn_skills::{
-    one_of_many, skill_roots, switched_on, trusted_project_root, LOAD_SKILL, READ_SKILL_FILE,
+    one_of_many, project_root_in_turn, skill_roots, switched_on, LOAD_SKILL, READ_SKILL_FILE,
 };
 
-/// The folders the turn's user's skills are in, with those of the project at
-/// `workdir`.
-fn roots(ctx: &ToolExecContext, workdir: Option<&Path>) -> Vec<discover::Root> {
+/// The root of the project at `workdir`, when its skills are the turn's too.
+fn trusted_project(ctx: &ToolExecContext, workdir: Option<&Path>) -> Option<PathBuf> {
+    project_root_in_turn(
+        ctx.skills.as_deref(),
+        ctx.db.as_deref(),
+        ctx.user_db.as_ref(),
+        workdir?,
+    )
+}
+
+/// The folders the turn's user's skills are in, with those of `project`.
+fn roots(ctx: &ToolExecContext, project: Option<&Path>) -> Vec<discover::Root> {
     let user = ctx.user_paths.as_ref().map(crate::scope::UserPaths::skills);
     skill_roots(
         user.as_deref(),
-        workdir,
+        project,
         ctx.db.as_deref(),
         ctx.user_db.as_ref(),
     )
@@ -32,7 +41,8 @@ fn roots(ctx: &ToolExecContext, workdir: Option<&Path>) -> Vec<discover::Root> {
 
 /// The folder of the skill `name`, one that is switched on.
 pub(super) fn find_skill_dir(ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
-    let roots = roots(ctx, ctx.workdir.as_deref());
+    let project = trusted_project(ctx, ctx.workdir.as_deref());
+    let roots = roots(ctx, project.as_deref());
     switched_on(&roots, ctx.db.as_deref(), ctx.user_db.as_ref())
         .into_iter()
         .find(|f| f.parsed.name == name.trim())?
@@ -256,13 +266,12 @@ async fn write_skill(ctx: &ToolExecContext, args: &Value, update: bool) -> Resul
         let skills = ctx.skills.as_ref();
         skills.is_none_or(|skills| skills.saves_in_project())
     });
-    let project =
-        workdir.and_then(|wd| trusted_project_root(ctx.db.as_deref(), ctx.user_db.as_ref(), wd));
+    let project = trusted_project(ctx, workdir);
     let to = Destinations {
         user: &user,
         project_root: project.as_deref(),
     };
-    let skills = || discover::discover(&roots(ctx, workdir), BUILTINS);
+    let skills = || discover::discover(&roots(ctx, project.as_deref()), BUILTINS);
     let draft = write::draft(&skills(), &to, &request).map_err(unsaved)?;
     let in_project = project
         .as_deref()
@@ -701,6 +710,38 @@ mod tests {
         assert!(!out.is_error, "{}", out.content);
         assert!(read(&dir).contains("New."));
         assert_eq!(root(&reviewer), json!(f.repo));
+    }
+
+    /// On a page of the desktop nobody records the skill as one the user
+    /// knows, so only the turn it was approved in goes on with the project.
+    #[tokio::test]
+    async fn a_skill_approved_in_a_turn_leaves_it_the_project() {
+        let f = Fixture::new("native_approved");
+        f.repo_skill("deploy");
+        f.answer(json!({ "trusted": true, "origin": null, "skills": ["deploy"] }));
+        let (mut ctx, reviewer) = turn(&f, accepts);
+        ctx.skills = Some(Arc::new(f.turn(true)));
+        for name in ["ship", "tidy"] {
+            let args = json!({ "name": name, "description": "d", "body": "b", "where": "project" });
+            let out = CreateSkillTool.execute(args, &ctx).await;
+            assert!(!out.is_error, "{}", out.content);
+        }
+        for name in ["ship", "deploy"] {
+            let args = json!({ "name": name, "body": "New." });
+            let out = UpdateSkillTool.execute(args, &ctx).await;
+            assert!(!out.is_error, "{}", out.content);
+            let dir = f.repo.join(".agents/skills").join(name);
+            assert!(read(&dir).contains("New."));
+            assert_eq!(find_skill_dir(&ctx, name), Some(dir));
+        }
+        reviewer.shown.lock().unwrap().take();
+
+        ctx.skills = Some(Arc::new(f.turn(true)));
+        assert_eq!(find_skill_dir(&ctx, "ship"), None);
+        let args = json!({ "name": "more", "description": "d", "body": "b", "where": "project" });
+        let out = CreateSkillTool.execute(args, &ctx).await;
+        assert!(out.content.contains("no trusted repo"), "{}", out.content);
+        assert!(reviewer.shown.lock().unwrap().is_none());
     }
 
     #[tokio::test]

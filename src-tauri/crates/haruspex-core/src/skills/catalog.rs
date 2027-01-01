@@ -283,15 +283,28 @@ pub fn roots_in(
         });
     }
     if let Some(project) = project_root.filter(|p| !p.trim().is_empty()) {
-        let project = PathBuf::from(project);
-        for sub in [".agents", ".claude"] {
-            roots.push(Root {
-                source: SkillSource::Project,
-                dir: project.join(sub).join("skills"),
-            });
-        }
+        roots.extend(project_roots(Path::new(project)));
     }
     roots
+}
+
+/// Where the project at `root` keeps its skills.
+fn project_roots(root: &Path) -> [Root; 2] {
+    [".agents", ".claude"].map(|sub| Root {
+        source: SkillSource::Project,
+        dir: root.join(sub).join("skills"),
+    })
+}
+
+/// The names of the skills the project at `root` has, sorted, each once:
+/// what "Use this repo's instructions?" is asked about and records.
+pub fn project_skill_names(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = discover::discover(&project_roots(root), &[])
+        .into_iter()
+        .map(|f| f.parsed.name)
+        .collect();
+    names.dedup();
+    names
 }
 
 /// Every skill under `roots`, including unusable and shadowed ones, sorted
