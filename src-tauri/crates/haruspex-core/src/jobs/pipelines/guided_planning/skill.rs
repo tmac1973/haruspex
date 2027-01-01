@@ -9,31 +9,12 @@
 use std::path::Path;
 
 use crate::db::InstanceDb;
-use crate::tools::native::skills::list_skill_catalog;
+use crate::tools::turn_skills::{skill_roots, switched_on};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanningSkill {
     pub name: String,
     pub body: String,
-}
-
-/// `SKILL.md` without its `---` frontmatter.
-fn body_of(text: &str) -> String {
-    let text = text.trim_start_matches('\u{feff}');
-    let Some(rest) = text.strip_prefix("---") else {
-        return text.trim().to_string();
-    };
-    match rest.find("\n---") {
-        Some(end) => {
-            let after = &rest[end + 4..];
-            after
-                .split_once('\n')
-                .map_or("", |(_, body)| body)
-                .trim()
-                .to_string()
-        }
-        None => text.trim().to_string(),
-    }
 }
 
 /// The skill `name`, as a turn in `workdir` sees the skills: a trusted
@@ -50,15 +31,14 @@ pub fn load(
             "Couldn't read the planning skill \"{name}\": {why}. Pick another in the job editor, or none."
         )
     };
-    let entry = list_skill_catalog(Some(user_skills), Some(workdir), Some(db), Some(user))
+    let roots = skill_roots(Some(user_skills), Some(workdir), Some(db), Some(user));
+    let found = switched_on(&roots, Some(db), Some(user))
         .into_iter()
-        .find(|e| e.name == name)
+        .find(|f| f.parsed.name == name)
         .ok_or_else(|| fail(format!("no skill named \"{name}\"")))?;
-    let text =
-        std::fs::read_to_string(entry.dir.join("SKILL.md")).map_err(|e| fail(e.to_string()))?;
     Ok(PlanningSkill {
-        name: entry.name,
-        body: body_of(&text),
+        name: found.parsed.name,
+        body: found.parsed.body,
     })
 }
 
@@ -130,12 +110,13 @@ pub fn outline_requirements_section(skill: &PlanningSkill) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skills::parse::parse_skill;
 
     const SKILL: &str = "---\nname: web-game\ndescription: x\n---\n\n# Web game\n\n## Questions\n\n- Engine?\n\n## Plan requirements\n\n- Phase 1 sets up tests.\n- Keep it under 60 fps.\n\n## Notes\n\nNone.\n";
 
     #[test]
     fn the_requirements_run_to_the_next_heading() {
-        let body = body_of(SKILL);
+        let body = parse_skill(SKILL, "web-game").body;
         assert!(body.starts_with("# Web game"), "{body}");
         assert_eq!(
             plan_requirements(&body).as_deref(),
@@ -149,7 +130,7 @@ mod tests {
     fn the_sections_carry_the_skill() {
         let skill = PlanningSkill {
             name: "web-game".into(),
-            body: body_of(SKILL),
+            body: parse_skill(SKILL, "web-game").body,
         };
         let interview = interview_section(&skill);
         assert!(interview.contains("PLANNING SKILL \"web-game\""));

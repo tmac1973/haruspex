@@ -448,8 +448,10 @@ pub struct AgentTurnConfig {
     /// A job turn that works in a project: its write root, its commands'
     /// approval and sandbox (`tools::native::job_scope`).
     pub job_scope: Option<std::sync::Arc<crate::tools::native::job_scope::JobTurnScope>>,
-    /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
-    pub skill_docs: std::collections::HashMap<String, String>,
+    /// The skills the model may load and the conversation holds. Only a turn
+    /// with a person at it has any; a job's and a subtask's have none, and
+    /// no skill tools.
+    pub skills: Option<std::sync::Arc<crate::tools::turn_skills::TurnSkills>>,
     /// Whose turn it is: its events are stamped with them, and its tools
     /// reach their data. None is the instance's own user
     /// ([`crate::scope::UserScopes::local`]): the desktop's, a server's with
@@ -548,7 +550,7 @@ impl AgentTurnConfig {
             transcript: None,
             write_guard: None,
             job_scope: None,
-            skill_docs: std::collections::HashMap::new(),
+            skills: None,
             scope: None,
         }
     }
@@ -580,9 +582,17 @@ impl AgentTurnConfig {
     }
 
     /// [`Self::is_tool_permitted`] for a tool the registry would run: one
-    /// switched off in Settings is not permitted either.
+    /// switched off in Settings is not permitted either, nor a skill tool in
+    /// a turn with no use for it.
     pub fn is_registry_tool_permitted(&self, tool_name: &str) -> bool {
-        self.is_tool_permitted(tool_name) && !self.switched_off_tools.contains(tool_name)
+        use crate::tools::turn_skills::{LOAD_SKILL, READ_SKILL_FILE};
+        let skills_allow = match &self.skills {
+            Some(skills) => skills.has_tool(tool_name),
+            None => !matches!(tool_name, LOAD_SKILL | READ_SKILL_FILE),
+        };
+        skills_allow
+            && self.is_tool_permitted(tool_name)
+            && !self.switched_off_tools.contains(tool_name)
     }
 
     /// True if `tool_name` is in `override_tools`, or no override is set.

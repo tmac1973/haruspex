@@ -86,7 +86,6 @@ impl NativeTool for NativeLook {
             // the allowlist decide what these tests see.
             family: "files".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

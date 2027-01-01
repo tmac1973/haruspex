@@ -32,7 +32,6 @@ import {
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
 import type { ChatTurnLive } from '#lib/ipc/gen/ChatTurnLive.ts';
-import type { ChatMessage } from '#lib/api.ts';
 import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
 import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
@@ -144,17 +143,13 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 }
 
 /** Set up the tools this window hosts for a notebook chat turn. */
-async function hostNotebookTurn(
-	conversationId: string,
-	notebookId: string,
-	messages: ChatMessage[]
-): Promise<HostedTurn> {
+async function hostNotebookTurn(conversationId: string, notebookId: string): Promise<HostedTurn> {
 	if (!isTauriRuntime()) return { desktop: null, end: () => {} };
 	const workingDir = await chatWorkingDir(notebookId);
 	const vision = resolveBackendDescriptor().vision;
 	return startHostedTurn(
 		conversationId,
-		{ messages, workingDir, visionSupported: vision, interactive: true, conversationId },
+		{ workingDir, visionSupported: vision, interactive: true, conversationId },
 		{
 			workingDir,
 			conversationId,
@@ -366,7 +361,7 @@ export async function sendNotebookChat(
 
 	const asks = !opts?.remote;
 	await runTurn(notebookId, conversationId, { asks, followed: false }, async (signal, begin) => {
-		const hosted = await hostNotebookTurn(conversationId, notebookId, s.messages);
+		const hosted = await hostNotebookTurn(conversationId, notebookId);
 		const message = {
 			notebookId,
 			content: text,

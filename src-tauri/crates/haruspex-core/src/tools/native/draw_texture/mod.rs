@@ -484,7 +484,6 @@ impl NativeTool for DrawTextureTool {
             name: DRAW_TEXTURE_TOOL.into(),
             family: TEXTURE_TOOL_FAMILY.into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -528,6 +527,7 @@ pub(super) mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "draw-texture-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Job,

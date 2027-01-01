@@ -17,7 +17,7 @@ When a skill uses the picture, music, video or video generation tools, the model
 
 ## Keep other files with a skill
 
-A skill's folder can hold more than its `SKILL.md`: longer notes, a template, a script, example code. When the skill loads, the model sees the list and reads a file when the instructions point at it, so name them there. In a turn that may write files, it can also copy them into the working folder unchanged, without asking you. It replaces a file of yours that differs only when told to, and in Chat it asks you first.
+A skill's folder can hold more than its `SKILL.md`: longer notes, a template, a script, example code. When the skill loads, the model sees the list and reads a file when the instructions point at it, so name them there. It can read the files of a skill only once that skill is loaded in the conversation. In a turn that may write files, it can also copy them into the working folder unchanged, without asking you. It replaces a file of yours that differs only when told to, and in Chat it asks you first.
 
 ## Make your own version of a skill
 
@@ -43,4 +43,5 @@ These go under `metadata:` in the frontmatter. Other tools ignore them.
 |---|---|
 | `haruspex-needs` | `image`, `music`, `video` (the video tools) or `video-gen` (a video model), separated by spaces. While one is off, the skill is greyed out and not offered. |
 | `haruspex-builds-on` | Another skill's name. Its instructions load ahead of this one's. |
-| `haruspex-tools` | Tool names. The first call to one of them loads this skill first. |
+| `haruspex-tools` | Tool names, separated by spaces. The first call to one of them loads this skill, and the model makes the call again with the steps in front of it. Only when the model may load skills (Settings → Skills → When the model uses skills). |
+| `haruspex-mode` | `code` for a skill that works on a project. The model is offered it only in the Code tab and the Shell with Full access. |

@@ -43,7 +43,6 @@ function hostChatTurn(
 	return startHostedTurn(
 		conversation.id,
 		{
-			messages: conversation.messages,
 			workingDir: workdir,
 			deepResearch: exhaustive,
 			visionSupported: vision,

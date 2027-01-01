@@ -56,7 +56,6 @@ describe('WEBVIEW_HOSTED_TOOLS', () => {
 describe('desktopTurnOptions', () => {
 	it('offers a turn the hosted tools the registry would, and no others', () => {
 		const chat = hostedNames({
-			messages: [],
 			workingDir: '/work',
 			interactive: true,
 			conversationId: 'c1'
@@ -69,14 +68,14 @@ describe('desktopTurnOptions', () => {
 
 	it('follows the tab: a terminal capture only for a full-access Shell turn that can see', () => {
 		const shell = (codeMode: boolean, visionSupported: boolean) =>
-			hostedNames({ messages: [], workingDir: null, shellMode: true, codeMode, visionSupported });
+			hostedNames({ workingDir: null, shellMode: true, codeMode, visionSupported });
 		expect(shell(true, true)).toContain('shell_snapshot');
 		expect(shell(true, false)).not.toContain('shell_snapshot');
 		expect(shell(false, true)).not.toContain('shell_snapshot');
 	});
 
 	it('names no MCP tools when none is switched on, which core reads as none allowed', () => {
-		const options = desktopTurnOptions({ messages: [], workingDir: null, interactive: true });
+		const options = desktopTurnOptions({ workingDir: null, interactive: true });
 		expect(options.mcpTools).toEqual([]);
 		expect(options.backend).toBeNull();
 	});
@@ -102,7 +101,7 @@ describe('a hosted turn', () => {
 
 	it("decides nothing from a browser: the tools are the host computer's", () => {
 		__setTransportRuntimeForTest('browser');
-		const turn = startHostedTurn('s2', { messages: [], workingDir: null }, context());
+		const turn = startHostedTurn('s2', { workingDir: null }, context());
 		expect(turn.desktop).toBeNull();
 		expect(hostedTurnContext('s2')).toBeUndefined();
 		turn.end();
@@ -111,7 +110,7 @@ describe('a hosted turn', () => {
 	it('sends core its options and registers the context in the app', () => {
 		__setTransportRuntimeForTest('tauri');
 		const ctx = context();
-		const turn = startHostedTurn('s3', { messages: [], workingDir: '/work' }, ctx);
+		const turn = startHostedTurn('s3', { workingDir: '/work' }, ctx);
 		expect(turn.desktop).not.toBeNull();
 		expect(hostedTurnContext('s3')).toBe(ctx);
 		turn.end();

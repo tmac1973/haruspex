@@ -77,7 +77,6 @@ pub fn definition() -> (ToolDefinition, ToolMeta) {
             name: MAKE_ASSET_TOOL.into(),
             family: ASSET_TOOL_FAMILY.into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         },
     )

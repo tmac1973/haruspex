@@ -1,10 +1,9 @@
 //! The skills Haruspex ships (`shipped`), seeded into the data folder's
-//! `skills/` at start, and finding skills on disk (`discover`, `catalog`).
+//! `skills/` at start. Reading skills is core's (`haruspex_core::skills`).
 
-pub mod catalog;
-pub mod discover;
-pub mod parse;
 pub mod shipped;
+
+pub use haruspex_core::skills::{catalog, discover, parse};
 
 use std::path::{Path, PathBuf};
 
@@ -46,5 +45,31 @@ mod tests {
             );
         }
         assert!(shipped_record_in(&data).is_file());
+    }
+
+    #[test]
+    fn init_ships_on_disk_and_only_for_code_mode() {
+        let base = temp_dir("shipped_init");
+        let record = base.join("shipped-skills.json");
+        let user = base.join("skills");
+        std::fs::create_dir_all(&user).unwrap();
+        assert!(shipped::seed(&user, &record, shipped::SHIPPED).is_empty());
+        let roots = [discover::Root {
+            source: catalog::SkillSource::User,
+            dir: user,
+        }];
+        let all = discover::discover(&roots, catalog::BUILTINS);
+        let init = catalog::SkillSummary::from(discover::find(&all, "init").expect("init"));
+        assert_eq!(init.source, catalog::SkillSource::User);
+        assert!(init.code_mode_only);
+        assert!(!init.for_guided_planning);
+        let plan = catalog::SkillSummary::from(discover::find(&all, "plan-2d-game").unwrap());
+        assert!(!plan.code_mode_only);
+        assert!(plan.for_guided_planning);
+        assert!(plan.needs.is_empty());
+        let fix = catalog::SkillSummary::from(discover::find(&all, "fix-picture").unwrap());
+        assert_eq!(fix.needs, vec![catalog::SkillNeed::Image]);
+        assert!(fix.warnings.is_empty(), "{:?}", fix.warnings);
+        assert!(!fix.code_mode_only);
     }
 }

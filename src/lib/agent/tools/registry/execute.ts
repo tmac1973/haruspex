@@ -101,10 +101,6 @@ const CATEGORY_CHECKS: Readonly<Record<string, (ctx: ToolContext) => string | nu
 		feedbackOn()
 			? null
 			: 'Feedback on tools is off. The user can turn it on in Settings → Feedback.',
-	'skills-write': (ctx) =>
-		ctx.skills && ctx.interactive
-			? null
-			: 'Skills can only be saved in a conversation with the user in Chat or Shell.',
 	calendar: () =>
 		hasEnabledCalendarAccount()
 			? null
@@ -133,7 +129,7 @@ function turnRefusal(reg: ToolRegistration, name: string, ctx: ToolContext): str
 		return 'No working directory set';
 	}
 	if (ctx.codeRemote && name === 'open_in_shell') return REMOTE_HANDOFF_REFUSAL;
-	if (ctx.codeReadOnly && (isCodeWriteTool(name) || reg.category === 'skills-write')) {
+	if (ctx.codeReadOnly && isCodeWriteTool(name)) {
 		return READ_ONLY_REFUSAL;
 	}
 	return null;

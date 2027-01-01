@@ -217,7 +217,6 @@ pub fn definition() -> (ToolDefinition, ToolMeta) {
             name: TOOL.into(),
             family: haruspex_core::tools::CODE_HELPER_FAMILY.into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         },
     )
@@ -397,6 +396,7 @@ mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Code,

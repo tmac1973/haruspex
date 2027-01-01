@@ -53,7 +53,7 @@ function allowlistedSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 			continue;
 		}
 		if (reg.category === 'mcp' && !isMcpToolEnabled(name)) continue;
-		if (allow.has(name) && name !== 'email_compose' && reg.category !== 'skills-write') {
+		if (allow.has(name) && name !== 'email_compose') {
 			schemas.push(reg.schema);
 		}
 	}
@@ -120,27 +120,13 @@ export function offeredSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 	return schemas;
 }
 
-function skillsWriteSchema(
-	reg: ToolRegistration,
-	filter: ToolFilterOpts,
-	opts: ToolSchemaOpts
-): ToolDefinition | null {
-	if (!opts.hasSkills || !filter.interactive || filter.codeReadOnly) return null;
-	if (reg.schema.function.name === 'write_agents_md') {
-		return filter.codeMode ? reg.schema : null;
-	}
-	return filter.codeMode ? reg.schema : withoutWhere(reg.schema);
-}
-
 function specialCategorySchema(
 	reg: ToolRegistration,
-	filter: ToolFilterOpts,
-	opts: ToolSchemaOpts
+	filter: ToolFilterOpts
 ): ToolDefinition | null | undefined {
 	if (reg.category === 'guide') return filter.interactive ? reg.schema : null;
 	if (reg.category === 'harness-feedback') return feedbackOn() ? reg.schema : null;
 	if (reg.category === 'recall') return reg.schema;
-	if (reg.category === 'skills-write') return skillsWriteSchema(reg, filter, opts);
 	return undefined;
 }
 
@@ -167,7 +153,7 @@ function schemaFor(
 	if (isLeanTurn(filter) && !leanOffers(reg.schema.function.name, filter.leanFileWrites)) {
 		return null;
 	}
-	const special = specialCategorySchema(reg, filter, opts);
+	const special = specialCategorySchema(reg, filter);
 	if (special !== undefined) return special;
 	if (!shouldIncludeTool(reg, filter)) return null;
 	const live = reg.liveSchema ? reg.liveSchema(reg.schema, opts) : reg.schema;
@@ -218,17 +204,6 @@ function withoutParams(schema: ToolDefinition, names: string[]): ToolDefinition 
 	const params = schema.function.parameters as { properties: Record<string, unknown> };
 	const properties = { ...params.properties };
 	for (const name of names) delete properties[name];
-	return {
-		...schema,
-		function: { ...schema.function, parameters: { ...params, properties } }
-	};
-}
-
-function withoutWhere(schema: ToolDefinition): ToolDefinition {
-	const params = schema.function.parameters as { properties: Record<string, unknown> };
-	if (!('where' in params.properties)) return schema;
-	const properties = { ...params.properties };
-	delete properties.where;
 	return {
 		...schema,
 		function: { ...schema.function, parameters: { ...params, properties } }

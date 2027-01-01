@@ -33,6 +33,12 @@ import {
 	type SandboxApprovalChoice
 } from '#lib/stores/sandboxApproval.svelte.ts';
 
+const project = vi.hoisted(() => ({
+	noteProjectSkill: vi.fn(),
+	trustApprovedAgentsMd: vi.fn(async () => {})
+}));
+vi.mock('#lib/skills/project.ts', () => project);
+
 describe('commandReasons', () => {
 	it("lists core's reasons, naming a reach into the app apart from a risky command", () => {
 		const request = {
@@ -270,6 +276,61 @@ describe('routeCoreFileConflict', () => {
 		expect(getPendingConflict()).toMatchObject({ path: 'notes.md', chatId: 'chat-1' });
 		resolveConflict(choice);
 		expect(await asked).toBe(reply);
+	});
+});
+
+describe('routeCoreReviewEditor, for a skill or an AGENTS.md', () => {
+	const review = (over: Record<string, unknown>) =>
+		routeCoreReviewEditor({
+			kind: 'skill',
+			title: 'ship',
+			payload: {
+				kind: 'skill',
+				name: 'ship',
+				dir: '/r/.agents/skills/ship',
+				project: true,
+				root: '/r',
+				text: 'as written',
+				current: null,
+				...over
+			}
+		});
+	const pending = () =>
+		vi.waitFor(() => {
+			const asked = getPendingSkillApproval();
+			expect(asked).not.toBeNull();
+			return asked!;
+		});
+	const save = async (text: string) => {
+		await (await pending()).save(text);
+		resolveSkillApproval({ kind: 'saved', edited: true });
+	};
+	afterEach(() => vi.clearAllMocks());
+
+	it("gives core the edited text, and counts a repo's new skill as seen", async () => {
+		const asked = review({});
+		await save('as edited');
+		expect(await asked).toEqual({ accepted: true, payload: { text: 'as edited' } });
+		expect(project.noteProjectSkill).toHaveBeenCalledWith('/r', 'ship');
+		expect(project.trustApprovedAgentsMd).not.toHaveBeenCalled();
+	});
+
+	it('trusts the repo whose AGENTS.md was just approved', async () => {
+		const asked = review({ kind: 'agentsMd', name: 'AGENTS.md', dir: '/r/AGENTS.md' });
+		await save('# Build');
+		expect((await asked).accepted).toBe(true);
+		expect(project.trustApprovedAgentsMd).toHaveBeenCalledWith('/r');
+	});
+
+	it("touches no repo's trust for the user's own skill, or after a no", async () => {
+		const own = review({ root: null, project: false });
+		await save('x');
+		expect((await own).accepted).toBe(true);
+		const declined = review({});
+		await pending();
+		resolveSkillApproval({ kind: 'rejected', reason: 'too long' });
+		expect(await declined).toEqual({ accepted: false, payload: { reason: 'too long' } });
+		expect(project.noteProjectSkill).not.toHaveBeenCalled();
 	});
 });
 

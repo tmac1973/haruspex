@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
-import {
-	holdsSkillContent,
-	renderSkillContent,
-	renderSlashMessage,
-	turnRunsSkill,
-	typedText
-} from './content';
+import { holdsSkillContent, renderSkillContent, renderSlashMessage, typedText } from './content';
 
 const doc = (over: Partial<SkillDoc> = {}): SkillDoc => ({
 	name: 'pdf-tools',
@@ -67,32 +61,5 @@ describe('renderSlashMessage / typedText', () => {
 		expect(typedText('hello')).toBe('hello');
 		const loaded = renderSkillContent(doc());
 		expect(typedText(loaded)).toBe(loaded);
-	});
-});
-
-describe('turnRunsSkill', () => {
-	const skill = renderSkillContent(doc());
-
-	it('is true for a /name run and for a skill loaded this turn', () => {
-		expect(
-			turnRunsSkill([{ role: 'user', content: renderSlashMessage(doc(), '/pdf-tools') }])
-		).toBe(true);
-		expect(
-			turnRunsSkill([
-				{ role: 'user', content: 'merge these' },
-				{ role: 'tool', tool_call_id: 'c1', content: skill }
-			])
-		).toBe(true);
-	});
-
-	it('is false for a plain turn, even after an earlier skill', () => {
-		expect(
-			turnRunsSkill([
-				{ role: 'user', content: renderSlashMessage(doc(), '/pdf-tools') },
-				{ role: 'assistant', content: 'Done.' },
-				{ role: 'user', content: 'tell me about monkeys' }
-			])
-		).toBe(false);
-		expect(turnRunsSkill([])).toBe(false);
 	});
 });

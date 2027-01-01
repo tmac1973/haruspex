@@ -116,7 +116,6 @@ impl NativeTool for WebSearchTool {
             name: "web_search".into(),
             family: "web".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -180,7 +179,6 @@ impl NativeTool for FetchUrlTool {
             name: "fetch_url".into(),
             family: "web".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -239,7 +237,6 @@ impl NativeTool for ResearchUrlTool {
             name: "research_url".into(),
             family: "web".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -327,7 +324,6 @@ impl NativeTool for ImageSearchTool {
             name: "image_search".into(),
             family: "web".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -445,7 +441,6 @@ impl NativeTool for FetchUrlImagesTool {
             name: "fetch_url_images".into(),
             family: "web".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -505,6 +500,7 @@ mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "web-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,

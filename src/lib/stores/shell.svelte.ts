@@ -1128,7 +1128,6 @@ export class ShellSession {
 		const unregisterCheckpoint = this.watchCheckpoints(sessionId, signal, text);
 		const hosted = startShellHostedTurn({
 			sessionId,
-			messages: turnMessages,
 			fullAccess: this.fullAccess,
 			cwd: payload.currentCwd ?? null,
 			ptyId: this.boundSessionId ?? null,

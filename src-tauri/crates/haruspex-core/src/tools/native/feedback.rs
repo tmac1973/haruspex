@@ -175,7 +175,6 @@ impl NativeTool for HaruspexFeedbackTool {
             name: FEEDBACK_TOOL.into(),
             family: "core".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -307,6 +306,7 @@ mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "s1".into(),
             turn_id: turn.into(),
             profile: crate::tools::ToolModeProfile::Chat,

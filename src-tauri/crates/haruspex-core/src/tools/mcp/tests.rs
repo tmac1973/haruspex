@@ -160,6 +160,7 @@ fn ctx(user: Arc<User>, db: Option<Arc<InstanceDb>>, workdir: Option<&Path>) -> 
         descriptor: None,
         user_images: Vec::new(),
         user_audio: Vec::new(),
+        skills: None,
         session_id: "s".into(),
         turn_id: "t".into(),
         profile: ToolModeProfile::Code,

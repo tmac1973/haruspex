@@ -479,6 +479,7 @@ mod tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "make-asset-test".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Code,

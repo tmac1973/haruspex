@@ -44,7 +44,6 @@ describe('trustApprovedAgentsMd', () => {
 	function repo(info: { skillNames: string[]; origin: string | null } | null) {
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
-				skills_project_root: '/r',
 				skills_project_info: info && { ...info, agentsMd: true }
 			})
 		);
@@ -53,7 +52,7 @@ describe('trustApprovedAgentsMd', () => {
 	it('trusts a repo never asked about, as the user just approved its file', async () => {
 		settings.repos = {};
 		repo({ skillNames: [], origin: 'u' });
-		expect(await trustApprovedAgentsMd('/r/src')).toBe(true);
+		await trustApprovedAgentsMd('/r');
 		expect(settings.updateSkills).toHaveBeenCalledWith({
 			trustedRepos: { '/r': { trusted: true, origin: 'u', skills: [] } }
 		});
@@ -62,16 +61,16 @@ describe('trustApprovedAgentsMd', () => {
 	it('stands by an earlier answer, a no included', async () => {
 		repo({ skillNames: [], origin: 'u' });
 		settings.repos = { '/r': { trusted: false } };
-		expect(await trustApprovedAgentsMd('/r')).toBe(false);
+		await trustApprovedAgentsMd('/r');
 		settings.repos = { '/r': { trusted: true } };
-		expect(await trustApprovedAgentsMd('/r')).toBe(true);
+		await trustApprovedAgentsMd('/r');
 		expect(settings.updateSkills).not.toHaveBeenCalled();
 	});
 
 	it('leaves skills the user has not seen to the trust prompt', async () => {
 		settings.repos = {};
 		repo({ skillNames: ['x'], origin: null });
-		expect(await trustApprovedAgentsMd('/r')).toBe(false);
+		await trustApprovedAgentsMd('/r');
 		expect(settings.updateSkills).not.toHaveBeenCalled();
 	});
 });

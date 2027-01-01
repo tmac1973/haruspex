@@ -1049,7 +1049,6 @@ impl NativeTool for RunPythonTool {
             name: "run_python".into(),
             family: "python".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -1213,7 +1212,6 @@ impl NativeTool for ResetPythonTool {
             name: "reset_python".into(),
             family: "python".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -1258,7 +1256,6 @@ impl NativeTool for InstallPackageTool {
             name: "install_package".into(),
             family: "python".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

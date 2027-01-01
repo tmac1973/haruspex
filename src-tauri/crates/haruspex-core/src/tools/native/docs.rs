@@ -30,7 +30,6 @@ impl NativeTool for HaruspexDocsTool {
             name: "haruspex_docs".into(),
             family: "docs".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }

@@ -41,7 +41,6 @@ impl NativeTool for FsDeleteTool {
             name: "fs_delete".into(),
             family: "files".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -143,7 +142,6 @@ impl NativeTool for FsMoveTool {
             name: "fs_move".into(),
             family: "files".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }
@@ -310,7 +308,6 @@ impl NativeTool for FsReadImageTool {
             name: "fs_read_image".into(),
             family: "files".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }

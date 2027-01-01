@@ -13,7 +13,6 @@ use crate::agent::heuristics::extract_fetched_image_urls;
 use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::recall::execute_recall_result;
-use crate::agent::skill_gate::SkillGate;
 use crate::agent::step_progress::StepProgress;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::tool_images::{tool_images_message, without_attached_notes};
@@ -26,6 +25,7 @@ use crate::text_util::truncate_with_note;
 use crate::tools::native::feedback::{with_trace, FEEDBACK_TOOL};
 use crate::tools::native::skill_copy::{files_of, COPY_SKILL_FILES_TOOL};
 use crate::tools::native::todo::TODO_WRITE;
+use crate::tools::turn_skills::{TurnSkills, LOAD_SKILL};
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
 /// Mutable per-turn state updated across tool rounds.
@@ -35,7 +35,6 @@ pub struct ToolBatchState<'a> {
     pub stuckness: &'a mut StucknessState,
     pub archive: &'a mut RecallArchive,
     pub loaded_families: &'a mut HashSet<String>,
-    pub skill_gate: &'a mut SkillGate,
     pub tool_steps: &'a mut Vec<PersistedToolStep>,
 }
 
@@ -81,7 +80,7 @@ fn gate_call(
         .external
         .as_ref()
         .is_some_and(|ext| ext.hosts(name));
-    if !hosted && config.switched_off_tools.contains(name) {
+    if !hosted && !config.is_registry_tool_permitted(name) {
         return refuse();
     }
     let is_forced_final = config.force_final_tool.as_deref() == Some(name);
@@ -106,6 +105,55 @@ fn gate_call(
         return refuse();
     }
     CallGate::Run
+}
+
+/// Hold back each call of a round to a tool a skill covers, when the
+/// conversation doesn't hold that skill yet: a model that reaches for the
+/// tool directly still gets the skill's steps. The first such call's result is
+/// the skill itself, and the others point at it. None for a call to run.
+///
+/// Each skill holds calls back once in a turn, and a skill that can't be read
+/// holds none.
+fn hold_for_skills(
+    skills: &TurnSkills,
+    calls: &[ResolvedToolCall],
+    runs: impl Fn(&str) -> bool,
+) -> Vec<Option<ToolOutput>> {
+    // A skill this very round loads is read only after it.
+    let mut read: Vec<String> = calls
+        .iter()
+        .filter(|c| c.name == LOAD_SKILL && runs(LOAD_SKILL))
+        .filter_map(|c| c.arguments.get("name").and_then(Value::as_str))
+        .map(|name| name.trim().to_string())
+        .collect();
+    let mut hold = |tool: &str| -> Option<ToolOutput> {
+        let skill = skills.unread_for(tool).filter(|_| runs(tool))?;
+        if !read.contains(&skill) {
+            let text = match skills.load(&skill) {
+                Ok(text) => text,
+                Err(e) => {
+                    log::warn!("[agent] {tool} runs without the {skill} skill: {e}");
+                    return None;
+                }
+            };
+            read.push(skill.clone());
+            return Some(ToolOutput::ok(format!(
+                "{text}\n\nThis {tool} call was not run. The \"{skill}\" skill covers {tool}, and \
+                 its instructions are above. Follow them: make the call again as they say, or \
+                 answer instead if they say to."
+            )));
+        }
+        Some(ToolOutput::ok(format!(
+            "This {tool} call was not run. The \"{skill}\" skill covers {tool}, and this round \
+             loaded it. Follow its instructions: make the call again as they say, or answer \
+             instead if they say to."
+        )))
+    };
+    let held: Vec<Option<ToolOutput>> = calls.iter().map(|c| hold(&c.name)).collect();
+    for skill in &read {
+        skills.held_back_for(skill);
+    }
+    held
 }
 
 /// The tool call being run, as the tool sees it.
@@ -390,6 +438,11 @@ pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Va
     .unwrap_or_else(|| tool_name.to_string())
 }
 
+/// Each message's role and text, for [`TurnSkills::sync`].
+pub(crate) fn messages_by_role(messages: &[ChatMessage]) -> impl Iterator<Item = (&str, String)> {
+    messages.iter().map(|m| (m.role.as_str(), m.text()))
+}
+
 /// Append the assistant tool-call message, execute all calls (parallelizing
 /// `parallel_safe` batches when every call in the batch is safe), scrub all
 /// outputs and `CoreEvent::ToolStep` payloads with `SecretRedactor`, and
@@ -438,79 +491,101 @@ pub async fn execute_tool_batch(
         })
         .collect();
 
+    // The calls held back for a skill the model hasn't read, and its text.
+    let mut held: Vec<Option<ToolOutput>> = match &config.skills {
+        Some(skills) => {
+            skills.sync(messages_by_role(state.messages));
+            hold_for_skills(skills, calls, |name| {
+                matches!(gate_call(config, registry, exec_ctx, name), CallGate::Run)
+            })
+        }
+        None => calls.iter().map(|_| None).collect(),
+    };
+    let was_held: Vec<bool> = held.iter().map(Option::is_some).collect();
+
     let all_parallel_safe = calls.len() > 1
         && calls.iter().all(|c| {
             c.name != LOAD_TOOLS_NAME && c.name != RECALL_TOOL && registry.is_parallel_safe(&c.name)
         });
 
     let raw_outputs: Vec<ToolOutput> = if all_parallel_safe {
-        let futs = calls.iter().zip(&traces).map(|(call, trace)| {
-            let step_id = call.id.clone();
-            let tool_name = call.name.clone();
-            let label = exec_ctx
-                .redactor
-                .redact(&format_tool_step_label(&call.name, &call.arguments));
-            let args = Value::Object(call.arguments.clone());
-            async move {
-                if exec_ctx.cancel.is_cancelled() {
-                    return not_run();
-                }
-                exec_ctx.bus.publish(CoreEvent::ToolStep {
-                    session_id: config.session_id.clone(),
-                    turn_id: config.turn_id.clone(),
-                    step_id: step_id.clone(),
-                    tool_name: tool_name.clone(),
-                    status: "running".into(),
-                    label: Some(label.clone()),
-                    detail: None,
-                    images: None,
-                    args: None,
-                    task: None,
-                });
-                match gate_call(config, registry, exec_ctx, &tool_name) {
-                    CallGate::Refuse(message) => ToolOutput::err(message),
-                    CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
-                    CallGate::Run => {
-                        TOOL_CALL
-                            .scope(
-                                ToolCallScope {
-                                    progress: StepProgress::new(
-                                        exec_ctx.bus.clone(),
-                                        exec_ctx.redactor.clone(),
-                                        &config.session_id,
-                                        &config.turn_id,
-                                        &step_id,
-                                        &tool_name,
-                                        &label,
+        let futs = calls
+            .iter()
+            .zip(&traces)
+            .zip(&mut held)
+            .map(|((call, trace), held)| {
+                let held = held.take();
+                let step_id = call.id.clone();
+                let tool_name = call.name.clone();
+                let label = exec_ctx
+                    .redactor
+                    .redact(&format_tool_step_label(&call.name, &call.arguments));
+                let args = Value::Object(call.arguments.clone());
+                async move {
+                    if exec_ctx.cancel.is_cancelled() {
+                        return not_run();
+                    }
+                    exec_ctx.bus.publish(CoreEvent::ToolStep {
+                        session_id: config.session_id.clone(),
+                        turn_id: config.turn_id.clone(),
+                        step_id: step_id.clone(),
+                        tool_name: tool_name.clone(),
+                        status: "running".into(),
+                        label: Some(label.clone()),
+                        detail: None,
+                        images: None,
+                        args: None,
+                        task: None,
+                    });
+                    if let Some(out) = held {
+                        return out;
+                    }
+                    match gate_call(config, registry, exec_ctx, &tool_name) {
+                        CallGate::Refuse(message) => ToolOutput::err(message),
+                        CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
+                        CallGate::Run => {
+                            TOOL_CALL
+                                .scope(
+                                    ToolCallScope {
+                                        progress: StepProgress::new(
+                                            exec_ctx.bus.clone(),
+                                            exec_ctx.redactor.clone(),
+                                            &config.session_id,
+                                            &config.turn_id,
+                                            &step_id,
+                                            &tool_name,
+                                            &label,
+                                        ),
+                                        id: step_id,
+                                        write_guard: config.write_guard.clone(),
+                                        denied_tools: config.denied_tools.clone(),
+                                        user: exec_ctx.bus.user().map(str::to_string),
+                                        allowlist: config.tool_allowlist.clone(),
+                                    },
+                                    crate::tools::reach::with_reach(
+                                        config.command_reach.clone(),
+                                        crate::path_util::with_folder_unconfined(
+                                            config.reaches_outside_folder(),
+                                            // Boxed: one more scope inline
+                                            // overflows a debug build's stack.
+                                            Box::pin(with_trace(
+                                                trace.clone().unwrap_or_default(),
+                                                run_tool(
+                                                    config, registry, exec_ctx, &tool_name, args,
+                                                ),
+                                            )),
+                                        ),
                                     ),
-                                    id: step_id,
-                                    write_guard: config.write_guard.clone(),
-                                    denied_tools: config.denied_tools.clone(),
-                                    user: exec_ctx.bus.user().map(str::to_string),
-                                    allowlist: config.tool_allowlist.clone(),
-                                },
-                                crate::tools::reach::with_reach(
-                                    config.command_reach.clone(),
-                                    crate::path_util::with_folder_unconfined(
-                                        config.reaches_outside_folder(),
-                                        // Boxed: one more scope inline
-                                        // overflows a debug build's stack.
-                                        Box::pin(with_trace(
-                                            trace.clone().unwrap_or_default(),
-                                            run_tool(config, registry, exec_ctx, &tool_name, args),
-                                        )),
-                                    ),
-                                ),
-                            )
-                            .await
+                                )
+                                .await
+                        }
                     }
                 }
-            }
-        });
+            });
         join_all(futs).await
     } else {
         let mut outs = Vec::with_capacity(calls.len());
-        for (call, trace) in calls.iter().zip(traces) {
+        for ((call, trace), held) in calls.iter().zip(traces).zip(&mut held) {
             // Stop, pressed while an earlier call of the reply ran.
             if exec_ctx.cancel.is_cancelled() {
                 outs.push(not_run());
@@ -532,7 +607,9 @@ pub async fn execute_tool_batch(
                 task: None,
             });
             let args = Value::Object(call.arguments.clone());
-            let out = if call.name == LOAD_TOOLS_NAME {
+            let out = if let Some(out) = held.take() {
+                out
+            } else if call.name == LOAD_TOOLS_NAME {
                 if config.tool_allowlist.is_some() {
                     ToolOutput::err("Error: tool 'load_tools' is not permitted in this session")
                 } else {
@@ -543,7 +620,6 @@ pub async fn execute_tool_batch(
                         registry,
                         exec_ctx.external.as_ref(),
                         state.loaded_families,
-                        state.skill_gate.loaded_set_mut(),
                         &mcp,
                     );
                     ToolOutput::ok(exec_ctx.redactor.redact(&text))
@@ -597,7 +673,7 @@ pub async fn execute_tool_batch(
 
     let mut model_images = Vec::new();
     let vision = config.descriptor.vision;
-    for (call, mut out) in calls.iter().zip(raw_outputs) {
+    for ((call, mut out), was_held) in calls.iter().zip(raw_outputs).zip(was_held) {
         // A cut result whose whole text the turn keeps: archived here, and
         // its id named where the result says how to read it back.
         if let Some(kept) = out.keep_whole.take() {
@@ -617,23 +693,29 @@ pub async fn execute_tool_batch(
         let mut hero_images = out.fetched_image_urls.clone();
         hero_images.extend(extract_fetched_image_urls(&scrubbed_content));
         let args_url = call.arguments.get("url").and_then(|v| v.as_str());
-        state
-            .nudges
-            .record_tool_outcome(&call.name, out.is_error, args_url, &hero_images);
-
-        let mut annotated = state.stuckness.record_tool_call(
-            &call.name,
-            &call.arguments,
-            &scrubbed_content,
-            out.is_error,
-            out.is_blocked_web_read,
-        );
-        // Here, not after the answer: a nudge then would throw away the answer
-        // the user has watched stream.
-        if let Some(hint) = state.nudges.search_hint(&call.name, out.is_error) {
-            annotated.push_str("\n\n");
-            annotated.push_str(hint);
-        }
+        // A call held back for its skill did nothing, and the model is asked
+        // to make it again, so it counts neither as done nor as a repeat.
+        let annotated = if was_held {
+            scrubbed_content.clone()
+        } else {
+            state
+                .nudges
+                .record_tool_outcome(&call.name, out.is_error, args_url, &hero_images);
+            let mut annotated = state.stuckness.record_tool_call(
+                &call.name,
+                &call.arguments,
+                &scrubbed_content,
+                out.is_error,
+                out.is_blocked_web_read,
+            );
+            // Here, not after the answer: a nudge then would throw away the
+            // answer the user has watched stream.
+            if let Some(hint) = state.nudges.search_hint(&call.name, out.is_error) {
+                annotated.push_str("\n\n");
+                annotated.push_str(hint);
+            }
+            annotated
+        };
 
         let label = exec_ctx
             .redactor
@@ -750,6 +832,7 @@ mod camera_gate_tests {
             descriptor: None,
             user_images: Vec::new(),
             user_audio: Vec::new(),
+            skills: None,
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Chat,

@@ -311,7 +311,6 @@ impl NativeTool for EmailListRecentTool {
             name: "email_list_recent".into(),
             family: "email".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -402,7 +401,6 @@ impl NativeTool for EmailReadTool {
             name: "email_read".into(),
             family: "email".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }
@@ -458,7 +456,6 @@ impl NativeTool for EmailReadFullTool {
             name: "email_read_full".into(),
             family: "email".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: true,
         }
     }

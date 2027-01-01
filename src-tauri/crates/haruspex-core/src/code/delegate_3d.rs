@@ -1044,6 +1044,7 @@ async fn final_check(job: &Job, options: &Map<String, Value>) -> FinalCheck3d {
                 cancel,
                 user_images: Vec::new(),
                 user_audio: Vec::new(),
+                skills: None,
                 descriptor: None,
             };
             job.core.tools.execute("check_3d", args, &ctx).await

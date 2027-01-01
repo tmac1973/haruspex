@@ -14,7 +14,7 @@ vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/stores/chat/coreDriver.ts')>()),
 	awaitCoreTurn: coreTurn
 }));
-// What the window hosts for the turn, with the prompt it builds for those tools.
+// What the window hosts for the turn.
 const hosted = vi.hoisted(() =>
 	vi.fn<(turn: Record<string, unknown>) => { desktop: null; end: () => void }>(() => ({
 		desktop: null,
@@ -22,6 +22,13 @@ const hosted = vi.hoisted(() =>
 	}))
 );
 vi.mock('#lib/shell/hostedTurn.ts', () => ({ startShellHostedTurn: hosted }));
+// Wrapped, so a test can see the prompt the window measures a turn by.
+const compaction = vi.hoisted(() => ({ due: vi.fn() }));
+vi.mock('#lib/code/compaction.ts', async (importOriginal) => {
+	const real = await importOriginal<typeof import('#lib/code/compaction.ts')>();
+	compaction.due.mockImplementation(real.compactionDue);
+	return { ...real, compactionDue: compaction.due };
+});
 
 // The builder echoes the mode and the repo's instructions so a test can see
 // them arrive.
@@ -113,9 +120,21 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
 import { STOPPED_CALL_RESULT } from '#lib/stores/code/coreOutcome.ts';
 
-/** The prompt the window built for the turn's hosted tools, turn `n` (0-based). */
-function hostedPrompt(n = -1): ChatMessage[] {
-	return (hosted.mock.calls.at(n) as unknown as [{ messages: ChatMessage[] }])[0].messages;
+/**
+ * The prompt the window measured turn `n` (0-based) by, to see whether the
+ * thread needs a summary: the same shape as the one core builds.
+ */
+function measuredPrompt(n = -1): ChatMessage[] {
+	return compaction.due.mock.calls.at(n)![0] as ChatMessage[];
+}
+
+/** Start the last turn as core would be asked to, and return the request. */
+async function sentToCore(): Promise<Record<string, unknown>> {
+	vi.mocked(invoke).mockResolvedValueOnce({ turnId: 't1' });
+	const opts = coreTurn.mock.calls.at(-1)![0] as { startTurn: () => Promise<string> };
+	expect(await opts.startTurn()).toBe('t1');
+	const call = vi.mocked(invoke).mock.calls.findLast((c) => c[0] === 'shell_send_turn')!;
+	return (call[1] as { req: Record<string, unknown> }).req;
 }
 
 beforeEach(() => {
@@ -124,6 +143,7 @@ beforeEach(() => {
 	coreTurn.mockReset();
 	coreTurn.mockResolvedValue('done');
 	hosted.mockClear();
+	compaction.due.mockClear();
 	vi.mocked(invoke).mockClear();
 	resetSessionApproval(SHELL_APPROVAL_KEY);
 });
@@ -224,7 +244,7 @@ describe('ShellSession state independence', () => {
 		await ask('first', '/home');
 		await ask('second', '/srv');
 		terminalNote.on = false;
-		const sent = [hostedPrompt(0), hostedPrompt(1)];
+		const sent = [measuredPrompt(0), measuredPrompt(1)];
 
 		// The system prompt is the same whatever the cwd, so it stays cached.
 		expect(sent[1][0]).toEqual(sent[0][0]);
@@ -246,7 +266,7 @@ describe('ShellSession state independence', () => {
 		await ask('run the long build');
 		expect(a.lastError).toBe('Cancelled.');
 		await ask('what next?');
-		expect(String(hostedPrompt().at(-1)!.content)).toContain(UNANSWERED_NOTICE);
+		expect((await sentToCore()).content).toContain(UNANSWERED_NOTICE);
 	});
 
 	it('Stop works while the turn is still being built', async () => {
@@ -668,7 +688,7 @@ describe('outgoing prompt shape', () => {
 			recentHistory: []
 		});
 
-		const sent = hostedPrompt();
+		const sent = measuredPrompt();
 		// Exactly one system message, and it still carries the note: vLLM 400s
 		// with "System message must be at the beginning." on two in a row.
 		expect(sent.filter((m) => m.role === 'system')).toHaveLength(1);
@@ -701,8 +721,7 @@ describe('AGENTS.md in the Shell assistant', () => {
 		await submit(s);
 
 		expect(project.shellProject).toHaveBeenCalledWith('/code/repo/src');
-		const sent = hostedPrompt();
-		expect(String(sent[0].content)).toContain('Run make check.');
+		expect((await sentToCore()).projectInstructions).toContain('Run make check.');
 		expect(s.agentsMd).toEqual(md);
 	});
 
@@ -724,8 +743,7 @@ describe('AGENTS.md in the Shell assistant', () => {
 		s.fullAccess = false;
 		await submit(s);
 
-		const sent = hostedPrompt();
-		expect(String(sent[0].content)).toContain('Run make check.');
+		expect((await sentToCore()).projectInstructions).toContain('Run make check.');
 		expect(s.agentsMd).toEqual(md);
 		expect(skillsTurn.prepareTurnSkills).toHaveBeenLastCalledWith({
 			projectRoot: null,
@@ -735,15 +753,6 @@ describe('AGENTS.md in the Shell assistant', () => {
 });
 
 describe('Read-only and Full access', () => {
-	/** Start the last turn as core would be asked to, and return the request. */
-	async function sentToCore(): Promise<Record<string, unknown>> {
-		vi.mocked(invoke).mockResolvedValueOnce({ turnId: 't1' });
-		const opts = coreTurn.mock.calls.at(-1)![0] as { startTurn: () => Promise<string> };
-		expect(await opts.startTurn()).toBe('t1');
-		const call = vi.mocked(invoke).mock.calls.findLast((c) => c[0] === 'shell_send_turn')!;
-		return (call[1] as { req: Record<string, unknown> }).req;
-	}
-
 	const submit = (s: ShellSession) =>
 		s.submitShell({
 			body: 'fix it',
@@ -766,7 +775,7 @@ describe('Read-only and Full access', () => {
 		expect(req.cwd).toBe('/code/repo');
 		// The registry's Shell code profile: the tool set Code mode had.
 		expect(hosted.mock.calls.at(-1)![0]).toMatchObject({ fullAccess: true });
-		expect(hostedPrompt()[0].content).toBe('full-sys');
+		expect(measuredPrompt()[0].content).toBe('full-sys');
 	});
 
 	it('Read-only runs the plain shell profile', async () => {
@@ -774,7 +783,7 @@ describe('Read-only and Full access', () => {
 		await submit(s);
 		expect((await sentToCore()).fullAccess).toBe(false);
 		expect(hosted.mock.calls.at(-1)![0]).toMatchObject({ fullAccess: false });
-		expect(hostedPrompt()[0].content).toBe('sys');
+		expect(measuredPrompt()[0].content).toBe('sys');
 	});
 
 	it('toggling re-arms "approve for this session"', () => {

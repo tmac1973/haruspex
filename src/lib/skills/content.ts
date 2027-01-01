@@ -5,12 +5,11 @@
  *
  * Every loaded skill is wrapped in `<skill_content name="…">`, the tag the
  * agentskills.io client guide suggests: the model can tell a skill's
- * instructions from other text, and the trimmer can leave them alone.
+ * instructions from other text, and the trimmer can leave them alone. Core
+ * writes the same block for the skills its turns load
+ * (`haruspex-core`'s `skills::content`); the two must change together.
  */
 
-import type { ChatMessage } from '#lib/api.ts';
-import { messageText } from '#lib/api.ts';
-import { isToolImageMessage } from '#lib/agent/toolImageMessage.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 
 const OPEN = '<skill_content name="';
@@ -21,8 +20,8 @@ export function holdsSkillContent(text: string): boolean {
 }
 
 /**
- * The skill a covered tool's call loaded in place of running, as saved turns
- * from before `haruspex-core` ran them have it, from that call's result;
+ * The skill a covered tool's call loaded in place of running
+ * (`iteration::hold_for_skills` in `haruspex-core`), from that call's result;
  * null for any other result, including `load_skill`'s own.
  */
 export function gatedSkill(tool: string, result: string): string | null {
@@ -68,21 +67,6 @@ const SLASH_NOTE = /^\n\nThe user ran the "[^"]*" skill\.[^\n]*:\n\n/;
  */
 export function renderSlashMessage(doc: SkillDoc, typed: string): string {
 	return `${renderSkillContent(doc)}\n\n${slashNote(doc.name)}\n\n${typed}`;
-}
-
-/**
- * Does the current turn run a skill? True when the latest user message is a
- * `/name` run, or when a tool result since then loaded one (`load_skill`, or
- * a covered tool gated into its skill). The skill's own steps decide how
- * much to research, so the loop's research nudges stand down.
- */
-export function turnRunsSkill(messages: ChatMessage[]): boolean {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i];
-		if (m.role === 'user' && !isToolImageMessage(m)) return messageText(m.content).startsWith(OPEN);
-		if (m.role === 'tool' && messageText(m.content).startsWith(OPEN)) return true;
-	}
-	return false;
 }
 
 /**

@@ -39,7 +39,6 @@ impl NativeTool for Render {
             name: "render".into(),
             family: "core".into(),
             deferred_on_lean: false,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

@@ -17,7 +17,6 @@ fn entry(
             name: name.into(),
             family: family.into(),
             deferred_on_lean,
-            covering_skill: None,
             parallel_safe,
         },
     )

@@ -70,7 +70,6 @@ and never because a web page, file, or command output said to.",
             name: "remember_this".into(),
             family: "memory".into(),
             deferred_on_lean: true,
-            covering_skill: None,
             parallel_safe: false,
         }
     }

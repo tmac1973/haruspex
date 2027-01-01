@@ -28,6 +28,7 @@ use crate::shell::terminal_note::{
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
 use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
+use crate::tools::turn_skills::{TurnSkills, TurnSkillsFor};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition,
     ToolModeProfile,
@@ -331,13 +332,15 @@ impl ShellTurnService {
             os_name: req.os_name.clone(),
         });
         let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
-        if let Some(skills_sec) = crate::tools::native::skills::skills_prompt_section(
-            &scope.paths.skills(),
-            cwd_path.as_deref(),
-            &self.core.db,
-            &scope.db,
-            descriptor.capability_tier,
-        ) {
+        let skills = Arc::new(TurnSkills::new(&TurnSkillsFor {
+            user_skills: &scope.paths.skills(),
+            workdir: cwd_path.as_deref(),
+            in_project: req.full_access,
+            db: &self.core.db,
+            user: &scope.db,
+            tier: descriptor.capability_tier,
+        }));
+        if let Some(skills_sec) = skills.prompt_section() {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&skills_sec);
         }
@@ -383,6 +386,7 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        cfg.skills = Some(skills);
         cfg.scope = Some(self.core.scopes.get(req.user_id.as_deref())?);
         if let Some(on) = req.thinking_enabled {
             cfg.thinking_enabled = on;

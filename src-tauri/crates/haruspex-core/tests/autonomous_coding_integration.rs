@@ -254,7 +254,6 @@ impl HostToolBridge for BackgroundTools {
                     name: name.into(),
                     family: "code".into(),
                     deferred_on_lean: true,
-                    covering_skill: None,
                     parallel_safe: false,
                 };
                 let schema = json!({ "type": "object", "properties": {} });

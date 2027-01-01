@@ -186,11 +186,6 @@ export interface ToolContext {
 	 */
 	deferredTools?: DeferredFamily[];
 	/**
-	 * Present in a turn that may save skills (`create_skill`): the trusted repo
-	 * a project skill goes in, if any.
-	 */
-	skills?: { projectRoot: string | null };
-	/**
 	 * Where `ask_user_question` sends its question, when the person who can
 	 * answer is not at this keyboard.
 	 *
@@ -379,9 +374,6 @@ export interface ToolRegistration {
 		/** Runs ffmpeg and melt on the working folder (Settings → Video editing). Chat and
 		 *  the Code tab, interactive only. */
 		| 'video'
-		/** Writing skills, each one approved by the user. Interactive Chat and
-		 *  Shell turns only: one that carries `skills` and has someone there. */
-		| 'skills-write'
 		/** Haruspex's own user guide (`haruspex_docs`). Any turn with someone there. */
 		| 'guide'
 		/** The model's notes on Haruspex's tools (`haruspex_feedback`). Settings →
