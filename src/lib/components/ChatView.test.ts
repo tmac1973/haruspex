@@ -16,6 +16,7 @@ import {
 	takeConversationDraft
 } from '#lib/stores/chat.svelte.ts';
 import { getToasts } from '#lib/stores/toasts.svelte.ts';
+import { chatComposer } from '#lib/chat/composer.svelte.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
 type DropEvent = { payload: { type: string; position: { x: number; y: number }; paths: string[] } };
@@ -176,6 +177,14 @@ const conversation = {
 	isRestoringSession: false,
 	sessionRestoreSkipped: false
 } as unknown as ReturnType<typeof getActiveConversation>;
+
+// What the box holds outlives the view, and so a test.
+beforeEach(() => {
+	chatComposer.text = '';
+	chatComposer.editing = null;
+	chatComposer.images.clear();
+	chatComposer.audioFor().clear();
+});
 
 describe('ChatView error banner', () => {
 	beforeEach(() => {
@@ -343,6 +352,85 @@ describe('ChatView Edit and Retry', () => {
 		render(ChatView);
 		expect(screen.queryByRole('button', { name: 'Retry this answer' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Edit this message' })).toBeNull();
+	});
+});
+
+describe('ChatView left for another tab', () => {
+	const chat = (id: string) =>
+		vi.mocked(getActiveConversation).mockReturnValue({
+			...conversation!,
+			id
+		} as unknown as ReturnType<typeof getActiveConversation>);
+	const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		chat('c1');
+		vi.mocked(getConversations).mockReturnValue([]);
+		vi.mocked(getErrorMessage).mockReturnValue(null as unknown as string);
+		vi.mocked(getIsGenerating).mockReturnValue(false);
+		vi.mocked(hasConversationDraft).mockReturnValue(false);
+		vi.mocked(sendMessage).mockResolvedValue(true);
+	});
+
+	it('keeps what was typed and attached, until it is sent', async () => {
+		const first = render(ChatView);
+		await fireEvent.input(box(), { target: { value: 'half typed' } });
+		chatComposer.images.addUrls(['data:image/png;base64,AAAA']);
+		first.unmount();
+
+		const second = render(ChatView);
+		expect(box().value).toBe('half typed');
+		expect(screen.getAllByAltText('attachment')).toHaveLength(1);
+		await fireEvent.keyDown(box(), { key: 'Enter' });
+		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalled());
+		expect(vi.mocked(sendMessage).mock.calls[0].slice(0, 2)).toEqual([
+			'half typed',
+			['data:image/png;base64,AAAA']
+		]);
+		second.unmount();
+
+		render(ChatView);
+		expect(box().value).toBe('');
+		expect(screen.queryByAltText('attachment')).toBeNull();
+	});
+
+	it('still edits the same message, and gives back what the box held', async () => {
+		const first = render(ChatView);
+		await fireEvent.input(box(), { target: { value: 'half typed' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit this message' }));
+		await fireEvent.input(box(), { target: { value: 'hi there' } });
+		first.unmount();
+
+		render(ChatView);
+		expect(box().value).toBe('hi there');
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(box().value).toBe('half typed');
+	});
+
+	it('no longer edits once another conversation is open', async () => {
+		const first = render(ChatView);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit this message' }));
+		screen.getByTestId('chat-editing');
+		first.unmount();
+
+		chat('c2');
+		render(ChatView);
+		await vi.waitFor(() => expect(screen.queryByTestId('chat-editing')).toBeNull());
+		await fireEvent.keyDown(box(), { key: 'Enter' });
+		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalled());
+		expect(rewindConversation).not.toHaveBeenCalled();
+	});
+
+	it('puts an item from Home after what was typed', async () => {
+		const first = render(ChatView);
+		await fireEvent.input(box(), { target: { value: 'half typed' } });
+		first.unmount();
+
+		vi.mocked(hasConversationDraft).mockReturnValue(true);
+		vi.mocked(takeConversationDraft).mockReturnValue('> Launch\n\n');
+		render(ChatView);
+		await vi.waitFor(() => expect(box().value).toBe('half typed\n\n> Launch\n\n'));
 	});
 });
 

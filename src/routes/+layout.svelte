@@ -177,7 +177,10 @@
 	} from '#lib/stores/code.svelte.ts';
 	import { listenInMainWindow as listenForCodeWindows } from '#lib/code/windows.ts';
 	import { listenForJobDrafts } from '#lib/agent/jobs/openDraft.ts';
-	import { listenForOtherWindowsNotebookChanges } from '#lib/stores/notebooks.svelte.ts';
+	import {
+		listenForOtherWindowsNotebookChanges,
+		watchCoreNotebookChanges
+	} from '#lib/stores/notebooks.svelte.ts';
 	import { listenForSendToChat } from '#lib/editor/chatBridge.ts';
 	import { getActiveConversation, sendMessage } from '#lib/stores/chat.svelte.ts';
 	import { getActiveShellSession } from '#lib/stores/shell.svelte.ts';
@@ -294,6 +297,8 @@
 	onMount(() => (pageOnly ? undefined : watchCoreNoticeTurns()));
 	// A browser follows background tasks over core's events.
 	onMount(() => (pageOnly ? undefined : watchCoreTaskChanges()));
+	// The Notebooks tab, in the main window and in a browser.
+	onMount(() => (detached ? undefined : watchCoreNotebookChanges()));
 	// Background tasks report progress and their end as events; every window
 	// listens, and the one holding the conversation or session that started a
 	// task tells it.

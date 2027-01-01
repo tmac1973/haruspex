@@ -9,7 +9,7 @@ The Chat tab is where you ask questions. The assistant can search the web, read 
 
 ## Ask a question and get a researched answer
 
-Type a question and press `Enter` (`Shift`+`Enter` for a new line). For current facts, it searches the web and reads pages. `Ctrl`/`Cmd` + `N` starts a new conversation, and `Esc` stops a reply.
+Type a question and press `Enter` (`Shift`+`Enter` for a new line). For current facts, it searches the web and reads pages. `Ctrl`/`Cmd` + `N` starts a new conversation, and `Esc` stops a reply. Unsent text stays in the box when you change tabs.
 
 - **Sources** — answers cite their sources with numbers, and numbered chips under the answer show each site. Click one to open the page.
 - **Deep research** — click the magnifying-glass button in the chat box ("Deep research ON — will search more sources"). Slower, with more sources.
@@ -47,7 +47,7 @@ Before code runs you see **Allow code execution?** until you choose **Allow for 
 
 With Settings → Chat → Pictures in answers → **Include images in answers** on (the default), answers about visual things (a place, an animal) can include one to three pictures from Openverse, Wikimedia Commons and Wikipedia, with credit and licence. Haruspex fetches them itself, so those sites never see your computer. Coverage is thin for news and new products or software. They aren't added to a picture the assistant drew unless you ask. Turning the setting off stops the assistant offering pictures; asking for one still works.
 
-To have the assistant draw a picture instead, see the `images` page; for a song, the `music` page.
+To have it draw a picture instead, see the `images` page; for a song, the `music` page.
 
 ## Show it an image or a scanned PDF
 
@@ -70,7 +70,7 @@ When memory is on, the eye button in the chat box makes the current chat incogni
 
 ## Where your conversations are kept
 
-Conversations are saved on your computer. Find them in the sidebar. Chats from other people's devices through Guest chat also appear there (see `guest-chat`).
+Conversations are saved on your computer. Find them in the sidebar. Guest chats appear there too (see `guest-chat`).
 
 ## When a chat gets long
 
