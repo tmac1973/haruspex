@@ -14,7 +14,7 @@ use serde_json::Value;
 use tauri::State;
 
 /// Tell the open browser pages what a window changed. The windows leave it:
-/// they share their storage, which a pop-out follows.
+/// each follows the storage they share.
 fn say_changed(core: &HaruspexCore, section: SettingsSection) {
     core.events.publish(CoreEvent::SettingsChanged {
         section: section.as_str().to_string(),

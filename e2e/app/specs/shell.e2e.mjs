@@ -1,3 +1,4 @@
+import { hook } from '../api.mjs';
 import { REMOTE, seed, useScenario, role, shown, textShown } from '../helpers.mjs';
 
 /**
@@ -48,5 +49,23 @@ describe('a detached Shell window', function () {
 		// The main window was never asked.
 		await browser.switchToWindow(main);
 		expect(await $$('#command-approval-title').length).toBe(0);
+	});
+
+	it('agrees with the main window on the settings', async () => {
+		const main = await browser.getWindowHandle();
+		const detached = (await browser.getWindowHandles()).find((h) => h !== main);
+		const saved = () =>
+			browser.execute(() => JSON.parse(localStorage.getItem('haruspex-settings') ?? '{}'));
+		// A section is saved whole, so a window with old settings would put them back.
+		await browser.waitUntil(
+			async () => {
+				await browser.switchToWindow(detached);
+				await hook('updateSettings', { shellSidebarWidth: 611 });
+				await browser.switchToWindow(main);
+				await hook('updateSettings', { shellMaxIterations: 33 });
+				return (await saved()).shellSidebarWidth === 611;
+			},
+			{ timeoutMsg: "the main window put back the pop-out's old sidebar width" }
+		);
 	});
 });

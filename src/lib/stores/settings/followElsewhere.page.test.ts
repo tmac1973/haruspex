@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 import { __resetSessionRoleForTest, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
-import { defaults } from '#lib/stores/settings/defaults.ts';
+import { defaults, SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
 import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
 import { hydrateSettingsFromSqlite, PAGE_ID } from '#lib/stores/settings/sqliteSync.ts';
 import {
@@ -56,6 +56,12 @@ function change(section: string, values: Values, by = 'window'): void {
 	__emitCoreEventForTest({ type: 'settingsChanged', section, by });
 }
 
+/** Another tab of this browser has written `values` to the storage they share. */
+function storedByAnotherTab(values: Values): void {
+	const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...stored, ...values }));
+}
+
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const theme = () => document.documentElement.getAttribute('data-theme');
 
@@ -95,6 +101,14 @@ describe('an open page', () => {
 		updateSettings({ notebooksTab: false });
 		await vi.waitFor(() => expect(saved).toHaveLength(1));
 		expect(host.ui).toMatchObject({ theme: 'light', notebooksTab: false });
+	});
+
+	it('takes what another tab changed, which has stored it already', async () => {
+		await open();
+		storedByAnotherTab({ theme: 'light' });
+		change('ui', { theme: 'light' }, 'another-page');
+		await vi.waitFor(() => expect(getSettings().theme).toBe('light'));
+		expect(theme()).toBe('light');
 	});
 
 	it('says which changes are its own, and leaves those', async () => {
@@ -183,6 +197,15 @@ describe('a page that may not save', () => {
 		await vi.waitFor(() => expect(getSettings().notebooksTab).toBe(false));
 		expect(getSettings().theme).toBe('light');
 		expect(saved).toEqual([]);
+	});
+
+	it('keeps its own choice when another tab stored the host’s', async () => {
+		await open({ scopes: { settings: false } });
+		updateSettings({ theme: 'light' });
+		storedByAnotherTab({ theme: 'system', notebooksTab: false });
+		change('ui', { theme: 'system', notebooksTab: false });
+		await vi.waitFor(() => expect(getSettings().notebooksTab).toBe(false));
+		expect(getSettings().theme).toBe('light');
 	});
 
 	it("is a guest's, and asks for no settings", async () => {

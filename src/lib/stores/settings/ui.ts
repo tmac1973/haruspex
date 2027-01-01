@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type {
 	AccentColor,
+	AppSettings,
 	DeferTools,
 	JobKeepAwake,
 	ThemeMode
@@ -95,16 +96,33 @@ export function resetUiScale(): void {
 	applyUiScale(1);
 }
 
+/** The settings before and after a change made elsewhere. */
+export interface SettingsChange {
+	prev: AppSettings;
+	next: AppSettings;
+}
+
 /**
- * A pop-out window's `storage` listener. Each window loads the settings once,
- * so this follows the changes another window writes, theme and accent among
- * them.
+ * Take the settings from storage, which another window or this one's follower
+ * wrote, and show them: the theme, accent and zoom are on the page's root,
+ * which nothing else updates.
  */
-export function followSettingsStorage(e: StorageEvent): void {
-	if (e.key !== SETTINGS_KEY) return;
+export function takeStoredSettings(): SettingsChange {
+	const prev = getSettings();
 	reloadSettingsFromStorage();
-	applyTheme();
-	applyAccent();
+	const next = getSettings();
+	if (prev.theme !== next.theme) applyTheme();
+	if (prev.accentColor !== next.accentColor) applyAccent();
+	if (prev.uiScale !== next.uiScale) applyUiScale();
+	return { prev, next };
+}
+
+/**
+ * A window's `storage` listener. Each window loads the settings once, so this
+ * takes the changes another window writes. Null for anything else stored.
+ */
+export function followSettingsStorage(e: StorageEvent): SettingsChange | null {
+	return e.key === SETTINGS_KEY ? takeStoredSettings() : null;
 }
 
 /** Settings → General → Keep the computer awake; an unknown value reads as the default. */

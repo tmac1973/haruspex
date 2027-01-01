@@ -29,7 +29,6 @@
 		type ReadyPayload
 	} from '#lib/editor/windows.ts';
 	import type { EditorFileChanged } from '#lib/ipc/gen/EditorFileChanged.ts';
-	import { followSettingsStorage } from '#lib/stores/settings.ts';
 	import { fileDropTarget } from '#lib/utils/fileDrop.ts';
 	import { openDropped } from '#lib/editor/drop.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
@@ -149,7 +148,7 @@
 	});
 </script>
 
-<svelte:window onkeydown={onKeydown} onstorage={followSettingsStorage} />
+<svelte:window onkeydown={onKeydown} />
 
 <div
 	class="editor-window"

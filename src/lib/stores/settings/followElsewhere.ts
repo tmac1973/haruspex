@@ -8,11 +8,11 @@
  * and, since a section is saved whole, put them back with its next change.
  *
  * So each one reads the changed section again, unless the change was its
- * own. A window leaves the other windows' too: a pop-out follows the storage
- * they share (`followSettingsStorage`). The main window also does to the
- * local server what the change asks, as Settings → Inference does when the
- * change is made here: start or stop it on a switch between local and
- * remote, and restart it for another model, context size or server option
+ * own. The windows follow each other through the storage they share instead
+ * (`followSettingsStorage`), which tells them at once. The main window also
+ * does to the local server what the change asks, as Settings → Inference does
+ * when the change is made here: start or stop it on a switch between local
+ * and remote, and restart it for another model, context size or server option
  * ([`inferenceActions`]).
  */
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
@@ -47,8 +47,12 @@ import {
 	settingsSaved,
 	type FrontendSettingsSection
 } from '#lib/stores/settings/sqliteSync.ts';
-import { getSettings, reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
-import { applyAccent, applyTheme, applyUiScale } from '#lib/stores/settings/ui.ts';
+import { getSettings } from '#lib/stores/settings/state.ts';
+import {
+	followSettingsStorage,
+	takeStoredSettings,
+	type SettingsChange
+} from '#lib/stores/settings/ui.ts';
 
 /** What a change to the inference settings asks of the local server. */
 export type InferenceAction =
@@ -151,21 +155,18 @@ export function sectionValue(got: unknown): Section | null {
 	return isObject(value) ? value : null;
 }
 
-interface Change {
-	prev: AppSettings;
-	next: AppSettings;
-}
-
 /**
  * What `read` finds in core, into this window's or page's settings. Returns
  * them before and after, or null when nothing was read.
  *
  * What was changed here goes first: it is saved before the reading, and a
- * change made during it means reading again.
+ * change made during it means reading again. Another window, or another tab of
+ * this browser, may have stored the same change already: this one still has to
+ * take it.
  */
 async function follow(
 	read: () => Promise<Partial<Record<FrontendSettingsSection, Section>> | null>
-): Promise<Change | null> {
+): Promise<SettingsChange | null> {
 	for (;;) {
 		await settingsSaved();
 		const prev = getSettings();
@@ -173,31 +174,20 @@ async function follow(
 		if (!served) return null;
 		if (getSettings() !== prev) continue;
 		const stored = readLocalSettingsObject(SETTINGS_KEY);
-		const merged = mergeServed(stored, served);
-		if (Object.keys({ ...stored, ...merged }).every((key) => same(stored[key], merged[key]))) {
-			return { prev, next: prev };
+		const merged = mergeServed(stored, served, { ...prev });
+		if (!Object.keys({ ...stored, ...merged }).every((key) => same(stored[key], merged[key]))) {
+			try {
+				localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+			} catch {
+				return null;
+			}
 		}
-		try {
-			localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
-		} catch {
-			return null;
-		}
-		reloadSettingsFromStorage();
-		const next = getSettings();
-		showLook(prev, next);
-		return { prev, next };
+		return takeStoredSettings();
 	}
 }
 
-/** The theme, accent and zoom are on the page's root, which nothing else updates. */
-function showLook(prev: AppSettings, next: AppSettings): void {
-	if (prev.theme !== next.theme) applyTheme();
-	if (prev.accentColor !== next.accentColor) applyAccent();
-	if (prev.uiScale !== next.uiScale) applyUiScale();
-}
-
 /** Read `section` again from core; null for one a page doesn't hold. */
-export async function reloadSection(section: string): Promise<Change | null> {
+export async function reloadSection(section: string): Promise<SettingsChange | null> {
 	if (!FRONTEND_SECTIONS.has(section)) return null;
 	return follow(async () => {
 		const value = sectionValue(
@@ -208,7 +198,7 @@ export async function reloadSection(section: string): Promise<Change | null> {
 }
 
 /** Read every section again, when changes may have been missed. */
-export async function reloadAllSections(): Promise<Change | null> {
+export async function reloadAllSections(): Promise<SettingsChange | null> {
 	return follow(async () => {
 		const { sections } = await rpc.settings_load_all();
 		return Object.fromEntries([...FRONTEND_SECTIONS].map((s) => [s, sections[s] ?? {}]));
@@ -229,16 +219,14 @@ export function followSettingsChangedElsewhere(main: boolean): () => void {
 	// One at a time, in the order they changed.
 	let queue = Promise.resolve();
 	const retries = new Set<ReturnType<typeof setTimeout>>();
-	const read = (what: string, reload: () => Promise<Change | null>, failed = 0): void => {
+	const apply = async (changed: SettingsChange | null): Promise<void> => {
+		if (main && changed) await applyInferenceActions(inferenceActions(changed.prev, changed.next));
+	};
+	const read = (what: string, reload: () => Promise<SettingsChange | null>, failed = 0): void => {
 		// Only the owner's page has settings; a guest's hears of a resync too.
 		if (getSessionRole().status !== 'owner') return;
 		queue = queue
-			.then(async () => {
-				const changed = await reload();
-				if (main && changed) {
-					await applyInferenceActions(inferenceActions(changed.prev, changed.next));
-				}
-			})
+			.then(async () => apply(await reload()))
 			.catch((e: unknown) => {
 				logDebug('settings', `could not follow a change to ${what} made elsewhere`, {
 					error: errMessage(e)
@@ -252,7 +240,19 @@ export function followSettingsChangedElsewhere(main: boolean): () => void {
 				retries.add(retry);
 			});
 	};
+	// A device's change too, when another window read it first and stored it.
+	const onStorage = (e: StorageEvent): void => {
+		const changed = followSettingsStorage(e);
+		if (!changed) return;
+		queue = queue
+			.then(() => apply(changed))
+			.catch((e: unknown) =>
+				logDebug('settings', "could not apply another window's change", { error: errMessage(e) })
+			);
+	};
+	if (isTauriRuntime()) window.addEventListener('storage', onStorage);
 	const stops = [
+		() => window.removeEventListener('storage', onStorage),
 		registerCoreEventListener((event: CoreEvent) => {
 			if (event.type !== 'settingsChanged' || event.by === me()) return;
 			const { section } = event;

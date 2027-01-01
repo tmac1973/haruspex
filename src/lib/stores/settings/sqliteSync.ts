@@ -391,22 +391,21 @@ export function hydratedSettings(
 /**
  * `stored` with each section of `served` as the host has it now. What the
  * host has no value for is back to its default, but for the keys a browser
- * keeps for itself, and what was changed here and not taken stays.
+ * keeps for itself. What was changed here and not taken stays as `held`, this
+ * page's own settings, has it: another tab may have stored the host's.
  */
 export function mergeServed(
 	stored: Record<string, unknown>,
-	served: Partial<Record<FrontendSettingsSection, Record<string, unknown>>>
+	served: Partial<Record<FrontendSettingsSection, Record<string, unknown>>>,
+	held: Record<string, unknown>
 ): Record<string, unknown> {
 	const next = Object.fromEntries(
 		Object.entries(stored).filter(
-			([key]) => !(sectionForKey(key) in served) || isDesktopOnlyKey(key) || keptHere.has(key)
+			([key]) => !(sectionForKey(key) in served) || isDesktopOnlyKey(key)
 		)
 	);
-	for (const values of Object.values(served)) {
-		for (const [key, value] of Object.entries(values)) {
-			if (!keptHere.has(key)) next[key] = value;
-		}
-	}
+	Object.assign(next, ...Object.values(served));
+	for (const key of keptHere) next[key] = held[key];
 	return next;
 }
 
